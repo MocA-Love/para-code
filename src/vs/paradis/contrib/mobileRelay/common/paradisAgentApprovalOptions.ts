@@ -50,13 +50,13 @@ const MAX_LABEL_LENGTH = 300;
 const REGION_LINES = 30;
 
 /** 選択肢の行（`❯ 1. Yes` / `› 1. Yes, proceed (y)` / `  2) No`。枠の縦線 `│` の内側でもよい）。 */
-const OPTION_LINE = /^(?<lead>[\s│┃|]*(?:[❯›>▶]\s*)?)(?<n>[1-9])[.)]\s+(?<label>\S.*)$/;
+const OPTION_LINE = /^(?<lead>[\s\u2502\u2503|]*(?:[\u276F\u203A>\u25B6]\s*)?)(?<n>[1-9])[.)]\s+(?<label>\S.*)$/;
 /** 2 桁以上の番号の行。 */
-const TWO_DIGIT_OPTION_LINE = /^[\s│┃|]*(?:[❯›>▶]\s*)?[1-9][0-9]+[.)]\s+\S/;
+const TWO_DIGIT_OPTION_LINE = /^[\s\u2502\u2503|]*(?:[\u276F\u203A>\u25B6]\s*)?[1-9][0-9]+[.)]\s+\S/;
 /** 行末の枠の縦線。 */
-const TRAILING_BORDER = /\s*[│┃|]\s*$/;
+const TRAILING_BORDER = /\s*[\u2502\u2503|]\s*$/;
 /** 行頭の枠の縦線。 */
-const LEADING_BORDER = /^[\s]*[│┃|]/;
+const LEADING_BORDER = /^[\s]*[\u2502\u2503|]/;
 /** 行末の近道（Codex の `(y)` / `(a)` / `(esc)`、Claude の `(esc)` / `(shift+tab)`）。 */
 const TRAILING_SHORTCUT = /\((?<key>esc|[a-z])\)\s*$/;
 
@@ -172,9 +172,9 @@ export function paradisParseApprovalOptions(screen: string): readonly IParadisAg
  */
 const CODEX_FORM_HEADING = /^\s*Field \d+\/\d+\s*$/;
 /** そのフォームの最初の選択肢（許可）。番号 1 の選択肢が `Allow` でないフォーム（MCP サーバーからの一般の質問）は許可として扱わない。 */
-const CODEX_FORM_ALLOW_OPTION = /^[\s│┃|]*(?:[❯›>▶]\s*)?1[.)]\s+Allow\b/;
+const CODEX_FORM_ALLOW_OPTION = /^[\s\u2502\u2503|]*(?:[\u276F\u203A>\u25B6]\s*)?1[.)]\s+Allow\b/;
 /** 番号 1 の選択肢の行（ラベルは問わない）。 */
-const FIRST_OPTION = /^[\s│┃|]*(?:[❯›>▶]\s*)?1[.)]\s+\S/;
+const FIRST_OPTION = /^[\s\u2502\u2503|]*(?:[\u276F\u203A>\u25B6]\s*)?1[.)]\s+\S/;
 /** フォームの操作説明（空白を除いた小文字。`enter to submit | esc to cancel`）。 */
 const CODEX_FORM_FOOTER = 'entertosubmit|esctocancel';
 /** フォームを探す範囲（下端からの行数）。引数の行の分だけ背が高い。 */
@@ -271,7 +271,7 @@ export function paradisApprovalScreenPiece(detail: string | undefined, agent: 'c
 }
 
 /** 許可の確認の枠の中で、コマンドの上下に引かれる点線（Claude Code 2.1.289 の実画面: `╌╌╌…`）。 */
-const DASHED_RULE_LINE = /^[\s│┃|]*╌{8,}[\s│┃|]*$/;
+const DASHED_RULE_LINE = /^[\s\u2502\u2503|]*\u254C{8,}[\s\u2502\u2503|]*$/;
 /** 理由を言わない定型の行（空白を除いた小文字）。警告として出さない。 */
 const GENERIC_WARNINGS: readonly string[] = ['thiscommandrequiresapproval'];
 /** 警告の行の数と長さの上限（これを超えるものは警告ではなく本文とみなす）。 */
@@ -299,7 +299,7 @@ export function paradisParsePermissionWarning(context: string): string | undefin
 		return undefined;
 	}
 	const body = lines.slice(separator + 1, lines.length - 1)
-		.map(line => line.replace(/^[\s│┃|]+/, '').replace(/[\s│┃|]+$/, ''))
+		.map(line => line.replace(/^[\s\u2502\u2503|]+/, '').replace(/[\s\u2502\u2503|]+$/, ''))
 		.filter(line => line.length > 0);
 	if (body.length === 0 || body.length > MAX_WARNING_LINES) {
 		return undefined;

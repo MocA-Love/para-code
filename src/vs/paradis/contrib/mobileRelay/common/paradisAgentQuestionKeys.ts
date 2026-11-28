@@ -315,7 +315,7 @@ export function paradisCodexMobileApprovalKeys(key: 'y' | 'd', screen: string, p
  * 拒否の選択肢の行（`No, …` で始まり、行末に近道 `(esc)` / `(d)` / `(n)` がある）。行頭の枠（古い Codex の `▌` を含む）・選択の印・番号の後に
  * `No` が来るものだけ（承認の画面の上に残る会話の文、例えば `No match (a)` を拾わない）。
  */
-const DENY_OPTION_LINE = /^[\s│┃|▌]*(?:[❯›>▶]\s*)?(?:[1-9][.)]\s+)?No\b.*\((?<key>esc|[a-z])\)\s*[│┃|]?\s*$/;
+const DENY_OPTION_LINE = /^[\s\u2502\u2503|\u258C]*(?:[\u276F\u203A>\u25B6]\s*)?(?:[1-9][.)]\s+)?No\b.*\((?<key>esc|[a-z])\)\s*[\u2502\u2503|]?\s*$/;
 
 /**
  * Codex の承認の画面から、拒否のキーを選ぶ。画面の下にある番号付きの選択肢の並びから `No, …` の行の近道を読む。

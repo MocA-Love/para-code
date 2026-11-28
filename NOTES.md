@@ -184,6 +184,7 @@ Claude の使用量の取得・アカウントの保存・PC 全体の切り替�
 - git 拡張に upstream の「フォルダの別の場所への切り替え」と warm なリポジトリが入った。Para Code のスペースは複数フォルダのワークスペースなので切り替えの判定には当たらないが、warm なリポジトリは fork の待避の候補から外した
 - 内蔵ブラウザに upstream の JavaScript ダイアログの列（`browserViewDialogs.ts`）、サインインのダイアログ、背景の描画の抑制の管理が入った。fork のエージェントが CDP で答えたダイアログを列から外す（`paradisSettleDialogClosedOutsideQueue`）、エージェントが手にしたタブの抑制と `set_http_credentials` で答えたサインインを upstream が上書き・二重に出さない（`src/vs/platform/browserView/electron-main/paradisAgentHold.ts`）。prompt は fork の代わりの confirm を残し、upstream の `window.prompt` の差し替えは捨てた
 - 補助バーの縦のアクティビティバーは、upstream が auto-hide を全位置に広げたが、fork の従来どおり既定位置では隠さない
+- **1.148 から配布版の workbench の起動バンドル（`workbench.desktop.main.js`）は Latin-1 だけでないとビルドが落ちる**（`build/next/bundle.ts` の `assertOneByteStartupBundle`。U+0100 以上の文字があると Blink がスクリプトを 2 バイトに広げて読み直すため）。`localize` の文字列は nls で外へ出るので対象外だが、正規表現や文字列の中の日本語・罫線・`❯`・`…`・BOM はそのまま残る。fork の 21 ファイル 34 行の正規表現を `\uXXXX` に直した。新しく書く fork のコードでも、workbench に入るファイルでは正規表現・文字列の非 Latin-1 文字を `\u` で書く。`pnpm run gulp vscode-darwin-arm64-min` の esbuild の段で、最初の 1 か所の元のファイルと行が出る
 - 検証: typecheck-client・build の typecheck・git/github 拡張の tsc・valid-layers-check・oxlint・hygiene は通過。Electron の単体テストは fork が触った領域の 1505 ファイルで 21232 passing / 8 failing、8 件は origin/main か素の 1.148.0 でも手元の mac で落ちるもの。test-node は 40033 passing / 8 failing（ソケットのパスの長さ、Linux 専用のタスクボード中継、一時 HOME のパス。いずれも環境）
 
 ## upstream取り込みの記録（2026-11-13、1.146.0）

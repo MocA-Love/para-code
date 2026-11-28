@@ -162,7 +162,7 @@ export function paradisShortcutKeyParts(shortcut: string): string[] {
 	if (shortcut.includes('+')) {
 		return shortcut.split('+');
 	}
-	const match = /^(?<modifiers>[⌃⌥⇧⌘]*)(?<key>.*)$/u.exec(shortcut);
+	const match = /^(?<modifiers>[\u2303\u2325\u21E7\u2318]*)(?<key>.*)$/u.exec(shortcut);
 	return [...(match?.groups?.modifiers ?? ''), match?.groups?.key ?? ''].filter(Boolean);
 }
 

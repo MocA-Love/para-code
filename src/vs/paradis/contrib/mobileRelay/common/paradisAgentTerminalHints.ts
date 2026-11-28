@@ -116,7 +116,7 @@ export class ParadisAgentTerminalHintParser {
 		this.metrics?.onNormalize?.();
 		// Codexは `Working (1m 02s • esc to interrupt)`。旧Claude/Omnara互換として
 		// `esc to interrupt` / `ctrl+b to run in background` を含む末尾も補助対象にする。
-		const codexMatches = [...this.normalizedBuffer.matchAll(/Working\s+\((?<meta>[^)]*?)\s*•\s*esc to interrupt\)/gi)];
+		const codexMatches = [...this.normalizedBuffer.matchAll(/Working\s+\((?<meta>[^)]*?)\s*\u2022\s*esc to interrupt\)/gi)];
 		const codexMeta = codexMatches.at(-1)?.groups?.meta;
 		const activeMarker = codexMeta !== undefined
 			|| /esc to interrupt|ctrl\+b to run in background/i.test(this.normalizedBuffer.slice(-1_000));

@@ -442,7 +442,7 @@ export function paradisCountLines(text: string): number {
 /** ツールの結果がエラーらしいか（is_error が取れない経路の補い。モバイルと同じ規則）。 */
 function looksLikeError(text: string): boolean {
 	const head = text.slice(0, 400);
-	return /^\s*(error|エラー)\b/i.test(head)
+	return /^\s*(error|\u30A8\u30E9\u30FC)\b/i.test(head)
 		|| /\berror\s+TS\d+/.test(head)
 		|| /\b(command not found|no such file or directory|permission denied)\b/i.test(head)
 		|| /\bexit(?:ed with)? code\s*[1-9]/i.test(head);

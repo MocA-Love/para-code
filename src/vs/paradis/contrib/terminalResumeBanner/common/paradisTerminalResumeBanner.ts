@@ -197,7 +197,7 @@ export function paradisResumeBypassFlag(agent: ParadisResumeAgent): string | und
  */
 export function paradisResumeTitleFromTab(title: string): string | undefined {
 	const withoutCommand = paradisOpenCodeTitleText(title) ?? title;
-	const trimmed = withoutCommand.replace(/^[⠀-⣿✀-➿•·●*\s]+/u, '').trim();
+	const trimmed = withoutCommand.replace(/^[\u2800-\u28FF\u2700-\u27BF\u2022·\u25CF*\s]+/u, '').trim();
 	if (trimmed.length === 0
 		|| /^(zsh|bash|fish|sh|pwsh|powershell|cmd|node|claude|claude code|codex|opencode)$/i.test(trimmed)
 		|| paradisOpenCodeTitleCommand(trimmed) === trimmed.toLowerCase()

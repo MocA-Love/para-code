@@ -36,7 +36,7 @@ export function paradisAgentLabel(agent: ParadisAgentKind): string {
  * 新しいアプリは親子で並べたうえで表示のときに外している。通知でも同じ見え方に揃える。
  */
 // allow-any-unicode-next-line
-const WORKTREE_MARK = /^✦\s*/;
+const WORKTREE_MARK = /^\u2726\s*/;
 
 /**
  * タイトル（＝ワークツリー名）を決める。
