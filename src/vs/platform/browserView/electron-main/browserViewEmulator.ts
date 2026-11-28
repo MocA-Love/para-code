@@ -30,6 +30,9 @@ export class BrowserViewEmulator extends Disposable {
 
 	private readonly _onDidChange = this._register(new Emitter<IBrowserDeviceProfile | undefined>());
 	readonly onDidChange: Event<IBrowserDeviceProfile | undefined> = this._onDidChange.event;
+	// PARA-PATCH: tells the fork's Chrome identity when the user picks a user agent (workbench.browser.userAgent), which then wins over it (paradisChromeIdentity.ts)
+	private readonly _paraOnDidChangeBaseUserAgent = this._register(new Emitter<void>());
+	readonly paraOnDidChangeBaseUserAgent: Event<void> = this._paraOnDidChangeBaseUserAgent.event;
 
 	constructor(
 		private readonly browser: BrowserView,
@@ -66,8 +69,17 @@ export class BrowserViewEmulator extends Disposable {
 	 * Sets the user agent used when no device profile overrides it.
 	 * Pass `undefined` to restore the default Electron user agent.
 	 */
+	/** PARA-PATCH: whether the user picked a user agent instead of the tab's default one (see {@link paraOnDidChangeBaseUserAgent}). */
+	get paraHasCustomBaseUserAgent(): boolean {
+		return this._baseUserAgent !== this._defaultUserAgent;
+	}
+
 	setBaseUserAgent(userAgent: string | undefined): void {
+		const paraPrevious = this._baseUserAgent; // PARA-PATCH: see paraOnDidChangeBaseUserAgent
 		this._baseUserAgent = userAgent || this._defaultUserAgent;
+		if (paraPrevious !== this._baseUserAgent) { // PARA-PATCH: see paraOnDidChangeBaseUserAgent
+			this._paraOnDidChangeBaseUserAgent.fire();
+		}
 		if (!this._device?.userAgent && this.browser.webContents.getUserAgent() !== this._baseUserAgent) {
 			this.browser.webContents.setUserAgent(this._baseUserAgent);
 		}

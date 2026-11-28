@@ -21,7 +21,7 @@
 
 import { DisposableStore, IDisposable, toDisposable } from '../../../base/common/lifecycle.js';
 import { localize } from '../../../nls.js';
-import { PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, paradisPromptStandInMessage } from '../common/paradisBrowserViewPrompt.js';
+import { PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, paradisParsePromptStandIn, paradisPromptStandInMessage } from '../common/paradisBrowserViewPrompt.js';
 
 /** Longest message / default value / answer passed on (a page can call prompt() with any string). */
 const PROMPT_TEXT_LIMIT = 10_000;
@@ -168,6 +168,26 @@ export function paradisSettleDialogClosedOutsideQueue(queue: IParadisDialogQueue
 	}
 }
 
+const promptStandIns = new WeakMap<object, ParadisPromptStandIn>();
+
+/**
+ * The dialog to show a person for a JavaScript dialog of a tab (upstream's dialog UI, since 1.148). The confirm that
+ * stands in for a prompt() is shown as a prompt with a text field, with the page's message and default value; every
+ * other dialog is shown as it is. CDP clients still see the confirm, so an agent answers it as before.
+ */
+export function paradisDialogForPerson(dialog: { readonly type: 'alert' | 'confirm' | 'prompt'; readonly message: string; readonly defaultPrompt?: string }): { readonly type: 'alert' | 'confirm' | 'prompt'; readonly message: string; readonly defaultPrompt?: string; readonly standsInForPrompt: boolean } {
+	const prompt = dialog.type === 'confirm' ? paradisParsePromptStandIn(dialog.message) : undefined;
+	return prompt ? { type: 'prompt', message: prompt.message, defaultPrompt: prompt.defaultPrompt, standsInForPrompt: true } : { ...dialog, standsInForPrompt: false };
+}
+
+/**
+ * A person answered the stand-in confirm of `webContents` in upstream's prompt UI: the text they typed is the answer
+ * of the page's prompt() (the confirm itself only carries OK/Cancel back to the page).
+ */
+export function paradisAnswerPromptStandIn(webContents: object, accepted: boolean, text: string | undefined): void {
+	promptStandIns.get(webContents)?.dialogClosed({ result: accepted, userInput: text ?? '' });
+}
+
 /** Wire window.prompt() of a browser view: the preload's two IPCs and the CDP event with the answer. */
 export function paradisAttachPromptStandIn(view: IParadisPromptView, closeWaitMs?: number): IDisposable {
 	const store = new DisposableStore();
@@ -210,7 +230,9 @@ export function paradisAttachPromptStandIn(view: IParadisPromptView, closeWaitMs
 	view.webContents.ipc.on(PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, onBegin);
 	view.webContents.ipc.on(PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, onEnd);
 	view.webContents.debugger.on('message', onMessage);
+	promptStandIns.set(view.webContents, standIn);
 	store.add(toDisposable(() => {
+		promptStandIns.delete(view.webContents);
 		standIn.cancel();
 		if (!view.webContents.isDestroyed()) {
 			view.webContents.ipc.removeListener(PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, onBegin);

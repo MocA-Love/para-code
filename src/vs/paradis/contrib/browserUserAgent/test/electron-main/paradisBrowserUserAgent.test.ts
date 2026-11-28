@@ -144,6 +144,40 @@ suite('ParadisBrowserUserAgent', () => {
 		});
 	});
 
+	test('steps aside while the user picked a user agent with workbench.browser.userAgent, and comes back when it is reset', async () => {
+		const userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36';
+		const session = { getUserAgent: () => userAgent, webRequest: { onBeforeSendHeaders: () => { } } };
+		paradisInstallChromeClientHintHeaders(session as unknown as Session, () => true, Event.None, '150.0.7871.250', false);
+		const sent: string[] = [];
+		const setUserAgent: string[] = [];
+		const onDidChangeBase = store.add(new Emitter<void>());
+		const base = { custom: false };
+		const view: IParadisChromeIdentityView = {
+			webContents: { session, getUserAgent: () => userAgent, setUserAgent: (value: string) => setUserAgent.push(value), isDestroyed: () => false } as unknown as IParadisChromeIdentityView['webContents'],
+			debugger: {
+				knownTargets: new Map(),
+				onSessionCreated: Event.None,
+				onDidDetach: Event.None,
+				sendCommandRaw: async (method, params) => { sent.push(`${method} ${(params as { userAgent: string }).userAgent === '' ? 'cleared' : 'chrome'}`); return {}; },
+			},
+			emulator: { device: undefined, onDidChange: Event.None, get paraHasCustomBaseUserAgent() { return base.custom; }, paraOnDidChangeBaseUserAgent: onDidChangeBase.event },
+		};
+		const native = { platform: 'macOS', platformVersion: '15.6.1', architecture: 'arm', model: '', mobile: false, bitness: '64', wow64: false, formFactors: ['Desktop'] };
+		store.add(paradisAttachChromeIdentity(view, { readNativeHints: async () => native, chromeVersion: '150.0.7871.250' }));
+		await timeout(0);
+		base.custom = true;
+		onDidChangeBase.fire();
+		await timeout(0);
+		base.custom = false;
+		onDidChangeBase.fire();
+		await timeout(0);
+		// the user agent itself is the emulator's to set; the Chrome identity only adds or removes its override
+		assert.deepStrictEqual({ sent, setUserAgent }, {
+			sent: ['Emulation.setUserAgentOverride chrome', 'Emulation.setUserAgentOverride cleared', 'Emulation.setUserAgentOverride chrome'],
+			setUserAgent: [],
+		});
+	});
+
 	test('drops a stale override, keeps Service Worker requests of an emulated device, and follows the setting on open tabs', async () => {
 		let userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36';
 		const paraCodeUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) ParaCode/1.142.0 Chrome/150.0.7871.250 Safari/537.36';

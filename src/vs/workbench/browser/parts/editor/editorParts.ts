@@ -42,6 +42,7 @@ import { EditorPartModalVisibleContext } from '../../../common/contextkeys.js';
 import { ILifecycleService } from '../../../services/lifecycle/common/lifecycle.js';
 import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IEditorTransferVeto, showEditorTransferVeto } from './editorTransferVeto.js';
+import { paradisWaitForRestoredEditor } from '../../../../paradis/contrib/workspaceSwitch/browser/paradisWorkingSetRestoreWait.js'; // PARA-PATCH: see applyWorkingSet
 
 function isInPartGrid(element: Element | null): boolean {
 	return !!element?.closest(`.${PART_GRID_CLASS}`);
@@ -961,7 +962,8 @@ export class EditorParts extends MultiWindowParts<EditorPart, IEditorPartsMement
 
 				// The editors of the new state open without being awaited: focus can only reach
 				// the active editor once it is there.
-				await mostRecentActivePart.activeGroup.whenRestored;
+				// PARA-PATCH: a space switch (preserveAuxiliaryWindows) waits for the restored editor only up to a limit, so a slow viewer or remote file does not hold the switch (paradisWorkingSetRestoreWait.ts)
+				await paradisWaitForRestoredEditor(mostRecentActivePart.activeGroup.whenRestored, options);
 
 				// With preserved focus, only recover focus that is lost or still in an editor
 				// part: the user may have moved it elsewhere while the state was applied.

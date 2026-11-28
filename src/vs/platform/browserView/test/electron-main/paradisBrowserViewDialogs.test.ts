@@ -10,7 +10,7 @@ import { timeout } from '../../../../base/common/async.js';
 import { Emitter } from '../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, paradisParsePromptStandIn, paradisPromptStandInMessage } from '../../common/paradisBrowserViewPrompt.js';
-import { IParadisPromptView, PARADIS_KEEP_PAGE_MAX_MS, ParadisPromptStandIn, paradisArmKeepPage, paradisAttachPromptStandIn, paradisDisarmKeepPage, paradisTakeKeepPage } from '../../electron-main/paradisBrowserViewDialogs.js';
+import { IParadisDialogQueue, IParadisPromptView, PARADIS_KEEP_PAGE_MAX_MS, ParadisPromptStandIn, paradisAnswerPromptStandIn, paradisArmKeepPage, paradisAttachPromptStandIn, paradisDialogForPerson, paradisDisarmKeepPage, paradisSettleDialogClosedOutsideQueue, paradisTakeKeepPage } from '../../electron-main/paradisBrowserViewDialogs.js';
 
 type IpcListener = (event: { returnValue: unknown }, ...args: unknown[]) => void;
 type MessageListener = (event: unknown, method: string, params: unknown) => void;
@@ -176,6 +176,51 @@ suite('paradisBrowserViewDialogs (window.prompt and beforeunload of the built-in
 		const afterDisarm = paradisTakeKeepPage(tab, 10);
 		assert.deepStrictEqual({ neverArmed, otherTab, first, second, kept, expired, unusedDisarm, pastLimit, afterDisarm }, {
 			neverArmed: false, otherTab: false, first: true, second: false, kept: true, expired: false, unusedDisarm: false, pastLimit: false, afterDisarm: false,
+		});
+	});
+	test('a person sees the stand-in confirm as a prompt with a text field (1.148 dialog UI), and the text they type answers the page', () => {
+		const view = new FakeView();
+		store.add(view.onDidDetach);
+		store.add(paradisAttachPromptStandIn(view));
+		const shownConfirm = String(view.send(PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, 'Your name?', 'guest').returnValue);
+		const forPerson = paradisDialogForPerson({ type: 'confirm', message: shownConfirm });
+		paradisAnswerPromptStandIn(view.webContents, true, 'Ada');
+		const typed = view.send(PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, true).returnValue;
+		view.send(PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, 'Your name?', 'guest');
+		paradisAnswerPromptStandIn(view.webContents, true, '');
+		const empty = view.send(PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, true).returnValue;
+		view.send(PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, 'Your name?', 'guest');
+		paradisAnswerPromptStandIn(view.webContents, false, 'ignored');
+		const cancelled = view.send(PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, false).returnValue;
+		assert.deepStrictEqual({
+			forPerson,
+			ordinary: paradisDialogForPerson({ type: 'confirm', message: 'Delete the draft?' }),
+			alert: paradisDialogForPerson({ type: 'alert', message: 'Saved' }),
+			typed, empty, cancelled,
+		}, {
+			forPerson: { type: 'prompt', message: 'Your name?', defaultPrompt: 'guest', standsInForPrompt: true },
+			ordinary: { type: 'confirm', message: 'Delete the draft?', standsInForPrompt: false },
+			alert: { type: 'alert', message: 'Saved', standsInForPrompt: false },
+			typed: 'Ada', empty: 'guest', cancelled: null,
+		});
+	});
+
+	test('a JavaScript dialog a CDP client answered is taken off upstream\'s dialog queue with the same answer, and sign-in and answered ones are left alone', () => {
+		const responses: unknown[] = [];
+		const queueWith = (pendingDialog: IParadisDialogQueue['pendingDialog']): IParadisDialogQueue => ({
+			pendingDialog,
+			respond: (requestId, response) => { responses.push({ requestId, ...response }); return true; },
+		});
+		assert.deepStrictEqual({
+			confirm: paradisSettleDialogClosedOutsideQueue(queueWith({ requestId: 'a', type: 'confirm' }), { result: true, userInput: 'Ada' }),
+			cancelled: paradisSettleDialogClosedOutsideQueue(queueWith({ requestId: 'b', type: 'alert' }), { result: false }),
+			login: paradisSettleDialogClosedOutsideQueue(queueWith({ requestId: 'c', type: 'login' }), { result: true }),
+			// answered through the queue: the head was already taken off
+			empty: paradisSettleDialogClosedOutsideQueue(queueWith(undefined), { result: true }),
+			responses,
+		}, {
+			confirm: true, cancelled: true, login: false, empty: false,
+			responses: [{ requestId: 'a', accept: true, promptText: 'Ada' }, { requestId: 'b', accept: false, promptText: undefined }],
 		});
 	});
 });

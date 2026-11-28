@@ -46,7 +46,7 @@ import { paraNoteBrowserViewFocusRequest } from './paraBrowserViewFocusRequest.j
 import { paradisAttachChromeIdentity } from '../../../paradis/contrib/browserUserAgent/electron-main/paradisChromeIdentity.js';
 import { paradisDeniesExtensionWindowOpen } from '../common/paradisExtensionPageHold.js'; // PARA-PATCH: block window.open of extension pages from agent-held tabs
 // PARA-PATCH: import the fork's window.prompt() stand-in and the beforeunload "keep the page" request (paradisBrowserViewDialogs.ts)
-import { paradisAttachPromptStandIn, paradisTakeKeepPage } from './paradisBrowserViewDialogs.js';
+import { paradisAnswerPromptStandIn, paradisAttachPromptStandIn, paradisDialogForPerson, paradisTakeKeepPage } from './paradisBrowserViewDialogs.js';
 import { paradisEffectiveBackgroundThrottling, paradisIsLoginAnsweredByAgent } from './paradisAgentHold.js'; // PARA-PATCH: what the fork's agent decided for a held tab (paradisAgentHold.ts)
 import { BrowserViewFavicon } from './browserViewFavicon.js';
 import { BrowserViewDialogs } from './browserViewDialogs.js';
@@ -828,9 +828,13 @@ export class BrowserView extends Disposable {
 			}
 			void this.debugger.enableFrameEvents().catch(error => this.logService.error('Failed to watch browser dialog frame', error));
 			const isValid = () => !info.frame.isDestroyed() && !info.frame.detached;
+			const paradisShown = paradisDialogForPerson({ type: info.dialogType, message: info.messageText, defaultPrompt: info.defaultPromptText }); // PARA-PATCH: show the fork's prompt() stand-in as a prompt with a text field (paradisBrowserViewDialogs.ts)
 			this.dialogs.request({
-				type: info.dialogType, origin: getPermissionOrigin(info.frame.url, info.frame.origin), message: info.messageText, defaultPrompt: info.defaultPromptText,
+				type: paradisShown.type, origin: getPermissionOrigin(info.frame.url, info.frame.origin), message: paradisShown.message, defaultPrompt: paradisShown.defaultPrompt,
 			}, response => {
+				if (paradisShown.standsInForPrompt) { // PARA-PATCH: the typed text is the answer of the page's prompt()
+					paradisAnswerPromptStandIn(this.webContents, response.accept, response.promptText);
+				}
 				if (isValid()) {
 					callback(response.accept, response.promptText ?? '');
 				}

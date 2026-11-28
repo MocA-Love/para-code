@@ -1866,6 +1866,8 @@ export default [
 						// PARA-PATCH: editorParts.ts がスペース切り替えで外したエディタを握る参照カウント
 						// (ParadisRetainedEditors) を使うための逆方向 import。この 1 ファイルだけを許可する
 						'vs/paradis/contrib/workspaceSwitch/browser/paradisRetainedEditors.js',
+						// PARA-PATCH: editorParts.ts の applyWorkingSet が、スペース切り替えで行き先のエディタの表示を上限付きで待つ
+						'vs/paradis/contrib/workspaceSwitch/browser/paradisWorkingSetRestoreWait.js',
 						// PARA-PATCH: sidebarPart.ts がスペースのビューの上の題の行を隠す判定 (ParadisSidebarTitle) を
 						// 読むための逆方向 import。この 1 ファイルだけを許可する
 						'vs/paradis/contrib/workspaceSwitch/browser/paradisSidebarTitle.js',
