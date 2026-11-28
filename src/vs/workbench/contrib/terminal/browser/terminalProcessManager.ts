@@ -48,6 +48,7 @@ import { BugIndicatingError } from '../../../../base/common/errors.js';
 import type { MaybePromise } from '../../../../base/common/async.js';
 import { isString } from '../../../../base/common/types.js';
 import { paradisPrepareRestartedTerminalLaunch } from '../../../../paradis/contrib/workspaceSwitch/common/paradisTerminalLaunchPreparers.js'; // PARA-PATCH: start a re-created shell in its own space's folder
+import { paradisIsLiveNonceAttachment, paradisReleaseProcessBeforeStart } from '../../../../paradis/contrib/workspaceSwitch/common/paradisTerminalReleaseBeforeStart.js'; // PARA-PATCH: leave a live terminal attached by its nonce running
 import { IHostService } from '../../../services/host/browser/host.js';
 
 const enum ProcessConstants {
@@ -257,6 +258,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 		this._dimensions.rows = rows;
 
 		let newProcess: ITerminalChildProcess | undefined;
+		let paradisLiveNonceAttachment = false; // PARA-PATCH: see paradisTerminalReleaseBeforeStart.ts
 
 		if (shellLaunchConfig.customPtyImplementation) {
 			this._processType = ProcessType.PsuedoTerminal;
@@ -302,6 +304,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						: await backend.attachToProcess(remoteAttachTarget.id);
 					if (result) {
 						newProcess = result;
+						paradisLiveNonceAttachment = paradisIsLiveNonceAttachment(remoteAttachTarget); // PARA-PATCH: see paradisTerminalReleaseBeforeStart.ts
 						if (this._extEnvironmentVariableCollection) {
 							this._onEnvironmentVariableCollectionChange();
 						}
@@ -364,6 +367,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						: await backend.attachToProcess(attachTarget.id);
 					if (result) {
 						newProcess = result;
+						paradisLiveNonceAttachment = paradisIsLiveNonceAttachment(attachTarget); // PARA-PATCH: see paradisTerminalReleaseBeforeStart.ts
 						if (this._extEnvironmentVariableCollection) {
 							this._onEnvironmentVariableCollectionChange();
 						}
@@ -389,7 +393,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 
 		// If the process was disposed during its creation, shut it down and return failure
 		if (this._isDisposed) {
-			newProcess.shutdown(false);
+			await paradisReleaseProcessBeforeStart(newProcess, paradisLiveNonceAttachment); // PARA-PATCH: leave a live terminal attached by its nonce running (paradisTerminalReleaseBeforeStart.ts)
 			return undefined;
 		}
 
