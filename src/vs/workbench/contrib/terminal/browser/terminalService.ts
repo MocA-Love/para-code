@@ -810,7 +810,7 @@ export class TerminalService extends Disposable implements ITerminalService {
 		} else {
 			// PARA-PATCH: persist the pre-transient title so automatic Codex titles are never saved; save an agent CLI's OSC title as
 			// a sequence title and never overwrite the saved title with a native Claude Code's version-named process (paradisTitleToPersist)
-			const paradisTitle = paradisTitleToPersist({ title: instance.persistentTitle, titleSource: instance.persistentTitleSource, sequence: instance.sequence, processName: instance.processName, shellType: instance.shellType, agentCliShellTypes: TerminalLabelComputer.agentCliShellTypes });
+			const paradisTitle = paradisTitleToPersist(instance, TerminalLabelComputer.agentCliShellTypes);
 			if (paradisTitle) {
 				this._primaryBackend?.updateTitle(instance.persistentProcessId, paradisTitle.title, paradisTitle.titleSource);
 			}

@@ -33,48 +33,58 @@ export function paradisFallbackTabName(processName: string | undefined): string 
 	return paradisIsNativeClaudeVersionName(processName) ? claudeCodeTabName : (processName || '');
 }
 
-/** {@link paradisTitleToPersist} に渡すタブの状態。 */
+/** {@link paradisTitleToPersist} に渡すタブの状態（`ITerminalInstance` の同名のプロパティ）。 */
 export interface IParadisTabTitleState {
+	/** 利用者・API が付けた名前。 */
+	readonly staticTitle?: string;
 	/** 保存の候補の題（一時の題を除いたもの）。 */
-	readonly title: string;
-	readonly titleSource: TitleEventSource;
+	readonly persistentTitle: string;
+	readonly persistentTitleSource: TitleEventSource;
 	/** 最後に受けた OSC タイトル。 */
-	readonly sequence: string | undefined;
+	readonly sequence?: string;
 	/** pty の前面のプロセス名。 */
 	readonly processName: string;
 	/** タブの種別（pty の報告をタブ名の側で直したもの）。 */
 	readonly shellType: TerminalShellType | undefined;
-	/** タブ名を OSC タイトルから取るエージェント CLI の種別（`TerminalLabelComputer.agentCliShellTypes`）。 */
-	readonly agentCliShellTypes: ReadonlySet<GeneralShellType>;
 }
 
-/** pty ホストへ保存する題と、その出どころ。 */
+/** 保存する題と、その出どころ。 */
 export interface IParadisTitleToPersist {
 	readonly title: string;
 	readonly titleSource: TitleEventSource;
 }
 
 /**
- * pty ホストへ保存する題を決める。undefined なら保存しない（前に保存した題を残す）。
+ * 保存する題（pty ホストへの保存と、エディタのターミナルの保存の両方）を決める。`agentCliShellTypes` は
+ * `TerminalLabelComputer.agentCliShellTypes`（タブ名を OSC タイトルから取る種別）。undefined なら、前に保存した題を残す。
  *
- * - エージェント CLI のタブで、題が OSC タイトルそのものなら、出どころを Sequence として保存する。繋ぎ直しでは pty が
- *   プロセス名（Process）を送り直すので、出どころが Process のまま保存すると、次の繋ぎ直しで題が OSC タイトルとして
- *   戻らず（プロセス名の欄に入る）、2 回目の再起動で題が消える。
- * - 出どころがプロセス名で、前面がネイティブ版 Claude Code（版番号の名前）なら保存しない。版番号や代わりの名前で、
- *   前に保存した OSC タイトル（会話の題）を上書きしないため。
- *
- * 利用者が付けた名前（staticTitle）はこの関数より前に、今までどおり保存する。
+ * - 利用者が付けた名前は Api として保存する。繋ぎ直しの直後に Config の出どころで題が付け直される
+ *   （terminalInstance.ts の InitialCwd）ので、出どころをそのまま保存すると、次の起動で手で付けた名前が消える。
+ * - エージェント CLI のタブで、題が OSC タイトルそのものなら、Sequence として保存する。繋ぎ直しでは pty がプロセス名
+ *   （Process）を送り直し、Config でも付け直されるので、出どころのまま保存すると次の繋ぎ直しで題が OSC タイトルとして
+ *   戻らず、2 回目の起動で題が消える。
+ * - それ以外で、前面がネイティブ版 Claude Code（版番号の名前）なら保存しない。版番号や代わりの名前で、前に保存した
+ *   会話の題を上書きしないため。
  */
-export function paradisTitleToPersist(state: IParadisTabTitleState): IParadisTitleToPersist | undefined {
-	if (state.titleSource !== TitleEventSource.Process) {
-		return { title: state.title, titleSource: state.titleSource };
+export function paradisTitleToPersist(state: IParadisTabTitleState, agentCliShellTypes: ReadonlySet<GeneralShellType>): IParadisTitleToPersist | undefined {
+	if (state.staticTitle) {
+		return { title: state.staticTitle, titleSource: TitleEventSource.Api };
 	}
-	const isAgentCli = state.shellType !== undefined && state.agentCliShellTypes.has(state.shellType as GeneralShellType);
-	if (isAgentCli && state.sequence && state.title === state.sequence) {
+	const isAgentCli = state.shellType !== undefined && agentCliShellTypes.has(state.shellType as GeneralShellType);
+	if (isAgentCli && state.sequence && state.persistentTitle === state.sequence) {
 		return { title: state.sequence, titleSource: TitleEventSource.Sequence };
 	}
-	if (paradisIsNativeClaudeVersionName(state.processName)) {
+	if ((state.persistentTitleSource === TitleEventSource.Process || state.persistentTitleSource === TitleEventSource.Config) && paradisIsNativeClaudeVersionName(state.processName)) {
 		return undefined;
 	}
-	return { title: state.title, titleSource: state.titleSource };
+	return { title: state.persistentTitle, titleSource: state.persistentTitleSource };
+}
+
+/**
+ * {@link paradisTitleToPersist} が「保存しない」と決めたときに、エディタのターミナルの保存へ入れる題。エディタの保存は
+ * 毎回すべてを書き直すので、繋ぎ直しのときに受け取った OSC タイトルがあればそれを書き戻す。無ければ undefined
+ * （今までどおりの題を書く）。
+ */
+export function paradisRestoredSequenceTitle(restored: { readonly title: string; readonly titleSource: TitleEventSource } | undefined): IParadisTitleToPersist | undefined {
+	return restored?.titleSource === TitleEventSource.Sequence && restored.title ? { title: restored.title, titleSource: TitleEventSource.Sequence } : undefined;
 }

@@ -10,7 +10,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisIsClaudeProcessName, paradisIsNativeClaudeVersionName } from '../../../../../platform/terminal/common/paradisClaudeProcessName.js';
 import { GeneralShellType, PosixShellType, TerminalShellType, TitleEventSource } from '../../../../../platform/terminal/common/terminal.js';
-import { IParadisTabTitleState, paradisFallbackTabName, paradisShellTypeFromProcessName, paradisTitleToPersist } from '../../common/paradisAgentTabTitleRestore.js';
+import { IParadisTabTitleState, IParadisTitleToPersist, paradisFallbackTabName, paradisRestoredSequenceTitle, paradisShellTypeFromProcessName, paradisTitleToPersist } from '../../common/paradisAgentTabTitleRestore.js';
 
 suite('paradisAgentTabTitleRestore', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -18,8 +18,9 @@ suite('paradisAgentTabTitleRestore', () => {
 	const agentCliShellTypes: ReadonlySet<GeneralShellType> = new Set([GeneralShellType.Claude, GeneralShellType.Codex]);
 	const topic = '✳ Topic';
 
-	function state(title: string, titleSource: TitleEventSource, processName: string, shellType: TerminalShellType | undefined, sequence: string | undefined): IParadisTabTitleState {
-		return { title, titleSource, processName, shellType, sequence, agentCliShellTypes };
+	function persist(persistentTitle: string, persistentTitleSource: TitleEventSource, processName: string, shellType: TerminalShellType | undefined, sequence: string | undefined, staticTitle?: string): IParadisTitleToPersist | undefined {
+		const state: IParadisTabTitleState = { staticTitle, persistentTitle, persistentTitleSource, processName, shellType, sequence };
+		return paradisTitleToPersist(state, agentCliShellTypes);
 	}
 
 	test('recognises only a bare version as a native Claude Code', () => {
@@ -58,31 +59,44 @@ suite('paradisAgentTabTitleRestore', () => {
 		assert.deepStrictEqual([paradisFallbackTabName('2.1.332'), paradisFallbackTabName('zsh'), paradisFallbackTabName(undefined)], ['Claude Code', 'zsh', '']);
 	});
 
-	test('decides the title saved to the pty host', () => {
+	test('decides the saved title', () => {
 		assert.deepStrictEqual({
-			// 繋ぎ直しで pty がプロセス名を送り直した後も、表示している OSC タイトルを Sequence として保存する
-			reattachedClaude: paradisTitleToPersist(state(topic, TitleEventSource.Process, '2.1.332', GeneralShellType.Claude, topic)),
+			// 繋ぎ直しで pty がプロセス名を送り直した後も、Config で付け直された後も、表示している OSC タイトルを Sequence として保存する
+			reattachedClaude: persist(topic, TitleEventSource.Process, '2.1.332', GeneralShellType.Claude, topic),
+			reattachedConfig: persist(topic, TitleEventSource.Config, '2.1.332', GeneralShellType.Claude, topic),
 			// OSC タイトルがまだ無い（または保存が上書き済み）なら、版番号や代わりの名前で前の題を上書きしない
-			nativeWithoutSequence: paradisTitleToPersist(state('Claude Code', TitleEventSource.Process, '2.1.332', GeneralShellType.Claude, undefined)),
-			versionOnly: paradisTitleToPersist(state('2.1.332', TitleEventSource.Process, '2.1.332', undefined, undefined)),
+			nativeWithoutSequence: persist('Claude Code', TitleEventSource.Process, '2.1.332', GeneralShellType.Claude, undefined),
+			nativeConfig: persist('Claude Code', TitleEventSource.Config, '2.1.332', GeneralShellType.Claude, undefined),
+			versionOnly: persist('2.1.332', TitleEventSource.Process, '2.1.332', undefined, undefined),
+			// 手で付けた名前は、Config で付け直された後も Api として保存する
+			manual: persist('Manual name', TitleEventSource.Config, '2.1.332', GeneralShellType.Claude, topic, 'Manual name'),
 			// OSC タイトルを受けた直後はそのまま
-			sequence: paradisTitleToPersist(state(topic, TitleEventSource.Sequence, '2.1.332', GeneralShellType.Claude, topic)),
+			sequence: persist(topic, TitleEventSource.Sequence, '2.1.332', GeneralShellType.Claude, topic),
 			// シェルへ戻ったタブ、エージェントでないタブは今までどおり
-			shell: paradisTitleToPersist(state('zsh', TitleEventSource.Process, 'zsh', PosixShellType.Zsh, topic)),
-			// エージェントでないタブは、題が前の OSC タイトルと同じでも出どころを変えない
-			notAgent: paradisTitleToPersist(state(topic, TitleEventSource.Process, 'vim', undefined, topic)),
+			shell: persist('zsh', TitleEventSource.Process, 'zsh', PosixShellType.Zsh, topic),
+			notAgent: persist(topic, TitleEventSource.Process, 'vim', undefined, topic),
 			// npm 版の Claude（node）でも、表示が OSC タイトルなら Sequence として保存する
-			npmClaude: paradisTitleToPersist(state(topic, TitleEventSource.Process, 'node', GeneralShellType.Claude, topic)),
-			config: paradisTitleToPersist(state('my-project', TitleEventSource.Config, '2.1.332', GeneralShellType.Claude, undefined)),
+			npmClaude: persist(topic, TitleEventSource.Process, 'node', GeneralShellType.Claude, topic),
 		}, {
 			reattachedClaude: { title: topic, titleSource: TitleEventSource.Sequence },
+			reattachedConfig: { title: topic, titleSource: TitleEventSource.Sequence },
 			nativeWithoutSequence: undefined,
+			nativeConfig: undefined,
 			versionOnly: undefined,
+			manual: { title: 'Manual name', titleSource: TitleEventSource.Api },
 			sequence: { title: topic, titleSource: TitleEventSource.Sequence },
 			shell: { title: 'zsh', titleSource: TitleEventSource.Process },
 			notAgent: { title: topic, titleSource: TitleEventSource.Process },
 			npmClaude: { title: topic, titleSource: TitleEventSource.Sequence },
-			config: { title: 'my-project', titleSource: TitleEventSource.Config },
 		});
+	});
+
+	test('writes back only an OSC title restored on reattach when the saved title is kept', () => {
+		assert.deepStrictEqual([
+			paradisRestoredSequenceTitle({ title: topic, titleSource: TitleEventSource.Sequence }),
+			paradisRestoredSequenceTitle({ title: '2.1.332', titleSource: TitleEventSource.Process }),
+			paradisRestoredSequenceTitle({ title: '', titleSource: TitleEventSource.Sequence }),
+			paradisRestoredSequenceTitle(undefined),
+		], [{ title: topic, titleSource: TitleEventSource.Sequence }, undefined, undefined, undefined]);
 	});
 });
