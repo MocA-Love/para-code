@@ -505,7 +505,7 @@ const strErrPronunciationEmpty = (row: number) => localize('paradis.notif.dict.e
 const strErrKatakana = (row: number) => localize('paradis.notif.dict.errKatakana', "行 {0}: 読みはカタカナで入力してください", row);
 
 // allow-any-unicode-next-line
-const KATAKANA_RE = /^[゠-ヿー\s]+$/;
+const KATAKANA_RE = /^[\u30A0-\u30FF\u30FC\s]+$/;
 
 interface IWordRow {
 	uuid: string;

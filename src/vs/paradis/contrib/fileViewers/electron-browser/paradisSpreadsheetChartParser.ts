@@ -167,7 +167,7 @@ function cachedValues(ref: Element | null): { strings: string[]; numbers: (numbe
 
 function richText(el: Element | null): string {
 	const parts: string[] = [];
-	// eslint-disable-next-line no-restricted-syntax -- DOMParser で生成した分離ドキュメントの走査(ライブDOMではない)
+	// eslint-disable-next-line eslint-js/no-restricted-syntax -- DOMParser で生成した分離ドキュメントの走査(ライブDOMではない)
 	for (const t of el ? Array.from(el.getElementsByTagNameNS('*', 't')) : []) {
 		parts.push(t.textContent ?? '');
 	}

@@ -294,7 +294,7 @@ export function paradisSanitizeMobileIconSvg(svg: string): string | undefined {
 		return undefined;
 	}
 	let cleaned = svg
-		.replace(/^﻿/, '')
+		.replace(/^\uFEFF/, '')
 		.replace(/<\?xml[\s\S]*?\?>/gi, '')
 		.replace(/<!DOCTYPE[^>]*>/gi, '');
 	// コメントを消すと前後がつながって新しいコメントができる（`<!<!---->-- -->` など）ので、変わらなくなるまで消す（多くて 8 回。

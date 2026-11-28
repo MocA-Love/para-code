@@ -8,35 +8,24 @@
 import { paradisTerminalIdentityNonce } from '../../../../platform/terminal/common/terminal.js';
 import { IProcessDetails } from '../../../../platform/terminal/common/terminalProcess.js';
 
-/** The parts of a terminal process the release before start uses. */
-export interface IParadisReleasableProcess {
-	shutdown(immediate: boolean): void;
-	detach?(forcePersist?: boolean): Promise<void>;
-}
-
 /**
- * Whether a terminal that attached to a persistent process by its identity nonce must leave the process running when
- * the terminal is disposed before it started. A nonce names a terminal the pty host (or the pty daemon) still runs:
- * a live shell, often an agent's, that the tab only re-attaches to (a window reload, a quick space switch). Upstream
- * (1.148) detaches live attachments and shuts down only what it started; without this, the fork's nonce path shut
- * down the live process.
+ * Whether a terminal attached to a persistent process by a valid identity nonce: a nonce names a terminal the pty
+ * host (or the pty daemon) still runs, a live shell (often an agent's) that the tab only re-attaches to after a window
+ * reload or a quick space switch.
  */
 export function paradisIsLiveNonceAttachment(attachTarget: Pick<IProcessDetails, 'pid' | 'shellIntegrationNonce'> | undefined): boolean {
 	return attachTarget !== undefined && attachTarget.pid > 0 && paradisTerminalIdentityNonce(attachTarget.shellIntegrationNonce) !== undefined;
 }
 
 /**
- * Lets go of a process whose terminal was disposed before it started: a live nonce attachment is detached (the pty
- * host keeps it for the next attach), anything else is shut down as before. A process that cannot detach is shut down.
+ * Whether a terminal disposed before it started must detach the process it attached to (and leave it running) instead
+ * of shutting it down. Upstream (1.148) decides `upstreamLive` from the attach result; the fork also counts an
+ * attachment by its nonce as live. A revived pty (`revived`) is never live: it has not started yet, and only the
+ * disposed terminal would ever have started it, so it is cancelled or shut down as upstream does.
  */
-export async function paradisReleaseProcessBeforeStart(process: IParadisReleasableProcess, liveNonceAttachment: boolean): Promise<void> {
-	if (liveNonceAttachment && process.detach) {
-		try {
-			await process.detach();
-			return;
-		} catch {
-			// fall through: a process that cannot be detached must not outlive its terminal unnoticed
-		}
+export function paradisIsLiveAttachment(upstreamLive: boolean, attachTarget: Pick<IProcessDetails, 'pid' | 'shellIntegrationNonce'> | undefined, revived: boolean | undefined): boolean {
+	if (revived === true) {
+		return false;
 	}
-	process.shutdown(false);
+	return upstreamLive || paradisIsLiveNonceAttachment(attachTarget);
 }

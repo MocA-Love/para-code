@@ -193,7 +193,7 @@ export interface IParadisHibernationComposerBuffer {
 /** Claude Code の入力欄を探す、画面の下からの行数。 */
 const CLAUDE_COMPOSER_SEARCH_LINES = 40;
 /** 入力欄を囲む横線の行。 */
-const CLAUDE_RULE_LINE = /^\s*[─━]{8,}\s*$/;
+const CLAUDE_RULE_LINE = /^\s*[\u2500\u2501]{8,}\s*$/;
 
 /**
  * Claude Code の入力欄が空か。下から、横線の下の `❯` で始まる行（選択肢の `❯ 1.` は除く）を入力欄の始まりとみなし、
@@ -205,7 +205,7 @@ export function paradisClaudeComposerState(buffer: IParadisHibernationComposerBu
 	for (let y = bottom; y >= Math.max(1, bottom - CLAUDE_COMPOSER_SEARCH_LINES); y--) {
 		const line = buffer.getLine(y);
 		const text = line?.translateToString(true) ?? '';
-		if (line === undefined || !/^\s*❯(?!\s*\d+[.)])/.test(text) || !CLAUDE_RULE_LINE.test(buffer.getLine(y - 1)?.translateToString(true) ?? '')) {
+		if (line === undefined || !/^\s*\u276F(?!\s*\d+[.)])/.test(text) || !CLAUDE_RULE_LINE.test(buffer.getLine(y - 1)?.translateToString(true) ?? '')) {
 			continue;
 		}
 		const start = text.indexOf('❯');

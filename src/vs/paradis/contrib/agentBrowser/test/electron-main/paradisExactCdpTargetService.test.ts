@@ -880,7 +880,7 @@ suite('ParadisCdpTargetService exact BrowserView authority', () => {
 		for (const [name, session] of cases) {
 			const current = createTestView();
 			Object.defineProperty(current.view, 'session', { value: session });
-			Object.assign(current.view.webContents, { getURL: () => 'https://example.com/', once: () => undefined, on: () => undefined, removeListener: () => undefined, session: { clearAuthCache: async () => undefined, clearCache: async () => undefined } });
+			Object.assign(current.view.webContents, { getURL: () => 'https://example.com/', once: () => undefined, on: () => undefined, prependListener: () => undefined, removeListener: () => undefined, session: { clearAuthCache: async () => undefined, clearCache: async () => undefined } });
 			const registry = createRegistry({ 'view-1': current.view });
 			const service = new ParadisCdpTargetService(registry.service, () => 'lease-1');
 			const exact = (await service.resolveExactViewDescriptor(1, 'view-1'))!;

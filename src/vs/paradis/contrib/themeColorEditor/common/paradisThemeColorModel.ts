@@ -287,7 +287,7 @@ export function paradisColorGroupOf(colorId: string): string {
 
 /** 空白区切りの語がすべて、ID・説明・グループ名のどれかに含まれるものを残す（大文字小文字は無視）。 */
 export function paradisFilterColorEntries<T extends IParadisColorEntry>(entries: readonly T[], query: string, groupLabel: (group: string) => string): T[] {
-	const terms = query.toLowerCase().split(/[\s、,]+/).filter(term => term.length > 0);
+	const terms = query.toLowerCase().split(/[\s\u3001,]+/).filter(term => term.length > 0);
 	if (!terms.length) {
 		return entries.slice();
 	}

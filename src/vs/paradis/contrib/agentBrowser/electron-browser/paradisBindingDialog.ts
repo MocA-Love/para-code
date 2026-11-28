@@ -467,7 +467,7 @@ export class ParadisBindingDialog extends Disposable {
 	private _reconcileHoverAfterRender(): void {
 		// querySelector is required here to read live :hover pseudo-state; dom.ts h() only builds
 		// elements, it has no equivalent for querying which one the pointer is currently over.
-		// eslint-disable-next-line no-restricted-syntax
+		// eslint-disable-next-line eslint-js/no-restricted-syntax
 		const hoveredRow = this._body.querySelector<HTMLElement>('.pbd-pane-row[data-instance-id]:hover');
 		const raw = hoveredRow?.dataset.instanceId;
 		const instanceId = raw !== undefined ? Number(raw) : Number.NaN;

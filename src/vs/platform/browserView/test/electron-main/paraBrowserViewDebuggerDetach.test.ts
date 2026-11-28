@@ -7,6 +7,7 @@
 
 import assert from 'assert';
 import { EventEmitter } from 'events';
+import { Event } from '../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import type { BrowserView } from '../../electron-main/browserView.js';
 import { BrowserViewDebugger } from '../../electron-main/browserViewDebugger.js';
@@ -34,6 +35,8 @@ suite('BrowserViewDebugger - Para Code detach', () => {
 				getOrCreateDevToolsTargetId: () => 'target-1',
 				isDestroyed: () => false,
 			},
+			// Since 1.148 the debugger follows the view's JavaScript dialogs
+			dialogs: { onDidChangeDialog: Event.None, onDidCloseDialog: Event.None, pendingDialog: undefined },
 		} as unknown as BrowserView;
 		const browserDebugger = new BrowserViewDebugger(view);
 		let detachEvents = 0;

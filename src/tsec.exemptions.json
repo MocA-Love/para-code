@@ -20,7 +20,9 @@
 	],
 	"ban-worker-calls": [
 		"vs/platform/webWorker/browser/webWorkerServiceImpl.ts",
-		"vs/workbench/services/extensions/browser/webWorkerExtensionHost.ts"
+		"vs/workbench/services/extensions/browser/webWorkerExtensionHost.ts",
+		"vs/paradis/contrib/crossJump/browser/paradisPalettePreviewMedia.ts",
+		"vs/paradis/contrib/fileViewers/browser/paradisOfficeDiagnosticEditor.ts"
 	],
 	"ban-worker-importscripts": [
 		"vs/amdX.ts",

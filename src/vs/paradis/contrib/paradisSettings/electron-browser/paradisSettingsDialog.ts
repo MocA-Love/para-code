@@ -2329,7 +2329,7 @@ export class ParadisSettingsArea extends Disposable implements IParadisHubAreaVi
 			const raw = String(value);
 			const description = descriptions?.[index];
 			// 説明があれば短く添える (設定エディタと違い1行なので、先頭の一文だけ)
-			const summary = description?.split(/[。\n]/)[0]?.trim();
+			const summary = description?.split(/[\u3002\n]/)[0]?.trim();
 			// allow-any-unicode-next-line
 			// 生の設定値 (ask / off など) は利用者に意味がないので出さない。
 			// 説明が無いスキーマのときだけ、やむを得ず値そのものを出す。

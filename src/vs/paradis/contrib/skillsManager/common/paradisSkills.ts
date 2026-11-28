@@ -167,7 +167,7 @@ function unquote(value: string): string {
  * 最初の見出し、description が無ければ本文の最初の段落を使う。
  */
 export function paradisParseSkillMetadata(text: string): IParadisSkillMetadata {
-	const normalized = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+	const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 	const match = /^---[ \t]*\n(?<front>[\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(normalized);
 	const fields = new Map<string, string>();
 	if (match?.groups) {

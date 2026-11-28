@@ -7,42 +7,39 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisReleasableProcess, paradisIsLiveNonceAttachment, paradisReleaseProcessBeforeStart } from '../../common/paradisTerminalReleaseBeforeStart.js';
+import { paradisIsLiveAttachment, paradisIsLiveNonceAttachment } from '../../common/paradisTerminalReleaseBeforeStart.js';
 
 suite('paradisTerminalReleaseBeforeStart (a terminal disposed while it attaches)', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	const nonce = '0123456789abcdef0123456789abcdef';
+	const withNonce = { pid: 42, shellIntegrationNonce: nonce };
+	const withoutNonce = { pid: 42, shellIntegrationNonce: '' };
 
 	test('an attachment by a valid nonce to a running process is live; one without a nonce or without a pid is not', () => {
 		assert.deepStrictEqual({
-			nonce: paradisIsLiveNonceAttachment({ pid: 42, shellIntegrationNonce: nonce }),
-			noNonce: paradisIsLiveNonceAttachment({ pid: 42, shellIntegrationNonce: '' }),
+			nonce: paradisIsLiveNonceAttachment(withNonce),
+			noNonce: paradisIsLiveNonceAttachment(withoutNonce),
 			noPid: paradisIsLiveNonceAttachment({ pid: -1, shellIntegrationNonce: nonce }),
 			none: paradisIsLiveNonceAttachment(undefined),
 		}, { nonce: true, noNonce: false, noPid: false, none: false });
 	});
 
-	test('a live nonce attachment is detached and keeps running; anything else, or a failed detach, is shut down', async () => {
-		const run = async (live: boolean, detach: 'ok' | 'fails' | 'missing') => {
-			const calls: string[] = [];
-			const process: IParadisReleasableProcess = {
-				shutdown: immediate => calls.push(`shutdown ${immediate}`),
-				...(detach === 'missing' ? {} : { detach: async () => { calls.push('detach'); if (detach === 'fails') { throw new Error('gone'); } } }),
-			};
-			await paradisReleaseProcessBeforeStart(process, live);
-			return calls;
-		};
+	test('a nonce attachment is detached like upstream\'s live ones, but a revived pty that has not started never is', () => {
 		assert.deepStrictEqual({
-			live: await run(true, 'ok'),
-			started: await run(false, 'ok'),
-			detachFails: await run(true, 'fails'),
-			cannotDetach: await run(true, 'missing'),
+			upstreamLive: paradisIsLiveAttachment(true, withoutNonce, false),
+			nonceLive: paradisIsLiveAttachment(false, withNonce, false),
+			nonceUnknownRevived: paradisIsLiveAttachment(false, withNonce, undefined),
+			revivedWithNonce: paradisIsLiveAttachment(false, withNonce, true),
+			revivedEvenIfUpstreamSaysLive: paradisIsLiveAttachment(true, withNonce, true),
+			started: paradisIsLiveAttachment(false, withoutNonce, false),
 		}, {
-			live: ['detach'],
-			started: ['shutdown false'],
-			detachFails: ['detach', 'shutdown false'],
-			cannotDetach: ['shutdown false'],
+			upstreamLive: true,
+			nonceLive: true,
+			nonceUnknownRevived: true,
+			revivedWithNonce: false,
+			revivedEvenIfUpstreamSaysLive: false,
+			started: false,
 		});
 	});
 });

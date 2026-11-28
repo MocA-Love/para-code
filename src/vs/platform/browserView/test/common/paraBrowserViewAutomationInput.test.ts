@@ -105,6 +105,7 @@ suite('BrowserView automation input', () => {
 		if (process.versions.electron) {
 			this.skip();
 		}
+		// eslint-disable-next-line local/code-layering -- the preload helpers under test are plain functions without Electron imports (since 1.148 oxlint checks dynamic imports too)
 		const { createBrowserViewAutomationKeyPreload } = await import('../../electron-browser/preload-browserView.js');
 		const clock = sinon.useFakeTimers();
 		const ipcRenderer = new TestAutomationIpcRenderer();
@@ -140,6 +141,7 @@ suite('BrowserView automation input', () => {
 		if (process.versions.electron) {
 			this.skip();
 		}
+		// eslint-disable-next-line local/code-layering -- the preload helpers under test are plain functions without Electron imports (since 1.148 oxlint checks dynamic imports too)
 		const { createBrowserViewAutomationKeyPreload } = await import('../../electron-browser/preload-browserView.js');
 		const ipcRenderer = new TestAutomationIpcRenderer();
 		const focusTarget = new TestFocusTarget();

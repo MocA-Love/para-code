@@ -43,25 +43,23 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
+      # Since 1.148 upstream caches the pnpm store instead of node_modules (restore-node-modules was removed), so every job
+      # installs, and the store makes that fast
+      - name: Restore pnpm store cache
         id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-para-ci
-          key-args: "compile $(node -p process.arch)"
+          key-prefix: pnpm-store-para-ci
 
       - name: Install build tools
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: sudo apt update -y && sudo apt install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev
 
       # pnpm runs the root preinstall after installing the dependencies, so download the
       # Electron headers that native modules build against first (same as upstream pr.yml)
       - name: Install Electron headers
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm run preinstall
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: |
           set -e
           for i in {1..5}; do # try 5 times
@@ -77,9 +75,9 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Save node_modules cache
+      - name: Save pnpm store cache
         if: github.event_name != 'pull_request' && steps.cache-node-modules.outputs.cache-hit != 'true'
-        uses: ./.github/actions/save-node-modules
+        uses: ./.github/actions/save-pnpm-store
 
       # Since 1.139 src/tsconfig.base.json reads Electron's typings from .build/typings/electron.d.ts,
       # which postinstall downloads. The node_modules cache skips postinstall and never archives .build/,
@@ -99,10 +97,18 @@ jobs:
       # The runner was shut down (exit 143) about 40 s into tsgo-typecheck on every run, before it could report
       # anything: running core-ci in parallel with hygiene, eslint and the other checks ran the runner out of memory
       #, most likely. Compile and type check first on their own, then run the remaining checks in parallel.
+      # Since 1.148, core-ci builds the three minified bundles (desktop, server, server-web) in parallel after the
+      # type check, which ran this runner out of memory (cancelled about 7 minutes in, right after NLS extraction).
+      # Upstream's PR CI runs core-ci-pr, which stops after out-build; do the same, and bundle only the desktop
+      # workbench on its own below, which keeps the check that its startup bundle stays Latin-1
+      # (assertOneByteStartupBundle, which stopped the first 1.148 release build).
       - name: Compile & type check
-        run: pnpm run core-ci
+        run: pnpm run core-ci-pr
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Bundle the desktop workbench (minified)
+        run: node build/next/index.ts bundle --out out-vscode-min --target desktop --minify --mangle-privates --nls
 
       # hygiene always reports product.json's extensionsGallery (an intentional fork change, see NOTES.md
       # "hygieneチェックとproduct.jsonの既知の衝突"). Pass only when that is the single finding: one such line and
@@ -137,10 +143,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # eslint alone still ran the runner out of memory (shutdown, exit 143) when it shared the runner with the
-      # checks above, so it gets its own step.
-      - name: ESLint
+      # checks above, so it gets its own step. Since 1.148, upstream runs the rules of eslint.config.js with oxlint
+      # (oxlint.config.ts) and removed the eslint script.
+      - name: oxlint
         if: success() || failure()
-        run: pnpm run eslint
+        run: pnpm run oxlint
 
       - name: Check cyclic dependencies
         run: node build/lib/checkCyclicDependencies.ts out-build
@@ -162,27 +169,25 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
+      # Since 1.148 upstream caches the pnpm store instead of node_modules (restore-node-modules was removed), so every job
+      # installs, and the store makes that fast
+      - name: Restore pnpm store cache
         id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-para-ci
-          key-args: "compile $(node -p process.arch)"
+          key-prefix: pnpm-store-para-ci
 
       # pnpm install builds native modules (kerberos needs gssapi.h from libkrb5-dev) whenever the
       # node_modules cache misses, e.g. after pnpm-lock.yaml changes. Same tools as above.
       - name: Install build tools
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: sudo apt update -y && sudo apt install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev
 
       # pnpm runs the root preinstall after installing the dependencies, so download the
       # Electron headers that native modules build against first (same as upstream pr.yml)
       - name: Install Electron headers
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm run preinstall
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
@@ -230,25 +235,23 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
+      # Since 1.148 upstream caches the pnpm store instead of node_modules (restore-node-modules was removed), so every job
+      # installs, and the store makes that fast
+      - name: Restore pnpm store cache
         id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-para-ci
-          key-args: "compile $(node -p process.arch)"
+          key-prefix: pnpm-store-para-ci
 
       - name: Install build tools
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: sudo apt update -y && sudo apt install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev
 
       # pnpm runs the root preinstall after installing the dependencies, so download the
       # Electron headers that native modules build against first (same as upstream pr.yml)
       - name: Install Electron headers
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm run preinstall
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
@@ -361,25 +364,23 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
+      # Since 1.148 upstream caches the pnpm store instead of node_modules (restore-node-modules was removed), so every job
+      # installs, and the store makes that fast
+      - name: Restore pnpm store cache
         id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-para-ci
-          key-args: "compile $(node -p process.arch)"
+          key-prefix: pnpm-store-para-ci
 
       - name: Install build tools
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: sudo apt update -y && sudo apt install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev
 
       # pnpm runs the root preinstall after installing the dependencies, so download the
       # Electron headers that native modules build against first (same as upstream pr.yml)
       - name: Install Electron headers
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm run preinstall
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
@@ -545,21 +546,28 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
+      # Since 1.148 upstream caches the pnpm store instead of node_modules (restore-node-modules was removed), so every job
+      # installs, and the store makes that fast
+      - name: Restore pnpm store cache
         id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: copilot-node_modules-linux
-          key-args: "$(node -p process.platform) $(node -p process.arch)"
+          key-prefix: copilot-pnpm-store-linux
 
-      - name: Install root dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+      # Since 1.148 extensions/copilot is a member of the root workspace (its own lockfile is gone), so install it the
+      # way upstream pr.yml's Copilot jobs do: without scripts, then rebuild and run its postinstall
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter . --filter vscode-eslint-plugin-local --filter copilot-chat --filter @vscode/chat-lib
 
-      - name: Install copilot dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+      - name: Install system packages
+        uses: ./.github/actions/install-linux-packages
+
+      - name: Build copilot dependencies
+        run: pnpm --filter copilot-chat --filter @vscode/chat-lib rebuild
+
+      - name: Run copilot postinstall
         working-directory: extensions/copilot
-        run: pnpm install --frozen-lockfile
+        run: pnpm run postinstall
 
       - name: TypeScript type checking
         working-directory: extensions/copilot

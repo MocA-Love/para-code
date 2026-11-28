@@ -157,6 +157,9 @@ export interface IParadisChromeIdentityView {
 	readonly emulator: {
 		readonly device: { readonly userAgent?: string } | undefined;
 		readonly onDidChange: Event<unknown>;
+		/** The user picked a user agent with `workbench.browser.userAgent` (1.148). It wins over the Chrome identity. */
+		readonly paraHasCustomBaseUserAgent?: boolean;
+		readonly paraOnDidChangeBaseUserAgent?: Event<void>;
 	};
 }
 
@@ -193,8 +196,10 @@ export function paradisAttachChromeIdentity(view: IParadisChromeIdentityView, op
 		state.emulatingViews.delete(view);
 	}));
 
+	/** A user agent the user chose: a device's, or the one of `workbench.browser.userAgent`. The tab then keeps it as it is. */
+	const userPickedUserAgent = () => !!view.emulator.device?.userAgent || view.emulator.paraHasCustomBaseUserAgent === true;
 	const currentParams = async (): Promise<{ userAgent: string; userAgentMetadata?: IParadisUserAgentMetadata } | undefined> => {
-		if (view.emulator.device?.userAgent || !state.isEnabled()) {
+		if (userPickedUserAgent() || !state.isEnabled()) {
 			return { userAgent: '' };
 		}
 		const native = await readNativeHints().catch(() => undefined);
@@ -216,7 +221,7 @@ export function paradisAttachChromeIdentity(view: IParadisChromeIdentityView, op
 	};
 	const applyAll = () => void send([undefined, ...iframeSessions.keys()], ++generation);
 	const noteDevice = () => {
-		if (view.emulator.device?.userAgent) {
+		if (userPickedUserAgent()) {
 			state.emulatingViews.set(view, () => view.webContents.isDestroyed() ? undefined : originOf(view.webContents.getURL()));
 		} else {
 			state.emulatingViews.delete(view);
@@ -234,7 +239,7 @@ export function paradisAttachChromeIdentity(view: IParadisChromeIdentityView, op
 		noteDevice();
 		// upstream の emulator は、端末の UA を外すとタブを作った時点の UA に戻す。その後に「Para Code と名乗る」を
 		// 切り替えていたら古いので、セッションの今の UA にそろえる
-		if (!view.emulator.device?.userAgent && !view.webContents.isDestroyed() && view.webContents.getUserAgent() !== session.getUserAgent()) {
+		if (!userPickedUserAgent() && !view.webContents.isDestroyed() && view.webContents.getUserAgent() !== session.getUserAgent()) {
 			view.webContents.setUserAgent(session.getUserAgent());
 		}
 		applyAll();
@@ -243,12 +248,19 @@ export function paradisAttachChromeIdentity(view: IParadisChromeIdentityView, op
 		if (disposed || view.webContents.isDestroyed()) {
 			return;
 		}
-		if (!view.emulator.device?.userAgent) {
+		if (!userPickedUserAgent()) {
 			// 上書きを外したときに見える、タブ自身の UA もセッションの今の UA にそろえる
 			view.webContents.setUserAgent(session.getUserAgent());
 		}
 		applyAll();
 	}));
+	if (view.emulator.paraOnDidChangeBaseUserAgent) {
+		// 利用者が UA を選んだ・戻したら、上書きを外す・付け直す（UA そのものは upstream の emulator が当てる）
+		store.add(view.emulator.paraOnDidChangeBaseUserAgent(() => {
+			noteDevice();
+			applyAll();
+		}));
+	}
 	store.add(view.debugger.onDidDetach(() => {
 		iframeSessions.clearAndDisposeAll();
 		// 切れたときは付けた上書きも消えている。同じ処理の中で付け直すと切断の後始末と競るので、後で付け直す

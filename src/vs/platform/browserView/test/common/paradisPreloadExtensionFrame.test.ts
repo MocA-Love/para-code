@@ -18,6 +18,7 @@ suite('ParadisPreloadExtensionFrame', () => {
 		if (process.versions.electron) {
 			this.skip();
 		}
+		// eslint-disable-next-line local/code-layering -- the preload helpers under test are plain functions without Electron imports (since 1.148 oxlint checks dynamic imports too)
 		const { paradisIsEmbeddedExtensionFrame } = await import('../../electron-browser/preload-browserView.js');
 		const extension = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
 		assert.deepStrictEqual([
@@ -38,6 +39,7 @@ suite('ParadisPreloadExtensionFrame', () => {
 		if (process.versions.electron) {
 			this.skip();
 		}
+		// eslint-disable-next-line local/code-layering -- the preload helpers under test are plain functions without Electron imports (since 1.148 oxlint checks dynamic imports too)
 		const { paradisIsBrowserExtensionWindow, PARADIS_BROWSER_EXTENSION_WINDOW_QUERY } = await import('../../electron-browser/preload-browserView.js');
 		const asked: string[] = [];
 		const answer = (value: unknown) => (channel: string) => {

@@ -100,7 +100,7 @@ export const PARADIS_PALETTE_PREVIEW_HTML_CSP = `default-src 'none'; style-src '
 export function paradisPalettePreviewHtmlDocument(html: string): string {
 	const head = `<meta http-equiv="Content-Security-Policy" content="${PARADIS_PALETTE_PREVIEW_HTML_CSP}"><style>:where(html){color-scheme:light;background:Canvas;color:CanvasText;overflow:hidden}</style>`;
 	const body = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
-	const doctype = /^﻿?\s*<!doctype[^>]*>/i.exec(body);
+	const doctype = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(body);
 	return doctype ? doctype[0] + head + body.slice(doctype[0].length) : head + body;
 }
 

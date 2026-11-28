@@ -84,7 +84,7 @@ function buildSecretPatterns(marker: string): readonly [RegExp, string][] {
 		[/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, marker],
 		// 中継が長い文を切り詰めたとき（末尾が省略記号）、境目で既知の接頭辞の断片だけが残っていれば伏せる
 		[new RegExp(`\\b${KNOWN_TOKEN_PREFIXES}[A-Za-z0-9_-]{0,256}(?=\\u2026$)`, 'g'), marker],
-		[/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{0,256}(?=…$)/gi, `$1 ${marker}`],
+		[/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{0,256}(?=\u2026$)/gi, `$1 ${marker}`],
 	];
 }
 

@@ -38,7 +38,7 @@ export interface IParadisChangelogRelease {
 	readonly sections: readonly IParadisChangelogSection[];
 }
 
-const RELEASE_HEADING_RE = /^##\s+paracode-(\d+)\s*(?:[（(]\s*([^）)]*?)\s*[）)])?\s*$/;
+const RELEASE_HEADING_RE = /^##\s+paracode-(\d+)\s*(?:[\uFF08(]\s*([^\uFF09)]*?)\s*[\uFF09)])?\s*$/;
 const SECTION_HEADING_RE = /^###\s+(.+?)\s*$/;
 const ITEM_RE = /^[-*]\s+(.+)$/;
 /** カテゴリの見出しが無い版の項目をまとめるカテゴリ名。 */

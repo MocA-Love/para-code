@@ -22,7 +22,7 @@ import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryD
  * これを唯一の真実として参照する。ターミナルはユーザー操作で生成されるためクラス付与(BlockStartup)より必ず後で、判定は安定する。
  */
 export function isParadisTransparentActive(): boolean {
-	// eslint-disable-next-line no-restricted-syntax -- ワークベンチルートに付与された既存クラスの有無を読むだけで、要素構築ではない
+	// eslint-disable-next-line eslint-js/no-restricted-syntax -- ワークベンチルートに付与された既存クラスの有無を読むだけで、要素構築ではない
 	return mainWindow.document.querySelector(`.monaco-workbench.${PARADIS_TRANSPARENT_CLASS}`) !== null;
 }
 

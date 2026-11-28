@@ -83,7 +83,8 @@ export class ParadisCopilotUtilityService {
 		try {
 			const text = await this.copilotApiService.utilityChatCompletion(
 				request.githubToken,
-				{ messages, ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}) },
+				// telemetry is required since 1.148; this channel's CopilotApiService uses NullTelemetryService, so nothing is sent
+				{ messages, ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}), telemetry: { source: 'git-branch' } },
 				{ signal: abort.signal },
 			);
 			return { text };

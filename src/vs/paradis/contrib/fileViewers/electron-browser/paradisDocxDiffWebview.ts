@@ -537,7 +537,7 @@ export function paradisDocxDiffWebviewMain(ctx: IParadisDocxDiffWebviewContext, 
  */
 export function paradisDocxDiffWebviewBoot(ctx: IParadisDocxDiffWebviewContext, main: typeof paradisDocxDiffWebviewMain, astHelpers: typeof paradisDocxDiffAstHelpers): void {
 
-	/* eslint-disable no-restricted-globals, no-restricted-syntax */
+	/* eslint-disable no-restricted-globals, eslint-js/no-restricted-syntax */
 
 	// この関数は webview の iframe の中で動くので `window` は1つしか無く、
 	// dom.ts のヘルパ（h() や DOM.getWindow）も持ち込めない。
@@ -626,7 +626,7 @@ export function paradisDocxDiffWebviewBoot(ctx: IParadisDocxDiffWebviewContext, 
 	};
 	main(ctx, host, astHelpers(ctx));
 
-	/* eslint-enable no-restricted-globals, no-restricted-syntax */
+	/* eslint-enable no-restricted-globals, eslint-js/no-restricted-syntax */
 }
 
 /** webview に渡す定数を組み立てる。 */

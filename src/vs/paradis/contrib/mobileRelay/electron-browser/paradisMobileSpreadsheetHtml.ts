@@ -131,7 +131,7 @@ class InlineStyleDeduper {
 	private readonly classByStyle = new Map<string, string>();
 
 	apply(root: HTMLElement): void {
-		// eslint-disable-next-line no-restricted-syntax -- 自前構築した測定ホスト内DOMの全style付き要素の列挙(ライブDOMではない)
+		// eslint-disable-next-line eslint-js/no-restricted-syntax -- 自前構築した測定ホスト内DOMの全style付き要素の列挙(ライブDOMではない)
 		const els = root.querySelectorAll('[style]');
 		const counts = new Map<string, number>();
 		els.forEach(el => {
@@ -264,7 +264,7 @@ const PROGRESSIVE_ROW_CHUNK = 250;
  * テーブルの実高と合わないため、呼び出し側で全行追記完了まで非表示にする。
  */
 function splitRowsForProgressiveReveal(wrap: HTMLElement, doc: Document): boolean {
-	// eslint-disable-next-line no-restricted-syntax -- 自前構築した測定ホスト内DOM(テーブル1つ)のtbody取得(ライブDOMではない)
+	// eslint-disable-next-line eslint-js/no-restricted-syntax -- 自前構築した測定ホスト内DOM(テーブル1つ)のtbody取得(ライブDOMではない)
 	const tbody = wrap.querySelector('tbody');
 	if (!tbody || tbody.children.length <= PROGRESSIVE_ROW_WINDOW + PROGRESSIVE_ROW_CHUNK) {
 		return false;

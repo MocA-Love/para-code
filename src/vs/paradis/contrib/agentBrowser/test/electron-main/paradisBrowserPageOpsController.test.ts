@@ -112,7 +112,7 @@ class FakeTarget implements IParadisPageOpsTarget {
 		getTitle: () => 'Example',
 		getZoomFactor: () => this.zoom,
 		once: (_event: 'destroyed', listener: () => void) => { this.destroyedListeners.add(listener); },
-		on: (_event: 'login', listener: ParadisLoginListener) => { this.loginListeners.add(listener); },
+		prependListener: (_event: 'login', listener: ParadisLoginListener) => { this.loginListeners.add(listener); },
 		removeListener: (event: 'destroyed' | 'login', listener: (() => void) | ParadisLoginListener) => {
 			if (event === 'login') {
 				this.loginListeners.delete(listener as ParadisLoginListener);

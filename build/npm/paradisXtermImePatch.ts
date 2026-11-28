@@ -21,8 +21,8 @@ import { createRequire } from 'module';
  * IME に関係する src/ の差分だけを `paradisXtermIme/xterm-ime.patch` に置いてある。
  *
  * **npm の配布物の lib/ は1行に縮められたバンドルなので、差分をそのまま当てられない。** Orca の
- * パッチは beta.303 用にビルドし直したバンドルを丸ごと含んでいて、beta.304 には使えない。
- * そこで配布物に同梱されている src/（beta.304 のソース）へ差分を当て、esbuild でバンドルし直して
+ * パッチは beta.303 用にビルドし直したバンドルを丸ごと含んでいて、ほかの版には使えない。
+ * そこで配布物に同梱されている src/（いまは beta.337 のソース。1.148 の取り込みで beta.304 から上げ、同じ差分が当たることを確かめた）へ差分を当て、esbuild でバンドルし直して
  * lib/xterm.js（UMD。レンダラが `importAMDNodeModule` で読むもの）と lib/xterm.mjs を置き換える。
  *
  * - 対象の版（{@link PARADIS_XTERM_IME_TARGET_VERSION}）以外には当てない。xterm を上げたら、
@@ -35,7 +35,7 @@ import { createRequire } from 'module';
  * - 作り直したバンドルの先頭に Orca の MIT の表示を入れる（ThirdPartyNotices.txt にも載せてある）
  * - 当てたかどうかは lib/xterm.js の先頭の印で見る。npm が入れ直せば印ごと消えるので、また当たる
  */
-export const PARADIS_XTERM_IME_TARGET_VERSION = '6.1.0-beta.304';
+export const PARADIS_XTERM_IME_TARGET_VERSION = '6.1.0-beta.337';
 
 // 版を上げると、印の違う（前の版で作り直した）バンドルも作り直す
 const MARKER = '/* PARA-CODE: xterm IME patch v2 (build/npm/paradisXtermImePatch.ts) */';

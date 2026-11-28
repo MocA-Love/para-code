@@ -660,7 +660,7 @@ export class ParadisNotificationSettingsArea extends Disposable implements IPara
 			let hits = 0;
 			// 絞り込みの対象は、それぞれ別のセクションクラスが自分の都合で描き直している要素群。
 			// ここは作り手ではなく横断して掃くだけなので、参照を持ち回るのではなくセレクタで拾う。
-			// eslint-disable-next-line no-restricted-syntax
+			// eslint-disable-next-line eslint-js/no-restricted-syntax
 			for (const unit of el.querySelectorAll(FILTERABLE_SELECTOR)) {
 				const hit = !query || keywords.includes(query) || (unit.textContent ?? '').toLowerCase().includes(query);
 				unit.classList.toggle('row-hidden', !hit);

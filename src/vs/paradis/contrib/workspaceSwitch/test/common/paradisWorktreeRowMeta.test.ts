@@ -28,7 +28,7 @@ suite('ParadisWorktreeRowMeta', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	const presence = (overrides: Partial<IParadisWorktreeMetaPresence> = {}): IParadisWorktreeMetaPresence =>
-		({ pr: false, origin: false, issues: false, diff: false, notes: false, promptCache: false, ...overrides });
+	({ pr: false, origin: false, issues: false, diff: false, notes: false, promptCache: false, ...overrides });
 
 	test('row height follows whether a visible meta item is actually present', () => {
 		const defaults = PARADIS_DEFAULT_WORKTREE_ROW_META;

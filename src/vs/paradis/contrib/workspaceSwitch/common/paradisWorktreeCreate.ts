@@ -901,7 +901,7 @@ export function paradisToWorktreeTitle(text: string | undefined): string | undef
 	}
 	// 引用符と Markdown の強調は、モデルが勝手に付けるだけで見出しの一部ではない。
 	// allow-any-unicode-next-line
-	const undecorated = stripUnsafeTitleCharacters(firstLine).replace(/^[\s"'`*_#「『]+|[\s"'`*_」』]+$/g, '');
+	const undecorated = stripUnsafeTitleCharacters(firstLine).replace(/^[\s"'`*_#\u300C\u300E]+|[\s"'`*_\u300D\u300F]+$/g, '');
 	const collapsed = undecorated.replace(/\s+/g, ' ').trim();
 	if (!collapsed) {
 		return undefined;

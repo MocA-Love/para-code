@@ -223,7 +223,7 @@ class ParadisPtyDaemonStatusBarContribution extends Disposable implements IWorkb
 	 * 属性で突き合わせる。
 	 */
 	private findAnchor(): HTMLElement | undefined {
-		// eslint-disable-next-line no-restricted-syntax -- 既存のステータスバー項目を読むだけで、要素の構築ではない
+		// eslint-disable-next-line eslint-js/no-restricted-syntax -- 既存のステータスバー項目を読むだけで、要素の構築ではない
 		const items = this.layoutService.activeContainer.querySelectorAll('.statusbar-item');
 		for (const item of items) {
 			if (item.id === ENTRY_ID) {

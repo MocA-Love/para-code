@@ -553,7 +553,7 @@ export class ParadisSyntaxColorView extends Disposable {
 		dom.clearNode(this.items);
 		this.rows.length = 0;
 		this.renderedShape = this.listShape();
-		const terms = this.searchInput.value.toLowerCase().split(/[\s、,]+/).filter(term => term.length > 0);
+		const terms = this.searchInput.value.toLowerCase().split(/[\s\u3001,]+/).filter(term => term.length > 0);
 		const matches = (...texts: string[]) => {
 			const haystack = texts.join('\n').toLowerCase();
 			return terms.every(term => haystack.includes(term));

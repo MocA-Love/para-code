@@ -5,8 +5,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import * as eslint from 'eslint';
-import type * as ESTree from 'estree';
+import type { Context, CreateRule, ESTree, RuleMeta, Visitor } from '@oxlint/plugins';
 
 /**
  * Para Code (Q617): inside src/vs/paradis, confirmations go through the fork's `IParadisDialogService.confirm`
@@ -18,16 +17,16 @@ import type * as ESTree from 'estree';
  * `accessor.get(IDialogService).confirm(...)`. Other `confirm` methods (`this.confirm`, `closeHandler.confirm`, the
  * fork's `paradisDialogService.confirm`) are not reported.
  */
-export default new class ParadisNoUpstreamConfirm implements eslint.Rule.RuleModule {
+export default new class ParadisNoUpstreamConfirm implements CreateRule {
 
-	readonly meta: eslint.Rule.RuleMetaData = {
+	readonly meta: RuleMeta = {
 		messages: {
 			upstreamConfirm: 'Use IParadisDialogService.confirm (vs/paradis/contrib/confirmDialog/browser/paradisDialogService.ts) instead of IDialogService.confirm, which shows the native macOS sheet.',
 		},
 		schema: false,
 	};
 
-	create(context: eslint.Rule.RuleContext): eslint.Rule.RuleListener {
+	create(context: Context): Visitor {
 
 		function isUpstreamDialogService(node: ESTree.Node): boolean {
 			if (node.type === 'Identifier') {

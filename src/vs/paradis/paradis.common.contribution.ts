@@ -77,3 +77,5 @@ import './contrib/computerUse/browser/paradisComputerUseSettings.contribution.js
 import './contrib/taskBoard/browser/paradisTaskBoardSettings.contribution.js';
 import './contrib/findWidget/browser/paradisFindWidget.contribution.js';
 import './contrib/quickInputPosition/browser/paradisQuickInputPosition.contribution.js';
+// GitHub のポーリングを背面の窓で止めるための窓の状態（1.148 から通常ウィンドウにも Agents のポーリングが載ったため）
+import './contrib/githubPolling/browser/paradisGithubWindowActivity.contribution.js';

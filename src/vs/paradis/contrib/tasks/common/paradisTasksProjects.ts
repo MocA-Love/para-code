@@ -215,8 +215,8 @@ export interface IParadisTasksRoadmap {
 	readonly today?: number;
 }
 
-const START_NAMES = /^(start|begin|開始|着手|開始日|start date)/i;
-const END_NAMES = /^(end|target|due|finish|deadline|終了|期限|締切|完了予定|target date|end date|due date)/i;
+const START_NAMES = /^(start|begin|\u958B\u59CB|\u7740\u624B|\u958B\u59CB\u65E5|start date)/i;
+const END_NAMES = /^(end|target|due|finish|deadline|\u7D42\u4E86|\u671F\u9650|\u7DE0\u5207|\u5B8C\u4E86\u4E88\u5B9A|target date|end date|due date)/i;
 
 /**
  * ロードマップに使う欄を選ぶ。GitHub はロードマップの日付の欄をビューの設定に持つが、API では読めないので、

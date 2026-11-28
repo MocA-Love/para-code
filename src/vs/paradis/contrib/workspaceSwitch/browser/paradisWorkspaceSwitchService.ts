@@ -1344,7 +1344,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 		let movedKey: string | undefined;
 		try {
 			markParadisManagedWorkspaceWindow();
-			await this.workspaceEditingService.updateFolders(0, folders.length, [{ uri }]);
+			await this.workspaceEditingService.updateFolders(0, folders.length, [{ uri }], { force: true });
 			this.assertFoldersUpdatedTo(stateKey, uri);
 			this.setActiveEntry(stateKey, uri);
 			await this.editorScopeService.commitSwitch(stateKey, uri);
@@ -2061,7 +2061,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 					}));
 					try {
 						await timePhase('update_folders',
-							() => this.workspaceEditingService.updateFolders(0, folders.length, [{ uri }]));
+							() => this.workspaceEditingService.updateFolders(0, folders.length, [{ uri }], { force: true }));
 					} finally {
 						// onWillChange まで届かなかった回 (失敗・folders が変わらなかった) も、届いた境目までは送る。
 						folderUpdateAttributes ??= folderUpdateTrace.summarize(undefined);
@@ -2120,7 +2120,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 						async () => {
 							const currentFolders = this.contextService.getWorkspace().folders;
 							if (previousUri && (currentFolders.length !== 1 || !isEqual(currentFolders[0].uri, previousUri))) {
-								await this.workspaceEditingService.updateFolders(0, currentFolders.length, [{ uri: previousUri }]);
+								await this.workspaceEditingService.updateFolders(0, currentFolders.length, [{ uri: previousUri }], { force: true });
 							}
 						},
 						async () => {

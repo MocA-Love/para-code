@@ -12,9 +12,10 @@ import type { SerializeAddon as SerializeAddonType } from '@xterm/addon-serializ
 import type { ImageAddon as ImageAddonType } from '@xterm/addon-image';
 import type { ClipboardAddon as ClipboardAddonType } from '@xterm/addon-clipboard';
 import * as dom from '../../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../../base/browser/window.js';
 import { IXtermCore } from '../xterm-private.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
-import { Disposable, DisposableStore, MutableDisposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { IEditorOptions } from '../../../../../editor/common/config/editorOptions.js';
 import { IShellIntegration, ITerminalLogService, TerminalSettingId, type IDecorationAddon } from '../../../../../platform/terminal/common/terminal.js';
 import { ITerminalFont, ITerminalConfiguration } from '../../common/terminal.js';
@@ -60,7 +61,7 @@ import { paradisZoomTerminalFont } from '../../../../../paradis/contrib/terminal
 import { reportParadisDiagnosticError } from '../../../../../paradis/contrib/sentry/common/paradisSentryDiagnostics.js';
 import { LayoutSettings } from '../../../../services/layout/browser/layoutService.js';
 import { ILifecycleService } from '../../../../services/lifecycle/common/lifecycle.js';
-import { updateTerminalFontRendering } from './terminalFontRendering.js';
+import { ensureCanvasFontLeadingWhitespaceFix, updateTerminalFontRendering } from './terminalFontRendering.js';
 
 const enum RenderConstants {
 	SmoothScrollDuration = 125
@@ -568,7 +569,7 @@ export class XtermTerminal extends Disposable implements IXtermTerminal, IDetach
 		this._attached = { container, options };
 		this._paradisHiddenGpu.observe(this.raw.element); // PARA-PATCH: watch whether this terminal is on screen (see _paradisHiddenGpu)
 		// Screen must be created at this point as xterm.open is called
-		// eslint-disable-next-line no-restricted-syntax
+		// eslint-disable-next-line eslint-js/no-restricted-syntax
 		return this._attached?.container.querySelector('.xterm-screen')!;
 	}
 
@@ -783,6 +784,10 @@ export class XtermTerminal extends Disposable implements IXtermTerminal, IDetach
 		return this._paradisHiddenGpu.releasedFont ?? paradisZoomTerminalFont(this, this._terminalConfigurationService.getFont(dom.getWindow(this.raw.element), this._core), this._core);
 	}
 
+	setBufferLineWrapped(lineIndex: number, isWrapped: boolean): void {
+		this._core._bufferService.buffer.setWrapped(lineIndex, isWrapped);
+	}
+
 	getLongestViewportWrappedLineLength(): number {
 		let maxLineLength = 0;
 		for (let i = this.raw.buffer.active.length - 1; i >= this.raw.buffer.active.viewportY; i--) {
@@ -881,6 +886,10 @@ export class XtermTerminal extends Disposable implements IXtermTerminal, IDetach
 
 	reset(): void {
 		this.raw.reset();
+	}
+
+	registerOscHandler(ident: number, callback: (data: string) => boolean | Promise<boolean>): IDisposable {
+		return this.raw.parser.registerOscHandler(ident, callback);
 	}
 
 	hasSelection(): boolean {
@@ -1026,6 +1035,7 @@ export class XtermTerminal extends Disposable implements IXtermTerminal, IDetach
 			customGlyphs
 		});
 		this._webglWindow = dom.getWindow(this.raw.element);
+		ensureCanvasFontLeadingWhitespaceFix(mainWindow);
 		try {
 			this.raw.loadAddon(this._webglAddon);
 			// PARA-PATCH: make the WebGL renderer honor the theme background alpha when window transparency is active (fork-owned, see vs/paradis)
@@ -1290,7 +1300,7 @@ export class XtermTerminal extends Disposable implements IXtermTerminal, IDetach
 		}
 	}
 
-	// eslint-disable-next-line @typescript-eslint/naming-convention
+	// eslint-disable-next-line ts-eslint-js/naming-convention
 	_writeText(data: string): void {
 		this.raw.write(data);
 	}

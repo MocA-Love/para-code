@@ -260,7 +260,7 @@ suite('Paradis Layout Presets - identity', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	const resolved = (definition: { id?: string; name: string; root: IParadisLayoutNode[] }, sourceIndex: number): IParadisResolvedLayoutPreset =>
-		({ ...definition, sourceIndex, key: definition.id ?? `#${sourceIndex}` });
+	({ ...definition, sourceIndex, key: definition.id ?? `#${sourceIndex}` });
 
 	test('並び替えられていても id で本人を見つける', () => {
 		const preset = resolved({ id: 'a', name: '開発', root: [empty()] }, 0);

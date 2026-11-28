@@ -3,12 +3,15 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { screen, WebContentsView, webContents } from 'electron';
+import { nativeImage, screen, WebContentsView, webContents } from 'electron';
+import { randomUUID } from 'crypto';
 // PARA-PATCH: MutableDisposable/toDisposable for the deferred focus hand-back below
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../base/common/lifecycle.js';
 import { Emitter, Event } from '../../../base/common/event.js';
 import { VSBuffer } from '../../../base/common/buffer.js';
-import { IBrowserViewAudience, IBrowserViewBounds, IBrowserViewDevToolsStateEvent, IBrowserViewFocusEvent, IBrowserViewKeyDownEvent, IBrowserViewState, IBrowserViewNavigationEvent, IBrowserViewLoadingEvent, IBrowserViewLoadError, IBrowserViewTitleChangeEvent, IBrowserViewFaviconChangeEvent, IBrowserViewCaptureScreenshotOptions, IBrowserViewFindInPageOptions, IBrowserViewFindInPageResult, IBrowserViewVisibilityEvent, browserViewIsolatedWorldId, browserZoomFactors, browserZoomDefaultIndex, IBrowserViewOwner, IBrowserViewEditorOpenOptions, IBrowserViewPermissionRequestEvent, equalsBrowserViewAudience, isBrowserViewAssociatedResourceNavigation, matchesBrowserViewAudience, IBrowserViewHost, BrowserViewPresentation, getBrowserViewPopupAction } from '../common/browserView.js';
+import { Schemas } from '../../../base/common/network.js';
+import { BrowserViewDevToolsDockSide, composeDevToolsScreenshot } from '../common/browserViewCompositor.js';
+import { IBrowserViewAudience, IBrowserViewBounds, IBrowserViewDevToolsStateEvent, IBrowserViewFocusEvent, IBrowserViewKeyDownEvent, IBrowserViewState, IBrowserViewNavigationEvent, IBrowserViewLoadingEvent, IBrowserViewLoadError, IBrowserViewTitleChangeEvent, IBrowserViewFaviconChangeEvent, IBrowserViewCaptureScreenshotOptions, IBrowserViewFindInPageOptions, IBrowserViewFindInPageResult, IBrowserViewVisibilityEvent, browserViewIsolatedWorldId, browserZoomFactors, browserZoomDefaultIndex, IBrowserViewOwner, IBrowserViewEditorOpenOptions, IBrowserViewPermissionRequestEvent, equalsBrowserViewAudience, isBrowserViewAssociatedResourceNavigation, remoteUrlToFileUrl, matchesBrowserViewAudience, IBrowserViewHost, BrowserViewPresentation, getBrowserViewPopupAction, BROWSER_REMOTE_FILE_SCHEMES, getBrowserViewPathComparer, getBrowserViewAuthenticationOrigin } from '../common/browserView.js';
 import { BrowserViewEmulator } from './browserViewEmulator.js';
 import { paraBrowserViewZoomShrink, paraSetBrowserViewUserZoom } from './paraBrowserViewZoom.js'; // PARA-PATCH: per-tab browser zoom (paraBrowserViewZoom.ts)
 import { BrowserViewInspector } from './browserViewInspector.js';
@@ -43,7 +46,12 @@ import { paraNoteBrowserViewFocusRequest } from './paraBrowserViewFocusRequest.j
 import { paradisAttachChromeIdentity } from '../../../paradis/contrib/browserUserAgent/electron-main/paradisChromeIdentity.js';
 import { paradisDeniesExtensionWindowOpen } from '../common/paradisExtensionPageHold.js'; // PARA-PATCH: block window.open of extension pages from agent-held tabs
 // PARA-PATCH: import the fork's window.prompt() stand-in and the beforeunload "keep the page" request (paradisBrowserViewDialogs.ts)
-import { paradisAttachPromptStandIn, paradisTakeKeepPage } from './paradisBrowserViewDialogs.js';
+import { paradisAnswerPromptStandIn, paradisAttachPromptStandIn, paradisDialogForPerson, paradisTakeKeepPage } from './paradisBrowserViewDialogs.js';
+import { paradisEffectiveBackgroundThrottling, paradisIsLoginAnsweredByAgent } from './paradisAgentHold.js'; // PARA-PATCH: what the fork's agent decided for a held tab (paradisAgentHold.ts)
+import { BrowserViewFavicon } from './browserViewFavicon.js';
+import { BrowserViewDialogs } from './browserViewDialogs.js';
+import { RunOnceScheduler } from '../../../base/common/async.js';
+import { getPermissionOrigin } from './browserSessionPermissions.js';
 
 enum NewPageLocation {
 	Foreground = 'foreground',
@@ -57,11 +65,12 @@ enum NewPageLocation {
  */
 export class BrowserView extends Disposable {
 	private readonly _view: WebContentsView;
+	private readonly _dialogProbeToken = randomUUID();
 	private readonly _faviconRequestCache = new Map<string, Promise<string>>();
 	presentation = BrowserViewPresentation.Listed;
 
 	private _lastScreenshot: VSBuffer | undefined = undefined;
-	private _lastFavicon: string | undefined = undefined;
+	private readonly _favicon: BrowserViewFavicon;
 	private _lastError: IBrowserViewLoadError | undefined = undefined;
 	private _lastUserGestureTimestamp: number = -Infinity;
 	private _browserZoomIndex: number = browserZoomDefaultIndex;
@@ -77,6 +86,7 @@ export class BrowserView extends Disposable {
 	readonly debugger: BrowserViewDebugger;
 	readonly emulator: BrowserViewEmulator;
 	readonly inspector: BrowserViewInspector;
+	readonly dialogs = this._register(new BrowserViewDialogs());
 
 	private _ownerWindow: ICodeWindow;
 	private _owner: IBrowserViewOwner;
@@ -145,6 +155,8 @@ export class BrowserView extends Disposable {
 	private readonly _onDidRequestPermission = this._register(new Emitter<IBrowserViewPermissionRequestEvent>());
 	readonly onDidRequestPermission: Event<IBrowserViewPermissionRequestEvent> = this._onDidRequestPermission.event;
 
+	readonly onDidChangeDialog = this.dialogs.onDidChangeDialog;
+
 	private readonly _onDidChangePermissions = this._register(new Emitter<ISerializedBrowserPermissionsSnapshot>());
 	readonly onDidChangePermissions: Event<ISerializedBrowserPermissionsSnapshot> = this._onDidChangePermissions.event;
 
@@ -203,6 +215,13 @@ export class BrowserView extends Disposable {
 			// Passing an `undefined` webContents triggers an error in Electron.
 			...(options?.webContents ? { webContents: options.webContents } : {})
 		});
+		this._favicon = new BrowserViewFavicon(this._view.webContents.getURL(), favicon => this._onDidChangeFavicon.fire({ favicon }));
+		this._updateBackgroundThrottling();
+		this._register(this.onDidChangeAudiences(() => this._updateBackgroundThrottling()));
+		this._register(this.onDidChangeOwner(() => this._updateBackgroundThrottling()));
+		// Electron only keeps a never-shown view rendering if the setting is applied once its frame exists,
+		// so re-apply it whenever a new document is ready (this also covers renderer swaps on navigation).
+		this._view.webContents.on('dom-ready', () => this._updateBackgroundThrottling());
 		if (this.session.network) {
 			this._view.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 		}
@@ -230,7 +249,7 @@ export class BrowserView extends Disposable {
 		this._ownerWindow.win?.contentView.addChildView(this._view);
 
 		this._view.webContents.setWindowOpenHandler((details) => {
-			const { action, consumeUserGesture } = getBrowserViewPopupAction(this.presentation, details.url, this.hasRecentUserGesture(), this.session.network !== undefined);
+			const { action, consumeUserGesture } = getBrowserViewPopupAction(this.presentation, details.url, this.hasRecentUserGesture(), this.session.network !== undefined, !this._ownerWindow.config?.isSessionsWindow);
 			if (action !== 'integrated') {
 				if (consumeUserGesture) {
 					this._lastUserGestureTimestamp = -Infinity;
@@ -295,6 +314,7 @@ export class BrowserView extends Disposable {
 		this.debugger = new BrowserViewDebugger(this);
 		// PARA-PATCH: drop stale automation key expectations when the debugger detaches so recovery starts clean (Para Browser MCP automation input isolation)
 		this._register(this.debugger.onDidDetach(() => this._paraAutomationKeys.clearAutomationKeyExpectations()));
+		this._registerDialogs();
 		this.emulator = this._register(new BrowserViewEmulator(this, this.logService));
 		this._register(paradisAttachChromeIdentity(this)); // PARA-PATCH: present the UA and Client Hints of Google Chrome over CDP (Para Code genuine Chrome identity)
 		this.inspector = this._register(new BrowserViewInspector(this));
@@ -351,6 +371,7 @@ export class BrowserView extends Disposable {
 
 	private setupEventListeners(): void {
 		const webContents = this._view.webContents;
+		let navigationOrigin: string | undefined;
 
 		// DevTools state events
 		webContents.on('devtools-opened', () => {
@@ -387,9 +408,10 @@ export class BrowserView extends Disposable {
 				}
 
 				try {
-					this._lastFavicon = await this._faviconRequestCache.get(url)!;
-					this._onDidChangeFavicon.fire({ favicon: this._lastFavicon });
-					this._currentHistoryHandle?.update({ favicon: this._lastFavicon });
+					const favicon = await this._faviconRequestCache.get(url)!;
+					if (this._favicon.update(favicon)) {
+						this._currentHistoryHandle?.update({ favicon });
+					}
 					// On success, stop searching
 					return;
 				} catch (e) {
@@ -398,9 +420,7 @@ export class BrowserView extends Disposable {
 			}
 
 			// If we searched all favicons and none worked, clear the favicon
-			if (this._lastFavicon) {
-				this._lastFavicon = undefined;
-				this._onDidChangeFavicon.fire({ favicon: this._lastFavicon });
+			if (this._favicon.value && this._favicon.update(undefined)) {
 				this._currentHistoryHandle?.update({ favicon: null });
 			}
 		});
@@ -408,12 +428,6 @@ export class BrowserView extends Disposable {
 			if (this._redirectPinnedNavigation(event.url)) {
 				event.preventDefault();
 				return;
-			}
-			// URL.parse (vs `new URL`) tolerates about:/blob:/empty strings without throwing.
-			const host = URL.parse(event.url)?.host;
-			const currHost = URL.parse(this.webContents.getURL())?.host;
-			if (host !== currHost) {
-				this._lastFavicon = undefined;
 			}
 		});
 		webContents.on('will-redirect', event => {
@@ -429,6 +443,7 @@ export class BrowserView extends Disposable {
 		});
 
 		const fireNavigationEvent = (url: string) => {
+			this._favicon.didNavigate(url);
 			this._onDidNavigate.fire({
 				url,
 				title: webContents.getTitle(),
@@ -452,7 +467,10 @@ export class BrowserView extends Disposable {
 				fireLoadingEvent(true);
 			}
 		});
-		webContents.on('did-stop-loading', () => fireLoadingEvent(false));
+		webContents.on('did-stop-loading', () => {
+			navigationOrigin = undefined;
+			fireLoadingEvent(false);
+		});
 		webContents.on('did-fail-load', (e, errorCode, errorDescription, validatedURL, isMainFrame) => {
 			if (isMainFrame) {
 				// Ignore ERR_ABORTED (-3) which is the expected error when user stops a page load.
@@ -469,6 +487,7 @@ export class BrowserView extends Disposable {
 					certificateError: errorCode <= -200 && errorCode >= -220 ? this.session.trust.getCertificateError(validatedURL) : undefined
 				};
 
+				this._favicon.didFailLoad(validatedURL);
 				fireLoadingEvent(false);
 				this._onDidNavigate.fire({
 					url: validatedURL,
@@ -490,7 +509,7 @@ export class BrowserView extends Disposable {
 
 		this.session.trust.installCertErrorHandler(webContents);
 
-		webContents.on('login', (event, _details, authInfo, callback) => {
+		webContents.on('login', (event, details, authInfo, callback) => {
 			// Automatically supply proxy auth credentials for the tunnel proxy.
 			if (this.session.remote.proxy) {
 				const { username, password } = this.session.remote.proxy.credentials;
@@ -500,9 +519,26 @@ export class BrowserView extends Disposable {
 					callback(username, password);
 				}
 			}
+			if (authInfo.isProxy) {
+				return;
+			}
+			if (paradisIsLoginAnsweredByAgent(event)) { // PARA-PATCH: the fork already answered with an agent's credentials (paradisAgentHold.ts)
+				return;
+			}
+			event.preventDefault();
+			const origin = getBrowserViewAuthenticationOrigin(details.url, webContents.mainFrame.origin, navigationOrigin);
+			if (!origin) {
+				callback();
+				return;
+			}
+			this.dialogs.request({ type: 'login', origin }, response => {
+				callback(response.accept ? response.username : undefined, response.accept ? response.password : undefined);
+			});
 		});
 
 		webContents.on('render-process-gone', (_event, details) => {
+			navigationOrigin = undefined;
+			this.dialogs.settleAll();
 			this._lastError = {
 				url: webContents.getURL(),
 				errorCode: details.exitCode,
@@ -513,6 +549,17 @@ export class BrowserView extends Disposable {
 		});
 
 		// Navigation events (when URL actually changes)
+		webContents.on('did-start-navigation', event => {
+			if (event.isMainFrame && !event.isSameDocument) {
+				this.dialogs.settleAll();
+				navigationOrigin = URL.parse(event.url)?.origin;
+			}
+		});
+		webContents.on('did-redirect-navigation', event => {
+			if (event.isMainFrame) {
+				navigationOrigin = URL.parse(event.url)?.origin;
+			}
+		});
 		webContents.on('did-navigate', (_, url) => fireNavigationEvent(url));
 		webContents.on('did-navigate-in-page', (_, url, isMainFrame) => {
 			// Ignore subframe (iframe) navigations: they must not rewrite the
@@ -715,7 +762,7 @@ export class BrowserView extends Disposable {
 		this._currentHistoryHandle = this.session.history.add(
 			url,
 			webContents.getTitle(),
-			this._lastFavicon,
+			this._favicon.value,
 			userInitiated,
 		);
 	}
@@ -750,19 +797,78 @@ export class BrowserView extends Disposable {
 			visible: this._view.getVisible(),
 			isDevToolsOpen: webContents.isDevToolsOpened(),
 			lastScreenshot: this._lastScreenshot,
-			lastFavicon: this._lastFavicon,
+			lastFavicon: this._favicon.value,
 			lastError: this._lastError,
 			certificateError: this.session.trust.getCertificateError(url),
 			session: this.session.options,
 			sandboxSessionId: this.session.sandboxSessionId,
 			storageKeys: { ...this.session.history.storageKeys, ...this.session.permissions.storageKeys },
 			permissions: this.session.permissions.serialize(),
+			pendingDialog: this.dialogs.pendingDialog,
 			browserZoomIndex: this._browserZoomIndex,
 			elementSelectionState: this.inspector.elementSelectionState,
 			isAreaSelectionActive: this.inspector.isAreaSelectionActive,
 			device: this.emulator.device,
 			audiences: [...this._audiences]
 		};
+	}
+
+	private _registerDialogs(): void {
+		const contents = this.webContents;
+		// Replace Electron's native message boxes with the same per-tab queue as sign-in.
+		contents.removeAllListeners('-run-dialog');
+		contents.removeAllListeners('-cancel-dialogs');
+		contents.ipc.on('vscode:browserView:dialogProbe', event => {
+			event.returnValue = this._dialogProbeToken;
+		});
+		(contents as NodeJS.EventEmitter).on('-run-dialog', (info: { frame: Electron.WebFrameMain; dialogType: 'alert' | 'confirm' | 'prompt'; messageText: string; defaultPromptText?: string }, callback: (accept: boolean, text: string) => void) => {
+			if (info.dialogType === 'confirm' && info.messageText === this._dialogProbeToken) {
+				callback(true, '');
+				return;
+			}
+			void this.debugger.enableFrameEvents().catch(error => this.logService.error('Failed to watch browser dialog frame', error));
+			const isValid = () => !info.frame.isDestroyed() && !info.frame.detached;
+			const paradisShown = paradisDialogForPerson({ type: info.dialogType, message: info.messageText, defaultPrompt: info.defaultPromptText }); // PARA-PATCH: show the fork's prompt() stand-in as a prompt with a text field (paradisBrowserViewDialogs.ts)
+			this.dialogs.request({
+				type: paradisShown.type, origin: getPermissionOrigin(info.frame.url, info.frame.origin), message: paradisShown.message, defaultPrompt: paradisShown.defaultPrompt,
+			}, response => {
+				if (paradisShown.standsInForPrompt) { // PARA-PATCH: the typed text is the answer of the page's prompt()
+					paradisAnswerPromptStandIn(this.webContents, response.accept, response.promptText);
+				}
+				if (isValid()) {
+					callback(response.accept, response.promptText ?? '');
+				}
+			}, isValid);
+		});
+		(contents as NodeJS.EventEmitter).on('-cancel-dialogs', () => this.dialogs.settleJavaScriptDialogs());
+		// CDP reports detachment before Electron marks the WebFrameMain as disposed.
+		const cancelDetachedDialogs = this._register(new RunOnceScheduler(() => this.dialogs.cancelInvalid(), 0));
+		this._register(this.debugger.onDidDetachFrame(() => cancelDetachedDialogs.schedule()));
+		contents.ipc.on('vscode:browserView:prompt', (event, message, defaultPrompt) => {
+			const frame = event.senderFrame;
+			if (!frame || typeof message !== 'string' || typeof defaultPrompt !== 'string') {
+				event.returnValue = null;
+				return;
+			}
+			void this.debugger.enableFrameEvents().catch(error => this.logService.error('Failed to watch browser dialog frame', error));
+			this.dialogs.request({ type: 'prompt', origin: getPermissionOrigin(frame.url, frame.origin), message, defaultPrompt }, response => {
+				event.returnValue = response.accept ? response.promptText ?? '' : null;
+			}, () => !frame.isDestroyed() && !frame.detached);
+		});
+		this._register(this.debugger.registerCommandInterceptor((method, params, session) => {
+			if (session?.targetId !== this.debugger.targetId) {
+				return undefined;
+			}
+			if (method === 'Page.handleJavaScriptDialog') {
+				const pending = this.dialogs.pendingDialog;
+				if (!pending || pending.type === 'login') {
+					return undefined;
+				}
+				const response = params as { accept: boolean; promptText?: string };
+				return this.dialogs.respond(pending.requestId, response) ? Promise.resolve({}) : Promise.reject(new Error('The dialog is no longer pending'));
+			}
+			return undefined;
+		}));
 	}
 
 	get audiences(): readonly IBrowserViewAudience[] {
@@ -782,6 +888,15 @@ export class BrowserView extends Disposable {
 				this._onDidChangeAudiences.fire([...this._audiences]);
 			}
 		}
+	}
+
+	/**
+	 * Views shared with agents must keep rendering while hidden so that rAF-based
+	 * automation (e.g. Playwright's stability checks) doesn't stall. Other views stay throttled.
+	 */
+	private _updateBackgroundThrottling(): void {
+		const sharedWithAgent = this._owner.type === 'agent' || this._audiences.some(audience => audience.type === 'agent');
+		this._view.webContents.setBackgroundThrottling(paradisEffectiveBackgroundThrottling(this._view.webContents, !sharedWithAgent)); // PARA-PATCH: keep the throttling the fork's agent set on a held tab (paradisAgentHold.ts)
 	}
 
 	setAudiences(audiences: readonly IBrowserViewAudience[]): void {
@@ -837,6 +952,11 @@ export class BrowserView extends Disposable {
 		this._browserZoomIndex = Math.max(0, Math.min(zoomIndex, browserZoomFactors.length - 1));
 		const browserZoomFactor = browserZoomFactors[this._browserZoomIndex];
 		paraSetBrowserViewUserZoom(this._view.webContents, browserZoomFactor); // PARA-PATCH: see paraBrowserViewZoom.ts
+	}
+
+	/** Whether the view was last asked to be shown with {@link setVisible}. */
+	isVisible(): boolean {
+		return this._wantsVisibility;
 	}
 
 	/**
@@ -899,6 +1019,10 @@ export class BrowserView extends Disposable {
 	 * Load a URL in this view
 	 */
 	async loadURL(url: string): Promise<void> {
+		url = remoteUrlToFileUrl(this.session.network, url);
+		if (this._isUnservedRemoteFileUrl(url)) {
+			return;
+		}
 		if (this._redirectPinnedNavigation(url)) {
 			return;
 		}
@@ -909,8 +1033,14 @@ export class BrowserView extends Disposable {
 		await this._view.webContents.loadURL(url);
 	}
 
+	/** Without a network a remote resource's `file:` URL would be read from this machine's disk, so it isn't loaded. */
+	private _isUnservedRemoteFileUrl(url: string): boolean {
+		const scheme = this.associatedResource?.scheme;
+		return !this.session.network && BROWSER_REMOTE_FILE_SCHEMES.includes(scheme!) && url.startsWith(`${Schemas.file}:`);
+	}
+
 	private _redirectPinnedNavigation(url: string): boolean {
-		if (!this.associatedResource || isBrowserViewAssociatedResourceNavigation(this.associatedResource, url)) {
+		if (!this.associatedResource || isBrowserViewAssociatedResourceNavigation(this.associatedResource, url, this.session.network, getBrowserViewPathComparer(this.session.isPathCaseSensitive))) {
 			return false;
 		}
 
@@ -1049,7 +1179,10 @@ export class BrowserView extends Disposable {
 		});
 		const candidate = await captureBrowserViewWithRetry(
 			async (captureSignal, attempt) => {
-				const image = await this._view.webContents.capturePage(screenRect, { stayHidden: true });
+				const pageImage = await this._view.webContents.capturePage(screenRect, { stayHidden: true });
+				browserViewThrowIfScreenshotAborted(captureSignal);
+				// A docked DevTools panel is a separate web contents, so add it to a capture of the whole view, for placeholders only.
+				const image = options?.includeDevTools && !screenRect ? await this._withDevTools(pageImage) : pageImage;
 				browserViewThrowIfScreenshotAborted(captureSignal);
 				return this._paraScreenshot.validateAndEncodeScreenshot(image, format, quality, route, attempt);
 			},
@@ -1067,6 +1200,50 @@ export class BrowserView extends Disposable {
 			this._lastScreenshot = screenshot;
 		}
 		return screenshot;
+	}
+
+	/**
+	 * Composes the page screenshot with the DevTools panel when it is open and docked inside this
+	 * view. Undocked DevTools live in their own window, so the page screenshot is returned as is.
+	 */
+	private async _withDevTools(pageImage: Electron.NativeImage): Promise<Electron.NativeImage> {
+		const webContents = this._view.webContents;
+		const devTools = webContents.devToolsWebContents;
+		if (!devTools || devTools.isDestroyed() || !webContents.isDevToolsOpened()) {
+			return pageImage;
+		}
+		try {
+			// The frontend marks its dock side on <body>; it has none while undocked.
+			const { dockSide, pageOrigin } = await devTools.executeJavaScript(`(() => {
+				const dockSide = ['left', 'right', 'bottom'].find(side => document.body.classList.contains(side)) ?? 'undocked';
+				// DeviceModeView hosts the InspectedPagePlaceholder as its direct child.
+				const pageRect = document.querySelector('.device-mode-view > .vbox')?.getBoundingClientRect();
+				const pageOrigin = pageRect && {
+					x: Math.round(pageRect.x * devicePixelRatio),
+					y: Math.round(pageRect.y * devicePixelRatio)
+				};
+				return { dockSide, pageOrigin };
+			})()`) as { dockSide: BrowserViewDevToolsDockSide | 'undocked'; pageOrigin?: { x: number; y: number } };
+			if (dockSide === 'undocked') {
+				return pageImage;
+			}
+			const devToolsImage = await devTools.capturePage(undefined, { stayHidden: true });
+			if (devToolsImage.isEmpty()) {
+				return pageImage;
+			}
+			const pageSize = pageImage.getSize();
+			const devToolsSize = devToolsImage.getSize();
+			const composed = composeDevToolsScreenshot(
+				{ data: pageImage.toBitmap(), ...pageSize },
+				{ data: devToolsImage.toBitmap(), ...devToolsSize },
+				dockSide,
+				pageOrigin
+			);
+			return nativeImage.createFromBitmap(Buffer.from(composed.data.buffer, composed.data.byteOffset, composed.data.byteLength), { width: composed.width, height: composed.height });
+		} catch (error) {
+			this.logService.warn('Failed to capture DevTools for browser view screenshot', error);
+			return pageImage;
+		}
 	}
 
 	// Capture a screenshot of the full scrollable document (beyond the viewport) via CDP.
@@ -1275,6 +1452,7 @@ export class BrowserView extends Disposable {
 		this._isDisposed = true;
 		// PARA-PATCH: clear pending automation key expectations on disposal so no preload ack or timer outlives the view (Para Browser MCP automation input isolation)
 		this._paraAutomationKeys.clearAutomationKeyExpectations();
+		this.dialogs.settleAll();
 
 		// Dispose debugger. This detaches debug sessions first.
 		this.debugger.dispose();

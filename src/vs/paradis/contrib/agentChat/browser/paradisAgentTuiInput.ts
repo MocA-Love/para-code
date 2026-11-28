@@ -145,11 +145,11 @@ const CODEX_QUESTION_HEADING = /question\d+\/\d+/;
  * Claude Code が入力待ちのときの入力欄（実画面: 横線の下の `❯ ` の行。Claude Code 2.1.283）。確認の画面は
  * 入力欄の代わりに出るので、文言の後ろにこれがあれば、文言は会話の本文の中のもの。
  */
-const HORIZONTAL_RULE_LINE = /^\s*[─━]{8,}\s*$/;
-const IDLE_INPUT_LINE = /^\s*❯(?!\s*\d+[.)])/;
+const HORIZONTAL_RULE_LINE = /^\s*[\u2500\u2501]{8,}\s*$/;
+const IDLE_INPUT_LINE = /^\s*\u276F(?!\s*\d+[.)])/;
 
 /** 選択肢の1行目（`❯ 1. Yes` / `› 1. Yes, proceed` / `1) OK`。枠の縦線 `│` の内側でもよい）。 */
-const FIRST_OPTION_LINE = /^[\s│┃|]*[❯›>▶]?\s*1[.)]\s*\S/;
+const FIRST_OPTION_LINE = /^[\s\u2502\u2503|]*[\u276F\u203A>\u25B6]?\s*1[.)]\s*\S/;
 
 function compact(text: string): string {
 	return text.replace(/\s+/g, '').toLowerCase();
@@ -278,8 +278,8 @@ export function paradisScreenShowsPermissionPrompt(screen: string): boolean {
  */
 const YES_NO_PLAN_PROMPT_MARKERS: readonly string[] = ['wouldyouliketoproceed?', 'exitplanmode?'];
 /** 番号の無い選択肢の行（`❯ Yes, and switch to default (ask each time) for this session` / `  No`）。 */
-const BARE_YES_OPTION_LINE = /^[\s│┃|]*(?:❯\s*)?Yes\b/;
-const BARE_NO_OPTION_LINE = /^[\s│┃|]*(?:❯\s*)?No\s*[│┃|]?\s*$/;
+const BARE_YES_OPTION_LINE = /^[\s\u2502\u2503|]*(?:\u276F\s*)?Yes\b/;
+const BARE_NO_OPTION_LINE = /^[\s\u2502\u2503|]*(?:\u276F\s*)?No\s*[\u2502\u2503|]?\s*$/;
 
 /**
  * 画面の下端に、子エージェントの計画の承認（Claude Code 2.1.326 の `yesOrNoOnly`）が出ているか。

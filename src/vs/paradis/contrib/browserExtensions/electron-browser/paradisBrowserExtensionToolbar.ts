@@ -235,9 +235,9 @@ function popupAnchorElement(editor: BrowserEditor, extensionId: string | undefin
 	const own = (wanted: string | undefined) => [...liveItems].find(item => item.extensionId === wanted && item.editor() === editor && isShown(item.element()))?.element();
 	const root = editor.getContainer();
 	// 「…」とツールバーは upstream の ActionBar が作るので、自分で持っていない。見つからなければ自前のボタンだけを使う
-	// eslint-disable-next-line no-restricted-syntax -- upstream-owned toolbar DOM, only read to place the popup
+	// eslint-disable-next-line eslint-js/no-restricted-syntax -- upstream-owned toolbar DOM, only read to place the popup
 	const more = root?.querySelector(`.browser-actions-toolbar ${ThemeIcon.asCSSSelector(Codicon.toolBarMore)}`)?.closest('.action-item');
-	// eslint-disable-next-line no-restricted-syntax -- upstream-owned toolbar DOM, only read to place the popup
+	// eslint-disable-next-line eslint-js/no-restricted-syntax -- upstream-owned toolbar DOM, only read to place the popup
 	const toolbar = root?.querySelector('.browser-actions-toolbar');
 	return [extensionId !== undefined ? own(extensionId) : undefined, own(undefined), more, toolbar].find(isShown);
 }
