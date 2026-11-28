@@ -17,7 +17,7 @@ const $ = DOM.$;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** 顔の体の形（100×100 の枠）。ParaDot のドットの顔に寄せた形。 */
-const FACE_BODIES: Record<ParadisBotFaceShape, { readonly tag: string; readonly attributes: Record<string, string> }> = {
+export const PARADIS_BOT_FACE_BODIES: Record<ParadisBotFaceShape, { readonly tag: string; readonly attributes: Record<string, string> }> = {
 	circle: { tag: 'circle', attributes: { cx: '50', cy: '52', r: '42' } },
 	squircle: { tag: 'rect', attributes: { x: '9', y: '11', width: '82', height: '82', rx: '30' } },
 	hex: { tag: 'polygon', attributes: { points: '50,12 86,31 86,69 50,88 14,69 14,31', 'stroke-width': '14' } },
@@ -89,7 +89,7 @@ export function renderParadisBotFace(parent: HTMLElement, face: IParadisBotFaceR
 	// つなぎの動き（起きる・弾む・震える・跳ねる）と、様子ごとの繰り返しの動き（息・うなずき・跳ね）は別の層に掛ける
 	const motion = svg('g', { class: 'paradis-bot-face-motion' }, root);
 	const body = svg('g', { class: 'paradis-bot-face-body' }, motion);
-	const shape = FACE_BODIES[face.shape];
+	const shape = PARADIS_BOT_FACE_BODIES[face.shape];
 	svg(shape.tag, { ...shape.attributes, class: 'paradis-bot-face-shape' }, body);
 	const eyesEvent = svg('g', { class: 'paradis-bot-face-eyes-event' }, body);
 	const eyes = svg('g', { class: 'paradis-bot-face-eyes' }, eyesEvent);

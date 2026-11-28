@@ -1,0 +1,34 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/* allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments) */
+/* PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md. */
+
+/*
+ * Bot のタブ（Bot のペインのエディタのタブ・眠った会話のタブ）の左の顔（paradisBotTabLabel.ts）。
+ * ラベルの ::before の codicon を、顔の形の mask（形ごとに実行時に足す）で塗り替える。色は顔の部品
+ * （paradisBotsBand.css の .paradis-bot-face[data-color]）と同じテーマの色。
+ * セレクタはエージェントのロゴ（paradisTerminalTabStatus.css）と同じく .file-icons-enabled と
+ * [class*='codicon-'] を含める（アイコンを出さない設定では出さない）。
+ */
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face[class*='codicon-']::before {
+	content: '' !important;
+	background-image: none !important;
+	background-color: currentColor;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-size: 14px 14px;
+	mask-size: 14px 14px;
+}
+
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-blue[class*='codicon-']::before { background-color: var(--vscode-charts-blue); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-teal[class*='codicon-']::before { background-color: var(--vscode-terminal-ansiCyan); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-green[class*='codicon-']::before { background-color: var(--vscode-charts-green); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-amber[class*='codicon-']::before { background-color: var(--vscode-charts-yellow); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-pink[class*='codicon-']::before { background-color: color-mix(in srgb, var(--vscode-terminal-ansiBrightRed) 45%, var(--vscode-terminal-ansiBrightMagenta)); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-violet[class*='codicon-']::before { background-color: var(--vscode-charts-purple); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-red[class*='codicon-']::before { background-color: var(--vscode-charts-red); }
+.monaco-workbench.file-icons-enabled .monaco-icon-label.paradis-bot-tab-face.paradis-bot-tab-face-color-orange[class*='codicon-']::before { background-color: var(--vscode-charts-orange); }

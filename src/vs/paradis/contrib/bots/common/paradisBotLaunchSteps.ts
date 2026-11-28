@@ -62,7 +62,7 @@ export async function paradisRunBotLaunch(steps: IParadisBotLaunchSteps, launchI
 }
 
 /**
- * タブ名の雛形（`titleTemplate`）にする Bot の名前。雛形の変数（`${process}` など）として読まれないよう、`${` を
+ * ターミナルのタイトルの雛形（`titleTemplate`）にする Bot の名前（エディタのタブの名前は paradisBotTabLabel.ts が出す）。雛形の変数（`${process}` など）として読まれないよう、`${` を
  * 崩す。固定の名前（rename）にしないのは、固定の名前を付けるとエージェントが出すタイトル（OSC）の購読が止まるため。
  */
 export function paradisBotTabTitle(name: string): string {
