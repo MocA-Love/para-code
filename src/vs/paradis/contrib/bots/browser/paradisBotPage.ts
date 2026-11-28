@@ -79,22 +79,28 @@ export interface IParadisBotPaneResolver {
  * ペインの番号を使う操作（表示の切り替え・入力欄へ入れる・受け箱を読ませる）はここへ回すか、出さない。
  */
 export interface IParadisBotPageSleepingHost {
-	/** 見出しの「ターミナル」を押した。起こして、起きた会話をターミナルで見せる。 */
-	wakeToTerminal(): void;
+	/** 見出しの「ターミナル」を押した。起こして、起きた会話をターミナルで見せる。起こせたら true。 */
+	wakeToTerminal(): Promise<boolean>;
 	/** 定期実行の結果・提案の依頼を、眠った会話の入力欄へ下書きとして入れる。入れられたら true。 */
 	insertDraft(text: string): boolean;
 	/** 見出しの状態の文（起こしている最中など）。無ければ台帳の 1 行。 */
 	status(): string | undefined;
+	/** 会話・項目・ファイル・設定のタブを替えた（会話のタブへ戻ったら、起きた会話のタブを閉じ直す）。 */
+	didChangeTab?(): void;
 }
 
 let botPageFactory: ((container: HTMLElement) => ParadisBotPage) | undefined;
+/** 登録の世代（設定をオフ→オンにしたら変わる。前の登録で作ったページは古い口を握っているので作り直す）。 */
+let botPageFactoryGeneration = 0;
 
 /** Bot のページの作り方（見回りの口などを持つ contribution が登録する。設定がオフの間は無い）。 */
 export function paradisRegisterBotPageFactory(factory: (container: HTMLElement) => ParadisBotPage): IDisposable {
 	botPageFactory = factory;
+	botPageFactoryGeneration++;
 	return toDisposable(() => {
 		if (botPageFactory === factory) {
 			botPageFactory = undefined;
+			botPageFactoryGeneration++;
 		}
 	});
 }
@@ -102,6 +108,11 @@ export function paradisRegisterBotPageFactory(factory: (container: HTMLElement) 
 /** 眠った会話のエディタが、自分の入れ物に Bot のページ（見出しと面）を作る。設定がオフなら undefined。 */
 export function paradisCreateBotPage(container: HTMLElement): ParadisBotPage | undefined {
 	return botPageFactory?.(container);
+}
+
+/** 今の登録の世代（{@link paradisCreateBotPage} で作ったページが古くなったかを見る）。 */
+export function paradisBotPageFactoryGeneration(): number {
+	return botPageFactoryGeneration;
 }
 
 /** 帯を重ねたターミナルの入れ物に付ける印（CSS で、下の会話を帯の分だけ下げる）。 */
@@ -309,7 +320,10 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			if (event.equals(KeyCode.LeftArrow) || event.equals(KeyCode.RightArrow) || event.equals(KeyCode.UpArrow) || event.equals(KeyCode.DownArrow)) {
 				DOM.EventHelper.stop(e, true);
 				const view: ParadisBotConversationView = event.equals(KeyCode.LeftArrow) || event.equals(KeyCode.UpArrow) ? 'chat' : 'terminal';
-				this.showView(view);
+				// 眠った会話では矢印はフォーカスを動かすだけ（ターミナルを選ぶと起きるので、Enter・Space・クリックで決めたときだけ起こす）
+				if (this.sleepingHost === undefined) {
+					this.showView(view);
+				}
 				this.viewButtons.get(view)?.focus();
 			}
 		}));
@@ -580,10 +594,17 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			if (this.currentTab() !== 'chat') {
 				this.setTab('chat');
 			}
-			// 眠った会話にはターミナルが無い: ターミナルを選んだら、その表示を覚えて起こす（起きた会話はターミナルで出る）
+			// 眠った会話にはターミナルが無い: ターミナルを選んだら、その表示を覚えて起こす（起動は覚えた表示を読んで
+			// ターミナルで出す）。起こせなかったら覚えた表示を元に戻す
 			if (view === 'terminal') {
+				const botId = this.botId;
+				const previous = this.viewOf(botId);
 				this.rememberView('terminal');
-				sleeping.wakeToTerminal();
+				void sleeping.wakeToTerminal().then(ok => {
+					if (!ok && !this._store.isDisposed && this.botId === botId) {
+						this.rememberView(previous);
+					}
+				});
 			}
 			return;
 		}
@@ -647,6 +668,7 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		}
 		this.tabs.set(this.botId, tab);
 		this.applyTab();
+		this.sleepingHost?.didChangeTab?.();
 	}
 
 	private applyTab(): void {
@@ -722,6 +744,10 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		this.viewGroup.hidden = !this.chatPane() && this.sleepingHost === undefined;
 		const shown: ParadisBotConversationView = this.sleepingHost !== undefined || (this.instanceId !== undefined && this.agentChatService.isChatMode(this.instanceId)) ? 'chat' : 'terminal';
 		for (const [view, button] of this.viewButtons) {
+			// 眠った会話の「ターミナル」は、押すと起こすと読み上げでも分かるようにする
+			button.setAttribute('aria-label', view === 'terminal' && this.sleepingHost !== undefined
+				? localize('paradis.botPage.viewWakeLabel', "ターミナル（押すと起こして開きます）")
+				: view === 'terminal' ? localize('paradis.botPage.view.terminal', "ターミナル") : localize('paradis.botPage.view.chat', "吹き出し"));
 			button.setAttribute('aria-checked', String(view === shown));
 			button.tabIndex = view === shown ? 0 : -1;
 		}

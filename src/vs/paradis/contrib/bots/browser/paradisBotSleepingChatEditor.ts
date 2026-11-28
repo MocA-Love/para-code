@@ -37,7 +37,7 @@ import { ParadisAgentChatSession } from '../../agentChat/browser/paradisAgentCha
 import { IParadisAgentChatCardStates, IParadisAgentChatViewHost, ParadisAgentChatView } from '../../agentChat/browser/paradisAgentChatView.js';
 import { IParadisBotSleepingChat, IParadisBotsService } from '../common/paradisBotsApi.js';
 import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
-import { IParadisBotPageSleepingHost, ParadisBotPage, paradisCreateBotPage } from './paradisBotPage.js';
+import { IParadisBotPageSleepingHost, ParadisBotPage, paradisBotPageFactoryGeneration, paradisCreateBotPage } from './paradisBotPage.js';
 import { PARADIS_BOT_TAB_FACE_ICON, paradisBotTabFaceClasses } from './paradisBotTabLabel.js';
 import { IParadisBotChatPersona, paradisBotChatPersona } from './paradisBotChatPersona.js';
 import './media/paradisBotPage.css';
@@ -135,8 +135,10 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	private chatContainer!: HTMLElement;
 	/** Bot のページの見出しと面（会話・項目・ファイル・設定。Bot のペインのタブと同じ）。設定がオフなら無い。 */
 	private readonly page = this._register(new MutableDisposable<ParadisBotPage>());
+	private pageGeneration = -1;
 	private readonly pageHost: IParadisBotPageSleepingHost = {
-		wakeToTerminal: () => void this.wake(undefined),
+		wakeToTerminal: async () => await this.wake(undefined) === undefined,
+		didChangeTab: () => this.update(),
 		insertDraft: text => this.view.value?.insertDraft(text) !== undefined,
 		// 眠っている間は台帳の 1 行（「眠っています」）。長い文にすると狭い幅で名前が先に切れる。話しかけると起きることは
 		// 入力欄の上の案内と「ターミナル」のホバーが出す
@@ -194,7 +196,10 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 
 	/** Bot のページを作る（設定がオフで作れなければ吹き出しだけ）。 */
 	private ensurePage(): ParadisBotPage | undefined {
-		if (this.page.value === undefined && this.root !== undefined) {
+		// 設定をオフ→オンにした後は、前の登録で作ったページ（外した口を握っている）を捨てて作り直す
+		const generation = paradisBotPageFactoryGeneration();
+		if ((this.page.value === undefined || generation !== this.pageGeneration) && this.root !== undefined) {
+			this.pageGeneration = generation;
 			this.page.value = paradisCreateBotPage(this.root);
 		}
 		return this.page.value;
@@ -300,11 +305,13 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		const ok = await this.commandService.executeCommand<boolean>(PARADIS_BOTS_OPEN_COMMAND, botId, prompt !== undefined ? { prompt } : {});
 		if (ok !== true) {
 			this.setWaking(false);
-			const failed = localize('paradis.botSleeping.failed', "起こせませんでした。もう一度送ってください");
 			if (prompt === undefined) {
+				// 見出しの「ターミナル」から起こした（何も送っていない）
+				const failed = localize('paradis.botSleeping.failedTerminal', "起こせませんでした。もう一度「ターミナル」を押してください");
 				this.notificationService.warn(failed);
+				return failed;
 			}
-			return failed;
+			return localize('paradis.botSleeping.failed', "起こせませんでした。もう一度送ってください");
 		}
 		await this.group.closeEditor(input);
 		return undefined;
