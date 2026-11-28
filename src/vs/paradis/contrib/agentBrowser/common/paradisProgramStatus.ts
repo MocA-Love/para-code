@@ -58,6 +58,7 @@
 // agy には承認待ちを知らせる hook が無く、断った・中断したときは Stop の hook も来ないので、hook の届くペインでも
 // この状態を使う（{@link paradisAntigravityProgramStatusTransition}）。
 
+import { paradisIsClaudeProcessName } from '../../../../platform/terminal/common/paradisClaudeProcessName.js';
 import { ParadisAgentStatus } from './paradisAgentBrowser.js';
 
 /** OSC の番号。 */
@@ -309,7 +310,7 @@ export function paradisCodexProgramStatusForeground(trustedCommandLine: string |
  */
 export function paradisProgramStatusForeground(trustedCommandLine: string | undefined, processName: string | undefined): ParadisProgramStatusForeground | undefined {
 	const names = [trustedCommandLine !== undefined ? commandName(trustedCommandLine) : undefined, processName !== undefined ? commandName(processName) : undefined];
-	if (names.some(name => name === 'claude' || name === 'claude.exe' || (name !== undefined && /^\d+\.\d+\.\d+$/.test(name)))) {
+	if (names.some(paradisIsClaudeProcessName)) {
 		return 'claude';
 	}
 	if (names.some(isAntigravityName)) {
@@ -353,7 +354,7 @@ export function paradisProgramStatusClosesOnForeground(hasShellIntegration: bool
  */
 export function paradisClaudeProcessIdentity(processTitle: string | undefined): string | undefined {
 	const name = processTitle !== undefined ? commandName(processTitle) : undefined;
-	return name !== undefined && (name === 'claude' || name === 'claude.exe' || /^\d+\.\d+\.\d+$/.test(name)) ? name : undefined;
+	return paradisIsClaudeProcessName(name) ? name : undefined;
 }
 
 /** 前面のプロセスの種類（Sentry で、問い合わせに答えなかった理由を数えるため。プロセスの名前そのものは送らない）。 */

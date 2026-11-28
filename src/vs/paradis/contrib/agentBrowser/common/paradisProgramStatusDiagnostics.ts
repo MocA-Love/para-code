@@ -16,6 +16,7 @@
 // プロセスの名前、題名、文は送らない。キー名には Sentry のサーバー側で値を消す語
 // （terminal・command・session・token・env など）を含めない。
 
+import { paradisIsNativeClaudeVersionName } from '../../../../platform/terminal/common/paradisClaudeProcessName.js';
 import { isParadisSentryScrubbedWord, ParadisSpanAttributes, runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { ParadisProgramStatusApp, ParadisProgramStatusDropReason, ParadisProgramStatusForeground, ParadisProgramStatusProcessKind, paradisClaudeProcessIdentity } from './paradisProgramStatus.js';
 
@@ -39,7 +40,7 @@ export type ParadisProgramStatusRunEnd =
 /** 前面のプロセスの題名が Claude Code の版の番号なら、それ（ネイティブ版はこう見える）。 */
 export function paradisProgramStatusCliVersion(processTitle: string | undefined): string | undefined {
 	const identity = paradisClaudeProcessIdentity(processTitle);
-	return identity !== undefined && /^\d+\.\d+\.\d+$/.test(identity) ? identity : undefined;
+	return paradisIsNativeClaudeVersionName(identity) ? identity : undefined;
 }
 
 /** 問い合わせ 1 回の値。 */
