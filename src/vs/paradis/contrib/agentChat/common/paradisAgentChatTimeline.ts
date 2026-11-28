@@ -189,7 +189,7 @@ export type ParadisAgentChatEntry =
 		readonly pinned: ReadonlySet<string>;
 		/**
 		 * 見出しに「実行中」を出すか。`collapseSteps` のときだけ立つ（今のターンの実行中のツールを見出しの下に出さず、
-		 * 閉じたまま見出しで知らせる）。許可や質問の答えを待っている間は立てない。
+		 * 閉じたまま見出しで知らせる）。許可を待っているツールだけでは立てない。
 		 */
 		readonly running: boolean;
 	};
@@ -211,6 +211,11 @@ export interface IParadisAgentChatGroupOptions {
 	readonly collapseSteps?: boolean;
 }
 
+/** サブエージェントを起動する呼び出しか（Claude の Agent / Task。Codex の spawn_agent も Agent に直して届く）。 */
+export function paradisIsSubagentToolItem(item: ParadisAgentChatItem): boolean {
+	return item.kind === 'tool' && (item.use?.tool === 'Agent' || item.use?.tool === 'Task');
+}
+
 /** ツールの実行中か（呼び出しがあって結果がまだ無い）。 */
 export function paradisIsRunningToolItem(item: ParadisAgentChatItem): boolean {
 	return item.kind === 'tool' && item.use !== undefined && item.result === undefined;
@@ -226,7 +231,10 @@ export function paradisIsFoldableAgentChatItem(item: ParadisAgentChatItem, optio
 		case 'thinking':
 			return true;
 		case 'tool':
-			return item.use?.tool !== 'web_search' && (item.use === undefined || item.use !== options.pendingCodexQuestion);
+			// 手順を閉じておくときは、サブエージェントの呼び出し（Agent / Task）もモバイルと同じく独立した行にする
+			// （何を頼んだかを開かずに見せる。長く動くので「実行中」の 1 行に埋もれさせない）。
+			return item.use?.tool !== 'web_search' && (item.use === undefined || item.use !== options.pendingCodexQuestion)
+				&& !(options.collapseSteps === true && paradisIsSubagentToolItem(item));
 		case 'approval':
 			return !paradisIsPendingApprovalItem(item, options.interaction);
 		default:
@@ -256,8 +264,9 @@ export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[
 	let run: ParadisAgentChatItem[] = [];
 	let runStart = 0;
 	const collapse = options.collapseSteps === true;
-	// 許可や質問の答えを待っている間は、エージェントは利用者を待っていて手順は動いていない（「実行中」にしない）。
-	const waitingForUser = options.interaction !== null || options.pendingCodexQuestion !== undefined;
+	// 許可を待っているツールは、利用者を待っていて動いていない（「実行中」にしない）。並行して動いているほかの手順は
+	// 実行中のまま。答えを待っている Codex の質問はまとまりに入らない。
+	const waitingId = options.interaction?.kind === 'approval' ? options.interaction.id : undefined;
 	const flush = () => {
 		if (run.length === 1 && !collapse) {
 			entries.push({ kind: 'item', item: run[0] });
@@ -269,7 +278,7 @@ export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[
 				if (collapse) {
 					// 手順は必ずまとまりの中にあり、まとまりを開かないと行は開けない。見出しを閉じたら、開いていた行も
 					// 一緒に隠す（開き直せば行は開いたまま）。
-					running ||= live && !waitingForUser;
+					running ||= live && (waitingId === undefined || item.kind !== 'tool' || item.use?.toolUseId !== waitingId);
 				} else if (live || options.expanded?.has(item.key)) {
 					pinned.add(item.key);
 				}

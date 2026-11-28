@@ -100,8 +100,8 @@ function sourceReturning(views: IParadisAgentChatView[]): IParadisAgentChatSourc
 suite('ParadisAgentChatView', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	/** `collapseSteps` は `paradis.agentChat.collapseSteps`。既定（真）の挙動を見るテスト以外は、今までの出し方（偽）で描く。 */
-	async function createView(views: IParadisAgentChatView[], humanAsk?: IParadisHumanAskService, collapseSteps = false): Promise<{ view: ParadisAgentChatView; host: TestHost; container: HTMLElement; disposables: DisposableStore; session: ParadisAgentChatSession; configuration: TestConfigurationService }> {
+	/** `collapseSteps` は `paradis.agentChat.collapseSteps`（既定は真）。今までの出し方を見るテストだけ偽を渡す。 */
+	async function createView(views: IParadisAgentChatView[], humanAsk?: IParadisHumanAskService, collapseSteps = true): Promise<{ view: ParadisAgentChatView; host: TestHost; container: HTMLElement; disposables: DisposableStore; session: ParadisAgentChatSession; configuration: TestConfigurationService }> {
 		const disposables = store.add(new DisposableStore());
 		const container = mainWindow.document.createElement('div');
 		container.className = 'terminal-overflow-guard terminal-editor';
@@ -234,8 +234,13 @@ suite('ParadisAgentChatView', () => {
 			interaction: { kind: 'question', id: 'g1' },
 			pendingQuestions: [{ rev: 4, role: 'assistant', kind: 'question', text: 'テストも直しますか?', toolUseId: 'live:1', questionGroup: 'g1', questionIndex: 0, questionCount: 1, options: [{ label: 'はい' }, { label: 'いいえ' }] }],
 		}]);
+		// 手順は最初は閉じている。開くと道具の行と差分カードが出る
+		const diffsWhileClosed = container.querySelectorAll('.paradis-agent-chat-diff-row').length;
+		container.querySelector<HTMLButtonElement>('.paradis-agent-chat-group-row')!.click();
+		await new Promise(resolve => setTimeout(resolve, 0));
 		const text = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map(element => element.textContent);
 		const snapshot = {
+			diffsWhileClosed,
 			header: text('.paradis-agent-chat-header-agent, .paradis-agent-chat-header-model, .paradis-agent-chat-header-status'),
 			user: text('.paradis-agent-chat-message.user'),
 			assistantBold: text('.paradis-agent-chat-message.assistant strong'),
@@ -249,6 +254,7 @@ suite('ParadisAgentChatView', () => {
 		await new Promise(resolve => setTimeout(resolve, 0));
 		assert.deepStrictEqual({ snapshot, answers: host.answers }, {
 			snapshot: {
+				diffsWhileClosed: 0,
 				header: ['Claude Code', 'claude-opus-4-5 · high', '質問に答えるのを待っています'],
 				user: ['ログインを直して'],
 				assistantBold: ['直しました'],
@@ -518,6 +524,8 @@ suite('ParadisAgentChatView', () => {
 		}]);
 		host.getFullText = async () => 'FULL OUTPUT';
 		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+		container.querySelector<HTMLButtonElement>('.paradis-agent-chat-group-row')!.click();
+		await settle();
 		container.querySelector<HTMLElement>('.paradis-agent-chat-step.tool .paradis-agent-chat-step-label')!.parentElement!.click();
 		await settle();
 		const outputs = () => [...container.querySelectorAll<HTMLElement>('.paradis-agent-chat-step-body pre')].map(pre => pre.textContent);
@@ -601,7 +609,7 @@ suite('ParadisAgentChatView', () => {
 		assert.deepStrictEqual(seen, ['一', '一', '一', '一二三', null]);
 	}));
 
-	test('folds consecutive tool calls into a closed group, keeps a running tool visible, and remembers the open group across panes', async () => {
+	test('with collapseSteps off, folds consecutive tool calls into a closed group, keeps a running tool visible, and remembers the open group across panes', async () => {
 		const tool = (rev: number, id: string, command: string) => ({ rev, role: 'assistant' as const, kind: 'tool_use' as const, tool: 'Bash', toolUseId: id, text: JSON.stringify({ command }) });
 		const result = (rev: number, id: string) => ({ rev, role: 'tool' as const, kind: 'tool_result' as const, toolUseId: id, text: 'ok' });
 		const { view, container } = await createView([{
@@ -614,7 +622,7 @@ suite('ParadisAgentChatView', () => {
 				{ rev: 5, role: 'assistant', kind: 'text', text: '実行しています' },
 			],
 			interaction: null,
-		}]);
+		}], undefined, false);
 		const text = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map(element => element.textContent);
 		const snapshot = () => ({
 			group: text('.paradis-agent-chat-group-row'),
@@ -636,7 +644,7 @@ suite('ParadisAgentChatView', () => {
 		});
 	});
 
-	test('keeps a row the user opened visible when the next tool folds it into a group', async () => {
+	test('with collapseSteps off, keeps a row the user opened visible when the next tool folds it into a group', async () => {
 		const tool = (rev: number, id: string, command: string) => ({ rev, role: 'assistant' as const, kind: 'tool_use' as const, tool: 'Bash', toolUseId: id, text: JSON.stringify({ command }) });
 		const result = (rev: number, id: string, text: string) => ({ rev, role: 'tool' as const, kind: 'tool_result' as const, toolUseId: id, text });
 		const first = [{ rev: 0, role: 'user' as const, kind: 'text' as const, text: 'ビルドして' }, tool(1, 't1', 'npm run build'), result(2, 't1', 'error TS2304: Cannot find name')];
@@ -646,7 +654,7 @@ suite('ParadisAgentChatView', () => {
 			before,
 			before,
 			{ token: 'pane', agent: 'claude', epoch: 'e', rev: 4, reset: true, busy: true, live: null, messages: [...first, tool(3, 't2', 'npm run lint')], interaction: null },
-		]);
+		], undefined, false);
 		container.querySelector<HTMLButtonElement>('.paradis-agent-chat-step.tool .paradis-agent-chat-step-row')!.click();
 		await session.refresh();
 		await new Promise(resolve => setTimeout(resolve, 0));
@@ -698,7 +706,8 @@ suite('ParadisAgentChatView', () => {
 			tool(6, 't1', 'Bash', { command: 'npm test' }), result(7, 't1', 'boom', true),
 			tool(8, 't2', 'Bash', { command: 'npm test' }), result(9, 't2', 'ok'),
 			{ rev: 10, role: 'assistant' as const, kind: 'tool_use' as const, tool: 'approval_request', toolUseId: 'toolu_9', text: 'Bash: npm run lint' },
-			tool(11, 't3', 'Bash', { command: 'npm run lint' }),
+			// 許可の確認は、許可を求めているツールの呼び出しと同じ ID で届く
+			tool(11, 'toolu_9', 'Bash', { command: 'npm run lint' }),
 		];
 		// 許可を待っている間（カードは開いたまま、手順は「実行中」にしない）→ 許可した後（lint が実行中）
 		const waiting: IParadisAgentChatView = { token: 'pane', agent: 'claude', epoch: 'e', rev: 12, reset: true, busy: true, live: null, messages, interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] } };
@@ -734,11 +743,20 @@ suite('ParadisAgentChatView', () => {
 		groupRow(2).click();
 		await settle();
 		const reopened = shape().slice(5);
+		// 見出しの「手順をすべて開く」→ すべてのまとまりが開く。もう一度押すとすべて閉じる
+		const stepsToggle = container.querySelector<HTMLElement>('.paradis-agent-chat-steps-toggle .action-label')!;
+		stepsToggle.click();
+		await settle();
+		const allOpen = { groups: [...list.querySelectorAll('.paradis-agent-chat-group-row')].map(row => row.getAttribute('aria-expanded')), label: stepsToggle.getAttribute('aria-label') };
+		stepsToggle.click();
+		await settle();
+		const allClosed = [...list.querySelectorAll('.paradis-agent-chat-group-row')].map(row => row.getAttribute('aria-expanded'));
 		// 設定をオフにすると今までどおり（1 件だけの手順はそのまま、実行中のツールは見出しの下）
 		configuration.setUserConfiguration(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, false);
 		configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: (key: string) => key === PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING } as never);
 		await settle();
-		assert.deepStrictEqual({ closed, diffsWhileClosed, approved, opened, closedAgain, reopened, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
+		const legacyToggleHidden = (container.querySelector<HTMLElement>('.paradis-agent-chat-steps-toggle')!).style.display === 'none';
+		assert.deepStrictEqual({ closed, diffsWhileClosed, approved, opened, closedAgain, reopened, allOpen, allClosed, legacyToggleHidden, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
 			closed: [
 				'text:直して',
 				'group(false):1 手順考えた内容',
@@ -756,6 +774,9 @@ suite('ParadisAgentChatView', () => {
 			// 見出しを閉じると、開いていた行も一緒に隠れる。開き直すと行は開いたまま
 			closedAgain: ['group(false):4 手順Bash, 許可の確認失敗 1 件実行中'],
 			reopened: ['group(true):4 手順Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
+			allOpen: { groups: ['true', 'true', 'true'], label: '手順をすべて閉じる' },
+			allClosed: ['false', 'false', 'false'],
+			legacyToggleHidden: true,
 			legacyDiffs: 1,
 			legacyRunning: 0,
 		});
