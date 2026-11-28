@@ -48,6 +48,7 @@ import { BugIndicatingError } from '../../../../base/common/errors.js';
 import type { MaybePromise } from '../../../../base/common/async.js';
 import { isString } from '../../../../base/common/types.js';
 import { paradisPrepareRestartedTerminalLaunch } from '../../../../paradis/contrib/workspaceSwitch/common/paradisTerminalLaunchPreparers.js'; // PARA-PATCH: start a re-created shell in its own space's folder
+import { paradisIsLiveAttachment } from '../../../../paradis/contrib/workspaceSwitch/common/paradisTerminalReleaseBeforeStart.js'; // PARA-PATCH: leave a live terminal attached by its nonce running
 import { IHostService } from '../../../services/host/browser/host.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { assertTaskWorkspaceTrust, TaskWorkspaceTrustError } from '../../tasks/common/taskSystem.js';
@@ -323,7 +324,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						: await backend.attachToProcess(remoteAttachTarget.id);
 					if (result) {
 						newProcess = result;
-						isLiveAttachment = !result.isRevived && shellLaunchConfig.attachPersistentProcess.pid > 0;
+						isLiveAttachment = paradisIsLiveAttachment(!result.isRevived && remoteAttachTarget.pid > 0, remoteAttachTarget, result.isRevived); // PARA-PATCH: also a live terminal attached by its nonce (paradisTerminalReleaseBeforeStart.ts)
 						if (this._extEnvironmentVariableCollection) {
 							this._onEnvironmentVariableCollectionChange();
 						}
@@ -389,7 +390,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						: await backend.attachToProcess(attachTarget.id);
 					if (result) {
 						newProcess = result;
-						isLiveAttachment = !(result.isRevived ?? attachTarget.findRevivedId) && attachTarget.pid > 0; // PARA-PATCH: upstream's findRevivedId/pid locals read from attachTarget above
+						isLiveAttachment = paradisIsLiveAttachment(!(result.isRevived ?? attachTarget.findRevivedId) && attachTarget.pid > 0, attachTarget, result.isRevived ?? attachTarget.findRevivedId); // PARA-PATCH: upstream's findRevivedId/pid read from attachTarget; also a live terminal attached by its nonce (paradisTerminalReleaseBeforeStart.ts)
 						if (this._extEnvironmentVariableCollection) {
 							this._onEnvironmentVariableCollectionChange();
 						}
