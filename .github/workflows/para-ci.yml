@@ -97,10 +97,18 @@ jobs:
       # The runner was shut down (exit 143) about 40 s into tsgo-typecheck on every run, before it could report
       # anything: running core-ci in parallel with hygiene, eslint and the other checks ran the runner out of memory
       #, most likely. Compile and type check first on their own, then run the remaining checks in parallel.
+      # Since 1.148, core-ci builds the three minified bundles (desktop, server, server-web) in parallel after the
+      # type check, which ran this runner out of memory (cancelled about 7 minutes in, right after NLS extraction).
+      # Upstream's PR CI runs core-ci-pr, which stops after out-build; do the same, and bundle only the desktop
+      # workbench on its own below, which keeps the check that its startup bundle stays Latin-1
+      # (assertOneByteStartupBundle, which stopped the first 1.148 release build).
       - name: Compile & type check
-        run: pnpm run core-ci
+        run: pnpm run core-ci-pr
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Bundle the desktop workbench (minified)
+        run: node build/next/index.ts bundle --out out-vscode-min --target desktop --minify --mangle-privates --nls
 
       # hygiene always reports product.json's extensionsGallery (an intentional fork change, see NOTES.md
       # "hygieneチェックとproduct.jsonの既知の衝突"). Pass only when that is the single finding: one such line and
