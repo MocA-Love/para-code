@@ -11,6 +11,10 @@ import { ParadisAgentBrowserService } from '../../node/paradisAgentBrowserServic
 import { paradisParseRunStepsFlow } from '../../node/paradisBrowserRunStepsFlow.js';
 import { paradisAdjustDevtoolsToolDescriptor } from '../../node/paradisDevtoolsToolAdjustments.js';
 import { paradisDevtoolsArgumentsForChild, paradisMentionLegacyArgumentNames, paradisNormalizeLegacyToolArguments, paradisRenamedLegacyArguments } from '../../node/paradisToolArgumentAliases.js';
+import { PARADIS_TOOL_ARGUMENT_ALIASES, paradisArgumentAliasTarget } from '../../node/paradisToolArgumentAliasSchema.js';
+import { paradisToolArgumentProblem } from '../../node/paradisToolArgumentCheck.js';
+import { PARADIS_MCP_LOCAL_TOOLS } from '../../node/paradisBrowserMcpShimCore.js';
+import { PARADIS_SITE_NOTE_TOOLS } from '../../node/paradisBrowserSiteNotes.js';
 
 suite('paradisToolArgumentAliases', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -55,6 +59,55 @@ suite('paradisToolArgumentAliases', () => {
 			full: { verbose: false },
 			inSteps: { steps: [{ tool: 'take_snapshot', args: {} }] },
 		});
+	});
+
+	test('reads an alias as the canonical argument (tabId as tab_id, saveTo and filePath of the two screenshot tools), keeping the canonical one when both are given', () => {
+		assert.deepStrictEqual({
+			close: paradisNormalizeLegacyToolArguments('close_browser_tab', { tabId: 't1' }),
+			select: paradisNormalizeLegacyToolArguments('select_browser_tab', { tabId: 't1', label: 'Check' }),
+			selectBoth: paradisNormalizeLegacyToolArguments('select_browser_tab', { tab_id: 't1', tabId: 't2' }),
+			switchProfile: paradisNormalizeLegacyToolArguments('switch_browser_profile', { profile: 'work', tabId: 't1' }),
+			takeScreenshot: paradisNormalizeLegacyToolArguments('take_screenshot', { saveTo: '/repo/shot.png' }),
+			captureScreenshot: paradisNormalizeLegacyToolArguments('capture_screenshot', { uid: '1_2', filePath: '/repo/part.png' }),
+			notText: paradisNormalizeLegacyToolArguments('close_browser_tab', { tabId: 5 }),
+			otherTool: paradisNormalizeLegacyToolArguments('get_text', { tabId: 't1' }),
+			inSteps: paradisNormalizeLegacyToolArguments('run_steps', { steps: [{ tool: 'take_screenshot', args: { saveTo: '/repo/a.png' } }] }),
+		}, {
+			close: { tab_id: 't1' },
+			select: { label: 'Check', tab_id: 't1' },
+			selectBoth: { tab_id: 't1' },
+			switchProfile: { profile: 'work', tab_id: 't1' },
+			takeScreenshot: { filePath: '/repo/shot.png' },
+			captureScreenshot: { uid: '1_2', saveTo: '/repo/part.png' },
+			notText: { tabId: 5 },
+			otherTool: { tabId: 't1' },
+			inSteps: { steps: [{ tool: 'take_screenshot', args: { filePath: '/repo/a.png' } }] },
+		});
+	});
+
+	test('every alias is declared in the published schema (Claude Code refuses undeclared arguments before sending), and the argument check lets it through', () => {
+		const takeScreenshot = paradisAdjustDevtoolsToolDescriptor({ name: 'take_screenshot', description: 'Take a screenshot.', inputSchema: { type: 'object', properties: { format: { type: 'string' }, filePath: { type: 'string', description: 'Where to save.' } }, additionalProperties: false } });
+		const tools: readonly { readonly name: string; readonly inputSchema?: unknown }[] = [...PARADIS_MCP_LOCAL_TOOLS, ...PARADIS_SITE_NOTE_TOOLS, takeScreenshot];
+		const seen = [...PARADIS_TOOL_ARGUMENT_ALIASES].flatMap(([toolName, aliases]) => aliases.map(([alias, target]) => {
+			const schema = tools.find(tool => tool.name === toolName)?.inputSchema as { properties: Record<string, unknown> };
+			return {
+				tool: toolName,
+				alias,
+				declaredAs: paradisArgumentAliasTarget(schema.properties[alias]),
+				targetDeclared: Object.hasOwn(schema.properties, target),
+				aliasAccepted: paradisToolArgumentProblem(toolName, schema, { [alias]: 'x' }) === undefined,
+				targetAccepted: paradisToolArgumentProblem(toolName, schema, { [target]: 'x' }) === undefined,
+			};
+		}));
+		assert.deepStrictEqual(seen, [...PARADIS_TOOL_ARGUMENT_ALIASES].flatMap(([toolName, aliases]) => aliases.map(([alias, target]) => ({ tool: toolName, alias, declaredAs: target, targetDeclared: true, aliasAccepted: true, targetAccepted: true }))));
+	});
+
+	test('the site note tools take tab_id like the other browser tools', () => {
+		assert.deepStrictEqual(PARADIS_SITE_NOTE_TOOLS.map(tool => [tool.name, paradisToolArgumentProblem(tool.name, tool.inputSchema, { tab_id: 't1', ...(tool.name === 'delete_site_note' ? { id: 'n1' } : {}), ...(tool.name === 'write_site_note' ? { note: 'Use the second button.' } : {}) })]), [
+			['write_site_note', undefined],
+			['list_site_notes', undefined],
+			['delete_site_note', undefined],
+		]);
 	});
 
 	test('reads the old names inside run_steps and saved recipe steps, including nested loops and the tool arguments', () => {

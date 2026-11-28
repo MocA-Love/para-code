@@ -6525,11 +6525,17 @@ export class ParadisAgentBrowserService extends Disposable {
 			outcome.value = 'no_tabs';
 			return this._toolError(`${name}: Para Code could not read the tabs of this terminal pane. Try again.`);
 		}
-		const defaultTabId = this._defaultTabId(token);
+		// `url` を省いたら、`tab_id` のタブ、それも無ければこのペインの今のタブのサイト
+		const givenTabId = typeof args[PARADIS_TAB_ID_ARGUMENT] === 'string' && args[PARADIS_TAB_ID_ARGUMENT] !== '' ? args[PARADIS_TAB_ID_ARGUMENT] as string : undefined;
+		if (typeof args.url !== 'string' && givenTabId !== undefined && !tabs.has(givenTabId)) {
+			outcome.value = 'no_site';
+			return this._toolError(`${name}: "tab_id" ${givenTabId} is not one of the tabs this terminal pane can use. Pass a tabId from list_browser_tabs, or pass "url" instead.`);
+		}
+		const defaultTabId = givenTabId ?? this._defaultTabId(token);
 		const origin = paradisSiteNoteOrigin(typeof args.url === 'string' ? args.url : defaultTabId !== undefined ? tabs.get(defaultTabId) : undefined);
 		if (origin === undefined) {
 			outcome.value = 'no_site';
-			return this._toolError(`${name} needs a website: pass "url" (http or https), or open the site in this pane's current tab first.`);
+			return this._toolError(`${name} needs a website: pass "url" (http or https) or "tab_id", or open the site in this pane's current tab first.`);
 		}
 		const openOrigins = new Set([...tabs.values()].map(url => paradisSiteNoteOrigin(url)));
 		if (name !== 'list_site_notes' && !openOrigins.has(origin)) {
@@ -6561,7 +6567,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		if (typeof args.text !== 'string' || args.text.trim().length === 0) {
 			outcome.value = 'no_text';
-			return this._toolError('write_site_note needs "text".');
+			return this._toolError('write_site_note was not run: pass the note as "text" (a sentence or two), for example {"text": "Dates are filled as YYYY/MM/DD"}. "note" is accepted as another name for it.');
 		}
 		if (paradisSiteNoteContainsCardNumber(args.text)) {
 			outcome.value = 'card_number';
@@ -8213,9 +8219,10 @@ export class ParadisAgentBrowserService extends Disposable {
 			}
 			case 'select_browser_tab':
 			case 'close_browser_tab': {
-				const tabId = text('tabId');
+				// 前の名前の `tabId` は、呼び出しの入口で `tab_id` へ読み替えてある（paradisToolArgumentAliases.ts）
+				const tabId = text(PARADIS_TAB_ID_ARGUMENT);
 				if (!tabId) {
-					return this._toolError(`${name} requires the tabId of a tab from list_browser_tabs.`);
+					return this._toolError(`${name} was not run: pass "tab_id", the tabId of a tab from list_browser_tabs${name === 'close_browser_tab' ? ' (only tabs you opened can be closed)' : ''}, for example {"tab_id": "<tabId>"}.`);
 				}
 				if (name === 'select_browser_tab') {
 					const call = await this._callOwningWindow<IParadisSelectAgentTabResult>(ingressLease, {
@@ -8431,8 +8438,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				if (!profileName) {
 					return this._toolError('switch_browser_profile requires the name of a browser profile (see list_browser_profiles).');
 				}
-				// tabId を省いたら、このペインの既定のタブ（最後に開いた・選んだタブ、無ければ共有のページ）
-				const tabId = text('tabId') ?? text(PARADIS_TAB_ID_ARGUMENT) ?? this._defaultTabId(token);
+				// tab_id（前の名前の tabId は入口で読み替え済み）を省いたら、このペインの既定のタブ（最後に開いた・選んだタブ、無ければ共有のページ）
+				const tabId = text(PARADIS_TAB_ID_ARGUMENT) ?? this._defaultTabId(token);
 				const call = await this._callOwningWindow<IParadisSwitchProfileResult>(ingressLease, request(PARADIS_BROWSER_PROFILE_MCP_SWITCH_METHOD, [profileName, tabId]), signal);
 				if (!call.ok) {
 					return this._toolError(call.error);
