@@ -189,7 +189,7 @@ export type ParadisAgentChatEntry =
 		readonly pinned: ReadonlySet<string>;
 		/**
 		 * 見出しに「実行中」を出すか。`collapseSteps` のときだけ立つ（今のターンの実行中のツールを見出しの下に出さず、
-		 * 閉じたまま見出しで知らせる）。
+		 * 閉じたまま見出しで知らせる）。許可や質問の答えを待っている間は立てない。
 		 */
 		readonly running: boolean;
 	};
@@ -241,7 +241,8 @@ export function paradisIsFoldableAgentChatItem(item: ParadisAgentChatItem, optio
  * 会話の結果の無いツールは、中断や履歴の切り詰めで結果が欠けたもので、畳んだままでよい。
  *
  * `collapseSteps` のときはモバイルと同じく 1 件だけの手順もまとまりにし（考えた内容の書き出しや差分カードを
- * 最初から見せない）、今のターンの実行中のツールは見せる印の代わりに見出しの「実行中」にする。
+ * 最初から見せない）、今のターンの実行中のツールは見せる印の代わりに見出しの「実行中」にする。見せる印は付けない
+ * （閉じた見出しの下には何も出さない）。
  */
 export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[], options: IParadisAgentChatGroupOptions): ParadisAgentChatEntry[] {
 	let turnStart = 0;
@@ -255,6 +256,8 @@ export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[
 	let run: ParadisAgentChatItem[] = [];
 	let runStart = 0;
 	const collapse = options.collapseSteps === true;
+	// 許可や質問の答えを待っている間は、エージェントは利用者を待っていて手順は動いていない（「実行中」にしない）。
+	const waitingForUser = options.interaction !== null || options.pendingCodexQuestion !== undefined;
 	const flush = () => {
 		if (run.length === 1 && !collapse) {
 			entries.push({ kind: 'item', item: run[0] });
@@ -263,10 +266,11 @@ export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[
 			let running = false;
 			run.forEach((item, offset) => {
 				const live = options.busy && runStart + offset >= turnStart && paradisIsRunningToolItem(item);
-				if (live && collapse) {
-					running = true;
-				}
-				if ((live && !collapse) || options.expanded?.has(item.key)) {
+				if (collapse) {
+					// 手順は必ずまとまりの中にあり、まとまりを開かないと行は開けない。見出しを閉じたら、開いていた行も
+					// 一緒に隠す（開き直せば行は開いたまま）。
+					running ||= live && !waitingForUser;
+				} else if (live || options.expanded?.has(item.key)) {
 					pinned.add(item.key);
 				}
 			});

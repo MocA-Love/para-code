@@ -204,7 +204,7 @@ suite('paradisAgentChatTimeline', () => {
 		});
 	});
 
-	test('with collapseSteps, folds single steps too, marks the group running instead of pinning the running tool, and keeps waiting cards outside', () => {
+	test('with collapseSteps, folds single steps too, marks the group running instead of pinning anything under it, and keeps waiting cards outside', () => {
 		const messages: IParadisAgentChatMessage[] = [
 			message(0, { role: 'user', kind: 'text', text: '前のターン' }),
 			message(1, { role: 'assistant', kind: 'tool_use', tool: 'Bash', text: '{"command":"sleep 99"}', toolUseId: 'old' }),
@@ -225,6 +225,10 @@ suite('paradisAgentChatTimeline', () => {
 		assert.deepStrictEqual({
 			busy: shape(paradisGroupAgentChatItems(items, { interaction, busy: true, collapseSteps: true })),
 			idle: shape(paradisGroupAgentChatItems(items, { interaction, busy: false, collapseSteps: true })).slice(-1),
+			// 別の許可を待っている間も「実行中」にしない
+			waiting: shape(paradisGroupAgentChatItems(paradisBuildAgentChatItems(messages, { kind: 'approval', id: 'other' }), { interaction: { kind: 'approval', id: 'other' }, busy: true, collapseSteps: true })).slice(-1),
+			// 許可した後は、答え終えた許可と一緒にまとまり、今のターンの実行中のツールで「実行中」になる
+			approved: shape(paradisGroupAgentChatItems(paradisBuildAgentChatItems(messages, null), { interaction: null, busy: true, collapseSteps: true })).slice(-1),
 			opened: shape(paradisGroupAgentChatItems(items, { interaction, busy: true, collapseSteps: true, expanded: new Set(['m5']) }))[5],
 			legacy: shape(paradisGroupAgentChatItems(items, { interaction, busy: true })),
 		}, {
@@ -239,11 +243,14 @@ suite('paradisAgentChatTimeline', () => {
 				'q7',
 				['g:m8', ['m8'], [], false],
 				'm10',
-				['g:m11', ['m11'], [], true],
+				// 許可を待っている間は「実行中」にしない
+				['g:m11', ['m11'], [], false],
 			],
 			idle: [['g:m11', ['m11'], [], false]],
-			// 利用者が開いていた行は、まとまりに入っても見せる
-			opened: ['g:m5', ['m5'], ['m5'], false],
+			waiting: [['g:m8', ['m8', 'm10', 'm11'], [], false]],
+			approved: [['g:m8', ['m8', 'm10', 'm11'], [], true]],
+			// 閉じた見出しの下には、開いていた行も出さない（開き直せば開いたまま）
+			opened: ['g:m5', ['m5'], [], false],
 			legacy: ['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'q7', 'm8', 'm10', 'm11'],
 		});
 	});

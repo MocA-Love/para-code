@@ -686,47 +686,59 @@ suite('ParadisAgentChatView', () => {
 		]);
 	});
 
-	test('with collapseSteps (the default), starts every step closed with a one-line summary, shows running and failed marks, keeps waiting cards open, and keeps an opened group open', async () => {
+	test('with collapseSteps (the default), starts every step closed with a one-line summary, shows running and failed marks, keeps waiting cards open, and hides opened rows with their group', async () => {
 		const tool = (rev: number, id: string, name: string, input: object) => ({ rev, role: 'assistant' as const, kind: 'tool_use' as const, tool: name, toolUseId: id, text: JSON.stringify(input) });
 		const result = (rev: number, id: string, text: string, isError?: boolean) => ({ rev, role: 'tool' as const, kind: 'tool_result' as const, toolUseId: id, text, isError });
-		const { container, configuration } = await createView([{
-			token: 'pane', agent: 'claude', epoch: 'e', rev: 12, reset: true, busy: true, live: null,
-			messages: [
-				{ rev: 0, role: 'user', kind: 'text', text: '直して' },
-				{ rev: 1, role: 'assistant', kind: 'thinking', text: 'まず読む' },
-				{ rev: 2, role: 'assistant', kind: 'text', text: '見ます' },
-				tool(3, 'e1', 'Edit', { file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' }), result(4, 'e1', 'ok'),
-				{ rev: 5, role: 'assistant', kind: 'text', text: '試します' },
-				tool(6, 't1', 'Bash', { command: 'npm test' }), result(7, 't1', 'boom', true),
-				tool(8, 't2', 'Bash', { command: 'npm test' }), result(9, 't2', 'ok'),
-				{ rev: 10, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_9', text: 'Bash: npm run lint' },
-				tool(11, 't3', 'Bash', { command: 'npm run lint' }),
-			],
-			interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] },
-		}], undefined, true);
+		const messages = [
+			{ rev: 0, role: 'user' as const, kind: 'text' as const, text: '直して' },
+			{ rev: 1, role: 'assistant' as const, kind: 'thinking' as const, text: 'まず読む' },
+			{ rev: 2, role: 'assistant' as const, kind: 'text' as const, text: '見ます' },
+			tool(3, 'e1', 'Edit', { file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' }), result(4, 'e1', 'ok'),
+			{ rev: 5, role: 'assistant' as const, kind: 'text' as const, text: '試します' },
+			tool(6, 't1', 'Bash', { command: 'npm test' }), result(7, 't1', 'boom', true),
+			tool(8, 't2', 'Bash', { command: 'npm test' }), result(9, 't2', 'ok'),
+			{ rev: 10, role: 'assistant' as const, kind: 'tool_use' as const, tool: 'approval_request', toolUseId: 'toolu_9', text: 'Bash: npm run lint' },
+			tool(11, 't3', 'Bash', { command: 'npm run lint' }),
+		];
+		// 許可を待っている間（カードは開いたまま、手順は「実行中」にしない）→ 許可した後（lint が実行中）
+		const waiting: IParadisAgentChatView = { token: 'pane', agent: 'claude', epoch: 'e', rev: 12, reset: true, busy: true, live: null, messages, interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] } };
+		const { container, configuration, session } = await createView([waiting, waiting, { ...waiting, rev: 13, interaction: null }], undefined, true);
 		const list = container.querySelector<HTMLElement>('.paradis-agent-chat-list')!;
+		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 		const shape = () => [...list.children].filter(child => !child.classList.contains('paradis-agent-chat-notice')).map(child => {
 			if (child.classList.contains('paradis-agent-chat-group')) {
 				const row = child.querySelector('.paradis-agent-chat-group-row')!;
 				return `group(${row.getAttribute('aria-expanded')}):${row.textContent}`;
 			}
 			if (child.classList.contains('paradis-agent-chat-grouped')) {
-				return `step:${child.querySelector('.paradis-agent-chat-step-label')?.textContent}`;
+				return `step(${child.querySelector('.paradis-agent-chat-step-row')?.getAttribute('aria-expanded')}):${child.querySelector('.paradis-agent-chat-step-label')?.textContent}`;
 			}
 			const buttons = [...child.querySelectorAll('.monaco-button')].map(button => button.textContent);
 			return buttons.length > 0 ? `card:${buttons.join('/')}` : `text:${child.textContent}`;
 		});
+		const groupRow = (index: number) => [...list.querySelectorAll<HTMLButtonElement>('.paradis-agent-chat-group-row')][index];
 		const closed = shape();
 		const diffsWhileClosed = container.querySelectorAll('.paradis-agent-chat-diff').length;
-		// 失敗と再試行のまとまりを開く
-		[...list.querySelectorAll<HTMLButtonElement>('.paradis-agent-chat-group-row')][2].click();
-		await new Promise(resolve => setTimeout(resolve, 0));
-		const opened = shape().slice(5, 8);
+		await session.refresh();
+		await settle();
+		const approved = shape().slice(-1);
+		// 失敗と再試行のまとまりを開き、失敗した行を開く → 見出しを閉じる → 開き直す
+		groupRow(2).click();
+		await settle();
+		list.querySelector<HTMLButtonElement>('.paradis-agent-chat-step.tool.failed .paradis-agent-chat-step-row')!.click();
+		await settle();
+		const opened = shape().slice(5);
+		groupRow(2).click();
+		await settle();
+		const closedAgain = shape().slice(5);
+		groupRow(2).click();
+		await settle();
+		const reopened = shape().slice(5);
 		// 設定をオフにすると今までどおり（1 件だけの手順はそのまま、実行中のツールは見出しの下）
 		configuration.setUserConfiguration(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, false);
 		configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: (key: string) => key === PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING } as never);
-		await new Promise(resolve => setTimeout(resolve, 0));
-		assert.deepStrictEqual({ closed, diffsWhileClosed, opened, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
+		await settle();
+		assert.deepStrictEqual({ closed, diffsWhileClosed, approved, opened, closedAgain, reopened, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
 			closed: [
 				'text:直して',
 				'group(false):1 手順考えた内容',
@@ -735,10 +747,15 @@ suite('ParadisAgentChatView', () => {
 				'text:試します',
 				'group(false):2 手順Bash失敗 1 件',
 				'card:許可/拒否',
-				'group(false):1 手順Bash実行中',
+				'group(false):1 手順Bash',
 			],
 			diffsWhileClosed: 0,
-			opened: ['group(true):2 手順Bash失敗 1 件', 'step:Bash', 'step:Bash'],
+			// 許可した後は、答え終えた許可と前後の手順が 1 つにまとまり、lint で「実行中」
+			approved: ['group(false):4 手順Bash, 許可の確認失敗 1 件実行中'],
+			opened: ['group(true):4 手順Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
+			// 見出しを閉じると、開いていた行も一緒に隠れる。開き直すと行は開いたまま
+			closedAgain: ['group(false):4 手順Bash, 許可の確認失敗 1 件実行中'],
+			reopened: ['group(true):4 手順Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
 			legacyDiffs: 1,
 			legacyRunning: 0,
 		});
