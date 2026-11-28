@@ -107,7 +107,7 @@ export const PARADIS_AGENT_CLI_SKILL_CONTENT = [
 	'',
 	'## 詰まりやすい点',
 	'',
-	'- 画像を返すコマンドの `--out` は、今のフォルダの中か `~/.para-code/browser-files` に書けます。`--file-path` と `--save-to` は、ペインのフォルダか一時フォルダに書けます。',
+	'- 画像を返すコマンドの `--out` は、今のフォルダの中か `~/.para-code/browser-files` に書けます。`take_screenshot` と `capture_screenshot` の `--file-path`（`--save-to` も同じ）は、手元の窓ではペインのフォルダか一時フォルダに、SSH などの接続先の窓ではペインのフォルダか `~/.para-code/browser-files` に書けます（接続先の窓では `/tmp` に書けません）。',
 	'- `set_request_rules`・`set_extra_http_headers`・`set_http_credentials` は、`para browser open --private` で開いた自分だけのタブでしか使えません。',
 	'- 真偽値のフラグは、`--auto-stop false` か `--no-auto-stop` の形で切ります。',
 	'',

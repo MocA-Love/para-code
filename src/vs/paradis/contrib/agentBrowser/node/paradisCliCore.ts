@@ -19,6 +19,7 @@ import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from '../../../../base/common/path.js';
 import { IParadisCliCatalog, IParadisCliCallMeta, IParadisCliCommand, PARADIS_CLI_CATALOG_METHOD, PARADIS_CLI_CONVERSATION_MAX_LENGTH, PARADIS_CLI_META_KEY, PARADIS_CLI_PROTOCOL_VERSION, PARADIS_CLI_RESERVED_FLAGS } from '../common/paradisCliCatalog.js';
+import { paradisArgumentAliasTarget } from './paradisToolArgumentAliasSchema.js';
 
 export const PARADIS_CLI_TOKEN_ENV = 'PARA_CODE_TERMINAL_PANE_ID';
 export const PARADIS_CLI_PORT_FILE_ENV = 'PARA_CODE_MCP_PORT_FILE';
@@ -376,6 +377,21 @@ function schemaProperties(command: IParadisCliCommand): Record<string, ISchemaPr
 	return schema?.properties ?? {};
 }
 
+/**
+ * 引数の別名（paradisToolArgumentAliasSchema.ts。close_browser_tab の `tabId` など）→ 本来の名前。本来の名前が
+ * スキーマに無いものは別名として扱わない。
+ */
+function schemaAliases(properties: Record<string, ISchemaProperty>): ReadonlyMap<string, string> {
+	const aliases = new Map<string, string>();
+	for (const [name, schema] of Object.entries(properties)) {
+		const target = paradisArgumentAliasTarget(schema);
+		if (target !== undefined && target !== name && Object.hasOwn(properties, target)) {
+			aliases.set(name, target);
+		}
+	}
+	return aliases;
+}
+
 function schemaRequired(command: IParadisCliCommand): readonly string[] {
 	const schema = command.inputSchema as { readonly required?: readonly string[] } | undefined;
 	return Array.isArray(schema?.required) ? schema.required : [];
@@ -528,15 +544,20 @@ function checkValues(args: Record<string, unknown>, command: IParadisCliCommand)
  */
 export function paradisCliParseFlags(argv: readonly string[], command: IParadisCliCommand, cwd?: string): IParadisCliParsedFlags {
 	const properties = schemaProperties(command);
+	// 別名の引数（`tabId` など）のフラグは、本来の名前（`tab_id`）の引数にする
+	const aliases = schemaAliases(properties);
+	const canonical = (name: string) => aliases.get(name) ?? name;
 	const byFlag = new Map<string, string>();
-	for (const name of Object.keys(properties)) {
-		byFlag.set(kebab(name), name);
-		// 引数の名前が camelCase の道具（close_browser_tab の tabId など）でも、ほかの道具と同じ `--tab_id` で渡せるようにする
-		byFlag.set(kebab(name).replace(/-/g, '_'), name);
+	// 別名を先に置き、本来の名前で上書きする（`--tab-id` は tabId と tab_id のどちらからも作られる）
+	const ordered = [...Object.keys(properties).filter(name => aliases.has(name)), ...Object.keys(properties).filter(name => !aliases.has(name))];
+	for (const name of ordered) {
+		byFlag.set(kebab(name), canonical(name));
+		// 引数の名前が camelCase の道具でも、ほかの道具と同じ `--tab_id` で渡せるようにする
+		byFlag.set(kebab(name).replace(/-/g, '_'), canonical(name));
 	}
-	// 引数そのものの名前は、別の引数の別名より強い（tab_id と tabId の両方を持つ道具でも取り違えない）
-	for (const name of Object.keys(properties)) {
-		byFlag.set(name, name);
+	// 引数そのものの名前は、別の引数の別名より強い
+	for (const name of ordered) {
+		byFlag.set(name, canonical(name));
 	}
 	const args: Record<string, unknown> = {};
 	let base: Record<string, unknown> = {};
@@ -627,7 +648,9 @@ export function paradisCliParseFlags(argv: readonly string[], command: IParadisC
 }
 
 function flagList(command: IParadisCliCommand): string {
-	const names = Object.keys(schemaProperties(command)).map(name => `--${kebab(name)}`);
+	const properties = schemaProperties(command);
+	const aliases = schemaAliases(properties);
+	const names = Object.keys(properties).filter(name => !aliases.has(name)).map(name => `--${kebab(name)}`);
 	return `Flags of para ${command.group} ${command.verb}: ${names.length > 0 ? names.join(' ') : '(none)'}. See para help ${command.group} ${command.verb}.`;
 }
 
@@ -702,12 +725,21 @@ export function paradisCliHelpCommand(command: IParadisCliCommand): string {
 	const required = new Set(schemaRequired(command));
 	const lines = [`para ${command.group} ${command.aliases[0] ?? command.verb} [flags]   (${command.readOnly ? 'only reads' : 'acts'}; tool ${command.tool}${command.aliases.length > 0 ? `; also para ${command.group} ${command.verb}` : ''})`, '', command.description, '', 'Flags:'];
 	const properties = schemaProperties(command);
+	const aliases = schemaAliases(properties);
 	for (const [name, schema] of Object.entries(properties)) {
+		if (aliases.has(name)) {
+			continue;
+		}
 		const label = typeLabel(schema);
 		const limits = [schema.minimum !== undefined ? `min ${schema.minimum}` : '', schema.maximum !== undefined ? `max ${schema.maximum}` : ''].filter(Boolean).join(', ');
 		lines.push(`  --${kebab(name)}${label ? ` <${label}>` : ''}${required.has(name) ? '  (required)' : ''}${limits ? `  [${limits}]` : ''}`);
 		if (schema.description) {
 			lines.push(`      ${schema.description}`);
+		}
+		// フラグの形が違う別名だけ添える（`tabId` は `--tab-id` で同じ）
+		const otherFlags = [...aliases].filter(([alias, target]) => target === name && kebab(alias) !== kebab(name)).map(([alias]) => `--${kebab(alias)}`);
+		if (otherFlags.length > 0) {
+			lines.push(`      Also accepted as ${otherFlags.join(', ')}.`);
 		}
 	}
 	const taken = PARADIS_CLI_RESERVED_FLAGS.filter(flag => Object.keys(properties).some(name => kebab(name) === flag));

@@ -21,8 +21,9 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { PARADIS_AGENT_IDE_TOOLS } from '../../../agentIde/common/paradisAgentIde.js';
 import { PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_FILE_NAME, PARADIS_AGENT_GATEWAY_TIMEOUT_CODE, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
 import { IParadisCliCatalog, PARADIS_CLI_CATALOG_METHOD, PARADIS_CLI_META_KEY, PARADIS_CLI_PROTOCOL_VERSION, paradisBuildCliCatalog } from '../../common/paradisCliCatalog.js';
+import { paradisArgumentAliasDescription } from '../../node/paradisToolArgumentAliasSchema.js';
 import { PARADIS_CLI_LAUNCHER_FOLDER_SEGMENTS, PARADIS_CLI_LAUNCHER_NAME, PARADIS_CLI_REMOTE_TARGET_NAME, paradisAddParaCliToPaneEnvironment, paradisCliRemoteTargetContent } from '../../common/paradisCliPaneEnvironment.js';
-import { IParadisCliEndpoint, IParadisCliRuntime, PARADIS_CLI_AFTER_DISPATCH_HEADER, PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_PORT_FILE_ENV, PARADIS_CLI_TOKEN_ENV, ParadisCliAttempt, ParadisCliUsageError, paradisCliCallMeta, paradisCliCheckOutputPath, paradisCliClaudePermissions, paradisCliEndpoints, paradisCliIgnoreClosedOutput, paradisCliParseFlags, paradisCliRpc, paradisCliVerdict, paradisRunCli } from '../../node/paradisCliCore.js';
+import { IParadisCliEndpoint, IParadisCliRuntime, PARADIS_CLI_AFTER_DISPATCH_HEADER, PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_PORT_FILE_ENV, PARADIS_CLI_TOKEN_ENV, ParadisCliAttempt, ParadisCliUsageError, paradisCliCallMeta, paradisCliCheckOutputPath, paradisCliClaudePermissions, paradisCliEndpoints, paradisCliHelpCommand, paradisCliIgnoreClosedOutput, paradisCliParseFlags, paradisCliRpc, paradisCliVerdict, paradisRunCli } from '../../node/paradisCliCore.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
@@ -249,6 +250,27 @@ suite('paradisCliCore', () => {
 			parse('--json', '{"tab-id":"a"}'),
 			parse('--json', '{"tabId":"a","other":1}'),
 		], [{ tabId: 'a' }, { tabId: 'a' }, { tabId: 'a' }, { tabId: 'a' }, { tabId: 'a' }, { tabId: 'a', other: 1 }]);
+	});
+
+	test('an alias argument (close_browser_tab tabId, take_screenshot saveTo) is sent under its canonical name and shown once in help', () => {
+		const aliasCatalog = paradisBuildCliCatalog([
+			{ name: 'close_browser_tab', description: 'Close a tab.', inputSchema: { type: 'object', properties: { tab_id: { type: 'string', description: 'Required. The tabId of a tab you opened.' }, tabId: { type: 'string', description: paradisArgumentAliasDescription('tab_id') } } } },
+			{ name: 'take_screenshot', description: 'Take a screenshot.', inputSchema: { type: 'object', properties: { filePath: { type: 'string', description: 'Where to save.' }, saveTo: { type: 'string', description: paradisArgumentAliasDescription('filePath') } } } },
+		], []);
+		const aliasCommand = (tool: string) => aliasCatalog.commands.find(candidate => candidate.tool === tool)!;
+		const close = (...argv: string[]) => paradisCliParseFlags(argv, aliasCommand('close_browser_tab')).args;
+		const help = (tool: string) => paradisCliHelpCommand(aliasCommand(tool)).split('\n').filter(line => line.startsWith('  --') || line.includes('Also accepted'));
+		assert.deepStrictEqual({
+			flags: [close('--tab-id', 'a'), close('--tab_id', 'a'), close('--tabId', 'a'), close('--json', '{"tabId":"a"}')],
+			saveTo: paradisCliParseFlags(['--save-to', '~/shot.png'], aliasCommand('take_screenshot')).args,
+			closeHelp: help('close_browser_tab'),
+			screenshotHelp: help('take_screenshot'),
+		}, {
+			flags: [{ tab_id: 'a' }, { tab_id: 'a' }, { tab_id: 'a' }, { tab_id: 'a' }],
+			saveTo: { filePath: '~/shot.png' },
+			closeHelp: ['  --tab-id <string>', '  --json <JSON object>   All arguments at once (flags override it).', '  --out <file>           Where to save a returned image (a new file in the current folder or ~/.para-code/browser-files).', '  --raw                  Print the JSON result as is.'],
+			screenshotHelp: ['  --file-path <string>', '      Also accepted as --save-to.', '  --json <JSON object>   All arguments at once (flags override it).', '  --out <file>           Where to save a returned image (a new file in the current folder or ~/.para-code/browser-files).', '  --raw                  Print the JSON result as is.'],
+		});
 	});
 
 	test('relative file arguments are resolved from the folder para was run in', () => {

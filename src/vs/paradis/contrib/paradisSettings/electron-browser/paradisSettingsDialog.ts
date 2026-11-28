@@ -536,6 +536,16 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 	{
 		sectionId: 'psd-sec-agent',
 		group: GROUP_AGENT_VIEW,
+		key: 'paradis.agentChat.collapseSteps',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.agentChatCollapseSteps', "チャット表示の手順を最初は閉じておく"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.agentChatCollapseStepsDesc', "エージェントが使った道具と考えた内容を、閉じた 1 行にまとめて出します。押すと開きます。オフにすると今までどおり開いて出します。許可や質問は閉じません。"),
+		keywords: 'agent chat collapse fold tool steps thinking expand',
+	},
+	{
+		sectionId: 'psd-sec-agent',
+		group: GROUP_AGENT_VIEW,
 		key: 'paradis.codex.terminalTitle.enabled',
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.codexTerminalTitle', "Codex の会話からタブ名を付ける"),

@@ -24,6 +24,7 @@
 import { paradisIsAllowedAgentTabUrl } from '../common/paradisAgentBrowserTabs.js';
 import { isRecord } from '../../../common/paradisGuards.js';
 import { PARADIS_SHARP_SCREENSHOT_DESCRIPTION } from './paradisBrowserQueryTools.js';
+import { paradisArgumentAliasDescription } from './paradisToolArgumentAliasSchema.js';
 
 /** take_snapshot が 1 回に返す本文の上限（文字数）。 */
 export const PARADIS_SNAPSHOT_MAX_CHARS = 20_000;
@@ -201,6 +202,8 @@ export function paradisAdjustDevtoolsToolDescriptor<T extends { readonly name: s
 		properties.sharp = { type: 'boolean', description: PARADIS_SHARP_SCREENSHOT_DESCRIPTION };
 		if (properties.filePath !== undefined) {
 			withCaptureNoOverwriteNote(properties);
+			// capture_screenshot と同じ `saveTo` でも受ける（paradisToolArgumentAliases.ts が `filePath` へ読み替える）
+			properties.saveTo = { type: 'string', description: paradisArgumentAliasDescription('filePath') };
 		}
 	}
 	return { ...tool, ...(description !== undefined ? { description } : {}), inputSchema: { ...tool.inputSchema, properties } };
