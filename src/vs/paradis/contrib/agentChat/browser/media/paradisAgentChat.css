@@ -114,6 +114,7 @@
 }
 
 /* ターミナルへ戻るのは本家の ActionBar（アイコン 16・押せる範囲 22×22）。見出しの行の高さの中で中央に置く。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-steps-toggle,
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-back {
 	flex: none;
 	display: flex;

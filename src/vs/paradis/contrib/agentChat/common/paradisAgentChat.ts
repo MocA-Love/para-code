@@ -24,6 +24,8 @@ import type { ParadisAgentKind } from './paradisAgentDescriptor.js';
 export const PARADIS_AGENT_CHAT_ENABLED_SETTING = 'paradis.agentChat.enabled';
 /** チャット表示の送信キー（Q32）。'enter' = Enter で送信・Shift+Enter で改行、'modEnter' = ⌘Enter で送信・Enter で改行。 */
 export const PARADIS_AGENT_CHAT_SEND_KEY_SETTING = 'paradis.agentChat.sendKey';
+/** チャット表示で、道具の呼び出しと考えた内容を最初から閉じた 1 行の要約にするか（モバイルと同じ）。偽なら今までどおり。 */
+export const PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING = 'paradis.agentChat.collapseSteps';
 
 /** 承認要求の選択肢1件（Codex app-server の構造化された承認と、hook 由来の許可/拒否の共通形）。 */
 export interface IParadisAgentApprovalChoice {
