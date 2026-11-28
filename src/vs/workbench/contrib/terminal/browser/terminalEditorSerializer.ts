@@ -9,6 +9,9 @@ import { IEditorSerializer } from '../../../common/editor.js';
 import { EditorInput } from '../../../common/editor/editorInput.js';
 import { ISerializedTerminalEditorInput, ITerminalEditorService, ITerminalInstance, type IDeserializedTerminalEditorInput } from './terminal.js';
 import { TerminalEditorInput } from './terminalEditorInput.js';
+// PARA-PATCH: decide the saved tab title (manual names, agent CLI OSC titles, native Claude Code's version-named process)
+import { TerminalLabelComputer } from './terminalInstance.js';
+import { paradisTitleToKeep, paradisTitleToPersist } from '../../../../paradis/contrib/agentTabTitle/common/paradisAgentTabTitleRestore.js';
 
 export class TerminalInputSerializer implements IEditorSerializer {
 	constructor(
@@ -35,12 +38,15 @@ export class TerminalInputSerializer implements IEditorSerializer {
 	}
 
 	private _toJson(instance: ITerminalInstance): ISerializedTerminalEditorInput {
+		// PARA-PATCH: keep a manual name, an agent CLI's OSC title and the title restored before a native Claude Code's
+		// version-named process took over (paradisTitleToPersist), so a second restart does not lose them
+		const paradisTitle = paradisTitleToPersist(instance, TerminalLabelComputer.agentCliShellTypes) ?? paradisTitleToKeep(instance.shellLaunchConfig.attachPersistentProcess, instance.processName);
 		return {
 			id: instance.persistentProcessId!,
 			pid: instance.processId || 0,
 			// PARA-PATCH: automatic Codex titles — serialize the persistent title, not the transient display title
-			title: instance.persistentTitle,
-			titleSource: instance.persistentTitleSource,
+			title: paradisTitle.title,
+			titleSource: paradisTitle.titleSource,
 			cwd: '',
 			icon: instance.icon,
 			color: instance.color,
