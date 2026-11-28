@@ -580,7 +580,7 @@ export class ParadisTerminalHistoryPanelContribution extends Disposable implemen
 		const panel = this._panel.value;
 		const xterm = this._xterm;
 		const element = xterm?.element;
-		// eslint-disable-next-line no-restricted-syntax
+		// eslint-disable-next-line eslint-js/no-restricted-syntax
 		const screen = element?.querySelector<HTMLElement>('.xterm-screen');
 		if (!panel || !xterm || !element || !screen || xterm.rows === 0) {
 			return;

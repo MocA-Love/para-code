@@ -165,7 +165,7 @@ export async function openParadisConfirmDialog<T>(services: IParadisConfirmServi
  * 本家の Dialog は行を外に出さないので、行だけを探す。行の中は「箱（Checkbox の domNode）、文字」の順（dialog.ts の Checkbox）。
  */
 function paradisDecorateConfirmCheckbox(box: HTMLElement): void {
-	// eslint-disable-next-line no-restricted-syntax
+	// eslint-disable-next-line eslint-js/no-restricted-syntax
 	const row = box.querySelector('.dialog-checkbox-row');
 	row?.classList.add('paradis-check');
 	row?.firstElementChild?.classList.add('paradis-focus-ring');

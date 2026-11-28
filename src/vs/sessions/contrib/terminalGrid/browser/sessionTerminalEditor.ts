@@ -46,7 +46,7 @@ export class SessionTerminalEditor extends TerminalEditor {
 		super.createEditor(parent);
 		// overflow guard 要素は TerminalEditor 側で private のため、公開APIに無い代替手段として
 		// DOM クエリで取得する（生成直後でこの1要素しか無いため確実に一致する）。
-		// eslint-disable-next-line no-restricted-syntax
+		// eslint-disable-next-line eslint-js/no-restricted-syntax
 		const overflowGuard = parent.querySelector<HTMLElement>('.terminal-overflow-guard.terminal-editor');
 		if (overflowGuard) {
 			this._paradisOverflowGuard = overflowGuard;

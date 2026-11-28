@@ -111,6 +111,7 @@ export const indentationFilter = Object.freeze<string[]>([
 	'!build/npm/patches/*.patch',
 	// PARA-PATCH: third-party xterm source diff (2-space indented), see build/npm/paradisXtermImePatch.ts
 	'!build/npm/paradisXtermIme/**',
+	'!scripts/agent-host-protocol.patch',
 	'!product.overrides.json',
 	'!src/vs/platform/endpoint/common/licenseAgreement.ts',
 
@@ -300,7 +301,7 @@ export const tsFormattingFilter = Object.freeze<string[]>([
 	'!extensions/copilot/**',
 ]);
 
-export const eslintFilter = Object.freeze<string[]>([
+export const lintFilter = Object.freeze<string[]>([
 	'**/*.{js,cjs,mjs}',
 	'**/*.{ts,tsx,mts,cts}',
 	'.eslint-plugin-local/**/*.ts',

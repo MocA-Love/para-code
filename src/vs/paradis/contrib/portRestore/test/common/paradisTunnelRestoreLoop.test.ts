@@ -76,7 +76,7 @@ suite('paradisTunnelRestoreLoop', () => {
 			new class extends mock<IRemoteAuthorityResolverService>() { },
 			new class extends mock<IWorkspaceContextService>() {
 				override getWorkspace(): IWorkspace {
-					return { id: 'w', folders: [{ uri: URI.file('/work'), name: 'work', index: 0, toResource: path => URI.file(path) }] };
+					return { id: 'w', uri: URI.file('/work'), folders: [{ uri: URI.file('/work'), name: 'work', index: 0, toResource: path => URI.file(path) }] };
 				}
 			},
 			new NullLogService(),

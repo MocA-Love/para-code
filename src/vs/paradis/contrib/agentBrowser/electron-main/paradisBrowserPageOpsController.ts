@@ -56,6 +56,7 @@ import {
 	PARADIS_INIT_SCRIPT_MAX_PER_TAB,
 } from '../common/paradisBrowserPageOps.js';
 import type { IParadisAgentPageScriptEntry, IParadisAgentPageScriptOwner } from '../common/paradisAgentBrowser.js';
+import { paradisMarkLoginAnsweredByAgent } from '../../../../platform/browserView/electron-main/paradisAgentHold.js';
 
 /** Electron の `login` イベントの認証の情報のうち、使うもの。 */
 export interface IParadisLoginAuthInfo {
@@ -87,7 +88,7 @@ export interface IParadisPageOpsTarget {
 		getZoomFactor(): number;
 		once(event: 'destroyed', listener: () => void): unknown;
 		removeListener(event: 'destroyed', listener: () => void): unknown;
-		on(event: 'login', listener: ParadisLoginListener): unknown;
+		prependListener(event: 'login', listener: ParadisLoginListener): unknown;
 		removeListener(event: 'login', listener: ParadisLoginListener): unknown;
 		printToPDF(options: object): Promise<Uint8Array>;
 		readonly session: IParadisPageOpsStorage;
@@ -952,7 +953,8 @@ export class ParadisBrowserPageOpsController {
 		if (state.credentials && !state.loginListener) {
 			const listener: ParadisLoginListener = (event, details, authInfo, callback) => this.onLogin(state, event, details, authInfo, callback);
 			state.loginListener = listener;
-			target.webContents.on('login', listener);
+			// upstream の login の受け口（browserView.ts）より先に答える
+			target.webContents.prependListener('login', listener);
 		} else if (!state.credentials && state.loginListener) {
 			target.webContents.removeListener('login', state.loginListener);
 			state.loginListener = undefined;
@@ -990,6 +992,8 @@ export class ParadisBrowserPageOpsController {
 			answered.count++;
 		}
 		event.preventDefault();
+		// upstream（1.148）の login の受け口は、ここで答えた求めにサインインのダイアログを出さない
+		paradisMarkLoginAnsweredByAgent(event);
 		callback(credentials.username, credentials.password);
 	}
 

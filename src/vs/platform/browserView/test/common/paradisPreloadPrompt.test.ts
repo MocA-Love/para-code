@@ -18,6 +18,7 @@ suite('preload-browserView: window.prompt()', () => {
 			// the preload module initializes itself inside Electron
 			this.skip();
 		}
+		// eslint-disable-next-line local/code-layering -- the preload helpers under test are plain functions without Electron imports (since 1.148 oxlint checks dynamic imports too)
 		const { PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL, paradisPromptStep } = await import('../../electron-browser/preload-browserView.js');
 		assert.deepStrictEqual({
 			channels: [PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, PARADIS_BROWSER_VIEW_PROMPT_END_CHANNEL],
@@ -32,6 +33,7 @@ suite('preload-browserView: window.prompt()', () => {
 		if (process.versions.electron) {
 			this.skip();
 		}
+		// eslint-disable-next-line local/code-layering -- the preload helpers under test are plain functions without Electron imports (since 1.148 oxlint checks dynamic imports too)
 		const { paradisInstallPromptOverride } = await import('../../electron-browser/preload-browserView.js');
 		const calls: string[] = [];
 		let accept = true;

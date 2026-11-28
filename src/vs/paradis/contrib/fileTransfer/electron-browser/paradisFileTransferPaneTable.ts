@@ -219,7 +219,7 @@ export class ParadisFileTransferPaneTable extends Disposable {
 
 	/** 表の見出しのマス（列の順）。表の部品は見出しの要素を外に出さないので、クラス名で拾う。 */
 	private headerCells(): HTMLElement[] {
-		// eslint-disable-next-line no-restricted-syntax -- the Table widget does not expose its header cells
+		// eslint-disable-next-line eslint-js/no-restricted-syntax -- the Table widget does not expose its header cells
 		return Array.from(this.table.domNode.getElementsByClassName('monaco-table-th')).filter(dom.isHTMLElement);
 	}
 

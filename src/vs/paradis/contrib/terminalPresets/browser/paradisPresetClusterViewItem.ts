@@ -682,7 +682,7 @@ export class ParadisPresetClusterViewItem extends BaseActionViewItem {
 			return;
 		}
 		const row = container.closest<HTMLElement>('.tabs-and-actions-container');
-		// eslint-disable-next-line no-restricted-syntax -- 自前で持たない上流(editorTabsControl)所有のDOMを覗くだけで、要素構築ではない。見つからなければ折りたたみ機能自体を無効化する
+		// eslint-disable-next-line eslint-js/no-restricted-syntax -- 自前で持たない上流(editorTabsControl)所有のDOMを覗くだけで、要素構築ではない。見つからなければ折りたたみ機能自体を無効化する
 		const tabsContainer = row?.querySelector<HTMLElement>('.tabs-container');
 		if (!row || !tabsContainer) {
 			return;

@@ -1293,7 +1293,7 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 	private _isDialogShown(marker: string): boolean {
 		for (const { window } of dom.getWindows()) {
 			// 生きた一覧を1回引くだけで、要素の中身は触らない。
-			// eslint-disable-next-line no-restricted-syntax
+			// eslint-disable-next-line eslint-js/no-restricted-syntax
 			if (window.document.getElementsByClassName(marker).length > 0) {
 				return true;
 			}

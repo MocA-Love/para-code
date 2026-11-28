@@ -49,6 +49,8 @@ import type { MaybePromise } from '../../../../base/common/async.js';
 import { isString } from '../../../../base/common/types.js';
 import { paradisPrepareRestartedTerminalLaunch } from '../../../../paradis/contrib/workspaceSwitch/common/paradisTerminalLaunchPreparers.js'; // PARA-PATCH: start a re-created shell in its own space's folder
 import { IHostService } from '../../../services/host/browser/host.js';
+import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+import { assertTaskWorkspaceTrust, TaskWorkspaceTrustError } from '../../tasks/common/taskSystem.js';
 
 const enum ProcessConstants {
 	/**
@@ -166,7 +168,8 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 		@INotificationService private readonly _notificationService: INotificationService,
 		@IAccessibilityService private readonly _accessibilityService: IAccessibilityService,
 		@ITerminalService private readonly _terminalService: ITerminalService,
-		@IHostService private readonly _hostService: IHostService
+		@IHostService private readonly _hostService: IHostService,
+		@IWorkspaceTrustManagementService private readonly _workspaceTrustManagementService: IWorkspaceTrustManagementService
 	) {
 		super();
 		this._cwdWorkspaceFolder = terminalEnvironment.getWorkspaceForTerminal(cwd, this._workspaceContextService, this._historyService);
@@ -252,11 +255,29 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 		rows: number,
 		reset: boolean = true
 	): Promise<ITerminalLaunchError | ITerminalLaunchResult | undefined> {
+		try {
+			return await this._createProcess(shellLaunchConfig, cols, rows, reset);
+		} catch (error) {
+			if (error instanceof TaskWorkspaceTrustError) {
+				this._logService.warn(error.message);
+				return { message: error.message };
+			}
+			throw error;
+		}
+	}
+
+	private async _createProcess(
+		shellLaunchConfig: IShellLaunchConfig,
+		cols: number,
+		rows: number,
+		reset: boolean = true
+	): Promise<ITerminalLaunchError | ITerminalLaunchResult | undefined> {
 		this._shellLaunchConfig = shellLaunchConfig;
 		this._dimensions.cols = cols;
 		this._dimensions.rows = rows;
 
 		let newProcess: ITerminalChildProcess | undefined;
+		let isLiveAttachment = false;
 
 		if (shellLaunchConfig.customPtyImplementation) {
 			this._processType = ProcessType.PsuedoTerminal;
@@ -302,6 +323,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						: await backend.attachToProcess(remoteAttachTarget.id);
 					if (result) {
 						newProcess = result;
+						isLiveAttachment = !result.isRevived && shellLaunchConfig.attachPersistentProcess.pid > 0;
 						if (this._extEnvironmentVariableCollection) {
 							this._onEnvironmentVariableCollectionChange();
 						}
@@ -333,6 +355,9 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						isScreenReaderOptimized: this._accessibilityService.isScreenReaderOptimized()
 					};
 					try {
+						if (shellLaunchConfig.type === 'Task') {
+							assertTaskWorkspaceTrust(this._workspaceTrustManagementService);
+						}
 						newProcess = await backend.createProcess(
 							shellLaunchConfig,
 							'', // TODO: Fix cwd
@@ -364,6 +389,7 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 						: await backend.attachToProcess(attachTarget.id);
 					if (result) {
 						newProcess = result;
+						isLiveAttachment = !(result.isRevived ?? attachTarget.findRevivedId) && attachTarget.pid > 0; // PARA-PATCH: upstream's findRevivedId/pid locals read from attachTarget above
 						if (this._extEnvironmentVariableCollection) {
 							this._onEnvironmentVariableCollectionChange();
 						}
@@ -387,10 +413,19 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 			await this._resolveParentWindowHandle();
 		}
 
-		// If the process was disposed during its creation, shut it down and return failure
 		if (this._isDisposed) {
-			newProcess.shutdown(false);
+			await this._releaseProcessBeforeStart(newProcess, isLiveAttachment);
 			return undefined;
+		}
+
+		// No awaits between this check and start(), so cancellation cannot dispose a live attachment.
+		if (shellLaunchConfig.type === 'Task') {
+			try {
+				assertTaskWorkspaceTrust(this._workspaceTrustManagementService);
+			} catch (error) {
+				await this._releaseProcessBeforeStart(newProcess, isLiveAttachment);
+				throw error;
+			}
 		}
 
 		this._process = newProcess;
@@ -467,6 +502,20 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 		});
 
 		return undefined;
+	}
+
+	private async _releaseProcessBeforeStart(process: ITerminalChildProcess, isLiveAttachment: boolean): Promise<void> {
+		if (isLiveAttachment) {
+			if (process.detach) {
+				await process.detach();
+			} else {
+				this._logService.warn('Cannot detach an existing terminal process without detach support');
+			}
+		} else if (process.cancelBeforeStart) {
+			await process.cancelBeforeStart();
+		} else {
+			process.shutdown(false);
+		}
 	}
 
 	async relaunch(shellLaunchConfig: IShellLaunchConfig, cols: number, rows: number, reset: boolean): Promise<ITerminalLaunchError | ITerminalLaunchResult | undefined> {
@@ -576,6 +625,9 @@ export class TerminalProcessManager extends Disposable implements ITerminalProce
 			isScreenReaderOptimized: this._accessibilityService.isScreenReaderOptimized()
 		};
 		const shouldPersist = ((this._configurationService.getValue(TaskSettingId.Reconnection) && shellLaunchConfig.reconnectionProperties) || !shellLaunchConfig.isFeatureTerminal) && this._terminalConfigurationService.config.enablePersistentSessions && !shellLaunchConfig.isTransient;
+		if (shellLaunchConfig.type === 'Task') {
+			assertTaskWorkspaceTrust(this._workspaceTrustManagementService);
+		}
 		return await backend.createProcess(shellLaunchConfig, initialCwd, cols, rows, this._terminalConfigurationService.config.unicodeVersion, env, options, shouldPersist);
 	}
 

@@ -4,21 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 // allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-PATCH comments)
 // @ts-check
-import { fixupPluginRules } from '@eslint/compat';
-import { defineConfig } from 'eslint/config';
 import fs from 'fs';
 import { builtinModules } from 'module';
 import path from 'path';
-import tseslint from 'typescript-eslint';
-
-import stylistic from '@stylistic/eslint-plugin';
-import * as pluginLocal from './.eslint-plugin-local/index.ts';
-import * as pluginCopilotLocal from './extensions/copilot/.eslintplugin/index.ts';
-import pluginImport from 'eslint-plugin-import';
-import pluginJsdoc from 'eslint-plugin-jsdoc';
-
-import pluginHeader from 'eslint-plugin-header';
-pluginHeader.rules.header.meta.schema = false;
 
 const ignores = fs.readFileSync(path.join(import.meta.dirname, '.eslint-ignore'), 'utf8')
 	.toString()
@@ -37,7 +25,17 @@ const allowedBracketNotationFiles = fs.readFileSync(path.join(import.meta.dirnam
 	.map(line => line.trim())
 	.filter(line => line && !line.startsWith('#'));
 
-export default defineConfig(
+// The layers of `local/code-layering`: each folder name maps to the layers it may import, besides its own.
+const codeLayers = {
+	'common': [],
+	'node': ['common'],
+	'browser': ['common'],
+	'electron-browser': ['common', 'browser'],
+	'electron-utility': ['common', 'node'],
+	'electron-main': ['common', 'node', 'electron-utility'],
+};
+
+export default [
 	// Global ignores
 	{
 		ignores: [
@@ -47,13 +45,6 @@ export default defineConfig(
 	},
 	// All files (JS and TS)
 	{
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-			'header': fixupPluginRules(/** @type {any} */ (pluginHeader)),
-		},
 		rules: {
 			'constructor-super': 'warn',
 			'curly': 'warn',
@@ -64,7 +55,7 @@ export default defineConfig(
 					'destructuring': 'all'
 				}
 			],
-			'no-buffer-constructor': 'warn',
+			'eslint-js/no-buffer-constructor': 'warn',
 			'no-caller': 'warn',
 			'no-case-declarations': 'warn',
 			'no-debugger': 'warn',
@@ -72,7 +63,7 @@ export default defineConfig(
 			'no-duplicate-imports': 'warn',
 			'no-eval': 'warn',
 			'no-async-promise-executor': 'warn',
-			'no-extra-semi': 'warn',
+			'@stylistic/no-extra-semi': 'warn',
 			'no-new-wrappers': 'warn',
 			'no-redeclare': 'off',
 			'no-sparse-arrays': 'warn',
@@ -93,7 +84,7 @@ export default defineConfig(
 				'context'
 			], // non-complete list of globals that are easy to access unintentionally
 			'no-var': 'warn',
-			'semi': 'warn',
+			'@stylistic/semi': 'warn',
 			'local/code-translation-remind': 'warn',
 			'local/code-no-declare-const-enum': 'warn',
 			'local/code-parameter-properties-must-have-explicit-accessibility': 'warn',
@@ -115,31 +106,7 @@ export default defineConfig(
 			'local/code-no-http-import': ['warn', { target: 'src/vs/**' }],
 			'local/code-no-deep-import-of-internal': ['error', { '.*Internal': true, 'searchExtTypesInternal': false }],
 			'local/code-no-private-agent-host-meta-import': 'error',
-			'local/code-layering': [
-				'warn',
-				{
-					'common': [],
-					'node': [
-						'common'
-					],
-					'browser': [
-						'common'
-					],
-					'electron-browser': [
-						'common',
-						'browser'
-					],
-					'electron-utility': [
-						'common',
-						'node'
-					],
-					'electron-main': [
-						'common',
-						'node',
-						'electron-utility'
-					]
-				}
-			],
+			'local/code-layering': ['warn', codeLayers],
 			'header/header': [
 				2,
 				'block',
@@ -216,9 +183,6 @@ export default defineConfig(
 			'.eslint-plugin-local/**/*.ts',
 		],
 		ignores: allowedBracketNotationFiles,
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-bracket-notation-for-identifiers': 'warn',
 		},
@@ -228,19 +192,7 @@ export default defineConfig(
 		files: [
 			'**/*.{ts,tsx,mts,cts}',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'@stylistic': stylistic,
-			'@typescript-eslint': tseslint.plugin,
-			'local': pluginLocal,
-			'jsdoc': pluginJsdoc,
-		},
 		rules: {
-			// Disable built-in semi rules in favor of stylistic
-			'semi': 'off',
-			'@stylistic/semi': 'warn',
 			'@stylistic/member-delimiter-style': 'warn',
 			'local/code-no-unused-expressions': [
 				'warn',
@@ -248,63 +200,28 @@ export default defineConfig(
 					'allowTernary': true
 				}
 			],
-			'jsdoc/no-types': 'warn',
+			'jsdoc-js/no-types': 'warn',
 			'local/code-no-static-self-ref': 'warn',
-			'@typescript-eslint/naming-convention': [
-				'warn',
-				{
-					'selector': 'class',
-					'format': [
-						'PascalCase'
-					]
-				}
-			]
+			'local/code-class-name-pascal-case': 'warn'
 		}
-	},
-	{
-		files: [
-			'src/vs/platform/agentHost/test/**/missionControl*.test.ts',
-			'src/vs/platform/agentHost/test/**/protocolServerHandler.test.ts',
-			'src/vs/platform/agentHost/test/**/agentHostProtocolClient.test.ts',
-			'src/vs/platform/agentHost/test/**/webPubSubRelayTransport.test.ts',
-			'src/vs/platform/agentHost/test/common/webPubSub/*.test.ts',
-			'src/vs/workbench/contrib/chat/test/browser/remoteAgentHost/cloudSandbox*.test.ts',
-			'src/vs/sessions/contrib/providers/remoteAgentHost/test/browser/remoteAgentHost.contribution.test.ts',
-		],
-		plugins: {
-			'agent-host-test': {
-				rules: {
-					'no-nested-tests': {
-						meta: {
-							type: 'problem',
-							schema: [],
-							messages: { nested: 'Declare tests in the suite, not inside another test; Mocha does not execute nested declarations.' },
-						},
-						create(context) {
-							return {
-								'CallExpression[callee.name="test"] CallExpression[callee.name="test"]'(node) {
-									context.report({ node, messageId: 'nested' });
-								},
-							};
-						},
-					},
-				},
-			},
-		},
-		rules: {
-			'agent-host-test/no-nested-tests': 'error',
-		},
 	},
 	// Disallow common telemetry properties in event data
 	{
 		files: [
 			'src/**/*.ts',
 		],
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-telemetry-common-property': 'warn',
+		}
+	},
+	// src compiles with useDefineForClassFields: false, but must keep working with JavaScript class field semantics,
+	// which src/tsconfig.defineClassFields.json checks (see define-class-fields-check in package.json)
+	{
+		files: [
+			'src/**/*.ts',
+		],
+		rules: {
+			'local/code-no-parameter-property-before-init': 'warn',
 		}
 	},
 	// Force all gulp imports under build/ to go through the gulp facade
@@ -312,9 +229,6 @@ export default defineConfig(
 		files: [
 			'build/**/*.ts',
 		],
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-direct-gulp-import': 'warn',
 		}
@@ -463,9 +377,6 @@ export default defineConfig(
 			'test/automation/src/playwrightDriver.ts',
 			'.eslint-plugin-local/**/*',
 		],
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-in-operator': 'warn',
 		}
@@ -497,9 +408,6 @@ export default defineConfig(
 			// Codex's own generated app-server protocol (not AHP `_meta`).
 			'src/vs/platform/agentHost/node/codex/protocol/**',
 		],
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-untyped-meta-access': 'warn',
 		}
@@ -933,12 +841,6 @@ export default defineConfig(
 			'**/*.test.ts',
 			'**/*.integrationTest.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'@typescript-eslint': tseslint.plugin,
-		},
 		rules: {
 			'@typescript-eslint/no-explicit-any': [
 				'warn',
@@ -953,12 +855,6 @@ export default defineConfig(
 		files: [
 			'**/*.test.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-dangerous-type-assertions': 'off',
 			'local/code-must-use-super-dispose': 'off',
@@ -984,12 +880,6 @@ export default defineConfig(
 		files: [
 			'src/vs/**/*.test.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-ensure-no-disposables-leak-in-test': [
 				'warn',
@@ -1053,15 +943,9 @@ export default defineConfig(
 		ignores: [
 			'extensions/git/src/api/git.constants.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'@typescript-eslint': tseslint.plugin,
-		},
 		rules: {
 			'no-restricted-imports': 'off',
-			'@typescript-eslint/no-restricted-imports': [
+			'ts-eslint-js/no-restricted-imports': [
 				'warn',
 				{
 					'patterns': [
@@ -1081,14 +965,8 @@ export default defineConfig(
 			'**/vscode.d.ts',
 			'**/vscode.proposed.*.d.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
-			'no-restricted-syntax': [
+			'eslint-js/no-restricted-syntax': [
 				'warn',
 				{
 					'selector': `TSArrayType > TSUnionType`,
@@ -1174,19 +1052,16 @@ export default defineConfig(
 		files: [
 			'**/vscode.d.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
 		rules: {
-			'jsdoc/tag-lines': 'off',
-			'jsdoc/valid-types': 'off',
-			'jsdoc/no-multi-asterisks': [
+			'jsdoc-js/tag-lines': 'off',
+			'jsdoc-js/valid-types': 'off',
+			'jsdoc-js/no-multi-asterisks': [
 				'warn',
 				{
 					'allowWhitespace': true
 				}
 			],
-			'jsdoc/require-jsdoc': [
+			'jsdoc-js/require-jsdoc': [
 				'warn',
 				{
 					'enableFixer': false,
@@ -1204,7 +1079,7 @@ export default defineConfig(
 					]
 				}
 			],
-			'jsdoc/check-param-names': [
+			'jsdoc-js/check-param-names': [
 				'warn',
 				{
 					'enableFixer': false,
@@ -1219,12 +1094,6 @@ export default defineConfig(
 		files: [
 			'src/**/{common,browser}/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-amd-node-module': 'warn'
 		}
@@ -1235,12 +1104,6 @@ export default defineConfig(
 			'src/*.ts',
 			'src/**/{node,electron-main,electron-utility}/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'no-restricted-globals': [
 				'warn',
@@ -1269,12 +1132,6 @@ export default defineConfig(
 			'src/vs/platform/*/electron-main/**/*.ts',
 			'src/vs/platform/*/node/**/*.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-static-node-module-import': [
 				'error',
@@ -1292,15 +1149,9 @@ export default defineConfig(
 		files: [
 			'src/**/{browser,electron-browser}/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-global-document-listener': 'warn',
-			'no-restricted-syntax': [
+			'eslint-js/no-restricted-syntax': [
 				'warn',
 				{
 					'selector': `NewExpression[callee.object.name='Intl']`,
@@ -1642,9 +1493,6 @@ export default defineConfig(
 		files: [
 			'src/**/electron-utility/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
 		rules: {
 			'no-restricted-imports': [
 				'warn',
@@ -1667,12 +1515,6 @@ export default defineConfig(
 		files: [
 			'src/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'no-restricted-imports': [
 				'warn',
@@ -1701,7 +1543,7 @@ export default defineConfig(
 					// - electron-main
 					'when': 'hasNode',
 					'allow': [
-						'@github/copilot-sdk',
+						'@microsoft/copilot-sdk',
 						'zod',
 						'@microsoft/dev-tunnels-contracts',
 						'@microsoft/dev-tunnels-management',
@@ -1716,6 +1558,7 @@ export default defineConfig(
 						'@vscode/spdlog',
 						'@vscode/windows-process-tree',
 						'assert',
+						'async_hooks',
 						'child_process',
 						'console',
 						'cookie',
@@ -1862,7 +1705,7 @@ export default defineConfig(
 						'@anthropic-ai/sdk', // used by agentHost for Anthropic API requests
 						'@anthropic-ai/claude-agent-sdk', // used by agentHost for Claude Agent SDK session enumeration / queries
 						'@modelcontextprotocol/sdk/**/*', // used by agentHost for Claude client-tool MCP result types (Phase 10)
-						'@github/copilot-sdk',
+						'@microsoft/copilot-sdk',
 						'zod', // used by agentHost for Claude client-tool MCP input schemas
 						{ 'when': 'hasNode', 'pattern': 'libsodium-wrappers' },
 						{ 'when': 'hasNode', 'pattern': '@hpke/core' },
@@ -2040,6 +1883,7 @@ export default defineConfig(
 						// (paradisCaptureTerminalCreationScopeLease) を受け取るための逆方向 import。この 1 ファイルだけを許可する
 						'vs/paradis/contrib/workspaceSwitch/browser/paradisTerminalCreationScope.js',
 						'vscode',
+						'@vscode/internal-github',
 						'vs/base/~',
 						'vs/base/parts/*/~',
 						'vs/platform/*/~',
@@ -2433,7 +2277,9 @@ export default defineConfig(
 						'vs/workbench/api/~',
 						'vs/workbench/services/*/~',
 						'vs/workbench/contrib/*/~',
+						'vs/workbench/contrib/sessions/providers/*/~', // the sessions providers of editor windows (see IEditorWindowSessionsRuntime)
 						'vs/workbench/contrib/terminal/terminal.all.js',
+						'vs/sessions/sessions.core.main.js',
 						'vs/paradis/paradis.common.contribution.js' // PARA-PATCH: fork独自機能（通常ウィンドウ向け）の集約import入り口
 					]
 				},
@@ -2574,7 +2420,7 @@ export default defineConfig(
 					]
 				},
 				{
-					'target': 'src/vs/sessions/sessions.common.main.ts',
+					'target': 'src/vs/sessions/{sessions.core.main.ts,sessions.common.main.ts}',
 					'layer': 'browser',
 					'restrictions': [
 						'vs/base/~',
@@ -2643,7 +2489,7 @@ export default defineConfig(
 					]
 				},
 				{
-					'target': 'src/vs/sessions/sessions.web.main.ts',
+					'target': 'src/vs/sessions/{sessions.core.web.main.ts,sessions.web.main.ts}',
 					'layer': 'browser',
 					'restrictions': [
 						'vs/base/~',
@@ -2661,7 +2507,34 @@ export default defineConfig(
 						'vs/workbench/api/~',
 						'vs/workbench/services/*/~',
 						'vs/workbench/contrib/*/~',
+						'vs/sessions/sessions.core.main.js',
+						'vs/sessions/sessions.core.web.main.js',
 						'vs/sessions/sessions.common.main.js'
+					]
+				},
+				{
+					// The phone entry is an allow-list: it composes the shared core and
+					// individual contributions, never the desktop entry points.
+					'target': 'src/vs/sessions/agents.web.mobile.main.ts',
+					'layer': 'browser',
+					'restrictions': [
+						'vs/base/~',
+						'vs/base/parts/*/~',
+						'vs/platform/*/~',
+						'vs/editor/~',
+						'vs/editor/contrib/*/~',
+						'vs/editor/editor.all.js',
+						'vs/sessions/~',
+						'vs/sessions/services/*/~',
+						'vs/sessions/contrib/*/~',
+						'vs/sessions/contrib/providers/*/~',
+						'vs/workbench/~',
+						'vs/workbench/api/~',
+						'vs/workbench/services/*/~',
+						'vs/workbench/contrib/*/~',
+						'vs/workbench/contrib/terminalContrib/*/~',
+						'vs/sessions/sessions.core.main.js',
+						'vs/sessions/sessions.core.web.main.js'
 					]
 				},
 				{
@@ -2683,6 +2556,23 @@ export default defineConfig(
 					]
 				},
 				{
+					'target': 'src/vs/sessions/agents.web.mobile.main.internal.ts',
+					'layer': 'browser',
+					'restrictions': [
+						'vs/base/~',
+						'vs/base/parts/*/~',
+						'vs/platform/*/~',
+						'vs/sessions/~',
+						'vs/sessions/contrib/*/~',
+						'vs/sessions/contrib/providers/*/~',
+						'vs/workbench/~',
+						'vs/workbench/browser/**',
+						'vs/workbench/services/*/~',
+						'vs/workbench/contrib/*/~',
+						'vs/sessions/agents.web.mobile.main.js'
+					]
+				},
+				{
 					'target': 'src/vs/sessions/test/sessions.web.test.internal.ts',
 					'layer': 'browser',
 					'restrictions': [
@@ -2701,13 +2591,32 @@ export default defineConfig(
 					]
 				},
 				{
-					'target': 'src/vs/sessions/test/{web.test.ts,web.test.factory.ts}',
+					'target': 'src/vs/sessions/test/agents.web.mobile.test.internal.ts',
 					'layer': 'browser',
 					'restrictions': [
 						'vs/base/~',
 						'vs/base/parts/*/~',
 						'vs/platform/*/~',
 						'vs/sessions/~',
+						'vs/sessions/test/**',
+						'vs/sessions/contrib/*/~',
+						'vs/sessions/contrib/providers/*/~',
+						'vs/workbench/~',
+						'vs/workbench/browser/**',
+						'vs/workbench/services/*/~',
+						'vs/workbench/contrib/*/~',
+						'vs/sessions/agents.web.mobile.main.js'
+					]
+				},
+				{
+					'target': 'src/vs/sessions/test/{web.test.ts,web.test.factory.ts,web.test.terminal.ts}',
+					'layer': 'browser',
+					'restrictions': [
+						'vs/base/~',
+						'vs/base/parts/*/~',
+						'vs/platform/*/~',
+						'vs/sessions/~',
+						'vs/sessions/services/*/~',
 						'vs/sessions/test/**',
 						'vs/sessions/contrib/*/~',
 						'vs/workbench/~',
@@ -2782,7 +2691,7 @@ export default defineConfig(
 						// PARA-PATCH: sessions/contrib/github が GitHub API 利用状況ダッシュボードへ呼び出しを転送するための共通型/関数import（common層のみ。
 						// 末尾は既にcommonという末端レイヤー名なので'~'にせず'**'で完結させる。'~'にするとlayer別に更にネストして展開されてしまう）
 						'vs/paradis/contrib/githubMetrics/common/**',
-						// PARA-PATCH: sessions/contrib/github and inboxOne stop their GitHub polling while the window is in the background (githubPolling)
+						// PARA-PATCH: sessions/contrib/github stops its GitHub polling while the window is in the background (githubPolling)
 						'vs/paradis/contrib/githubPolling/~',
 					]
 				},
@@ -2820,12 +2729,6 @@ export default defineConfig(
 		files: [
 			'test/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-import-patterns': [
 				'warn',
@@ -2938,9 +2841,6 @@ export default defineConfig(
 			'src/vs/sessions/contrib/providers/copilotChatSessions/**/*.ts',
 			'src/vs/workbench/contrib/sessions/providers/copilotChatSessions/**/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
 		rules: {
 			'no-restricted-imports': [
 				'warn',
@@ -2971,9 +2871,6 @@ export default defineConfig(
 			'src/vs/workbench/contrib/chat/test/browser/chatTipService.test.ts',
 			'src/vs/workbench/contrib/chat/test/browser/widget/chatContentParts/chatToolAuthenticationSubPart.test.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
 		rules: {
 			'local/code-no-restricted-path-imports': [
 				'error',
@@ -2992,12 +2889,6 @@ export default defineConfig(
 		files: [
 			'src/vs/workbench/contrib/notebook/browser/view/renderers/*.ts'
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-runtime-import': [
 				'error',
@@ -3024,11 +2915,8 @@ export default defineConfig(
 			'src/vs/workbench/contrib/terminal/**/*.ts',
 			'src/vs/workbench/contrib/terminalContrib/**/*.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
 		rules: {
-			'@typescript-eslint/naming-convention': [
+			'ts-eslint-js/naming-convention': [
 				'warn',
 				// variableLike
 				{ 'selector': 'variable', 'format': ['camelCase', 'UPPER_CASE', 'PascalCase'] },
@@ -3043,7 +2931,9 @@ export default defineConfig(
 				{ 'selector': 'typeLike', 'format': ['PascalCase'] },
 				{ 'selector': 'interface', 'format': ['PascalCase'] }
 			],
-			'comma-dangle': ['warn', 'only-multiline']
+			// Covered by the `typeLike` naming convention above
+			'local/code-class-name-pascal-case': 'off',
+			'@stylistic/comma-dangle': ['warn', 'only-multiline']
 		}
 	},
 	// Ban dynamic require() and import() calls in extensions to ensure tree-shaking works
@@ -3056,7 +2946,7 @@ export default defineConfig(
 			'extensions/copilot/**/*',
 		],
 		rules: {
-			'no-restricted-syntax': [
+			'eslint-js/no-restricted-syntax': [
 				'warn',
 				{
 					'selector': `CallExpression[callee.name='require'][arguments.0.type!='Literal']`,
@@ -3074,14 +2964,8 @@ export default defineConfig(
 		files: [
 			'extensions/markdown-language-features/**/*.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'@typescript-eslint': tseslint.plugin,
-		},
 		rules: {
-			'no-restricted-syntax': [
+			'eslint-js/no-restricted-syntax': [
 				'warn',
 				{
 					selector: ':matches(PropertyDefinition, TSParameterProperty, MethodDefinition[key.name!="constructor"])[accessibility="private"]',
@@ -3101,32 +2985,7 @@ export default defineConfig(
 			'extensions/simple-browser/**/*.ts',
 			'extensions/typescript-language-features/**/*.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-			parserOptions: {
-				project: [
-					// Markdown
-					'extensions/markdown-language-features/tsconfig.json',
-					'extensions/markdown-language-features/notebook/tsconfig.json',
-					'extensions/markdown-language-features/preview-src/tsconfig.json',
-
-					// Simple browser
-					'extensions/simple-browser/tsconfig.json',
-					'extensions/simple-browser/preview-src/tsconfig.json',
-
-					// Mermaid markdown features
-					'extensions/mermaid-markdown-features/tsconfig.json',
-					'extensions/mermaid-markdown-features/preview-src/chat/tsconfig.json',
-
-					// TypeScript
-					'extensions/typescript-language-features/tsconfig.json',
-					'extensions/typescript-language-features/web/tsconfig.json',
-				],
-			}
-		},
-		plugins: {
-			'@typescript-eslint': tseslint.plugin,
-		},
+		// These rules need type information: oxlint runs them with --type-aware (see typeAwareLintFolders in build/lib/changedFiles.ts).
 		rules: {
 			'@typescript-eslint/prefer-optional-chain': 'warn',
 			'@typescript-eslint/prefer-readonly': 'warn',
@@ -3143,13 +3002,6 @@ export default defineConfig(
 			'extensions/copilot/**/.esbuild.ts',
 			'extensions/copilot/src/extension/completions-core/vscode-node/bridge/src/completionsTelemetryServiceBridge.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'import': fixupPluginRules(pluginImport),
-			'copilot-local': pluginCopilotLocal,
-		},
 		rules: {
 			'local/code-no-dangerous-type-assertions': 'off',
 			'local/code-no-any-casts': 'off',
@@ -3169,61 +3021,22 @@ export default defineConfig(
 				'vscode-tas-client',
 				'web-tree-sitter'
 			],
-			'import/no-restricted-paths': [
+			// Copilot's own layers, in addition to VS Code's
+			'local/code-layering': [
+				'warn',
+				{
+					...codeLayers,
+					'vscode': ['common'],
+					'vscode-node': ['common', 'vscode', 'node'],
+					'worker': ['common'],
+					'vscode-worker': ['common', 'vscode', 'worker'],
+				}
+			],
+			// Rules between folders, which the layers can't express
+			'local/code-no-restricted-zone-imports': [
 				'warn',
 				{
 					zones: [
-						{
-							target: '**/common/**',
-							from: [
-								'**/vscode/**',
-								'**/node/**',
-								'**/vscode-node/**',
-								'**/worker/**',
-								'**/vscode-worker/**'
-							]
-						},
-						{
-							target: '**/vscode/**',
-							from: [
-								'**/node/**',
-								'**/vscode-node/**',
-								'**/worker/**',
-								'**/vscode-worker/**'
-							]
-						},
-						{
-							target: '**/node/**',
-							from: [
-								'**/vscode/**',
-								'**/vscode-node/**',
-								'**/worker/**',
-								'**/vscode-worker/**'
-							]
-						},
-						{
-							target: '**/vscode-node/**',
-							from: [
-								'**/worker/**',
-								'**/vscode-worker/**'
-							]
-						},
-						{
-							target: '**/worker/**',
-							from: [
-								'**/vscode/**',
-								'**/node/**',
-								'**/vscode-node/**',
-								'**/vscode-worker/**'
-							]
-						},
-						{
-							target: '**/vscode-worker/**',
-							from: [
-								'**/node/**',
-								'**/vscode-node/**'
-							]
-						},
 						{
 							target: './extensions/copilot/src/',
 							from: './extensions/copilot/test/'
@@ -3304,9 +3117,6 @@ export default defineConfig(
 		files: [
 			'extensions/copilot/src/extension/**/*.tsx',
 		],
-		plugins: {
-			'copilot-local': pluginCopilotLocal,
-		},
 		rules: {
 			'copilot-local/no-missing-linebreak': 'warn'
 		}
@@ -3317,9 +3127,6 @@ export default defineConfig(
 			'extensions/copilot/**/*.test.ts',
 			'extensions/copilot/**/*.test.tsx',
 		],
-		plugins: {
-			'copilot-local': pluginCopilotLocal,
-		},
 		rules: {
 			'copilot-local/no-test-only': 'warn'
 		}
@@ -3461,7 +3268,6 @@ export default defineConfig(
 			'extensions/copilot/src/platform/parser/node/parserWorker.ts',
 			'extensions/copilot/src/platform/parser/node/treeSitterQueries.ts',
 			'extensions/copilot/src/platform/remoteCodeSearch/common/githubCodeSearchService.ts',
-			'extensions/copilot/src/platform/remoteSearch/node/codeOrDocsSearchClientImpl.ts',
 			'extensions/copilot/src/platform/review/vscode/reviewServiceImpl.ts',
 			'extensions/copilot/src/platform/scopeSelection/vscode-node/scopeSelectionImpl.ts',
 			'extensions/copilot/src/platform/snippy/common/snippyTypes.ts',
@@ -3507,12 +3313,6 @@ export default defineConfig(
 			'extensions/copilot/src/util/common/types.ts',
 			'extensions/copilot/src/util/node/worker.ts',
 		],
-		languageOptions: {
-			parser: tseslint.parser,
-		},
-		plugins: {
-			'@typescript-eslint': tseslint.plugin,
-		},
 		rules: {
 			'@typescript-eslint/no-explicit-any': [
 				'warn',
@@ -3528,7 +3328,8 @@ export default defineConfig(
 			'extensions/copilot/src/lib/node/chatLibMain.ts',
 		],
 		rules: {
-			'import/no-restricted-paths': 'off'
+			'local/code-layering': 'off',
+			'local/code-no-restricted-zone-imports': 'off'
 		}
 	},
 	// Allow querySelector/querySelectorAll in test files - it's acceptable for test assertions
@@ -3538,7 +3339,7 @@ export default defineConfig(
 			'extensions/**/test/**/*.ts',
 		],
 		rules: {
-			'no-restricted-syntax': [
+			'eslint-js/no-restricted-syntax': [
 				'warn',
 				// Keep the Intl helper restriction even in tests
 				{
@@ -3560,9 +3361,6 @@ export default defineConfig(
 		ignores: [
 			'src/vs/paradis/**/test/**',
 		],
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-paradis-no-upstream-confirm': 'warn',
 		}
@@ -3578,10 +3376,8 @@ export default defineConfig(
 			'**/*.mjs',
 		],
 		ignores: allowedJavaScriptFiles,
-		plugins: {
-			'local': pluginLocal,
-		},
 		rules: {
 			'local/code-no-new-javascript-files': 'error',
 		},
-	});
+	},
+];

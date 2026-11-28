@@ -90,6 +90,7 @@ import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryD
 import { BrowserViewStorageScope } from '../../../../platform/browserView/common/browserView.js';
 import { paradisProfileIdFromSessionId } from '../../browserProfiles/common/paradisBrowserProfileId.js';
 import { paradisAwaitAgentDownloadStart, paradisCancelAgentDownloadExpectation, paradisExpectAgentDownload, paradisGetAgentDownloadsTracker, paradisRecordChildWebContents, paradisSaveAgentFile, paradisSetWebContentsHeldByAgent } from '../../browserDownloads/electron-main/paradisAgentDownloads.js';
+import { paradisSetAgentBackgroundThrottling } from '../../../../platform/browserView/electron-main/paradisAgentHold.js';
 
 /** 上流ポートの問い合わせに答えるまでの上限。確定が間に合わなければ「まだ無い」と返す。 */
 const UPSTREAM_PORT_ANSWER_TIMEOUT_MS = 1_500;
@@ -1204,6 +1205,8 @@ export class ParadisCdpTargetService implements IParadisCdpExactViewService, IPa
 		} catch {
 			return false;
 		}
+		// upstream（1.148）は dom-ready のたびに抑制を掛け直すので、手にしている間の値を伝えておく
+		paradisSetAgentBackgroundThrottling(view.webContents, enabledValue ? undefined : false);
 		// 同じ合図が「エージェントがこのタブを手にした・手放した」を意味する。手にしている間のダウンロードは
 		// エージェント由来として扱い、手放したらタブへ掛けた上書き（ヘッダ・認証・ルール）とハイライトを外す。
 		paradisSetWebContentsHeldByAgent(view.webContents, !enabledValue);
@@ -1259,6 +1262,7 @@ export class ParadisCdpTargetService implements IParadisCdpExactViewService, IPa
 		} catch {
 			return;
 		}
+		paradisSetAgentBackgroundThrottling(view.webContents, enabled);
 		if (enabled) {
 			this.frameKeepalive.remove(descriptor);
 			this.refreshHiddenAfterThrottle(view);

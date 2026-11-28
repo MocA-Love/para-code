@@ -31,7 +31,7 @@ export function paradisFillAivisUsageDays(days: readonly IParadisAivisUsageDayEn
 	const result: IParadisAivisUsageDayEntry[] = [];
 	const byDate = new Map(days.map(day => [day.date, day]));
 	const last = new Date(`${end}T00:00:00`);
-	for (let date = new Date(`${start}T00:00:00`); date <= last; date.setDate(date.getDate() + 1)) {
+	for (const date = new Date(`${start}T00:00:00`); date <= last; date.setDate(date.getDate() + 1)) {
 		const key = toIsoDate(date);
 		result.push(byDate.get(key) ?? { date: key, requestCount: 0, characterCount: 0, creditConsumed: 0, byApiKey: {} });
 	}

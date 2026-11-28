@@ -114,7 +114,7 @@ export class ParadisPromptStandIn {
 }
 
 type ParadisPromptIpcListener = (event: { returnValue: unknown }, ...args: unknown[]) => void;
-type ParadisDebuggerMessageListener = (event: unknown, method: string, params: unknown) => void;
+type ParadisDebuggerMessageListener = (event: unknown, method: string, params: unknown, sessionId?: string) => void;
 
 /** The parts of BrowserView the prompt stand-in uses. */
 export interface IParadisPromptView {
@@ -135,6 +135,37 @@ export interface IParadisPromptView {
 		/** Fires when the debugger detached (its domains are disabled again). */
 		onDidDetach(listener: () => void): IDisposable;
 	};
+	/** The tab's dialog queue (upstream `BrowserViewDialogs`, since 1.148). See {@link paradisSettleDialogClosedOutsideQueue}. */
+	readonly dialogs?: IParadisDialogQueue;
+}
+
+/** The parts of upstream's `BrowserViewDialogs` that {@link paradisSettleDialogClosedOutsideQueue} uses. */
+export interface IParadisDialogQueue {
+	readonly pendingDialog: { readonly requestId: string; readonly type: string } | undefined;
+	respond(requestId: string, response: { accept: boolean; promptText?: string }): boolean;
+}
+
+/**
+ * A JavaScript dialog was closed (`Page.javascriptDialogClosed` of the tab's main target). Since 1.148 upstream puts
+ * every alert/confirm/prompt in a per-tab queue and shows the head in its own UI. A CDP client of the fork (Para
+ * Browser MCP `handle_dialog`, connected to the remote debugging port) answers the dialog in Chromium directly, which
+ * never reaches that queue, so the answered dialog would stay at the head: the UI would keep showing it and the
+ * debugger's dialog barrier would hold evaluations. An answer given through the queue takes the head off before the
+ * page continues, so a JavaScript dialog still at the head here was answered outside of it: take it off with the
+ * same answer (Chromium ignores the second call of its callback).
+ * @returns whether a dialog was taken off the queue
+ */
+export function paradisSettleDialogClosedOutsideQueue(queue: IParadisDialogQueue, params: unknown): boolean {
+	const head = queue.pendingDialog;
+	if (head === undefined || head.type === 'login') {
+		return false;
+	}
+	const record = typeof params === 'object' && params !== null ? params as { result?: unknown; userInput?: unknown } : {};
+	try {
+		return queue.respond(head.requestId, { accept: record.result === true, promptText: typeof record.userInput === 'string' ? clip(record.userInput) : undefined });
+	} catch {
+		return false;
+	}
 }
 
 /** Wire window.prompt() of a browser view: the preload's two IPCs and the CDP event with the answer. */
@@ -168,9 +199,12 @@ export function paradisAttachPromptStandIn(view: IParadisPromptView, closeWaitMs
 	const onEnd: ParadisPromptIpcListener = (event, accepted) => {
 		standIn.end(accepted, value => { event.returnValue = value; });
 	};
-	const onMessage: ParadisDebuggerMessageListener = (_event, method, params) => {
+	const onMessage: ParadisDebuggerMessageListener = (_event, method, params, sessionId) => {
 		if (method === 'Page.javascriptDialogClosed') {
 			standIn.dialogClosed(params);
+			if (view.dialogs !== undefined && !sessionId) {
+				paradisSettleDialogClosedOutsideQueue(view.dialogs, params);
+			}
 		}
 	};
 	view.webContents.ipc.on(PARADIS_BROWSER_VIEW_PROMPT_BEGIN_CHANNEL, onBegin);
