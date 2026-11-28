@@ -82,9 +82,10 @@ export function paradisTitleToPersist(state: IParadisTabTitleState, agentCliShel
 
 /**
  * {@link paradisTitleToPersist} が「保存しない」と決めたときに、エディタのターミナルの保存へ入れる題。エディタの保存は
- * 毎回すべてを書き直すので、繋ぎ直しのときに受け取った OSC タイトルがあればそれを書き戻す。無ければ undefined
- * （今までどおりの題を書く）。
+ * 毎回すべてを書き直すので、繋ぎ直しのときに受け取った OSC タイトルがあればそれを書き戻し、無ければプロセス名
+ * （版番号）を Process として書く。「Claude Code」のような代わりの名前を Process として書くと、次の繋ぎ直しで
+ * 空白の前の「Claude」がプロセス名として入り、pty が前面の変化まで送り直さないのでそのまま残るため。
  */
-export function paradisRestoredSequenceTitle(restored: { readonly title: string; readonly titleSource: TitleEventSource } | undefined): IParadisTitleToPersist | undefined {
-	return restored?.titleSource === TitleEventSource.Sequence && restored.title ? { title: restored.title, titleSource: TitleEventSource.Sequence } : undefined;
+export function paradisTitleToKeep(restored: { readonly title: string; readonly titleSource: TitleEventSource } | undefined, processName: string): IParadisTitleToPersist {
+	return restored?.titleSource === TitleEventSource.Sequence && restored.title ? { title: restored.title, titleSource: TitleEventSource.Sequence } : { title: processName, titleSource: TitleEventSource.Process };
 }

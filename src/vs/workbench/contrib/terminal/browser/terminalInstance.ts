@@ -2044,8 +2044,6 @@ export class TerminalInstance extends Disposable implements ITerminalInstance {
 	}
 
 	private _handleShellTypeChange(shellType: TerminalShellType | undefined): void {
-		// PARA-PATCH: a native Claude Code runs under its bare version (`2.1.332`), which the pty host does not map to a shell type
-		shellType = paradisShellTypeFromProcessName(shellType, this._processName);
 		// Once an agent CLI is locked in, ignore stale `node`/undefined reports from the pty
 		// until a real shell takes over (meaning the agent exited).
 		if (this._agentShellTypeFromSequence) {
@@ -2054,7 +2052,8 @@ export class TerminalInstance extends Disposable implements ITerminalInstance {
 			}
 			this._agentShellTypeFromSequence = undefined;
 		}
-		this.setShellType(shellType);
+		// PARA-PATCH: a native Claude Code runs under its bare version (`2.1.332`), which the pty host does not map to a shell type
+		this.setShellType(paradisShellTypeFromProcessName(shellType, this._processName));
 	}
 
 	// PARA-PATCH: let Para Code lock in (or release) an agent CLI it identified from the agent's hooks, for

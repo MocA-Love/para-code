@@ -10,7 +10,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisIsClaudeProcessName, paradisIsNativeClaudeVersionName } from '../../../../../platform/terminal/common/paradisClaudeProcessName.js';
 import { GeneralShellType, PosixShellType, TerminalShellType, TitleEventSource } from '../../../../../platform/terminal/common/terminal.js';
-import { IParadisTabTitleState, IParadisTitleToPersist, paradisFallbackTabName, paradisRestoredSequenceTitle, paradisShellTypeFromProcessName, paradisTitleToPersist } from '../../common/paradisAgentTabTitleRestore.js';
+import { IParadisTabTitleState, IParadisTitleToPersist, paradisFallbackTabName, paradisShellTypeFromProcessName, paradisTitleToKeep, paradisTitleToPersist } from '../../common/paradisAgentTabTitleRestore.js';
 
 suite('paradisAgentTabTitleRestore', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -91,12 +91,18 @@ suite('paradisAgentTabTitleRestore', () => {
 		});
 	});
 
-	test('writes back only an OSC title restored on reattach when the saved title is kept', () => {
+	test('keeps the OSC title restored on reattach, else the version, when the saved title is kept', () => {
 		assert.deepStrictEqual([
-			paradisRestoredSequenceTitle({ title: topic, titleSource: TitleEventSource.Sequence }),
-			paradisRestoredSequenceTitle({ title: '2.1.332', titleSource: TitleEventSource.Process }),
-			paradisRestoredSequenceTitle({ title: '', titleSource: TitleEventSource.Sequence }),
-			paradisRestoredSequenceTitle(undefined),
-		], [{ title: topic, titleSource: TitleEventSource.Sequence }, undefined, undefined, undefined]);
+			paradisTitleToKeep({ title: topic, titleSource: TitleEventSource.Sequence }, '2.1.332'),
+			paradisTitleToKeep({ title: 'Claude Code', titleSource: TitleEventSource.Process }, '2.1.332'),
+			paradisTitleToKeep({ title: '', titleSource: TitleEventSource.Sequence }, '2.1.332'),
+			paradisTitleToKeep(undefined, '2.1.332'),
+		], [
+			{ title: topic, titleSource: TitleEventSource.Sequence },
+			{ title: '2.1.332', titleSource: TitleEventSource.Process },
+			{ title: '2.1.332', titleSource: TitleEventSource.Process },
+			{ title: '2.1.332', titleSource: TitleEventSource.Process },
+		]);
 	});
+
 });
