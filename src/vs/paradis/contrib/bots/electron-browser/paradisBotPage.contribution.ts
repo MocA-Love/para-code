@@ -18,7 +18,8 @@ import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../../work
 import { paradisRegisterEditorTerminalOverlay } from '../../agentBrowser/browser/paradisPaneIndicator.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisBotPaneTokenHashInWindow } from '../browser/paradisBotPaneHash.js';
-import { IParadisBotPaneResolver, ParadisBotPage } from '../browser/paradisBotPage.js';
+import { IParadisBotPaneResolver, ParadisBotPage, paradisRegisterBotPageFactory } from '../browser/paradisBotPage.js';
+import { ParadisBotTabLabels } from '../browser/paradisBotTabLabel.js';
 import { IParadisBotPatrolPort } from '../browser/paradisBotPatrol.js';
 import { IParadisBotTasksPort, paradisRegisterBotTasksPort } from '../browser/paradisBotTasks.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
@@ -180,9 +181,16 @@ class ParadisBotPageContribution extends Disposable {
 		const resolver = this.instantiationService.createInstance(ParadisBotPaneResolver);
 		const patrol = this.instantiationService.createInstance(ParadisBotPatrolPort);
 		const tasksRegistration = paradisRegisterBotTasksPort(patrol.tasks);
-		const overlay = paradisRegisterEditorTerminalOverlay(container => this.instantiationService.createInstance(ParadisBotPage, container, resolver, patrol, undefined));
+		const createPage = (container: HTMLElement) => this.instantiationService.createInstance(ParadisBotPage, container, resolver, patrol, undefined);
+		const overlay = paradisRegisterEditorTerminalOverlay(createPage);
+		// 眠った会話のエディタも同じページ（見出しと面）を使う
+		const pageFactory = paradisRegisterBotPageFactory(createPage);
+		// Bot のペインのタブを、Bot の名前と顔にする
+		const tabLabels = this.instantiationService.createInstance(ParadisBotTabLabels, resolver);
 		this.registration.value = {
 			dispose: () => {
+				tabLabels.dispose();
+				pageFactory.dispose();
 				overlay.dispose();
 				tasksRegistration.dispose();
 				patrol.dispose();

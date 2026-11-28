@@ -15,7 +15,7 @@ import { ITerminalInstance, ITerminalInstanceService, terminalEditorId } from '.
 import { getColorClass, getUriClasses } from './terminalIcon.js';
 // PARA-PATCH: editor terminals need the same 'keep it running on the remote' decision
 import { paradisJoinKeptDetaches, paradisShouldKeepTerminalProcessAlive } from '../../../../paradis/contrib/ptyDaemon/browser/paradisTerminalShutdownPolicy.js';
-import { paradisGetTerminalTabIcon, paradisOnDidChangeTerminalTabIcon } from '../../../../paradis/contrib/workspaceSwitch/browser/paradisTerminalTabIconRegistry.js'; // PARA-PATCH: agent state icons on editor terminal tabs
+import { paradisGetTerminalTabIcon, paradisGetTerminalTabLabel, paradisOnDidChangeTerminalTabIcon } from '../../../../paradis/contrib/workspaceSwitch/browser/paradisTerminalTabIconRegistry.js'; // PARA-PATCH: agent state icons on editor terminal tabs
 import { paradisTerminalEditorsHideOnClose } from '../../../../paradis/contrib/workspaceSwitch/browser/paradisTerminalHideOnClose.js'; // PARA-PATCH: a bot's terminal is hidden, not ended, when its tab closes
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IShellLaunchConfig, TerminalExitReason, TerminalLocation, TerminalSettingId } from '../../../../platform/terminal/common/terminal.js';
@@ -210,7 +210,7 @@ export class TerminalEditorInput extends EditorInput implements IEditorCloseHand
 	}
 
 	override getName() {
-		return this._terminalInstance?.title || this.resource.fragment;
+		return paradisGetTerminalTabLabel(this._terminalInstance)?.name ?? (this._terminalInstance?.title || this.resource.fragment); // PARA-PATCH: a bot's pane is named after the bot (instance.title and its OSC title stay as they are)
 	}
 
 	override getAriaLabel(): string {
@@ -257,7 +257,7 @@ export class TerminalEditorInput extends EditorInput implements IEditorCloseHand
 	}
 
 	public override getDescription(): string | undefined {
-		return this._terminalInstance?.description;
+		return paradisGetTerminalTabLabel(this._terminalInstance)?.description ?? this._terminalInstance?.description; // PARA-PATCH: a bot's pane shows no cwd folder next to the bot's name
 	}
 
 	public override toUntyped(): IUntypedEditorInput {

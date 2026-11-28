@@ -563,6 +563,71 @@ suite('Paradis bots page overlay', () => {
 		});
 	});
 
+	test('眠った会話でも見出し（顔・名前・会話と項目とファイルと設定のタブ・表示の切り替え）を出す。ターミナルを押すと表示を覚えて起こし（矢印では起こさない。起こせなければ覚えた表示を戻す）、受け箱は読ませず、ペインの番号は使わない', async () => {
+		const storageService = store.add(new InMemoryStorageService());
+		const { container, page, calls, chatCalls, headerCalls, guides, personas, bots } = setup([], undefined, undefined, undefined, storageService);
+		bots[0] = { ...bots[0], needsYou: 0, sleeping: true };
+		const host: string[] = [];
+		let status: string | undefined = undefined;
+		let wakes = false;
+		const storage = () => storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION);
+		page.setSleepingBot('release', {
+			wakeToTerminal: async () => { host.push('wake'); return wakes; },
+			insertDraft: text => { host.push(`draft ${text}`); return true; },
+			status: () => status,
+			didChangeTab: () => host.push('tab'),
+		});
+		await settle();
+		const look = () => ({
+			...state(container, page),
+			name: container.getElementsByClassName('paradis-bot-page-name')[0]?.textContent,
+			status: container.getElementsByClassName('paradis-bot-page-status')[0]?.textContent,
+			tabs: [...container.getElementsByClassName('paradis-bot-page-tab')].map(tab => tab.getAttribute('aria-label')),
+			view: !(container.getElementsByClassName('paradis-bot-page-view')[0] as HTMLElement).hidden,
+			checked: [...container.getElementsByClassName('paradis-bot-page-view-option')].filter(option => option.getAttribute('aria-checked') === 'true').map(option => option.getAttribute('aria-label')),
+			terminalLabel: container.getElementsByClassName('paradis-bot-page-view-option')[1].getAttribute('aria-label'),
+		});
+		const sleeping = look();
+		// 設定のタブも開ける
+		(container.getElementsByClassName('paradis-bot-page-tab')[3] as HTMLElement).click();
+		await settle();
+		const settings = look();
+		// 切り替えで → を押した: フォーカスが動くだけで起こさない
+		const terminalOption = container.getElementsByClassName('paradis-bot-page-view-option')[1] as HTMLElement;
+		mainWindow.document.body.appendChild(container);
+		(container.getElementsByClassName('paradis-bot-page-view-option')[0] as HTMLElement).focus();
+		container.getElementsByClassName('paradis-bot-page-view')[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, bubbles: true }));
+		const arrow = { host: [...host], stored: storage(), focused: mainWindow.document.activeElement === terminalOption };
+		container.remove();
+		// ターミナルを押したが起こせなかった: 覚えた表示を戻す
+		terminalOption.click();
+		await settle();
+		const failed = { host: [...host], stored: storage() };
+		// 起こせた: 会話のタブへ戻し、ターミナルの表示を覚えたまま
+		wakes = true;
+		terminalOption.click();
+		await settle();
+		const afterWake = { ...look(), host: [...host], stored: storage() };
+		status = '起こしています…';
+		page.setSleepingBot('release', { wakeToTerminal: async () => true, insertDraft: () => true, status: () => status });
+		await settle();
+		const waking = look().status;
+		page.setSleepingBot(undefined, undefined);
+		await settle();
+		assert.deepStrictEqual({ sleeping, settings: { panel: settings.panel, items: settings.items }, arrow, failed, afterWake, waking, gone: state(container, page), paneCalls: [...calls, ...chatCalls, ...headerCalls], guides: guides.size, personas: personas.size }, {
+			sleeping: { strip: true, panel: false, active: true, items: false, inset: 40, name: 'リリース係', status: '眠っています', tabs: ['会話', '項目', 'ファイル', '設定'], view: true, checked: ['吹き出し'], terminalLabel: 'ターミナル（押すと起こして開きます）' },
+			settings: { panel: true, items: true },
+			arrow: { host: ['tab'], stored: undefined, focused: true },
+			failed: { host: ['tab', 'tab', 'wake'], stored: undefined },
+			afterWake: { strip: true, panel: false, active: true, items: false, inset: 40, name: 'リリース係', status: '眠っています', tabs: ['会話', '項目', 'ファイル', '設定'], view: true, checked: ['吹き出し'], terminalLabel: 'ターミナル（押すと起こして開きます）', host: ['tab', 'tab', 'wake', 'wake'], stored: '{"release":"terminal"}' },
+			waking: '起こしています…',
+			gone: { strip: false, panel: false, active: false, items: false, inset: 0 },
+			paneCalls: [],
+			guides: 0,
+			personas: 0,
+		});
+	});
+
 	test('チャット表示を見ている間だけ、見出しの状態とモデルを帯に出して見出しを畳む（会話が替われば畳み直し、離れたら戻す）', async () => {
 		const { container, page, headerCalls, setHeader, setChatActive, changed } = setup();
 		const strip = () => ({
