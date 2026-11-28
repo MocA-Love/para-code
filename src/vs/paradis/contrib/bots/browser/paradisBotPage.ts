@@ -27,7 +27,7 @@ import { fromNow } from '../../../../base/common/date.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { KeyCode } from '../../../../base/common/keyCodes.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
-import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { URI } from '../../../../base/common/uri.js';
 import { localize } from '../../../../nls.js';
@@ -72,6 +72,47 @@ export interface IParadisBotPaneResolver {
 	botFor(instanceId: number): Promise<string | undefined>;
 	/** 見回りのペインか（会話のペインでないので「読ませる」を出さない）。無ければ会話のペインとみなす。 */
 	isPatrolPane?(instanceId: number): Promise<boolean>;
+}
+
+/**
+ * 眠った会話のエディタ（ペインの無い Bot。paradisBotSleepingChatEditor.ts）がページを使うための口。ペインが無いので、
+ * ペインの番号を使う操作（表示の切り替え・入力欄へ入れる・受け箱を読ませる）はここへ回すか、出さない。
+ */
+export interface IParadisBotPageSleepingHost {
+	/** 見出しの「ターミナル」を押した。起こして、起きた会話をターミナルで見せる。起こせたら true。 */
+	wakeToTerminal(): Promise<boolean>;
+	/** 定期実行の結果・提案の依頼を、眠った会話の入力欄へ下書きとして入れる。入れられたら true。 */
+	insertDraft(text: string): boolean;
+	/** 見出しの状態の文（起こしている最中など）。無ければ台帳の 1 行。 */
+	status(): string | undefined;
+	/** 会話・項目・ファイル・設定のタブを替えた（会話のタブへ戻ったら、起きた会話のタブを閉じ直す）。 */
+	didChangeTab?(): void;
+}
+
+let botPageFactory: ((container: HTMLElement) => ParadisBotPage) | undefined;
+/** 登録の世代（設定をオフ→オンにしたら変わる。前の登録で作ったページは古い口を握っているので作り直す）。 */
+let botPageFactoryGeneration = 0;
+
+/** Bot のページの作り方（見回りの口などを持つ contribution が登録する。設定がオフの間は無い）。 */
+export function paradisRegisterBotPageFactory(factory: (container: HTMLElement) => ParadisBotPage): IDisposable {
+	botPageFactory = factory;
+	botPageFactoryGeneration++;
+	return toDisposable(() => {
+		if (botPageFactory === factory) {
+			botPageFactory = undefined;
+			botPageFactoryGeneration++;
+		}
+	});
+}
+
+/** 眠った会話のエディタが、自分の入れ物に Bot のページ（見出しと面）を作る。設定がオフなら undefined。 */
+export function paradisCreateBotPage(container: HTMLElement): ParadisBotPage | undefined {
+	return botPageFactory?.(container);
+}
+
+/** 今の登録の世代（{@link paradisCreateBotPage} で作ったページが古くなったかを見る）。 */
+export function paradisBotPageFactoryGeneration(): number {
+	return botPageFactoryGeneration;
 }
 
 /** 帯を重ねたターミナルの入れ物に付ける印（CSS で、下の会話を帯の分だけ下げる）。 */
@@ -162,6 +203,9 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 
 	private instanceId: number | undefined;
 	private botId: string | undefined;
+	/** 眠った会話のエディタに出しているときの口と Bot（ペインは無い）。 */
+	private sleepingHost: IParadisBotPageSleepingHost | undefined;
+	private sleepingBotId: string | undefined;
 	/** 今のペインが見回りのペインか（見回りは受け箱を既読にしないので「読ませる」を出さない）。 */
 	private patrolPane = false;
 	/** 最後に渡した顔（{@link setPersona}）。 */
@@ -261,6 +305,10 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			DOM.append(button, $('span.paradis-bot-page-view-label')).textContent = option.label;
 			// チャット表示の切り替えと同じキーをホバーに出す
 			this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), button, () => {
+				// 眠った会話: ターミナルは起きてからある（押すと起こす）
+				if (this.sleepingHost !== undefined) {
+					return option.view === 'terminal' ? localize('paradis.botPage.viewWake', "{0}（押すと起こして開きます）", option.label) : option.label;
+				}
 				const keybinding = this.agentChatService.getToggleKeybindingLabel();
 				return keybinding !== undefined ? localize('paradis.botPage.viewKey', "{0} ({1} で切り替え)", option.label, keybinding) : option.label;
 			}));
@@ -272,7 +320,10 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			if (event.equals(KeyCode.LeftArrow) || event.equals(KeyCode.RightArrow) || event.equals(KeyCode.UpArrow) || event.equals(KeyCode.DownArrow)) {
 				DOM.EventHelper.stop(e, true);
 				const view: ParadisBotConversationView = event.equals(KeyCode.LeftArrow) || event.equals(KeyCode.UpArrow) ? 'chat' : 'terminal';
-				this.showView(view);
+				// 眠った会話では矢印はフォーカスを動かすだけ（ターミナルを選ぶと起きるので、Enter・Space・クリックで決めたときだけ起こす）
+				if (this.sleepingHost === undefined) {
+					this.showView(view);
+				}
 				this.viewButtons.get(view)?.focus();
 			}
 		}));
@@ -374,18 +425,40 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 	}
 
 	setInstance(instanceId: number | undefined): void {
-		if (this.instanceId === instanceId) {
+		if (this.instanceId === instanceId && this.sleepingHost === undefined) {
 			return;
 		}
+		this.sleepingHost = undefined;
+		this.sleepingBotId = undefined;
 		this.instanceId = instanceId;
 		this.waitedLong = false;
 		this.waitTimer.cancel();
 		this.resolve();
 	}
 
+	/**
+	 * 眠った会話（ペインの無い Bot）の見出しと面を出す（眠った会話のエディタから）。会話の欄はエディタの吹き出し。ペインを
+	 * 使う操作は `host` へ回す（「ターミナル」は起こしてから見せる、入力欄へ入れるのは眠った会話の入力欄）か、出さない
+	 * （受け箱を読ませる）。undefined で外す。
+	 */
+	setSleepingBot(botId: string | undefined, host: IParadisBotPageSleepingHost | undefined): void {
+		this.instanceId = undefined;
+		this.patrolPane = false;
+		this.waitedLong = false;
+		this.waitTimer.cancel();
+		this.sleepingBotId = botId;
+		this.sleepingHost = botId !== undefined ? host : undefined;
+		this.resolve();
+	}
+
 	/** 今のペインが Bot のものかを照らし直す。違えば帯と面を外す。 */
 	private resolve(): void {
 		const seq = ++this.resolveSeq;
+		if (this.sleepingHost !== undefined) {
+			const botId = this.sleepingBotId;
+			this.setBot(botId !== undefined && this.configurationService.getValue<boolean>(PARADIS_BOTS_ENABLED_SETTING) === true && this.bot(botId) !== undefined ? botId : undefined);
+			return;
+		}
 		const instanceId = this.instanceId;
 		// 設定をオフにしたら、開いているタブの帯も外す
 		if (instanceId === undefined || this.configurationService.getValue<boolean>(PARADIS_BOTS_ENABLED_SETTING) !== true) {
@@ -404,6 +477,11 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 				this.setBot(undefined);
 			}
 		});
+	}
+
+	/** 会話のタブを見ているか（項目・ファイル・設定の面を開いていない）。 */
+	get showingChat(): boolean {
+		return this.currentTab() === 'chat';
 	}
 
 	/** 今、帯を出している Bot（テストと呼ぶ側のため）。 */
@@ -511,6 +589,25 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 
 	/** 見出しのボタンから表示を選ぶ。会話以外のタブにいたら会話のタブへ移してから切り替える。 */
 	private showView(view: ParadisBotConversationView): void {
+		const sleeping = this.sleepingHost;
+		if (sleeping !== undefined && this.botId !== undefined) {
+			if (this.currentTab() !== 'chat') {
+				this.setTab('chat');
+			}
+			// 眠った会話にはターミナルが無い: ターミナルを選んだら、その表示を覚えて起こす（起動は覚えた表示を読んで
+			// ターミナルで出す）。起こせなかったら覚えた表示を元に戻す
+			if (view === 'terminal') {
+				const botId = this.botId;
+				const previous = this.viewOf(botId);
+				this.rememberView('terminal');
+				void sleeping.wakeToTerminal().then(ok => {
+					if (!ok && !this._store.isDisposed && this.botId === botId) {
+						this.rememberView(previous);
+					}
+				});
+			}
+			return;
+		}
 		const instanceId = this.instanceId;
 		if (instanceId === undefined || !this.chatPane()) {
 			return;
@@ -571,6 +668,7 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		}
 		this.tabs.set(this.botId, tab);
 		this.applyTab();
+		this.sleepingHost?.didChangeTab?.();
 	}
 
 	private applyTab(): void {
@@ -630,7 +728,7 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		const chat = this.chatShown();
 		const header = chat && this.instanceId !== undefined ? this.agentChatService.headerState(this.instanceId) : undefined;
 		const strip = paradisBotStripHeader(bot, header);
-		this.stripStatus.textContent = strip.status;
+		this.stripStatus.textContent = this.sleepingHost?.status() ?? strip.status;
 		this.stripStatus.classList.toggle('attention', strip.attention);
 		this.stripStatus.classList.toggle('busy', strip.busy);
 		this.stripModel.textContent = strip.model;
@@ -642,9 +740,14 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			this.setPersona(this.instanceId!, paradisBotChatPersona(bot));
 		}
 		// 会話のペインでだけ出す（見回りのペインは誰も話しかけないので切り替えない）。押されている側が今の表示
-		this.viewGroup.hidden = !this.chatPane();
-		const shown: ParadisBotConversationView = this.instanceId !== undefined && this.agentChatService.isChatMode(this.instanceId) ? 'chat' : 'terminal';
+		// 眠った会話でも出す（吹き出しを見ている。ターミナルを押すと起こす）
+		this.viewGroup.hidden = !this.chatPane() && this.sleepingHost === undefined;
+		const shown: ParadisBotConversationView = this.sleepingHost !== undefined || (this.instanceId !== undefined && this.agentChatService.isChatMode(this.instanceId)) ? 'chat' : 'terminal';
 		for (const [view, button] of this.viewButtons) {
+			// 眠った会話の「ターミナル」は、押すと起こすと読み上げでも分かるようにする
+			button.setAttribute('aria-label', view === 'terminal' && this.sleepingHost !== undefined
+				? localize('paradis.botPage.viewWakeLabel', "ターミナル（押すと起こして開きます）")
+				: view === 'terminal' ? localize('paradis.botPage.view.terminal', "ターミナル") : localize('paradis.botPage.view.chat', "吹き出し"));
 			button.setAttribute('aria-checked', String(view === shown));
 			button.tabIndex = view === shown ? 0 : -1;
 		}
@@ -665,7 +768,9 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		this.stripInbox.setAttribute('aria-label', inboxLabel);
 		this.stripInbox.title = canAsk
 			? localize('paradis.botPage.inbox.askTooltip', "ほかの Bot からの伝言を読むよう、この Bot に頼みます")
-			: localize('paradis.botPage.inbox.waitTooltip', "ほかの Bot からの伝言が届いています。この Bot が待機中になったら読ませられます");
+			: this.sleepingHost !== undefined
+				? localize('paradis.botPage.inbox.sleepingTooltip', "ほかの Bot からの伝言が届いています。話しかけて起こすと読ませられます")
+				: localize('paradis.botPage.inbox.waitTooltip', "ほかの Bot からの伝言が届いています。この Bot が待機中になったら読ませられます");
 	}
 
 	/** 待機中（作業中・見回り中・一時停止中でない）で、会話のペインに送れるときだけ「読ませる」を出す（見回りのペインには送らない）。 */
@@ -923,6 +1028,14 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 	 * bracketed paste のモードでなければ（素のシェル・起動途中の TUI）改行が Enter になるので、1 行の文（`singleLine`）を貼る。
 	 */
 	private async insertIntoConversation(text: string, singleLine: string): Promise<boolean> {
+		// 眠った会話: その入力欄へ入れる（送ると起きる）
+		if (this.sleepingHost !== undefined) {
+			if (this.botId === undefined || this._store.isDisposed) {
+				return false;
+			}
+			this.setTab('chat');
+			return this.sleepingHost.insertDraft(text);
+		}
 		const instanceId = this.instanceId;
 		if (instanceId === undefined || this._store.isDisposed) {
 			return false;

@@ -23,9 +23,10 @@ import { IParadisBotLaunchedTerminal, paradisBotTabTitle, paradisRunBotLaunch } 
 import { IParadisBotLaunch, IParadisBotsService } from '../common/paradisBotsApi.js';
 
 /**
- * タブ名の雛形を Bot の名前にする（固定の名前にするとエージェントのタイトルの購読が止まるため、雛形で付ける）。
- * terminalInstance.ts の PARA-PATCH でエージェントの CLI のタイトルが雛形より先に立つので、エージェントが動いている間は
- * エージェントの出すタイトルが、動いていない間（起動の直後・終わった後）は Bot の名前がタブに出る。
+ * ターミナルのタイトルの雛形を Bot の名前にする（固定の名前にするとエージェントのタイトルの購読が止まるため、雛形で付ける）。
+ * terminalInstance.ts の PARA-PATCH でエージェントの CLI のタイトルが雛形より先に立つので、`instance.title` はエージェントが
+ * 動いている間はエージェントの出すタイトル、動いていない間は Bot の名前になる。エディタのタブ自体は、いつも Bot の名前と顔
+ * （paradisBotTabLabel.ts）。この雛形は、タブ以外で `instance.title` を見る所（ターミナルの一覧など）のため。
  */
 export function paradisNameBotTab(instance: ITerminalInstance | undefined, name: string): void {
 	if (instance === undefined || instance.isDisposed) {

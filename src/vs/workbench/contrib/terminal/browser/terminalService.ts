@@ -46,7 +46,9 @@ import { IExtensionService } from '../../../services/extensions/common/extension
 import { ILifecycleService, ShutdownReason, StartupKind, WillShutdownEvent } from '../../../services/lifecycle/common/lifecycle.js';
 import { IRemoteAgentService } from '../../../services/remote/common/remoteAgentService.js';
 import { XtermTerminal } from './xterm/xtermTerminal.js';
-import { TerminalInstance } from './terminalInstance.js';
+import { TerminalInstance, TerminalLabelComputer } from './terminalInstance.js'; // PARA-PATCH: TerminalLabelComputer for paradisTitleToPersist
+// PARA-PATCH: decide the title saved to the pty host so a native Claude Code's version never replaces the conversation title
+import { paradisTitleToPersist } from '../../../../paradis/contrib/agentTabTitle/common/paradisAgentTabTitleRestore.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { TerminalCapabilityStore } from '../../../../platform/terminal/common/capabilities/terminalCapabilityStore.js';
 import { ITimerService } from '../../../services/timer/browser/timerService.js';
@@ -806,8 +808,12 @@ export class TerminalService extends Disposable implements ITerminalService {
 		if (instance.staticTitle) {
 			this._primaryBackend?.updateTitle(instance.persistentProcessId, instance.staticTitle, TitleEventSource.Api);
 		} else {
-			// PARA-PATCH: persist the pre-transient title so automatic Codex titles are never saved
-			this._primaryBackend?.updateTitle(instance.persistentProcessId, instance.persistentTitle, instance.persistentTitleSource);
+			// PARA-PATCH: persist the pre-transient title so automatic Codex titles are never saved; save an agent CLI's OSC title as
+			// a sequence title and never overwrite the saved title with a native Claude Code's version-named process (paradisTitleToPersist)
+			const paradisTitle = paradisTitleToPersist(instance, TerminalLabelComputer.agentCliShellTypes);
+			if (paradisTitle) {
+				this._primaryBackend?.updateTitle(instance.persistentProcessId, paradisTitle.title, paradisTitle.titleSource);
+			}
 		}
 	}
 

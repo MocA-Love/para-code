@@ -15,6 +15,11 @@
 //
 // 置き場所が workspaceSwitch なのは、upstream のターミナルから fork を import してよい先として
 // eslint（`code-import-patterns`）が既に許しているため（エージェントの状態の台帳もここにある）。
+//
+// Bot のペインのタブは、名前・説明・アイコンをまとめて差し替える別の枠（{@link paradisRegisterTerminalTabLabelProvider}）を
+// 持つ。状態のアイコンの提供元（1 つだけ）とは別の枠にし、Bot の枠が答えたターミナルだけ Bot の顔と名前にする
+// （ほかのターミナルの状態のアイコンは消さない）。名前は `instance.title` を変えずにタブの表示だけで差し替えるので、
+// エージェントのタイトル（OSC）の購読と、タイトルを読むほかの機能（再開の帯・エージェントの見分け）はそのまま動く。
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -32,6 +37,20 @@ export interface IParadisTerminalTabIconProvider {
 	/** アイコンが変わったターミナル（instanceId）。 */
 	readonly onDidChange: Event<number>;
 	getTabIcon(instance: { readonly instanceId: number }): IParadisTerminalTabIcon | undefined;
+}
+
+/** Bot のペインのタブの表示（名前・説明・アイコン）。 */
+export interface IParadisTerminalTabLabel extends IParadisTerminalTabIcon {
+	/** タブの名前（`instance.title` の代わり）。 */
+	readonly name: string;
+	/** タブの名前の横の小さい文字（`instance.description` の代わり）。 */
+	readonly description: string;
+}
+
+export interface IParadisTerminalTabLabelProvider {
+	/** 表示が変わったターミナル（instanceId）。 */
+	readonly onDidChange: Event<number>;
+	getTabLabel(instance: { readonly instanceId: number }): IParadisTerminalTabLabel | undefined;
 }
 
 let currentProvider: IParadisTerminalTabIconProvider | undefined;
@@ -55,8 +74,41 @@ export function paradisRegisterTerminalTabIconProvider(provider: IParadisTermina
 	});
 }
 
-/** 差し替えるアイコン。提供元が無い・答えない（ふつうのシェル）なら undefined。 */
+let currentLabelProvider: IParadisTerminalTabLabelProvider | undefined;
+let currentLabelProviderListener: IDisposable | undefined;
+
+/** Bot のペインのタブの表示の提供元は 1 つだけ。後から登録した方が勝つ。変わったら {@link paradisOnDidChangeTerminalTabIcon} を鳴らす。 */
+export function paradisRegisterTerminalTabLabelProvider(provider: IParadisTerminalTabLabelProvider): IDisposable {
+	currentLabelProviderListener?.dispose();
+	currentLabelProvider = provider;
+	currentLabelProviderListener = provider.onDidChange(instanceId => onDidChangeEmitter.fire(instanceId));
+	return toDisposable(() => {
+		if (currentLabelProvider === provider) {
+			currentLabelProviderListener?.dispose();
+			currentLabelProviderListener = undefined;
+			currentLabelProvider = undefined;
+		}
+	});
+}
+
+/** Bot のペインのタブの表示。提供元が無い・Bot のペインでないなら undefined（upstream の名前・説明のまま）。 */
+export function paradisGetTerminalTabLabel(instance: { readonly instanceId: number } | undefined): IParadisTerminalTabLabel | undefined {
+	if (instance === undefined || currentLabelProvider === undefined) {
+		return undefined;
+	}
+	try {
+		return currentLabelProvider.getTabLabel(instance);
+	} catch {
+		return undefined;
+	}
+}
+
+/** 差し替えるアイコン。Bot のペインなら Bot の顔。提供元が無い・答えない（ふつうのシェル）なら undefined。 */
 export function paradisGetTerminalTabIcon(instance: { readonly instanceId: number } | undefined): IParadisTerminalTabIcon | undefined {
+	const label = paradisGetTerminalTabLabel(instance);
+	if (label !== undefined) {
+		return label;
+	}
 	if (instance === undefined || currentProvider === undefined) {
 		return undefined;
 	}

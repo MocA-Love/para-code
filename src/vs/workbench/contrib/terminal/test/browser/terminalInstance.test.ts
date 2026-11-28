@@ -650,6 +650,43 @@ suite('Workbench - TerminalInstance', () => {
 			deepStrictEqual({ shellType: instance.shellType, title: instance.title }, { shellType: GeneralShellType.Claude, title: 'Manual name' });
 		});
 
+		// PARA-PATCH: a native Claude Code runs under its bare version (`2.1.332`). After an update reattaches the pty, neither
+		// the OSC lock nor the hooks are there, so the version-named process itself has to mean Claude Code and the saved OSC
+		// title has to survive the process title the pty host sends again, whichever arrives first.
+		for (const restoreFirst of [true, false]) {
+			test(`should treat a native Claude Code's version-named process as Claude and keep the restored OSC title (restore ${restoreFirst ? 'first' : 'last'})`, async () => {
+				const instance = await createTerminalInstance() as TerminalInstance;
+				const handleShellTypeChange = (shellType: GeneralShellType | PosixShellType | undefined) => (instance as unknown as Record<string, (value: GeneralShellType | PosixShellType | undefined) => void>)['_handleShellTypeChange'](shellType);
+				const restore = () => instance.rename('\u2733 Topic', TitleEventSource.Sequence);
+				if (restoreFirst) {
+					await restore();
+				}
+				await instance.rename('2.1.332', TitleEventSource.Process);
+				handleShellTypeChange(undefined);
+				if (!restoreFirst) {
+					await restore();
+				}
+				const reattached = { shellType: instance.shellType, processName: instance.processName, sequence: instance.sequence };
+				await instance.rename('zsh', TitleEventSource.Process);
+				handleShellTypeChange(PosixShellType.Zsh);
+				deepStrictEqual({ reattached, shellReturned: instance.shellType }, {
+					reattached: { shellType: GeneralShellType.Claude, processName: '2.1.332', sequence: '\u2733 Topic' },
+					shellReturned: PosixShellType.Zsh,
+				});
+			});
+		}
+
+		// PARA-PATCH: only a bare version means Claude Code; other unmapped processes keep no shell type, and a manual name stays.
+		test('should not treat other unmapped process names as Claude, and keep a manual name over a version-named process', async () => {
+			const other = await createTerminalInstance() as TerminalInstance;
+			await other.rename('vim', TitleEventSource.Process);
+			(other as unknown as Record<string, (value: undefined) => void>)['_handleShellTypeChange'](undefined);
+			const renamed = await createTerminalInstance() as TerminalInstance;
+			await renamed.rename('Manual name');
+			await renamed.rename('2.1.332', TitleEventSource.Process);
+			deepStrictEqual({ other: other.shellType, renamedTitle: renamed.title, renamedStatic: renamed.staticTitle }, { other: undefined, renamedTitle: 'Manual name', renamedStatic: 'Manual name' });
+		});
+
 		test('should detect Command Code agent shell type from its OSC title', async () => {
 			const instance = await createTerminalInstance() as TerminalInstance;
 			const onTitleChange = (title: string) => (instance as unknown as Record<string, (value: string) => void>)['_onTitleChange'](title);
@@ -1206,6 +1243,14 @@ suite('Workbench - TerminalInstance', () => {
 			const terminalLabelComputer = createLabelComputer({ terminal: { integrated: { tabs: { separator: ' - ', title: '${process}', description: '${cwd}', allowAgentCliTitle: true } } } });
 			terminalLabelComputer.refreshLabel(createInstance({ capabilities, shellType: GeneralShellType.CommandCode, sequence: 'Fix Parser Bug', processName: 'node' }));
 			strictEqual(terminalLabelComputer.title, 'Fix Parser Bug');
+		});
+		// PARA-PATCH: until a native Claude Code sends its OSC title, the tab names Claude Code rather than its version-named process.
+		test('should name a native Claude Code without an OSC title Claude Code, not its version', () => {
+			const terminalLabelComputer = createLabelComputer({ terminal: { integrated: { tabs: { separator: ' - ', title: '${process}', description: '${cwd}', allowAgentCliTitle: true } } } });
+			terminalLabelComputer.refreshLabel(createInstance({ capabilities, shellType: GeneralShellType.Claude, sequence: undefined, processName: '2.1.332' }));
+			const nativeTitle = terminalLabelComputer.title;
+			terminalLabelComputer.refreshLabel(createInstance({ capabilities, shellType: GeneralShellType.Claude, sequence: '\u2733 Topic', processName: '2.1.332' }));
+			deepStrictEqual({ nativeTitle, withSequence: terminalLabelComputer.title }, { nativeTitle: 'Claude Code', withSequence: '\u2733 Topic' });
 		});
 		// PARA-PATCH: upstream pinned the opposite order here. Para Code passes command preset names
 		// as a titleTemplate (passing them as `name` makes them a static title, which stops the OSC

@@ -7,6 +7,12 @@
 // Keep this module free of imports: paradisBrowserMcpShimCore spreads it into the offline tool list,
 // and the shim runs as a standalone node script.
 
+/**
+ * Where capture_screenshot may write ("saveTo"). Para Code writes only inside these folders, so the agent should not try others
+ * (for example /tmp from an SSH window). A remote pane gets its own wording (paradisRemoteFileTransfer.ts).
+ */
+export const PARADIS_CAPTURE_SAVE_TO_DESCRIPTION = 'Absolute path of the image file to write. In a local terminal pane: inside the folder of this pane\'s space or the temporary folder of this computer (for example /tmp on macOS). In a remote window (SSH, WSL, container): inside the folder of this pane\'s space or ~/.para-code/browser-files on that machine only; /tmp and other temporary folders are refused there. The images are then not returned inline. An existing file is never overwritten: choose a new file name for each capture, for example by adding -2.';
+
 /** Names of the read-and-wait browser tools. They run short scripts in the page and send no mouse or key input. */
 export const PARADIS_BROWSER_QUERY_TOOL_NAMES = [
 	'wait_until',
@@ -214,7 +220,9 @@ export const PARADIS_MCP_BROWSER_FILE_TOOLS = [
 				format: { type: 'string', enum: ['png', 'jpeg'], description: 'Image format (default png).' },
 				quality: { type: 'number', minimum: 0, maximum: 100, description: 'jpeg only: quality.' },
 				sharp: { type: 'boolean', description: PARADIS_SHARP_SCREENSHOT_DESCRIPTION },
-				saveTo: { type: 'string', description: 'Absolute path of the image file to write, inside the folder of this terminal pane\'s space or the temporary folder. The images are then not returned inline. An existing file is never overwritten: choose a new file name for each capture, for example by adding -2.' },
+				saveTo: { type: 'string', description: PARADIS_CAPTURE_SAVE_TO_DESCRIPTION },
+				// paradisToolArgumentAliasSchema.ts の paradisArgumentAliasDescription('saveTo') と同じ文（このファイルは import しない）
+				filePath: { type: 'string', description: 'Alias of "saveTo" (the same argument under another name); pass only one of them.' },
 			},
 			additionalProperties: false,
 		},

@@ -24,6 +24,7 @@ import { isAbsolute, join } from '../../../../base/common/path.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { paradisRedactSecrets } from '../../notificationInbox/common/paradisNotificationInbox.js';
 import { ParadisBrowserSiteStore, paradisLocalDate } from './paradisBrowserSiteStore.js';
+import { paradisArgumentAliasDescription } from './paradisToolArgumentAliasSchema.js';
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
 
 const MAX_NOTES_PER_KEY = 20;
@@ -125,8 +126,10 @@ export function paradisSiteMemoryInstructions(kinds: { readonly notes: boolean; 
 
 export const PARADIS_SITE_NOTE_TOOL_NAMES: ReadonlySet<string> = new Set(['write_site_note', 'list_site_notes', 'delete_site_note']);
 
-const URL_PROPERTY = { type: 'string', description: 'A URL of the site (the note belongs to its origin, for example https://example.com). Default: the URL of this pane\'s current tab.' };
-const OPEN_URL_PROPERTY = { type: 'string', description: 'A URL of a site open in one of this pane\'s tabs (the note belongs to its origin). Default: the URL of this pane\'s current tab.' };
+const URL_PROPERTY = { type: 'string', description: 'A URL of the site (the note belongs to its origin, for example https://example.com). Default: the URL of the tab given by tab_id, otherwise of this pane\'s current tab.' };
+const OPEN_URL_PROPERTY = { type: 'string', description: 'A URL of a site open in one of this pane\'s tabs (the note belongs to its origin). Default: the URL of the tab given by tab_id, otherwise of this pane\'s current tab.' };
+/** ほかのブラウザの道具と同じ `tab_id`。`url` を省いたとき、そのタブのサイトのメモにする。 */
+const TAB_ID_PROPERTY = { type: 'string', description: 'Optional tabId from list_browser_tabs: use the site open in that tab when "url" is omitted.' };
 
 /** サイトメモの道具（設定が有効なときだけ tools/list に出す）。 */
 export const PARADIS_SITE_NOTE_TOOLS = [
@@ -136,24 +139,25 @@ export const PARADIS_SITE_NOTE_TOOLS = [
 		inputSchema: {
 			type: 'object',
 			properties: {
-				text: { type: 'string', description: `The note (at most ${MAX_NOTE_CHARS} characters).` },
+				text: { type: 'string', description: `Required. The note (at most ${MAX_NOTE_CHARS} characters).` },
+				note: { type: 'string', description: paradisArgumentAliasDescription('text') },
 				url: OPEN_URL_PROPERTY,
+				tab_id: TAB_ID_PROPERTY,
 			},
-			required: ['text'],
 			additionalProperties: false,
 		},
 	},
 	{
 		name: 'list_site_notes',
 		description: 'List the notes left for a website in this repository (see write_site_note), with their ids, dates and the agent that wrote them.',
-		inputSchema: { type: 'object', properties: { url: URL_PROPERTY }, additionalProperties: false },
+		inputSchema: { type: 'object', properties: { url: URL_PROPERTY, tab_id: TAB_ID_PROPERTY }, additionalProperties: false },
 	},
 	{
 		name: 'delete_site_note',
 		description: 'Delete a note of a website (by the id shown in the notes) that turned out to be wrong or out of date.',
 		inputSchema: {
 			type: 'object',
-			properties: { id: { type: 'string', description: 'The id of the note.' }, url: OPEN_URL_PROPERTY },
+			properties: { id: { type: 'string', description: 'The id of the note.' }, url: OPEN_URL_PROPERTY, tab_id: TAB_ID_PROPERTY },
 			required: ['id'],
 			additionalProperties: false,
 		},

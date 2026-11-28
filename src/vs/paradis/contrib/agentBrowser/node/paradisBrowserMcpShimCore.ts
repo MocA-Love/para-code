@@ -11,6 +11,7 @@ import { randomUUID } from 'crypto';
 import { closeSync, openSync, promises as fs, readSync } from 'fs';
 import { PARADIS_MCP_PAGE_OPS_TOOLS } from './paradisBrowserPageOpsTools.js';
 import { PARADIS_MCP_BROWSER_ACT_TOOLS, PARADIS_MCP_BROWSER_FILE_TOOLS, PARADIS_MCP_BROWSER_QUERY_TOOLS, PARADIS_MCP_BROWSER_RUN_STEPS_TOOLS } from './paradisBrowserQueryTools.js';
+import { paradisArgumentAliasDescription } from './paradisToolArgumentAliasSchema.js';
 
 export const PARADIS_MCP_CONNECT_TIMEOUT_MS = 5_000;
 export const PARADIS_MCP_HEALTH_TIMEOUT_MS = 5_000;
@@ -32,6 +33,9 @@ export const PARADIS_MCP_MAX_STDOUT_QUEUE_BYTES = (PARADIS_MCP_MAX_RESPONSE_BYTE
 
 const PARADIS_MCP_MAX_STDIN_BUFFER_BYTES = PARADIS_MCP_MAX_REQUEST_BYTES * 2;
 const PARADIS_MCP_MAX_RESPONSE_CHUNKS = 4_096;
+
+/** タブを選ぶ・閉じる・プロファイルを切り替える道具の、前の引数名 `tabId` の説明（本来は `tab_id`）。 */
+const PARADIS_TAB_ID_ALIAS_DESCRIPTION = paradisArgumentAliasDescription('tab_id');
 
 /** メモ系ツールに共通の `space` 引数（未指定＝呼び出し元ペインが属するスペース）。 */
 const PARADIS_MCP_SPACE_ARGUMENT = {
@@ -198,7 +202,8 @@ export const PARADIS_MCP_LOCAL_TOOLS = [
 			type: 'object',
 			properties: {
 				profile: { type: 'string', description: 'Name of the profile to switch to (see list_browser_profiles).' },
-				tabId: { type: 'string', description: 'Optional tabId of your tab (tab_id also works). Omit to switch this pane\'s current tab (the one you last opened or selected, otherwise the page the user shared most recently).' },
+				tab_id: { type: 'string', description: 'Optional tabId of your tab. Omit to switch this pane\'s current tab (the one you last opened or selected, otherwise the page the user shared most recently).' },
+				tabId: { type: 'string', description: PARADIS_TAB_ID_ALIAS_DESCRIPTION },
 			},
 			required: ['profile'],
 			additionalProperties: false,
@@ -242,10 +247,10 @@ export const PARADIS_MCP_LOCAL_TOOLS = [
 		inputSchema: {
 			type: 'object',
 			properties: {
-				tabId: { type: 'string', description: 'The tabId from list_browser_tabs or open_browser_tab.' },
+				tab_id: { type: 'string', description: 'Required. The tabId from list_browser_tabs or open_browser_tab.' },
+				tabId: { type: 'string', description: PARADIS_TAB_ID_ALIAS_DESCRIPTION },
 				label: { type: 'string', description: 'Optional short name for your task shown on your cursor in this tab (2-12 characters, full-width counts as 2), same as set_cursor_label.' },
 			},
-			required: ['tabId'],
 			additionalProperties: false,
 		},
 	},
@@ -284,9 +289,9 @@ export const PARADIS_MCP_LOCAL_TOOLS = [
 		inputSchema: {
 			type: 'object',
 			properties: {
-				tabId: { type: 'string', description: 'The tabId of a tab you opened (see list_browser_tabs).' },
+				tab_id: { type: 'string', description: 'Required. The tabId of a tab you opened (see list_browser_tabs).' },
+				tabId: { type: 'string', description: PARADIS_TAB_ID_ALIAS_DESCRIPTION },
 			},
-			required: ['tabId'],
 			additionalProperties: false,
 		},
 	},

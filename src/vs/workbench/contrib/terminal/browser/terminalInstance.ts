@@ -107,6 +107,8 @@ import { paradisSanitizeTerminalInput } from '../../../../paradis/contrib/termin
 // PARA-PATCH: collapse a burst of synchronous resizes (an editor grid split relayouts the neighbor A→B→A) into the last one;
 // keep the replayed size of a terminal that was never opened
 import { paradisIsTerminalSizeUnmeasured, ParadisTerminalResizeDebouncer } from '../../../../paradis/contrib/terminalRenderer/browser/paradisTerminalResizeDebouncer.js';
+// PARA-PATCH: recognise a native Claude Code from its version-named process (tab title after an update)
+import { paradisFallbackTabName, paradisShellTypeFromProcessName } from '../../../../paradis/contrib/agentTabTitle/common/paradisAgentTabTitleRestore.js';
 
 const enum Constants {
 	/**
@@ -2050,7 +2052,8 @@ export class TerminalInstance extends Disposable implements ITerminalInstance {
 			}
 			this._agentShellTypeFromSequence = undefined;
 		}
-		this.setShellType(shellType);
+		// PARA-PATCH: a native Claude Code runs under its bare version (`2.1.332`), which the pty host does not map to a shell type
+		this.setShellType(paradisShellTypeFromProcessName(shellType, this._processName));
 	}
 
 	// PARA-PATCH: let Para Code lock in (or release) an agent CLI it identified from the agent's hooks, for
@@ -3006,7 +3009,7 @@ export class TerminalLabelComputer extends Disposable {
 
 		// Remove special characters that could mess with rendering
 		const label = template(labelTemplate, (templateProperties as unknown) as { [key: string]: string | ISeparator | undefined | null }).replace(/[\n\r\t]/g, '').trim();
-		return label === '' && labelType === TerminalLabelType.Title ? (instance.processName || '') : label;
+		return label === '' && labelType === TerminalLabelType.Title ? paradisFallbackTabName(instance.processName) : label; // PARA-PATCH: show `Claude Code`, not a native Claude Code's version, until its OSC title arrives
 	}
 
 	private _getProgressStateString(progressState?: IProgressState): string {
