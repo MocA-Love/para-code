@@ -31,10 +31,11 @@ import { IClipboardService } from '../../../../platform/clipboard/common/clipboa
 import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { CodeDataTransfers, containsDragType, getPathForFile, LocalSelectionTransfer } from '../../../../platform/dnd/browser/dnd.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { DraggedEditorGroupIdentifier, DraggedEditorIdentifier } from '../../../../workbench/browser/dnd.js';
 import { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
-import { IParadisAgentChatGuide, IParadisAgentChatImage, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentInteraction, IParadisAgentLiveState, paradisIsCodexDaemonApprovalInteraction } from '../common/paradisAgentChat.js';
+import { IParadisAgentChatGuide, IParadisAgentChatImage, PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentInteraction, IParadisAgentLiveState, paradisIsCodexDaemonApprovalInteraction } from '../common/paradisAgentChat.js';
 import { paradisAgentChatImagesToLinks } from '../common/paradisAgentChatMarkdown.js';
 import { paradisAgentChatTimeLabel, paradisAgentChatUsageCacheDetail, paradisAgentChatUsageLabel } from '../common/paradisAgentChatTime.js';
 import { paradisAppendAgentLogoSvg } from './paradisAgentChatFace.js';
@@ -167,6 +168,12 @@ export class ParadisAgentChatView extends Disposable {
 	private readonly headerModel: HTMLElement;
 	private readonly headerStatus: HTMLElement;
 	private readonly backAction: Action;
+	/** 「手順をすべて開く / 閉じる」（モバイルの「ツール」の切り替えと同じ）。手順を閉じておく設定のときだけ見せる。 */
+	private readonly stepsAction: Action;
+	private readonly stepsBar: HTMLElement;
+	/** すべての手順を開いているか。まとまりを 1 つずつ閉じたものは `closedGroups` に覚え、そちらが勝つ。 */
+	private allStepsOpen = false;
+	private readonly closedGroups = new Set<string>();
 	private readonly scroller: HTMLElement;
 	private readonly list: HTMLElement;
 	private readonly notice: HTMLElement;
@@ -260,8 +267,15 @@ export class ParadisAgentChatView extends Disposable {
 		@IContextMenuService private readonly contextMenuService: IContextMenuService,
 		@IClipboardService private readonly clipboardService: IClipboardService,
 		@IHoverService private readonly hoverService: IHoverService,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) {
 		super();
+		// 手順を閉じておくかを切り替えたら、まとまりを組み直す。
+		this._register(configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING)) {
+				this.renderScheduler.schedule();
+			}
+		}));
 		this.element = append(container, $('.paradis-agent-chat.paradis-focus-none'));
 		this.element.style.display = 'none';
 		this._register(toDisposable(() => this.element.remove()));
@@ -303,6 +317,10 @@ export class ParadisAgentChatView extends Disposable {
 		this.headerModel = append(header, $('span.paradis-agent-chat-header-model'));
 		this.headerStatus = append(header, $('span.paradis-agent-chat-header-status'));
 		append(header, $('span.paradis-agent-chat-header-spacer'));
+		this.stepsAction = this._register(new Action('paradisAgentChat.toggleSteps', '', '', true, async () => this.toggleAllSteps()));
+		this.stepsBar = append(header, $('.paradis-agent-chat-steps-toggle'));
+		this._register(new ActionBar(this.stepsBar)).push(this.stepsAction, { icon: true, label: false });
+		this.updateStepsAction();
 		// ターミナルへ戻るのは本家のツールバーのアイコンのボタン。キーはホバーで見せる。
 		this.backAction = this._register(new Action('paradisAgentChat.back', localize('paradisAgentChat.back', "ターミナルに戻る"), ThemeIcon.asClassName(Codicon.terminal), true, async () => this._onDidRequestTerminal.fire()));
 		const backBar = this._register(new ActionBar(append(header, $('.paradis-agent-chat-back'))));
@@ -723,11 +741,14 @@ export class ParadisAgentChatView extends Disposable {
 			}
 			previous = rendered.element;
 		};
+		const collapseSteps = this.configurationService.getValue<boolean>(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING) !== false;
+		this.stepsBar.style.display = collapseSteps ? '' : 'none';
 		const entries = paradisGroupAgentChatItems(items, {
 			interaction: state.interaction,
 			busy: state.busy,
 			pendingCodexQuestion: state.agent === 'codex' ? paradisPendingCodexQuestion(state.messages) : undefined,
 			expanded: this.expanded,
+			collapseSteps,
 		});
 		for (const entry of entries) {
 			if (entry.kind === 'item') {
@@ -991,11 +1012,30 @@ export class ParadisAgentChatView extends Disposable {
 	 * どれかのまとまりを開いていれば開いたままにする。
 	 */
 	private isGroupOpen(entry: Extract<ParadisAgentChatEntry, { kind: 'group' }>): boolean {
-		return entry.items.some(item => this.openGroups.has(this.groupStateKey(`g:${item.key}`)));
+		const keys = entry.items.map(item => this.groupStateKey(`g:${item.key}`));
+		return keys.some(key => this.openGroups.has(key)) || (this.allStepsOpen && !keys.some(key => this.closedGroups.has(key)));
+	}
+
+	/** 「手順をすべて開く / 閉じる」。1 つずつ開閉した状態は捨てて、すべてを同じにそろえる。 */
+	private toggleAllSteps(): void {
+		this.allStepsOpen = !this.allStepsOpen;
+		this.openGroups.clear();
+		this.closedGroups.clear();
+		this.updateStepsAction();
+		this.stickToBottom = false;
+		this.render();
+	}
+
+	private updateStepsAction(): void {
+		const label = this.allStepsOpen ? localize('paradisAgentChat.collapseAllSteps', "手順をすべて閉じる") : localize('paradisAgentChat.expandAllSteps', "手順をすべて開く");
+		this.stepsAction.label = label;
+		this.stepsAction.tooltip = label;
+		this.stepsAction.class = ThemeIcon.asClassName(this.allStepsOpen ? Codicon.collapseAll : Codicon.expandAll);
+		this.stepsAction.checked = this.allStepsOpen;
 	}
 
 	private groupSignature(entry: Extract<ParadisAgentChatEntry, { kind: 'group' }>, open: boolean): string {
-		return JSON.stringify(['group', open, entry.items.map(item => item.kind === 'tool' ? `${item.key}:${item.result?.rev ?? ''}` : item.key)]);
+		return JSON.stringify(['group', open, entry.running, entry.items.map(item => item.kind === 'tool' ? `${item.key}:${item.result?.rev ?? ''}` : item.key)]);
 	}
 
 	/** まとまりの見出しの1行（押すと開閉する）。 */
@@ -1016,6 +1056,9 @@ export class ParadisAgentChatView extends Disposable {
 		if (summary.failed > 0) {
 			aria.push(localize('paradisAgentChat.groupAriaFailed', "失敗 {0} 件", summary.failed));
 		}
+		if (entry.running) {
+			aria.push(localize('paradisAgentChat.groupAriaRunning', "実行中"));
+		}
 		row.setAttribute('aria-label', aria.join(localize('paradisAgentChat.groupAriaSeparator', "、")));
 		row.append(renderIcon(open ? Codicon.chevronDown : Codicon.chevronRight));
 		append(row, $('span.paradis-agent-chat-group-count')).textContent = localize('paradisAgentChat.groupSteps', "{0} 手順", summary.count);
@@ -1034,6 +1077,11 @@ export class ParadisAgentChatView extends Disposable {
 			const failed = append(row, $('span.paradis-agent-chat-group-meta.paradis-agent-chat-group-failed'));
 			failed.append(renderIcon(Codicon.error), $('span', undefined, localize('paradisAgentChat.groupFailed', "失敗 {0} 件", summary.failed)));
 		}
+		if (entry.running) {
+			// 実行中のツールは閉じた見出しの下に出さないので、見出しで知らせる。
+			const running = append(row, $('span.paradis-agent-chat-group-meta.paradis-agent-chat-group-running'));
+			running.append(renderIcon(ThemeIcon.modify(Codicon.loading, 'spin')), $('span', undefined, localize('paradisAgentChat.groupRunning', "実行中")));
+		}
 		store.add(addDisposableListener(row, EventType.CLICK, () => this.toggleGroup(entry, open)));
 		// ツリーと同じく、→ で開き ← で畳む（Enter / Space はボタンとして開閉する）。
 		store.add(addDisposableListener(row, EventType.KEY_DOWN, (e: KeyboardEvent) => {
@@ -1048,12 +1096,18 @@ export class ParadisAgentChatView extends Disposable {
 
 	private toggleGroup(entry: Extract<ParadisAgentChatEntry, { kind: 'group' }>, open: boolean): void {
 		if (open) {
-			// つながる前のまとまりの鍵も外す（isGroupOpen）。
+			// つながる前のまとまりの鍵も外す（isGroupOpen）。すべて開いているときは、閉じたことを覚える。
 			for (const item of entry.items) {
 				this.openGroups.delete(this.groupStateKey(`g:${item.key}`));
 			}
+			if (this.allStepsOpen) {
+				this.closedGroups.add(this.groupStateKey(entry.key));
+			}
 		} else {
 			this.openGroups.add(this.groupStateKey(entry.key));
+			for (const item of entry.items) {
+				this.closedGroups.delete(this.groupStateKey(`g:${item.key}`));
+			}
 		}
 		// 開いて下へ伸びても、読んでいる位置から飛ばさない。
 		this.stickToBottom = false;
