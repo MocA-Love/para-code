@@ -5,9 +5,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { RuleTester } from 'eslint';
+import { RuleTester } from 'oxlint/plugins-dev';
 import { suite, test } from 'node:test';
-import tseslint from 'typescript-eslint';
 import rule from '../code-paradis-no-upstream-confirm.ts';
 
 RuleTester.describe = suite;
@@ -15,7 +14,7 @@ RuleTester.it = test;
 
 const reported = [{ messageId: 'upstreamConfirm' }];
 
-new RuleTester({ languageOptions: { parser: tseslint.parser } }).run('code-paradis-no-upstream-confirm', rule, {
+new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } }).run('code-paradis-no-upstream-confirm', rule, {
 	valid: [
 		`await paradisDialogService.confirm({ message: 'a' });`,
 		`await this.paradisDialogService.confirm({ message: 'a' });`,

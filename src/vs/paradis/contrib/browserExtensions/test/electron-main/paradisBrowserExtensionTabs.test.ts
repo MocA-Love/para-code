@@ -775,7 +775,7 @@ suite('ParadisBrowserExtensionActions', () => {
 
 	test('opens the popup DevTools with the Chrome keys only', () => {
 		const key = (keyName: string, code: string, modifiers: { control?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } = {}, type = 'keyDown') =>
-			({ type, key: keyName, code, control: false, shift: false, alt: false, meta: false, ...modifiers });
+		({ type, key: keyName, code, control: false, shift: false, alt: false, meta: false, ...modifiers });
 		const cases = {
 			f12: key('F12', 'F12'),
 			ctrlShiftI: key('I', 'KeyI', { control: true, shift: true }),

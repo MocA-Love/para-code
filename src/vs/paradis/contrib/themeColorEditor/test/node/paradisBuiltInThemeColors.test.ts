@@ -7,9 +7,7 @@
 
 import assert from 'assert';
 import { readFileSync } from 'fs';
-import { join } from 'path';
-import { parse } from '../../../../../base/common/json.js';
-import { FileAccess } from '../../../../../base/common/network.js';
+import { fileURLToPath } from 'url';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 
 /**
@@ -21,8 +19,11 @@ suite('Para Code built-in theme colors', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('Light Modern keeps the quick input focus colors that upstream added in 1.148', () => {
-		const themePath = join(FileAccess.asFileUri('').fsPath, '..', 'extensions', 'theme-defaults', 'themes', 'light_modern.json');
-		const colors = (parse(readFileSync(themePath, 'utf8')) as { colors: Record<string, string> }).colors;
+		// out/vs/paradis/contrib/themeColorEditor/test/node -> the repository root
+		const themePath = fileURLToPath(new URL('../../../../../../../extensions/theme-defaults/themes/light_modern.json', import.meta.url));
+		const text = readFileSync(themePath, 'utf8');
+		const color = (key: string) => new RegExp(`"${key.replace(/\./g, '\\.')}"\\s*:\\s*"(?<value>#[0-9A-Fa-f]+)"`).exec(text)?.groups?.value;
+		const colors: Record<string, string | undefined> = Object.fromEntries(['quickInputList.focusBackground', 'quickInputList.focusForeground', 'quickInputList.focusIconForeground', 'quickInputList.focusHighlightForeground'].map(key => [key, color(key)]));
 		assert.deepStrictEqual({
 			focusBackground: colors['quickInputList.focusBackground'],
 			focusForeground: colors['quickInputList.focusForeground'],
