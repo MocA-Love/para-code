@@ -12,13 +12,16 @@
 // 黙って受けて新しい名前と単位へ読み替える。読み替えは引数の突き合わせ（paradisToolArgumentCheck.ts）より前に行う。
 // 両方を渡されたら新しい名前を使う。数でない値は読み替えない（前の名前のまま残し、突き合わせが正しい名前を案内する）。
 //
-// 単位の読み替えのほかに、同じ場所で 2 つを受ける（どちらもスキーマには載せない）。
-//   - write_site_note の `note`: エージェントが `text` の代わりによく渡す名前（q.html Q681）。`text` として受ける
+// 単位の読み替えのほかに、同じ場所で次を受ける。
+//   - 道具の引数の別名（paradisToolArgumentAliasSchema.ts の PARADIS_TOOL_ARGUMENT_ALIASES。close_browser_tab の `tabId`、
+//     write_site_note の `note` など）。Claude Code はスキーマに無い引数を送る前に断るので、別名はスキーマにも載せ、
+//     ここで本来の名前へ読み替える。両方を渡されたら本来の名前を使う
 //   - take_snapshot の `full`: 前回との差分を返す設定（paradis.agentBrowser.snapshotDiff）があった頃の引数。
-//     設定と一緒に無くしたので、渡されても断らずに捨てる（take_snapshot はいつも全体を返す）
+//     設定と一緒に無くしたので、渡されても断らずに捨てる（take_snapshot はいつも全体を返す。スキーマには載せない）
 
 import { PARADIS_SETTLE_TOOLS } from './paradisBrowserObserve.js';
 import { isRecord } from '../../../common/paradisGuards.js';
+import { PARADIS_TOOL_ARGUMENT_ALIASES } from './paradisToolArgumentAliasSchema.js';
 
 /** 内蔵 chrome-devtools-mcp の、ミリ秒の `timeout` を秒の `timeout_seconds` として見せる道具。 */
 export const PARADIS_DEVTOOLS_SECONDS_TIMEOUT_TOOLS: ReadonlySet<string> = new Set(['evaluate_script', 'navigate_page', 'wait_for']);
@@ -114,13 +117,16 @@ export function paradisNormalizeLegacyToolArguments(toolName: string, args: unkn
 	if (renames !== undefined) {
 		result = renamed(result, renames);
 	}
-	if (toolName === 'write_site_note' && Object.hasOwn(result, 'note')) {
-		// `text` があればそちらを使う。文字列でない `note` は残し、突き合わせに案内させる
-		const { note, ...rest } = result;
-		if (Object.hasOwn(result, 'text')) {
+	for (const [alias, target] of PARADIS_TOOL_ARGUMENT_ALIASES.get(toolName) ?? []) {
+		if (!Object.hasOwn(result, alias)) {
+			continue;
+		}
+		// 本来の名前があればそちらを使う。文字列でない別名は残し、突き合わせに案内させる
+		const { [alias]: value, ...rest } = result;
+		if (Object.hasOwn(result, target)) {
 			result = rest;
-		} else if (typeof note === 'string') {
-			result = { ...rest, text: note };
+		} else if (typeof value === 'string') {
+			result = { ...rest, [target]: value };
 		}
 	}
 	if (toolName === 'take_snapshot' && Object.hasOwn(result, 'full')) {

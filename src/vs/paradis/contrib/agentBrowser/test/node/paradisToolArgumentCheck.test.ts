@@ -34,7 +34,7 @@ suite('paradisToolArgumentCheck', () => {
 			tabIdTolerated: paradisToolArgumentProblem('write_site_note', { type: 'object', properties: { text: { type: 'string' } }, additionalProperties: false }, { text: 'x', tab_id: 't1' }),
 			tabIdForTabId: paradisToolArgumentProblem('close_browser_tab', { type: 'object', properties: { tabId: { type: 'string', description: 'The tabId of a tab you opened.' } }, additionalProperties: false }, { tab_id: 't1' })?.replace(/ Arguments .*$/, ''),
 			tabIdWithTabId: paradisToolArgumentProblem('close_browser_tab', { type: 'object', properties: { tabId: { type: 'string' } }, additionalProperties: false }, { tabId: 't1', tab_id: 't1' }),
-			tabIdAlias: paradisToolArgumentProblem('switch_browser_profile', { type: 'object', properties: { profile: { type: 'string' }, tabId: { type: 'string' } }, additionalProperties: false }, { profile: 'work', tab_id: 't1' }),
+			tabIdAlias: paradisToolArgumentProblem('switch_browser_profile', { type: 'object', properties: { profile: { type: 'string' }, tab_id: { type: 'string' }, tabId: { type: 'string' } }, additionalProperties: false }, { profile: 'work', tab_id: 't1' }),
 			looseSchema: paradisToolArgumentProblem('custom', loose, { other: 1 }),
 			noSchema: paradisToolArgumentProblem('custom', undefined, { other: 1 }),
 			notAnObject: problem(withTab, 'x'),
