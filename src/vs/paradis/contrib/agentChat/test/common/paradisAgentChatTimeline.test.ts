@@ -204,6 +204,50 @@ suite('paradisAgentChatTimeline', () => {
 		});
 	});
 
+	test('with collapseSteps, folds single steps too, marks the group running instead of pinning the running tool, and keeps waiting cards outside', () => {
+		const messages: IParadisAgentChatMessage[] = [
+			message(0, { role: 'user', kind: 'text', text: '前のターン' }),
+			message(1, { role: 'assistant', kind: 'tool_use', tool: 'Bash', text: '{"command":"sleep 99"}', toolUseId: 'old' }),
+			message(2, { role: 'user', kind: 'text', text: '直して' }),
+			message(3, { role: 'assistant', kind: 'thinking', text: '読む' }),
+			message(4, { role: 'assistant', kind: 'text', text: '見ます' }),
+			message(5, { role: 'assistant', kind: 'tool_use', tool: 'Edit', text: '{"file_path":"/repo/a.ts","old_string":"a","new_string":"b"}', toolUseId: 'e1' }),
+			message(6, { role: 'tool', kind: 'tool_result', text: 'ok', toolUseId: 'e1' }),
+			message(7, { role: 'assistant', kind: 'question', text: 'どちら?', toolUseId: 'q1', questionGroup: 'q', questionIndex: 0, questionCount: 1, options: [{ label: 'A' }] }),
+			message(8, { role: 'assistant', kind: 'tool_use', tool: 'Bash', text: '{"command":"npm test"}', toolUseId: 't1' }),
+			message(9, { role: 'tool', kind: 'tool_result', text: 'boom', toolUseId: 't1', isError: true }),
+			message(10, { role: 'assistant', kind: 'tool_use', tool: 'approval_request', text: 'Bash: npm test', toolUseId: 'now' }),
+			message(11, { role: 'assistant', kind: 'tool_use', tool: 'Bash', text: '{"command":"npm test -- --watch"}', toolUseId: 't2' }),
+		];
+		const interaction = { kind: 'approval' as const, id: 'now' };
+		const items = paradisBuildAgentChatItems(messages, interaction);
+		const shape = (entries: ParadisAgentChatEntry[]) => entries.map(entry => entry.kind === 'item' ? entry.item.key : [entry.key, entry.items.map(item => item.key), [...entry.pinned], entry.running]);
+		assert.deepStrictEqual({
+			busy: shape(paradisGroupAgentChatItems(items, { interaction, busy: true, collapseSteps: true })),
+			idle: shape(paradisGroupAgentChatItems(items, { interaction, busy: false, collapseSteps: true })).slice(-1),
+			opened: shape(paradisGroupAgentChatItems(items, { interaction, busy: true, collapseSteps: true, expanded: new Set(['m5']) }))[5],
+			legacy: shape(paradisGroupAgentChatItems(items, { interaction, busy: true })),
+		}, {
+			busy: [
+				'm0',
+				// 前のターンの結果の無いツールは中断したもので、実行中に数えない
+				['g:m1', ['m1'], [], false],
+				'm2',
+				['g:m3', ['m3'], [], false],
+				'm4',
+				['g:m5', ['m5'], [], false],
+				'q7',
+				['g:m8', ['m8'], [], false],
+				'm10',
+				['g:m11', ['m11'], [], true],
+			],
+			idle: [['g:m11', ['m11'], [], false]],
+			// 利用者が開いていた行は、まとまりに入っても見せる
+			opened: ['g:m5', ['m5'], ['m5'], false],
+			legacy: ['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'q7', 'm8', 'm10', 'm11'],
+		});
+	});
+
 	test('counts changed files once and leaves out failed edits', () => {
 		const edit = (rev: number, id: string, path: string) => message(rev, { role: 'assistant', kind: 'tool_use', tool: 'Edit', text: JSON.stringify({ file_path: path, old_string: 'a', new_string: 'b' }), toolUseId: id });
 		const messages: IParadisAgentChatMessage[] = [

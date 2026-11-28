@@ -31,10 +31,11 @@ import { IClipboardService } from '../../../../platform/clipboard/common/clipboa
 import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { CodeDataTransfers, containsDragType, getPathForFile, LocalSelectionTransfer } from '../../../../platform/dnd/browser/dnd.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { DraggedEditorGroupIdentifier, DraggedEditorIdentifier } from '../../../../workbench/browser/dnd.js';
 import { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
-import { IParadisAgentChatGuide, IParadisAgentChatImage, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentInteraction, IParadisAgentLiveState, paradisIsCodexDaemonApprovalInteraction } from '../common/paradisAgentChat.js';
+import { IParadisAgentChatGuide, IParadisAgentChatImage, PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentInteraction, IParadisAgentLiveState, paradisIsCodexDaemonApprovalInteraction } from '../common/paradisAgentChat.js';
 import { paradisAgentChatImagesToLinks } from '../common/paradisAgentChatMarkdown.js';
 import { paradisAgentChatTimeLabel, paradisAgentChatUsageCacheDetail, paradisAgentChatUsageLabel } from '../common/paradisAgentChatTime.js';
 import { paradisAppendAgentLogoSvg } from './paradisAgentChatFace.js';
@@ -260,8 +261,15 @@ export class ParadisAgentChatView extends Disposable {
 		@IContextMenuService private readonly contextMenuService: IContextMenuService,
 		@IClipboardService private readonly clipboardService: IClipboardService,
 		@IHoverService private readonly hoverService: IHoverService,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) {
 		super();
+		// 手順を閉じておくかを切り替えたら、まとまりを組み直す。
+		this._register(configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING)) {
+				this.renderScheduler.schedule();
+			}
+		}));
 		this.element = append(container, $('.paradis-agent-chat.paradis-focus-none'));
 		this.element.style.display = 'none';
 		this._register(toDisposable(() => this.element.remove()));
@@ -728,6 +736,7 @@ export class ParadisAgentChatView extends Disposable {
 			busy: state.busy,
 			pendingCodexQuestion: state.agent === 'codex' ? paradisPendingCodexQuestion(state.messages) : undefined,
 			expanded: this.expanded,
+			collapseSteps: this.configurationService.getValue<boolean>(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING) !== false,
 		});
 		for (const entry of entries) {
 			if (entry.kind === 'item') {
@@ -995,7 +1004,7 @@ export class ParadisAgentChatView extends Disposable {
 	}
 
 	private groupSignature(entry: Extract<ParadisAgentChatEntry, { kind: 'group' }>, open: boolean): string {
-		return JSON.stringify(['group', open, entry.items.map(item => item.kind === 'tool' ? `${item.key}:${item.result?.rev ?? ''}` : item.key)]);
+		return JSON.stringify(['group', open, entry.running, entry.items.map(item => item.kind === 'tool' ? `${item.key}:${item.result?.rev ?? ''}` : item.key)]);
 	}
 
 	/** まとまりの見出しの1行（押すと開閉する）。 */
@@ -1016,6 +1025,9 @@ export class ParadisAgentChatView extends Disposable {
 		if (summary.failed > 0) {
 			aria.push(localize('paradisAgentChat.groupAriaFailed', "失敗 {0} 件", summary.failed));
 		}
+		if (entry.running) {
+			aria.push(localize('paradisAgentChat.groupAriaRunning', "実行中"));
+		}
 		row.setAttribute('aria-label', aria.join(localize('paradisAgentChat.groupAriaSeparator', "、")));
 		row.append(renderIcon(open ? Codicon.chevronDown : Codicon.chevronRight));
 		append(row, $('span.paradis-agent-chat-group-count')).textContent = localize('paradisAgentChat.groupSteps', "{0} 手順", summary.count);
@@ -1033,6 +1045,11 @@ export class ParadisAgentChatView extends Disposable {
 		if (summary.failed > 0) {
 			const failed = append(row, $('span.paradis-agent-chat-group-meta.paradis-agent-chat-group-failed'));
 			failed.append(renderIcon(Codicon.error), $('span', undefined, localize('paradisAgentChat.groupFailed', "失敗 {0} 件", summary.failed)));
+		}
+		if (entry.running) {
+			// 実行中のツールは閉じた見出しの下に出さないので、見出しで知らせる。
+			const running = append(row, $('span.paradis-agent-chat-group-meta.paradis-agent-chat-group-running'));
+			running.append(renderIcon(ThemeIcon.modify(Codicon.loading, 'spin')), $('span', undefined, localize('paradisAgentChat.groupRunning', "実行中")));
 		}
 		store.add(addDisposableListener(row, EventType.CLICK, () => this.toggleGroup(entry, open)));
 		// ツリーと同じく、→ で開き ← で畳む（Enter / Space はボタンとして開閉する）。

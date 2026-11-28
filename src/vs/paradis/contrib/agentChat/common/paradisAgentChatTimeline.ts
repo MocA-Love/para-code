@@ -187,6 +187,11 @@ export type ParadisAgentChatEntry =
 		readonly items: readonly ParadisAgentChatItem[];
 		/** 畳んでいても見せる単位（今のターンの実行中のツールと、利用者が開いている行）。 */
 		readonly pinned: ReadonlySet<string>;
+		/**
+		 * 見出しに「実行中」を出すか。`collapseSteps` のときだけ立つ（今のターンの実行中のツールを見出しの下に出さず、
+		 * 閉じたまま見出しで知らせる）。
+		 */
+		readonly running: boolean;
 	};
 
 /** まとまりの組み方を決める会話の状態。 */
@@ -198,6 +203,12 @@ export interface IParadisAgentChatGroupOptions {
 	readonly pendingCodexQuestion?: IParadisAgentChatMessage;
 	/** 利用者が開いている行の鍵。まとまりに入っても畳まずに見せる（読んでいる途中の行を消さない）。 */
 	readonly expanded?: ReadonlySet<string>;
+	/**
+	 * 手順を最初から閉じておくか（`paradis.agentChat.collapseSteps`、モバイルと同じ）。1 件だけの手順もまとまりにし、
+	 * 今のターンの実行中のツールは見出しの下に出さずに見出しの「実行中」で知らせる。偽なら今までどおり、2 件以上
+	 * 続いたところだけをまとめ、実行中のツールは畳んでも見せる。
+	 */
+	readonly collapseSteps?: boolean;
 }
 
 /** ツールの実行中か（呼び出しがあって結果がまだ無い）。 */
@@ -228,6 +239,9 @@ export function paradisIsFoldableAgentChatItem(item: ParadisAgentChatItem, optio
  * そのまま出す（畳んでも1行が1行になるだけで、中身が見えなくなるだけのため）。作業中は、最後のユーザーの発言より
  * 後ろ（今のターン）の結果の無いツールを畳んでも見せる印を付ける。それより前の結果の無いツールと、作業していない
  * 会話の結果の無いツールは、中断や履歴の切り詰めで結果が欠けたもので、畳んだままでよい。
+ *
+ * `collapseSteps` のときはモバイルと同じく 1 件だけの手順もまとまりにし（考えた内容の書き出しや差分カードを
+ * 最初から見せない）、今のターンの実行中のツールは見せる印の代わりに見出しの「実行中」にする。
  */
 export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[], options: IParadisAgentChatGroupOptions): ParadisAgentChatEntry[] {
 	let turnStart = 0;
@@ -240,17 +254,23 @@ export function paradisGroupAgentChatItems(items: readonly ParadisAgentChatItem[
 	const entries: ParadisAgentChatEntry[] = [];
 	let run: ParadisAgentChatItem[] = [];
 	let runStart = 0;
+	const collapse = options.collapseSteps === true;
 	const flush = () => {
-		if (run.length === 1) {
+		if (run.length === 1 && !collapse) {
 			entries.push({ kind: 'item', item: run[0] });
-		} else if (run.length > 1) {
+		} else if (run.length > 0) {
 			const pinned = new Set<string>();
+			let running = false;
 			run.forEach((item, offset) => {
-				if ((options.busy && runStart + offset >= turnStart && paradisIsRunningToolItem(item)) || options.expanded?.has(item.key)) {
+				const live = options.busy && runStart + offset >= turnStart && paradisIsRunningToolItem(item);
+				if (live && collapse) {
+					running = true;
+				}
+				if ((live && !collapse) || options.expanded?.has(item.key)) {
 					pinned.add(item.key);
 				}
 			});
-			entries.push({ kind: 'group', key: `g:${run[0].key}`, items: run, pinned });
+			entries.push({ kind: 'group', key: `g:${run[0].key}`, items: run, pinned, running });
 		}
 		run = [];
 	};

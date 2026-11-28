@@ -13,6 +13,8 @@ import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
+import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
 import { NullHoverService } from '../../../../../platform/hover/test/browser/nullHoverService.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
@@ -21,7 +23,7 @@ import { IOpenerService } from '../../../../../platform/opener/common/opener.js'
 import { NullOpenerService } from '../../../../../platform/opener/test/common/nullOpenerService.js';
 import { ParadisAgentQuestionAnswer } from '../../../mobileRelay/common/paradisAgentQuestionKeys.js';
 import { paradisCodexAsyncQuestionItemId, paradisParseCodexAsyncReply } from '../../../mobileRelay/common/paradisCodexAsyncQuestions.js';
-import { IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatSource, IParadisAgentChatView } from '../../common/paradisAgentChat.js';
+import { IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatSource, IParadisAgentChatView, PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING } from '../../common/paradisAgentChat.js';
 import { ParadisAgentChatSendKey } from '../../browser/paradisAgentChatComposer.js';
 import { ParadisAgentChatSession } from '../../browser/paradisAgentChatSession.js';
 import { IParadisAgentChatCardStates, IParadisAgentChatViewHost, ParadisAgentChatView } from '../../browser/paradisAgentChatView.js';
@@ -98,7 +100,8 @@ function sourceReturning(views: IParadisAgentChatView[]): IParadisAgentChatSourc
 suite('ParadisAgentChatView', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	async function createView(views: IParadisAgentChatView[], humanAsk?: IParadisHumanAskService): Promise<{ view: ParadisAgentChatView; host: TestHost; container: HTMLElement; disposables: DisposableStore; session: ParadisAgentChatSession }> {
+	/** `collapseSteps` は `paradis.agentChat.collapseSteps`。既定（真）の挙動を見るテスト以外は、今までの出し方（偽）で描く。 */
+	async function createView(views: IParadisAgentChatView[], humanAsk?: IParadisHumanAskService, collapseSteps = false): Promise<{ view: ParadisAgentChatView; host: TestHost; container: HTMLElement; disposables: DisposableStore; session: ParadisAgentChatSession; configuration: TestConfigurationService }> {
 		const disposables = store.add(new DisposableStore());
 		const container = mainWindow.document.createElement('div');
 		container.className = 'terminal-overflow-guard terminal-editor';
@@ -107,6 +110,8 @@ suite('ParadisAgentChatView', () => {
 		const instantiationService = disposables.add(new TestInstantiationService());
 		instantiationService.set(IOpenerService, NullOpenerService);
 		instantiationService.set(IHoverService, NullHoverService);
+		const configuration = new TestConfigurationService({ [PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING]: collapseSteps });
+		instantiationService.set(IConfigurationService, configuration);
 		instantiationService.set(IMarkdownRendererService, instantiationService.createInstance(MarkdownRendererService));
 		const session = disposables.add(new ParadisAgentChatSession('pane', sourceReturning(views), new NullLogService()));
 		const host = new TestHost(session);
@@ -117,7 +122,7 @@ suite('ParadisAgentChatView', () => {
 		await session.refresh();
 		// 描画は次のタスクへまとめられる。
 		await new Promise(resolve => setTimeout(resolve, 0));
-		return { view, host, container, disposables, session };
+		return { view, host, container, disposables, session, configuration };
 	}
 
 	test('draws the owner\'s face instead of the agent logo (redrawn when it changes), and shows a prompt Para Code sent as a small note while the user\'s own words stay a bubble', async () => {
@@ -679,6 +684,64 @@ suite('ParadisAgentChatView', () => {
 			'card:許可/拒否',
 			'group:2 手順Bash',
 		]);
+	});
+
+	test('with collapseSteps (the default), starts every step closed with a one-line summary, shows running and failed marks, keeps waiting cards open, and keeps an opened group open', async () => {
+		const tool = (rev: number, id: string, name: string, input: object) => ({ rev, role: 'assistant' as const, kind: 'tool_use' as const, tool: name, toolUseId: id, text: JSON.stringify(input) });
+		const result = (rev: number, id: string, text: string, isError?: boolean) => ({ rev, role: 'tool' as const, kind: 'tool_result' as const, toolUseId: id, text, isError });
+		const { container, configuration } = await createView([{
+			token: 'pane', agent: 'claude', epoch: 'e', rev: 12, reset: true, busy: true, live: null,
+			messages: [
+				{ rev: 0, role: 'user', kind: 'text', text: '直して' },
+				{ rev: 1, role: 'assistant', kind: 'thinking', text: 'まず読む' },
+				{ rev: 2, role: 'assistant', kind: 'text', text: '見ます' },
+				tool(3, 'e1', 'Edit', { file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' }), result(4, 'e1', 'ok'),
+				{ rev: 5, role: 'assistant', kind: 'text', text: '試します' },
+				tool(6, 't1', 'Bash', { command: 'npm test' }), result(7, 't1', 'boom', true),
+				tool(8, 't2', 'Bash', { command: 'npm test' }), result(9, 't2', 'ok'),
+				{ rev: 10, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_9', text: 'Bash: npm run lint' },
+				tool(11, 't3', 'Bash', { command: 'npm run lint' }),
+			],
+			interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] },
+		}], undefined, true);
+		const list = container.querySelector<HTMLElement>('.paradis-agent-chat-list')!;
+		const shape = () => [...list.children].filter(child => !child.classList.contains('paradis-agent-chat-notice')).map(child => {
+			if (child.classList.contains('paradis-agent-chat-group')) {
+				const row = child.querySelector('.paradis-agent-chat-group-row')!;
+				return `group(${row.getAttribute('aria-expanded')}):${row.textContent}`;
+			}
+			if (child.classList.contains('paradis-agent-chat-grouped')) {
+				return `step:${child.querySelector('.paradis-agent-chat-step-label')?.textContent}`;
+			}
+			const buttons = [...child.querySelectorAll('.monaco-button')].map(button => button.textContent);
+			return buttons.length > 0 ? `card:${buttons.join('/')}` : `text:${child.textContent}`;
+		});
+		const closed = shape();
+		const diffsWhileClosed = container.querySelectorAll('.paradis-agent-chat-diff').length;
+		// 失敗と再試行のまとまりを開く
+		[...list.querySelectorAll<HTMLButtonElement>('.paradis-agent-chat-group-row')][2].click();
+		await new Promise(resolve => setTimeout(resolve, 0));
+		const opened = shape().slice(5, 8);
+		// 設定をオフにすると今までどおり（1 件だけの手順はそのまま、実行中のツールは見出しの下）
+		configuration.setUserConfiguration(PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, false);
+		configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: (key: string) => key === PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING } as never);
+		await new Promise(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ closed, diffsWhileClosed, opened, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
+			closed: [
+				'text:直して',
+				'group(false):1 手順考えた内容',
+				'text:見ます',
+				'group(false):1 手順Edita.ts',
+				'text:試します',
+				'group(false):2 手順Bash失敗 1 件',
+				'card:許可/拒否',
+				'group(false):1 手順Bash実行中',
+			],
+			diffsWhileClosed: 0,
+			opened: ['group(true):2 手順Bash失敗 1 件', 'step:Bash', 'step:Bash'],
+			legacyDiffs: 1,
+			legacyRunning: 0,
+		});
 	});
 
 	test('grows the input to fit a multi-line draft restored when the chat comes back into view', async () => {
