@@ -565,9 +565,10 @@ suite('Paradis bots page overlay', () => {
 
 	test('眠った会話でも見出し（顔・名前・会話と項目とファイルと設定のタブ・表示の切り替え）を出す。ターミナルを押すと表示を覚えて起こし、受け箱は読ませず、ペインの番号は使わない', async () => {
 		const storageService = store.add(new InMemoryStorageService());
-		const { container, page, calls, chatCalls, headerCalls, guides, personas } = setup([], undefined, undefined, undefined, storageService);
+		const { container, page, calls, chatCalls, headerCalls, guides, personas, bots } = setup([], undefined, undefined, undefined, storageService);
+		bots[0] = { ...bots[0], needsYou: 0, sleeping: true };
 		const host: string[] = [];
-		let status: string | undefined = '眠っています。話しかけると続きから起きます';
+		let status: string | undefined = undefined;
 		const storage = () => storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION);
 		page.setSleepingBot('release', {
 			wakeToTerminal: () => host.push('wake'),
@@ -598,9 +599,9 @@ suite('Paradis bots page overlay', () => {
 		page.setSleepingBot(undefined, undefined);
 		await settle();
 		assert.deepStrictEqual({ sleeping, settings: { panel: settings.panel, items: settings.items }, afterWake, waking, gone: state(container, page), paneCalls: [...calls, ...chatCalls, ...headerCalls], guides: guides.size, personas: personas.size }, {
-			sleeping: { strip: true, panel: false, active: true, items: false, inset: 40, name: 'リリース係', status: '眠っています。話しかけると続きから起きます', tabs: ['会話', '項目、1 件があなたの番', 'ファイル', '設定'], view: true, checked: ['吹き出し'] },
+			sleeping: { strip: true, panel: false, active: true, items: false, inset: 40, name: 'リリース係', status: '眠っています', tabs: ['会話', '項目', 'ファイル', '設定'], view: true, checked: ['吹き出し'] },
 			settings: { panel: true, items: true },
-			afterWake: { strip: true, panel: false, active: true, items: false, inset: 40, name: 'リリース係', status: '眠っています。話しかけると続きから起きます', tabs: ['会話', '項目、1 件があなたの番', 'ファイル', '設定'], view: true, checked: ['吹き出し'], host: ['wake'], stored: '{"release":"terminal"}' },
+			afterWake: { strip: true, panel: false, active: true, items: false, inset: 40, name: 'リリース係', status: '眠っています', tabs: ['会話', '項目', 'ファイル', '設定'], view: true, checked: ['吹き出し'], host: ['wake'], stored: '{"release":"terminal"}' },
 			waking: '起こしています…',
 			gone: { strip: false, panel: false, active: false, items: false, inset: 0 },
 			paneCalls: [],

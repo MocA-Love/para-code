@@ -138,9 +138,9 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	private readonly pageHost: IParadisBotPageSleepingHost = {
 		wakeToTerminal: () => void this.wake(undefined),
 		insertDraft: text => this.view.value?.insertDraft(text) !== undefined,
-		status: () => this.waking
-			? localize('paradis.botSleeping.waking', "起こしています…")
-			: localize('paradis.botSleeping.status', "眠っています。話しかけると続きから起きます"),
+		// 眠っている間は台帳の 1 行（「眠っています」）。長い文にすると狭い幅で名前が先に切れる。話しかけると起きることは
+		// 入力欄の上の案内と「ターミナル」のホバーが出す
+		status: () => this.waking ? localize('paradis.botSleeping.waking', "起こしています…") : undefined,
 	};
 	private readonly view = this._register(new MutableDisposable<ParadisAgentChatView>());
 	private readonly inputStore = this._register(new DisposableStore());
