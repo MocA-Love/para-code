@@ -309,4 +309,41 @@ suite('Paradis site notes (E4)', () => {
 			unknownSpaceHint: 'page text',
 		});
 	});
+
+	test('tab_id picks the site of that tab when url is omitted, and a refusal names the argument to pass', async () => {
+		const store = new ParadisSiteNotesStore(join(folder, 'notes.json'), () => new Date(2026, 9, 10, 12));
+		const tabs = new Map([['tab-1', 'http://localhost:3000/orders'], ['tab-2', 'https://docs.example.com/a']]);
+		const service = Object.assign(Object.create(ParadisAgentBrowserService.prototype) as object, {
+			_siteNotes: store,
+			_siteNotesShown: new Map<string, Set<string>>(),
+			_paneSessions: new Map([[TOKEN, { agent: 'claude' }]]),
+			_paneCursorAgents: new Map(),
+			_requireIngressLease: () => { },
+			_classifyCaller: async () => 'pane',
+			_siteNoteSpaces: new Map(),
+			_siteNoteSpace: async () => ({ key: '/repo' }),
+			_defaultTabId: () => 'tab-1',
+			_callOwningWindow: async () => ({ ok: true, value: { ok: true, openedCount: 0, tabs: [...tabs.entries(), ['not-usable', 'https://bank.example/']].map(([tabId, url]) => ({ tabId, url, title: '', openedByAgent: true })) } }),
+			_scopeBinding: (_token: string, tabId: string) => tabs.has(tabId) ? {} : undefined,
+			_paneRemoteAuthorityOf: () => undefined,
+		}) as unknown as ISiteNotesInternals;
+		const byTab = textOf(await service._siteNoteTool({ token: TOKEN }, 'write_site_note', { text: 'Search is under the menu.', tab_id: 'tab-2' }));
+		const listed = textOf(await service._siteNoteTool({ token: TOKEN }, 'list_site_notes', { tab_id: 'tab-2' }));
+		const notUsable = textOf(await service._siteNoteTool({ token: TOKEN }, 'write_site_note', { text: 'x', tab_id: 'not-usable' }));
+		const urlWins = textOf(await service._siteNoteTool({ token: TOKEN }, 'list_site_notes', { url: 'http://localhost:3000/', tab_id: 'tab-2' }));
+		const noText = textOf(await service._siteNoteTool({ token: TOKEN }, 'write_site_note', { tab_id: 'tab-2' }));
+		assert.deepStrictEqual({
+			byTab: byTab.includes('for https://docs.example.com '),
+			listed: listed.includes('Search is under the menu.'),
+			notUsable,
+			urlWins,
+			noText,
+		}, {
+			byTab: true,
+			listed: true,
+			notUsable: 'write_site_note: "tab_id" not-usable is not one of the tabs this terminal pane can use. Pass a tabId from list_browser_tabs, or pass "url" instead.',
+			urlWins: 'No notes for http://localhost:3000 in this repository.',
+			noText: 'write_site_note was not run: pass the note as "text" (a sentence or two), for example {"text": "Dates are filled as YYYY/MM/DD"}. "note" is accepted as another name for it.',
+		});
+	});
 });
