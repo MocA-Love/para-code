@@ -77,6 +77,11 @@ export interface IParadisBot {
 	 * 書かない（古い版がこの Bot を読み取り専用にしないように）。
 	 */
 	readonly watchGithub?: true;
+	/**
+	 * 会話を構造化して受け取る（Claude Code を Agent SDK で起こし、許可・質問を制御の通り道から受ける。試験中で既定はオフ。
+	 * paradisBotStructuredClaude.ts）。オフのときは欄を書かない（古い版がこの Bot を読み取り専用にしないように）。
+	 */
+	readonly structuredChat?: true;
 	readonly createdAt: number;
 	readonly updatedAt: number;
 	/**
@@ -97,7 +102,7 @@ export interface IParadisBotsState {
 }
 
 /** この版が知っている Bot の欄。ほかの欄があれば、その Bot は読み取り専用。 */
-export const PARADIS_BOT_KNOWN_KEYS: ReadonlySet<string> = new Set(['id', 'name', 'folder', 'agent', 'modelId', 'effortId', 'permissionId', 'paused', 'pinned', 'faceColor', 'faceShape', 'watchGithub', 'createdAt', 'updatedAt']);
+export const PARADIS_BOT_KNOWN_KEYS: ReadonlySet<string> = new Set(['id', 'name', 'folder', 'agent', 'modelId', 'effortId', 'permissionId', 'paused', 'pinned', 'faceColor', 'faceShape', 'watchGithub', 'structuredChat', 'createdAt', 'updatedAt']);
 
 function unknownFolders(state: IParadisBotsState): string[] {
 	return (state.unknown ?? []).map(value => value.folder).filter((folder): folder is string => typeof folder === 'string');
@@ -220,6 +225,7 @@ export interface IParadisBotPatch {
 	readonly faceColor?: unknown;
 	readonly faceShape?: unknown;
 	readonly watchGithub?: unknown;
+	readonly structuredChat?: unknown;
 }
 
 function agentKind(value: unknown): ParadisAgentKind | undefined {
@@ -300,12 +306,13 @@ export function paradisBotUpdate(state: IParadisBotsState, id: string, patch: IP
 	const agent = patch.agent === undefined ? current.agent : agentKind(patch.agent);
 	const next = withOptionalIds(current, patch);
 	if (name === undefined || agent === undefined || next === undefined || (patch.paused !== undefined && typeof patch.paused !== 'boolean') || (patch.pinned !== undefined && typeof patch.pinned !== 'boolean')
-		|| (patch.watchGithub !== undefined && typeof patch.watchGithub !== 'boolean')
+		|| (patch.watchGithub !== undefined && typeof patch.watchGithub !== 'boolean') || (patch.structuredChat !== undefined && typeof patch.structuredChat !== 'boolean')
 		|| (patch.faceColor !== undefined && faceColor(patch.faceColor) === undefined) || (patch.faceShape !== undefined && faceShape(patch.faceShape) === undefined)) {
 		return refuse('invalid_argument', 'The change to the bot is not valid.');
 	}
-	const { watchGithub: _watch, ...rest } = next;
+	const { watchGithub: _watch, structuredChat: _structured, ...rest } = next;
 	const watchGithub = typeof patch.watchGithub === 'boolean' ? patch.watchGithub : current.watchGithub === true;
+	const structuredChat = typeof patch.structuredChat === 'boolean' ? patch.structuredChat : current.structuredChat === true;
 	const bot: IParadisBot = {
 		...rest,
 		name,
@@ -315,6 +322,7 @@ export function paradisBotUpdate(state: IParadisBotsState, id: string, patch: IP
 		faceColor: faceColor(patch.faceColor) ?? current.faceColor,
 		faceShape: faceShape(patch.faceShape) ?? current.faceShape,
 		...(watchGithub ? { watchGithub: true } : {}),
+		...(structuredChat ? { structuredChat: true } : {}),
 		updatedAt: now,
 	};
 	return { ok: true, state: { ...state, bots: state.bots.map(existing => existing.id === id ? bot : existing) }, bot };
@@ -364,6 +372,7 @@ function storedBot(value: unknown): { readonly kind: 'bot'; readonly bot: IParad
 		faceColor: faceColor(value.faceColor) ?? face.faceColor,
 		faceShape: faceShape(value.faceShape) ?? face.faceShape,
 		...(value.watchGithub === true ? { watchGithub: true as const } : {}),
+		...(value.structuredChat === true ? { structuredChat: true as const } : {}),
 		createdAt,
 		updatedAt,
 	}, {

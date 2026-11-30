@@ -142,6 +142,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.result('ownerSnooze', [uid, until]);
 	}
 
+	startStructuredChat(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+		return this.value('startStructuredChat', prompt !== undefined ? [botId, prompt] : [botId], { ok: false, reason: 'unavailable' });
+	}
+
 	requestLaunch(botId: string, purpose: ParadisBotPanePurpose = 'chat', options?: IParadisBotLaunchOptions): Promise<ParadisBotsServiceResult<IParadisBotLaunch>> {
 		return this.result('requestLaunch', options?.task !== undefined ? [botId, purpose, { task: options.task }] : [botId, purpose]);
 	}

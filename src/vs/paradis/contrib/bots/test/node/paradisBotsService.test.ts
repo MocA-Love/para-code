@@ -75,7 +75,7 @@ function harness(store: Pick<DisposableStore, 'add'>, files?: { botsFile: Memory
 	const settings = { enabled: true };
 	let ids = 0;
 	let structuredIds = 0;
-	const structured = store.add(new ParadisStructuredAgentPanes(100, () => false, () => `structured-${++structuredIds}`));
+	const structured = store.add(new ParadisStructuredAgentPanes(100, () => false, () => `structured-${++structuredIds}`, async () => undefined));
 	const service = store.add(new ParadisBotsService(botsFile, itemsFile, humanAsk, new NullLogService(), { now: () => clock.now, uuid: () => `id${++ids}`, hookEvents: hooks.event, panesFile, enabled: () => settings.enabled, structuredPanes: structured, ...(itemsByteLimit !== undefined ? { itemsByteLimit } : {}), ...(revealTimeoutMs !== undefined ? { revealTimeoutMs } : {}) }));
 	const tools = new ParadisBotToolProvider(service, () => settings.enabled);
 	const context = (caller: ParadisMcpCallerKind): IParadisMcpToolCallContext => ({
@@ -302,6 +302,28 @@ suite('Paradis bots service', () => {
 		});
 	});
 
+	test('構造化した会話の子が開いている Bot を別のウィンドウから開くと、待たずに断り、同じ会話でターミナルを起こさない', async () => {
+		// 前に出す依頼の待ちを長くして、待たずに返ることを確かめる
+		const h = harness(store, undefined, undefined, 60_000);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const child = h.service.registerStructuredChild(botId, 'chat')!;
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		const reveals: string[] = [];
+		const listener = h.service.onDidRequestReveal(request => reveals.push(request.botId));
+		const startedAt = Date.now();
+		const reveal = await h.service.requestReveal(botId);
+		const waited = Date.now() - startedAt;
+		const launch = await h.service.requestLaunch(botId, 'chat');
+		assert.deepStrictEqual({ reveal, quick: waited < 1_000, reveals, launch: launch.ok ? 'launched' : launch.code, restricted: h.service.restrictedBotIdOfPane(token), stillChat: h.service.purposeOfPane(token) }, {
+			reveal: false, quick: true, reveals: [], launch: 'already_open', restricted: botId, stillChat: 'chat',
+		});
+		listener.dispose();
+		child.dispose();
+	});
+
 	test('構造化した会話の子: 会話は 1 つの Bot に 1 つだけ（ペインの会話と互いに断る）。機能がオフでは身元を出さない', async () => {
 		const h = harness(store);
 		await h.service.ready;
@@ -327,6 +349,25 @@ suite('Paradis bots service', () => {
 			reopened: true,
 		});
 		reopened?.dispose();
+	});
+
+	test('構造化した会話の子: 起動時刻を読めない間も、子の孫がほかのペインのトークンを名乗ると断られる（通す側に倒れない）', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const child = h.service.registerStructuredChild(created.value.id, 'chat')!;
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.ok(child.attach(500));
+		const table: Record<number, IParadisProcessInfo> = { 500: { ppid: 100 }, 510: { ppid: 500 }, 300: { ppid: 40 } };
+		const probe = (peer: number): IParadisPeerProcessProbe => ({ findPeerPids: async () => [peer], readProcess: async pid => table[pid], readTokenFromEnv: async () => undefined });
+		const sources = [{ active: () => true, isConfined: async (paneToken: string) => h.service.restrictedBotIdOfPane(paneToken) !== undefined }];
+		// harness の表は起動時刻を読めない（readStartKey が undefined）。許す側は子を根にせず、断る側は子を残す
+		const allow = await h.structured.verifiedShellOf(token);
+		const shells = [{ token: 'pane-user', shellPid: 300 }, ...h.structured.shells()];
+		const refused = await paradisCallerIsFromConfinedPane('pane-user', shells, sources, ancestorPids => paradisClassifyPeer(49768, 47286, 100, { ancestorPids }, probe(510)));
+		assert.deepStrictEqual({ allow: allow?.shellPid, refused }, { allow: undefined, refused: true });
+		child.dispose();
 	});
 
 	test('構造化した会話の子: ほかのペインのトークンを名乗った子と孫は断られ、自分のトークンなら子そのものと孫が本人と分かる', async () => {

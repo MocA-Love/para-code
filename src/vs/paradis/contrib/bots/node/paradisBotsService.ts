@@ -162,6 +162,8 @@ export interface IParadisBotStructuredChild {
 	env(): Readonly<Record<string, string>>;
 	/** 起こした子プロセスの PID を載せる（1 回だけ）。断られたら false（その子は動かさない）。 */
 	attach(pid: number): boolean;
+	/** 載せた PID の起動時刻を控える（照合で PID の使い回しを見分ける。paradisStructuredAgentPanes.ts）。 */
+	recordStart(startKey: string): void;
 	/** 子プロセスが本当に終わった（起こした側が終了を見た）。Bot の結び付けと制限を外す。 */
 	dispose(): void;
 }
@@ -237,6 +239,10 @@ export class ParadisBotsService extends Disposable {
 	private readonly _onDidRequestStop = this._register(new Emitter<IParadisBotStopRequest>());
 	/** Bot を止めてほしい。そのターミナルを持つウィンドウが閉じる（閉じると結び付けが外れる）。 */
 	readonly onDidRequestStop: Event<IParadisBotStopRequest> = this._onDidRequestStop.event;
+
+	private readonly _onDidRequestStopBot = this._register(new Emitter<string>());
+	/** 利用者が Bot を止めた（{@link requestStop}。ペインが無くても出す。shared process の中だけで使う）。 */
+	readonly onDidRequestStopBot: Event<string> = this._onDidRequestStopBot.event;
 
 	private readonly _onDidRemoveBot = this._register(new Emitter<string>());
 	/** Bot を台帳から外した（定期実行の見回りの定義を消すのに使う）。 */
@@ -1033,6 +1039,11 @@ export class ParadisBotsService extends Disposable {
 		if (inUse?.state !== 'open') {
 			return false;
 		}
+		// 構造化した会話（ペインを持たない子）はどのウィンドウも前に出せない。待たずに断り、会話として数えるのもやめない
+		// （子が生きている間に、同じ会話の id でターミナルの会話を起こさない）
+		if (inUse.tokens.every(token => this.panes.isStructured(token))) {
+			return false;
+		}
 		const revealId = this.uuid();
 		const answered = await new Promise<boolean>(resolve => {
 			const timer = setTimeout(() => {
@@ -1068,6 +1079,8 @@ export class ParadisBotsService extends Disposable {
 
 	/** Bot を止める依頼を全ウィンドウへ出す。結び付いた・保存したペインが無ければ false。 */
 	requestStop(botId: string): boolean {
+		// 構造化した会話は、起こしている途中（まだ結び付いていない）でも止める（paradisBotStructuredChats.ts）
+		this._onDidRequestStopBot.fire(botId);
 		// 利用者が止めた会話は、再起動の後にも続けて起こさない
 		this.wakeQueue.discard(botId, 'resume');
 		if (this.turns.delete(botId)) {
@@ -1201,6 +1214,28 @@ export class ParadisBotsService extends Disposable {
 			return Promise.resolve(BOTS_DISABLED);
 		}
 		return this.homeFile(botId, (homes, bot) => homes.writeTemplateSkill(bot, templateId));
+	}
+
+	/** Bot の機能（`paradis.bots.enabled`）がオンか。 */
+	botsEnabled(): boolean {
+		return this.enabled();
+	}
+
+	/** その Bot の最後の会話（構造化した会話を同じ id で続けるのに使う）。 */
+	chatSessionOf(botId: string): { readonly agent: string; readonly sessionId: string } | undefined {
+		return this.panes.chatSessionOf(botId);
+	}
+
+	/**
+	 * 構造化した会話を起こすフォルダ（専用フォルダ。無ければ作る）と、Bot の指示文（CLAUDE.md。構造化した会話は利用者の設定だけを
+	 * 読み、フォルダの設定・指示文を読まないので、システムプロンプトの後ろに足す）。
+	 */
+	structuredChatHome(botId: string): Promise<Result<{ readonly folder: string; readonly instructions: string | undefined }>> {
+		return this.homeFile(botId, async (homes, bot) => {
+			const folder = await homes.ensure(bot);
+			const instructions = await homes.read(bot, 'CLAUDE.md').catch(() => undefined);
+			return { folder, instructions };
+		});
 	}
 
 	private async homeFile<T>(botId: string, operation: (homes: ParadisBotHomes, bot: IParadisBot) => Promise<T>): Promise<Result<T>> {
@@ -1356,6 +1391,7 @@ export class ParadisBotsService extends Disposable {
 		return {
 			env: () => identity.env(),
 			attach: pid => !disposed && identity.attach(pid),
+			recordStart: startKey => identity.recordStart(startKey),
 			dispose: () => {
 				if (disposed) {
 					return;

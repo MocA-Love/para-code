@@ -89,6 +89,8 @@ import { PARADIS_AGENT_SETTINGS_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_ANSWER_ON_PC_
 import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
 import { paradisAntigravityApprovalCardInput } from '../../agentBrowser/common/paradisAntigravityApproval.js';
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
+import { IParadisStructuredAgentRequest, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
+import { paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisAgentMonitor, ParadisAgentMonitorWatch, paradisMonitorsForStoppedPane } from '../../agentChat/common/paradisAgentMonitors.js';
@@ -4398,6 +4400,39 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.questionNotifyCounts.clear();
 			this.questionNotifiedAt.clear();
 		}));
+		// 構造化した会話（ペインを持たない子）が制御の通り道で受けた許可・計画の確認を、そのトークンの会話のカードにする
+		// （paradisStructuredAgentRequests.ts）。答えは answerAgentChatApproval から要求 id へ返す
+		this._register(paradisStructuredAgentRequests.onDidAdd(request => this.showStructuredRequest(request)));
+		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, toolUseId }) => {
+			const tailer = this.tailers.get(token);
+			if (tailer !== undefined) {
+				tailer.markApprovalAnswered(toolUseId);
+				this.settleLiveAfterApprovalAnswered(token);
+			}
+		}));
+	}
+
+	/**
+	 * 構造化した会話の要求をカードにする。カードの id は道具の呼び出しの id（hook のツールの完了・拒否でカードが片付く）。会話の
+	 * 写し（tailer）がまだ無ければ、写しを作ったときに帳簿から出し直す（{@link replayStructuredRequests}）。
+	 * 質問のカードは 3 本目で配線する（今は許可と計画の確認だけ）。
+	 */
+	private showStructuredRequest(request: IParadisStructuredAgentRequest): void {
+		const tailer = this.tailers.get(request.token);
+		if (tailer === undefined || request.kind === 'question') {
+			return;
+		}
+		const choices: readonly IParadisAgentApprovalChoice[] = request.canAllowForSession
+			? [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }]
+			: PARADIS_DEFAULT_APPROVAL_CHOICES;
+		tailer.injectApprovalRequest(request.toolName, request.input, request.toolUseId, false, undefined, 1, undefined, { choices });
+	}
+
+	/** 会話の写しができた。そのトークンの構造化した会話が待っている要求をカードにする。 */
+	private replayStructuredRequests(token: string): void {
+		for (const request of paradisStructuredAgentRequests.pending(token)) {
+			this.showStructuredRequest(request);
+		}
 	}
 
 	/**
@@ -10677,6 +10712,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// AskUserQuestion 由来とみなして注入しない（質問カードと承認カードの二重表示防止）。
 		const approvalTarget = this.trackToolUse(event);
 		if (event.event === 'PermissionRequest' && event.toolName !== 'AskUserQuestion'
+			// 構造化した会話（ペインを持たない子）の許可は制御の通り道（canUseTool）から来るカードだけにする。hook の許可は
+			// キーで答える経路が無く、カードが二重になるので出さない（状態の知らせには使う）
+			&& !paradisStructuredAgentPanes.has(event.token)
 			// 質問の回答待ちかは、ペインの状態（デスクトップ専用の質問を数えない）ではなく tailer の実際の有無で見る
 			&& !getParadisAgentPaneActivity(event.token).pendingQuestion
 			&& !((this.tailers.get(event.token)?.pendingQuestions.size ?? 0) > 0)
@@ -11001,6 +11039,8 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.schedulePersistedAgentActivityReconcile(token, 0);
 				// 初回読み込みのカードは onDelta を通らない。mod が先に待っていた質問を keys のまま残さない
 				this.refreshModQuestions(token);
+				// 写しができる前に構造化した会話が受けた許可・計画の確認を、カードに出し直す
+				this.replayStructuredRequests(token);
 			}
 		}).catch(error => this.logService.trace('[paradisAgentChat] initial persisted activity recovery failed', String(error)));
 		return tailer;

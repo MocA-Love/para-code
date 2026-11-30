@@ -39,6 +39,7 @@ import { ParadisMobileAuthorityLanes } from '../common/paradisMobileAuthorityLan
 import { IParadisMobileDoNotDisturbState, paradisParseMobileDoNotDisturbState } from '../common/paradisMobileDoNotDisturb.js';
 import { IParadisMobileHumanAskSummary, paradisParseMobileHumanAskSummary } from '../common/paradisMobileHumanAsks.js';
 import { paradisMobileResponseRequestId } from './paradisMobileResponseRequestId.js';
+import { paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { IParadisCdpFrameSubscription, IParadisSharedPageBindings } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { ParadisCdpUpstream } from '../../agentBrowser/node/paradisCdpUpstream.js';
 import { ParadisMobileAgentChat } from './paradisMobileAgentChat.js';
@@ -1718,6 +1719,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		// 待っている承認（許可・拒否）だけ（どちらもキーでは渡せない）
 		if (!paradisIsAgentChatToken(token) || typeof interactionId !== 'string') {
 			return false;
+		}
+		// 構造化した会話（ペインを持たない子）の許可・計画の確認は、制御の通り道の要求 id へ返す（paradisStructuredAgentRequests.ts）
+		if (paradisStructuredAgentRequests.isStructuredId(interactionId) || paradisStructuredAgentRequests.isPending(token, interactionId)) {
+			return paradisStructuredAgentRequests.answer(token, interactionId, choiceId);
 		}
 		if (choiceId === 'always') {
 			return this.agentChat.answerDesktopApprovalViaMod(token, interactionId, choiceId);

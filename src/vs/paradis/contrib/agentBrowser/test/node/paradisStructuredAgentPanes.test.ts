@@ -67,4 +67,36 @@ suite('Paradis structured agent panes', () => {
 		other.dispose();
 		table.dispose();
 	});
+
+	test('PID の使い回し: 起動時刻が控えと違う・ウィンドウのシェルと重なったら根を使わない（身元は残し、外すのは dispose だけ）', async () => {
+		const clock = { now: 0 };
+		const starts = new Map<number, string>([[500, 'Mon Dec  1 03:00:00 2026'], [600, 'Mon Dec  1 03:00:01 2026']]);
+		let reads = 0;
+		const table = new ParadisStructuredAgentPanes(OWN_PID, () => false, undefined, async pid => { reads++; return starts.get(pid); }, () => clock.now);
+		const reused = table.register();
+		const overlapped = table.register();
+		const reusedToken = reused.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		const overlappedToken = overlapped.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.ok(reused.attach(500));
+		reused.recordStart('Mon Dec  1 03:00:00 2026');
+		assert.ok(overlapped.attach(600));
+		const alive = [(await table.verifiedShellOf(reusedToken))?.shellPid, (await table.verifiedShellOf(reusedToken))?.shellPid, reads];
+		// 子が終わって 500 が別のプロセスに使い回された（起動時刻が違う）。2 秒の使い回しの後に確かめ直す
+		starts.set(500, 'Mon Dec  1 04:10:00 2026');
+		clock.now += 2_000;
+		const afterReuse = [(await table.verifiedShellOf(reusedToken))?.shellPid, table.shellOf(reusedToken)?.shellPid, table.has(reusedToken)];
+		// ウィンドウが 600 のシェルを同期した（生きている子はシェルにならない）
+		const revoked = table.revokePid(600);
+		const afterOverlap = [table.shellOf(overlappedToken)?.shellPid, (await table.verifiedShellOf(overlappedToken))?.shellPid, table.has(overlappedToken)];
+		assert.deepStrictEqual({ alive, afterReuse, revoked, afterOverlap, shells: (await table.verifiedShells()).length }, {
+			alive: [500, 500, 1],
+			afterReuse: [undefined, undefined, true],
+			revoked: true,
+			afterOverlap: [undefined, undefined, true],
+			shells: 0,
+		});
+		reused.dispose();
+		overlapped.dispose();
+		table.dispose();
+	});
 });

@@ -190,10 +190,31 @@ suite('Paradis bots', () => {
 		}, { created: false, on: true, keptOnRename: true, off: false, bad: 'invalid_argument', reread: [true, undefined] });
 	});
 
+	test('会話を構造化して受け取る設定は Bot ごとで既定はオフ。オフのときは欄を書かない（古い版で読み取り専用にしない）', () => {
+		const created = paradisBotCreate(EMPTY_PARADIS_BOTS_STATE, { id: 'b1', name: 'リリース係', agent: 'claude' }, 10);
+		assert.ok(created.ok);
+		const on = paradisBotUpdate(created.state, 'b1', { structuredChat: true }, 20);
+		assert.ok(on.ok);
+		const renamed = paradisBotUpdate(on.state, 'b1', { name: '係' }, 30);
+		assert.ok(renamed.ok);
+		const off = paradisBotUpdate(renamed.state, 'b1', { structuredChat: false }, 40);
+		assert.ok(off.ok);
+		const bad = paradisBotUpdate(off.state, 'b1', { structuredChat: 'yes' }, 50);
+		const reread = paradisParseBotsState(JSON.parse(JSON.stringify(paradisBotsToStored(renamed.state))))!;
+		assert.deepStrictEqual({
+			created: Object.keys(created.bot).includes('structuredChat'),
+			on: on.bot.structuredChat,
+			keptOnRename: renamed.bot.structuredChat,
+			off: Object.keys(off.bot).includes('structuredChat'),
+			bad: bad.ok ? 'ok' : bad.code,
+			reread: [reread.bots[0].structuredChat, reread.bots[0].preserved],
+		}, { created: false, on: true, keptOnRename: true, off: false, bad: 'invalid_argument', reread: [true, undefined] });
+	});
+
 	test('知っている欄の一覧が Bot の型の欄と一致する（足し忘れると自分の Bot が読み取り専用になる）', () => {
 		// 型の欄を全部持つ見本。IParadisBot に欄を足すと、ここが型の検査で落ちる
 		const sample: { [K in keyof Required<Omit<IParadisBot, 'preserved'>>]: true } = {
-			id: true, name: true, folder: true, agent: true, modelId: true, effortId: true, permissionId: true, paused: true, pinned: true, faceColor: true, faceShape: true, watchGithub: true, createdAt: true, updatedAt: true,
+			id: true, name: true, folder: true, agent: true, modelId: true, effortId: true, permissionId: true, paused: true, pinned: true, faceColor: true, faceShape: true, watchGithub: true, structuredChat: true, createdAt: true, updatedAt: true,
 		};
 		assert.deepStrictEqual([...PARADIS_BOT_KNOWN_KEYS].sort(), Object.keys(sample).sort());
 	});

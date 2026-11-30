@@ -1057,10 +1057,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// ペインを持たない構造化した子（paradisStructuredAgentPanes.ts）は、ウィンドウのペインのシェルと同じ PID を根にしない。
 		// 子の本物の終わりで外れたら、ペインの終わりと同じくトークンの状態を片付ける
 		this._register(paradisStructuredAgentPanes.setPidInUse(pid => [...this._paneShells.values()].some(entry => entry.remoteAuthority === undefined && entry.shellPid === pid)));
-		this._register(paradisStructuredAgentPanes.onDidRelease(token => {
-			this._runNonThrowingCleanup('structured-agent-release', () => this._cleanupTokenLocalState(token));
-			this._hookOwnership.clear(token);
-		}));
+		this._register(paradisStructuredAgentPanes.onDidRelease(token => this._onStructuredAgentReleased(token)));
 		this._portFilePath = join(this._userDataPath, PARADIS_MCP_PORT_FILE_NAME);
 		this._hookSpoolDir = join(this._userDataPath, PARADIS_AGENT_HOOK_SPOOL_DIR_NAME);
 		void paradisOpenCodeCliRegistry.initialize(join(this._userDataPath, PARADIS_OPENCODE_CLI_REGISTRY_FILE_NAME));
@@ -1720,6 +1717,11 @@ export class ParadisAgentBrowserService extends Disposable {
 				}
 			}
 			if (desiredShellPid !== undefined) {
+				// 構造化した子（ペインを持たない。paradisStructuredAgentPanes.ts）と同じ PID のシェルが来たら、子は終わって PID が
+				// 使い回されたと読み、子の根を使えなくする（ウィンドウのペインを優先する。子の身元と Bot の制限は残る）
+				if (desiredRemoteAuthority === undefined) {
+					paradisStructuredAgentPanes.revokePid(desiredShellPid);
+				}
 				this._paneShells.set(pane.token, { windowCtx, token: pane.token, shellPid: desiredShellPid, ...(desiredRemoteAuthority !== undefined ? { remoteAuthority: desiredRemoteAuthority } : {}) });
 				// A quarantined token re-entering as a live pane under a different shell PID is a genuinely
 				// new binding lifecycle (e.g. the pane was reopened after its window was closed). Lift the
@@ -2210,23 +2212,35 @@ export class ParadisAgentBrowserService extends Disposable {
 			&& (this._bindingAuthority.isOwnedTokenLeaseCurrent(ownerLease) || paradisStructuredAgentPanes.isLeaseCurrent(ownerLease));
 	}
 
-	/**
-	 * 接続元の照合に使う、そのトークンのペインのシェル。ウィンドウが同期したペインに無ければ、構造化した子の PID
-	 * （paradisStructuredAgentPanes.ts。子そのものを根にする）。どちらも無ければ undefined。
-	 */
-	private _localPaneShell(token: string): IPaneShellEntry | undefined {
-		const pane = this._paneShells.get(token);
-		if (pane !== undefined) {
-			return pane;
-		}
-		const structured = paradisStructuredAgentPanes.shellOf(token);
-		return structured?.shellPid !== undefined ? { windowCtx: STRUCTURED_AGENT_WINDOW_CTX, token, shellPid: structured.shellPid } : undefined;
+	/** 構造化した子が本当に終わった（身元が外れた）。ペインの終わりと同じく、そのトークンの状態を片付ける。 */
+	private _onStructuredAgentReleased(token: string): void {
+		this._runNonThrowingCleanup('structured-agent-release', () => this._cleanupTokenLocalState(token));
+		this._hookOwnership.clear(token);
 	}
 
-	/** 照合に使うペインのシェルの一覧（ウィンドウのペインと、PID の分かっている構造化した子）。 */
-	private _localPaneShells(): IPaneShellEntry[] {
+	/**
+	 * 接続元の照合と hook の持ち主の判定に使う、そのトークンのペインのシェル。ウィンドウが同期したペインに無ければ、構造化した
+	 * 子の PID（paradisStructuredAgentPanes.ts。子そのものを根にする）を、起動時刻で確かめてから使う（子が終わった後に使い
+	 * 回された PID を根にしない）。どちらも無ければ undefined。
+	 */
+	private async _verifiedLocalPaneShell(token: string): Promise<IPaneShellEntry | undefined> {
+		const pane = this._paneShells.get(token);
+		if (pane !== undefined || !paradisStructuredAgentPanes.has(token)) {
+			return pane;
+		}
+		const structured = await paradisStructuredAgentPanes.verifiedShellOf(token);
+		return structured?.shellPid !== undefined && !this._paneShells.has(token) ? { windowCtx: STRUCTURED_AGENT_WINDOW_CTX, token, shellPid: structured.shellPid } : this._paneShells.get(token);
+	}
+
+	/**
+	 * 断る側の照合（ほかのペインのなりすまし・Bot から抜け出す呼び出し）に使うペインのシェルの一覧。構造化した子は、起動時刻が
+	 * 違うと分かった（取り消した）ものだけを除き、起動時刻を読めない間も残す（読めないことで照合の候補から子を外して、通す側に
+	 * 倒れないように）。
+	 */
+	private _localPaneShellsForRefusal(): IPaneShellEntry[] {
 		return [...this._paneShells.values(), ...paradisStructuredAgentPanes.shells().filter(shell => !this._paneShells.has(shell.token)).map(shell => ({ windowCtx: STRUCTURED_AGENT_WINDOW_CTX, ...shell }))];
 	}
+
 
 	private _requireIngressLease(lease: IParadisAgentBrowserIngressLease): void {
 		if (!this.isIngressLeaseCurrent(lease)) {
@@ -3891,7 +3905,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!socket || this._port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== this._port) {
 			return 'unverified';
 		}
-		const pane = this._localPaneShell(token);
+		const pane = await this._verifiedLocalPaneShell(token);
 		if (!pane) {
 			this._noteCallerUnverified(token, 'pane-not-registered', 0);
 			return 'unverified';
@@ -3967,7 +3981,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
 			return false;
 		}
-		const pids = paradisOtherPaneShellPids(paneToken, this._localPaneShells());
+		const pids = paradisOtherPaneShellPids(paneToken, this._localPaneShellsForRefusal());
 		if (pids.length === 0) {
 			return false;
 		}
@@ -4019,7 +4033,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (sources.length === 0 || !socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
 			return false;
 		}
-		const shells = this._localPaneShells();
+		const shells = this._localPaneShellsForRefusal();
 		const pids = await paradisConfinedShellPids(token, shells, sources);
 		if (pids.length === 0) {
 			return false;
@@ -4971,7 +4985,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		const reservation = this._reserveIngressRequest(lease.token, 'hook');
 		if (reservation === undefined) { this._sendIngressCapacityRejected(res); return; }
 		try {
-			const pane = this._localPaneShell(lease.token);
+			const pane = await this._verifiedLocalPaneShell(lease.token);
 			const caller = await this._classifyCaller(lease.token, req.socket as Socket);
 			// ブリッジ対応の CLI は 400ms ごとに呼ぶ。持ち主の判定（プロセス表の照合）は、同じ登録・同じ pid・同じペインのシェルの間だけ
 			// 短い間使い回す。呼び出し元の照合（`_classifyCaller`）とリースの確認は毎回行う
@@ -5197,7 +5211,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				// 丸ごと 'invalid' で無言に落ち続ける（接続先の会話が一切出ない状態に戻る）。
 				// 素性の分からない発信元として、pid を使わない fail-closed 側の判定へ倒す。
 				// 接続先かどうかはクエリの `host=` だけでなくペインの属性でも見る（`host=` の無い古いスクリプトや偽装）
-				const paneShell = this._localPaneShell(token);
+				const paneShell = await this._verifiedLocalPaneShell(token);
 				const hookPid = remoteHostId !== undefined || paneShell?.remoteAuthority !== undefined ? undefined : parsedPid;
 				// ペインのシェルの pid は手元のペインのときだけ渡す（所有者の後継をシェルの子孫に絞る・`claude attach` の会話を
 				// 所有者にする判定に使う。接続先の pid は手元のプロセス表と照合できない）。

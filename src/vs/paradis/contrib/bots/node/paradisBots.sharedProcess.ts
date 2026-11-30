@@ -9,6 +9,7 @@
 // shared process で Bot の台帳のサービスを作り、ウィンドウへチャネルを出し、para-browser MCP へ Bot の道具を足す。
 // `paradis.sharedProcess.contribution.ts` から副作用 import される（MCP の説明の段は登録の順に並ぶので、並びの最後に置く）。
 
+import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
@@ -45,6 +46,10 @@ import { ParadisBotMemoryTidyToolProvider } from './paradisBotMemoryTidyToolProv
 import { ParadisBotMessageToolProvider } from './paradisBotMessageToolProvider.js';
 import { ParadisBotsChannel } from './paradisBotsChannel.js';
 import { ParadisBotsService } from './paradisBotsService.js';
+import { IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk } from './paradisBotStructuredClaude.js';
+import { ParadisBotStructuredChats } from './paradisBotStructuredChats.js';
+import { paradisReadProcessStartKey } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../../platform/shell/node/paradisCachedShellEnv.js';
 import { ParadisBotMemorySnapshots } from './paradisBotMemorySnapshots.js';
 import { paradisForgetBotPatrol, paradisPrepareBotPatrolLaunch, paradisTrustBotPatrolFolder, paradisReadCodexBrowserRegistration } from './paradisBotPatrolLaunch.js';
 import { paradisClaudeTrustKeysFor, paradisIsTooBroadToTrust, paradisResolveClaudeGlobalConfigFile } from '../../workspaceSwitch/node/paradisClaudeFolderTrust.js';
@@ -124,7 +129,22 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 			codexConfigFiles: () => paradisCodexHomeCandidates().map(codexHome => join(codexHome, 'config.toml')),
 		}),
 	}));
-	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service));
+	// 会話を構造化して受け取る Bot（試験中。Bot の設定で選んだ Claude Code の Bot だけ。paradisBotStructuredChats.ts）
+	const structuredShellEnv = new ParadisCachedShellEnv(accessor.get(ILogService), 'ParadisBotStructuredChats', createParadisShellEnvResolver(accessor.get(ILogService), configurationService, accessor.get(INativeEnvironmentService).args));
+	const structuredChats = store.add(new ParadisBotStructuredChats(service, {
+		sessionDeps: {
+			// SDK は使うときにだけ読む（読めない配布版・環境では、起こせないとして今のターミナルの経路へ戻す）。この代入が型の
+			// 検査を通ることで、paradisBotStructuredClaude.ts に書いた SDK の形が実物とずれていないことも確かめる
+			loadSdk: async () => {
+				const sdk: IParadisStructuredClaudeSdk = await import('@anthropic-ai/claude-agent-sdk');
+				return sdk;
+			},
+			spawn: (command, args, options) => spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) as unknown as IParadisStructuredClaudeChild,
+			readStartKey: paradisReadProcessStartKey,
+		},
+		shellEnv: async () => ({ ...process.env, ...await structuredShellEnv.getEnv() }),
+	}, accessor.get(ILogService)));
+	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service, structuredChats));
 	shared = service;
 	store.add(configurationService.onDidChangeConfiguration(event => {
 		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING)) {

@@ -424,6 +424,11 @@ export class ParadisBotPanes {
 		return botId;
 	}
 
+	/** 構造化した会話の子のトークンか（{@link bindStructured}。本物の終わりで外れるまで）。 */
+	isStructured(token: string): boolean {
+		return this.structured.has(token);
+	}
+
 	/** 起動をやめた（失敗した）番号を捨てる。 */
 	cancel(launchId: string): boolean {
 		return this.pending.delete(launchId);

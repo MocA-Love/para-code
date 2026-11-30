@@ -21,6 +21,7 @@
 // - 外せるのは発行した側の `dispose` だけ（子プロセスの本物の終わり）。hook や道具の呼び出しからは外せない
 // - ウィンドウの口（チャネル）からは発行も取り消しもできない
 
+import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
@@ -46,6 +47,11 @@ export interface IParadisStructuredAgentPane extends IDisposable {
 	 * 断ったら子を起こさないこと（照合の根が無いまま動かさない）。
 	 */
 	attach(pid: number): boolean;
+	/**
+	 * 載せた PID の起動時刻（{@link paradisReadProcessStartKey}）を控える。照合のたびに同じ PID のプロセスの起動時刻と比べ、
+	 * 違えば（子が終わって PID が使い回された）その根を使わない。控える前に照合が来たら、そのときに読んで控える。
+	 */
+	recordStart(startKey: string): void;
 	/** 子プロセスが本当に終わった（発行した側が終了を見た）。身元を外す。2 回目以降は何もしない。 */
 	dispose(): void;
 }
@@ -53,6 +59,34 @@ export interface IParadisStructuredAgentPane extends IDisposable {
 interface IEntry {
 	readonly lease: IParadisBindingOwnedTokenLease;
 	shellPid?: number;
+	/** 子の起動時刻（OS の表記のまま比べる）。 */
+	startKey?: string;
+	/** 根を使えなくした（起動時刻が違った・ウィンドウのシェルと PID が重なった）。身元と Bot の制限は残す。 */
+	revoked?: true;
+	/** 直近に起動時刻を確かめた時刻と結果（同じ接続の連続した呼び出しで ps を何度も起こさない）。 */
+	checkedAt?: number;
+}
+
+/** 起動時刻の確かめを使い回す長さ。 */
+const START_CHECK_TTL_MS = 2_000;
+
+/**
+ * プロセスの起動時刻（PID の使い回しを見分けるための鍵）。macOS・Linux は `ps -o lstart=`、Windows は Win32_Process の
+ * CreationDate。読めなければ undefined。
+ */
+export function paradisReadProcessStartKey(pid: number): Promise<string | undefined> {
+	if (!Number.isSafeInteger(pid) || pid <= 1) {
+		return Promise.resolve(undefined);
+	}
+	return new Promise(resolve => {
+		const [command, args] = process.platform === 'win32'
+			? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue).CreationDate.ToUniversalTime().Ticks`]] as const
+			: ['ps', ['-o', 'lstart=', '-p', String(pid)]] as const;
+		execFile(command, [...args], { timeout: 5_000, windowsHide: true }, (error, stdout) => {
+			const key = String(stdout ?? '').trim();
+			resolve(error === null && key.length > 0 ? key : undefined);
+		});
+	});
 }
 
 /**
@@ -74,6 +108,8 @@ export class ParadisStructuredAgentPanes {
 		private readonly ownPid: number = process.pid,
 		private pidInUse: (pid: number) => boolean = () => false,
 		private readonly createToken: () => string = () => `${STRUCTURED_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`,
+		private readonly readStartKey: (pid: number) => Promise<string | undefined> = paradisReadProcessStartKey,
+		private readonly now: () => number = Date.now,
 	) { }
 
 	/** ウィンドウが同期したシェルの PID の表を渡す（para-browser のサーバーが起動時に 1 回）。 */
@@ -99,6 +135,11 @@ export class ParadisStructuredAgentPanes {
 				}
 				entry.shellPid = pid;
 				return true;
+			},
+			recordStart: startKey => {
+				if (!disposed && entry.shellPid !== undefined && entry.startKey === undefined && startKey.length > 0) {
+					entry.startKey = startKey;
+				}
 			},
 			dispose: () => {
 				if (disposed) {
@@ -128,21 +169,74 @@ export class ParadisStructuredAgentPanes {
 		return this.entries.get(lease.token)?.lease === lease;
 	}
 
-	/** その身元の照合の根（無ければ undefined）。 */
+	/** その身元の照合の根（無ければ undefined。根を使えなくした身元は PID を返さない）。起動時刻は確かめない。 */
 	shellOf(token: string): IParadisStructuredAgentPaneShell | undefined {
 		const entry = this.entries.get(token);
-		return entry === undefined ? undefined : { token, ...(entry.shellPid !== undefined ? { shellPid: entry.shellPid } : {}) };
+		return entry === undefined ? undefined : { token, ...(entry.shellPid !== undefined && entry.revoked === undefined ? { shellPid: entry.shellPid } : {}) };
 	}
 
-	/** PID の分かっている身元（照合の表へ足す）。 */
+	/** PID の分かっている身元（照合の表へ足す）。起動時刻は確かめない（{@link verifiedShells}）。 */
 	shells(): { readonly token: string; readonly shellPid: number }[] {
 		const shells: { readonly token: string; readonly shellPid: number }[] = [];
 		for (const [token, entry] of this.entries) {
-			if (entry.shellPid !== undefined) {
+			if (entry.shellPid !== undefined && entry.revoked === undefined) {
 				shells.push({ token, shellPid: entry.shellPid });
 			}
 		}
 		return shells;
+	}
+
+	/**
+	 * {@link shellOf} のうち、その PID のプロセスの起動時刻が控えと同じもの。違えば（子が終わった後に PID が使い回された）
+	 * 根を使えなくして undefined を返す（制限のある道具は接続元を確かめられずに断られる。Bot の制限の印は残る）。
+	 * 起動時刻が読めない（プロセスが無い）ときも undefined。
+	 */
+	async verifiedShellOf(token: string): Promise<IParadisStructuredAgentPaneShell | undefined> {
+		const entry = this.entries.get(token);
+		const pid = entry?.shellPid;
+		if (entry === undefined || pid === undefined || entry.revoked !== undefined) {
+			return entry === undefined ? undefined : { token };
+		}
+		if (entry.checkedAt !== undefined && this.now() - entry.checkedAt < START_CHECK_TTL_MS) {
+			return { token, shellPid: pid };
+		}
+		const current = await this.readStartKey(pid).catch(() => undefined);
+		if (this.entries.get(token) !== entry || entry.revoked !== undefined || entry.shellPid !== pid) {
+			return this.shellOf(token);
+		}
+		if (current === undefined) {
+			return { token };
+		}
+		if (entry.startKey === undefined) {
+			entry.startKey = current;
+		} else if (entry.startKey !== current) {
+			entry.revoked = true;
+			return { token };
+		}
+		entry.checkedAt = this.now();
+		return { token, shellPid: pid };
+	}
+
+	/** {@link shells} のうち、起動時刻が控えと同じもの（{@link verifiedShellOf}）。 */
+	async verifiedShells(): Promise<{ readonly token: string; readonly shellPid: number }[]> {
+		const verified = await Promise.all([...this.entries.keys()].map(token => this.verifiedShellOf(token)));
+		return verified.flatMap(shell => shell?.shellPid !== undefined ? [{ token: shell.token, shellPid: shell.shellPid }] : []);
+	}
+
+	/**
+	 * ウィンドウがこの PID のシェルを同期した。生きている子はターミナルのシェルにならないので、子は終わって PID が使い回された
+	 * と読み、その根を使えなくする（ウィンドウのペインを優先する。身元と Bot の制限の印は、起こした側の dispose まで残す）。
+	 * 使えなくしたら true。
+	 */
+	revokePid(pid: number): boolean {
+		let revoked = false;
+		for (const entry of this.entries.values()) {
+			if (entry.shellPid === pid && entry.revoked === undefined) {
+				entry.revoked = true;
+				revoked = true;
+			}
+		}
+		return revoked;
 	}
 
 	/** この PID がどれかの身元の根か。 */
