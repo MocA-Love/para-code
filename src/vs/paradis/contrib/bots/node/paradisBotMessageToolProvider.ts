@@ -249,6 +249,8 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 			}
 		}
 		const woke = reason === undefined;
+		// 深さは起こした番（次のターン）に立てる。作業中・答え待ちの宛先は上で断っているので、ここで数えるのは待機中か眠っていた
+		// 宛先を窓が起こしたときだけ（作業中の今の番に立てると、その番の Stop で外れて連鎖が 0 に戻るため。#1288 のレビューの M1）
 		if (woke) {
 			this.service.spendWake(toBotId, depth);
 			this.service.noteWokenByMessage(toBotId);

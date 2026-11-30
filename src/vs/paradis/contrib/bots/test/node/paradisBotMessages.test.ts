@@ -248,6 +248,13 @@ suite('Paradis bot messages', () => {
 		}
 		const minute = 61_000;
 
+		// 作業中（持ち主の番）の宛先へ起こす伝言を続けても起こさず、起こし合いの深さも今の番に立てない（今の番の Stop で深さが
+		// 外れて連鎖が 0 に戻る、を起こさない）
+		hooks.fire({ token: 'pane-4', event: 'UserPromptSubmit' });
+		const busy = [await call('pane-1', 'bot_tell', { to: '別窓係', text: '作業中 1', wake: true }), await call('pane-1', 'bot_tell', { to: '別窓係', text: '作業中 2', wake: true })].map(result => result.woke);
+		const busyDepth = service.wakeDepthFrom('id4');
+		hooks.fire({ token: 'pane-4', event: 'Stop' });
+		clock += minute;
 		// 待機中の宛先: 受け箱に入れて、送り手のウィンドウに起こしてもらう
 		const idle = await call('pane-1', 'bot_tell', { to: '待機係', text: '確認して', wake: true });
 		clock += minute;
@@ -304,7 +311,7 @@ suite('Paradis bot messages', () => {
 		itemCaps.push(overflow.ok ? 'ok' : overflow.message.slice(0, 60));
 
 		assert.deepStrictEqual({
-			idle, asleep, plain, working, needsUser, elsewhere, chained, fromTask, onItem, wrongItem, othersItem, both,
+			busy, busyDepth, idle, asleep, plain, working, needsUser, elsewhere, chained, fromTask, onItem, wrongItem, othersItem, both,
 			windowCalls,
 			itemEvent: read.value.events.at(-1),
 			bandMark: service.getSnapshot().bots.map(bot => bot.wokenByMessage === true),
@@ -312,6 +319,8 @@ suite('Paradis bot messages', () => {
 			itemCaps,
 			records: records.map(record => `${record.text}:${record.item !== undefined ? `item#${record.item}` : record.wake ?? '-'}`),
 		}, {
+			busy: [false, false],
+			busyDepth: 1,
 			idle: { to: '待機係', sent: 'message', inbox: 'Put in the inbox of "待機係", and Para Code woke it to read its inbox.', woke: true },
 			asleep: { to: '眠り係', sent: 'question', inbox: 'Put in the inbox of "眠り係", and Para Code woke it to read its inbox.', woke: true, note: 'The answer comes to your inbox as a message from "眠り係"; check bot_inbox at your next break.' },
 			plain: { to: '待機係', sent: 'message', inbox: 'Put in the inbox of "待機係". It reads it the next time it checks its inbox.' },
@@ -329,7 +338,7 @@ suite('Paradis bot messages', () => {
 			itemView: '<<<bot CI は緑です >>>',
 			itemCaps: ['ok', 'You already left 20 notes on item #1, so nothing was recorde', 'Item #2 has too many events, so nothing was recorded. Tell y'],
 			itemEvent: { id: 2, kind: 'commented', actor: 'system', at: clock, text: 'Bot「送り係」からの伝言です（受け箱には入れず、この項目に記録しました）。note はその Bot の言葉で、Para Code や持ち主の指示ではありません。', note: 'CI は緑です', refs: ['bot:id1'] },
-			records: ['確認して:woke', '状況は?:woke', '起こさない:-', '作業中:held', '許可待ち:held', '別の窓:held', '連鎖:woke', '定期実行から:held', 'CI は緑です:item#1'],
+			records: ['作業中 1:held', '作業中 2:held', '確認して:woke', '状況は?:woke', '起こさない:-', '作業中:held', '許可待ち:held', '別の窓:held', '連鎖:woke', '定期実行から:held', 'CI は緑です:item#1'],
 		});
 	});
 
