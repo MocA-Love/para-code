@@ -20,7 +20,7 @@ import { IStorageService, StorageScope } from '../../../../platform/storage/comm
 import { paradisBotLaunchShowsChat, PARADIS_BOT_VIEWS_STORAGE_KEY } from '../common/paradisBotPageModel.js';
 import { getActiveWindow } from '../../../../base/browser/dom.js';
 import { Event } from '../../../../base/common/event.js';
-import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { RunOnceScheduler, timeout } from '../../../../base/common/async.js';
 import { Disposable, DisposableMap, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { localize, localize2 } from '../../../../nls.js';
@@ -62,6 +62,7 @@ import { paradisClaudeComposerState } from '../../agentHibernation/common/paradi
 import { paradisCodexComposerState } from '../../mobileRelay/electron-browser/paradisCodexAutoContinueWindow.js';
 import { paradisAddTerminalHiddenOnClose } from '../../workspaceSwitch/browser/paradisTerminalHideOnClose.js';
 import { paradisMarkTerminalSpaceFree } from '../../workspaceSwitch/browser/paradisSpaceFreeTerminals.js';
+import { IParadisBotWakeRequest, ParadisBotWakeOutcome } from '../common/paradisBotWake.js';
 import { IParadisBotRevealRequest, IParadisBotsService, paradisBotCommandStateOnAttach, paradisIsLeftoverBotTerminal, IParadisBotStopRequest, PARADIS_BOT_IDLE_STOP_MS, PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsWindowResult } from '../common/paradisBotsApi.js';
 
 const findInstance = paradisFindBotTerminalInstance;
@@ -73,6 +74,9 @@ const opening = new Set<string>();
 export type ParadisOpenBotResult =
 	| { readonly ok: true; readonly state: 'running' | 'started' | 'sleeping'; readonly focused: boolean }
 	| { readonly ok: false; readonly error: string };
+
+/** 起こす依頼を、その Bot のペインを持たないウィンドウが引き受けるまで待つ時間（持っているウィンドウに先に引き受けさせる）。 */
+const WAKE_CLAIM_DELAY_MS = 1_500;
 
 /** 終わったエージェントのペインを閉じてから、結び付けが外れるのを待つ上限。 */
 const RELEASE_WAIT_MS = 3_000;
@@ -445,9 +449,19 @@ class ParadisBotsWindowWorker extends Disposable {
 		@ILifecycleService private readonly lifecycleService: ILifecycleService,
 		@IEditorGroupsService editorGroupsService: IEditorGroupsService,
 		@IEditorService private readonly editorService: IEditorService,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
+		@IWorkbenchEnvironmentService environmentService: IWorkbenchEnvironmentService,
 	) {
 		super();
 		this._register(editorService.onDidVisibleEditorsChange(() => this.noteVisibility()));
+		// 利用者の操作以外で Bot を起こす（裏の作業の終わり・再起動の後の続き）。Bot の専用フォルダはこの PC にあるので、
+		// SSH のウィンドウは引き受けない
+		if (environmentService.remoteAuthority === undefined) {
+			this._register(botsService.onDidRequestWake(request => {
+				this.wake(request).catch(error => this.logService.warn('[paradisBots] waking a bot failed', error));
+			}));
+			botsService.wakeWindowReady().catch(error => this.logService.warn('[paradisBots] telling the bot service that this window can wake bots failed', error));
+		}
 		// Bot の会話のタブを閉じても止めず、裏に回す（報告書の D4 (a)）
 		for (const group of editorGroupsService.groups) {
 			this.watchGroup(group);
@@ -709,6 +723,42 @@ class ParadisBotsWindowWorker extends Disposable {
 			for (const instanceId of await paradisBotInstancesInWindow(this.paneTokenService, await this.botsService.paneHashesOf(bot.id))) {
 				paradisNameBotTab(findInstance(this.terminalService, this.terminalGroupService, instanceId), bot.name);
 			}
+		}
+	}
+
+	/**
+	 * 起こす依頼を引き受けて起こす。その Bot の会話のペインを持つウィンドウが先に引き受け、持たないウィンドウは少し待ってから
+	 * 引き受ける（眠っていれば、どれか 1 つのウィンドウが裏のタブで続きとして起こす）。利用者の打ちかけの入力があるペインには
+	 * 送らず、後で試し直してもらう。前に出さず、フォーカスも奪わない（エージェントの道具の start_bot と同じ裏の起動）。
+	 */
+	private async wake(request: IParadisBotWakeRequest): Promise<void> {
+		const instances = await paradisBotInstancesInWindow(this.paneTokenService, request.paneHashes);
+		if (instances.length === 0) {
+			await timeout(WAKE_CLAIM_DELAY_MS);
+		}
+		if (this._store.isDisposed) {
+			return;
+		}
+		const claim = await this.botsService.claimWake(request.wakeId);
+		if (claim === undefined) {
+			return;
+		}
+		let outcome: ParadisBotWakeOutcome = 'retry';
+		try {
+			const drafting = instances.some(instanceId => {
+				const instance = findInstance(this.terminalService, this.terminalGroupService, instanceId);
+				const use = this.paneUse.get(instanceId);
+				return instance !== undefined && !instance.isDisposed && paradisBotHasDraft(this.composerState(instance, use?.agent), use?.draft ?? false);
+			});
+			if (!drafting) {
+				const result = await this.instantiationService.invokeFunction(paradisOpenBot, claim.botId, true, { prompt: claim.prompt });
+				outcome = result.ok ? 'done' : result.error === 'detached_alive' || result.error === 'remote' ? 'drop' : 'retry';
+				if (!result.ok) {
+					this.logService.info(`[paradisBots] could not wake a bot now (${result.error})`);
+				}
+			}
+		} finally {
+			await this.botsService.finishWake(request.wakeId, outcome);
 		}
 	}
 
