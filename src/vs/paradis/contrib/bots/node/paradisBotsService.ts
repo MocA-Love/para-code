@@ -170,6 +170,9 @@ export interface IParadisBotStructuredChild {
 	dispose(): void;
 }
 
+/** 起動し直した後、保存した会話のペインがウィンドウに現れるのを待つ間（その間は会話が動いているかもしれないとみなす）。 */
+export const PARADIS_BOT_RESTORE_GRACE_MS = 2 * 60_000;
+
 /** 前に出す依頼にウィンドウが応えるのを待つ時間。 */
 export const PARADIS_BOT_REVEAL_TIMEOUT_MS = 2_000;
 
@@ -221,6 +224,8 @@ export class ParadisBotsService extends Disposable {
 	private readonly folderRoots: readonly string[];
 	private readonly structuredPanes: ParadisStructuredAgentPanes;
 	private readonly structuredChatAvailableProbe: (() => boolean) | undefined;
+	/** このサービスを作った時刻（起動し直した直後の、保存した会話のペインの復元を待つのに使う）。 */
+	private readonly startedAt: number;
 	/**
 	 * 構造化した会話の子のトークン → Bot の id。外すのは子の本物の終わり（{@link IParadisBotStructuredChild.dispose}）だけで、
 	 * Bot を消した・止めた後も子が生きている間は Bot の制限（{@link restrictedBotIdOfPane}）を残す。
@@ -279,6 +284,7 @@ export class ParadisBotsService extends Disposable {
 	) {
 		super();
 		this.now = options.now ?? Date.now;
+		this.startedAt = this.now();
 		this.uuid = options.uuid ?? generateUuid;
 		this.homes = options.homes;
 		this.panesFile = options.panesFile;
@@ -1133,8 +1139,40 @@ export class ParadisBotsService extends Disposable {
 	 * その Bot の会話が、今ペインか構造化した子で動いているか（結び付いた会話・起動中の番号・応えの無かったペイン）。保存しただけで
 	 * まだ現れていない結び付けは数えない。ターミナルと構造化した会話を切り替えるときに、前の側が終わったのを確かめるのに使う。
 	 */
-	chatRunning(botId: string): boolean {
-		return this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.detachedTokensOf(botId).length > 0;
+	async chatRunning(botId: string): Promise<boolean> {
+		if (this.panes.chatInUse(botId, this.now()) !== undefined || this.chatPaneMayStillAppear(botId)) {
+			return true;
+		}
+		// 応えの無かったペイン（#1270）は、そのエージェントが終わったと確かめられたときだけ「動いていない」（確かめられなければ動いている）
+		const detached = this.panes.uncheckedDetachedTokensOf(botId);
+		if (detached.length === 0) {
+			return false;
+		}
+		const paneAlive = this.paneAlive;
+		if (paneAlive === undefined) {
+			return true;
+		}
+		const alive = await Promise.all(detached.map(token => paneAlive(token).catch(() => undefined)));
+		return alive.some(value => value !== false);
+	}
+
+	/**
+	 * 起動し直した直後で、保存した会話のペインがまだどのウィンドウにも現れていない（復元の途中。pty の常駐でエージェントが生きて
+	 * いることがある）。起動から {@link PARADIS_BOT_RESTORE_GRACE_MS} の間は、現れるかもしれないので「動いている」側に数える
+	 * （同じ会話を 2 つ動かさない。#1297 のレビュー M1）。その後も現れない保存はもう閉じたものとみなす。
+	 */
+	private chatPaneMayStillAppear(botId: string): boolean {
+		return this.now() - this.startedAt < PARADIS_BOT_RESTORE_GRACE_MS && this.panes.rememberedPanes().some(record => record.botId === botId && record.purpose === 'chat');
+	}
+
+	/** 応えの無かった会話のペインのエージェントが終わったと確かめた（{@link chatRunning} が false）。次の会話を起こしてよい。 */
+	waiveDetachedChat(botId: string): void {
+		this.panes.waiveDetachedChat(botId);
+	}
+
+	/** その Bot の会話が作業中・許可や質問を待っている・起動中か（構造化した会話へ移す前に確かめる）。 */
+	chatBusy(botId: string): boolean {
+		return this.panes.chatBusy(botId, this.now());
 	}
 
 	/** すべての Bot のペインのトークンの SHA-256（Bot の機能をオフにしたとき、ウィンドウが Bot のペインを閉じるのに使う）。 */
@@ -1414,7 +1452,9 @@ export class ParadisBotsService extends Disposable {
 	 */
 	registerStructuredChild(botId: string, purpose: ParadisBotPanePurpose, options: { readonly limited?: boolean } = {}): IParadisBotStructuredChild | undefined {
 		const bot = this.getBot(botId);
-		if (!this.enabled() || bot === undefined || bot.paused || (purpose === 'chat' && this.panes.chatInUse(botId, this.now()) !== undefined)) {
+		// 会話は、結び付いた会話・起動中の番号に加えて、応えの無かったペイン（#1270）と、起動し直した直後でまだ現れていない保存した
+		// ペインがあっても起こさない（同じ会話を 2 つ動かさない。応えの無かったペインは、呼んだ側が chatRunning で確かめる）
+		if (!this.enabled() || bot === undefined || bot.paused || (purpose === 'chat' && (this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.uncheckedDetachedTokensOf(botId).length > 0 || this.chatPaneMayStillAppear(botId)))) {
 			return undefined;
 		}
 		const identity = this.structuredPanes.register();

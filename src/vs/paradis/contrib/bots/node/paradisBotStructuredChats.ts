@@ -175,6 +175,12 @@ export class ParadisBotStructuredChats extends Disposable {
 			if (!home.ok) {
 				return { ok: false, reason: 'no_home' };
 			}
+			// 前の会話（ターミナルのペイン・応えの無かったペイン・起動し直した直後でまだ現れていないペイン）が動いているかもしれない
+			// 間は起こさない。応えの無かったペインのエージェントが終わったと確かめられたら、その印を外して起こす（#1270 と同じ）
+			if (await this.service.chatRunning(botId)) {
+				return { ok: false, reason: 'in_use' };
+			}
+			this.service.waiveDetachedChat(botId);
 			const identity = this.service.registerStructuredChild(botId, 'chat');
 			if (identity === undefined) {
 				return { ok: false, reason: !this.service.botsEnabled() ? 'disabled' : this.service.getBot(botId) === undefined ? 'not_selected' : 'in_use' };
@@ -303,6 +309,12 @@ export class ParadisBotStructuredChats extends Disposable {
 	/** その Bot の構造化した会話の身元のトークン（ウィンドウが会話の写しを見るのに使う）。開いていなければ undefined。 */
 	tokenOf(botId: string): string | undefined {
 		return this.chats.get(botId)?.token;
+	}
+
+	/** 待っている許可・質問の数と、作業中の回があるか（ターミナルへ移す前に確かめる）。 */
+	busyOf(botId: string): { readonly pending: number; readonly working: boolean } {
+		const session = this.chats.get(botId)?.session;
+		return { pending: session?.requests().length ?? 0, working: session?.isWorking ?? false };
 	}
 
 	/** その Bot の待っている要求。 */

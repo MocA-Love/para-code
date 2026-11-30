@@ -24,6 +24,7 @@ import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskL
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
+import { ParadisBotPanes } from '../../node/paradisBotPanes.js';
 import { ParadisStructuredClaudeSession, paradisIsClaudeAuthFailure, paradisStructuredClaudeModelOptions, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
@@ -108,7 +109,7 @@ suite('Paradis bot structured Claude chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void>; readonly model?: { readonly modelId: string; readonly effortId: string } } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void>; readonly model?: { readonly modelId: string; readonly effortId: string }; readonly paneAlive?: (token: string) => Promise<boolean | undefined> } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -119,6 +120,7 @@ suite('Paradis bot structured Claude chats', () => {
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
+			...(options.paneAlive !== undefined ? { paneAlive: options.paneAlive } : {}),
 			agentTemplate: id => ({ id, label: id, command: 'claude {prompt}', models: [{ id: 'opus', label: 'opus', flag: '--model opus', efforts: ['high'] }], efforts: [{ id: 'high', flag: '--effort high' }] }),
 		}));
 		await service.ready;
@@ -412,12 +414,12 @@ suite('Paradis bot structured Claude chats', () => {
 		const h = await harness(disposables);
 		await h.chats.start(h.botId);
 		const waiting = h.sdk.ask('Bash', { command: 'npm test' });
-		const runningBefore = h.service.chatRunning(h.botId);
+		const runningBefore = await h.service.chatRunning(h.botId);
 		const moved = await h.chats.moveToTerminal(h.botId);
 		assert.deepStrictEqual({
 			moved,
 			// 切り替えの前に「前の側が終わった」を確かめる口（動いている間は true、移した後は false）
-			running: [runningBefore, h.service.chatRunning(h.botId)],
+			running: [runningBefore, await h.service.chatRunning(h.botId)],
 			open: h.chats.isOpen(h.botId),
 			childSignals: h.children[0].signals,
 			denied: await waiting,
@@ -448,6 +450,52 @@ suite('Paradis bot structured Claude chats', () => {
 		await stopped.chats.start(stopped.botId);
 		await stopped.chats.stop(stopped.botId);
 		assert.deepStrictEqual([crashed.chats.takeFallback(crashed.botId), crashed.chats.takeFallback(crashed.botId), stopped.chats.takeFallback(stopped.botId)], ['crashed', undefined, undefined]);
+	});
+
+	test('前の会話が動いているかもしれない間は構造化した会話を起こさない: 起動し直した直後でまだ現れていない保存したペイン、終わったと確かめられない応えの無かったペイン（#1297 のレビュー M1）', async () => {
+		const disposables = store.add(new DisposableStore());
+		const alive = new Map<string, boolean | undefined>();
+		const h = await harness(disposables, { paneAlive: async token => alive.get(token) });
+		const panes = (h.service as unknown as { readonly panes: ParadisBotPanes }).panes;
+		// 起動し直した直後: 保存した会話のペインがまだどのウィンドウにも現れていない
+		panes.loadRemembered([{ hash: 'a'.repeat(64), botId: h.botId, purpose: 'chat', boundAt: 1 }]);
+		const restoring = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
+		// 復元を待つ間（2 分）を過ぎても現れなければ、もう閉じたものとみなす
+		h.clock.now += 2 * 60_000;
+		const afterGrace = await h.service.chatRunning(h.botId);
+		// 応えの無かったペイン（#1270）: 終わったと確かめられない間は起こさず、確かめられたら起こす
+		panes.loadRemembered([]);
+		const launchId = h.service.issueLaunch(h.botId, 'chat')!;
+		assert.ok(h.service.reportLaunch(launchId, 'pane-old'));
+		panes.detachChat(h.botId);
+		alive.set('pane-old', undefined);
+		const unknown = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
+		alive.set('pane-old', false);
+		const ended = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
+		assert.deepStrictEqual({ restoring, afterGrace, unknown, ended }, {
+			restoring: [true, { ok: false, reason: 'in_use' }],
+			afterGrace: false,
+			unknown: [true, { ok: false, reason: 'in_use' }],
+			ended: [false, { ok: true }],
+		});
+		await h.chats.stop(h.botId);
+	});
+
+	test('ターミナルへ移す前の確かめ: 送った文の回が終わるまで作業中、待っている許可・質問の数', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables);
+		await h.chats.start(h.botId);
+		const idle = h.chats.busyOf(h.botId);
+		h.chats.send(h.botId, '直して');
+		const working = h.chats.busyOf(h.botId);
+		void h.sdk.ask('Bash', { command: 'npm test' });
+		const asking = h.chats.busyOf(h.botId);
+		assert.deepStrictEqual({ idle, working, asking }, {
+			idle: { pending: 0, working: false },
+			working: { pending: 0, working: true },
+			asking: { pending: 1, working: true },
+		});
+		await h.chats.stop(h.botId);
 	});
 
 	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {

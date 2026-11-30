@@ -247,6 +247,8 @@ export class ParadisStructuredClaudeSession {
 	private readonly inbox = new ParadisUserMessageQueue();
 	private killTimer: ReturnType<typeof setTimeout> | undefined;
 	private stderrTail = '';
+	/** 送った文の回が終わっていない（{@link isWorking}）。 */
+	private working = false;
 
 	private constructor(
 		private readonly identity: IParadisBotStructuredChild,
@@ -385,6 +387,9 @@ export class ParadisStructuredClaudeSession {
 				if (message.type === 'system' && message.subtype === 'init' && typeof message.session_id === 'string') {
 					this.handlers.onSessionId?.(message.session_id, typeof message.cwd === 'string' ? message.cwd : undefined);
 				}
+				if (message.type === 'result') {
+					this.working = false;
+				}
 				this.handlers.onMessage?.(message);
 				// 認証が通らないと、claude は終わらずに 401 の結果を返して次の文を待つ（2.1.332 で実測）。止めて知らせる
 				if (paradisIsClaudeAuthFailure(message)) {
@@ -482,7 +487,13 @@ export class ParadisStructuredClaudeSession {
 			return false;
 		}
 		this.inbox.push(text);
+		this.working = true;
 		return true;
+	}
+
+	/** 送った文の回が終わっていない（`result` がまだ来ていない）。 */
+	get isWorking(): boolean {
+		return this.working && !this.closing && !this.exited;
 	}
 
 	/** 今のターンを止める（会話は続く）。 */

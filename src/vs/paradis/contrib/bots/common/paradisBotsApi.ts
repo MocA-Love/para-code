@@ -319,10 +319,12 @@ export interface IParadisBotsService {
 	moveStructuredChatToTerminal(botId: string): Promise<boolean>;
 	/** 構造化した会話が落ちた・ログインできずに止めたなら、その理由（1 回だけ返す）。 */
 	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined>;
+	/** その Bot の会話が作業中・許可や質問を待っている・起動中か（ターミナルの会話を移す前に確かめる）。 */
+	chatBusy(botId: string): Promise<boolean>;
+	/** 構造化した会話が待っている許可・質問の数と、作業中の回があるか（ターミナルへ移す前に確かめる）。 */
+	structuredChatBusy(botId: string): Promise<{ readonly pending: number; readonly working: boolean }>;
 	/** その Bot の会話が今ペインか構造化した子で動いているか（切り替えの前に、前の側が終わったのを確かめる）。 */
 	chatRunning(botId: string): Promise<boolean>;
-	/** 構造化した会話が待っている許可・質問の数（ターミナルへ移す前に確かめる）。 */
-	structuredChatPendingCount(botId: string): Promise<number>;
 	/** 構造化した会話の写し（吹き出しとカード）を読む口（会話のペインと同じ中継）。 */
 	readonly structuredChatSource: IParadisAgentChatSource;
 	/** 起動の依頼。返ったフォルダを cwd にエージェントを起動し、{@link reportLaunch} でペインを知らせる。 */

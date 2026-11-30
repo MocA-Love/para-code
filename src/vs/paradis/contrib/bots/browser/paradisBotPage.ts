@@ -324,8 +324,10 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			if (event.equals(KeyCode.LeftArrow) || event.equals(KeyCode.RightArrow) || event.equals(KeyCode.UpArrow) || event.equals(KeyCode.DownArrow)) {
 				DOM.EventHelper.stop(e, true);
 				const view: ParadisBotConversationView = event.equals(KeyCode.LeftArrow) || event.equals(KeyCode.UpArrow) ? 'chat' : 'terminal';
-				// 眠った会話では矢印はフォーカスを動かすだけ（ターミナルを選ぶと起きるので、Enter・Space・クリックで決めたときだけ起こす）
-				if (this.sleepingHost === undefined) {
+				// 眠った会話・構造化した会話を選んだ Bot では矢印はフォーカスを動かすだけ（選ぶと起こす・会話を移すので、Enter・
+				// Space・クリックで決めたときだけにする。#1281 と同じ）
+				const bot = this.botsService.snapshot.bots.find(candidate => candidate.id === this.botId);
+				if (this.sleepingHost === undefined && !paradisBotUsesStructuredChat(bot, this.botsService.snapshot.structuredChatAvailable === true, true, false)) {
 					this.showView(view);
 				}
 				this.viewButtons.get(view)?.focus();
@@ -627,9 +629,12 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		// 止め、止まったのを確かめてから起こす）。この版で使えなければ今までどおりペインの表示を替える
 		const bot = this.botsService.snapshot.bots.find(candidate => candidate.id === this.botId);
 		if (view === 'chat' && this.botId !== undefined && paradisBotUsesStructuredChat(bot, this.botsService.snapshot.structuredChatAvailable === true, true, false)) {
+			// 吹き出しの表示（落ちて開き直したペインなど）で「吹き出し」をもう一度押しても移さない
+			if (chatMode) {
+				return;
+			}
 			const botId = this.botId;
-			this.rememberView('chat');
-			void this.commandService.executeCommand(PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, botId);
+			void this.moveToStructured(botId);
 			return;
 		}
 		if (view === 'terminal' && chatMode) {
@@ -639,6 +644,26 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		}
 		// 見出しのボタンで選んだ表示だけを、この Bot の表示として覚える
 		this.rememberView(view);
+	}
+
+	/**
+	 * ターミナルで動いている会話を、同じ会話のまま構造化した会話へ移す。作業中・許可や質問を待っているときは、作業中の回が止まる
+	 * ことを確かめてから移す（待機中・眠っているときは確かめない）。
+	 */
+	private async moveToStructured(botId: string): Promise<void> {
+		const busy = await this.botsService.chatBusy(botId).catch(() => true);
+		if (busy) {
+			const { confirmed } = await this.paradisDialogService.confirm({
+				message: localize('paradis.botPage.moveToChatConfirm', "作業中の回が止まります。吹き出しへ移しますか?"),
+				detail: localize('paradis.botPage.moveToChatConfirmDetail', "ターミナルの会話を止めてから、同じ会話を吹き出しで続けます。待っている許可・質問と書きかけの入力は消えます。"),
+				primaryButton: localize('paradis.botPage.moveToChatConfirmAction', "止めて吹き出しへ移す"),
+			});
+			if (!confirmed || this._store.isDisposed) {
+				return;
+			}
+		}
+		this.rememberView('chat');
+		await this.commandService.executeCommand(PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, botId);
 	}
 
 	private rememberView(view: ParadisBotConversationView): void {

@@ -151,6 +151,15 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.value('moveStructuredChatToTerminal', [botId], false);
 	}
 
+	chatBusy(botId: string): Promise<boolean> {
+		// 確かめられなければ作業中とみなす（確かめを出す側に倒す）
+		return this.value('chatBusy', [botId], true);
+	}
+
+	structuredChatBusy(botId: string): Promise<{ readonly pending: number; readonly working: boolean }> {
+		return this.value('structuredChatBusy', [botId], { pending: 1, working: true });
+	}
+
 	chatRunning(botId: string): Promise<boolean> {
 		// 確かめられなければ動いているとみなす（同じ会話を 2 つ動かさない）
 		return this.value('chatRunning', [botId], true);
@@ -158,11 +167,6 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 
 	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined> {
 		return this.value<'crashed' | 'signIn' | undefined>('takeStructuredChatFallback', [botId], undefined);
-	}
-
-	async structuredChatPendingCount(botId: string): Promise<number> {
-		const requests = await this.value<readonly unknown[]>('structuredChatRequests', [botId], []);
-		return Array.isArray(requests) ? requests.length : 0;
 	}
 
 	structuredChatToken(botId: string): Promise<string | undefined> {

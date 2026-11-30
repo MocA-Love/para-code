@@ -259,10 +259,10 @@ async function paradisConfirmRestartDetachedBot(paradisDialogService: IParadisDi
 	return confirmed;
 }
 
-/** 閉じたペインの結び付けが shared process で外れる（TerminalExit が届く）のを待つ。 */
 /** ターミナルの会話を構造化した会話へ移すときに、ターミナルのペインが外れるのを待つ上限。 */
 const MOVE_TO_STRUCTURED_WAIT_MS = 10_000;
 
+/** 閉じたペインの結び付けが shared process で外れる（TerminalExit が届く）のを待つ。 */
 async function paradisWaitForBotChatRelease(botsService: IParadisBotsService, botId: string): Promise<void> {
 	const deadline = Date.now() + RELEASE_WAIT_MS;
 	while (Date.now() < deadline) {
@@ -290,21 +290,41 @@ registerAction2(class extends Action2 {
 		const botsService = accessor.get(IParadisBotsService);
 		const notificationService = accessor.get(INotificationService);
 		const instantiationService = accessor.get(IInstantiationService);
-		await botsService.requestStop(botId);
-		// 会話のペインの結び付けが外れる（ウィンドウがペインを閉じ、エージェントが終わる）まで待つ
-		const deadline = Date.now() + MOVE_TO_STRUCTURED_WAIT_MS;
-		while (await botsService.chatRunning(botId) && Date.now() < deadline) {
-			await new Promise(resolve => setTimeout(resolve, 150));
-		}
-		if (await botsService.chatRunning(botId)) {
-			// allow-any-unicode-next-line
-			notificationService.warn(localize('paradisBots.moveToStructuredNotStopped', "ターミナルの会話を止められなかったので、吹き出しへ移しませんでした。ターミナルを閉じてから、もう一度選んでください。"));
+		// 移している途中にもう一度頼まれても断る（2 回目が起動の途中で断られて、違う案内を出さないように）
+		if (movingToStructured.has(botId)) {
 			return false;
 		}
-		const result = await instantiationService.invokeFunction(paradisOpenBot, botId, false, {});
-		return result.ok;
+		movingToStructured.add(botId);
+		try {
+			return await moveToStructured(botsService, notificationService, instantiationService, botId);
+		} finally {
+			movingToStructured.delete(botId);
+		}
 	}
 });
+
+/** 構造化した会話へ移している途中の Bot。 */
+const movingToStructured = new Set<string>();
+
+/**
+ * ターミナルの会話を止め、会話が動いていない（結び付いたペイン・応えの無かったペイン・起動し直した直後でまだ現れていないペインの
+ * どれも無い。応えの無かったペインはエージェントが終わったと確かめられたとき）のを確かめてから、構造化した会話で起こす。確かめられ
+ * なければ起こさない（#1270 と同じ）。
+ */
+async function moveToStructured(botsService: IParadisBotsService, notificationService: INotificationService, instantiationService: IInstantiationService, botId: string): Promise<boolean> {
+	await botsService.requestStop(botId);
+	const deadline = Date.now() + MOVE_TO_STRUCTURED_WAIT_MS;
+	while (await botsService.chatRunning(botId) && Date.now() < deadline) {
+		await new Promise(resolve => setTimeout(resolve, 150));
+	}
+	if (await botsService.chatRunning(botId)) {
+		// allow-any-unicode-next-line
+		notificationService.warn(localize('paradisBots.moveToStructuredNotStopped', "前の会話がまだ動いているかもしれないので、吹き出しへ移しませんでした。ターミナルを閉じてから、もう一度選んでください。"));
+		return false;
+	}
+	const result = await instantiationService.invokeFunction(paradisOpenBot, botId, false, {});
+	return result.ok;
+}
 
 registerAction2(class extends Action2 {
 	constructor() {
