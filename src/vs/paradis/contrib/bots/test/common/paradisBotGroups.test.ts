@@ -17,6 +17,7 @@ import {
 	paradisBotGroupInbox,
 	paradisBotGroupMarkRead,
 	paradisBotGroupMembers,
+	paradisBotGroupNoteWake,
 	paradisBotGroupRemove,
 	paradisBotGroupUpdate,
 	paradisParseBotGroupsState,
@@ -243,6 +244,43 @@ suite('Paradis bot groups', () => {
 			after: ['3'],
 			readAtKept: 3000,
 			afterGroupRemoved: 0,
+		});
+	});
+
+	test('項目へ記録した伝言は受け箱・未読に入らない。起こす伝言の結果は受け箱の伝言にだけ残り、読み込みでも保つ', () => {
+		let state = withGroup();
+		const append = (input: Parameters<typeof paradisBotGroupAppendRecord>[2]) => {
+			const result = paradisBotGroupAppendRecord(state, 'g1', input, 2000);
+			state = result.ok ? result.state : state;
+			return result.ok ? result.value.id : result.code;
+		};
+		const appended = [
+			append({ kind: 'told', from: 'a', to: ['b'], text: '受け箱へ' }),
+			append({ kind: 'told', from: 'a', to: ['b'], text: '項目へ', item: 7 }),
+			append({ kind: 'sent', from: 'owner', to: ['b'], text: '起こして送った', woke: true }),
+			// 項目への記録はあなたの sent には付けられない
+			append({ kind: 'sent', from: 'owner', to: ['b'], text: 'x', item: 7 }),
+		];
+		const wake = (recordId: string, outcome: 'woke' | 'held') => {
+			const result = paradisBotGroupNoteWake(state, recordId, outcome);
+			state = result.ok ? result.state : state;
+			return result.ok ? result.value.wake : result.code;
+		};
+		const noted = [wake('1', 'woke'), wake('2', 'woke'), wake('3', 'held'), wake('x', 'woke')];
+		const reread = paradisParseBotGroupsState(JSON.parse(JSON.stringify({ ...state, records: [...state.records, { ...state.records[0], id: 9, wake: 'later', item: 0 }] })));
+		const readItem = paradisBotGroupMarkRead(state, 'b', ['2'], 3000);
+		assert.deepStrictEqual({
+			appended,
+			noted,
+			inbox: paradisBotGroupInbox(state, 'b').map(entry => entry.text),
+			readItem: readItem.ok ? 'ok' : readItem.code,
+			reread: reread?.records.map(record => [record.id, record.item, record.wake]),
+		}, {
+			appended: [1, 2, 3, 'invalid_argument'],
+			noted: ['woke', 'not_found', 'not_found', 'not_found'],
+			inbox: ['受け箱へ'],
+			readItem: 'not_found',
+			reread: [[1, undefined, 'woke'], [2, 7, undefined], [3, undefined, 'woke'], [9, undefined, undefined]],
 		});
 	});
 

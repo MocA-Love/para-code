@@ -62,6 +62,7 @@ import { paradisClaudeComposerState } from '../../agentHibernation/common/paradi
 import { paradisCodexComposerState } from '../../mobileRelay/electron-browser/paradisCodexAutoContinueWindow.js';
 import { paradisAddTerminalHiddenOnClose } from '../../workspaceSwitch/browser/paradisTerminalHideOnClose.js';
 import { paradisMarkTerminalSpaceFree } from '../../workspaceSwitch/browser/paradisSpaceFreeTerminals.js';
+import { PARADIS_BOT_MESSAGE_WAKE_PROMPT, paradisBotMessageWakeBlocker } from '../common/paradisBotMessages.js';
 import { IParadisBotRevealRequest, IParadisBotsService, paradisBotCommandStateOnAttach, paradisIsLeftoverBotTerminal, IParadisBotStopRequest, PARADIS_BOT_IDLE_STOP_MS, PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsWindowResult } from '../common/paradisBotsApi.js';
 
 const findInstance = paradisFindBotTerminalInstance;
@@ -311,6 +312,7 @@ class ParadisBotsWindowChannel implements IServerChannel {
 		const botId = typeof args[1] === 'string' ? args[1] : '';
 		switch (command) {
 			case 'start': return await this.start(botId) as T;
+			case 'wakeForMessage': return await this.wakeForMessage(botId) as T;
 			case 'confirmRemove': return this.confirmRemove(callerToken, botId, typeof args[2] === 'string' ? args[2] : '') as T;
 			case 'confirmChange': return this.confirmChange(callerToken, args[1]) as T;
 		}
@@ -328,6 +330,24 @@ class ParadisBotsWindowChannel implements IServerChannel {
 			return { ok: false, error };
 		}
 		return { ok: true, data: { state: result.state } };
+	}
+
+	/**
+	 * ほかの Bot の起こす伝言で、この Bot を起こして受け箱を読ませる（Bot 同士の伝言の道具から。起こすかは shared process が
+	 * 決めた後）。眠っていれば裏のタブで続きから起こし、このウィンドウに待機中のペインがあればそこへ送る。送るのは固定の文だけ
+	 * （送り手の文はターミナルへ打ち込まない）。直前に作業中・操作が要る状態になっていれば起こさない。
+	 */
+	private async wakeForMessage(botId: string): Promise<ParadisBotsWindowResult> {
+		const summary = this.botsService.snapshot.bots.find(bot => bot.id === botId);
+		if (summary === undefined) {
+			return { ok: false, error: 'not_found' };
+		}
+		const blocker = paradisBotMessageWakeBlocker(summary);
+		if (blocker !== undefined) {
+			return { ok: false, error: blocker };
+		}
+		const result = await this.instantiationService.invokeFunction(paradisOpenBot, botId, true, { prompt: PARADIS_BOT_MESSAGE_WAKE_PROMPT });
+		return result.ok ? { ok: true, data: { state: result.state } } : { ok: false, error: result.error };
 	}
 
 	private callerTitle(callerToken: string): string {

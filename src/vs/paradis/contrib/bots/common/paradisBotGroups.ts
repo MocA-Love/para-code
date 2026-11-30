@@ -14,7 +14,7 @@
 // 上の 1 行から名指しで送る）で始め、後で部屋のページ（案 A）でも同じ台帳と記録を使う。
 
 import { isRecord } from '../../../common/paradisGuards.js';
-import type { IParadisBotInboxEntry } from './paradisBotMessages.js';
+import type { IParadisBotInboxEntry, ParadisBotMessageWakeOutcome } from './paradisBotMessages.js';
 
 /** 保存の版。今より大きい版のファイルは読み取り専用で開く。 */
 export const PARADIS_BOT_GROUPS_VERSION = 1;
@@ -78,6 +78,16 @@ export interface IParadisBotGroupRecord {
 	 * 外す。上限で刈るときは既読と同じに扱う。
 	 */
 	readonly droppedAt?: number;
+	/**
+	 * Bot 同士の伝言を受け箱に入れず、宛先の項目（この番号）に記録した（起こさない。宛先は項目を見たときに読む）。
+	 * 受け箱・未読の数・既読の印には入らない。
+	 */
+	readonly item?: number;
+	/**
+	 * 起こす伝言の結果（`woke` 起こした、`held` 起こさず受け箱に入れただけ）。送り手が起こすのを選ばなかった伝言には無い。
+	 * あなたの `sent` では、眠っていた Bot を起こして届けたときに `woke`。
+	 */
+	readonly wake?: ParadisBotMessageWakeOutcome;
 }
 
 export interface IParadisBotGroupsState {
@@ -200,7 +210,7 @@ export function paradisBotGroupForgetBot(state: IParadisBotGroupsState, botId: s
 
 /** まだ読まれていない Bot 同士の伝言で、宛先（1 つ以上）がすべて `botIds` の中か。 */
 function isUnreadOnlyFor(record: IParadisBotGroupRecord, botIds: ReadonlySet<string>): boolean {
-	return record.kind !== 'sent' && record.readAt === undefined && record.droppedAt === undefined && record.to.length > 0 && record.to.every(id => botIds.has(id));
+	return isMail(record) && record.readAt === undefined && record.droppedAt === undefined && record.to.length > 0 && record.to.every(id => botIds.has(id));
 }
 
 /** グループと、その記録を消す（Bot と Bot の専用フォルダには触れない）。 */
@@ -220,6 +230,10 @@ export interface IParadisBotGroupRecordInput {
 	readonly from: string;
 	readonly to: readonly string[];
 	readonly text: string;
+	/** Bot 同士の伝言を宛先の項目（この番号）に記録した（宛先は 1 人だけ）。 */
+	readonly item?: number;
+	/** あなたの `sent` で、眠っていた Bot を起こして届けた。 */
+	readonly woke?: boolean;
 }
 
 /**
@@ -244,7 +258,15 @@ export function paradisBotGroupAppendRecord(state: IParadisBotGroupsState, group
 	if ((!fromOwner && !group.members.includes(input.from)) || to.some(id => !group.members.includes(id) || id === input.from)) {
 		return refuse('not_a_member', 'Only the bots in the group can send or receive messages in it.');
 	}
-	const record: IParadisBotGroupRecord = { id: state.nextRecordId, groupId, kind: input.kind, from: input.from, to, text: input.text.slice(0, PARADIS_BOT_GROUP_LIMITS.recordText), at: now };
+	const item = input.item;
+	if (item !== undefined && (fromOwner || to.length !== 1 || !Number.isSafeInteger(item) || item < 1)) {
+		return refuse('invalid_argument', 'The record is not valid.');
+	}
+	const record: IParadisBotGroupRecord = {
+		id: state.nextRecordId, groupId, kind: input.kind, from: input.from, to, text: input.text.slice(0, PARADIS_BOT_GROUP_LIMITS.recordText), at: now,
+		...(item !== undefined ? { item } : {}),
+		...(fromOwner && input.woke === true ? { wake: 'woke' as const } : {}),
+	};
 	const records = [...state.records, record];
 	return { ok: true, state: { ...state, records: trimRecords(records, state.groups), nextRecordId: state.nextRecordId + 1 }, value: record };
 }
@@ -271,7 +293,7 @@ function trimRecords(records: readonly IParadisBotGroupRecord[], groups: readonl
 
 /** まだ読まれていない Bot 同士の伝言で、宛先が今もグループのメンバーか。 */
 function isUnreadBotMessage(record: IParadisBotGroupRecord, members: readonly string[]): boolean {
-	return record.kind !== 'sent' && record.readAt === undefined && record.droppedAt === undefined && record.to.some(id => members.includes(id));
+	return isMail(record) && record.readAt === undefined && record.droppedAt === undefined && record.to.some(id => members.includes(id));
 }
 
 /** 台帳に残っている Bot だけのメンバー（消した Bot を並べない）。 */
@@ -342,9 +364,30 @@ export function paradisResolveBotGroupMentions(text: string, members: readonly {
 
 // ---- Bot 同士の伝言（受け箱） ---------------------------------------------------------------------
 
+/** 受け箱に入る伝言か（Bot 同士の伝言で、項目へ記録したものでない）。 */
+function isMail(record: Pick<IParadisBotGroupRecord, 'kind' | 'item'>): boolean {
+	return record.kind !== 'sent' && record.item === undefined;
+}
+
+/**
+ * 起こす伝言の結果を記録に残す（部屋の印）。Bot 同士の伝言（受け箱に入れたもの）だけ。もう同じ結果なら書かない。
+ */
+export function paradisBotGroupNoteWake(state: IParadisBotGroupsState, recordId: string, outcome: ParadisBotMessageWakeOutcome): ParadisBotGroupsResult<IParadisBotGroupRecord> {
+	if (!writable(state)) {
+		return refuse('read_only', READ_ONLY);
+	}
+	const id = /^[1-9]\d{0,15}$/u.test(recordId) ? Number(recordId) : undefined;
+	const current = state.records.find(record => record.id === id);
+	if (current === undefined || !isMail(current) || (outcome !== 'woke' && outcome !== 'held')) {
+		return refuse('not_found', 'There is no such message.');
+	}
+	const record: IParadisBotGroupRecord = { ...current, wake: outcome };
+	return { ok: true, state: { ...state, records: state.records.map(existing => existing === current ? record : existing) }, value: record };
+}
+
 /** その Bot の受け箱にある伝言か（Bot からの伝言で、宛先にその Bot がいて、まだ読まれていない）。 */
 function inInbox(record: IParadisBotGroupRecord, botId: string): boolean {
-	return record.kind !== 'sent' && record.to.includes(botId) && record.readAt === undefined && record.droppedAt === undefined;
+	return isMail(record) && record.to.includes(botId) && record.readAt === undefined && record.droppedAt === undefined;
 }
 
 /** その Bot の受け箱にある伝言の数（帯と Bot のページに出す）。 */
@@ -409,9 +452,12 @@ function storedRecord(value: unknown, groups: ReadonlySet<string>): IParadisBotG
 	}
 	const record: IParadisBotGroupRecord = { id: value.id, groupId: value.groupId, kind, from: value.from, to: value.to, text: value.text.slice(0, PARADIS_BOT_GROUP_LIMITS.recordText), at: value.at };
 	const time = (candidate: unknown) => typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : undefined;
-	const readAt = kind !== 'sent' ? time(value.readAt) : undefined;
-	const droppedAt = kind !== 'sent' && readAt === undefined ? time(value.droppedAt) : undefined;
-	return readAt !== undefined ? { ...record, readAt } : droppedAt !== undefined ? { ...record, droppedAt } : record;
+	const item = kind !== 'sent' && typeof value.item === 'number' && Number.isSafeInteger(value.item) && value.item >= 1 ? value.item : undefined;
+	const wake = value.wake === 'woke' || (value.wake === 'held' && kind !== 'sent') ? value.wake : undefined;
+	const marked: IParadisBotGroupRecord = { ...record, ...(item !== undefined ? { item } : {}), ...(wake !== undefined && item === undefined ? { wake } : {}) };
+	const readAt = kind !== 'sent' && item === undefined ? time(value.readAt) : undefined;
+	const droppedAt = kind !== 'sent' && item === undefined && readAt === undefined ? time(value.droppedAt) : undefined;
+	return readAt !== undefined ? { ...marked, readAt } : droppedAt !== undefined ? { ...marked, droppedAt } : marked;
 }
 
 /**

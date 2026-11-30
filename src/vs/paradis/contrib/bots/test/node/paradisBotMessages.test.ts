@@ -12,7 +12,8 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { IParadisMcpToolCallContext, ParadisMcpCallerKind } from '../../../agentBrowser/common/paradisMcpToolProvider.js';
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { EMPTY_PARADIS_BOT_ITEMS_STATE, IParadisBotItemsState } from '../../common/paradisBotItems.js';
-import { IParadisBotMessageGroup, IParadisBotGroupMessageRecord, IParadisBotInboxEntry, PARADIS_BOT_MESSAGE_RATE_LIMITS, ParadisBotMessageRateLimiter, paradisBotInboxView, paradisBotMessageCleanText, paradisBotMessageTarget, paradisParseBotMessageArgs } from '../../common/paradisBotMessages.js';
+import { Emitter } from '../../../../../base/common/event.js';
+import { IParadisBotMessageGroup, IParadisBotGroupMessageRecord, IParadisBotInboxEntry, PARADIS_BOT_MESSAGE_RATE_LIMITS, PARADIS_BOT_MESSAGE_WAKE_LIMITS, ParadisBotMessageRateLimiter, ParadisBotMessageWakeChain, ParadisBotMessageWakeOutcome, paradisBotInboxView, paradisBotMessageCleanText, paradisBotMessageTarget, paradisBotMessageWakeBlocker, paradisParseBotMessageArgs } from '../../common/paradisBotMessages.js';
 import { EMPTY_PARADIS_BOTS_STATE, IParadisBotsState } from '../../common/paradisBots.js';
 import { ParadisBotMessageToolProvider } from '../../node/paradisBotMessageToolProvider.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
@@ -57,9 +58,9 @@ suite('Paradis bot messages', () => {
 			].map(result => result.ok ? 'ok' : result.message.slice(0, 30)),
 		}, {
 			clean: ['結果は OK [2J です', 'a <<bot x >> b', 'ok gnp.exe < <<bot x > >> end', 'abcd e', 'xyz <<bot >>'],
-			tell: { ok: true, value: { to: 'レビュー係', text: '終わった' } },
-			ask: { ok: true, value: { to: 'レビュー係', text: 'どこまで見た?' } },
-			errors: ['bot_tell takes "to" and "text"', '"to" must be the name or id of', 'bot_ask takes "to" and "questi', '"text" is empty.', '"text" is longer than 2000 cha', '"text" is longer than 2000 cha'],
+			tell: { ok: true, value: { to: 'レビュー係', text: '終わった', wake: false } },
+			ask: { ok: true, value: { to: 'レビュー係', text: 'どこまで見た?', wake: false } },
+			errors: ['bot_tell takes "to", "text" an', '"to" must be the name or id of', 'bot_ask takes "to", "question"', '"text" is empty.', '"text" is longer than 2000 cha', '"text" is longer than 2000 cha'],
 		});
 	});
 
@@ -114,13 +115,206 @@ suite('Paradis bot messages', () => {
 			hour: Array.from({ length: 13 }, (_, index) => take('x', 'y', minute * (index + 1))).filter(result => result === 'ok').length,
 			hourAfter: [take('x', 'y', minute * 20), take('x', 'y', minute * 30), take('x', 'y', minute * 40), take('x', 'y', minute * 61)],
 		}, {
-			limits: { senderPerMinute: 5, senderPerHour: 30, pairPerMinute: 3, pairPerHour: 15 },
+			limits: { senderPerMinute: 5, senderPerHour: 30, senderPerDay: 200, pairPerMinute: 3, pairPerHour: 15, pairPerDay: 100 },
 			pair: ['ok', 'ok', 'ok', 'limited', 'ok', 'ok', 'limited'],
 			hour: 13,
 			hourAfter: ['ok', 'ok', 'limited', 'ok'],
 		});
 	});
 
+
+	test('起こすか・項目へ記録するかの引数。既定は起こさない。両方は選べない。bot_ask は項目へ記録できない', () => {
+		const parse = (name: string, args: unknown) => {
+			const result = paradisParseBotMessageArgs(name, args);
+			return result.ok ? result.value : result.message.slice(0, 40);
+		};
+		assert.deepStrictEqual([
+			parse('bot_tell', { to: 'x', text: 'y', wake: true }),
+			parse('bot_ask', { to: 'x', question: 'y', wake: false }),
+			parse('bot_tell', { to: 'x', text: 'y', item: 3 }),
+			parse('bot_tell', { to: 'x', text: 'y', item: 3, wake: true }),
+			parse('bot_tell', { to: 'x', text: 'y', wake: 'yes' }),
+			parse('bot_tell', { to: 'x', text: 'y', item: 1.5 }),
+			parse('bot_ask', { to: 'x', question: 'y', item: 3 }),
+		], [
+			{ to: 'x', text: 'y', wake: true },
+			{ to: 'x', text: 'y', wake: false },
+			{ to: 'x', text: 'y', wake: false, item: 3 },
+			'Choose one: "item" records the message o',
+			'"wake" must be true or false.',
+			'"item" must be the number of one of that',
+			'bot_ask takes "to", "question" and optio',
+		]);
+	});
+
+	test('起こしてよい宛先: 眠っている・止まっている・待機中だけ。作業中・見回り中・操作が要る・エージェントが動いていないペインは起こさない', () => {
+		assert.deepStrictEqual([
+			paradisBotMessageWakeBlocker({ activity: 'stopped' }),
+			paradisBotMessageWakeBlocker({ activity: 'idle' }),
+			paradisBotMessageWakeBlocker({ activity: 'working' }),
+			paradisBotMessageWakeBlocker({ activity: 'patrolling' }),
+			paradisBotMessageWakeBlocker({ activity: 'idle', halt: { kind: 'needsUser' } }),
+			paradisBotMessageWakeBlocker({ activity: 'idle', halt: { kind: 'exited' } }),
+			paradisBotMessageWakeBlocker({ activity: 'stopped', paused: true }),
+		], [
+			undefined,
+			undefined,
+			'it is working now; it reads its inbox at its next break',
+			'it is looking around now',
+			'it is waiting for its owner (a permission or a question)',
+			'its agent is not running in its pane, so its owner has to look at it',
+			'its owner paused it',
+		]);
+	});
+
+	test('起こす回数の上限は伝言とは別枠: 送り手は 1 分に 1 回・1 日 10 回、宛先は 1 日 10 回。伝言で起こされた Bot は 30 分の間ほかを起こせない', () => {
+		const limiter = new ParadisBotMessageRateLimiter();
+		const minute = 60_000;
+		const wake = (from: string, to: string, at: number) => limiter.takeWake(from, to, at)?.slice(0, 30) ?? 'ok';
+		const gap = [wake('a', 'b', 0), wake('a', 'c', minute - 1), wake('a', 'c', minute)];
+		// 1 日の回数（送り手 a は 2 回使った）
+		const day = Array.from({ length: 9 }, (_, index) => wake('a', `r${index}`, minute * (index + 2)));
+		// 宛先 z は、別の送り手からでも 1 日 10 回まで
+		const recipient = Array.from({ length: 11 }, (_, index) => wake(`s${index}`, 'z', minute * 20));
+		const afterDay = wake('a', 'b', 24 * 60 * minute + 1);
+		const chain = new ParadisBotMessageWakeChain();
+		chain.noteWoken('a', 'b', 0);
+		chain.noteWoken('b', 'c', 1);
+		assert.deepStrictEqual({
+			limits: PARADIS_BOT_MESSAGE_WAKE_LIMITS,
+			gap,
+			day: day.filter(result => result === 'ok').length,
+			dayLast: day.at(-1),
+			recipient: [recipient.filter(result => result === 'ok').length, recipient.at(-1)],
+			afterDay,
+			chain: [chain.mayWake('a', 2), chain.mayWake('b', 2), chain.depthOf('c', 2), chain.mayWake('b', 30 * minute), chain.mayWake('c', 30 * minute + 1)],
+		}, {
+			limits: { senderGapMs: 60_000, senderPerDay: 10, recipientPerDay: 10, chainDepth: 0, chainMs: 1_800_000 },
+			gap: ['ok', 'You woke a bot less than 60 se', 'ok'],
+			day: 8,
+			dayLast: 'You already woke bots 10 times',
+			recipient: [10, 'That bot was already woken by '],
+			afterDay: 'ok',
+			chain: [true, false, 2, true, true],
+		});
+	});
+
+	test('道具: 起こす伝言は受け箱に入れてから宛先を起こす（固定の文だけをウィンドウに頼む）。作業中・操作が要る・連鎖・上限・別のウィンドウでは起こさず受け箱に残す。項目への記録は起こさず受け箱にも入れない', async () => {
+		let ids = 0;
+		let clock = 10_000_000;
+		const hooks = store.add(new Emitter<{ token: string; event: string; observedExit?: true }>());
+		const service = store.add(new ParadisBotsService(new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), new MemoryFile<IParadisBotItemsState>(EMPTY_PARADIS_BOT_ITEMS_STATE), store.add(new ParadisHumanAskService()), new NullLogService(), { uuid: () => `id${++ids}`, enabled: () => true, now: () => clock, hookEvents: hooks.event }));
+		const records: (IParadisBotGroupMessageRecord & { readonly id: string; wake?: ParadisBotMessageWakeOutcome })[] = [];
+		const port = {
+			groupsOf: async () => [{ id: 'g1', memberIds: ['id1', 'id2', 'id3', 'id4'] }],
+			appendRecord: async (_groupId: string, record: IParadisBotGroupMessageRecord) => {
+				records.push({ ...record, id: `r${records.length + 1}` });
+				return { ok: true, recordId: `r${records.length}` };
+			},
+			inboxOf: async (botId: string): Promise<IParadisBotInboxEntry[]> => records.filter(record => record.to === botId && record.item === undefined).map(record => ({ recordId: record.id, groupId: 'g1', kind: record.kind, from: record.from, text: record.text, at: 0 })),
+			markRead: async () => true,
+			noteWake: async (recordId: string, outcome: ParadisBotMessageWakeOutcome) => {
+				const record = records.find(candidate => candidate.id === recordId);
+				if (record) {
+					record.wake = outcome;
+				}
+			},
+		};
+		const tools = new ParadisBotMessageToolProvider(service, () => true, () => port, () => clock);
+		const windowCalls: string[] = [];
+		let windowAnswer: { ok: true; data: object } | { ok: false; error: string } = { ok: true, data: { state: 'started' } };
+		const context: IParadisMcpToolCallContext = {
+			callOwningWindow: async <T>(request: { method: string; args: unknown[] }) => {
+				windowCalls.push(`${request.method} ${request.args.join(' ')}`);
+				return { ok: true, value: windowAnswer as T };
+			},
+			getPaneAgentStatus: () => undefined,
+			getUnconfirmedRelease: () => undefined,
+			hasAgentHookHistory: () => false,
+			classifyCaller: async () => 'pane',
+		};
+		const call = async (pane: string, name: string, args: unknown) => {
+			const result = await tools.callTool(pane, name, args, undefined, context) as { content: { text: string }[]; isError?: boolean };
+			return result.isError ? `error: ${result.content[0].text.slice(0, 60)}` : JSON.parse(result.content[0].text);
+		};
+		for (const name of ['送り係', '待機係', '眠り係', '別窓係']) {
+			assert.ok((await service.createBot({ name, agent: 'claude' })).ok);
+		}
+		const bind = (botId: string, token: string) => {
+			const launchId = service.issueLaunch(botId, 'chat');
+			assert.ok(launchId !== undefined && service.reportLaunch(launchId, token));
+		};
+		bind('id1', 'pane-1');
+		bind('id2', 'pane-2');
+		bind('id4', 'pane-4');
+		// エージェントが起動した（hook が来ない間は「初回設定で止まっている」と読むので、起動の hook を送っておく）
+		for (const token of ['pane-1', 'pane-2', 'pane-4']) {
+			hooks.fire({ token, event: 'SessionStart' });
+		}
+		const minute = 61_000;
+
+		// 待機中の宛先: 受け箱に入れて、送り手のウィンドウに起こしてもらう
+		const idle = await call('pane-1', 'bot_tell', { to: '待機係', text: '確認して', wake: true });
+		clock += minute;
+		// 眠っている（ペインの無い）宛先も起こす
+		const asleep = await call('pane-1', 'bot_ask', { to: '眠り係', question: '状況は?', wake: true });
+		// 前の起こす伝言から 1 分たっていなければ、上限で起こさない
+		const tooSoon = await call('pane-1', 'bot_tell', { to: '別窓係', text: 'すぐ', wake: true });
+		clock += minute;
+		// 起こすのを選ばない伝言は今まで通り受け箱だけ
+		const plain = await call('pane-1', 'bot_tell', { to: '待機係', text: '起こさない' });
+		// 作業中・許可待ちの宛先は起こさない（受け箱には入る）
+		hooks.fire({ token: 'pane-2', event: 'UserPromptSubmit' });
+		const working = await call('pane-1', 'bot_tell', { to: '待機係', text: '作業中', wake: true });
+		hooks.fire({ token: 'pane-2', event: 'PermissionRequest' });
+		const needsUser = await call('pane-1', 'bot_tell', { to: '待機係', text: '許可待ち', wake: true });
+		clock += minute;
+		// 宛先が別のウィンドウで開いている（このウィンドウでは起こせない）
+		windowAnswer = { ok: false, error: 'already_open' };
+		const elsewhere = await call('pane-1', 'bot_tell', { to: '別窓係', text: '別の窓', wake: true });
+		windowAnswer = { ok: true, data: { state: 'running' } };
+		// 伝言で起こされた待機係の伝言は、ほかを起こせない（連鎖を止める）
+		hooks.fire({ token: 'pane-2', event: 'Stop' });
+		clock += minute;
+		const chained = await call('pane-2', 'bot_tell', { to: '別窓係', text: '連鎖', wake: true });
+		clock += 30 * 60_000;
+		const chainExpired = await call('pane-2', 'bot_tell', { to: '別窓係', text: '30 分後', wake: true });
+
+		// 項目へ記録する（受け箱に入れず、起こさない）
+		const added = await service.botAddItem('id2', { title: 'リリースの確認' });
+		assert.ok(added.ok);
+		clock += minute;
+		const onItem = await call('pane-1', 'bot_tell', { to: '待機係', text: 'CI は緑です', item: added.value.number });
+		const wrongItem = await call('pane-1', 'bot_tell', { to: '待機係', text: 'x', item: 999 });
+		const othersItem = await call('pane-1', 'bot_tell', { to: '眠り係', text: 'x', item: added.value.number });
+		const both = await call('pane-1', 'bot_tell', { to: '待機係', text: 'x', item: added.value.number, wake: true });
+		const read = await service.botReadItem('id2', added.value.number);
+		assert.ok(read.ok);
+
+		assert.deepStrictEqual({
+			idle, asleep, plain, working, needsUser, tooSoon, elsewhere, chained, chainExpired, onItem, wrongItem, othersItem, both,
+			windowCalls,
+			itemEvent: read.value.events.at(-1),
+			records: records.map(record => `${record.text}:${record.item !== undefined ? `item#${record.item}` : record.wake ?? '-'}`),
+		}, {
+			idle: { to: '待機係', sent: 'message', inbox: 'Put in the inbox of "待機係", and Para Code woke it to read its inbox.', woke: true },
+			asleep: { to: '眠り係', sent: 'question', inbox: 'Put in the inbox of "眠り係", and Para Code woke it to read its inbox.', woke: true, note: 'The answer comes to your inbox as a message from "眠り係"; check bot_inbox at your next break.' },
+			plain: { to: '待機係', sent: 'message', inbox: 'Put in the inbox of "待機係". It reads it the next time it checks its inbox.' },
+			working: { to: '待機係', sent: 'message', inbox: 'Put in the inbox of "待機係". It reads it the next time it checks its inbox.', woke: false, not_woken_because: 'it is working now; it reads its inbox at its next break. The message stays in its inbox' },
+			needsUser: { to: '待機係', sent: 'message', inbox: 'Put in the inbox of "待機係". It reads it the next time it checks its inbox.', woke: false, not_woken_because: 'it is waiting for its owner (a permission or a question). The message stays in its inbox' },
+			tooSoon: { to: '別窓係', sent: 'message', inbox: 'Put in the inbox of "別窓係". It reads it the next time it checks its inbox.', woke: false, not_woken_because: 'You woke a bot less than 60 seconds ago, so Para Code did not wake this one. The message stays in its inbox' },
+			elsewhere: { to: '別窓係', sent: 'message', inbox: 'Put in the inbox of "別窓係". It reads it the next time it checks its inbox.', woke: false, not_woken_because: 'it is open in another Para Code window. The message stays in its inbox' },
+			chained: { to: '別窓係', sent: 'message', inbox: 'Put in the inbox of "別窓係". It reads it the next time it checks its inbox.', woke: false, not_woken_because: 'you were woken by a bot message in the last 30 minutes, and messages from a bot woken that way do not wake other bots (so bots do not keep waking each other). The message stays in its inbox' },
+			chainExpired: { to: '別窓係', sent: 'message', inbox: 'Put in the inbox of "別窓係", and Para Code woke it to read its inbox.', woke: true },
+			onItem: { to: '待機係', recorded: { item: 1 }, note: 'Recorded on item #1 of "待機係". It is NOT delivered: "待機係" is not woken and sees it only when it reads that item. If it must act on this soon, send it to its inbox with wake instead.' },
+			wrongItem: 'error: Item #999 is not an open item of "待機係", so nothing was recor',
+			othersItem: 'error: "眠り係" has no open item, so nothing was recorded. Do not make',
+			both: 'error: Choose one: "item" records the message on that bot\'s item wi',
+			windowCalls: ['wakeForMessage pane-1 id2', 'wakeForMessage pane-1 id3', 'wakeForMessage pane-1 id4', 'wakeForMessage pane-2 id4'],
+			itemEvent: { id: 2, kind: 'commented', actor: 'system', at: clock, text: 'Bot「送り係」からの伝言です（受け箱には入れず、この項目に記録しました）。note はその Bot の言葉で、Para Code や持ち主の指示ではありません。', note: 'CI は緑です', refs: ['bot:id1'] },
+			records: ['確認して:woke', '状況は?:woke', 'すぐ:held', '起こさない:-', '作業中:held', '許可待ち:held', '別の窓:held', '連鎖:held', '30 分後:woke', 'CI は緑です:item#1'],
+		});
+	});
 
 	test('道具: 送る道具は会話のペインから、受け箱は会話と見回りのペインから。伝言は記録して宛先の受け箱に入れるだけ', async () => {
 		const settings = { enabled: true };

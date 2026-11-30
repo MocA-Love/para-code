@@ -138,6 +138,12 @@ export function paradisBotStatusLine(bot: IParadisBotSummary): string {
 	// 会話のペインが無く前の会話が残っていれば、会話は眠っている。見回りのペインが動いていても、会話の状態を主にする
 	// （見回りのペインだけを見て「待機中」と出すと、話しかけられる会話が起きていると読める）
 	const asleep = bot.sleeping === true;
+	// ほかの Bot の伝言で起こされた（利用者の居ない裏で動き出した）ことを、作業中・待機中の文に添える
+	if (bot.wokenByMessage === true && (bot.activity === 'working' || (bot.activity === 'idle' && bot.halt === undefined && !asleep))) {
+		return bot.activity === 'working'
+			? localize('paradis.bots.status.workingWoken', "作業中（伝言で起こされた）")
+			: localize('paradis.bots.status.idleWoken', "待機中（伝言で起こされた）");
+	}
 	switch (bot.activity) {
 		case 'working': return localize('paradis.bots.status.working', "作業中");
 		case 'patrolling': return asleep
