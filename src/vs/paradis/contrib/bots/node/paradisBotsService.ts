@@ -22,6 +22,7 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IParadisHumanAskAnswerRequest, paradisHumanAskKey, paradisSanitizeHumanAskInput } from '../../humanAsk/common/paradisHumanAsk.js';
 import { ParadisHumanAskService } from '../../humanAsk/node/paradisHumanAskChannel.js';
+import { paradisBotMessageCleanText } from '../common/paradisBotMessages.js';
 import { PARADIS_BOTS_ASK_OWNER, paradisBotAnswerComment, paradisBotAskId, paradisBotAskInput, paradisBotItemMailText, paradisParseBotAskId } from '../common/paradisBotAsk.js';
 import {
 	EMPTY_PARADIS_BOT_ITEMS_STATE,
@@ -36,6 +37,7 @@ import {
 	paradisBotItemAdd,
 	paradisBotItemLinkBoardTask,
 	paradisBotItemNoteBoardStep,
+	paradisBotItemNoteFromBot,
 	paradisBotItemOwnerComment,
 	paradisBotItemOwnerSnooze,
 	paradisBotItemOwnerStatus,
@@ -161,6 +163,8 @@ export class ParadisBotsService extends Disposable {
 	private bots: IParadisBotsState = EMPTY_PARADIS_BOTS_STATE;
 	private githubView: IParadisBotGithubView = PARADIS_BOT_GITHUB_OFF_VIEW;
 	private items: IParadisBotItemsState = EMPTY_PARADIS_BOT_ITEMS_STATE;
+	/** ほかの Bot の起こす伝言で起こした Bot（帯の印。起こした番が終わる＝待ち行列の深さが外れるまで）。 */
+	private readonly wokenByMessage = new Set<string>();
 	private revision = 0;
 	private loaded = false;
 	private panesVersion = PARADIS_BOT_PANES_VERSION;
@@ -390,9 +394,23 @@ export class ParadisBotsService extends Disposable {
 		return {
 			revision: this.revision,
 			readOnly: this.bots.version !== PARADIS_BOTS_VERSION || this.items.version !== PARADIS_BOT_ITEMS_VERSION,
-			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined)),
+			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageNow(bot.id))),
 			...(this.githubView.status.state !== 'off' ? { github: this.githubView } : {}),
 		};
+	}
+
+	/** ほかの Bot の起こす伝言で起こした（伝言の道具が {@link spendWake} の後に呼ぶ）。帯に印を出す。 */
+	noteWokenByMessage(botId: string): void {
+		this.wokenByMessage.add(botId);
+		this.changed();
+	}
+
+	/** 伝言で起こされた番の途中か（帯の印）。番が終わって待ち行列の深さが外れたら印も外す。 */
+	private wokenByMessageNow(botId: string): boolean {
+		if (this.wokenByMessage.has(botId) && this.wakeQueue.wokenDepth(botId) === undefined) {
+			this.wokenByMessage.delete(botId);
+		}
+		return this.wokenByMessage.has(botId);
 	}
 
 	/** GitHub の見張りの様子が変わった（見張りだけが呼ぶ）。画面へ知らせる。 */
@@ -720,6 +738,23 @@ export class ParadisBotsService extends Disposable {
 			}
 			return { ok: true, value: item };
 		});
+	}
+
+	/**
+	 * ほかの Bot の伝言を、宛先の Bot の開いている項目に記録する（Bot 同士の伝言の道具の `item`）。宛先を起こさず、
+	 * 届けた印も付けない。台帳の大きさの上限を超えるなら断る。
+	 */
+	noteItemFromBot(recipientBotId: string, number: number, fromBotId: string, message: string): Promise<Result<IParadisBotItem>> {
+		return this.write(async () => {
+			const fromName = paradisBotMessageCleanText(this.getBot(fromBotId)?.name ?? fromBotId) || fromBotId;
+			const result = paradisBotItemNoteFromBot(this.items, recipientBotId, number, fromBotId, fromName, message, this.now());
+			return result.ok && this.tooLarge(result.state) ? { ok: false, code: 'limit', message: ITEMS_FULL_MESSAGE } : this.apply(result);
+		});
+	}
+
+	/** 宛先にできる、その Bot の開いている項目（新しい順に `limit` 件）。 */
+	openItemsOf(botId: string, limit: number): { readonly number: number; readonly title: string }[] {
+		return paradisBotItemsOf(this.items, { botId, open: true }).slice(0, limit).map(item => ({ number: item.number, title: item.title }));
 	}
 
 	// ---- タスクボードとの行き来（Para Code が書く） ----------------------------------------------------

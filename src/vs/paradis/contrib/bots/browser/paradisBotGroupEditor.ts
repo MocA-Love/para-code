@@ -38,7 +38,7 @@ import { ParadisInputField } from '../../../browser/paradisInputField.js';
 import { ParadisSegmented } from '../../../browser/paradisSegmented.js';
 import { IParadisBotItem } from '../common/paradisBotItems.js';
 import { paradisBotItemGroups } from '../common/paradisBotPageModel.js';
-import { paradisBotGroupMentionProblem, paradisBotGroupRecordHead, paradisBotGroupRecordMark, paradisBotGroupSendSummary } from '../common/paradisBotGroupRoomModel.js';
+import { paradisBotGroupMentionProblem, paradisBotGroupRecordHead, paradisBotGroupRecordMark, paradisBotGroupRecordWakeMark, paradisBotGroupSendSummary } from '../common/paradisBotGroupRoomModel.js';
 import { IParadisBotGroup, paradisBotGroupMembers, paradisResolveBotGroupMentions, ParadisBotGroupReplyMode } from '../common/paradisBotGroups.js';
 import { IParadisBotGroupsService } from '../common/paradisBotGroupsApi.js';
 import { IParadisBotsService, IParadisBotSummary, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
@@ -319,7 +319,14 @@ export class ParadisBotGroupEditor extends EditorPane {
 			if (mark !== undefined) {
 				const chip = dom.append(row, dom.$('span.pbgr-mark'));
 				chip.textContent = mark;
-				chip.classList.toggle('unread', record.readAt === undefined && record.droppedAt === undefined);
+				chip.classList.toggle('unread', record.readAt === undefined && record.droppedAt === undefined && record.item === undefined);
+			}
+			// 起こす伝言の印（起こした・起こさず受け箱へ）
+			const wakeMark = paradisBotGroupRecordWakeMark(record);
+			if (wakeMark !== undefined) {
+				const chip = dom.append(row, dom.$('span.pbgr-mark.pbgr-wake'));
+				chip.textContent = wakeMark;
+				chip.classList.toggle('woke', record.wake === 'woke');
 			}
 			const text = dom.append(row, dom.$('span.pbgr-text'));
 			text.textContent = record.text;

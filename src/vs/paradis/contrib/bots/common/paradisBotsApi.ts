@@ -86,6 +86,11 @@ export interface IParadisBotSummary extends Omit<IParadisBot, 'preserved'> {
 	 * 再起動の後・何もしない 30 分で止めた後・止めた後に付く。
 	 */
 	readonly sleeping?: true;
+	/**
+	 * ほかの Bot の起こす伝言で起こされた（30 分の間、会話のペインがあるときだけ）。帯に「伝言で起こされた」と出し、
+	 * 利用者の居ない裏で動き出したことを見せる。
+	 */
+	readonly wokenByMessage?: true;
 }
 
 /** 眠っている Bot の前の会話（{@link IParadisBotsService.sleepingChat}）。 */
@@ -150,7 +155,7 @@ export function paradisBotActivity(bot: Pick<IParadisBot, 'paused'>, panes: read
 	return panes.some(pane => pane.working) ? 'patrolling' : 'idle';
 }
 
-export function paradisBotSummary(bot: IParadisBot, items: IParadisBotItemsState, panes: readonly IParadisBotPaneState[], now: number, openSuggestions = 0, resumable = false): IParadisBotSummary {
+export function paradisBotSummary(bot: IParadisBot, items: IParadisBotItemsState, panes: readonly IParadisBotPaneState[], now: number, openSuggestions = 0, resumable = false, wokenByMessage = false): IParadisBotSummary {
 	const counts = paradisBotItemCounts(items, bot.id, now);
 	// 読んだ値（知らない欄）は画面へ送らず、読み取り専用の印だけにする
 	const { preserved, ...known } = bot;
@@ -166,6 +171,7 @@ export function paradisBotSummary(bot: IParadisBot, items: IParadisBotItemsState
 		...(halt !== undefined ? { halt } : {}),
 		// 会話のペインが無ければ眠っている（見回りのペインが動いていても、会話は眠ったまま）
 		...(!panes.some(pane => pane.purpose === 'chat') && !bot.paused && resumable ? { sleeping: true } : {}),
+		...(wokenByMessage && !bot.paused && panes.some(pane => pane.purpose === 'chat') ? { wokenByMessage: true } : {}),
 		lastActivityAt: Math.max(bot.createdAt, counts.lastActivityAt, ...panes.map(pane => pane.lastSeenAt)),
 	};
 }

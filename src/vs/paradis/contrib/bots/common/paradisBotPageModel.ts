@@ -84,8 +84,12 @@ export function paradisBotItemEventLabel(event: IParadisBotItem['events'][number
 			if (event.skipped) {
 				return localize('paradis.botPage.event.skipped', "{0}が問いを飛ばしました", who);
 			}
-			return event.answers !== undefined
-				? localize('paradis.botPage.event.answered', "{0}が答えました: {1}", who, event.text ?? '')
+			if (event.answers !== undefined) {
+				return localize('paradis.botPage.event.answered', "{0}が答えました: {1}", who, event.text ?? '');
+			}
+			// Para Code が書いたコメントに添えた言葉（ほかの Bot の伝言・タスクボードの要約）も読めるようにする
+			return event.actor === 'system' && event.note !== undefined
+				? localize('paradis.botPage.event.commentedNote', "{0}: {1}「{2}」", who, event.text ?? '', event.note)
 				: localize('paradis.botPage.event.commented', "{0}: {1}", who, event.text ?? '');
 		case 'linked': return localize('paradis.botPage.event.linked', "{0}がリンクを足しました", who);
 		case 'snoozed': return event.until !== undefined
