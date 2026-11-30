@@ -14,8 +14,8 @@
 // Google・外からの呼び出し（webhook）を前提にせず GitHub とこの PC だけで動くものから 14 個を選び（Orca の 2 個は見回り係に
 // まとめた）、中身とスキルを Para Code 向けに日本語で書き直した。出どころの表示は ThirdPartyNotices.txt の Orca の項目。
 //
-// 起動のきっかけは、持ち主の依頼・見回り（作った直後はオフ）・GitHub の見張り（レビューの依頼と担当の割り当て）だけ。
-// Orca の「PR がマージされたら」「Issue が開いたら」などのきっかけは、依頼か見回りに置き換えて書いた。テンプレートには
+// Orca の「PR がマージされたら」「Issue が開いたら」などのきっかけは Para Code に無いので、持ち主の依頼か、Bot の設定の
+// タブの「定期実行」（決まった時刻に会話の 1 ターンを走らせる。作った直後は何も無い）に置き換えて書いた。テンプレートには
 // 定期実行・権限・見回りの設定を付ける欄が無い（付けるのは Bot の設定のタブで持ち主が決める）。
 // 作った後のテンプレートの変更は、作り済みの Bot に届かない（人格メモとスキルは作るときに 1 回だけ書く）。
 //
@@ -129,9 +129,9 @@ const SPEC_SKILL: IParadisBotTemplateSkill = {
 
 // ---- テンプレート ----------------------------------------------------------------------------------
 
-/** 決まった時刻に動かすと役に立つテンプレートの補足（見回りの定期実行は付いてこない）。 */
+/** 決まった時刻に動かすと役に立つテンプレートの補足（定期実行は付いてこない）。 */
 function scheduleNote(): string {
-	return localize('paradis.bots.template.scheduleNote', "決まった時刻には動きません。Bot の設定のタブで見回りの時刻を決めると、その時刻に動きます");
+	return localize('paradis.bots.template.scheduleNote', "決まった時刻には動きません。Bot の設定のタブの「定期実行」で時刻と頼むことを決めると、その時刻に動きます");
 }
 
 /** 一覧の並び（分類の順、その中は使われそうな順）。Issue の 2 つと週のまとめ・朝会のメモはスキルを共有する。白紙は一覧の外（作成のモーダルの既定）。 */
@@ -234,7 +234,7 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		role: localize('paradis.bots.template.briefingRole', "選んだリポジトリの 1 週間を、変わったこと・止まっていること・決めてほしいことにまとめる。"),
 		watches: localize('paradis.bots.template.briefingWatches', "選んだリポジトリの PR・Issue・マイルストーン"),
 		does: localize('paradis.bots.template.briefingDoes', "変わったこと・止まっていること・決めてほしいことを 10 行以内にまとめる"),
-		reports: localize('paradis.bots.template.briefingReports', "頼まれたとき（見回りの時刻を決めればその時刻に）"),
+		reports: localize('paradis.bots.template.briefingReports', "頼まれたとき（定期実行を決めればその時刻に）"),
 		firstChat: localize('paradis.bots.template.briefingFirst', "どのリポジトリ（とマイルストーン）をまとめるかを聞き、この 1 週間のまとめを書く。"),
 		skill: STATUS_BRIEF_SKILL,
 		note: scheduleNote(),
@@ -268,7 +268,7 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		role: localize('paradis.bots.template.standupRole', "昨日自分とエージェントがしたことと、今日することをまとめる。"),
 		watches: localize('paradis.bots.template.standupWatches', "Para Code のスペース（ワークツリー）と、自分の PR・Issue"),
 		does: localize('paradis.bots.template.standupDoes', "昨日終わったエージェントの作業・マージした PR・動いた Issue と、今日の予定を書く"),
-		reports: localize('paradis.bots.template.standupReports', "頼まれたとき（見回りの時刻を決めればその時刻に）"),
+		reports: localize('paradis.bots.template.standupReports', "頼まれたとき（定期実行を決めればその時刻に）"),
 		firstChat: localize('paradis.bots.template.standupFirst', "どのリポジトリを含めるかを聞き、昨日の分のメモを書く。チームが読む場所へ貼るのは持ち主。"),
 		skill: STATUS_BRIEF_SKILL,
 		note: scheduleNote(),
@@ -280,7 +280,7 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		role: localize('paradis.bots.template.followupRole', "まだ返していない質問と、やると言ったままのことを思い出させる。"),
 		watches: localize('paradis.bots.template.followupWatches', "選んだリポジトリの PR と Issue のコメント（自分宛て・自分が書いたもの）"),
 		does: localize('paradis.bots.template.followupDoes', "自分宛ての質問で返事の無いものと、「やります」と書いたままのものを古い順にリンクつきで挙げる"),
-		reports: localize('paradis.bots.template.followupReports', "頼まれたとき（見回りの時刻を決めればその時刻に）"),
+		reports: localize('paradis.bots.template.followupReports', "頼まれたとき（定期実行を決めればその時刻に）"),
 		firstChat: localize('paradis.bots.template.followupFirst', "どのリポジトリを見るかを聞き、返事の残りを古い順に挙げる。代わりに返事を書くのは、持ち主が良いと言ってから。"),
 		note: scheduleNote(),
 	},
