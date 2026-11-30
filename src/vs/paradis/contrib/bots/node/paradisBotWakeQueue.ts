@@ -274,6 +274,12 @@ export class ParadisBotWakeQueue extends Disposable {
 				this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], now));
 				entry.attempts = 0;
 				entry.notBefore = now + PARADIS_BOT_WAKE_LIMITS.gatherMs;
+			} else if (outcome === 'wait') {
+				// 前の会話のペインが現れるのを待つ（起動し直してから 2 分で必ず解ける）。回数に数えず、続きの起こし直しも戻す
+				for (const notice of request.notices) {
+					entry.notices = paradisBotWakeAddNotice(entry.notices, notice);
+				}
+				entry.notBefore = now + PARADIS_BOT_WAKE_LIMITS.retryMs;
 			} else if (outcome === 'retry' && entry.attempts + 1 < PARADIS_BOT_WAKE_LIMITS.attempts) {
 				// 送れなかった分を戻す（続きの起こし直しは、もう印を消したので戻さない。会話は眠ったまま話しかければ続く）
 				entry.attempts++;

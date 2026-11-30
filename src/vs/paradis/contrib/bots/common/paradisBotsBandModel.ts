@@ -17,6 +17,8 @@ import { IParadisBotSummary } from './paradisBotsApi.js';
 
 /** Bot の行を押したときに呼ぶコマンド（引数は Bot の id）。中身（Bot のページを開く）は後の PR が同じ id で登録する。 */
 export const PARADIS_BOTS_OPEN_COMMAND = 'paradis.bots.open';
+/** ターミナルで動いている Bot の会話を、同じ会話のまま構造化した会話（吹き出し）へ移す。 */
+export const PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND = 'paradis.bots.moveToStructured';
 
 /** 帯の開閉と高さを覚えるキー（APPLICATION。どの窓でも同じ帯にする）。 */
 export const PARADIS_BOTS_BAND_STORAGE_KEY = 'paradis.bots.band.v1';

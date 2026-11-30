@@ -36,6 +36,7 @@ import { ParadisAgentChatSendKey } from '../../agentChat/browser/paradisAgentCha
 import { IParadisAgentChatPersona } from '../../agentChat/browser/paradisAgentChatService.js';
 import { ParadisAgentChatSession } from '../../agentChat/browser/paradisAgentChatSession.js';
 import { IParadisAgentChatCardStates, IParadisAgentChatViewHost, ParadisAgentChatView } from '../../agentChat/browser/paradisAgentChatView.js';
+import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisBotSleepingChat, IParadisBotsService } from '../common/paradisBotsApi.js';
 import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
 import { IParadisBotPageSleepingHost, ParadisBotPage, paradisBotPageFactoryGeneration, paradisCreateBotPage } from './paradisBotPage.js';
@@ -169,7 +170,9 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	private readonly page = this._register(new MutableDisposable<ParadisBotPage>());
 	private pageGeneration = -1;
 	private readonly pageHost: IParadisBotPageSleepingHost = {
-		wakeToTerminal: async () => await this.wake(undefined) === undefined,
+		// 構造化した会話が開いていれば、同じ会話のままターミナルへ移す（止めて、止まったのを確かめてから `--resume` で起こす）
+		wakeToTerminal: async () => this.structuredToken !== undefined ? this.moveToTerminal() : await this.wake(undefined) === undefined,
+		structuredOpen: () => this.structuredToken !== undefined,
 		didChangeTab: () => this.update(),
 		insertDraft: text => this.view.value?.insertDraft(text) !== undefined,
 		// 眠っている間は台帳の 1 行（「眠っています」）。長い文にすると狭い幅で名前が先に切れる。話しかけると起きることは
@@ -202,6 +205,8 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	}
 	/** 起こしている最中（二重に送らない）。 */
 	private waking = false;
+	/** ターミナルへ移す確かめを出している（連打で確かめを 2 つ出さない）。 */
+	private confirmingMove = false;
 
 	constructor(
 		group: IEditorGroup,
@@ -213,6 +218,7 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@ILogService private readonly logService: ILogService,
 		@INotificationService private readonly notificationService: INotificationService,
+		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
 	) {
 		super(PARADIS_BOT_SLEEPING_CHAT_EDITOR_ID, group, telemetryService, themeService, storageService);
 	}
@@ -331,9 +337,80 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		const input = this.input;
 		this.structuredStore.clear();
 		this.structuredToken = undefined;
-		if (botId !== undefined && input !== undefined) {
-			await this.setInput(input, undefined, {}, CancellationToken.None);
+		if (botId === undefined || input === undefined) {
+			return;
 		}
+		// 落ちた・ログインできずに止めた: 同じ会話を今のターミナルの経路で起こし直す（1 回だけ。ターミナルを選んだ表示は覚えない）
+		const fallback = await this.botsService.takeStructuredChatFallback(botId).catch(() => undefined);
+		if (fallback !== undefined && this.botId === botId) {
+			this.notificationService.info(fallback === 'signIn'
+				? localize('paradis.botStructured.fallbackSignIn', "Claude Code にログインできなかったので、同じ会話をターミナルで開きます。ターミナルでログインしてください")
+				: localize('paradis.botStructured.fallbackCrashed', "吹き出しの会話が止まったので、同じ会話をターミナルで開きます"));
+			if (await this.openInTerminal(botId)) {
+				return;
+			}
+		}
+		await this.setInput(input, undefined, {}, CancellationToken.None);
+	}
+
+	/**
+	 * 構造化した会話を、同じ会話のままターミナルへ移す。作業中の回・待っている許可や質問があれば確かめ（許可は拒否で返し、ターミナルで聞き直される）、
+	 * 子が終わったのを確かめてからターミナルで起こす。移せなければ false。
+	 */
+	private async moveToTerminal(): Promise<boolean> {
+		const botId = this.botId;
+		if (botId === undefined || this.waking || this.confirmingMove) {
+			return false;
+		}
+		// 連打で確かめを 2 つ出さない（印は最初の待ちの前に立てる。見出しを「起こしています」にしないよう、起こす印とは分ける）
+		this.confirmingMove = true;
+		try {
+			if (!await this.confirmMoveToTerminal(botId)) {
+				return false;
+			}
+		} finally {
+			this.confirmingMove = false;
+		}
+		this.setWaking(true);
+		const stopped = await this.botsService.moveStructuredChatToTerminal(botId).catch(() => false);
+		if (!stopped) {
+			this.setWaking(false);
+			this.notificationService.warn(localize('paradis.botStructured.moveNotStopped', "吹き出しの会話を止められなかったので、ターミナルへ移しませんでした。もう一度選んでください"));
+			return false;
+		}
+		this.structuredStore.clear();
+		this.structuredToken = undefined;
+		const opened = await this.openInTerminal(botId);
+		this.setWaking(false);
+		return opened;
+	}
+
+	/** 作業中の回・待っている許可や質問があれば確かめる（読めなければ確かめる側に倒す）。移してよければ true。 */
+	private async confirmMoveToTerminal(botId: string): Promise<boolean> {
+		const busy = await this.botsService.structuredChatBusy(botId).catch(() => ({ pending: 1, working: true }));
+		if (!busy.working && busy.pending === 0) {
+			return true;
+		}
+		const { confirmed } = await this.paradisDialogService.confirm({
+			message: localize('paradis.botStructured.moveConfirm', "作業中の回が止まります。ターミナルへ移しますか?"),
+			detail: busy.pending > 0
+				? localize('paradis.botStructured.moveConfirmDetailPending', "吹き出しの会話を止めてから、同じ会話をターミナルで続けます。待っている許可・質問は許可せず「答えずに移した」として返します。必要なら、ターミナルでもう一度聞かれます。")
+				: localize('paradis.botStructured.moveConfirmDetail', "吹き出しの会話を止めてから、同じ会話をターミナルで続けます。"),
+			primaryButton: localize('paradis.botStructured.moveConfirmAction', "止めてターミナルへ移す"),
+		});
+		return confirmed;
+	}
+
+	/** 同じ会話を今のターミナルの経路で起こし（`--resume`）、Bot のページへ替えてこのタブを閉じる。 */
+	private async openInTerminal(botId: string): Promise<boolean> {
+		// 開いたターミナルが前に出ると、このエディタは入力を外される（clearInput）。閉じるタブとグループは先に控える
+		const input = this.input;
+		const group = this.group;
+		const ok = await this.commandService.executeCommand<boolean>(PARADIS_BOTS_OPEN_COMMAND, botId, { terminal: true });
+		if (ok === true && input !== undefined) {
+			await group.closeEditor(input);
+		}
+		return ok === true;
 	}
 
 	override clearInput(): void {

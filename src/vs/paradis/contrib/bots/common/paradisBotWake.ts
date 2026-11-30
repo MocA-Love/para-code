@@ -68,7 +68,11 @@ export interface IParadisBotWakeClaim {
 }
 
 /** 起こし終えた結果。`retry` は後で試し直す、`drop` は捨てる。 */
-export const PARADIS_BOT_WAKE_OUTCOMES = ['done', 'retry', 'drop'] as const;
+/**
+ * 起こし終えた結果。`wait` は、起動し直した直後で前の会話のペインがまだ現れていない（時間が経てば解ける）ので、待ってから
+ * もう一度起こしに行く。試し直しの回数に数えず、続きの起こし直しも含めて全部の知らせを戻す。
+ */
+export const PARADIS_BOT_WAKE_OUTCOMES = ['done', 'retry', 'drop', 'wait'] as const;
 export type ParadisBotWakeOutcome = typeof PARADIS_BOT_WAKE_OUTCOMES[number];
 
 /** 1 時間あたりの上限の内で、あと何回起こせるか。`times` は起こした時刻。 */

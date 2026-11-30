@@ -30,7 +30,7 @@ import { ParadisBotsService } from './paradisBotsService.js';
 import { paradisBotPaneTokenHash } from './paradisBotPanes.js';
 
 /** 起こせなかった理由（呼んだ側は今のターミナルの経路で起こす）。 */
-export type ParadisBotStructuredChatRefusal = 'not_selected' | 'not_claude' | 'disabled' | 'in_use' | 'no_claude' | 'no_home' | 'failed';
+export type ParadisBotStructuredChatRefusal = 'not_selected' | 'not_claude' | 'disabled' | 'in_use' | 'previous_may_run' | 'previous_may_appear' | 'no_claude' | 'no_home' | 'failed';
 
 export interface IParadisBotStructuredChatsOptions {
 	readonly sessionDeps: IParadisStructuredClaudeDeps;
@@ -79,6 +79,8 @@ export class ParadisBotStructuredChats extends Disposable {
 	private readonly chats = new Map<string, IChat>();
 	/** 起こしている途中の Bot（同じ Bot を 2 つ起こさない）。 */
 	private readonly starting = new Set<string>();
+	/** 落ちた・ログインできずに止めた構造化した会話（{@link takeFallback}）。 */
+	private readonly fallbacks = new Map<string, 'crashed' | 'signIn'>();
 	/** 起こしている途中に止める依頼が来た Bot（起き終わったところで止める）。 */
 	private readonly stopWhileStarting = new Set<string>();
 	/** 要求ごとの帳簿の登録（トークン\n要求 id → 外す口）。 */
@@ -173,6 +175,15 @@ export class ParadisBotStructuredChats extends Disposable {
 			if (!home.ok) {
 				return { ok: false, reason: 'no_home' };
 			}
+			// 前の会話（ターミナルのペイン・応えの無かったペイン・起動し直した直後でまだ現れていないペイン）が動いているかもしれない
+			// 間は起こさない。応えの無かったペインのエージェントが終わったと確かめられたら、その印を外して起こす（#1270 と同じ）
+			if (await this.service.chatRunning(botId)) {
+				// 結び付いた会話があれば今の経路（前に出す依頼）へ。無ければ、前の会話がまだ動いているかもしれない（起動し直した直後で
+				// まだ現れていない・応えの無かったペイン）。その間はターミナルでも起こさない
+				// まだ現れていないペインだけなら時間が経てば解ける（`previous_may_appear`。起こす列は待ってからもう一度起こしに行く）
+				return { ok: false, reason: this.service.chatOpen(botId) ? 'in_use' : this.service.previousChatMayRunOnlyUnappeared(botId) ? 'previous_may_appear' : 'previous_may_run' };
+			}
+			this.service.waiveDetachedChat(botId);
 			const identity = this.service.registerStructuredChild(botId, 'chat');
 			if (identity === undefined) {
 				return { ok: false, reason: !this.service.botsEnabled() ? 'disabled' : this.service.getBot(botId) === undefined ? 'not_selected' : 'in_use' };
@@ -206,20 +217,29 @@ export class ParadisBotStructuredChats extends Disposable {
 					// 会話の記録の場所を、会話の写し（吹き出し・カード）の元として知らせる
 					onSessionId: (sessionId, cwd) => {
 						if (/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(sessionId)) {
+							// ターミナルの経路へ移す・落ちて戻す・眠った後に続けるときに、同じ会話を `--resume` する
+							this.service.noteStructuredChatSession(botId, sessionId);
 							const configDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(env.HOME ?? homedir(), '.claude');
 							const transcriptPath = join(configDir, 'projects', paradisClaudeProjectSlug(cwd ?? launch.cwd), `${sessionId}.jsonl`);
 							requestStore.add(this.requests.publishSession({ token, agent: 'claude', sessionId, transcriptPath }));
 						}
 					},
-					onAuthFailure: () => this.logService.warn('[ParadisBots] Claude Code refused the structured chat with a sign-in or permission error (401/403 or a login message); it was stopped'),
+					onAuthFailure: () => {
+						// 止めた後は、ターミナルの経路で同じ会話を起こす（ログインの画面をターミナルで出す）
+						this.fallbacks.set(botId, 'signIn');
+						this.logService.warn('[ParadisBots] Claude Code refused the structured chat with a sign-in or permission error (401/403 or a login message); it was stopped');
+					},
 					onExit: exit => {
 						if (this.chats.get(botId)?.token === token) {
 							this.chats.delete(botId);
 						}
 						requestStore.dispose();
 						if (!exit.expected) {
+							// 落ちた: 画面が今のターミナルの経路で同じ会話を起こし直す（{@link takeFallback}）
+							this.fallbacks.set(botId, 'crashed');
 							this.logService.info(`[ParadisBots] a structured chat ended by itself (code=${exit.code ?? 'none'}, signal=${exit.signal ?? 'none'})`);
 						}
+						this.service.notifyStructuredChatChanged();
 					},
 				}, undefined, this.options.startupGraceMs);
 			} catch (error) {
@@ -233,6 +253,8 @@ export class ParadisBotStructuredChats extends Disposable {
 				return { ok: false, reason: 'disabled' };
 			}
 			this.chats.set(botId, { botId, token, session, lastActiveAt: this.now() });
+			this.fallbacks.delete(botId);
+			this.service.notifyStructuredChatChanged();
 			if (prompt !== undefined && prompt.trim().length > 0) {
 				session.send(prompt);
 			}
@@ -292,17 +314,44 @@ export class ParadisBotStructuredChats extends Disposable {
 		return this.chats.get(botId)?.token;
 	}
 
+	/** 待っている許可・質問の数と、作業中の回があるか（ターミナルへ移す前に確かめる）。 */
+	busyOf(botId: string): { readonly pending: number; readonly working: boolean } {
+		const session = this.chats.get(botId)?.session;
+		return { pending: session?.requests().length ?? 0, working: session?.isWorking ?? false };
+	}
+
 	/** その Bot の待っている要求。 */
 	requestsOf(botId: string): IParadisStructuredClaudeRequest[] {
 		return this.chats.get(botId)?.session.requests() ?? [];
 	}
 
-	/** 止める（子が終わるまで待つ）。 */
-	async stop(botId: string): Promise<void> {
+	/** 止める（子が終わるまで待つ）。`denyMessage` は待っている許可・質問へ返す拒否の文。 */
+	async stop(botId: string, denyMessage?: string): Promise<void> {
 		const chat = this.chats.get(botId);
 		if (chat !== undefined) {
-			await chat.session.close();
+			await chat.session.close(denyMessage);
 		}
+	}
+
+	/**
+	 * 同じ会話をターミナルの経路へ移すために止める。待っている許可・質問は拒否で返し（ターミナルで聞き直される）、子が終わったのを
+	 * 確かめてから true を返す（同じ会話を 2 つ動かさない。#1270 と同じ守り）。会話の id は控えてあるので、呼んだ側が `--resume` で
+	 * 起こす。開いていなければ true（移せる）。
+	 */
+	async moveToTerminal(botId: string): Promise<boolean> {
+		if (this.starting.has(botId)) {
+			return false;
+		}
+		await this.stop(botId, 'The user moved this conversation to the terminal. Ask again there if it is still needed.');
+		this.fallbacks.delete(botId);
+		return !this.chats.has(botId);
+	}
+
+	/** 構造化した会話が落ちた・ログインできずに止めたなら、その理由を 1 回だけ返す（画面がターミナルの経路で起こし直す）。 */
+	takeFallback(botId: string): 'crashed' | 'signIn' | undefined {
+		const reason = this.fallbacks.get(botId);
+		this.fallbacks.delete(botId);
+		return reason;
 	}
 
 	/** 何もしないまま {@link idleMs} が過ぎた会話を止める（眠る。次は同じ会話の id で続ける）。待っている要求は拒否で返る。 */

@@ -7,6 +7,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
@@ -77,6 +78,7 @@ suite('Paradis bots page overlay', () => {
 		const sendFails = { value: false };
 		const snapshotGone = { value: false };
 		const structuredAvailable = { value: true };
+		const chatBusy = { value: false };
 		const updateFails = { value: false };
 		const calls: string[] = [];
 		const confirms: IParadisConfirmation[] = [];
@@ -85,6 +87,7 @@ suite('Paradis bots page overlay', () => {
 		const botsChanged = disposables.add(new Emitter<void>());
 		instantiation.stub(IParadisBotsService, {
 			get snapshot() { return { revision: 1, readOnly: false, bots, ...(structuredAvailable.value ? { structuredChatAvailable: true } : {}) }; },
+			chatBusy: async () => chatBusy.value,
 			onDidChange: botsChanged.event,
 			onDidRequestStop: Event.None,
 			listItems: async () => items,
@@ -117,6 +120,8 @@ suite('Paradis bots page overlay', () => {
 		} as Partial<IParadisHumanAskService> as IParadisHumanAskService);
 		instantiation.stub(IParadisDialogService, { confirm: async (confirmation: IParadisConfirmation) => { confirms.push(confirmation); return { confirmed: true }; } } as unknown as IParadisDialogService);
 		instantiation.stub(IContextViewService, {});
+		const commands: string[] = [];
+		instantiation.stub(ICommandService, { executeCommand: async (id: string, ...args: unknown[]) => { commands.push(`${id} ${args.map(arg => JSON.stringify(arg)).join(' ')}`); return true; } } as unknown as ICommandService);
 		let draftTaken = false;
 		const headerChanged = disposables.add(new Emitter<number>());
 		const headerCalls: string[] = [];
@@ -189,7 +194,7 @@ suite('Paradis bots page overlay', () => {
 		instantiation.stub(IStorageService, storage ?? disposables.add(new InMemoryStorageService()));
 		const container = document.createElement('div');
 		const page = disposables.add(instantiation.createInstance(ParadisBotPage, container, resolver, patrol, measureClamp));
-		return { structuredAvailable, groupsSnapshot, groupsChanged, container, page, configuration, panes, patrolPanes, changed, answered, disposables, snapshotGone, updateFails, sendFails, warnings, failAnswer, calls, confirms, files, bots, botsChanged, statuses, chatShown: () => { draftTaken = true; }, headerCalls, chatCalls, guides, personas, setHeader: (value: typeof header) => { header = value; headerChanged.fire(1); }, setChatActive: (id: number, active: boolean) => { if (active) { chatActive.add(id); } else { chatActive.delete(id); } chatActiveChanged.fire(id); } };
+		return { chatBusy, commands, structuredAvailable, groupsSnapshot, groupsChanged, container, page, configuration, panes, patrolPanes, changed, answered, disposables, snapshotGone, updateFails, sendFails, warnings, failAnswer, calls, confirms, files, bots, botsChanged, statuses, chatShown: () => { draftTaken = true; }, headerCalls, chatCalls, guides, personas, setHeader: (value: typeof header) => { header = value; headerChanged.fire(1); }, setChatActive: (id: number, active: boolean) => { if (active) { chatActive.add(id); } else { chatActive.delete(id); } chatActiveChanged.fire(id); } };
 	}
 
 	const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -747,6 +752,46 @@ suite('Paradis bots page overlay', () => {
 			patrolGuide: undefined,
 			cleared: undefined,
 			calls: ['pin 1 true', 'pin 1 true'],
+		});
+	});
+
+	test('構造化した会話を選んだ Bot がターミナルで動いているとき、見出しの「吹き出し」は同じ会話を構造化した会話へ移す。作業中・答え待ちなら確かめ、矢印キーでは移さず、吹き出しの表示では移さない（使えない版では今までどおり）', async () => {
+		const run = async (options: { readonly available: boolean; readonly busy?: boolean; readonly confirm?: boolean; readonly chatShown?: boolean; readonly arrow?: boolean }) => {
+			const { container, page, commands, structuredAvailable, bots, chatCalls, chatBusy, confirms, setChatActive } = setup();
+			structuredAvailable.value = options.available;
+			chatBusy.value = options.busy === true;
+			bots.splice(0, bots.length, { ...bots[0], structuredChat: true, agent: 'claude' });
+			page.setInstance(1);
+			await settle();
+			if (options.chatShown === true) {
+				setChatActive(1, true);
+			}
+			const before = chatCalls.length;
+			const option = container.getElementsByClassName('paradis-bot-page-view-option')[0] as HTMLElement;
+			if (options.arrow === true) {
+				container.getElementsByClassName('paradis-bot-page-view')[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37, bubbles: true }));
+			} else {
+				option.click();
+			}
+			await settle();
+			await settle();
+			return { commands: [...commands], confirms: confirms.map(confirmation => confirmation.message), pinned: chatCalls.slice(before).filter(call => call.startsWith('pin')).length > 0 };
+		};
+		assert.deepStrictEqual({
+			idle: await run({ available: true }),
+			busy: await run({ available: true, busy: true }),
+			arrow: await run({ available: true, arrow: true }),
+			alreadyChat: await run({ available: true, chatShown: true }),
+			unavailable: await run({ available: false }),
+		}, {
+			// 待機中・眠っているときは確かめずに移す
+			idle: { commands: ['paradis.bots.moveToStructured "release"'], confirms: [], pinned: false },
+			// 作業中・答え待ちは「作業中の回が止まります」を確かめてから
+			busy: { commands: ['paradis.bots.moveToStructured "release"'], confirms: ['作業中の回が止まります。吹き出しへ移しますか?'], pinned: false },
+			// 矢印キーは選ぶ物を動かすだけ（Enter・Space・クリックで決める）
+			arrow: { commands: [], confirms: [], pinned: false },
+			alreadyChat: { commands: [], confirms: [], pinned: false },
+			unavailable: { commands: [], confirms: [], pinned: true },
 		});
 	});
 

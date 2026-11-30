@@ -147,6 +147,32 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.result('ownerSnooze', [uid, until]);
 	}
 
+	moveStructuredChatToTerminal(botId: string): Promise<boolean> {
+		return this.value('moveStructuredChatToTerminal', [botId], false);
+	}
+
+	previousChatMayRun(botId: string): Promise<boolean> {
+		return this.value('previousChatMayRun', [botId], true);
+	}
+
+	chatBusy(botId: string): Promise<boolean> {
+		// 確かめられなければ作業中とみなす（確かめを出す側に倒す）
+		return this.value('chatBusy', [botId], true);
+	}
+
+	structuredChatBusy(botId: string): Promise<{ readonly pending: number; readonly working: boolean }> {
+		return this.value('structuredChatBusy', [botId], { pending: 1, working: true });
+	}
+
+	chatRunning(botId: string): Promise<boolean> {
+		// 確かめられなければ動いているとみなす（同じ会話を 2 つ動かさない）
+		return this.value('chatRunning', [botId], true);
+	}
+
+	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined> {
+		return this.value<'crashed' | 'signIn' | undefined>('takeStructuredChatFallback', [botId], undefined);
+	}
+
 	structuredChatToken(botId: string): Promise<string | undefined> {
 		return this.value<string | undefined>('structuredChatToken', [botId], undefined);
 	}

@@ -17,7 +17,7 @@
 //   道具からの起動は利用者のフォーカスを奪わず（裏のタブ）、削除は利用者の確認を通す。
 
 import { IStorageService, StorageScope } from '../../../../platform/storage/common/storage.js';
-import { paradisBotLaunchShowsChat, PARADIS_BOT_VIEWS_STORAGE_KEY } from '../common/paradisBotPageModel.js';
+import { paradisBotLaunchShowsChat, paradisBotUsesStructuredChat, PARADIS_BOT_VIEWS_STORAGE_KEY } from '../common/paradisBotPageModel.js';
 import { getActiveWindow } from '../../../../base/browser/dom.js';
 import { Event } from '../../../../base/common/event.js';
 import { RunOnceScheduler, timeout } from '../../../../base/common/async.js';
@@ -45,7 +45,7 @@ import { IParadisAgentChatService } from '../../agentChat/browser/paradisAgentCh
 import { IParadisDialogService, paradisNotifyConfirmation } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisBotChangeDetail } from '../browser/paradisBotChangeDetail.js';
-import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
+import { PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
 import { paradisRevealNotifiedPane } from '../../notifications/electron-browser/paradisNotificationReveal.js';
 import { paradisBotInstancesInWindow, paradisBotPaneTokenHashInWindow, paradisBotShutdownInstancesInWindow, paradisFindBotPane } from '../browser/paradisBotPaneHash.js';
 import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
@@ -105,6 +105,8 @@ export interface IParadisOpenBotOptions {
 	readonly read?: boolean;
 	/** 眠った会話の入力欄から話しかけた文。続けて起こした会話の最初の指示にする。 */
 	readonly prompt?: string;
+	/** 構造化した会話を選んだ Bot でも、今のターミナルの経路で起こす（ターミナルへ移す・構造化した会話が落ちて戻す）。 */
+	readonly terminal?: boolean;
 }
 
 /**
@@ -181,11 +183,22 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 			return { ok: true, state: 'sleeping', focused: true };
 		}
 		// 会話を構造化して受け取る Bot（試験中・Bot の設定で選んだ Claude Code の Bot だけ）。shared process が Agent SDK で起こし、
-		// 吹き出しのエディタで見せる（入力とカードの配線は次の段）。起こせなければ今のターミナルの経路で起こす
-		if (summary?.structuredChat === true && summary.agent === 'claude') {
+		// 吹き出しのエディタで見せる。見出しでターミナルを選んだ Bot・ターミナルを頼まれたときは今の経路。起こせなければ今のターミナルの経路で起こす
+		if (summary !== undefined && paradisBotUsesStructuredChat(summary, botsService.snapshot.structuredChatAvailable === true, paradisBotLaunchShowsChat(storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION), botId), options.terminal === true)) {
 			const structured = await botsService.startStructuredChat(botId, paradisBotFirstPrompt(options, summary.sleeping === true));
 			// `in_use` は、構造化した会話が開いているときだけこのエディタで見せる。ターミナルの会話が Bot を持っている（会話の途中で
 			// スイッチを入れた・別のウィンドウ）なら、今の経路（前に出す依頼）へ進む
+			// 前の会話がまだ動いているかもしれない（起動し直した直後でまだ現れていないペイン・応えの無かったペイン）。ターミナルでも
+			// 起こさない（同じ会話を 2 つ動かさない。#1270 と同じ）
+			// まだ現れていないペインだけなら時間が経てば解ける（`previous_may_appear`。起こす列は捨てずに待ってからもう一度起こしに行く）。
+			// 利用者の操作が無い起こし方（`fromAgent`）では知らせない
+			if (!structured.ok && (structured.reason === 'previous_may_run' || structured.reason === 'previous_may_appear')) {
+				if (!fromAgent) {
+					// allow-any-unicode-next-line
+					notificationService.info(localize('paradisBots.previousMayRun', "前の会話がまだ動いているかもしれません。少し待ってから、もう一度話しかけてください。"));
+				}
+				return { ok: false, error: structured.reason === 'previous_may_appear' ? 'previous_may_appear' : 'detached_alive' };
+			}
 			if (structured.ok || (structured.reason === 'in_use' && await botsService.structuredChatToken(botId) !== undefined)) {
 				if (!fromAgent) {
 					await editorService.openEditor(ParadisBotSleepingChatEditorInput.getOrCreate(instantiationService, botId), { pinned: true });
@@ -257,6 +270,9 @@ async function paradisConfirmRestartDetachedBot(paradisDialogService: IParadisDi
 	return confirmed;
 }
 
+/** ターミナルの会話を構造化した会話へ移すときに、ターミナルのペインが外れるのを待つ上限。 */
+const MOVE_TO_STRUCTURED_WAIT_MS = 10_000;
+
 /** 閉じたペインの結び付けが shared process で外れる（TerminalExit が届く）のを待つ。 */
 async function paradisWaitForBotChatRelease(botsService: IParadisBotsService, botId: string): Promise<void> {
 	const deadline = Date.now() + RELEASE_WAIT_MS;
@@ -267,6 +283,64 @@ async function paradisWaitForBotChatRelease(botsService: IParadisBotsService, bo
 		}
 		await new Promise(resolve => setTimeout(resolve, 150));
 	}
+}
+
+/**
+ * ターミナルで動いている Bot の会話を、同じ会話のまま構造化した会話へ移す（見出しの「吹き出し」）。ターミナルのペインを止めて、
+ * 会話の結び付けが外れた（エージェントが終わった）のを確かめてから構造化して起こす。外れなければ起こさない（同じ会話を 2 つ
+ * 動かさない。#1270 と同じ守り。shared process の側も、会話のペインが結び付いている間は構造化した会話を起こさない）。
+ */
+registerAction2(class extends Action2 {
+	constructor() {
+		super({ id: PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, title: localize2('paradisBots.moveToStructured', "Move Bot Conversation to Chat"), f1: false });
+	}
+	async run(accessor: ServicesAccessor, botId: unknown): Promise<boolean> {
+		if (typeof botId !== 'string' || botId.length === 0) {
+			return false;
+		}
+		const botsService = accessor.get(IParadisBotsService);
+		const notificationService = accessor.get(INotificationService);
+		const instantiationService = accessor.get(IInstantiationService);
+		// 移している途中にもう一度頼まれても断る（2 回目が起動の途中で断られて、違う案内を出さないように）
+		if (movingToStructured.has(botId)) {
+			return false;
+		}
+		movingToStructured.add(botId);
+		try {
+			return await moveToStructured(botsService, notificationService, instantiationService, botId);
+		} finally {
+			movingToStructured.delete(botId);
+		}
+	}
+});
+
+/** 構造化した会話へ移している途中の Bot。 */
+const movingToStructured = new Set<string>();
+
+/**
+ * ターミナルの会話を止め、会話が動いていない（結び付いたペイン・応えの無かったペイン・起動し直した直後でまだ現れていないペインの
+ * どれも無い。応えの無かったペインはエージェントが終わったと確かめられたとき）のを確かめてから、構造化した会話で起こす。確かめられ
+ * なければ起こさない（#1270 と同じ）。
+ */
+async function moveToStructured(botsService: IParadisBotsService, notificationService: INotificationService, instantiationService: IInstantiationService, botId: string): Promise<boolean> {
+	// 前の会話が動いているかもしれないなら、今のターミナルの会話を止めずに断る（止めてから断ると会話が眠ったままになる）
+	if (await botsService.previousChatMayRun(botId)) {
+		// allow-any-unicode-next-line
+		notificationService.info(localize('paradisBots.moveToStructuredPreviousMayRun', "前の会話がまだ動いているかもしれないので、吹き出しへ移しませんでした。少し待ってから、もう一度選んでください。"));
+		return false;
+	}
+	await botsService.requestStop(botId);
+	const deadline = Date.now() + MOVE_TO_STRUCTURED_WAIT_MS;
+	while (await botsService.chatRunning(botId) && Date.now() < deadline) {
+		await new Promise(resolve => setTimeout(resolve, 150));
+	}
+	if (await botsService.chatRunning(botId)) {
+		// allow-any-unicode-next-line
+		notificationService.warn(localize('paradisBots.moveToStructuredNotStopped', "前の会話がまだ動いているかもしれないので、吹き出しへ移しませんでした。ターミナルを閉じてから、もう一度選んでください。"));
+		return false;
+	}
+	const result = await instantiationService.invokeFunction(paradisOpenBot, botId, false, {});
+	return result.ok;
 }
 
 registerAction2(class extends Action2 {
@@ -283,6 +357,7 @@ registerAction2(class extends Action2 {
 			...(given.greet === true ? { greet: true } : {}),
 			...(given.read === true ? { read: true } : {}),
 			...(typeof given.prompt === 'string' ? { prompt: given.prompt } : {}),
+			...(given.terminal === true ? { terminal: true } : {}),
 		});
 		if (!result.ok && result.error === 'already_open') {
 			// allow-any-unicode-next-line
@@ -290,7 +365,7 @@ registerAction2(class extends Action2 {
 			return false;
 		}
 		// 前の会話のエージェントがまだ動いているかもしれず、利用者が起こし直さなかった（確かめの画面で答えた）
-		if (!result.ok && result.error === 'detached_alive') {
+		if (!result.ok && (result.error === 'detached_alive' || result.error === 'previous_may_appear')) {
 			return false;
 		}
 		if (!result.ok && result.error === 'launching') {
@@ -351,7 +426,8 @@ class ParadisBotsWindowChannel implements IServerChannel {
 				: result.error === 'already_open' ? 'This bot is already open in another Para Code window. A bot has one chat at a time.'
 					: result.error === 'launching' ? 'This bot is starting in another Para Code window. Wait for it.'
 						: result.error === 'detached_alive' ? 'The previous agent of this bot may still be running in a pane that did not answer. Ask the user to open that pane or to stop it and start the bot again from Para Code.'
-							: result.error;
+							: result.error === 'previous_may_appear' ? 'Para Code restarted a moment ago and the previous chat of this bot has not reappeared yet. Try again in about two minutes.'
+								: result.error;
 			return { ok: false, error };
 		}
 		return { ok: true, data: { state: result.state } };
@@ -804,7 +880,8 @@ class ParadisBotsWindowWorker extends Disposable {
 			});
 			if (!drafting) {
 				const result = await this.instantiationService.invokeFunction(paradisOpenBot, claim.botId, true, { prompt: claim.prompt });
-				outcome = result.ok ? 'done' : result.error === 'detached_alive' || result.error === 'remote' ? 'drop' : 'retry';
+				// まだ現れていない前の会話のペインを待っている（起動し直してから 2 分で解ける）: 捨てず、回数にも数えずに待ってからもう一度
+				outcome = result.ok ? 'done' : result.error === 'previous_may_appear' ? 'wait' : result.error === 'detached_alive' || result.error === 'remote' ? 'drop' : 'retry';
 				if (!result.ok) {
 					this.logService.info(`[paradisBots] could not wake a bot now (${result.error})`);
 				}

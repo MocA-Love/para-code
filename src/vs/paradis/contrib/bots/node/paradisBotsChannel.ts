@@ -60,6 +60,12 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 				return id !== undefined && text !== undefined && (this.structuredChats?.send(id, text) ?? false);
 			}
 			case 'stopStructuredChat': return id !== undefined ? this.structuredChats?.stop(id) : undefined;
+			case 'moveStructuredChatToTerminal': return id !== undefined && this.structuredChats !== undefined ? this.structuredChats.moveToTerminal(id) : true;
+			case 'chatRunning': return id !== undefined && service.chatRunning(id);
+			case 'chatBusy': return id !== undefined && service.chatBusy(id);
+			case 'previousChatMayRun': return id === undefined || service.previousChatMayRun(id);
+			case 'structuredChatBusy': return id !== undefined ? (this.structuredChats?.busyOf(id) ?? { pending: 0, working: false }) : { pending: 0, working: false };
+			case 'takeStructuredChatFallback': return id !== undefined ? this.structuredChats?.takeFallback(id) : undefined;
 			case 'interruptStructuredChat': return id !== undefined ? this.structuredChats?.interrupt(id) : undefined;
 			case 'structuredChatToken': return id !== undefined ? this.structuredChats?.tokenOf(id) : undefined;
 			case 'isStructuredChatOpen': return id !== undefined && (this.structuredChats?.isOpen(id) ?? false);

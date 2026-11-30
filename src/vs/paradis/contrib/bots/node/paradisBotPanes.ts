@@ -281,6 +281,22 @@ export class ParadisBotPanes {
 		return this.sessions.get(botId);
 	}
 
+	/**
+	 * 構造化した会話（ペインを持たない子）の会話の id を、その Bot の最後の会話として控える（ターミナルの経路へ移す・眠った後に
+	 * 続けるときの `--resume <id>`）。ペインの会話は hook から控えるが、構造化した会話は SDK の `system/init` から控える。
+	 */
+	rememberChatSession(botId: string, agent: string, sessionId: string, now: number): void {
+		if (!SESSION_ID_PATTERN.test(sessionId)) {
+			return;
+		}
+		const previous = this.sessions.get(botId);
+		if (previous?.sessionId === sessionId && previous.agent === agent) {
+			return;
+		}
+		this.sessions.set(botId, { botId, agent, sessionId, at: now });
+		this.onDidChangeRemembered();
+	}
+
 	/** その Bot の最後の会話を忘れる（Bot を消した・エージェントを変えた・続けられなかった）。忘れたら true。 */
 	forgetChatSession(botId: string): boolean {
 		if (!this.sessions.delete(botId)) {
@@ -313,6 +329,12 @@ export class ParadisBotPanes {
 	/** 保存する結び付け（古い順）。 */
 	rememberedPanes(): IParadisBotPaneRecord[] {
 		return [...this.remembered.values()];
+	}
+
+	/** 保存した会話の結び付けのうち、まだどのウィンドウにも現れていない（結び付いても、応えの無かったペインにもなっていない）もの。 */
+	unappearedChatsOf(botId: string): IParadisBotPaneRecord[] {
+		const appeared = new Set([...this.panes.keys(), ...this.detached.keys()].map(token => paradisBotPaneTokenHash(token)));
+		return [...this.remembered.values()].filter(record => record.botId === botId && record.purpose === 'chat' && !appeared.has(record.hash));
 	}
 
 	/**

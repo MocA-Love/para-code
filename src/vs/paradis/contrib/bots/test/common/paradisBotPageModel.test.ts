@@ -11,7 +11,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import type { ParadisBotGithubStatus } from '../../common/paradisBotGithub.js';
 import { IParadisBotItem } from '../../common/paradisBotItems.js';
 import type { IParadisBotSummary } from '../../common/paradisBotsApi.js';
-import { paradisBotChatGuide, paradisBotGithubStatusText, paradisBotItemEventLabel, paradisBotItemGroups, paradisBotItemStatusLabel, paradisBotLaunchShowsChat, paradisBotStripHeader, paradisBotSuggestionText, paradisBotViewsParse, paradisBotViewsStringify } from '../../common/paradisBotPageModel.js';
+import { paradisBotChatGuide, paradisBotGithubStatusText, paradisBotItemEventLabel, paradisBotItemGroups, paradisBotItemStatusLabel, paradisBotLaunchShowsChat, paradisBotStripHeader, paradisBotSuggestionText, paradisBotViewsParse, paradisBotViewsStringify, paradisBotUsesStructuredChat } from '../../common/paradisBotPageModel.js';
 
 function item(number: number, patch: Partial<IParadisBotItem> = {}): IParadisBotItem {
 	return {
@@ -161,5 +161,18 @@ suite('Paradis bots page', () => {
 			paradisBotLaunchShowsChat(undefined, 'release'),
 			paradisBotLaunchShowsChat('{', 'release'),
 		], [false, true, true, true, true]);
+	});
+
+	test('構造化した会話で起こすのは、選んだ Claude Code の Bot で、この版で使え、見出しでターミナルを選んでおらず、ターミナルを頼まれていないときだけ', () => {
+		const bot = { structuredChat: true, agent: 'claude' };
+		assert.deepStrictEqual([
+			paradisBotUsesStructuredChat(bot, true, true, false),
+			paradisBotUsesStructuredChat({ ...bot, structuredChat: false }, true, true, false),
+			paradisBotUsesStructuredChat({ ...bot, agent: 'codex' }, true, true, false),
+			paradisBotUsesStructuredChat(bot, false, true, false),
+			paradisBotUsesStructuredChat(bot, true, false, false),
+			paradisBotUsesStructuredChat(bot, true, true, true),
+			paradisBotUsesStructuredChat(undefined, true, true, false),
+		], [true, false, false, false, false, false, false]);
 	});
 });
