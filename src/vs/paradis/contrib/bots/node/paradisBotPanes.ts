@@ -331,6 +331,12 @@ export class ParadisBotPanes {
 		return [...this.remembered.values()];
 	}
 
+	/** 保存した会話の結び付けのうち、まだどのウィンドウにも現れていない（結び付いても、応えの無かったペインにもなっていない）もの。 */
+	unappearedChatsOf(botId: string): IParadisBotPaneRecord[] {
+		const appeared = new Set([...this.panes.keys(), ...this.detached.keys()].map(token => paradisBotPaneTokenHash(token)));
+		return [...this.remembered.values()].filter(record => record.botId === botId && record.purpose === 'chat' && !appeared.has(record.hash));
+	}
+
 	/**
 	 * 起動し直した後に現れたペイン。保存した結び付けがあり、その Bot がまだあれば結び付けを戻して Bot の id を返す。
 	 * もう結び付いているペインは今の Bot の id を返す。

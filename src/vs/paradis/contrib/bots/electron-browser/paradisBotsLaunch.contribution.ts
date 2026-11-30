@@ -319,6 +319,12 @@ const movingToStructured = new Set<string>();
  * なければ起こさない（#1270 と同じ）。
  */
 async function moveToStructured(botsService: IParadisBotsService, notificationService: INotificationService, instantiationService: IInstantiationService, botId: string): Promise<boolean> {
+	// 前の会話が動いているかもしれないなら、今のターミナルの会話を止めずに断る（止めてから断ると会話が眠ったままになる）
+	if (await botsService.previousChatMayRun(botId)) {
+		// allow-any-unicode-next-line
+		notificationService.info(localize('paradisBots.moveToStructuredPreviousMayRun', "前の会話がまだ動いているかもしれないので、吹き出しへ移しませんでした。少し待ってから、もう一度選んでください。"));
+		return false;
+	}
 	await botsService.requestStop(botId);
 	const deadline = Date.now() + MOVE_TO_STRUCTURED_WAIT_MS;
 	while (await botsService.chatRunning(botId) && Date.now() < deadline) {

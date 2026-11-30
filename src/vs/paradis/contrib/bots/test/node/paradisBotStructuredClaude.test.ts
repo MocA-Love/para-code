@@ -24,7 +24,7 @@ import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskL
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
-import { ParadisBotPanes } from '../../node/paradisBotPanes.js';
+import { ParadisBotPanes, paradisBotPaneTokenHash } from '../../node/paradisBotPanes.js';
 import { ParadisStructuredClaudeSession, paradisIsClaudeAuthFailure, paradisStructuredClaudeModelOptions, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
@@ -459,7 +459,12 @@ suite('Paradis bot structured Claude chats', () => {
 		const panes = (h.service as unknown as { readonly panes: ParadisBotPanes }).panes;
 		// 起動し直した直後: 保存した会話のペインがまだどのウィンドウにも現れていない
 		panes.loadRemembered([{ hash: 'a'.repeat(64), botId: h.botId, purpose: 'chat', boundAt: 1 }]);
-		const restoring = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
+		const restoring = [await h.service.chatRunning(h.botId), h.service.previousChatMayRun(h.botId), await h.chats.start(h.botId)];
+		// 現れた（結び付いた）ペインの保存は「まだ現れていない」に数えない
+		panes.loadRemembered([{ hash: paradisBotPaneTokenHash('pane-shown'), botId: h.botId, purpose: 'chat', boundAt: 1 }]);
+		assert.strictEqual(panes.restore('pane-shown', () => true, h.clock.now), h.botId);
+		const appeared = h.service.previousChatMayRun(h.botId);
+		panes.release('pane-shown');
 		// 復元を待つ間（2 分）を過ぎても現れなければ、もう閉じたものとみなす
 		h.clock.now += 2 * 60_000;
 		const afterGrace = await h.service.chatRunning(h.botId);
@@ -469,13 +474,14 @@ suite('Paradis bot structured Claude chats', () => {
 		assert.ok(h.service.reportLaunch(launchId, 'pane-old'));
 		panes.detachChat(h.botId);
 		alive.set('pane-old', undefined);
-		const unknown = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
+		const unknown = [await h.service.chatRunning(h.botId), h.service.previousChatMayRun(h.botId), await h.chats.start(h.botId)];
 		alive.set('pane-old', false);
 		const ended = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
-		assert.deepStrictEqual({ restoring, afterGrace, unknown, ended }, {
-			restoring: [true, { ok: false, reason: 'previous_may_run' }],
+		assert.deepStrictEqual({ restoring, appeared, afterGrace, unknown, ended }, {
+			restoring: [true, true, { ok: false, reason: 'previous_may_run' }],
+			appeared: false,
 			afterGrace: false,
-			unknown: [true, { ok: false, reason: 'previous_may_run' }],
+			unknown: [true, true, { ok: false, reason: 'previous_may_run' }],
 			ended: [false, { ok: true }],
 		});
 		await h.chats.stop(h.botId);

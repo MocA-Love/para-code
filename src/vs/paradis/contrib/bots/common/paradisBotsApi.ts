@@ -319,6 +319,8 @@ export interface IParadisBotsService {
 	moveStructuredChatToTerminal(botId: string): Promise<boolean>;
 	/** 構造化した会話が落ちた・ログインできずに止めたなら、その理由（1 回だけ返す）。 */
 	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined>;
+	/** 今結び付いている会話のほかに、前の会話が動いているかもしれないか（移す前に確かめ、そうなら今の会話を止めない）。 */
+	previousChatMayRun(botId: string): Promise<boolean>;
 	/** その Bot の会話が作業中・許可や質問を待っている・起動中か（ターミナルの会話を移す前に確かめる）。 */
 	chatBusy(botId: string): Promise<boolean>;
 	/** 構造化した会話が待っている許可・質問の数と、作業中の回があるか（ターミナルへ移す前に確かめる）。 */

@@ -151,6 +151,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.value('moveStructuredChatToTerminal', [botId], false);
 	}
 
+	previousChatMayRun(botId: string): Promise<boolean> {
+		return this.value('previousChatMayRun', [botId], true);
+	}
+
 	chatBusy(botId: string): Promise<boolean> {
 		// 確かめられなければ作業中とみなす（確かめを出す側に倒す）
 		return this.value('chatBusy', [botId], true);

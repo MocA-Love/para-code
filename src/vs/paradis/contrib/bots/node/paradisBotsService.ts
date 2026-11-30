@@ -1162,7 +1162,15 @@ export class ParadisBotsService extends Disposable {
 	 * （同じ会話を 2 つ動かさない。#1297 のレビュー M1）。その後も現れない保存はもう閉じたものとみなす。
 	 */
 	private chatPaneMayStillAppear(botId: string): boolean {
-		return this.now() - this.startedAt < PARADIS_BOT_RESTORE_GRACE_MS && this.panes.rememberedPanes().some(record => record.botId === botId && record.purpose === 'chat');
+		return this.now() - this.startedAt < PARADIS_BOT_RESTORE_GRACE_MS && this.panes.unappearedChatsOf(botId).length > 0;
+	}
+
+	/**
+	 * 今結び付いている会話のほかに、前の会話が動いているかもしれない（起動し直した直後でまだ現れていないペイン・応えの無かった
+	 * ペイン）。ターミナルの会話を構造化した会話へ移す前に確かめ、そうなら今の会話を止めずに断る。
+	 */
+	previousChatMayRun(botId: string): boolean {
+		return this.chatPaneMayStillAppear(botId) || this.panes.uncheckedDetachedTokensOf(botId).length > 0;
 	}
 
 	/** 応えの無かった会話のペインのエージェントが終わったと確かめた（{@link chatRunning} が false）。次の会話を起こしてよい。 */
