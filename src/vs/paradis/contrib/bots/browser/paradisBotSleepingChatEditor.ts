@@ -172,6 +172,7 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	private readonly pageHost: IParadisBotPageSleepingHost = {
 		// 構造化した会話が開いていれば、同じ会話のままターミナルへ移す（止めて、止まったのを確かめてから `--resume` で起こす）
 		wakeToTerminal: async () => this.structuredToken !== undefined ? this.moveToTerminal() : await this.wake(undefined) === undefined,
+		structuredOpen: () => this.structuredToken !== undefined,
 		didChangeTab: () => this.update(),
 		insertDraft: text => this.view.value?.insertDraft(text) !== undefined,
 		// 眠っている間は台帳の 1 行（「眠っています」）。長い文にすると狭い幅で名前が先に切れる。話しかけると起きることは
@@ -386,10 +387,12 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 
 	/** 同じ会話を今のターミナルの経路で起こし（`--resume`）、Bot のページへ替えてこのタブを閉じる。 */
 	private async openInTerminal(botId: string): Promise<boolean> {
+		// 開いたターミナルが前に出ると、このエディタは入力を外される（clearInput）。閉じるタブとグループは先に控える
 		const input = this.input;
+		const group = this.group;
 		const ok = await this.commandService.executeCommand<boolean>(PARADIS_BOTS_OPEN_COMMAND, botId, { terminal: true });
-		if (ok === true && input !== undefined && this.botId === botId) {
-			await this.group.closeEditor(input);
+		if (ok === true && input !== undefined) {
+			await group.closeEditor(input);
 		}
 		return ok === true;
 	}

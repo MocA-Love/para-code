@@ -88,6 +88,8 @@ export interface IParadisBotPageSleepingHost {
 	status(): string | undefined;
 	/** 会話・項目・ファイル・設定のタブを替えた（会話のタブへ戻ったら、起きた会話のタブを閉じ直す）。 */
 	didChangeTab?(): void;
+	/** 構造化した会話が開いている（「ターミナル」は起こすのではなく、同じ会話をターミナルへ移す）。 */
+	structuredOpen?(): boolean;
 }
 
 let botPageFactory: ((container: HTMLElement) => ParadisBotPage) | undefined;
@@ -607,6 +609,9 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 						this.rememberView(previous);
 					}
 				});
+			} else {
+				// 吹き出しを選んだ: 次に起こすときは吹き出しで（構造化した会話を選んだ Bot なら構造化した会話で）起こす
+				this.rememberView('chat');
 			}
 			return;
 		}
@@ -757,7 +762,9 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		for (const [view, button] of this.viewButtons) {
 			// 眠った会話の「ターミナル」は、押すと起こすと読み上げでも分かるようにする
 			button.setAttribute('aria-label', view === 'terminal' && this.sleepingHost !== undefined
-				? localize('paradis.botPage.viewWakeLabel', "ターミナル（押すと起こして開きます）")
+				? (this.sleepingHost.structuredOpen?.() === true
+					? localize('paradis.botPage.viewMoveLabel', "ターミナル（押すと同じ会話をターミナルへ移します）")
+					: localize('paradis.botPage.viewWakeLabel', "ターミナル（押すと起こして開きます）"))
 				: view === 'terminal' ? localize('paradis.botPage.view.terminal', "ターミナル") : localize('paradis.botPage.view.chat', "吹き出し"));
 			button.setAttribute('aria-checked', String(view === shown));
 			button.tabIndex = view === shown ? 0 : -1;

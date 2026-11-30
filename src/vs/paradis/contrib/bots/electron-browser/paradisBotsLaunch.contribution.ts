@@ -260,6 +260,9 @@ async function paradisConfirmRestartDetachedBot(paradisDialogService: IParadisDi
 }
 
 /** 閉じたペインの結び付けが shared process で外れる（TerminalExit が届く）のを待つ。 */
+/** ターミナルの会話を構造化した会話へ移すときに、ターミナルのペインが外れるのを待つ上限。 */
+const MOVE_TO_STRUCTURED_WAIT_MS = 10_000;
+
 async function paradisWaitForBotChatRelease(botsService: IParadisBotsService, botId: string): Promise<void> {
 	const deadline = Date.now() + RELEASE_WAIT_MS;
 	while (Date.now() < deadline) {
@@ -288,8 +291,12 @@ registerAction2(class extends Action2 {
 		const notificationService = accessor.get(INotificationService);
 		const instantiationService = accessor.get(IInstantiationService);
 		await botsService.requestStop(botId);
-		await paradisWaitForBotChatRelease(botsService, botId);
-		if ((await botsService.paneHashesOf(botId, 'chat')).length > 0) {
+		// 会話のペインの結び付けが外れる（ウィンドウがペインを閉じ、エージェントが終わる）まで待つ
+		const deadline = Date.now() + MOVE_TO_STRUCTURED_WAIT_MS;
+		while (await botsService.chatRunning(botId) && Date.now() < deadline) {
+			await new Promise(resolve => setTimeout(resolve, 150));
+		}
+		if (await botsService.chatRunning(botId)) {
 			// allow-any-unicode-next-line
 			notificationService.warn(localize('paradisBots.moveToStructuredNotStopped', "ターミナルの会話を止められなかったので、吹き出しへ移しませんでした。ターミナルを閉じてから、もう一度選んでください。"));
 			return false;

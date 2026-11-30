@@ -1129,6 +1129,14 @@ export class ParadisBotsService extends Disposable {
 		])];
 	}
 
+	/**
+	 * その Bot の会話が、今ペインか構造化した子で動いているか（結び付いた会話・起動中の番号・応えの無かったペイン）。保存しただけで
+	 * まだ現れていない結び付けは数えない。ターミナルと構造化した会話を切り替えるときに、前の側が終わったのを確かめるのに使う。
+	 */
+	chatRunning(botId: string): boolean {
+		return this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.detachedTokensOf(botId).length > 0;
+	}
+
 	/** すべての Bot のペインのトークンの SHA-256（Bot の機能をオフにしたとき、ウィンドウが Bot のペインを閉じるのに使う）。 */
 	allPaneHashes(): string[] {
 		return [...new Set(this.bots.bots.flatMap(bot => this.paneHashesOf(bot.id)))];

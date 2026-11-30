@@ -412,9 +412,12 @@ suite('Paradis bot structured Claude chats', () => {
 		const h = await harness(disposables);
 		await h.chats.start(h.botId);
 		const waiting = h.sdk.ask('Bash', { command: 'npm test' });
+		const runningBefore = h.service.chatRunning(h.botId);
 		const moved = await h.chats.moveToTerminal(h.botId);
 		assert.deepStrictEqual({
 			moved,
+			// 切り替えの前に「前の側が終わった」を確かめる口（動いている間は true、移した後は false）
+			running: [runningBefore, h.service.chatRunning(h.botId)],
 			open: h.chats.isOpen(h.botId),
 			childSignals: h.children[0].signals,
 			denied: await waiting,
@@ -424,6 +427,7 @@ suite('Paradis bot structured Claude chats', () => {
 			restricted: h.panes.shells().length,
 		}, {
 			moved: true,
+			running: [true, false],
 			open: false,
 			childSignals: ['SIGTERM'],
 			denied: { behavior: 'deny', message: 'The user moved this conversation to the terminal. Ask again there if it is still needed.', toolUseID: 'tool-Bash' },
