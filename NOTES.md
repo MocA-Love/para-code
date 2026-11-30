@@ -3216,7 +3216,7 @@ Chrome / Edge / Brave / Arc など Chromium 系ブラウザの Cookie を、選�
 
 ## Bot の会話を構造化して受け取る（Claude、Agent SDK。2026-12-01、Q693 の 2 本目）
 
-Bot の設定「会話を構造化して受け取る（試験中）」を選んだ Claude Code の Bot だけ、shared process が利用者の `claude` を Agent SDK（`@anthropic-ai/claude-agent-sdk` の `query()`）で起こし、許可・計画の確認を `canUseTool` で受ける（`src/vs/paradis/contrib/bots/node/paradisBotStructuredClaude.ts`・`paradisBotStructuredChats.ts`）。既定はオフ。見回り・定期実行は今のターミナルの経路のまま。設計は `mock/bots/bot-structured-chat-design-2026-11-30.html`（手元の資料）。
+Bot の台帳の欄 `structuredChat`（既定はオフ。設定の画面のスイッチは、PC の吹き出しから答えられるようになる 3 本目で出す）を持つ Claude Code の Bot だけ、shared process が利用者の `claude` を Agent SDK（`@anthropic-ai/claude-agent-sdk` の `query()`）で起こし、許可・計画の確認を `canUseTool` で受ける（`src/vs/paradis/contrib/bots/node/paradisBotStructuredClaude.ts`・`paradisBotStructuredChats.ts`）。既定はオフ。見回り・定期実行は今のターミナルの経路のまま。設計は `mock/bots/bot-structured-chat-design-2026-11-30.html`（手元の資料）。
 
 ### Claude の許可の受け方（D2 の 3 案の比べ）
 
@@ -3234,7 +3234,9 @@ Bot の設定「会話を構造化して受け取る（試験中）」を選ん�
 - hook は走る: `SessionStart`（`startup`）と `UserPromptSubmit` が利用者の設定の hook として呼ばれ、子の環境の `PARA_CODE_TERMINAL_PANE_ID` も hook のコマンドへ届いた。つまり今の hook の受け口（状態・会話の id・transcript の場所）がそのまま使える
 - transcript は今と同じ場所に書かれる: `$CLAUDE_CONFIG_DIR/projects/<cwd の名前>/<session_id>.jsonl`
 - `system/init` は `SessionStart` の hook の後に来る（最初の文を送った後）
-- 認証が通らないとき: 最初の文を送ると `assistant`（model `<synthetic>`）と `result` を返してから exit code 1 で終わる（SDK は「Claude Code returned an error result: Invalid API key」を投げる）。文を送る前は終わらない。Para Code は起こして 1.5 秒以内に終わったら起こせなかったとして扱うが、最初の文の後に終わる未ログインは、会話が終わった扱いになる（今のターミナルの経路へ戻すのは 4 本目）
+- 認証が通らないとき: 最初の文を送ると `assistant`（model `<synthetic>`）と `result`（`is_error: true`、`api_error_status: 401`、「Invalid API key」）を返し、送る文の流れが開いている間は終わらずに次の文を待つ。流れを閉じたときだけ exit code 1 で終わる（SDK は「Claude Code returned an error result」を投げる）。文を送る前は何も起きない。Para Code はこの 401 の結果を見たら会話を止める（`paradisIsClaudeAuthFailure`）。起こして 1.5 秒以内に終わったときも起こせなかったとして扱う。止めた後に今のターミナルの経路へ戻すのは 4 本目
+- 利用者の範囲の MCP サーバー（`$CLAUDE_CONFIG_DIR/.claude.json` の `mcpServers`）は `--setting-sources=user` でも読まれる（`system/init` の `mcp_servers` に `source: "user"` で出た）。para-browser を利用者の範囲に登録していれば Bot の道具が届く
+- cwd の `.claude/settings.json` に置いた hook は走らなかった（`--setting-sources=user`）。Bot の専用フォルダに置かれた hook は読まれない
 - 【要確認】本物のログイン（claude.ai の OAuth）で起こしたときの許可の往復・`Stop` の hook・`--resume` の続き。一時の HOME では確かめられない
 
 ### 決めたこと
@@ -3242,9 +3244,10 @@ Bot の設定「会話を構造化して受け取る（試験中）」を選ん�
 - 子の終わりは `exit`（と `error`）をその場で見て身元（paradisStructuredAgentPanes.ts）を外す。SDK の終わりの知らせには頼らない
 - PID の使い回し: 子の PID を載せたときに起動時刻（`ps -o lstart=`、Windows は CreationDate）を控え、照合のたびに比べる（2 秒は使い回す）。違えば根を使わない。ウィンドウが同じ PID のシェルを同期したら、子は終わって PID が使い回されたと読み、子の根を使わない（ウィンドウのペインを優先）。どちらも身元と Bot の制限の印は残し、外すのは子の本物の終わりだけ
 - 「この会話の間は許可」は、Claude が出した規則の保存先を `session` に書き換えて返す（D6。設定ファイルは変わらない）
-- 許可・計画の確認のカードは、帳簿（`paradisStructuredAgentRequests.ts`）に載った要求からだけ出し、カードの id は道具の呼び出しの id にする（hook のツールの完了で片付く）。構造化した会話の PermissionRequest の hook からはカードを出さない（二重になるため）
+- 子へ渡す環境から、ペイン・音声のトークンと常駐の内部の値（`paradisIsSecretTerminalEnvKey`・`paradisDeletePtyDaemonEnv`）、shared process 自身の `ELECTRON_*`・`VSCODE_*`、Claude Mod の `CLAUDE_CODE_PLUGIN_DIRS` を落とし、身元のトークンだけを足す
+- 許可・計画の確認のカードは、帳簿（`paradisStructuredAgentRequests.ts`）に載った要求からだけ出し、カードの id は道具の呼び出しの id にする（hook のツールの完了で片付く）。構造化した会話の PermissionRequest の hook からはカードを出さない（二重になるため）。カードは会話の写し（tailer）があるときだけ出る。写しはモバイルか PC のチャット表示がそのトークンを見ているときに作られるが、構造化した会話にはペインの番号が無いので、今はどちらからも見られない。カードを実際に出して答えるのは 3 本目で、2 本目で確かめたのは帳簿と答えの口（`answerAgentChatApproval`）まで
 - CDP ゲートウェイの PID からのペイン解決（`_getTokenForShellPid`）には子を載せない。子には結び付いたブラウザのページが無いため。`?pane=<子のトークン>` は入口を通るが、`verifyIngressPeer` → `_isOtherPaneCaller` が子の PID を見るので、ほかのペインのトークンを名乗れば断られる。内蔵ブラウザを使わせるかは 3 本目以降で決める
-- 配布版: SDK は upstream と同じく devDependency のままで、配布版には入らない（upstream は `product.agentSdks.claude` の取得で入れるが、fork の `product.json` には無い）。配布版では SDK を読めず、起こせなかったとして今のターミナルの経路で起こす。【要確認】配布版に入れるか。SDK の `LICENSE.md` は「© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements」で、同梱して配ってよいかは D1 と一緒に Anthropic に確かめる
+- 配布版: SDK は upstream と同じく devDependency のままで、配布版には入らない（upstream は `product.agentSdks.claude` の取得で入れるが、fork の `product.json` には無い）。推測: 配布版では SDK を読めず（バンドルは `packages: 'external'`）、起こせなかったとして今のターミナルの経路で起こす。配布版は作って確かめていない。【要確認】配布版に入れるか。SDK の `LICENSE.md` は「© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements」で、同梱して配ってよいかは D1 と一緒に Anthropic に確かめる
 
 ## 今後の方針候補（未確定、要議論）
 

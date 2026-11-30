@@ -19,6 +19,8 @@
 // - 利用者の設定（`user`）だけを読む。Bot の専用フォルダは Bot が書けるので、そこの `.claude/settings*.json` の hook・許可を
 //   読ませない（設計書 5 節）。Claude Mod は読ませない（CLAUDE_CODE_PLUGIN_DIRS を渡さない）
 
+import { paradisDeletePtyDaemonEnv } from '../../ptyDaemon/common/paradisPtyEnvHygiene.js';
+import { paradisIsSecretTerminalEnvKey } from '../../terminalPrivateFiles/common/paradisTerminalPrivateFiles.js';
 import { IParadisBotStructuredChild } from './paradisBotsService.js';
 
 // SDK の型は import しない（このレイヤーの import の決まりの外にあるため）。使う所だけを同じ形で書く（@anthropic-ai/claude-agent-sdk
@@ -258,10 +260,15 @@ export class ParadisStructuredClaudeSession {
 
 	private async start(launch: IParadisStructuredClaudeLaunch, spawnTimeoutMs: number): Promise<void> {
 		const sdk = await this.deps.loadSdk();
-		const env: NodeJS.ProcessEnv = { ...launch.env, ...this.identity.env() };
-		for (const key of DROPPED_ENV) {
-			delete env[key];
+		const env: NodeJS.ProcessEnv = { ...launch.env };
+		for (const key of Object.keys(env)) {
+			// ペイン・音声のトークンと常駐の内部の値（paradisIsSecretTerminalEnvKey）、shared process 自身の Electron・VS Code の値は渡さない
+			if (DROPPED_ENV.includes(key) || paradisIsSecretTerminalEnvKey(key) || key.startsWith('ELECTRON_') || key.startsWith('VSCODE_')) {
+				delete env[key];
+			}
 		}
+		paradisDeletePtyDaemonEnv(env);
+		Object.assign(env, this.identity.env());
 		let spawned!: () => void;
 		let failed!: (error: Error) => void;
 		const ready = new Promise<void>((resolve, reject) => { spawned = resolve; failed = reject; });
