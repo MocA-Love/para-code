@@ -304,8 +304,9 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		const watch = () => void source.watchAgentChat(this.structuredWatcherId, [structuredToken], [structuredToken]).catch(() => undefined);
 		watch();
 		// 見張りの登録には期限がある（中継の側で 30 秒）。開いている間は送り直す
-		const timer = setInterval(watch, 20_000);
-		this.structuredStore.add({ dispose: () => { clearInterval(timer); void source.watchAgentChat(this.structuredWatcherId, []).catch(() => undefined); } });
+		const targetWindow = dom.getWindow(this.root);
+		const timer = targetWindow.setInterval(watch, 20_000);
+		this.structuredStore.add({ dispose: () => { targetWindow.clearInterval(timer); void source.watchAgentChat(this.structuredWatcherId, []).catch(() => undefined); } });
 		this.structuredStore.add(source.onDidChangeAgentChat(tokens => {
 			if (tokens.includes(structuredToken)) {
 				void this.chatSession?.refresh();

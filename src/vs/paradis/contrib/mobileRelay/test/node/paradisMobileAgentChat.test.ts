@@ -1052,7 +1052,7 @@ suite('ParadisMobileAgentChat', () => {
 			].join('\n') + '\n');
 			const chat = createChatWithDirectoryWalkBudget(createDirectoryWalkBudget(true).budget);
 			const identity = paradisStructuredAgentPanes.register();
-			const token = identity.env()['PARA_CODE_TERMINAL_PANE_ID'];
+			const token = identity.env().PARA_CODE_TERMINAL_PANE_ID;
 			const answers: string[] = [];
 			const disposables: { dispose(): void }[] = [];
 			try {
