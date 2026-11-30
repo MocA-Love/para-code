@@ -126,7 +126,7 @@ class ParadisBotPatrolPort extends Disposable implements IParadisBotPatrolPort {
 				const result = await botsService.memoryTidyDiff(botId);
 				return result.ok ? result.value : undefined;
 			},
-			undo: (botId, takenAt) => this.undoTidy(botId, takenAt),
+			undo: (botId, takenAt, changedSince) => this.undoTidy(botId, takenAt, changedSince),
 		};
 		this.tasks = {
 			get: botId => client.getBotTasks(botId),
@@ -151,11 +151,13 @@ class ParadisBotPatrolPort extends Disposable implements IParadisBotPatrolPort {
 		};
 	}
 
-	private async undoTidy(botId: string, takenAt: number): Promise<boolean> {
+	private async undoTidy(botId: string, takenAt: number, changedSince: boolean): Promise<boolean> {
 		const name = this.botsService.snapshot.bots.find(bot => bot.id === botId)?.name ?? '';
 		const { confirmed } = await this.paradisDialogService.confirm({
 			message: localize('paradis.botTidy.undoConfirm', "「{0}」の記憶を整理の前に戻しますか?", name),
-			detail: localize('paradis.botTidy.undoConfirmDetail', "{0} に取った写しを書き戻します。その後に書き足した記憶も、写しの時点に戻ります。", new Date(takenAt).toLocaleString()),
+			detail: changedSince
+				? localize('paradis.botTidy.undoConfirmChanged', "整理の後に、会話などが記憶を書き足しています。戻すと、その書き足しも消えます。戻す前の記憶は写しに残すので、ファイルのタブの「記憶の写し」からまた戻せます。")
+				: localize('paradis.botTidy.undoConfirmDetail', "整理の前の写しを書き戻します。戻す前の記憶は写しに残すので、ファイルのタブの「記憶の写し」からまた戻せます。"),
 			primaryButton: localize('paradis.botTidy.undoAction', "戻す"),
 			destructive: true,
 		});

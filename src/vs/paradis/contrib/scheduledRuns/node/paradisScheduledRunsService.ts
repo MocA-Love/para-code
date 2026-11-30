@@ -552,7 +552,7 @@ export class ParadisScheduledRunsService extends Disposable {
 			return { ok: false, error: localize('paradis.scheduledRuns.error.noBot', "この Bot は見つかりません。") };
 		}
 		if (this.botGate?.checkTask(botId, 'tidy') === 'unsupported') {
-			return { ok: false, error: localize('paradis.scheduledRuns.error.tidyUnsupported', "この Bot のエージェントは読むだけに制限できないため、記憶を整理できません。") };
+			return { ok: false, error: localize('paradis.scheduledRuns.error.tidyUnsupported', "記憶の整理は、道具を記憶の読み書きだけに絞れる Claude Code の Bot でだけ使えます。") };
 		}
 		const existing = this.definitions.find(candidate => paradisIsBotTidyDefinition(candidate, botId));
 		if (!existing && this.definitions.length >= PARADIS_SCHEDULED_RUN_MAX_DEFINITIONS) {

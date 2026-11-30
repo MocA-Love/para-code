@@ -17,15 +17,25 @@
 import type { IParadisMcpToolDefinition } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 
 export const PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL = 'bot_memory_tidy_write';
+export const PARADIS_BOT_MEMORY_TIDY_READ_TOOL = 'bot_memory_tidy_read';
+/** 記憶の整理のペインに渡す道具の全部（これ以外は渡さず、呼ばれても断る）。 */
+export const PARADIS_BOT_MEMORY_TIDY_TOOLS: readonly string[] = [PARADIS_BOT_MEMORY_TIDY_READ_TOOL, PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL];
 
 /** 書き直した MEMORY.md の長さの上限（文字）。 */
 export const PARADIS_BOT_TIDY_MEMORY_LIMIT = 64 * 1024;
 /** 前の行がこれより多いときだけ、行が減りすぎていないかを見る。 */
 const SHRINK_CHECK_FROM_LINES = 8;
 
+export const PARADIS_BOT_MEMORY_TIDY_READ_TOOL_DEFINITION: IParadisMcpToolDefinition = {
+	name: PARADIS_BOT_MEMORY_TIDY_READ_TOOL,
+	description: 'Para Code bots only, in a memory tidy-up. Read your MEMORY.md as it was when this tidy-up started. This and bot_memory_tidy_write are the only tools of a tidy-up.',
+	inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+	annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
 export const PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL_DEFINITION: IParadisMcpToolDefinition = {
 	name: PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL,
-	description: 'Para Code bots only, in a memory tidy-up (a run Para Code started to tidy your memory). Give the whole new MEMORY.md; Para Code writes it in place of the old one (which it already copied, so your owner can see the difference and undo it). It refuses an empty file, a file over 64 KiB, and one that keeps fewer than half of the old non-empty lines. You cannot change other files.',
+	description: 'Para Code bots only, in a memory tidy-up (a run Para Code started to tidy your memory). Give the whole new MEMORY.md; Para Code writes it in place of the old one (which it already copied, so your owner can see the difference and undo it). It refuses an empty file, a file over 64 KiB, one much longer than the old one, one that keeps fewer than half of the old non-empty lines, and a line that starts with "@". You cannot change other files.',
 	inputSchema: {
 		type: 'object',
 		properties: {
@@ -37,14 +47,20 @@ export const PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL_DEFINITION: IParadisMcpToolDefin
 	annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 
-/** 整理の差分（Bot のチャネルの `memoryTidyDiff` の値）。 */
+/** 最後の記憶の整理（Bot のチャネルの `memoryTidyDiff` の値）。 */
 export interface IParadisBotMemoryTidyDiff {
 	/** 整理の前の写しを取った時刻（写しに戻すときに渡す）。 */
 	readonly takenAt: number;
+	/** 整理を始めた時刻。 */
+	readonly startedAt: number;
+	/** 書いた・途中で書き換わったので書かなかった・まだ書いていない（書かずに終わった）。 */
+	readonly outcome: 'started' | 'written' | 'refused';
 	/** 写しの MEMORY.md。 */
 	readonly before: string;
-	/** 今の MEMORY.md。 */
-	readonly after: string;
+	/** 整理が書いた MEMORY.md（書いたときだけ）。差分はこれと写しで見せる（その後の会話の書き足しを整理の結果に見せない）。 */
+	readonly after?: string;
+	/** 整理が書いた後に、MEMORY.md が書き換わっている（戻すとその書き足しも消える）。 */
+	readonly changedSince?: boolean;
 }
 
 /** 空でない行の数。 */
@@ -63,10 +79,19 @@ export function paradisBotTidiedMemoryProblem(text: string): string | undefined 
 	return undefined;
 }
 
-/** 前の MEMORY.md から行が減りすぎている（半分より少ない）なら断る文。 */
+/**
+ * 前の MEMORY.md と比べた問題: 行が減りすぎている（半分より少ない）・長くなりすぎている（整理は短くするもの。前の 1.2 倍と
+ * 200 文字を超える分）・行の頭に `@`（Claude Code が別のファイルを読み込む書き方）がある。無ければ undefined。
+ */
 export function paradisBotTidyShrinkProblem(previous: string, next: string): string | undefined {
 	const before = paradisBotMemoryLineCount(previous);
 	const after = paradisBotMemoryLineCount(next);
+	if (next.split(/\r?\n/).some(line => /^\s*@/.test(line))) {
+		return 'A line of the new MEMORY.md starts with "@", which would make the agent read another file. Write facts only.';
+	}
+	if (next.length > previous.length * 1.2 + 200) {
+		return 'The new MEMORY.md is much longer than the old one. A tidy-up merges and shortens; it does not add new text.';
+	}
 	if (before >= SHRINK_CHECK_FROM_LINES && after * 2 < before) {
 		return `The new MEMORY.md keeps ${after} of ${before} non-empty lines. A tidy-up merges and drops a few lines; it does not remove most of the memory. Keep the facts and try again.`;
 	}

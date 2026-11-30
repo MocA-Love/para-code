@@ -71,41 +71,53 @@ suite('Paradis bot memory tidy-up', () => {
 		const gateWithChat = service.taskGateState('id1', 'tidy');
 		const tidy = await service.requestLaunch('id1', 'task', { task: 'tidy' });
 		assert.ok(tidy.ok && service.reportLaunch(tidy.value.launchId, 'pane-tidy'));
-		// 整理の途中で会話が書き足したら断り、書き足しを残す
+		// 整理の途中で会話が書き足したら断り、書き足しを残す。記録は「断った」
 		await homes.write(bot, 'MEMORY.md', `${MEMORY}- 2026-11-08 会話で足した\n`);
 		const changedMeanwhile = (await service.writeTidiedMemory('pane-tidy', TIDIED)).ok;
+		const refusedDiff = await service.memoryTidyDiff('id1');
 		await homes.write(bot, 'MEMORY.md', MEMORY);
 		const flags = tidy.value.extraFlags as readonly string[];
 		const provider = new ParadisBotMemoryTidyToolProvider(service, () => true);
 		const context = { classifyCaller: async () => 'pane' } as unknown as IParadisMcpToolCallContext;
 		const isError = (result: unknown) => (result as { isError?: boolean }).isError === true;
+		const read = await provider.callTool('pane-tidy', 'bot_memory_tidy_read', {}, undefined, context);
+		const injected = await provider.callTool('pane-tidy', 'bot_memory_tidy_write', { memory: `${TIDIED}@~/.ssh/config\n` }, undefined, context);
 		const shrunk = await provider.callTool('pane-tidy', 'bot_memory_tidy_write', { memory: '# 記憶\n- 1 行だけ\n' }, undefined, context);
 		const fromOther = await provider.callTool('pane-chat', 'bot_memory_tidy_write', { memory: TIDIED }, undefined, context);
 		const written = await provider.callTool('pane-tidy', 'bot_memory_tidy_write', { memory: TIDIED }, undefined, context);
 		const refusal = paradisBotPatrolToolRefusal(service);
 		const diff = await service.memoryTidyDiff('id1');
+		// 整理の後に会話が書き足すと、差分は整理が書いた文のまま、書き足しがあると知らせる
+		await homes.write(bot, 'MEMORY.md', `${TIDIED}- 2026-11-09 後から足した\n`);
+		const laterDiff = await service.memoryTidyDiff('id1');
 		assert.deepStrictEqual({
 			gateWithChat,
 			changedMeanwhile,
-			tools: flags.filter(flag => flag.startsWith('--tools=') || flag.startsWith('--allowedTools=')).map(flag => flag.includes('mcp__para-browser__bot_memory_tidy_write') || flag),
-			listed: [provider.listTools('pane-tidy').length, provider.listTools('pane-chat').length],
-			refused: [isError(shrunk), isError(fromOther), isError(written)],
-			refusal: [await refusal('pane-tidy', 'bot_memory_tidy_write'), typeof await refusal('pane-tidy', 'bot_item_add')],
-			memory: await homes.read(bot, 'MEMORY.md'),
-			diff: diff.ok && [diff.value.before, diff.value.after],
+			flags,
+			read: JSON.parse((read as { content: { text: string }[] }).content[0].text).memory === MEMORY,
+			listed: [provider.listTools('pane-tidy').map(tool => tool.name), provider.listTools('pane-chat').length],
+			refused: [isError(injected), isError(shrunk), isError(fromOther), isError(written)],
+			refusal: await Promise.all(['bot_memory_tidy_read', 'bot_memory_tidy_write', 'bot_item_add', 'bot_inbox', 'bot_github_news', 'bot_suggest', 'get_text', 'read_space_note'].map(async tool => [tool, (await refusal('pane-tidy', tool)) === undefined])),
+			refusedDiff: refusedDiff.ok && [refusedDiff.value.outcome, refusedDiff.value.after],
+			diff: diff.ok && [diff.value.outcome, diff.value.before, diff.value.after, diff.value.changedSince],
+			laterDiff: laterDiff.ok && [laterDiff.value.after === TIDIED, laterDiff.value.changedSince],
 			snapshots: (await service.listMemorySnapshots('id1')).ok,
 			prepared,
 		}, {
 			gateWithChat: 'ok',
 			changedMeanwhile: false,
-			tools: ['--tools=Read,Grep,Glob', true],
-			listed: [1, 0],
-			refused: [true, true, false],
-			refusal: [undefined, 'string'],
-			memory: TIDIED,
-			diff: [MEMORY, TIDIED],
+			// 組み込みの道具は無し、MCP は para-browser だけで、許すのは読む・書く 2 つだけ
+			flags: ['--permission-mode', 'dontAsk', '--settings=/d/s.json', '--setting-sources=', '--strict-mcp-config', '--mcp-config=/d/m.json', '--tools=', '--allowedTools=mcp__para-browser__bot_memory_tidy_read,mcp__para-browser__bot_memory_tidy_write'],
+			read: true,
+			listed: [['bot_memory_tidy_read', 'bot_memory_tidy_write'], 0],
+			refused: [true, true, true, false],
+			refusal: [['bot_memory_tidy_read', true], ['bot_memory_tidy_write', true], ['bot_item_add', false], ['bot_inbox', false], ['bot_github_news', false], ['bot_suggest', false], ['get_text', false], ['read_space_note', false]],
+			refusedDiff: ['refused', undefined],
+			diff: ['written', MEMORY, TIDIED, false],
+			laterDiff: [true, true],
 			snapshots: true,
-			prepared: ['id1-task:AGENTS.md,SOUL.md,MEMORY.md'],
+			// 作業フォルダには何も写さない（記憶は道具で渡す）
+			prepared: ['id1-task:'],
 		});
 	});
 
@@ -155,7 +167,7 @@ suite('Paradis bot memory tidy-up', () => {
 suite('Paradis bot memory tidy-up: rules', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	test('書き直した MEMORY.md: 空・大きすぎるものと、前の行の半分より少なくなるものは断る（短い記憶は減っても通す）', () => {
+	test('書き直した MEMORY.md: 空・大きすぎる・前より大きく長い・行の頭に @ があるものと、前の行の半分より少なくなるものは断る（短い記憶は減っても通す）', () => {
 		assert.deepStrictEqual([
 			paradisBotTidiedMemoryProblem('  \n') !== undefined,
 			paradisBotTidiedMemoryProblem('x'.repeat(70_000)) !== undefined,
@@ -163,7 +175,9 @@ suite('Paradis bot memory tidy-up: rules', () => {
 			paradisBotTidyShrinkProblem(MEMORY, '# 記憶\n- 1\n') !== undefined,
 			paradisBotTidyShrinkProblem(MEMORY, TIDIED),
 			paradisBotTidyShrinkProblem('# 記憶\n- a\n- b\n', '# 記憶\n'),
-		], [true, true, undefined, true, undefined, undefined]);
+			paradisBotTidyShrinkProblem(MEMORY, `${TIDIED}  @AGENTS.md\n`) !== undefined,
+			paradisBotTidyShrinkProblem(TIDIED, MEMORY.repeat(4)) !== undefined,
+		], [true, true, undefined, true, undefined, undefined, true, true]);
 	});
 
 	test('行の差分: 同じ行・消えた行・増えた行の順', () => {

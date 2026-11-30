@@ -53,8 +53,8 @@ import { EMPTY_PARADIS_BOTS_STATE, IParadisBot, IParadisBotCreateInput, IParadis
 import { IParadisBotGithubView, PARADIS_BOT_GITHUB_OFF_VIEW } from '../common/paradisBotGithub.js';
 import { IParadisBotLaunch, IParadisBotLaunchOptions, IParadisBotRevealRequest, IParadisBotSleepingChat, IParadisBotsSnapshot, IParadisBotStopRequest, ParadisBotPanePurpose, ParadisBotsServiceResult, paradisBotSummary } from '../common/paradisBotsApi.js';
 import { IParadisAgentCommandTemplate, paradisResolveAgentLaunchFlags } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
-import { IParadisBotMemoryTidyDiff, PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL, paradisBotMemoryLineCount, paradisBotTidiedMemoryProblem, paradisBotTidyShrinkProblem } from '../common/paradisBotMemoryTidy.js';
-import { IParadisBotItemAddArgs, paradisBotLaunchApprovalFlags, paradisBotResumeArgs, ParadisCodexBrowserRegistration, paradisBotPatrolLaunchArgs, ParadisBotPatrolLaunchContext, paradisBotPatrolSupported, paradisBotTaskFolderKey, paradisBotTaskLaunchArgs, paradisBotPatrolTemplateRefusal } from '../common/paradisBotTools.js';
+import { IParadisBotMemoryTidyDiff, paradisBotMemoryLineCount, paradisBotTidiedMemoryProblem, paradisBotTidyShrinkProblem } from '../common/paradisBotMemoryTidy.js';
+import { IParadisBotItemAddArgs, paradisBotLaunchApprovalFlags, paradisBotResumeArgs, ParadisCodexBrowserRegistration, paradisBotPatrolLaunchArgs, ParadisBotPatrolLaunchContext, paradisBotPatrolSupported, paradisBotTaskFolderKey, paradisBotTaskLaunchArgs, paradisBotTidyLaunchArgs, paradisBotPatrolTemplateRefusal } from '../common/paradisBotTools.js';
 import { PARADIS_READ_ONLY_MCP_TOOL_NAMES } from '../../agentBrowser/common/paradisMcpReadOnlyTools.js';
 import { ParadisBotPatrolGateState } from '../../scheduledRuns/common/paradisScheduledRunBotPatrol.js';
 import type { ParadisBotTaskTools } from '../../scheduledRuns/common/paradisScheduledRuns.js';
@@ -63,7 +63,7 @@ import { paradisTaskBoardTerminalId } from '../../taskBoard/common/paradisTaskBo
 import { ParadisBotBoardOrigins, paradisBoardTaskIdOf } from './paradisBotBoardOrigins.js';
 import { ParadisBotHomeError, ParadisBotHomes } from './paradisBotHomes.js';
 import type { IParadisBotPatrolHome } from './paradisBotPatrolLaunch.js';
-import { PARADIS_BOT_AGENTS_FILE, PARADIS_BOT_MEMORY_FILE, PARADIS_BOT_SOUL_FILE } from '../common/paradisBotHome.js';
+import { PARADIS_BOT_AGENTS_FILE, PARADIS_BOT_MEMORY_FILE, PARADIS_BOT_SOUL_FILE, paradisDefuseBotMarker } from '../common/paradisBotHome.js';
 import { IParadisBotMemorySnapshot, IParadisBotMemoryUndo, ParadisBotMemorySnapshots } from './paradisBotMemorySnapshots.js';
 import { IParadisBotPanesState, PARADIS_BOT_PANES_VERSION, PARADIS_BOT_SETUP_STALL_MS, ParadisBotPanes, paradisBotPaneTokenHash } from './paradisBotPanes.js';
 import { IParadisBotsJsonFile, IParadisBotsLoaded } from './paradisBotsStore.js';
@@ -179,9 +179,9 @@ export class ParadisBotsService extends Disposable {
 	/** 前に出す依頼の番号 → ウィンドウが応えたときに呼ぶもの。 */
 	private readonly pendingReveals = new Map<string, () => void>();
 	/** 記憶の整理として発行した起動の番号 → Bot と整理の前の MEMORY.md（起動の報告でペインに結び付ける）。 */
-	private readonly tidyLaunches = new Map<string, { readonly botId: string; readonly base: string }>();
+	private readonly tidyLaunches = new Map<string, { readonly botId: string; readonly base: string; readonly takenAt: number }>();
 	/** 記憶の整理のペインのトークン → Bot と整理の前の MEMORY.md（{@link isTidyPane}）。 */
-	private readonly tidyPanes = new Map<string, { readonly botId: string; readonly base: string }>();
+	private readonly tidyPanes = new Map<string, { readonly botId: string; readonly base: string; readonly takenAt: number }>();
 	private readonly enabled: () => boolean;
 	private readonly preparePatrol: IParadisBotsServiceOptions['preparePatrol'];
 
@@ -744,7 +744,8 @@ export class ParadisBotsService extends Disposable {
 			}
 			// 定期実行は、道具を絞れるエージェント（Claude Code・Codex）だけ。Codex は read-only の sandbox でも読むコマンドで
 			// 手元のファイルを読めるので、「Web だけ」の段では起動しない
-			if (task !== undefined && (!paradisBotPatrolSupported(bot.agent) || (task === 'web' && bot.agent === 'codex'))) {
+			// 記憶の整理も、道具を MEMORY.md を読む・書く 2 つだけに絞るので、読むコマンドで手元を読める Codex では起動しない
+			if (task !== undefined && (!paradisBotPatrolSupported(bot.agent) || ((task === 'web' || task === 'tidy') && bot.agent === 'codex'))) {
 				return { ok: false, code: 'unsupported', message: task === 'web' && bot.agent === 'codex' ? 'Codex can read local files with commands even in a read-only sandbox, so Para Code does not start a web-only scheduled task with it.' : 'Para Code cannot run a scheduled task with this agent.' };
 			}
 			// 同じ Bot の定期実行は同時に 1 つまで（作業フォルダは Bot ごとに 1 つで、起動のたびに空にするため）
@@ -809,32 +810,35 @@ export class ParadisBotsService extends Disposable {
 				// 作業フォルダは見回りと同じ形の空のフォルダ（Bot ごとに 1 つ、見回りとは別）。「Web だけ」は指示文も写さない
 				// （記憶の中身を Web の道具で外へ送らせないため）。「読む＋Web」は見回りと同じく写して専用フォルダを読ませる
 				const files: { name: string; text: string }[] = [];
-				for (const name of task === 'readWeb' || task === 'tidy' ? [PARADIS_BOT_AGENTS_FILE, PARADIS_BOT_SOUL_FILE, PARADIS_BOT_MEMORY_FILE] : []) {
+				for (const name of task === 'readWeb' ? [PARADIS_BOT_AGENTS_FILE, PARADIS_BOT_SOUL_FILE, PARADIS_BOT_MEMORY_FILE] : []) {
 					const text = await this.homes.read(bot, name).catch(() => undefined);
 					if (text !== undefined) {
 						files.push({ name, text });
 					}
 				}
-				const context = this.preparePatrol === undefined ? 'Para Code cannot prepare the limited settings here.' : await this.preparePatrol(bot.agent, paradisBotTaskFolderKey(bot.id), { folder: cwd, files }, { webOnly: task === 'web' });
+				const context = this.preparePatrol === undefined ? 'Para Code cannot prepare the limited settings here.' : await this.preparePatrol(bot.agent, paradisBotTaskFolderKey(bot.id), { folder: cwd, files }, { webOnly: task === 'web' || task === 'tidy' });
 				if (typeof context === 'string') {
 					return { ok: false, code: 'task_unavailable', message: context };
 				}
-				// 記憶の整理は見回りと同じ読むだけの引数（Web も無し）に、MEMORY.md を書き直す道具だけを足す
+				// 記憶の整理は、組み込みの道具を 1 つも渡さず、MEMORY.md を読む・書く 2 つの道具だけを渡す（見回りの道具も渡さない）
 				taskArgs = task === 'tidy'
-					? paradisBotPatrolLaunchArgs(context, PARADIS_READ_ONLY_MCP_TOOL_NAMES, [PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL])
+					? paradisBotTidyLaunchArgs(context)
 					: paradisBotTaskLaunchArgs(context, task, PARADIS_READ_ONLY_MCP_TOOL_NAMES);
 				cwd = context.runFolder;
 			}
 			// 記憶の整理: 整理の前の MEMORY.md（会話が開いていても走らせ、書くときにこれから変わっていれば断る）
-			let tidyBase: string | undefined;
+			let tidy: { readonly base: string; readonly takenAt: number } | undefined;
 			if (task === 'tidy') {
 				// 整理の前の記憶を写しておく（取り消しと差分の元）。取れなければ整理しない
 				if (this.memorySnapshots === undefined) {
 					return { ok: false, code: 'unavailable', message: 'Memory copies are not available, so Para Code does not tidy the memory.' };
 				}
 				try {
-					await this.memorySnapshots.take(bot, 'manual');
-					tidyBase = await this.homes.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
+					// 先に比べる元を読み、整理にはこの同じ文を読ませる（読み取りと比べる元の間に会話が書いても消さない）
+					const base = await this.homes.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
+					const takenAt = (await this.memorySnapshots.take(bot, 'tidy')).takenAt;
+					await this.memorySnapshots.writeTidy(bot, { takenAt, startedAt: this.now(), outcome: 'started' });
+					tidy = { base, takenAt };
 				} catch (error) {
 					this.logService.warn('[ParadisBots] could not copy the memory before a tidy-up', error);
 					return { ok: false, code: error instanceof ParadisBotHomeError ? error.code : 'storage', message: error instanceof ParadisBotHomeError ? error.message : 'Para Code could not copy the memory, so it does not tidy it.' };
@@ -851,8 +855,8 @@ export class ParadisBotsService extends Disposable {
 			const session = purpose === 'chat' ? this.resumableSession(bot) : undefined;
 			const resumeArgs = session !== undefined ? paradisBotResumeArgs(bot.agent, session.sessionId) : undefined;
 			const launchId = this.issueLaunch(botId, purpose, resumeArgs !== undefined, taskArgs !== undefined);
-			if (launchId !== undefined && tidyBase !== undefined) {
-				this.tidyLaunches.set(launchId, { botId, base: tidyBase });
+			if (launchId !== undefined && tidy !== undefined) {
+				this.tidyLaunches.set(launchId, { botId, ...tidy });
 			}
 			const approvalFlags = purpose === 'patrol' || taskArgs !== undefined ? undefined : paradisBotLaunchApprovalFlags(bot.agent, browser?.registration, browser?.url);
 			const chatFlags = [approvalFlags, resumeArgs].filter((flag): flag is string => flag !== undefined).join(' ');
@@ -1004,7 +1008,7 @@ export class ParadisBotsService extends Disposable {
 		}
 		// 定期実行は会話とは別の会話で走るので、会話のペインが開いていても（結び付けが残っていても）見送らない。
 		// 見送るのは、同じ Bot の前の定期実行がまだ動いているときだけ
-		if (tools === 'web' && this.getBot(botId)?.agent === 'codex') {
+		if ((tools === 'web' || tools === 'tidy') && this.getBot(botId)?.agent === 'codex') {
 			return 'unsupported';
 		}
 		// 「会話と同じ権限」の段は Bot の専用フォルダで記憶を書けるので、会話が開いている間は走らせない（同じ記憶を 2 つの
@@ -1259,7 +1263,11 @@ export class ParadisBotsService extends Disposable {
 
 	/** 記憶の整理を取り消す（選んだ写しを書き戻す）。その写しが無い（消えた・古すぎる）なら `not_found`。 */
 	async undoMemoryTidy(botId: string, takenAt: number): Promise<Result<IParadisBotMemoryUndo>> {
-		const result = await this.memory(botId, (snapshots, bot) => snapshots.undo(bot, takenAt));
+		const result = await this.memory(botId, async (snapshots, bot) => {
+			// 戻す前の記憶も写しておく（戻したことを、また写しの一覧から戻せるように）
+			await snapshots.take(bot, 'auto').catch(error => this.logService.warn('[ParadisBots] could not copy the memory before going back', error));
+			return snapshots.undo(bot, takenAt);
+		});
 		if (result.ok && result.value === undefined) {
 			return { ok: false, code: 'not_found', message: 'There is no copy of the memory to go back to.' };
 		}
@@ -1273,6 +1281,11 @@ export class ParadisBotsService extends Disposable {
 	isTidyPane(paneToken: string): boolean {
 		const botId = this.tidyPanes.get(paneToken)?.botId;
 		return botId !== undefined && this.botOfPane(paneToken)?.id === botId && this.isReadOnlyPane(paneToken);
+	}
+
+	/** 記憶の整理のペインに渡す、整理を始めたときの MEMORY.md。整理のペインでなければ undefined。 */
+	tidyBaseOf(paneToken: string): string | undefined {
+		return this.isTidyPane(paneToken) ? this.tidyPanes.get(paneToken)?.base : undefined;
 	}
 
 	/**
@@ -1293,14 +1306,20 @@ export class ParadisBotsService extends Disposable {
 		const written = await this.homeFile(botId, async (homes, bot): Promise<{ readonly before: number; readonly after: number } | string> => {
 			const previous = await homes.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
 			if (previous !== tidy.base) {
+				await this.memorySnapshots?.writeTidy(bot, { takenAt: tidy.takenAt, startedAt: this.now(), outcome: 'refused' }).catch(() => undefined);
 				return 'MEMORY.md changed while you were tidying it (your conversation wrote to it), so Para Code did not write your version. End your turn and say so in your report; your owner can tidy again later.';
 			}
 			const shrink = paradisBotTidyShrinkProblem(previous, text);
 			if (shrink !== undefined) {
 				return shrink;
 			}
-			await homes.write(bot, PARADIS_BOT_MEMORY_FILE, text);
-			return { before: paradisBotMemoryLineCount(previous), after: paradisBotMemoryLineCount(text) };
+			// 生成範囲の印を崩してから書く（会話の指示文の範囲を偽れないように）
+			const safe = paradisDefuseBotMarker(text);
+			await homes.write(bot, PARADIS_BOT_MEMORY_FILE, safe);
+			// 比べる元を書いた文にする（同じ整理が書き直すときに、自分の書いた分で断らないように）
+			this.tidyPanes.set(paneToken, { ...tidy, base: safe });
+			await this.memorySnapshots?.writeTidy(bot, { takenAt: tidy.takenAt, startedAt: this.now(), outcome: 'written', written: safe }).catch(error => this.logService.warn('[ParadisBots] could not record a tidy-up', error));
+			return { before: paradisBotMemoryLineCount(previous), after: paradisBotMemoryLineCount(safe) };
 		});
 		if (written.ok && typeof written.value === 'string') {
 			return { ok: false, code: 'invalid_argument', message: written.value };
@@ -1312,13 +1331,17 @@ export class ParadisBotsService extends Disposable {
 	 * 最後の整理の前の写し（明示の写しの一番新しいもの）の MEMORY.md と、今の MEMORY.md。写しが無ければ `not_found`。
 	 */
 	async memoryTidyDiff(botId: string): Promise<Result<IParadisBotMemoryTidyDiff>> {
-		const result = await this.memory(botId, async (snapshots, bot) => {
-			const before = await snapshots.latestManual(bot);
-			if (before === undefined) {
+		const result = await this.memory(botId, async (snapshots, bot): Promise<IParadisBotMemoryTidyDiff | undefined> => {
+			const record = await snapshots.readTidy(bot);
+			const before = record !== undefined ? await snapshots.memoryAt(bot, record.takenAt) : undefined;
+			if (record === undefined || before === undefined) {
 				return undefined;
 			}
-			const after = await this.homes?.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
-			return { takenAt: before.takenAt, before: before.memory, after };
+			const current = await this.homes?.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
+			return {
+				takenAt: record.takenAt, startedAt: record.startedAt, outcome: record.outcome, before,
+				...(record.written !== undefined ? { after: record.written, changedSince: current !== record.written } : {}),
+			};
 		});
 		if (result.ok && result.value === undefined) {
 			return { ok: false, code: 'not_found', message: 'The memory has not been tidied yet.' };

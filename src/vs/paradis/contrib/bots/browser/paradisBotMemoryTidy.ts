@@ -37,8 +37,8 @@ export interface IParadisBotMemoryTidyPort {
 	stop(runId: string): Result;
 	/** 整理の前の写しと今の MEMORY.md。まだ整理していなければ undefined。 */
 	diff(botId: string): Promise<IParadisBotMemoryTidyDiff | undefined>;
-	/** 写しに戻す（確かめてから）。戻したら true。 */
-	undo(botId: string, takenAt: number): Promise<boolean>;
+	/** 写しに戻す（確かめてから。`changedSince` なら、整理の後の書き足しも消えると知らせる）。戻したら true。 */
+	undo(botId: string, takenAt: number, changedSince: boolean): Promise<boolean>;
 }
 
 /** 定期の頻度。 */
@@ -89,6 +89,8 @@ export class ParadisBotMemoryTidySection {
 	private diff: IParadisBotMemoryTidyDiff | null | undefined;
 	private loading = false;
 	private stale = false;
+	/** 読めなかった（読み直しを繰り返さず、次の知らせまで「読めませんでした」を出す）。 */
+	private failed = false;
 	private busy = false;
 	private draft: { enabled: boolean; every: TidyEvery; time: string; dayOfWeek: number } | undefined;
 
@@ -100,6 +102,7 @@ export class ParadisBotMemoryTidySection {
 	) { }
 
 	invalidate(): void {
+		this.failed = false;
 		void this.load();
 	}
 
@@ -123,8 +126,10 @@ export class ParadisBotMemoryTidySection {
 				this.stale = false;
 				try {
 					[this.view, this.diff] = await Promise.all([this.port.get(this.botId), this.port.diff(this.botId).then(value => value ?? null, () => null)]);
+					this.failed = false;
 				} catch {
 					this.view = undefined;
+					this.failed = true;
 				}
 			} while (this.stale);
 		} finally {
@@ -134,13 +139,13 @@ export class ParadisBotMemoryTidySection {
 	}
 
 	renderSettings(body: HTMLElement, store: DisposableStore): void {
-		if (this.view === undefined && !this.loading) {
+		if (this.view === undefined && !this.loading && !this.failed) {
 			void this.load();
 		}
 		DOM.append(body, $('.paradis-bot-page-section')).textContent = localize('paradis.botTidy.section', "記憶の整理");
 		const view = this.view;
 		if (view === undefined) {
-			DOM.append(body, $('.paradis-bot-page-hint')).textContent = localize('paradis.botTidy.loading', "読み込んでいます…");
+			DOM.append(body, $('.paradis-bot-page-hint')).textContent = this.failed ? localize('paradis.botTidy.failed', "記憶の整理の様子を読めませんでした。") : localize('paradis.botTidy.loading', "読み込んでいます…");
 			return;
 		}
 		const now = Date.now();
@@ -178,9 +183,14 @@ export class ParadisBotMemoryTidySection {
 
 		const state = rowPair(localize('paradis.botTidy.state', "前回"));
 		DOM.append(state, $('span.paradis-bot-task-result')).textContent = this.stateText(view, now);
+		// エージェントの報告の 1 行目（文字として出す）
+		const report = paradisSanitizeDisplayText(view.lastRun?.lastMessage?.split(/\r?\n/)[0], 200);
+		if (report && view.activeRunId === undefined) {
+			DOM.append(rowPair(localize('paradis.botTidy.report', "報告")), $('span.paradis-bot-task-result')).textContent = report;
+		}
 
 		const foot = DOM.append(body, $('.paradis-bot-settings-foot'));
-		DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTidy.help', "Bot の会話とは別の新しい会話で、読むだけ（Web も使わない）で記憶を読み、MEMORY.md だけを書き直します。ほかのファイルは書きません。整理の前に記憶の写しを取るので、差分を見て元に戻せます。整理の途中で会話が記憶を書き足したときは、書き足しを消さないように整理を書き込みません。");
+		DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTidy.help', "Bot の会話とは別の新しい会話で、MEMORY.md を読んで書き直します。ほかのファイルと道具は使いません（Claude Code の Bot だけ）。整理の前に記憶の写しを取るので、差分を見て元に戻せます。整理の途中で会話が記憶を書き足したときは、書き足しを消さないように整理を書き込みません。");
 		const save = store.add(new ParadisButton(foot, { kind: 'secondary', label: localize('paradis.botTidy.save', "保存") }));
 		save.enabled = !this.busy;
 		store.add(save.onDidClick(() => void this.save()));
@@ -203,8 +213,13 @@ export class ParadisBotMemoryTidySection {
 		}
 		const next = view.nextRunAt !== undefined ? localize('paradis.botTidy.next', "次は {0}", paradisBotPatrolTime(view.nextRunAt, now)) : undefined;
 		const last = view.lastRun;
+		// 「整理しました」は、整理が MEMORY.md を書いたときだけ出す（書かなかった・断ったときはそう出す）
+		const outcome = this.diff?.outcome;
 		const lastText = last === undefined ? localize('paradis.botTidy.never', "まだ整理していません")
-			: last.status === 'completed' ? localize('paradis.botTidy.lastDone', "{0} に整理しました", paradisBotPatrolTime(last.finishedAt ?? now, now))
+			: last.status === 'completed'
+				? outcome === 'written' ? localize('paradis.botTidy.lastDone', "{0} に整理しました", paradisBotPatrolTime(last.finishedAt ?? now, now))
+					: outcome === 'refused' ? localize('paradis.botTidy.lastRefused', "{0} に整理しましたが、途中で記憶が書き換わったので書き込みませんでした", paradisBotPatrolTime(last.finishedAt ?? now, now))
+						: localize('paradis.botTidy.lastNoWrite', "{0} に整理しましたが、MEMORY.md は書き換えませんでした", paradisBotPatrolTime(last.finishedAt ?? now, now))
 				: last.reason !== undefined ? paradisBotTaskReasonLabel(last.reason) : paradisScheduledRunStatusLabel(last.status);
 		return next !== undefined ? localize('paradis.botTidy.lastAndNext', "{0} · {1}", lastText, next) : lastText;
 	}
@@ -212,19 +227,22 @@ export class ParadisBotMemoryTidySection {
 	/** 整理の前の写しと今の MEMORY.md の差分（変わった行の前後だけ）と、写しに戻す口。 */
 	private renderDiff(body: HTMLElement, store: DisposableStore): void {
 		const diff = this.diff;
-		if (diff === undefined || diff === null) {
+		// 差分と戻す口は、整理が書いたときだけ（整理の前の写しと、整理が書いた文を比べる。その後の会話の書き足しは入れない）
+		if (diff === undefined || diff === null || diff.outcome !== 'written' || diff.after === undefined) {
 			return;
 		}
-		const lines = paradisBotLineDiff(diff.before, diff.after);
+		const after = diff.after;
+		const lines = paradisBotLineDiff(diff.before, after);
 		const details = DOM.append(body, $('details.paradis-bot-tidy-diff')) as HTMLDetailsElement;
 		const summary = DOM.append(details, $('summary.paradis-bot-tidy-diff-summary'));
 		const added = lines?.filter(line => line.kind === 'added').length ?? 0;
 		const removed = lines?.filter(line => line.kind === 'removed').length ?? 0;
+		const when = paradisBotPatrolTime(diff.startedAt, Date.now());
 		summary.textContent = lines === undefined
-			? localize('paradis.botTidy.diffTooLong', "整理の前（{0}）からの差分: 長すぎるので出せません", new Date(diff.takenAt).toLocaleString())
+			? localize('paradis.botTidy.diffTooLong', "{0} の整理の差分: 長すぎるので出せません", when)
 			: added + removed === 0
-				? localize('paradis.botTidy.diffNone', "整理の前（{0}）から変わっていません", new Date(diff.takenAt).toLocaleString())
-				: localize('paradis.botTidy.diffSummary', "整理の前（{0}）からの差分: {1} 行を足し、{2} 行を消しました", new Date(diff.takenAt).toLocaleString(), added, removed);
+				? localize('paradis.botTidy.diffNone', "{0} の整理は記憶を変えませんでした", when)
+				: localize('paradis.botTidy.diffSummary', "{0} の整理の差分: {1} 行を足し、{2} 行を消しました", when, added, removed);
 		if (lines !== undefined && added + removed > 0) {
 			const list = DOM.append(details, $('.paradis-bot-tidy-diff-lines'));
 			for (const line of paradisBotFoldDiff(lines)) {
@@ -238,10 +256,12 @@ export class ParadisBotMemoryTidySection {
 			}
 		}
 		const foot = DOM.append(details, $('.paradis-bot-settings-foot'));
-		DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTidy.undoHelp', "写しに戻すと、写しの後に書き足した記憶も戻ります。写しはファイルのタブの「記憶の写し」にも並びます。");
+		DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = diff.changedSince
+			? localize('paradis.botTidy.undoHelpChanged', "整理の後に記憶が書き足されています。戻すと、その書き足しも整理の前に戻ります（戻す前の記憶も写しに残します）。")
+			: localize('paradis.botTidy.undoHelp', "戻す前の記憶も写しに残すので、ファイルのタブの「記憶の写し」からまた戻せます。");
 		const undo = store.add(new ParadisButton(foot, { kind: 'secondary', label: localize('paradis.botTidy.undo', "整理の前に戻す...") }));
 		undo.enabled = !this.busy;
-		store.add(undo.onDidClick(() => void this.undo(diff.takenAt)));
+		store.add(undo.onDidClick(() => void this.undo(diff.takenAt, diff.changedSince === true)));
 	}
 
 	private async save(): Promise<void> {
@@ -257,11 +277,11 @@ export class ParadisBotMemoryTidySection {
 		await this.act(() => this.port.set(this.botId, { schedule, enabled: draft.enabled }), error => localize('paradis.botTidy.saveFailed', "記憶の整理の設定を保存できませんでした: {0}", error), () => this.draft = undefined);
 	}
 
-	private async undo(takenAt: number): Promise<void> {
+	private async undo(takenAt: number, changedSince: boolean): Promise<void> {
 		this.busy = true;
 		this.rerender();
 		try {
-			await this.port.undo(this.botId, takenAt);
+			await this.port.undo(this.botId, takenAt, changedSince);
 		} finally {
 			this.busy = false;
 		}

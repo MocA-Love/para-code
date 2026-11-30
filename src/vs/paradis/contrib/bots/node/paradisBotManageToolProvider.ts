@@ -34,7 +34,7 @@ import { PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsS
 import { PARADIS_READ_ONLY_MCP_TOOL_NAMES } from '../../agentBrowser/common/paradisMcpReadOnlyTools.js';
 import { PARADIS_BOT_PATROL_TOOLS } from '../common/paradisBotTools.js';
 import { PARADIS_CREATE_SCHEDULED_RUN_TOOL } from '../../scheduledRuns/common/paradisScheduledRunTools.js';
-import { PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL } from '../common/paradisBotMemoryTidy.js';
+import { PARADIS_BOT_MEMORY_TIDY_TOOLS } from '../common/paradisBotMemoryTidy.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 
 const CALLER_UNVERIFIED_MESSAGE = 'Para Code could not confirm that this request comes from a process inside your own terminal pane, so it refuses changes to bots. This always happens for agents connected over SSH.';
@@ -48,6 +48,7 @@ const FROM_BOARD_TASK_MESSAGE = 'This terminal runs a task board task that a Par
 const IDE_ACTION_FROM_BOARD_TASK_MESSAGE = 'This terminal runs a task board task that a Para Code bot put on the board, so Para Code treats it like the bot: it cannot start, open, type into or close other terminals, change spaces, or create scheduled runs. The reading tools still work. Tell the user what you would do. The mark stays on this terminal; work the user wants to do without it belongs in a new terminal.';
 
 const PATROL_WRITE_MESSAGE = 'This is a look-around, which only reads. Para Code refuses every tool that clicks, types, moves, writes, sends or starts something here, even if it is always allowed in your settings. Offer what you would do with bot_suggest.';
+const TIDY_ONLY_MESSAGE = 'This is a memory tidy-up. Para Code allows only bot_memory_tidy_read and bot_memory_tidy_write here.';
 const TASK_WRITE_MESSAGE = 'This is a scheduled task that your owner limited to reading (and the web). Para Code refuses every tool that clicks, types, moves, writes, sends or starts something here, even if it is always allowed in your settings. Say in your report what you would do.';
 
 /**
@@ -58,14 +59,14 @@ const TASK_WRITE_MESSAGE = 'This is a scheduled task that your owner limited to 
  */
 export function paradisBotPatrolToolRefusal(service: Pick<ParadisBotsService, 'ready' | 'botOfPane' | 'purposeOfPane' | 'isReadOnlyPane' | 'isTidyPane'>): (paneToken: string, toolName: string) => Promise<string | undefined> {
 	return async (paneToken, toolName) => {
+		// 記憶の整理のペインは、MEMORY.md を読む・書く道具だけを通す（読むだけの道具・見回りの道具も断る）
+		if (service.isTidyPane(paneToken)) {
+			return PARADIS_BOT_MEMORY_TIDY_TOOLS.includes(toolName) ? undefined : TIDY_ONLY_MESSAGE;
+		}
 		if (PARADIS_READ_ONLY_MCP_TOOL_NAMES.has(toolName) || PARADIS_BOT_PATROL_TOOLS.has(toolName)) {
 			return undefined;
 		}
 		await service.ready;
-		// 記憶の整理のペインだけは、MEMORY.md を書き直す道具を通す（道具の側でも整理のペインかを確かめる）
-		if (toolName === PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL && service.isTidyPane(paneToken)) {
-			return undefined;
-		}
 		// 起動し直した後に初めて現れたペインの結び付けを戻してから、用途を引く
 		if (service.botOfPane(paneToken) === undefined || !service.isReadOnlyPane(paneToken)) {
 			return undefined;

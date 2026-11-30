@@ -29,7 +29,7 @@ export const PARADIS_BOT_MEMORY_SNAPSHOTS_KEEP = 5;
  * 写しの種類。`auto` は会話の起動のたびに本体が取る写し、`manual` は記憶の整理の前などに明示に取った写し
  * （`snapshotMemory`）。上限はそれぞれに数え、自動の写しで明示の写しを押し出さない。種類を持たない古い写しは `manual`。
  */
-export type ParadisBotMemorySnapshotKind = 'auto' | 'manual';
+export type ParadisBotMemorySnapshotKind = 'auto' | 'manual' | 'tidy';
 /** 1 つの写しの大きさの上限（バイト）。超えると写しを取らずに断る（一部だけの写しで取り消すと記憶が欠ける）。 */
 export const PARADIS_BOT_MEMORY_SNAPSHOT_LIMIT = 16 * 1024 * 1024;
 
@@ -44,6 +44,17 @@ export interface IParadisBotMemoryUndo {
 	readonly takenAt: number;
 	/** 写しにあったが、記憶のファイルではないので書き戻さなかったパス。 */
 	readonly skipped: readonly string[];
+}
+
+/**
+ * 最後の記憶の整理の記録。`takenAt` は整理の前の写し、`outcome` は整理が MEMORY.md を書いたか（`written` に書いた全文）、
+ * 途中で MEMORY.md が書き換わったので断ったか（`refused`）、まだ書いていないか（`started`）。
+ */
+export interface IParadisBotTidyRecord {
+	readonly takenAt: number;
+	readonly startedAt: number;
+	readonly outcome: 'started' | 'written' | 'refused';
+	readonly written?: string;
 }
 
 export interface IParadisBotMemorySnapshot {
@@ -132,7 +143,7 @@ export class ParadisBotMemorySnapshots {
 		const folder = this.folder(bot);
 		const existing = await this.list(bot);
 		const snapshots = (await Promise.all(existing.map(takenAt => this.read(bot, takenAt)))).filter(snapshot => snapshot !== undefined);
-		const previous = kind === 'auto' ? snapshots[0] : snapshots.find(snapshot => snapshot.record.kind === 'manual');
+		const previous = kind === 'auto' ? snapshots[0] : snapshots.find(snapshot => snapshot.record.kind === kind);
 		if (previous !== undefined && contentHash(previous.files) === contentHash(files)) {
 			return previous.record;
 		}
@@ -174,23 +185,46 @@ export class ParadisBotMemorySnapshots {
 			const files = isRecord(value) && isRecord(value.files) ? value.files : {};
 			const count = Object.values(files).filter(text => typeof text === 'string').length;
 			const total = isRecord(value) && typeof value.total === 'number' && Number.isSafeInteger(value.total) && value.total >= count ? value.total : count;
-			const kind: ParadisBotMemorySnapshotKind = isRecord(value) && value.kind === 'auto' ? 'auto' : 'manual';
+			const kind: ParadisBotMemorySnapshotKind = isRecord(value) && (value.kind === 'auto' || value.kind === 'tidy') ? value.kind : 'manual';
 			return { record: { takenAt, files: count, total, partial: isRecord(value) && value.partial === true, kind }, files };
 		} catch {
 			return undefined;
 		}
 	}
 
-	/** 一番新しい明示の写し（記憶の整理の前に取る写し）の時刻と、その MEMORY.md の文。無ければ undefined。 */
-	async latestManual(bot: SnapshotBot): Promise<{ readonly takenAt: number; readonly memory: string } | undefined> {
-		for (const takenAt of await this.list(bot)) {
-			const snapshot = await this.read(bot, takenAt);
-			if (snapshot?.record.kind === 'manual') {
-				const memory = snapshot.files[PARADIS_BOT_MEMORY_FILE];
-				return { takenAt, memory: typeof memory === 'string' ? memory : '' };
-			}
+	/** 写し（`takenAt`）の MEMORY.md の文。写しが無ければ undefined。 */
+	async memoryAt(bot: SnapshotBot, takenAt: number): Promise<string | undefined> {
+		if (!Number.isSafeInteger(takenAt)) {
+			return undefined;
 		}
-		return undefined;
+		const snapshot = await this.read(bot, takenAt);
+		if (snapshot === undefined) {
+			return undefined;
+		}
+		const memory = snapshot.files[PARADIS_BOT_MEMORY_FILE];
+		return typeof memory === 'string' ? memory : '';
+	}
+
+	/** 最後の記憶の整理の記録（`tidy.json`。写しと同じ、Bot が書けない置き場）。無い・読めなければ undefined。 */
+	async readTidy(bot: SnapshotBot): Promise<IParadisBotTidyRecord | undefined> {
+		try {
+			const value: unknown = JSON.parse(await fs.readFile(join(this.folder(bot), 'tidy.json'), 'utf8'));
+			if (!isRecord(value) || typeof value.takenAt !== 'number' || !Number.isSafeInteger(value.takenAt) || typeof value.startedAt !== 'number'
+				|| (value.outcome !== 'started' && value.outcome !== 'written' && value.outcome !== 'refused')
+				|| (value.written !== undefined && typeof value.written !== 'string')) {
+				return undefined;
+			}
+			return { takenAt: value.takenAt, startedAt: value.startedAt, outcome: value.outcome, ...(typeof value.written === 'string' ? { written: value.written } : {}) };
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** 最後の記憶の整理の記録を書く。 */
+	async writeTidy(bot: SnapshotBot, record: IParadisBotTidyRecord): Promise<void> {
+		const folder = this.folder(bot);
+		await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+		await paradisWriteFileAtomic(join(folder, 'tidy.json'), JSON.stringify(record), { rejectSymlink: true });
 	}
 
 	/** その Bot の写しを全部消す（Bot を消したとき）。 */

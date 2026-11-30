@@ -209,7 +209,7 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.result('dismissSuggestion', [id]);
 	}
 
-	snapshotMemory(botId: string): Promise<ParadisBotsServiceResult<{ readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }>> {
+	snapshotMemory(botId: string): Promise<ParadisBotsServiceResult<{ readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' | 'tidy' }>> {
 		return this.result('snapshotMemory', [botId]);
 	}
 
@@ -217,7 +217,7 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.result('memoryTidyDiff', [botId]);
 	}
 
-	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }[]>> {
+	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' | 'tidy' }[]>> {
 		return this.result('listMemorySnapshots', [botId]);
 	}
 
