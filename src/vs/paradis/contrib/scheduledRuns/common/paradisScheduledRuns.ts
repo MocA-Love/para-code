@@ -177,12 +177,55 @@ export interface IParadisScheduledRunTarget {
  * - `bot`: Bot の権限のまま（会話と同じ）。選ぶときに確かめる
  * どの段も Bot の会話とは別の新しい会話で走る。
  */
-export type ParadisBotTaskTools = 'web' | 'readWeb' | 'bot';
+export type ParadisBotTaskTools = 'web' | 'readWeb' | 'bot' | 'tidy';
+/** 利用者・エージェントが選べる段。`tidy` は記憶の整理（{@link PARADIS_BOT_TASK_STORED_TOOLS}）専用で、選べない。 */
 export const PARADIS_BOT_TASK_TOOLS: readonly ParadisBotTaskTools[] = ['web', 'readWeb', 'bot'];
+/**
+ * 台帳に置ける段。`tidy` は記憶の整理（Bot のページの「記憶を整理する」と、その定期の設定）だけが作る段で、読むだけ
+ * （Web も無し）に絞って起動し、`MEMORY.md` を書き直す道具（bot_memory_tidy_write）だけを足す。
+ */
+export const PARADIS_BOT_TASK_STORED_TOOLS: readonly ParadisBotTaskTools[] = [...PARADIS_BOT_TASK_TOOLS, 'tidy'];
 
 /** Bot の定期実行の中身（定義の `target.botTask`）。 */
 export interface IParadisBotTaskTarget {
 	readonly tools: ParadisBotTaskTools;
+	/** 一回きりのタイマー（「30 分後に知らせて」）。有れば `schedule` の式ではなく、この時刻に 1 回だけ走らせる。 */
+	readonly once?: IParadisBotTaskOnce;
+}
+
+/**
+ * 一回きりのタイマーの中身。走らせた（または見送った）ら `done` にして、定義と記録は残す（結果のカードと「済んだタイマー」の
+ * 一覧が読む）。済んだものは Bot ごとに {@link PARADIS_BOT_ONCE_KEEP_DONE} 件まで残し、古いものから消す。
+ */
+export interface IParadisBotTaskOnce {
+	/** 走らせる時刻（エポックミリ秒。分の頭にそろえる）。 */
+	readonly at: number;
+	/** 走らせた・見送った。 */
+	readonly done?: boolean;
+	/** 走らせた回の記録の id（アプリを閉じて開始待ちのまま取りやめになった回を、開き直したときに走らせ直すのに使う）。 */
+	readonly runId?: string;
+}
+
+/** 1 つの Bot が持てる、まだ走っていない一回きりのタイマーの数。 */
+export const PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT = 5;
+/** 一回きりのタイマーの、今からの最短（分）。 */
+export const PARADIS_BOT_ONCE_MIN_DELAY_MINUTES = 5;
+/** 一回きりのタイマーの、今からの最長（日）。 */
+export const PARADIS_BOT_ONCE_MAX_DELAY_DAYS = 30;
+/** Bot ごとに残す、済んだ一回きりのタイマーの数。 */
+export const PARADIS_BOT_ONCE_KEEP_DONE = 5;
+/** 1 つの Bot が直近 24 時間に作れる一回きりのタイマーの数（済んで消えたものも数える）。 */
+export const PARADIS_BOT_ONCE_MAX_PER_DAY = 24;
+
+/**
+ * 済んで消した一回きりのタイマーの控え（記録の刈り込みで回数の数えから外れないように、記録とは別に持つ）。直近 48 時間だけ残す。
+ * `ran` はその回が 1 日の回数に数える回だったか（見送りは数えない）。
+ */
+export interface IParadisBotOnceTombstone {
+	readonly botId: string;
+	readonly createdAt: number;
+	readonly scheduledFor: number;
+	readonly ran: boolean;
 }
 
 /** 1 つの Bot が持てる定期実行の数。 */
@@ -519,7 +562,7 @@ function validateBotPatrolDraft(draft: IParadisScheduledRunDraft): string | unde
 		return localize('paradis.scheduledRuns.validate.bot', "見回りの Bot が分かりません。");
 	}
 	if (draft.target.botTask !== undefined) {
-		if (!PARADIS_BOT_TASK_TOOLS.includes(draft.target.botTask.tools)) {
+		if (!PARADIS_BOT_TASK_STORED_TOOLS.includes(draft.target.botTask.tools)) {
 			return localize('paradis.scheduledRuns.validate.botTaskTools', "道具の段を選んでください。");
 		}
 		if (draft.prompt.trim().length === 0) {
@@ -686,6 +729,7 @@ export function paradisCheckRunGuards(
 	now: number,
 	scheduledFor?: number,
 	isBotPatrol?: (definitionId: string) => boolean,
+	extraBotDaily?: (dayStart: number, dayEnd: number) => number,
 ): ParadisScheduledRunReason | undefined {
 	const own = runs.filter(run => run.definitionId === definition.id);
 	// 同時実行と 1 日の回数は、Bot の見回りと利用者の定期実行で別の枠に数える
@@ -713,7 +757,9 @@ export function paradisCheckRunGuards(
 		return 'dailyLimit';
 	}
 	// 全体の 1 日の上限は自動の回だけで数える（手動の回は数えない）
-	if (pool.runs.filter(run => run.trigger !== 'manual' && sameDay(run)).length >= pool.maxDailyTotal) {
+	// Bot の枠は、刈り込みで消した一回きりのタイマーの回（控え）も数える
+	const extra = pool.botPatrol && extraBotDaily !== undefined ? extraBotDaily(dayStart, dayEnd) : 0;
+	if (pool.runs.filter(run => run.trigger !== 'manual' && sameDay(run)).length + extra >= pool.maxDailyTotal) {
 		return pool.botPatrol ? 'botDailyLimit' : 'globalDailyLimit';
 	}
 	const minGap = PARADIS_SCHEDULED_RUN_MIN_INTERVAL_MINUTES * PARADIS_MINUTE_MS;

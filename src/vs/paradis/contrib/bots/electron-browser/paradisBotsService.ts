@@ -21,6 +21,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, ParadisBotItemStatus } from '../common/paradisBotItems.js';
+import { IParadisBotMemoryTidyDiff } from '../common/paradisBotMemoryTidy.js';
 import { IParadisBotSuggestion } from '../common/paradisBotSuggestions.js';
 import { IParadisBotWakeClaim, IParadisBotWakeRequest, ParadisBotWakeOutcome } from '../common/paradisBotWake.js';
 import { IParadisBot, IParadisBotPatch, ParadisBotFaceColor, ParadisBotFaceShape } from '../common/paradisBots.js';
@@ -252,11 +253,15 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.result('dismissSuggestion', [id]);
 	}
 
-	snapshotMemory(botId: string): Promise<ParadisBotsServiceResult<{ readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }>> {
+	snapshotMemory(botId: string): Promise<ParadisBotsServiceResult<{ readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' | 'tidy' }>> {
 		return this.result('snapshotMemory', [botId]);
 	}
 
-	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }[]>> {
+	memoryTidyDiff(botId: string): Promise<ParadisBotsServiceResult<IParadisBotMemoryTidyDiff>> {
+		return this.result('memoryTidyDiff', [botId]);
+	}
+
+	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' | 'tidy' }[]>> {
 		return this.result('listMemorySnapshots', [botId]);
 	}
 

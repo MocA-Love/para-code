@@ -421,7 +421,7 @@ export class ParadisBotSettingsPanel {
 				const row = DOM.append(list, $('.paradis-bot-snapshots-row'));
 				DOM.append(row, $('span.paradis-bot-snapshots-time')).textContent = new Date(snapshot.takenAt).toLocaleString();
 				DOM.append(row, $('span.paradis-bot-snapshots-count')).textContent = paradisBotMemorySnapshotCount(snapshot);
-				if (snapshot.kind === 'manual') {
+				if (snapshot.kind === 'manual' || snapshot.kind === 'tidy') {
 					createParadisChip(row, localize('paradis.botPage.snapshots.beforeTidy', "整理の前"), 'info');
 				}
 				if (snapshot.partial) {

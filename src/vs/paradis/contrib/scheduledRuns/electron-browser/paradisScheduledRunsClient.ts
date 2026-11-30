@@ -15,7 +15,7 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { IParadisBotPatrolInput, IParadisBotPatrolView } from '../common/paradisScheduledRunBotPatrol.js';
-import { IParadisBotTaskInput, IParadisBotTaskView } from '../common/paradisScheduledRunBotTask.js';
+import { IParadisBotTaskInput, IParadisBotTaskView, IParadisBotTidyView } from '../common/paradisScheduledRunBotTask.js';
 import {
 	IParadisScheduledRunDraft,
 	IParadisScheduledRunPrecheck,
@@ -67,6 +67,9 @@ export interface IParadisScheduledRunsClient {
 	/** Bot の定期実行を作る・変える。「Bot の権限」の段は `confirmedBotTools` が要る。 */
 	setBotTask(botId: string, input: IParadisBotTaskInput): Promise<IParadisScheduledRunsResult>;
 	deleteBotTask(botId: string, id: string): Promise<IParadisScheduledRunsResult>;
+	getBotMemoryTidy(botId: string): Promise<IParadisBotTidyView>;
+	setBotMemoryTidy(botId: string, value: { readonly schedule: string; readonly enabled: boolean }): Promise<IParadisScheduledRunsResult>;
+	runBotMemoryTidyNow(botId: string): Promise<IParadisScheduledRunsResult>;
 }
 
 class ParadisScheduledRunsClient implements IParadisScheduledRunsClient {
@@ -105,6 +108,9 @@ class ParadisScheduledRunsClient implements IParadisScheduledRunsClient {
 	getBotTasks(botId: string): Promise<IParadisBotTaskView[]> { return this.channel.call('getBotTasks', [botId]); }
 	setBotTask(botId: string, input: IParadisBotTaskInput): Promise<IParadisScheduledRunsResult> { return this.channel.call('setBotTask', [botId, input]); }
 	deleteBotTask(botId: string, id: string): Promise<IParadisScheduledRunsResult> { return this.channel.call('deleteBotTask', [botId, id]); }
+	getBotMemoryTidy(botId: string): Promise<IParadisBotTidyView> { return this.channel.call('getBotMemoryTidy', [botId]); }
+	setBotMemoryTidy(botId: string, value: { readonly schedule: string; readonly enabled: boolean }): Promise<IParadisScheduledRunsResult> { return this.channel.call('setBotMemoryTidy', [botId, value]); }
+	runBotMemoryTidyNow(botId: string): Promise<IParadisScheduledRunsResult> { return this.channel.call('runBotMemoryTidyNow', [botId]); }
 }
 
 registerSingleton(IParadisScheduledRunsClient, ParadisScheduledRunsClient, InstantiationType.Delayed);

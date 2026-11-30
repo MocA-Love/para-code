@@ -27,7 +27,7 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { localize } from '../../../../nls.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { isRecord } from '../../../common/paradisGuards.js';
-import { paradisNextCronOccurrence, paradisParseCron } from '../common/paradisScheduleCron.js';
+import { paradisNextCronOccurrence, paradisParseCron, PARADIS_MINUTE_MS } from '../common/paradisScheduleCron.js';
 import {
 	IParadisScheduledRunDefinition,
 	IParadisScheduledRunPrecheckResult,
@@ -49,6 +49,11 @@ import {
 	paradisCountRunningRuns,
 	PARADIS_SCHEDULED_RUN_MIN_PENDING_MS,
 	PARADIS_BOT_TASK_MAX_PER_BOT,
+	PARADIS_BOT_ONCE_KEEP_DONE,
+	PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT,
+	PARADIS_BOT_ONCE_MAX_PER_DAY,
+	IParadisBotOnceTombstone,
+	PARADIS_SCHEDULED_RUN_ON_TIME_MS,
 	PARADIS_SCHEDULED_RUN_MAX_DAILY_LIMIT,
 	PARADIS_SCHEDULED_RUN_MAX_DEFINITIONS,
 	PARADIS_SCHEDULED_RUN_TIMEOUT_MS,
@@ -75,11 +80,13 @@ import {
 	paradisOtherBotPatrolsRunsPerDay,
 	paradisSanitizeBotPatrolLookFor,
 } from '../common/paradisScheduledRunBotPatrol.js';
-import { IParadisBotTaskView, paradisBotTaskDailyProblem, paradisBotTaskName, paradisBotTaskNeedsConfirmation, paradisBotTaskViews, paradisIsBotDefinition, paradisIsBotTaskDefinition, paradisSanitizeBotTaskInput } from '../common/paradisScheduledRunBotTask.js';
+import { IParadisBotTaskView, IParadisBotTidyView, PARADIS_BOT_TIDY_DEFAULT_SCHEDULE, PARADIS_BOT_TIDY_DEFINITION_PROMPT, paradisBotOnceTimeProblem, paradisBotTaskDailyProblem, paradisBotTaskName, paradisBotTaskNeedsConfirmation, paradisBotTaskViews, paradisBotTidyView, paradisIsBotDefinition, paradisIsBotOnceDefinition, paradisIsBotTaskDefinition, paradisIsBotTidyDefinition, paradisIsPendingBotOnce, paradisSanitizeBotTaskInput } from '../common/paradisScheduledRunBotTask.js';
 import { paradisSanitizeScheduledRunDraft, paradisSanitizeScheduledRunPrecheckShape, paradisSanitizeScheduledRunReport, paradisSanitizeScheduledRunSpace } from '../common/paradisScheduledRunsSanitize.js';
 import { ParadisScheduledRunPrecheckRunner } from './paradisScheduledRunPrecheck.js';
 
 const STR_BOTS_OFF = localize('paradis.scheduledRuns.error.botsOff', "Bot の機能がオフの間は、見回りを設定・有効にできません。");
+const STR_ONCE_DONE = localize('paradis.scheduledRuns.error.botOnceDone', "この一回きりのタイマーはもう走りました。");
+const STR_ONCE_PAST = localize('paradis.scheduledRuns.error.botOncePast', "一回きりのタイマーの時刻が過ぎています。時刻を変えてください。");
 const STR_SAVE_FAILED = localize('paradis.scheduledRuns.error.saveFailed', "変更を保存できませんでした。ディスクの空きと権限を確かめてから、もう一度やり直してください。");
 
 /** transcript の置き場所からエージェントを見分ける（Claude は `projects/`、Codex は `sessions/` の rollout）。 */
@@ -110,6 +117,8 @@ export interface IParadisScheduledRunsStoredState {
 	readonly runs: readonly IParadisScheduledRunRecord[];
 	/** 定義ごとに、時刻を最後に判定した時刻。これより後の時刻だけを見る。 */
 	readonly lastEvaluatedAt: Readonly<Record<string, number>>;
+	/** 済んで消した一回きりのタイマーの控え（回数の数え用。直近 48 時間）。 */
+	readonly onceTombstones?: readonly IParadisBotOnceTombstone[];
 }
 
 /** 保存先（テストではメモリに置き換える）。 */
@@ -155,6 +164,8 @@ export class ParadisScheduledRunsService extends Disposable {
 	private definitions: IParadisScheduledRunDefinition[] = [];
 	private runs: IParadisScheduledRunRecord[] = [];
 	private lastEvaluatedAt: Record<string, number> = {};
+	/** 済んで消した一回きりのタイマーの控え（{@link IParadisBotOnceTombstone}）。 */
+	private onceTombstones: IParadisBotOnceTombstone[] = [];
 
 	/** 実行中の記録 → そのエージェントのペイントークン（メモリだけに持つ）。 */
 	private readonly paneTokens = new Map<string, string>();
@@ -213,6 +224,7 @@ export class ParadisScheduledRunsService extends Disposable {
 			});
 			this.runs = [...stored.runs];
 			this.lastEvaluatedAt = { ...stored.lastEvaluatedAt };
+			this.onceTombstones = [...stored.onceTombstones ?? []];
 		}
 		// 前回の shared process が抱えていた実行は、アプリを閉じたときに一緒に止まっている
 		// （ウィンドウを閉じるときにターミナルを閉じる）。開始待ちも持ち越さずに取りやめる。
@@ -229,6 +241,20 @@ export class ParadisScheduledRunsService extends Disposable {
 				return { ...run, status: 'cancelled', reason: 'appRestarted', finishedAt: now };
 			}
 			return run;
+		});
+		// 一回きりのタイマーで、開始待ちのままアプリを閉じて取りやめになった回は、済んだ印を外して走らせ直す
+		// （閉じる直前に時刻が来たタイマーを黙って失わないように。開き直した後の判定が、遅れを見て走らせるか見送るか決める）
+		this.definitions = this.definitions.map(definition => {
+			const once = definition.target.botTask?.once;
+			if (once?.done !== true || once.runId === undefined || definition.disabledReason !== undefined) {
+				return definition;
+			}
+			const run = this.runs.find(candidate => candidate.id === once.runId);
+			if (run?.status !== 'cancelled' || run.reason !== 'appRestarted') {
+				return definition;
+			}
+			changed = true;
+			return { ...definition, enabled: true, target: { ...definition.target, botTask: { ...definition.target.botTask!, once: { at: once.at } } } };
 		});
 		if (changed) {
 			this.persist();
@@ -372,7 +398,7 @@ export class ParadisScheduledRunsService extends Disposable {
 	 * （`confirmedBotTools`）が無ければ断る。エージェントの道具から作ったもの（`byAgent`）は無効で始め、利用者が中身を
 	 * 確かめて有効にするまで走らせない（汎用の定期実行の `agentReviewPending` と同じ）。
 	 */
-	async setBotTask(botId: string, value: unknown, byAgent = false): Promise<IParadisScheduledRunsResult> {
+	async setBotTask(botId: string, value: unknown, byAgent = false, options?: { readonly fromBot?: boolean }): Promise<IParadisScheduledRunsResult> {
 		await this.ready;
 		const input = paradisSanitizeBotTaskInput(value);
 		if (input === undefined) {
@@ -389,6 +415,13 @@ export class ParadisScheduledRunsService extends Disposable {
 		if (input.id !== undefined && (existing === undefined || !paradisIsBotTaskDefinition(existing, botId))) {
 			return { ok: false, error: localize('paradis.scheduledRuns.error.notFound', "この定期実行は削除されています。") };
 		}
+		if (existing?.target.botTask?.once?.done === true) {
+			return { ok: false, error: STR_ONCE_DONE };
+		}
+		// Bot 自身が会話から作るのは一回きりのタイマーだけ
+		if (options?.fromBot === true && input.once === undefined) {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.botOnceOnly', "Bot 自身が作れるのは一回きりのタイマーだけです。") };
+		}
 		// エージェントが作る・変えるものは無効で始めるので、ここでは確かめない（利用者が有効にするときに画面が確かめる）
 		if (this.botGate?.checkTask(botId, input.tools) === 'unsupported') {
 			return { ok: false, error: localize('paradis.scheduledRuns.error.botTaskUnsupported', "この Bot のエージェントでは、この段の定期実行を動かせません（Codex の Bot では「Web だけ」を選べません）。") };
@@ -396,30 +429,49 @@ export class ParadisScheduledRunsService extends Disposable {
 		if (!byAgent && paradisBotTaskNeedsConfirmation(input, existing)) {
 			return { ok: false, error: localize('paradis.scheduledRuns.error.botTaskConfirm', "「読む＋Web」と「Bot の権限」の段は、確認してから選んでください。") };
 		}
-		if (!existing) {
-			if (this.definitions.filter(definition => paradisIsBotTaskDefinition(definition, botId)).length >= PARADIS_BOT_TASK_MAX_PER_BOT) {
-				return { ok: false, error: localize('paradis.scheduledRuns.error.tooManyBotTasks', "1 つの Bot の定期実行は {0} 件までです。", PARADIS_BOT_TASK_MAX_PER_BOT) };
+		const now = this.clock.now();
+		if (input.once !== undefined) {
+			// 時刻を変えたときと新しく作るときは、今から 5 分〜30 日の間か確かめる。有効にするときは過ぎていないか
+			const onceProblem = existing?.target.botTask?.once?.at !== input.once.at ? paradisBotOnceTimeProblem(input.once.at, now)
+				: input.enabled && input.once.at <= now ? STR_ONCE_PAST : undefined;
+			if (onceProblem !== undefined) {
+				return { ok: false, error: onceProblem };
 			}
+			if (!(existing !== undefined && paradisIsPendingBotOnce(existing, now)) && this.definitions.filter(definition => paradisIsPendingBotOnce(definition, now, botId)).length >= PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT) {
+				return { ok: false, error: localize('paradis.scheduledRuns.error.tooManyBotOnce', "1 つの Bot がまだ走っていない一回きりのタイマーは {0} 件までです。", PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT) };
+			}
+			// 作る数も 1 日で抑える（済んで消えたものも数える。会話のターンごとに作り続けて回数の枠を使い切らないように）
+			if (existing === undefined && this.botOnceCreatedSince(botId, now - 24 * 60 * PARADIS_MINUTE_MS) >= PARADIS_BOT_ONCE_MAX_PER_DAY) {
+				return { ok: false, error: localize('paradis.scheduledRuns.error.tooManyBotOnceToday', "1 つの Bot が 24 時間に作れる一回きりのタイマーは {0} 件までです。", PARADIS_BOT_ONCE_MAX_PER_DAY) };
+			}
+		} else if (!(existing !== undefined && !paradisIsBotOnceDefinition(existing))
+			&& this.definitions.filter(definition => paradisIsBotTaskDefinition(definition, botId) && !paradisIsBotOnceDefinition(definition)).length >= PARADIS_BOT_TASK_MAX_PER_BOT) {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.tooManyBotTasks', "1 つの Bot の定期実行は {0} 件までです。", PARADIS_BOT_TASK_MAX_PER_BOT) };
+		}
+		if (!existing) {
 			if (this.definitions.length >= PARADIS_SCHEDULED_RUN_MAX_DEFINITIONS) {
 				return { ok: false, error: localize('paradis.scheduledRuns.error.tooMany', "定期実行は {0} 件までです。", PARADIS_SCHEDULED_RUN_MAX_DEFINITIONS) };
 			}
 		}
-		// エージェントが作ったものは、利用者が初めて有効にするまで無効のまま
-		const reviewPending = byAgent ? (existing === undefined || existing.agentReviewPending === true || existing.target.botTask?.tools !== input.tools) : existing?.agentReviewPending === true && !input.enabled;
+		// エージェントが作ったものは、利用者が初めて有効にするまで無効のまま。ただし Bot 自身が会話から作る「Web だけ」の
+		// 一回きりのタイマー（「30 分後に知らせて」）は、利用者の頼みを受けたものなので、そのまま有効で作る（手元のファイルを
+		// 読まず、Bot 自身の新しい会話で 1 回走るだけ。上限は 1 体 5 件・今から 5 分〜30 日）
+		const selfWebOnce = options?.fromBot === true && byAgent && input.tools === 'web' && input.once !== undefined && existing === undefined;
+		const reviewPending = selfWebOnce ? false : byAgent ? (existing === undefined || existing.agentReviewPending === true || existing.target.botTask?.tools !== input.tools) : existing?.agentReviewPending === true && !input.enabled;
 		const enabled = input.enabled && !reviewPending;
 		const fields = {
 			name: paradisBotTaskName(input.name, input.prompt),
 			schedule: input.schedule,
-			target: { kind: 'bot' as const, repositoryUri: '', repositoryName: botName.slice(0, 200), botId, botTask: { tools: input.tools } },
+			target: { kind: 'bot' as const, repositoryUri: '', repositoryName: botName.slice(0, 200), botId, botTask: { tools: input.tools, ...(input.once !== undefined ? { once: { at: input.once.at } } : {}) } },
 			agentId: '',
 			prompt: input.prompt,
 			dailyLimit: PARADIS_SCHEDULED_RUN_MAX_DAILY_LIMIT,
 		};
-		const problem = paradisValidateScheduledRunDraft(fields) ?? (enabled ? paradisBotTaskDailyProblem(this.definitions, botId, input.schedule, existing?.id) : undefined);
+		// 一回きりのタイマーは 1 日の回数の合計（繰り返しの定期実行の上限）に数えない
+		const problem = paradisValidateScheduledRunDraft(fields) ?? (enabled && input.once === undefined ? paradisBotTaskDailyProblem(this.definitions, botId, input.schedule, existing?.id) : undefined);
 		if (problem !== undefined) {
 			return { ok: false, error: problem };
 		}
-		const now = this.clock.now();
 		const id = existing?.id ?? generateUuid();
 		const definition: IParadisScheduledRunDefinition = {
 			id, ...fields, enabled,
@@ -452,6 +504,90 @@ export class ParadisScheduledRunsService extends Disposable {
 			return { ok: false, error: localize('paradis.scheduledRuns.error.notFound', "この定期実行は削除されています。") };
 		}
 		return this.delete(id);
+	}
+
+	// ---------- Bot の記憶の整理 ----------
+
+	/** Bot のページの「記憶の整理」の欄が読むもの。 */
+	async getBotMemoryTidy(botId: string): Promise<IParadisBotTidyView> {
+		await this.ready;
+		return paradisBotTidyView(this.definitions, this.runs, botId, this.botGate?.checkTask(botId, 'tidy') === 'ok', this.clock.now());
+	}
+
+	/**
+	 * 記憶の整理の定期の設定（1 つの Bot に 1 つ）。`value` は `{ schedule, enabled }`（`schedule` は cron 式。間隔は Bot の
+	 * 定期実行と同じく 60 分以上）。整理は読むだけの段で走り、書けるのは `MEMORY.md` だけ。
+	 */
+	async setBotMemoryTidy(botId: string, value: unknown): Promise<IParadisScheduledRunsResult> {
+		await this.ready;
+		const input = isRecord(value) ? value : undefined;
+		const schedule = paradisBotPatrolScheduleInput(input?.schedule);
+		const enabled = input?.enabled;
+		if (schedule === undefined || typeof enabled !== 'boolean') {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.badTidy', "記憶の整理の設定を読めませんでした。") };
+		}
+		return this.writeBotMemoryTidy(botId, schedule, enabled);
+	}
+
+	/** 「今すぐ整理する」。定義がまだ無ければ、定期はオフのまま既定の時刻で作ってから走らせる。 */
+	async runBotMemoryTidyNow(botId: string): Promise<IParadisScheduledRunsResult> {
+		await this.ready;
+		let definition = this.definitions.find(candidate => paradisIsBotTidyDefinition(candidate, botId));
+		if (definition === undefined) {
+			const created = await this.writeBotMemoryTidy(botId, PARADIS_BOT_TIDY_DEFAULT_SCHEDULE, false);
+			if (!created.ok || created.definition === undefined) {
+				return created;
+			}
+			definition = created.definition;
+		}
+		return this.runNow(definition.id);
+	}
+
+	private async writeBotMemoryTidy(botId: string, schedule: string, enabled: boolean): Promise<IParadisScheduledRunsResult> {
+		if (this.botGate?.check(botId) === 'off') {
+			return { ok: false, error: STR_BOTS_OFF };
+		}
+		const botName = this.botGate?.botName(botId);
+		if (botName === undefined) {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.noBot', "この Bot は見つかりません。") };
+		}
+		if (this.botGate?.checkTask(botId, 'tidy') === 'unsupported') {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.tidyUnsupported', "記憶の整理は、道具を記憶の読み書きだけに絞れる Claude Code の Bot でだけ使えます。") };
+		}
+		const existing = this.definitions.find(candidate => paradisIsBotTidyDefinition(candidate, botId));
+		if (!existing && this.definitions.length >= PARADIS_SCHEDULED_RUN_MAX_DEFINITIONS) {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.tooMany', "定期実行は {0} 件までです。", PARADIS_SCHEDULED_RUN_MAX_DEFINITIONS) };
+		}
+		const fields = {
+			name: localize('paradis.scheduledRuns.tidy.name', "記憶の整理"),
+			schedule,
+			target: { kind: 'bot' as const, repositoryUri: '', repositoryName: botName.slice(0, 200), botId, botTask: { tools: 'tidy' as const } },
+			agentId: '',
+			prompt: PARADIS_BOT_TIDY_DEFINITION_PROMPT,
+			dailyLimit: PARADIS_SCHEDULED_RUN_MAX_DAILY_LIMIT,
+		};
+		const problem = paradisValidateScheduledRunDraft(fields);
+		if (problem !== undefined) {
+			return { ok: false, error: problem };
+		}
+		const now = this.clock.now();
+		const id = existing?.id ?? generateUuid();
+		const definition: IParadisScheduledRunDefinition = { id, ...fields, enabled, createdAt: existing?.createdAt ?? now, updatedAt: now };
+		const lastBefore = this.lastEvaluatedAtOf(id);
+		const restart = !existing || existing.schedule !== definition.schedule || (enabled && !existing.enabled);
+		this.definitions = existing ? this.definitions.map(candidate => candidate === existing ? definition : candidate) : [...this.definitions, definition];
+		if (restart) {
+			this.lastEvaluatedAt[id] = now;
+		}
+		const cancelled = enabled ? [] : this.cancelPending(id, 'disabled');
+		if (!await this.commitForUser(() => {
+			this.undoDefinition(id, definition, existing);
+			this.undoLastEvaluatedAt(id, restart ? now : undefined, lastBefore);
+			this.undoCancelled(cancelled);
+		})) {
+			return { ok: false, error: STR_SAVE_FAILED };
+		}
+		return { ok: true, definition };
 	}
 
 	/** その定義が Bot の見回りか（上限を数える枠を分けるのに使う）。 */
@@ -549,7 +685,18 @@ export class ParadisScheduledRunsService extends Disposable {
 		if (enabled && paradisIsBotDefinition(existing) && this.botGateState(existing) === 'off') {
 			return { ok: false, error: STR_BOTS_OFF };
 		}
-		if (enabled && !existing.enabled && paradisIsBotTaskDefinition(existing) && existing.target.botId !== undefined) {
+		const once = existing.target.botTask?.once;
+		if (enabled && once?.done === true) {
+			return { ok: false, error: STR_ONCE_DONE };
+		}
+		if (enabled && !existing.enabled && once !== undefined && once.at <= now) {
+			return { ok: false, error: STR_ONCE_PAST };
+		}
+		if (enabled && !existing.enabled && once !== undefined && existing.target.botId !== undefined && !paradisIsPendingBotOnce(existing, now)
+			&& this.definitions.filter(definition => paradisIsPendingBotOnce(definition, now, existing.target.botId)).length >= PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT) {
+			return { ok: false, error: localize('paradis.scheduledRuns.error.tooManyBotOnce', "1 つの Bot がまだ走っていない一回きりのタイマーは {0} 件までです。", PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT) };
+		}
+		if (enabled && !existing.enabled && once === undefined && paradisIsBotTaskDefinition(existing) && existing.target.botId !== undefined) {
 			const problem = paradisBotTaskDailyProblem(this.definitions, existing.target.botId, existing.schedule, existing.id);
 			if (problem !== undefined) {
 				return { ok: false, error: problem };
@@ -630,7 +777,7 @@ export class ParadisScheduledRunsService extends Disposable {
 				return { ok: false, error: reason !== undefined ? paradisScheduledRunReasonLabel(reason) : localize('paradis.scheduledRuns.error.noBot', "この Bot は見つかりません。") };
 			}
 		}
-		const guard = paradisCheckRunGuards(definition, this.runs, 'manual', now, undefined, this.isBotPatrolDefinitionId);
+		const guard = paradisCheckRunGuards(definition, this.runs, 'manual', now, undefined, this.isBotPatrolDefinitionId, this.botOnceTombstoneDaily);
 		if (guard !== undefined) {
 			// 同じものが動いているとき以外（同時実行の枠など）は、その理由を出す
 			return { ok: false, error: guard === 'overlap' ? localize('paradis.scheduledRuns.error.alreadyRunning', "前の回がまだ動いています。終わってから実行してください。") : paradisScheduledRunReasonLabel(guard) };
@@ -779,6 +926,10 @@ export class ParadisScheduledRunsService extends Disposable {
 			// 開始待ちの間に Bot の機能をオフにした・一時停止した・消したなら、起動しない
 			const gate = this.botGateState(definition);
 			if (gate === undefined) {
+				return undefined;
+			}
+			// 一回きりのタイマーは、会話が開いている（「会話と同じ権限」の段）間は開始待ちのまま待つ（期限は予定から 12 時間）
+			if (gate === 'busy' && definition.target.botTask?.once !== undefined) {
 				return undefined;
 			}
 			if (gate !== 'ok') {
@@ -959,6 +1110,13 @@ export class ParadisScheduledRunsService extends Disposable {
 					continue;
 				}
 			}
+			if (gate !== undefined && definition.target.botTask?.once !== undefined) {
+				this.lastEvaluatedAt[definition.id] = now;
+				if (this.tickBotOnce(definition, gate, now, toRequest)) {
+					changed = true;
+				}
+				continue;
+			}
 			const since = this.lastEvaluatedAt[definition.id] ?? definition.updatedAt;
 			const decision = paradisDecideDue(parsed.schedule, since, now);
 			this.lastEvaluatedAt[definition.id] = now;
@@ -1006,9 +1164,13 @@ export class ParadisScheduledRunsService extends Disposable {
 					this.updateRun(run.id, { status: 'skipped', reason: 'botsOff', finishedAt: now });
 					continue;
 				}
-				const expiresAt = botPatrol
-					? run.createdAt + PARADIS_BOT_PATROL_PENDING_MS
-					: Math.max((run.scheduledFor ?? run.createdAt) + PARADIS_SCHEDULED_RUN_CATCH_UP_MS, run.createdAt + PARADIS_SCHEDULED_RUN_MIN_PENDING_MS);
+				// 一回きりのタイマーは、予定から 12 時間はウィンドウが来る・枠が空くまで待つ（見回りのように 10 分で落とさない）
+				const onceTimer = patrolDefinition?.target.botTask?.once !== undefined;
+				const expiresAt = onceTimer
+					? (run.scheduledFor ?? run.createdAt) + PARADIS_SCHEDULED_RUN_CATCH_UP_MS
+					: botPatrol
+						? run.createdAt + PARADIS_BOT_PATROL_PENDING_MS
+						: Math.max((run.scheduledFor ?? run.createdAt) + PARADIS_SCHEDULED_RUN_CATCH_UP_MS, run.createdAt + PARADIS_SCHEDULED_RUN_MIN_PENDING_MS);
 				if (now > expiresAt) {
 					changed = true;
 					// 見回りは、同時実行の枠が空かずに受け持てなかったなら、ウィンドウが無かったのではなくその理由で記録する
@@ -1083,7 +1245,7 @@ export class ParadisScheduledRunsService extends Disposable {
 		}
 		if (due.run) {
 			changed = true;
-			const reason = gate !== 'ok' ? paradisBotPatrolGateReason(gate) : paradisCheckRunGuards(definition, this.runs, 'schedule', now, due.run.scheduledFor, this.isBotPatrolDefinitionId);
+			const reason = gate !== 'ok' ? paradisBotPatrolGateReason(gate) : paradisCheckRunGuards(definition, this.runs, 'schedule', now, due.run.scheduledFor, this.isBotPatrolDefinitionId, this.botOnceTombstoneDaily);
 			if (reason !== undefined) {
 				this.addRun(this.skippedRecord(definition, 'schedule', due.run.scheduledFor, now, reason));
 			} else {
@@ -1091,6 +1253,83 @@ export class ParadisScheduledRunsService extends Disposable {
 			}
 		}
 		return changed;
+	}
+
+	/**
+	 * 一回きりのタイマーの判定。時刻が来たら 1 回だけ走らせ、済んだ印を付ける（定義と記録は残す）。
+	 *
+	 * 時刻を過ぎていた（スリープ中・アプリの終了中）ときは、12 時間以内なら開いた・起きた後に 1 回だけ走らせ、それより古ければ
+	 * 見送って済みにする（「30 分後に知らせて」は遅れても知らせる方が役に立つ。半日より古い知らせは要らない）。
+	 * 会話が開いている・同時実行の枠が埋まっている・前の回が動いているときは、見送らずに次の判定まで待つ（同じ 12 時間まで）。
+	 * 一時停止・動かせないエージェントは、その理由で見送って済みにする。記録を変えたら true。
+	 */
+	private tickBotOnce(definition: IParadisScheduledRunDefinition, gate: ParadisBotPatrolGateState, now: number, toRequest: IParadisScheduledRunRecord[]): boolean {
+		const once = definition.target.botTask?.once;
+		if (once === undefined || once.done === true || now < once.at) {
+			return false;
+		}
+		const late = now - once.at;
+		if (late > PARADIS_SCHEDULED_RUN_CATCH_UP_MS) {
+			const run = this.skippedRecord(definition, 'catchUp', once.at, now, 'botMissed');
+			this.addRun(run);
+			this.markOnceDone(definition, run.id, now);
+			return true;
+		}
+		const trigger: ParadisScheduledRunTrigger = late <= PARADIS_SCHEDULED_RUN_ON_TIME_MS ? 'schedule' : 'catchUp';
+		if (gate === 'busy') {
+			return false;
+		}
+		const reason = gate !== 'ok' ? paradisBotPatrolGateReason(gate) : paradisCheckRunGuards(definition, this.runs, trigger, now, once.at, this.isBotPatrolDefinitionId, this.botOnceTombstoneDaily);
+		if (reason === 'overlap' || reason === 'botConcurrency' || reason === 'tooSoon') {
+			return false;
+		}
+		if (reason !== undefined) {
+			const run = this.skippedRecord(definition, trigger, once.at, now, reason);
+			this.addRun(run);
+			this.markOnceDone(definition, run.id, now);
+			return true;
+		}
+		const run = this.createPending(definition, trigger, once.at, now, 0);
+		toRequest.push(run);
+		this.markOnceDone(definition, run.id, now);
+		return true;
+	}
+
+	/** その Bot が `since` より後に作った一回きりのタイマーの数（済んで消したものも数える）。 */
+	private botOnceCreatedSince(botId: string, since: number): number {
+		return this.definitions.filter(definition => paradisIsBotOnceDefinition(definition, botId) && definition.createdAt > since).length
+			+ this.onceTombstones.filter(tombstone => tombstone.botId === botId && tombstone.createdAt > since).length;
+	}
+
+	/** Bot の枠の 1 日の回数に足す、消した一回きりのタイマーの回の数。 */
+	private readonly botOnceTombstoneDaily = (dayStart: number, dayEnd: number): number =>
+		this.onceTombstones.filter(tombstone => tombstone.ran && tombstone.scheduledFor >= dayStart && tombstone.scheduledFor < dayEnd).length;
+
+	/** 一回きりのタイマーを済みにし（無効にして済んだ印と回の id を残す）、その Bot の済んだタイマーを上限まで減らす。 */
+	private markOnceDone(definition: IParadisScheduledRunDefinition, runId: string, now: number): void {
+		const botTask = definition.target.botTask!;
+		const done: IParadisScheduledRunDefinition = { ...definition, enabled: false, updatedAt: now, target: { ...definition.target, botTask: { ...botTask, once: { at: botTask.once!.at, done: true, runId } } } };
+		this.definitions = this.definitions.map(candidate => candidate.id === definition.id ? done : candidate);
+		const botId = definition.target.botId;
+		const finished = this.definitions
+			.filter(candidate => paradisIsBotOnceDefinition(candidate, botId) && candidate.target.botTask?.once?.done === true && candidate.id !== definition.id)
+			.filter(candidate => !this.runs.some(run => run.definitionId === candidate.id && paradisIsActiveRunStatus(run.status)))
+			.sort((a, b) => b.target.botTask!.once!.at - a.target.botTask!.once!.at);
+		const drop = new Set(finished.slice(Math.max(0, PARADIS_BOT_ONCE_KEEP_DONE - 1)).map(candidate => candidate.id));
+		if (drop.size > 0) {
+			// 消す回は控えに写す（1 日の回数と、作った数の数えから外れないように）。48 時間より古い控えは捨てる
+			const keepFrom = now - 48 * 60 * PARADIS_MINUTE_MS;
+			for (const candidate of finished.filter(item => drop.has(item.id))) {
+				const ran = this.runs.some(run => run.definitionId === candidate.id && run.status !== 'skipped' && !(run.status === 'cancelled' && run.startedAt === undefined));
+				this.onceTombstones.push({ botId: candidate.target.botId ?? '', createdAt: candidate.createdAt, scheduledFor: candidate.target.botTask!.once!.at, ran });
+			}
+			this.onceTombstones = this.onceTombstones.filter(tombstone => Math.max(tombstone.createdAt, tombstone.scheduledFor) >= keepFrom);
+			this.definitions = this.definitions.filter(candidate => !drop.has(candidate.id));
+			this.runs = this.runs.filter(run => !drop.has(run.definitionId));
+			for (const id of drop) {
+				delete this.lastEvaluatedAt[id];
+			}
+		}
 	}
 
 	private requestRun(run: IParadisScheduledRunRecord): void {
@@ -1254,6 +1493,7 @@ export class ParadisScheduledRunsService extends Disposable {
 			definitions: this.definitions,
 			runs: this.runs,
 			lastEvaluatedAt: { ...this.lastEvaluatedAt },
+			...(this.onceTombstones.length > 0 ? { onceTombstones: this.onceTombstones } : {}),
 		};
 		const write = this.writeChain.then(() => this.store.write(snapshot));
 		this.writeChain = write.catch(error => {

@@ -10,13 +10,14 @@
 // 受けるので、型の上で正しくても実行時の形は信じない。
 
 import {
+	IParadisBotTaskOnce,
 	IParadisScheduledRunDraft,
 	IParadisScheduledRunPrecheck,
 	IParadisScheduledRunReport,
 	IParadisScheduledRunSpace,
 	IParadisScheduledRunTarget,
 	ParadisScheduledRunReason,
-	PARADIS_BOT_TASK_TOOLS,
+	PARADIS_BOT_TASK_STORED_TOOLS,
 } from './paradisScheduledRuns.js';
 import { isRecord } from '../../../common/paradisGuards.js';
 
@@ -53,8 +54,10 @@ function sanitizeTarget(value: unknown, allowBot: boolean): IParadisScheduledRun
 		}
 		// 定期実行（botTask）は道具の段だけを持つ。読めない段の定義は通さない
 		if (value.botTask !== undefined) {
-			const tools = isRecord(value.botTask) ? PARADIS_BOT_TASK_TOOLS.find(candidate => candidate === (value.botTask as Record<string, unknown>).tools) : undefined;
-			return tools !== undefined ? { kind, repositoryUri, repositoryName, botId, botTask: { tools } } : undefined;
+			const tools = isRecord(value.botTask) ? PARADIS_BOT_TASK_STORED_TOOLS.find(candidate => candidate === (value.botTask as Record<string, unknown>).tools) : undefined;
+			// 一回きりのタイマーは時刻と済んだ印を持つ。形が違えば通さない
+			const once = isRecord(value.botTask) ? sanitizeBotTaskOnce(value.botTask.once) : undefined;
+			return tools !== undefined && once !== false ? { kind, repositoryUri, repositoryName, botId, botTask: { tools, ...(once !== undefined ? { once } : {}) } } : undefined;
 		}
 		return { kind, repositoryUri, repositoryName, botId };
 	}
@@ -66,6 +69,19 @@ function sanitizeTarget(value: unknown, allowBot: boolean): IParadisScheduledRun
 		return undefined;
 	}
 	return { kind, repositoryUri, repositoryName, ...(baseRef !== undefined ? { baseRef } : {}) };
+}
+
+/** 一回きりのタイマーの形。無ければ undefined、形が違えば false。 */
+function sanitizeBotTaskOnce(value: unknown): IParadisBotTaskOnce | undefined | false {
+	if (value === undefined) {
+		return undefined;
+	}
+	if (!isRecord(value) || typeof value.at !== 'number' || !Number.isSafeInteger(value.at) || value.at <= 0
+		|| (value.done !== undefined && typeof value.done !== 'boolean')
+		|| (value.runId !== undefined && (typeof value.runId !== 'string' || value.runId.length === 0 || value.runId.length > MAX_ID_LENGTH))) {
+		return false;
+	}
+	return { at: value.at, ...(value.done === true ? { done: true } : {}), ...(typeof value.runId === 'string' ? { runId: value.runId } : {}) };
 }
 
 /** 事前確認の形。無し（undefined・null）なら undefined、形が違えば false。中身の妥当性は検証で見る。 */
