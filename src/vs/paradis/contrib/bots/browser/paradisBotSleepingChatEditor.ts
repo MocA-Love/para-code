@@ -197,6 +197,9 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	get readOnly(): boolean {
 		return this.structuredToken === undefined;
 	}
+	get answersWithoutTerminal(): boolean {
+		return this.structuredToken !== undefined;
+	}
 	/** 起こしている最中（二重に送らない）。 */
 	private waking = false;
 

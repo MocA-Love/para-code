@@ -3152,6 +3152,16 @@ class TranscriptTailer {
 	 * もう答え終えた操作の失敗を伝えるのに使う。`notice` を付け、新しいアプリとデスクトップはエージェントの発言と
 	 * 分けて灰色の 1 行で出す（古いアプリは本文として出す）。
 	 */
+	/**
+	 * 書き足された記録を今すぐ読む（列に積む）。構造化した会話の許可は記録より先に届くことがあるので、カードを積む前に
+	 * 読んで、カードが会話の流れの後ろに出るようにする。
+	 */
+	readNow(): void {
+		if (this.agent !== 'opencode') {
+			this.enqueue(() => this.readAppended());
+		}
+	}
+
 	injectNotice(text: string): void {
 		this.enqueue(async () => {
 			const message: IParadisAgentChatMessage = { role: 'assistant', kind: 'text', text: truncateText(text, TEXT_LIMIT), ts: Date.now(), rev: this.rev++, notice: true };
@@ -4446,6 +4456,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (tailer === undefined) {
 			return;
 		}
+		// 要求より前に書かれた会話を先に読み、カードを流れの後ろに出す
+		tailer.readNow();
 		if (request.kind === 'question') {
 			// 質問は答えを文として返すだけ（許可の決めは返さない）。群の id を要求 id にして、答えの口から引けるようにする。
 			// モバイルからは答えを返す口が無いので、PC のチャット表示だけに出す

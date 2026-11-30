@@ -90,6 +90,8 @@ export interface IParadisAgentChatViewHost extends IParadisAgentChatComposerHost
 	 * 入力欄を止めず、「ターミナルを開く」の帯も出さない（送ると呼ぶ側が起こす）。
 	 */
 	readonly readOnly?: boolean;
+	/** 答えをターミナルではなく会話へ直に返す（構造化した会話）。カードの添え書きをターミナル向けにしない。 */
+	readonly answersWithoutTerminal?: boolean;
 }
 
 /** 持ち主（Bot）が描いた顔の印（様子が変わったら描き直す）。 */
@@ -1554,9 +1556,11 @@ export class ParadisAgentChatView extends Disposable {
 				? localize('paradisAgentChat.sent', "送りました")
 				: localize('paradisAgentChat.submitAnswers', "回答を送る");
 		store.add(submitButton.onDidClick(() => this.submitQuestions(item.group, questions.length, currentDraft)));
-		append(footer, $('span.paradis-agent-chat-card-note')).textContent = currentDraft.error ?? (currentDraft.sent
-			? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
-			: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
+		append(footer, $('span.paradis-agent-chat-card-note')).textContent = currentDraft.error ?? (this.host.answersWithoutTerminal === true
+			? (currentDraft.sent ? localize('paradisAgentChat.sentDirectNote', "送りました") : localize('paradisAgentChat.answerDirectNote', "答えはこの会話のこの確認にだけ返ります"))
+			: currentDraft.sent
+				? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
+				: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
 		footer.classList.toggle('error', currentDraft.error !== undefined);
 		return card;
 	}
@@ -1647,9 +1651,11 @@ export class ParadisAgentChatView extends Disposable {
 		const note = append(footer, $('span.paradis-agent-chat-card-note'));
 		note.textContent = approvalState?.error ?? (approvalState?.sending
 			? localize('paradisAgentChat.sending', "送っています…")
-			: approvalState?.sent
-				? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
-				: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
+			: this.host.answersWithoutTerminal === true
+				? (approvalState?.sent ? localize('paradisAgentChat.sentDirectNote', "送りました") : localize('paradisAgentChat.answerDirectNote', "答えはこの会話のこの確認にだけ返ります"))
+				: approvalState?.sent
+					? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
+					: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
 		footer.classList.toggle('error', approvalState?.error !== undefined);
 		return card;
 	}
