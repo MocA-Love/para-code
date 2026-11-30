@@ -216,45 +216,45 @@ export class ParadisBotStructuredChats extends Disposable {
 			const requestStore = new DisposableStore();
 			let session: ParadisStructuredSession | undefined;
 			const handlers: IParadisStructuredClaudeHandlers = {
-					// 答えは要求を出したこの会話へ返す（Bot の今の会話を引き直さない）
-					onRequest: request => this.onRequest(botId, token, request, () => session),
-					onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
-					onMessage: () => this.touch(botId),
-					// 会話の記録の場所を、会話の写し（吹き出し・カード）の元として知らせる
-					// Codex は会話の記録（rollout）の場所を thread の応えで受け取る（無い版では hook が結ぶ）
-					onSessionId: (sessionId, location) => {
-						if (/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(sessionId)) {
-							// ターミナルの経路へ移す・落ちて戻す・眠った後に続けるときに、同じ会話を `--resume`（Codex は `resume`）する
-							this.service.noteStructuredChatSession(botId, sessionId);
-							if (codex) {
-								if (location !== undefined) {
-									requestStore.add(this.requests.publishSession({ token, agent: 'codex', sessionId, transcriptPath: location }));
-								}
-								return;
+				// 答えは要求を出したこの会話へ返す（Bot の今の会話を引き直さない）
+				onRequest: request => this.onRequest(botId, token, request, () => session),
+				onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
+				onMessage: () => this.touch(botId),
+				// 会話の記録の場所を、会話の写し（吹き出し・カード）の元として知らせる
+				// Codex は会話の記録（rollout）の場所を thread の応えで受け取る（無い版では hook が結ぶ）
+				onSessionId: (sessionId, location) => {
+					if (/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(sessionId)) {
+						// ターミナルの経路へ移す・落ちて戻す・眠った後に続けるときに、同じ会話を `--resume`（Codex は `resume`）する
+						this.service.noteStructuredChatSession(botId, sessionId);
+						if (codex) {
+							if (location !== undefined) {
+								requestStore.add(this.requests.publishSession({ token, agent: 'codex', sessionId, transcriptPath: location }));
 							}
-							const configDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(env.HOME ?? homedir(), '.claude');
-							const transcriptPath = join(configDir, 'projects', paradisClaudeProjectSlug(location ?? cwd), `${sessionId}.jsonl`);
-							requestStore.add(this.requests.publishSession({ token, agent: 'claude', sessionId, transcriptPath }));
+							return;
 						}
-					},
-					onAuthFailure: () => {
-						// 止めた後は、ターミナルの経路で同じ会話を起こす（ログインの画面をターミナルで出す）
-						this.fallbacks.set(botId, 'signIn');
-						this.logService.warn(`[ParadisBots] ${codex ? 'Codex' : 'Claude Code'} refused the structured chat with a sign-in error; it was stopped`);
-					},
-					onExit: exit => {
-						if (this.chats.get(botId)?.token === token) {
-							this.chats.delete(botId);
-						}
-						requestStore.dispose();
-						if (!exit.expected) {
-							// 落ちた: 画面が今のターミナルの経路で同じ会話を起こし直す（{@link takeFallback}）
-							this.fallbacks.set(botId, 'crashed');
-							this.logService.info(`[ParadisBots] a structured chat ended by itself (code=${exit.code ?? 'none'}, signal=${exit.signal ?? 'none'})`);
-						}
-						this.service.notifyStructuredChatChanged();
-					},
-				};
+						const configDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(env.HOME ?? homedir(), '.claude');
+						const transcriptPath = join(configDir, 'projects', paradisClaudeProjectSlug(location ?? cwd), `${sessionId}.jsonl`);
+						requestStore.add(this.requests.publishSession({ token, agent: 'claude', sessionId, transcriptPath }));
+					}
+				},
+				onAuthFailure: () => {
+					// 止めた後は、ターミナルの経路で同じ会話を起こす（ログインの画面をターミナルで出す）
+					this.fallbacks.set(botId, 'signIn');
+					this.logService.warn(`[ParadisBots] ${codex ? 'Codex' : 'Claude Code'} refused the structured chat with a sign-in error; it was stopped`);
+				},
+				onExit: exit => {
+					if (this.chats.get(botId)?.token === token) {
+						this.chats.delete(botId);
+					}
+					requestStore.dispose();
+					if (!exit.expected) {
+						// 落ちた: 画面が今のターミナルの経路で同じ会話を起こし直す（{@link takeFallback}）
+						this.fallbacks.set(botId, 'crashed');
+						this.logService.info(`[ParadisBots] a structured chat ended by itself (code=${exit.code ?? 'none'}, signal=${exit.signal ?? 'none'})`);
+					}
+					this.service.notifyStructuredChatChanged();
+				},
+			};
 			try {
 				if (codex) {
 					// 指示文は専用フォルダの AGENTS.md（cwd）から Codex が読む（ターミナルの経路と同じ）
