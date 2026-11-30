@@ -2144,6 +2144,12 @@ export const paradisSharedImageCacheForTest = sharedImageCache;
  * fs.watch (即時性) + ポーリング (确実性) の二重化。ファイル未作成・一時的な読み取り失敗は
  * 次のポーリングで自然に回復する。読み取りは Promise チェーンで直列化する。
  */
+/** ~/.claude/settings.json（$CLAUDE_CONFIG_DIR）の effortLevel。無い・壊れているときは投げる。 */
+async function paradisReadClaudeDefaultEffort(): Promise<string | undefined> {
+	const raw = await fs.readFile(join(paradisClaudeConfigDir(), 'settings.json'), 'utf8');
+	return str(rec(JSON.parse(raw))?.effortLevel);
+}
+
 class TranscriptTailer {
 	epoch = newEpoch();
 	rev = 0;
@@ -2266,6 +2272,8 @@ class TranscriptTailer {
 		private readonly resolveCodexThreadTranscript?: (threadId: string) => Promise<string | undefined>,
 		private readonly openCodeSessionId?: string,
 		private readonly openCodeToken?: string,
+		/** Claude Code の既定の effort を読む口。既定は ~/.claude/settings.json。テストは利用者の設定を読まないものを渡す。 */
+		private readonly readClaudeDefaultEffort: () => Promise<string | undefined> = paradisReadClaudeDefaultEffort,
 	) {
 		this.sessionStatus = new ParadisAgentSessionStatusTracker(agent);
 		this.ready = this.enqueue(() => this.initialLoad());
@@ -2395,8 +2403,7 @@ class TranscriptTailer {
 
 	/** ~/.claude/settings.json の effortLevel を、transcript由来の値が無い場合の既定として適用する。 */
 	private async loadClaudeDefaultEffort(): Promise<void> {
-		const raw = await fs.readFile(join(paradisClaudeConfigDir(), 'settings.json'), 'utf8');
-		const effortLevel = str(rec(JSON.parse(raw))?.effortLevel);
+		const effortLevel = await this.readClaudeDefaultEffort();
 		if (!this.disposed && effortLevel !== undefined && effortLevel.length > 0 && this.effort === undefined) {
 			this.effort = effortLevel;
 			this.delegate.onInfo();
@@ -4311,6 +4318,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		 * 無ければ接続先の出力は読まない（今までどおり「読めない」）。
 		 */
 		private readonly remoteShellOutputs?: ParadisRemoteShellOutputRequests,
+		/** Claude Code の既定の effort を読む口（transcript に effort が無いときの補完）。既定は利用者の settings.json。テストは差し替える。 */
+		private readonly readClaudeDefaultEffort: () => Promise<string | undefined> = paradisReadClaudeDefaultEffort,
 	) {
 		super();
 		this.codexDirectoryWalkLedger = codexDirectoryWalkBudget ?? new ParadisDirectoryWalkLedger(PARADIS_CODEX_DIRECTORY_WALK_INTERVAL_MS, PARADIS_CODEX_DIRECTORY_WALK_LIMIT);
@@ -11105,7 +11114,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			// fork 先の過去の会話は、同じホームの元の rollout から読む（許可した場所の外は読まない）
 			const transcriptPath = await discoverCodexTranscriptByThreadId(threadId, this.agentHomesForToken(token) ?? paradisResolveAgentHomes(''));
 			return transcriptPath !== undefined && await isAllowedTranscriptPath(transcriptPath) ? transcriptPath : undefined;
-		}, session.agent === 'opencode' ? session.sessionId : undefined, session.agent === 'opencode' ? token : undefined);
+		}, session.agent === 'opencode' ? session.sessionId : undefined, session.agent === 'opencode' ? token : undefined, this.readClaudeDefaultEffort);
 		this.tailers.set(token, tailer);
 		tailer.ready.then(() => {
 			this.scheduleDesktopInsightCheck();

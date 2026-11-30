@@ -13,7 +13,7 @@ import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { clearParadisAgentPaneActivity, fireParadisAgentHookEvent, getParadisAgentPaneActivity, onParadisAgentAwaitingUser, onParadisAgentTurnEnded, registerParadisAgentPaneActivityGuard } from '../../../agentBrowser/node/paradisAgentHookBus.js';
-import { ParadisMobileAgentChat } from '../../../mobileRelay/node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from '../../../mobileRelay/test/node/paradisMobileAgentChatTestChat.js';
 import { IParadisAgentChatView } from '../../common/paradisAgentChat.js';
 import { paradisBuildCodexAsyncReply, paradisCodexAsyncQuestionItemId } from '../../../mobileRelay/common/paradisCodexAsyncQuestions.js';
 import { CODEX_ASYNC_ANSWERED_CALL, CODEX_ASYNC_PARTIAL_CALL, CODEX_ASYNC_QUESTION_ROLLOUT } from '../common/paradisCodexAsyncQuestionFixture.js';
@@ -95,7 +95,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			+ line({ type: 'assistant', timestamp: '2026-09-27T10:00:05.000Z', message: { role: 'assistant', model: 'claude-opus-4-5', content: [{ type: 'text', text: '直します' }] } }));
 
 		const sent: unknown[] = [];
-		const chat = new ParadisMobileAgentChat(payload => sent.push(payload), () => { }, info => sent.push(info), new NullLogService());
+		const chat = createParadisTestAgentChat(payload => sent.push(payload), () => { }, info => sent.push(info), new NullLogService());
 		const changed: string[] = [];
 		const listener = chat.onDidChangeDesktopChat(tokens => changed.push(...tokens));
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>> };
@@ -156,7 +156,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-unwatched';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-2.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: 'hi' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>> };
 		try {
 			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
@@ -186,7 +186,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-desktop-approval';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-3.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: 'テストして' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>> };
 		// ペインの状態は shared process の持ち主の確認を通ったものだけが記録される（本番と同じ関門を立てる）
 		const guard = registerParadisAgentPaneActivityGuard(candidate => candidate === token);
@@ -209,7 +209,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		}
 	}));
 	test('drops the approval card when the agent CLI exits, so a mobile attaching later does not revive it, but keeps it when the CLI is only suspended or the pane briefly leaves the list', () => withClaudeHome(async claudeHome => {
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>> };
 		const tokens = ['pane-cli-exit', 'pane-cli-suspended'];
 		const guard = registerParadisAgentPaneActivityGuard(candidate => tokens.includes(candidate));
@@ -255,7 +255,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-desktop-synthetic';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-4.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: 'テストして' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 		// hook の処理と、tailer のキューに積まれた変更（承認の解除など）の両方が済むまで待つ。
 		const settled = async () => {
@@ -332,7 +332,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-desktop-queue';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-5.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '読んで' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 		const settled = async () => {
 			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
@@ -368,7 +368,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-desktop-twins';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-6.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '読んで' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 		const settled = async () => {
 			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
@@ -412,7 +412,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-desktop-answered-twins';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-7.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '読んで' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 		const settled = async () => {
 			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
@@ -468,7 +468,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			const rolloutPath = join(codexHome, 'sessions', '2026', '09', '27', 'rollout-2026-09-27T10-00-00-thread-deny.jsonl');
 			await writeFile(rolloutPath, line({ timestamp: '2026-09-27T10:00:00.000Z', type: 'session_meta', payload: { id: 'thread-deny', cwd: '/repo', originator: 'codex_cli_rs' } })
 				+ line({ timestamp: '2026-09-27T10:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'テストして' }] } }));
-			const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 			const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }>; codexApprovalHoldMs: number };
 			// ここはカードからの拒否を見る。Codex の承認のカードを待つ時間（自動の審査のため）は 0 にする
 			access.codexApprovalHoldMs = 0;
@@ -531,7 +531,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			+ CODEX_ASYNC_QUESTION_ROLLOUT.map(text => `${text}\n`).join(''));
 		const notified: string[] = [];
 		const notifiedIds: (string | undefined)[] = [];
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, info => { notified.push(info.text); notifiedIds.push(info.interactionId); }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, info => { notified.push(info.text); notifiedIds.push(info.interactionId); }, new NullLogService());
 		const answered: string[] = [];
 		const answeredListener = chat.onDidAnswerAsyncQuestions(event => answered.push(...event.interactionIds));
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
@@ -594,7 +594,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			+ user('別の作業をして', '2026-10-28T13:00:02.000Z')
 			+ line({ timestamp: '2026-10-28T13:00:03.000Z', type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', id: 'call_new', content: [{ type: 'Text', text: 'Q' }], phase: 'final_answer', delivery: 'async', questions: [{ title: 'call_new?' }, { title: 'call_new 2?' }] } } })
 			+ user(partialReply, '2026-10-28T13:00:04.000Z'));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 		try {
 			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
@@ -613,7 +613,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		const token = 'pane-desktop-off-screen';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-9.jsonl');
 		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '終わらせて' } }));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 		const settled = async () => {
 			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
