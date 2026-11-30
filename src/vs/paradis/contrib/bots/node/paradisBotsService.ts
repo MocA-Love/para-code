@@ -1123,6 +1123,7 @@ export class ParadisBotsService extends Disposable {
 
 	/** 起動に失敗した番号を捨てる。 */
 	cancelLaunch(launchId: string): void {
+		this.tidyLaunches.delete(launchId);
 		this.panes.cancel(launchId);
 	}
 
@@ -1163,6 +1164,7 @@ export class ParadisBotsService extends Disposable {
 	/** ペインが閉じた。見回りのペインなら、その Bot はもう最初の見回りではない。 */
 	releasePane(paneToken: string): void {
 		this.idleStopRequested.delete(paneToken);
+		this.tidyPanes.delete(paneToken);
 		const purpose = this.panes.purposeOf(paneToken);
 		const botId = this.panes.release(paneToken);
 		if (botId === undefined) {
