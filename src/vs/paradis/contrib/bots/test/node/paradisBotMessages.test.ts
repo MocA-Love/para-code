@@ -172,7 +172,15 @@ suite('Paradis bot messages', () => {
 		let clock = 5_000_000;
 		const service = store.add(new ParadisBotsService(new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), new MemoryFile<IParadisBotItemsState>(EMPTY_PARADIS_BOT_ITEMS_STATE), store.add(new ParadisHumanAskService()), new NullLogService(), { enabled: () => true, now: () => clock }));
 		await service.ready;
-		const take = (from: string, to: string) => service.takeMessageWake(from, to) ?? 'ok';
+		// 伝言の道具と同じ順: 深さを決め、台帳で確かめ、起こせたら数える
+		const take = (from: string, to: string) => {
+			const depth = service.wakeDepthFrom(from);
+			const check = service.checkWake(to, depth);
+			if (check === 'ok') {
+				service.spendWake(to, depth);
+			}
+			return check;
+		};
 		// 持ち主の番の a が z を 7 回起こそうとする（7 回目は 1 時間の上限）。1 時間たてばまた起こせる
 		const hour = Array.from({ length: 7 }, () => take('a', 'z'));
 		clock += 60 * 60_000 + 1;
@@ -180,9 +188,9 @@ suite('Paradis bot messages', () => {
 		// 起こし合い: a（持ち主の番）→ b（1 段目）→ c（2 段目）→ d（3 段目）→ e は断る
 		const chain = [take('a', 'b'), take('b', 'c'), take('c', 'd'), take('d', 'e')];
 		assert.deepStrictEqual({ hour: [hour.filter(result => result === 'ok').length, hour.at(-1)], nextHour, chain }, {
-			hour: [6, 'that bot was already woken 6 times in the last hour'],
+			hour: [6, 'hour'],
 			nextHour: 'ok',
-			chain: ['ok', 'ok', 'ok', 'bots already woke each other 3 times in a row from your owner\'s request'],
+			chain: ['ok', 'ok', 'ok', 'chain'],
 		});
 	});
 

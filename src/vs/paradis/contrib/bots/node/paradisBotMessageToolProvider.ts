@@ -39,6 +39,7 @@ import {
 	paradisBotMessageTarget,
 	paradisParseBotMessageArgs,
 } from '../common/paradisBotMessages.js';
+import { PARADIS_BOT_WAKE_LIMITS } from '../common/paradisBotWake.js';
 import { PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsWindowResult } from '../common/paradisBotsApi.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 
@@ -72,6 +73,15 @@ const MESSAGE_INSTRUCTIONS = 'Bot messages (bot_tell, bot_ask, bot_inbox): messa
 
 /** 起こす伝言で、ウィンドウが起こすのを待つ上限（眠った Bot の起動を待つ。start_bot と同じ）。 */
 const WAKE_TIMEOUT_MS = 60_000;
+
+/** 起こす台帳（#1288）が断った理由を、送り手に返す文にする。 */
+function wakeLimitReason(check: 'ok' | 'hour' | 'chain'): string | undefined {
+	switch (check) {
+		case 'hour': return `that bot was already woken ${PARADIS_BOT_WAKE_LIMITS.perHour} times in the last hour`;
+		case 'chain': return `bots already woke each other ${PARADIS_BOT_WAKE_LIMITS.chain} times in a row from your owner's request`;
+		default: return undefined;
+	}
+}
 
 /** ウィンドウが起こせなかった理由を、送り手に返す文にする。 */
 function wakeFailure(error: string): string {
@@ -205,6 +215,8 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 	 */
 	private async wake(paneToken: string, fromBotId: string, toBotId: string, recordId: string | undefined, groups: IParadisBotGroupsPort, context: IParadisMcpToolCallContext | undefined, fromChat: boolean): Promise<{ readonly woke: boolean; readonly reason?: string }> {
 		const summary = this.service.getSnapshot().bots.find(candidate => candidate.id === toBotId);
+		// 起こす番の深さ（#1288 の台帳: 持ち主の番で送るなら 1、起こされた番の中で送るならその深さ + 1）
+		const depth = this.service.wakeDepthFrom(fromBotId);
 		let reason: string | undefined;
 		if (!fromChat) {
 			// 定期実行のペインは利用者の居ない時刻に走るので、ほかの Bot を起こさない（会話のペインだけ）
@@ -212,11 +224,9 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 		} else if (summary === undefined) {
 			reason = 'Para Code could not find it';
 		} else {
-			// 回数と起こし合いの深さは、裏の作業の後に起こすのと同じ台帳で数える（起こそうとした回を数える）
-			reason = paradisBotMessageWakeBlocker(summary) ?? this.service.takeMessageWake(fromBotId, toBotId);
+			// 回数と起こし合いの深さは、裏の作業の後に起こすのと同じ台帳で決める（数えるのは起こせたときだけ。#1288 と同じ）
+			reason = paradisBotMessageWakeBlocker(summary) ?? wakeLimitReason(this.service.checkWake(toBotId, depth));
 		}
-		// ここまで来て理由が無ければ台帳で数えた（窓が起こせなかったら帯の印と番の深さを外す）
-		const counted = reason === undefined;
 		if (reason === undefined && context === undefined) {
 			reason = 'this Para Code build cannot reach its window';
 		}
@@ -239,8 +249,9 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 			}
 		}
 		const woke = reason === undefined;
-		if (!woke && counted) {
-			this.service.noteMessageWakeFailed(toBotId);
+		if (woke) {
+			this.service.spendWake(toBotId, depth);
+			this.service.noteWokenByMessage(toBotId);
 		}
 		if (recordId !== undefined) {
 			await groups.noteWake?.(recordId, woke ? 'woke' : 'held').catch(() => undefined);

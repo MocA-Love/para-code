@@ -141,6 +141,13 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 				return undefined;
 			}
 			case 'requestStop': return id !== undefined && service.requestStop(id);
+			case 'noteShutdownPanes': {
+				const tokens = args.at(0);
+				if (Array.isArray(tokens) && tokens.every(token => typeof token === 'string')) {
+					service.noteShutdownPanes(tokens);
+				}
+				return undefined;
+			}
 			case 'wakeWindowReady': {
 				service.wakeWindowReady();
 				return undefined;

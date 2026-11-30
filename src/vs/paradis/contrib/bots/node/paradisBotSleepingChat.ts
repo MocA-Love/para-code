@@ -122,3 +122,71 @@ export async function paradisReadBotSleepingChat(record: { readonly agent: strin
 		return { agent, messages: [], truncated: false, unreadable: true };
 	}
 }
+
+/** 記録の 1 行の時刻（ミリ秒）。読めなければ undefined。 */
+function lineTime(entry: Record<string, unknown>): number | undefined {
+	const value = typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : NaN;
+	return Number.isFinite(value) ? value : undefined;
+}
+
+/** Claude Code の利用者の行の本文（文字列か、text の部分を繋いだもの）。 */
+function claudeUserText(entry: Record<string, unknown>): string {
+	const message = entry.message;
+	const content = typeof message === 'object' && message !== null ? (message as { content?: unknown }).content : undefined;
+	if (typeof content === 'string') {
+		return content.trim();
+	}
+	return Array.isArray(content) ? content.map(part => typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text' ? String((part as { text?: unknown }).text ?? '') : '').join('').trim() : '';
+}
+
+/**
+ * 再起動の前にターンの途中だった会話が、本当に途中で切れたのか（続けて起こしてよいか）を会話の記録の末尾で確かめる。
+ * `since`（ターンの始まり）より後に、利用者の中断（Claude Code の `[Request interrupted by user]`、Codex の `turn_aborted`）か
+ * ターンの終わり（Codex の `task_complete`）があれば false。記録が見つからない・読めない・ターンの始まりより後の行が無い
+ * ときも false（分からないときは起こさない）。
+ */
+export async function paradisBotTurnWasCutOff(record: { readonly agent: string; readonly sessionId: string }, since: number, roots: IParadisBotTranscriptRoots): Promise<boolean> {
+	if (record.agent !== 'claude' && record.agent !== 'codex') {
+		return false;
+	}
+	try {
+		const path = await paradisFindBotTranscript(record.agent, record.sessionId, roots);
+		if (path === undefined) {
+			return false;
+		}
+		// 時計のずれと、hook より先に記録が書かれる分を見込んで少し前から見る
+		const from = since - 5_000;
+		let after = false;
+		for (const line of (await readTailLines(path)).lines) {
+			let entry: unknown;
+			try {
+				entry = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (typeof entry !== 'object' || entry === null) {
+				continue;
+			}
+			const row = entry as Record<string, unknown>;
+			const at = lineTime(row);
+			if (at === undefined || at < from) {
+				continue;
+			}
+			after = true;
+			if (record.agent === 'claude') {
+				if (row.type === 'user' && /^\[Request interrupted by user( for tool use)?\]$/.test(claudeUserText(row))) {
+					return false;
+				}
+			} else {
+				const payload = row.payload;
+				const kind = typeof payload === 'object' && payload !== null ? (payload as { type?: unknown }).type : undefined;
+				if (row.type === 'event_msg' && (kind === 'turn_aborted' || kind === 'task_complete')) {
+					return false;
+				}
+			}
+		}
+		return after;
+	} catch {
+		return false;
+	}
+}

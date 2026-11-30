@@ -31,6 +31,8 @@ export interface IParadisBotWakeQueueHost {
 	readonly liveChat: (botId: string) => boolean;
 	/** ウィンドウが引き受けた（続きの起こし直しの印を、起こす前に消すため）。 */
 	readonly claimed: (botId: string, notices: readonly ParadisBotWakeNotice[]) => void;
+	/** 続きの起こし直しを送らずに捨てた（会話がもう動いていた）。印だけ消す。 */
+	readonly resumeDropped: (botId: string) => void;
 }
 
 interface IPending {
@@ -78,29 +80,31 @@ export class ParadisBotWakeQueue extends Disposable {
 		return true;
 	}
 
+	/**
+	 * ほかの経路（伝言で起こす、など）が起こしてよいか。`depth` は起こす番の深さ（{@link causeDepth} + 1）。
+	 * 1 時間の上限なら `hour`、連鎖の上限なら `chain`。数えるのは {@link spend}。
+	 */
+	check(botId: string, depth: number): 'ok' | 'hour' | 'chain' {
+		if (depth > PARADIS_BOT_WAKE_LIMITS.chain) {
+			return 'chain';
+		}
+		return paradisBotWakesLeft(this.spent.get(botId) ?? [], this.host.now()) === 0 ? 'hour' : 'ok';
+	}
+
+	/** ほかの経路が Bot を起こした。1 時間の回数に数え、起こした番の深さを立てる（その番の Stop で外れる）。 */
+	spend(botId: string, depth: number): void {
+		this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], this.host.now()));
+		this.woken.set(botId, depth);
+	}
+
+	/** その Bot が今の番の中で何かを始めたときの深さ（持ち主の番なら 0）。それで相手を起こす番は、この深さ + 1。 */
+	causeDepth(botId: string): number {
+		return paradisBotWakeDepthAfter(this.woken.get(botId));
+	}
+
 	/** 起こした番の深さ（持ち主の番なら undefined）。その番の中で始めた作業の深さを決めるのに使う。 */
 	wokenDepth(botId: string): number | undefined {
 		return this.woken.get(botId);
-	}
-
-	/**
-	 * ほかの Bot の起こす伝言で、今すぐ起こしてよいかを同じ台帳で決めて数える（伝言の道具が送り手の窓に起こしてもらう前に
-	 * 呼ぶ。待ち行列には入れない）。`senderDepth` は送り手の今の番の深さ（持ち主の番は undefined）。連鎖の深さか 1 時間の
-	 * 回数が上限なら断りの理由（英文）。通れば数え、起こす番の深さを控えて undefined。
-	 */
-	takeMessageWake(botId: string, senderDepth: number | undefined): string | undefined {
-		const depth = paradisBotWakeDepthAfter(senderDepth);
-		if (!paradisBotWakeDepthAllowed(depth)) {
-			return `bots already woke each other ${PARADIS_BOT_WAKE_LIMITS.chain} times in a row from your owner's request`;
-		}
-		const now = this.host.now();
-		const spent = this.spent.get(botId) ?? [];
-		if (paradisBotWakesLeft(spent, now) === 0) {
-			return `that bot was already woken ${PARADIS_BOT_WAKE_LIMITS.perHour} times in the last hour`;
-		}
-		this.spent.set(botId, paradisBotWakeSpend(spent, now));
-		this.woken.set(botId, depth + 1);
-		return undefined;
 	}
 
 	/** その Bot の会話のターンが終わった。起こした番の深さを外す（次の番は持ち主のもの）。 */
@@ -154,7 +158,7 @@ export class ParadisBotWakeQueue extends Disposable {
 				const live = this.host.liveChat(botId);
 				const notices = entry.notices.filter(notice => notice.kind !== 'resume' || !live);
 				if (notices.length < entry.notices.length) {
-					this.host.claimed(botId, [{ kind: 'resume' }]);
+					this.host.resumeDropped(botId);
 				}
 				entry.notices = [];
 				if (notices.length === 0) {
@@ -165,6 +169,8 @@ export class ParadisBotWakeQueue extends Disposable {
 				}
 				entry.request.claimed = true;
 				entry.request.notices = notices;
+				// 起こした番の深さは引き受けた時点で立てる（起こした番の Stop が、窓の返事より先に届くことがあるため）
+				this.woken.set(botId, paradisBotWakeDepthOf(notices));
 				this.host.claimed(botId, entry.request.notices);
 				this.schedule();
 				return { botId, prompt: paradisBotWakePrompt(entry.request.notices) };
@@ -182,9 +188,11 @@ export class ParadisBotWakeQueue extends Disposable {
 			const request = entry.request;
 			entry.request = undefined;
 			const now = this.host.now();
+			if (outcome !== 'done') {
+				this.woken.delete(botId);
+			}
 			if (outcome === 'done') {
 				this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], now));
-				this.woken.set(botId, paradisBotWakeDepthOf(request.notices));
 				entry.attempts = 0;
 				entry.notBefore = now + PARADIS_BOT_WAKE_LIMITS.gatherMs;
 			} else if (outcome === 'retry' && entry.attempts + 1 < PARADIS_BOT_WAKE_LIMITS.attempts) {
