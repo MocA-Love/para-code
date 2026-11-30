@@ -178,10 +178,10 @@ export class ParadisBotsService extends Disposable {
 	private readonly restartTimeoutMs: number;
 	/** 前に出す依頼の番号 → ウィンドウが応えたときに呼ぶもの。 */
 	private readonly pendingReveals = new Map<string, () => void>();
-	/** 記憶の整理として発行した起動の番号 → Bot（起動の報告でペインに結び付ける）。 */
-	private readonly tidyLaunches = new Map<string, string>();
-	/** 記憶の整理のペインのトークン → Bot（{@link isTidyPane}）。 */
-	private readonly tidyPanes = new Map<string, string>();
+	/** 記憶の整理として発行した起動の番号 → Bot と整理の前の MEMORY.md（起動の報告でペインに結び付ける）。 */
+	private readonly tidyLaunches = new Map<string, { readonly botId: string; readonly base: string }>();
+	/** 記憶の整理のペインのトークン → Bot と整理の前の MEMORY.md（{@link isTidyPane}）。 */
+	private readonly tidyPanes = new Map<string, { readonly botId: string; readonly base: string }>();
 	private readonly enabled: () => boolean;
 	private readonly preparePatrol: IParadisBotsServiceOptions['preparePatrol'];
 
@@ -752,8 +752,8 @@ export class ParadisBotsService extends Disposable {
 				return { ok: false, code: 'task_busy', message: 'A scheduled task of this bot is still running.' };
 			}
 			// 応えの無かった会話のペイン（#1270）も、生きているかもしれないので会話が開いているものとして数える
-			if ((task === 'bot' || task === 'tidy') && (this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.detachedTokensOf(botId).length > 0)) {
-				return { ok: false, code: 'already_open', message: task === 'tidy' ? 'The bot\'s conversation is open and may change its memory, so Para Code does not tidy the memory now.' : 'The bot\'s conversation is open, so a scheduled task with its own permissions does not start now.' };
+			if (task === 'bot' && (this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.detachedTokensOf(botId).length > 0)) {
+				return { ok: false, code: 'already_open', message: 'The bot\'s conversation is open, so a scheduled task with its own permissions does not start now.' };
 			}
 			// 見回りは、読むだけに制限できるエージェントのときだけ起動する（機能がオフなら上で断っている）
 			const patrolAgent = purpose === 'patrol' ? bot.agent : undefined;
@@ -825,14 +825,16 @@ export class ParadisBotsService extends Disposable {
 					: paradisBotTaskLaunchArgs(context, task, PARADIS_READ_ONLY_MCP_TOOL_NAMES);
 				cwd = context.runFolder;
 			}
-			let tidySnapshot: number | undefined;
+			// 記憶の整理: 整理の前の MEMORY.md（会話が開いていても走らせ、書くときにこれから変わっていれば断る）
+			let tidyBase: string | undefined;
 			if (task === 'tidy') {
 				// 整理の前の記憶を写しておく（取り消しと差分の元）。取れなければ整理しない
 				if (this.memorySnapshots === undefined) {
 					return { ok: false, code: 'unavailable', message: 'Memory copies are not available, so Para Code does not tidy the memory.' };
 				}
 				try {
-					tidySnapshot = (await this.memorySnapshots.take(bot, 'manual')).takenAt;
+					await this.memorySnapshots.take(bot, 'manual');
+					tidyBase = await this.homes.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
 				} catch (error) {
 					this.logService.warn('[ParadisBots] could not copy the memory before a tidy-up', error);
 					return { ok: false, code: error instanceof ParadisBotHomeError ? error.code : 'storage', message: error instanceof ParadisBotHomeError ? error.message : 'Para Code could not copy the memory, so it does not tidy it.' };
@@ -849,8 +851,8 @@ export class ParadisBotsService extends Disposable {
 			const session = purpose === 'chat' ? this.resumableSession(bot) : undefined;
 			const resumeArgs = session !== undefined ? paradisBotResumeArgs(bot.agent, session.sessionId) : undefined;
 			const launchId = this.issueLaunch(botId, purpose, resumeArgs !== undefined, taskArgs !== undefined);
-			if (launchId !== undefined && tidySnapshot !== undefined) {
-				this.tidyLaunches.set(launchId, botId);
+			if (launchId !== undefined && tidyBase !== undefined) {
+				this.tidyLaunches.set(launchId, { botId, base: tidyBase });
 			}
 			const approvalFlags = purpose === 'patrol' || taskArgs !== undefined ? undefined : paradisBotLaunchApprovalFlags(bot.agent, browser?.registration, browser?.url);
 			const chatFlags = [approvalFlags, resumeArgs].filter((flag): flag is string => flag !== undefined).join(' ');
@@ -1007,7 +1009,7 @@ export class ParadisBotsService extends Disposable {
 		}
 		// 「会話と同じ権限」の段は Bot の専用フォルダで記憶を書けるので、会話が開いている間は走らせない（同じ記憶を 2 つの
 		// エージェントが書かないように）。ほかの段は空の作業フォルダなので見ない
-		if ((tools === 'bot' || tools === 'tidy') && (this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.detachedTokensOf(botId).length > 0)) {
+		if (tools === 'bot' && (this.panes.chatInUse(botId, this.now()) !== undefined || this.panes.detachedTokensOf(botId).length > 0)) {
 			return 'busy';
 		}
 		return this.panes.taskInUse(botId, this.now()) ? 'busy' : 'ok';
@@ -1080,14 +1082,14 @@ export class ParadisBotsService extends Disposable {
 
 	/** 起動したペインの報告。発行していない番号・2 回目・もう結び付いているトークンは断る（false）。 */
 	reportLaunch(launchId: string, paneToken: string): boolean {
-		const tidyBot = this.tidyLaunches.get(launchId);
+		const tidy = this.tidyLaunches.get(launchId);
 		this.tidyLaunches.delete(launchId);
 		const botId = this.panes.report(launchId, paneToken, this.now());
 		if (botId === undefined) {
 			return false;
 		}
-		if (tidyBot === botId) {
-			this.tidyPanes.set(paneToken, botId);
+		if (tidy?.botId === botId) {
+			this.tidyPanes.set(paneToken, tidy);
 		}
 		this.notify();
 		this.scheduleSetupCheck();
@@ -1267,17 +1269,19 @@ export class ParadisBotsService extends Disposable {
 	 * （整理は 30 分で打ち切るので、起動し直した後に残らなくてよい）。Bot の結び付けが外れたペインは数えない。
 	 */
 	isTidyPane(paneToken: string): boolean {
-		const botId = this.tidyPanes.get(paneToken);
+		const botId = this.tidyPanes.get(paneToken)?.botId;
 		return botId !== undefined && this.botOfPane(paneToken)?.id === botId && this.isReadOnlyPane(paneToken);
 	}
 
 	/**
 	 * 記憶の整理のペインから、新しい MEMORY.md の全文を受けて書く（書けるのは MEMORY.md だけ）。整理の前の写しは起動の
-	 * ときに取ってある。空・大きすぎる・前の半分の行より少なくなる（記憶を大きく失う）ものは断る。
+	 * ときに取ってある。空・大きすぎる・前の半分の行より少なくなる（記憶を大きく失う）ものは断る。整理の途中で会話などが
+	 * MEMORY.md を書き換えていたら、その書き足しを消さないように断る（整理は会話が開いていても走らせるため）。
 	 */
 	async writeTidiedMemory(paneToken: string, text: string): Promise<Result<{ readonly before: number; readonly after: number }>> {
-		const botId = this.tidyPanes.get(paneToken);
-		if (botId === undefined || !this.isTidyPane(paneToken)) {
+		const tidy = this.tidyPanes.get(paneToken);
+		const botId = tidy?.botId;
+		if (tidy === undefined || botId === undefined || !this.isTidyPane(paneToken)) {
 			return { ok: false, code: 'not_tidy', message: 'This terminal is not a memory tidy-up, so it cannot write MEMORY.md.' };
 		}
 		const problem = paradisBotTidiedMemoryProblem(text);
@@ -1286,6 +1290,9 @@ export class ParadisBotsService extends Disposable {
 		}
 		const written = await this.homeFile(botId, async (homes, bot): Promise<{ readonly before: number; readonly after: number } | string> => {
 			const previous = await homes.read(bot, PARADIS_BOT_MEMORY_FILE).catch(() => undefined) ?? '';
+			if (previous !== tidy.base) {
+				return 'MEMORY.md changed while you were tidying it (your conversation wrote to it), so Para Code did not write your version. End your turn and say so in your report; your owner can tidy again later.';
+			}
 			const shrink = paradisBotTidyShrinkProblem(previous, text);
 			if (shrink !== undefined) {
 				return shrink;

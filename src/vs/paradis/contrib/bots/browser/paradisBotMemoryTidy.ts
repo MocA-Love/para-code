@@ -180,7 +180,7 @@ export class ParadisBotMemoryTidySection {
 		DOM.append(state, $('span.paradis-bot-task-result')).textContent = this.stateText(view, now);
 
 		const foot = DOM.append(body, $('.paradis-bot-settings-foot'));
-		DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTidy.help', "Bot の会話とは別の新しい会話で、読むだけ（Web も使わない）で記憶を読み、MEMORY.md だけを書き直します。ほかのファイルは書きません。整理の前に記憶の写しを取るので、差分を見て元に戻せます。会話が開いている間は整理しません。");
+		DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTidy.help', "Bot の会話とは別の新しい会話で、読むだけ（Web も使わない）で記憶を読み、MEMORY.md だけを書き直します。ほかのファイルは書きません。整理の前に記憶の写しを取るので、差分を見て元に戻せます。整理の途中で会話が記憶を書き足したときは、書き足しを消さないように整理を書き込みません。");
 		const save = store.add(new ParadisButton(foot, { kind: 'secondary', label: localize('paradis.botTidy.save', "保存") }));
 		save.enabled = !this.busy;
 		store.add(save.onDidClick(() => void this.save()));

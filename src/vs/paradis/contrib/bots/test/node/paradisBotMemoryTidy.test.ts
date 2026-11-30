@@ -46,7 +46,7 @@ suite('Paradis bot memory tidy-up', () => {
 		await fs.rm(join(root, '..'), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 	});
 
-	test('起こし方: 起動の前に「整理の前」の写しを取り、読むだけの引数に MEMORY.md を書き直す道具だけを足す。書けるのは整理のペインからの MEMORY.md だけで、差分は写しと今を返す', async () => {
+	test('起こし方: 会話が開いていても走らせ、起動の前に「整理の前」の写しを取り、読むだけの引数に MEMORY.md を書き直す道具だけを足す。書けるのは整理のペインからの MEMORY.md だけで、差分は写しと今を返す', async () => {
 		const userData = join(root, '..', 'userData');
 		await fs.mkdir(paradisBotsDataFolder(userData), { recursive: true });
 		await fs.writeFile(join(paradisBotsDataFolder(userData), 'bots.json'), JSON.stringify({ version: 1, bots: [{ id: 'id1', name: '天気係', folder: 'tenki', agent: 'claude', paused: false, pinned: false, faceColor: 'blue', faceShape: 'blob', createdAt: 1, updatedAt: 1 }] }));
@@ -65,14 +65,16 @@ suite('Paradis bot memory tidy-up', () => {
 		const bot = service.getBot('id1')!;
 		await homes.ensure(bot);
 		await homes.write(bot, 'MEMORY.md', MEMORY);
-		// 会話が開いている間は整理しない（同じ記憶を書くので）
+		// 会話が開いていても整理は走らせる（書くときに、整理の途中で MEMORY.md が変わっていれば断る）
 		const chat = await service.requestLaunch('id1', 'chat');
 		assert.ok(chat.ok && service.reportLaunch(chat.value.launchId, 'pane-chat'));
 		const gateWithChat = service.taskGateState('id1', 'tidy');
-		const withChat = await service.requestLaunch('id1', 'task', { task: 'tidy' });
-		service.releasePane('pane-chat');
 		const tidy = await service.requestLaunch('id1', 'task', { task: 'tidy' });
 		assert.ok(tidy.ok && service.reportLaunch(tidy.value.launchId, 'pane-tidy'));
+		// 整理の途中で会話が書き足したら断り、書き足しを残す
+		await homes.write(bot, 'MEMORY.md', `${MEMORY}- 2026-11-08 会話で足した\n`);
+		const changedMeanwhile = (await service.writeTidiedMemory('pane-tidy', TIDIED)).ok;
+		await homes.write(bot, 'MEMORY.md', MEMORY);
 		const flags = tidy.value.extraFlags as readonly string[];
 		const provider = new ParadisBotMemoryTidyToolProvider(service, () => true);
 		const context = { classifyCaller: async () => 'pane' } as unknown as IParadisMcpToolCallContext;
@@ -84,7 +86,7 @@ suite('Paradis bot memory tidy-up', () => {
 		const diff = await service.memoryTidyDiff('id1');
 		assert.deepStrictEqual({
 			gateWithChat,
-			withChat: !withChat.ok && withChat.code,
+			changedMeanwhile,
 			tools: flags.filter(flag => flag.startsWith('--tools=') || flag.startsWith('--allowedTools=')).map(flag => flag.includes('mcp__para-browser__bot_memory_tidy_write') || flag),
 			listed: [provider.listTools('pane-tidy').length, provider.listTools('pane-chat').length],
 			refused: [isError(shrunk), isError(fromOther), isError(written)],
@@ -94,8 +96,8 @@ suite('Paradis bot memory tidy-up', () => {
 			snapshots: (await service.listMemorySnapshots('id1')).ok,
 			prepared,
 		}, {
-			gateWithChat: 'busy',
-			withChat: 'already_open',
+			gateWithChat: 'ok',
+			changedMeanwhile: false,
 			tools: ['--tools=Read,Grep,Glob', true],
 			listed: [1, 0],
 			refused: [true, true, false],
