@@ -94,7 +94,6 @@ export interface IParadisAgentChatViewHost extends IParadisAgentChatComposerHost
 	readonly answersWithoutTerminal?: boolean;
 }
 
-/** 持ち主（Bot）が描いた顔の印（様子が変わったら描き直す）。 */
 /** 計画の確定（ExitPlanMode）の入力（`{"plan": "..."}` の JSON）から計画の本文を取り出す。読めなければ undefined。 */
 function paradisExitPlanText(input: string): string | undefined {
 	try {
@@ -106,6 +105,7 @@ function paradisExitPlanText(input: string): string | undefined {
 	}
 }
 
+/** 持ち主（Bot）が描いた顔の印（様子が変わったら描き直す）。 */
 const PERSONA_FACE_CLASS = 'paradis-agent-chat-face-persona';
 /** 持ち主が描いた顔を覚えておく数がこれを超えたら、外れた顔を忘れる。 */
 const PERSONA_FACE_PRUNE_SIZE = 200;

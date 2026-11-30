@@ -3258,7 +3258,8 @@ Bot の台帳の欄 `structuredChat`（既定はオフ。設定の画面のス�
 - 配布版の確かめ: 入っている配布版（/Applications の Para Code）の `Resources/app/node_modules` に `@anthropic-ai` は無い（asar の中にも無い）。推測: 配布版では `import.meta.resolve` が失敗し、スイッチは押せない
 - 設定のスイッチは Claude Code の Bot だけに出し、オンにするときに「試験中・規約の確認が済むまで」を確かめる。この版で Agent SDK を読めない（配布版。Q695 の答え待ち）ときは押せなくして「この版では使えません」と出す（読めるかは `import.meta.resolve` で場所だけ確かめる）
 - 開発版の画面の確かめ: `PARADIS_BOTS_FAKE_AGENT_SDK=<偽の SDK の .mjs>` を付けて `scripts/code.sh` で起こすと、shared process はその偽物を読む（`VSCODE_DEV` のときだけ）。本物のログインを使わずにカードを出せる
-- Para Code を閉じた後に構造化した子が残った（開発版を CDP の `Browser.close` で閉じたとき。shared process は `exit` の知らせを出さずに終わった）。子ごとに小さな見張り（`/bin/sh`。`paradisWatchStructuredChildOwner`）を起こし、shared process が居なくなったら子を止める（子が先に終われば何もしない）。同じ閉じ方で子が止まることを確かめた。Windows はまだ見張らない
+- 子は自分のプロセスグループの頭として起こし（`detached`）、止めるときはグループごと SIGTERM、5 秒で SIGKILL を送る（Bash の道具のコマンドや MCP サーバーも残さない。#1295 のレビュー M1）。子が先に終わっても、グループの残りを止める
+- Para Code を閉じた後に構造化した子が残った（開発版を CDP の `Browser.close` で閉じたとき。shared process は `exit` の知らせを出さずに終わった）。子ごとに小さな見張り（`/bin/sh`。`paradisWatchStructuredChildOwner`）を起こし、shared process が居なくなったら子のグループごと止める。見張りは親と子の起動時刻を最初に控えて照合し、使い回された PID を取り違えない。子が先に終われば何もしない。偽の claude に孫を起こさせ、同じ閉じ方で子と孫が残らないことを確かめた。Windows はまだ見張らない
 
 ## 今後の方針候補（未確定、要議論）
 

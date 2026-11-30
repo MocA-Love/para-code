@@ -179,6 +179,12 @@ export class ParadisBotStructuredChats extends Disposable {
 			}
 			const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
 			const previous = this.service.chatSessionOf(botId);
+			const flags = this.service.chatLaunchFlags(botId);
+			const modelOptions = paradisStructuredClaudeModelOptions(flags);
+			if ((flags?.model.trim() && modelOptions.model === undefined) || (flags?.effort.trim() && modelOptions.effort === undefined)) {
+				// 手で直した雛形の値（引用符で囲んだものなど）は、ターミナルでは効いても SDK へは渡さない。黙って既定にしないよう残す
+				this.logService.info('[ParadisBots] the model or effort of the agent template is not in the form "--model x" / "--effort y", so the structured chat uses the default');
+			}
 			const launch: IParadisStructuredClaudeLaunch = {
 				executable,
 				cwd: home.value.folder,
@@ -186,7 +192,7 @@ export class ParadisBotStructuredChats extends Disposable {
 				...(previous !== undefined && previous.agent === 'claude' ? { resume: previous.sessionId } : {}),
 				...(bot.permissionId === 'skip-permissions' ? { permissionMode: 'bypassPermissions' as const } : {}),
 				// Bot のモデルと effort（ターミナルの経路と同じ雛形の解決。#1294 の L2）
-				...paradisStructuredClaudeModelOptions(this.service.chatLaunchFlags(botId)),
+				...modelOptions,
 				...(home.value.instructions !== undefined && home.value.instructions.trim().length > 0 ? { appendSystemPrompt: home.value.instructions } : {}),
 			};
 			const requestStore = new DisposableStore();

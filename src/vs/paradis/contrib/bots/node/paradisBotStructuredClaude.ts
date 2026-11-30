@@ -90,6 +90,11 @@ export interface IParadisStructuredClaudeDeps {
 	spawn(command: string, args: readonly string[], options: { readonly cwd?: string; readonly env: NodeJS.ProcessEnv }): IParadisStructuredClaudeChild;
 	/** プロセスの起動時刻（paradisReadProcessStartKey）。 */
 	readStartKey(pid: number): Promise<string | undefined>;
+	/**
+	 * 子を自分のプロセスグループの頭として起こした（`detached`）とき、そのグループごとに送る（`process.kill(-pid)`）。Bash の道具で
+	 * 動かしているコマンドや MCP サーバーも一緒に止めるため。渡さなければ子だけに送る（Windows）。
+	 */
+	killGroup?(pid: number, signal: NodeJS.Signals): void;
 }
 
 export interface IParadisStructuredClaudeLaunch {
@@ -361,6 +366,12 @@ export class ParadisStructuredClaudeSession {
 		}
 		this.exited = true;
 		clearTimeout(this.killTimer);
+		// 子が終わっても、子が起こしたもの（Bash の道具のコマンド・MCP サーバー）が同じグループに残りうる。止めて、残れば SIGKILL
+		const pid = this.child?.pid;
+		if (pid !== undefined && this.deps.killGroup !== undefined) {
+			this.signalGroup(pid, 'SIGTERM');
+			setTimeout(() => this.signalGroup(pid, 'SIGKILL'), PARADIS_STRUCTURED_CLAUDE_KILL_GRACE_MS);
+		}
 		this.identity.dispose();
 		this.inbox.end();
 		this.settleAll(CLOSED_MESSAGE);
@@ -506,19 +517,34 @@ export class ParadisStructuredClaudeSession {
 		return this.child === undefined ? Promise.resolve() : this.exitPromise;
 	}
 
-	/** shared process が終わる（同期でしか動けない）。子をその場で SIGKILL で止める（子は親と一緒には終わらないため）。 */
+	/**
+	 * shared process が終わる（同期でしか動けず、待てない）。子のグループへ SIGTERM を送る（claude が後片付けできるように）。
+	 * 終わらなければ、子ごとの見張り（paradisBots.sharedProcess.ts）が SIGKILL で止める。
+	 */
 	killNow(): void {
-		this.kill('SIGKILL');
+		this.kill('SIGTERM');
 	}
 
 	private kill(signal: NodeJS.Signals): void {
 		const child = this.child;
 		if (child !== undefined && !this.exited && child.exitCode === null) {
+			if (child.pid !== undefined && this.deps.killGroup !== undefined) {
+				this.signalGroup(child.pid, signal);
+				return;
+			}
 			try {
 				child.kill(signal);
 			} catch {
 				// 既に終わっている
 			}
+		}
+	}
+
+	private signalGroup(pid: number, signal: NodeJS.Signals): void {
+		try {
+			this.deps.killGroup?.(pid, signal);
+		} catch {
+			// グループにもう誰もいない
 		}
 	}
 }

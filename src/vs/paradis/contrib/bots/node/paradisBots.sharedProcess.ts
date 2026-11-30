@@ -69,7 +69,21 @@ function paradisWatchStructuredChildOwner(childPid: number | undefined): void {
 	if (childPid === undefined || process.platform === 'win32') {
 		return;
 	}
-	const script = 'while kill -0 "$2" 2>/dev/null; do if ! kill -0 "$1" 2>/dev/null; then kill -TERM "$2" 2>/dev/null; sleep 5; kill -0 "$2" 2>/dev/null && kill -KILL "$2" 2>/dev/null; exit 0; fi; sleep 2; done';
+	// 親（shared process）と子の起動時刻を最初に控え、照合のたびに比べる（使い回された PID を親や子と取り違えない）。親が居なく
+	// なったら子のグループごと SIGTERM、5 秒後に SIGKILL。子が先に終われば何もせずに終わる（グループの残りは会話の側が止める）
+	const script = [
+		'P=$(ps -o lstart= -p "$1" 2>/dev/null); C=$(ps -o lstart= -p "$2" 2>/dev/null)',
+		'[ -n "$P" ] && [ -n "$C" ] || exit 0',
+		'while [ "$(ps -o lstart= -p "$2" 2>/dev/null)" = "$C" ]; do',
+		'  if [ "$(ps -o lstart= -p "$1" 2>/dev/null)" != "$P" ]; then',
+		'    kill -TERM -- -"$2" 2>/dev/null; sleep 5',
+		// グループに誰か残っている間は、その番号は別のプロセスに使われない（POSIX）。頭が先に終わっていても残りを止める
+		'    kill -KILL -- -"$2" 2>/dev/null',
+		'    exit 0',
+		'  fi',
+		'  sleep 2',
+		'done',
+	].join('\n');
 	try {
 		spawn('/bin/sh', ['-c', script, 'paradis-structured-chat-watch', String(process.pid), String(childPid)], { detached: true, stdio: 'ignore' }).unref();
 	} catch {
@@ -180,10 +194,12 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 				return sdk;
 			},
 			spawn: (command, args, options) => {
-				const child = spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+				// 子を自分のプロセスグループの頭にする（止めるときに、子が起こしたコマンド・MCP サーバーもグループごと止める）
+				const child = spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
 				paradisWatchStructuredChildOwner(child.pid);
 				return child as unknown as IParadisStructuredClaudeChild;
 			},
+			...(process.platform !== 'win32' ? { killGroup: (pid: number, signal: NodeJS.Signals) => process.kill(-pid, signal) } : {}),
 			readStartKey: paradisReadProcessStartKey,
 		},
 		shellEnv: async () => ({ ...process.env, ...await structuredShellEnv.getEnv() }),

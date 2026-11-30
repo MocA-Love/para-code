@@ -7,6 +7,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
@@ -23,7 +24,7 @@ import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskL
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
-import { paradisIsClaudeAuthFailure, paradisStructuredClaudeModelOptions, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
+import { ParadisStructuredClaudeSession, paradisIsClaudeAuthFailure, paradisStructuredClaudeModelOptions, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
@@ -378,6 +379,32 @@ suite('Paradis bot structured Claude chats', () => {
 			paradisStructuredClaudeModelOptions({ model: '--model opus; rm -rf ~', effort: '--effort turbo' }),
 			paradisStructuredClaudeModelOptions(undefined),
 		], [{ model: 'opus', effort: 'high' }, { model: 'claude-opus-5-5[1m]' }, {}, {}]);
+	});
+
+	test('止めるときは子のプロセスグループごと止める: 子が Bash の道具で起こしたコマンド（孫）も残らない（実物のプロセス）', async function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const marker = join(root, 'grandchild.pid');
+		const sdk = new FakeSdk();
+		const identity = { env: () => ({ PARA_CODE_TERMINAL_PANE_ID: 'structured-group-test' }), attach: () => true, recordStart: () => { }, dispose: () => { } };
+		const session = await ParadisStructuredClaudeSession.open({ executable: '/bin/sh', cwd: root, env: { PATH: '/usr/bin:/bin' } }, identity, {
+			loadSdk: async () => sdk,
+			// 偽の claude: 孫（長く動くコマンド）を起こして待つ。自分のプロセスグループの頭にする（shared process と同じ）
+			spawn: () => spawn('/bin/sh', ['-c', `sleep 300 & echo $! > '${marker}'; wait`], { stdio: ['pipe', 'pipe', 'pipe'], detached: true }) as unknown as IParadisStructuredClaudeChild,
+			readStartKey: async () => undefined,
+			killGroup: (pid, signal) => process.kill(-pid, signal),
+		}, {}, undefined, 50);
+		let grandchild = 0;
+		for (let i = 0; i < 50 && grandchild === 0; i++) {
+			await new Promise(resolve => setTimeout(resolve, 20));
+			grandchild = Number(await fs.readFile(marker, 'utf8').catch(() => '0'));
+		}
+		const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+		const before = alive(grandchild);
+		await session.close();
+		await new Promise(resolve => setTimeout(resolve, 200));
+		assert.deepStrictEqual({ started: grandchild > 0, before, after: alive(grandchild) }, { started: true, before: true, after: false });
 	});
 
 	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {

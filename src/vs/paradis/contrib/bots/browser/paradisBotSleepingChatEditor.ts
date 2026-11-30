@@ -369,7 +369,8 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		// 別の経路（スマホ・エージェントの道具・別のウィンドウ）で会話が起きた・続けられなくなったら、このタブは役目を終える。
 		// 見回りのペインが動いても会話は眠ったままなので閉じない。書きかけがあるとき・項目やファイルや設定の面を開いているときも
 		// 閉じない（書きかけを消さない）
-		// 構造化した会話はこのエディタで見せ続ける。開き終えた・終わったら、写しをつなぎ替える
+		// 構造化した会話はこのエディタで見せ続ける。開き終えた・終わったら、写しをつなぎ替える。構造化した会話が開いていなければ
+		// （配布版でスイッチがオンのまま残っている・起こせずにターミナルの経路で起きた）、眠った会話のタブとして扱う
 		if (bot.structuredChat === true && !this.waking && this.botId !== undefined) {
 			const botId = this.botId;
 			void this.botsService.structuredChatToken(botId).then(current => {
@@ -380,10 +381,17 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 					void this.detachStructured();
 				} else if (current !== undefined && current !== this.structuredToken) {
 					void this.attachStructured(botId);
+				} else if (current === undefined) {
+					this.closeIfWokenElsewhere(bot);
 				}
 			}, () => undefined);
 			return;
 		}
+		this.closeIfWokenElsewhere(bot);
+	}
+
+	/** 別の経路で会話が起きた（スマホ・エージェントの道具・別のウィンドウ）なら、このタブは役目を終える。 */
+	private closeIfWokenElsewhere(bot: { readonly sleeping?: boolean }): void {
 		const token = this.token;
 		const draft = token !== undefined ? (this.drafts.get(token) ?? '') : '';
 		if (!this.waking && bot.sleeping !== true && draft.trim().length === 0 && (this.page.value?.showingChat ?? true) && this.input !== undefined) {

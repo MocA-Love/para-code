@@ -3148,11 +3148,6 @@ class TranscriptTailer {
 	}
 
 	/**
-	 * Para Code からの知らせを会話に 1 行足す（transcript には無い）。送った発言がエージェントへ届かなかったときなど、
-	 * もう答え終えた操作の失敗を伝えるのに使う。`notice` を付け、新しいアプリとデスクトップはエージェントの発言と
-	 * 分けて灰色の 1 行で出す（古いアプリは本文として出す）。
-	 */
-	/**
 	 * 書き足された記録を今すぐ読む（列に積む）。構造化した会話の許可は記録より先に届くことがあるので、カードを積む前に
 	 * 読んで、カードが会話の流れの後ろに出るようにする。
 	 */
@@ -3162,6 +3157,11 @@ class TranscriptTailer {
 		}
 	}
 
+	/**
+	 * Para Code からの知らせを会話に 1 行足す（transcript には無い）。送った発言がエージェントへ届かなかったときなど、
+	 * もう答え終えた操作の失敗を伝えるのに使う。`notice` を付け、新しいアプリとデスクトップはエージェントの発言と
+	 * 分けて灰色の 1 行で出す（古いアプリは本文として出す）。
+	 */
 	injectNotice(text: string): void {
 		this.enqueue(async () => {
 			const message: IParadisAgentChatMessage = { role: 'assistant', kind: 'text', text: truncateText(text, TEXT_LIMIT), ts: Date.now(), rev: this.rev++, notice: true };
@@ -4455,6 +4455,12 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		const previous = this.paneSessions.get(session.token);
 		if (previous?.transcriptPath === session.transcriptPath && previous.sessionId === session.sessionId) {
+			return;
+		}
+		// ほかの生きているペイン（利用者が手で同じ会話を `claude --resume` しているなど）が持つ記録は取り上げない
+		const owner = this.transcriptClaims.get(session.transcriptPath);
+		if (owner !== undefined && owner !== session.token && this.isLiveToken(owner)) {
+			this.logService.info('[paradisAgentChat] a structured chat did not take a transcript that another live pane is showing');
 			return;
 		}
 		if (previous !== undefined) {
