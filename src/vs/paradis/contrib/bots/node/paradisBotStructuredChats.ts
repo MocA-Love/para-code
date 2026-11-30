@@ -1,0 +1,260 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// Bot ごとの構造化した会話（paradisBotStructuredClaude.ts）を持つ役。shared process に 1 つ。
+//
+// - 起こすのは、Bot の設定で「構造化して受け取る」（`structuredChat`。既定はオフ）を選んだ Claude Code の Bot の会話だけ（D1・D4・D5）。
+//   見回り・定期実行は今のターミナルの経路のまま
+// - 身元は ParadisBotsService.registerStructuredChild（#1293）で登録し、子の終わりで外れる
+// - 止める役（#1293 で 2 本目に回したもの）: 何もしないまま 30 分（眠る。次は同じ会話の id で続ける）、Bot を消した・止めた・
+//   構造化をやめた・Bot の機能をオフにした、止める依頼（onDidRequestStop）。前に出す依頼は、構造化した会話にウィンドウの
+//   ペインが無いので応えない（ウィンドウの画面は 3 本目）
+// - 許可・計画の確認は帳簿（paradisStructuredAgentRequests.ts）に載せ、カードと答えの口（answerAgentChatApproval）へ流す
+
+import { promises as fs } from 'fs';
+import { delimiter, join } from '../../../../base/common/path.js';
+import { Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../agentBrowser/common/paradisAgentBrowser.js';
+import { ParadisStructuredAgentRequests, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
+import { PARADIS_BOT_IDLE_STOP_MS } from '../common/paradisBotsApi.js';
+import { IParadisStructuredClaudeDeps, IParadisStructuredClaudeLaunch, IParadisStructuredClaudeRequest, ParadisStructuredClaudeSession } from './paradisBotStructuredClaude.js';
+import { ParadisBotsService } from './paradisBotsService.js';
+import { paradisBotPaneTokenHash } from './paradisBotPanes.js';
+
+/** 起こせなかった理由（呼んだ側は今のターミナルの経路で起こす）。 */
+export type ParadisBotStructuredChatRefusal = 'not_selected' | 'not_claude' | 'disabled' | 'in_use' | 'no_claude' | 'no_home' | 'failed';
+
+export interface IParadisBotStructuredChatsOptions {
+	readonly sessionDeps: IParadisStructuredClaudeDeps;
+	/** 利用者のシェルの環境（PATH と、Claude Code の設定・ログインの場所）。 */
+	readonly shellEnv: () => Promise<NodeJS.ProcessEnv>;
+	/** 利用者の `claude` を探す（既定は PATH から）。 */
+	readonly findClaude?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+	readonly requests?: ParadisStructuredAgentRequests;
+	readonly idleMs?: number;
+	/** 何もしていないかを見る間隔。 */
+	readonly idleCheckMs?: number;
+	readonly now?: () => number;
+}
+
+/** PATH から利用者の `claude` を探す（Windows の .cmd は Agent SDK の起こし方では動かないので、今は探さない）。 */
+export async function paradisFindClaudeExecutable(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+	if (process.platform === 'win32') {
+		return undefined;
+	}
+	for (const dir of (env.PATH ?? '').split(delimiter)) {
+		if (dir.length === 0) {
+			continue;
+		}
+		const candidate = join(dir, 'claude');
+		try {
+			await fs.access(candidate, fs.constants.X_OK);
+			return candidate;
+		} catch {
+			// 次の場所
+		}
+	}
+	return undefined;
+}
+
+interface IChat {
+	readonly botId: string;
+	readonly token: string;
+	readonly session: ParadisStructuredClaudeSession;
+	lastActiveAt: number;
+}
+
+export class ParadisBotStructuredChats extends Disposable {
+
+	private readonly chats = new Map<string, IChat>();
+	/** 起こしている途中の Bot（同じ Bot を 2 つ起こさない）。 */
+	private readonly starting = new Set<string>();
+	/** 要求ごとの帳簿の登録（トークン\n要求 id → 外す口）。 */
+	private readonly requestEntries = this._register(new DisposableMap<string>());
+	private readonly requests: ParadisStructuredAgentRequests;
+	private readonly now: () => number;
+	private readonly idleMs: number;
+
+	constructor(
+		private readonly service: ParadisBotsService,
+		private readonly options: IParadisBotStructuredChatsOptions,
+		private readonly logService: ILogService,
+	) {
+		super();
+		this.requests = options.requests ?? paradisStructuredAgentRequests;
+		this.now = options.now ?? Date.now;
+		this.idleMs = options.idleMs ?? PARADIS_BOT_IDLE_STOP_MS;
+		this._register(service.onDidRemoveBot(botId => void this.stop(botId)));
+		this._register(service.onDidRequestStop(request => {
+			const chat = this.chats.get(request.botId);
+			// 止める依頼は Bot ごと（Bot を消した・止めた）か、ペインのハッシュの指定。構造化した会話のハッシュが入っていれば止める
+			if (chat !== undefined && (request.paneHashes.length === 0 || request.paneHashes.includes(paradisBotPaneTokenHash(chat.token)))) {
+				void this.stop(request.botId);
+			}
+		}));
+		// Bot の設定が変わった（止めた・構造化をやめた・エージェントを変えた・機能をオフにした）
+		this._register(service.onDidChange(() => this.stopUnselected()));
+		const timer = setInterval(() => this.stopIdle(), options.idleCheckMs ?? 60_000);
+		this._register(toDisposable(() => clearInterval(timer)));
+		this._register(toDisposable(() => {
+			for (const botId of [...this.chats.keys()]) {
+				void this.stop(botId);
+			}
+		}));
+	}
+
+	/** その Bot の会話を構造化して起こすか（Bot の設定で選んだ Claude Code の Bot だけ）。 */
+	selected(botId: string): boolean {
+		const bot = this.service.getBot(botId);
+		return bot !== undefined && bot.structuredChat === true && bot.agent === 'claude' && !bot.paused && bot.preserved === undefined;
+	}
+
+	/** 構造化した会話が開いているか。 */
+	isOpen(botId: string): boolean {
+		return this.chats.has(botId) || this.starting.has(botId);
+	}
+
+	/**
+	 * 会話を構造化して起こす（`prompt` があれば最初に送る）。前の会話があれば同じ id で続ける。起こせなければ理由を返す
+	 * （呼んだ側は今のターミナルの経路で起こす）。
+	 */
+	async start(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: ParadisBotStructuredChatRefusal }> {
+		const bot = this.service.getBot(botId);
+		if (bot === undefined || !this.selected(botId)) {
+			return { ok: false, reason: bot !== undefined && bot.agent !== 'claude' ? 'not_claude' : 'not_selected' };
+		}
+		if (this.isOpen(botId)) {
+			return { ok: false, reason: 'in_use' };
+		}
+		this.starting.add(botId);
+		try {
+			const env = await this.options.shellEnv();
+			const executable = await (this.options.findClaude ?? paradisFindClaudeExecutable)(env);
+			if (executable === undefined) {
+				return { ok: false, reason: 'no_claude' };
+			}
+			const home = await this.service.structuredChatHome(botId);
+			if (!home.ok) {
+				return { ok: false, reason: 'no_home' };
+			}
+			const identity = this.service.registerStructuredChild(botId, 'chat');
+			if (identity === undefined) {
+				return { ok: false, reason: this.service.getBot(botId) === undefined ? 'not_selected' : 'in_use' };
+			}
+			const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+			const previous = this.service.chatSessionOf(botId);
+			const launch: IParadisStructuredClaudeLaunch = {
+				executable,
+				cwd: home.value.folder,
+				env,
+				...(previous !== undefined && previous.agent === 'claude' ? { resume: previous.sessionId } : {}),
+				...(bot.permissionId === 'skip-permissions' ? { permissionMode: 'bypassPermissions' as const } : {}),
+				...(home.value.instructions !== undefined && home.value.instructions.trim().length > 0 ? { appendSystemPrompt: home.value.instructions } : {}),
+			};
+			const requestStore = new DisposableStore();
+			let session: ParadisStructuredClaudeSession;
+			try {
+				session = await ParadisStructuredClaudeSession.open(launch, identity, this.options.sessionDeps, {
+					onRequest: request => this.onRequest(botId, token, request),
+					onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
+					onMessage: () => this.touch(botId),
+					onExit: exit => {
+						if (this.chats.get(botId)?.token === token) {
+							this.chats.delete(botId);
+						}
+						requestStore.dispose();
+						if (!exit.expected) {
+							this.logService.info(`[ParadisBots] a structured chat ended by itself (code=${exit.code ?? 'none'}, signal=${exit.signal ?? 'none'})`);
+						}
+					},
+				});
+			} catch (error) {
+				requestStore.dispose();
+				this.logService.warn('[ParadisBots] could not start a structured chat; use the terminal instead', error instanceof Error ? error.message : String(error));
+				return { ok: false, reason: 'failed' };
+			}
+			this.chats.set(botId, { botId, token, session, lastActiveAt: this.now() });
+			if (prompt !== undefined && prompt.trim().length > 0) {
+				session.send(prompt);
+			}
+			return { ok: true };
+		} finally {
+			this.starting.delete(botId);
+		}
+	}
+
+	private onRequest(botId: string, token: string, request: IParadisStructuredClaudeRequest): void {
+		this.touch(botId);
+		const chat = this.chats.get(botId);
+		const answerer = {
+			answer: (id: string, choice: 'yes' | 'always' | 'no') => {
+				const session = this.chats.get(botId)?.session ?? chat?.session;
+				this.touch(botId);
+				return session?.answer(id, choice === 'yes' ? 'allow' : choice === 'always' ? 'allowForSession' : 'deny') ?? false;
+			},
+		};
+		this.requestEntries.set(`${token}\n${request.id}`, this.requests.add({ token, ...request }, answerer));
+	}
+
+	private touch(botId: string): void {
+		const chat = this.chats.get(botId);
+		if (chat !== undefined) {
+			chat.lastActiveAt = this.now();
+		}
+	}
+
+	/** 話しかける。開いていなければ false（呼んだ側が {@link start} する）。 */
+	send(botId: string, text: string): boolean {
+		const chat = this.chats.get(botId);
+		this.touch(botId);
+		return chat?.session.send(text) ?? false;
+	}
+
+	/** 質問に答える。 */
+	answerQuestion(botId: string, id: string, answers: Readonly<Record<string, string>>): boolean {
+		this.touch(botId);
+		return this.chats.get(botId)?.session.answerQuestion(id, answers) ?? false;
+	}
+
+	/** 今のターンを止める。 */
+	async interrupt(botId: string): Promise<void> {
+		await this.chats.get(botId)?.session.interrupt();
+	}
+
+	/** その Bot の待っている要求。 */
+	requestsOf(botId: string): IParadisStructuredClaudeRequest[] {
+		return this.chats.get(botId)?.session.requests() ?? [];
+	}
+
+	/** 止める（子が終わるまで待つ）。 */
+	async stop(botId: string): Promise<void> {
+		const chat = this.chats.get(botId);
+		if (chat !== undefined) {
+			await chat.session.close();
+		}
+	}
+
+	/** 何もしないまま {@link idleMs} が過ぎた会話を止める（眠る。次は同じ会話の id で続ける）。待っている要求は拒否で返る。 */
+	stopIdle(): void {
+		const now = this.now();
+		for (const chat of [...this.chats.values()]) {
+			if (now - chat.lastActiveAt >= this.idleMs) {
+				void this.stop(chat.botId);
+			}
+		}
+	}
+
+	private stopUnselected(): void {
+		for (const botId of [...this.chats.keys()]) {
+			if (!this.selected(botId) || !this.service.botsEnabled()) {
+				void this.stop(botId);
+			}
+		}
+	}
+}

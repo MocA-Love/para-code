@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER } from '../../common/paradisAgentGateway.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -992,18 +993,20 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'user-pane', shellPid: 300 }]));
 		Reflect.set(fixture.service, '_hookSyncGraceSince', Date.now() - 61_000);
 		Reflect.set(fixture.service, '_classifyCaller', async () => 'pane');
-		// shared process（この試験のプロセス）-> 構造化した claude 500 -> サブエージェントの claude 510。利用者のペインの shell 300 -> claude 310
+		const sleeper = spawn('sleep', ['30']);
+		const childPid = sleeper.pid!;
+		// shared process（この試験のプロセス）-> 構造化した claude（偽の子プロセス）-> サブエージェントの claude 510。利用者のペインの shell 300 -> claude 310
 		Reflect.set(fixture.service, '_hookOwnership', new ParadisAgentHookOwnership({
 			snapshot: async () => new Map([
-				[500, { pid: 500, ppid: process.pid, command: 'claude', startKey: 'structured' }],
-				[510, { pid: 510, ppid: 500, command: 'claude', startKey: 'structured-sub' }],
+				[childPid, { pid: childPid, ppid: process.pid, command: 'claude', startKey: 'structured' }],
+				[510, { pid: 510, ppid: childPid, command: 'claude', startKey: 'structured-sub' }],
 				[300, { pid: 300, ppid: 1, command: 'zsh', startKey: 'shell-user' }],
 				[310, { pid: 310, ppid: 300, command: 'claude', startKey: 'user-claude' }],
 			]),
 		}));
 		const child = paradisStructuredAgentPanes.register();
 		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
-		assert.ok(child.attach(500));
+		assert.ok(child.attach(childPid));
 		const published: string[] = [];
 		const listener = onParadisAgentHookEvent(event => {
 			if (event.token === token) {
@@ -1021,23 +1024,24 @@ suite('ParadisAgentBrowser authority integration', () => {
 		};
 		try {
 			const statuses = [
-				await send(500, 'SessionStart', 'own'),
-				await send(500, 'UserPromptSubmit', 'own'),
+				await send(childPid, 'SessionStart', 'own'),
+				await send(childPid, 'UserPromptSubmit', 'own'),
 				// 利用者のペインのエージェントが子のトークン（ps で読める）を名乗る
 				await send(310, 'Stop', 'stolen'),
 			];
-			const shell = (Reflect.get(fixture.service, '_localPaneShell').call(fixture.service, token) as { readonly shellPid: number } | undefined)?.shellPid;
+			const shell = (await (Reflect.get(fixture.service, '_verifiedLocalPaneShell').call(fixture.service, token) as Promise<{ readonly shellPid: number } | undefined>))?.shellPid === childPid;
 			child.dispose();
-			const afterExit = await send(500, 'Stop', 'own');
+			const afterExit = await send(childPid, 'Stop', 'own');
 			assert.deepStrictEqual({ statuses, afterExit, shell, published }, {
 				statuses: [200, 200, 200],
 				afterExit: 404,
-				shell: 500,
+				shell: true,
 				published: ['SessionStart:own', 'UserPromptSubmit:own'],
 			});
 		} finally {
 			listener.dispose();
 			child.dispose();
+			sleeper.kill();
 		}
 	});
 
@@ -1940,26 +1944,30 @@ suite('ParadisAgentBrowser authority integration', () => {
 			await handleRequest(mcpRequest(token), response);
 			return response.statusCode;
 		};
-		const localPaneShell = (token: string) => Reflect.get(fixture.service, '_localPaneShell').call(fixture.service, token) as { readonly token: string; readonly shellPid: number } | undefined;
-		const localPaneShells = () => (Reflect.get(fixture.service, '_localPaneShells').call(fixture.service) as { readonly token: string; readonly shellPid: number }[]).map(shell => [shell.token === 'owned' ? 'owned' : 'child', shell.shellPid]);
+		const localPaneShell = async (token: string) => await (Reflect.get(fixture.service, '_verifiedLocalPaneShell').call(fixture.service, token) as Promise<{ readonly token: string; readonly shellPid: number } | undefined>);
+		const localPaneShells = async () => (await (Reflect.get(fixture.service, '_verifiedLocalPaneShells').call(fixture.service) as Promise<{ readonly token: string; readonly shellPid: number }[]>)).map(shell => [shell.token === 'owned' ? 'owned' : 'child', shell.shellPid === childPid ? 'child-pid' : shell.shellPid]);
+		// 偽の子プロセス（起動時刻を照合で読むので、実在するプロセスにする）
+		const sleeper = spawn('sleep', ['30']);
+		const childPid = sleeper.pid!;
 		const child = paradisStructuredAgentPanes.register();
 		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
 		try {
-			const beforeAttach = { status: await status(token), shell: localPaneShell(token), shells: localPaneShells() };
-			assert.ok(child.attach(500));
+			const beforeAttach = { status: await status(token), shell: await localPaneShell(token), shells: await localPaneShells() };
+			assert.ok(child.attach(childPid));
 			const lease = fixture.service.captureIngressLease(token)!;
-			const attached = { status: await status(token), current: fixture.service.isIngressLeaseCurrent(lease), shell: localPaneShell(token)?.shellPid, shells: localPaneShells(), paneShells: fixture.paneShells.has(token) };
+			const attached = { status: await status(token), current: fixture.service.isIngressLeaseCurrent(lease), shell: (await localPaneShell(token))?.shellPid === childPid, shells: await localPaneShells(), paneShells: fixture.paneShells.has(token) };
 			child.dispose();
-			const exited = { status: await status(token), current: fixture.service.isIngressLeaseCurrent(lease), lease: fixture.service.captureIngressLease(token), shell: localPaneShell(token), shells: localPaneShells() };
+			const exited = { status: await status(token), current: fixture.service.isIngressLeaseCurrent(lease), lease: fixture.service.captureIngressLease(token), shell: await localPaneShell(token), shells: await localPaneShells() };
 			assert.deepStrictEqual({ beforeAttach, attached, exited, owned: await status('owned') }, {
 				// PID を載せる前は入口を通るが、接続元を確かめる根が無い（制限のある道具は unverified で断られる）
 				beforeAttach: { status: 429, shell: undefined, shells: [['owned', 300]] },
-				attached: { status: 429, current: true, shell: 500, shells: [['owned', 300], ['child', 500]], paneShells: false },
+				attached: { status: 429, current: true, shell: true, shells: [['owned', 300], ['child', 'child-pid']], paneShells: false },
 				exited: { status: 404, current: false, lease: undefined, shell: undefined, shells: [['owned', 300]] },
 				owned: 429,
 			});
 		} finally {
 			child.dispose();
+			sleeper.kill();
 		}
 	});
 

@@ -1,0 +1,312 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese test names)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+import assert from 'assert';
+import { EventEmitter } from 'events';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { PassThrough } from 'stream';
+import { join } from '../../../../../base/common/path.js';
+import { Emitter } from '../../../../../base/common/event.js';
+import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { NullLogService } from '../../../../../platform/log/common/log.js';
+import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../../agentBrowser/common/paradisAgentBrowser.js';
+import { ParadisStructuredAgentPanes } from '../../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { ParadisStructuredAgentRequests } from '../../../agentBrowser/node/paradisStructuredAgentRequests.js';
+import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskLedger.js';
+import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
+import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
+import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
+import { IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
+import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
+import { ParadisBotsService } from '../../node/paradisBotsService.js';
+import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
+
+/** 偽の claude（SDK が起こしたい子プロセス）。kill で exit を出す。 */
+class FakeChild extends EventEmitter {
+	readonly stdin = new PassThrough();
+	readonly stdout = new PassThrough();
+	exitCode: number | null = null;
+	signalCode: NodeJS.Signals | null = null;
+	killed = false;
+	readonly signals: NodeJS.Signals[] = [];
+	constructor(readonly pid: number | undefined, private readonly ignoreTerm = false) {
+		super();
+	}
+	kill(signal: NodeJS.Signals): boolean {
+		this.signals.push(signal);
+		if (signal === 'SIGTERM' && this.ignoreTerm) {
+			return true;
+		}
+		this.end(null, signal);
+		return true;
+	}
+	end(code: number | null, signal: NodeJS.Signals | null): void {
+		if (this.exitCode !== null || this.signalCode !== null) {
+			return;
+		}
+		this.killed = signal !== null;
+		this.exitCode = code ?? (signal !== null ? -1 : 0);
+		this.signalCode = signal;
+		setImmediate(() => this.emit('exit', code, signal));
+	}
+}
+
+/** 偽の Agent SDK。query() は渡された spawnClaudeCodeProcess で子を起こし、canUseTool を試験から呼べるようにする。 */
+class FakeSdk implements IParadisStructuredClaudeSdk {
+	options: Record<string, unknown> = {};
+	readonly sent: string[] = [];
+	interrupted = 0;
+	private child: IParadisStructuredClaudeChild | undefined;
+	query(params: { readonly prompt: AsyncIterable<IParadisClaudeUserMessage>; readonly options: Record<string, unknown> }) {
+		this.options = params.options;
+		const spawn = params.options.spawnClaudeCodeProcess as (options: IParadisClaudeSpawnOptions) => IParadisStructuredClaudeChild;
+		this.child = spawn({ command: String(params.options.pathToClaudeCodeExecutable), args: ['--output-format', 'stream-json'], cwd: String(params.options.cwd), env: params.options.env as Record<string, string> });
+		const child = this.child;
+		const sent = this.sent;
+		void (async () => {
+			for await (const message of params.prompt) {
+				sent.push(String(message.message.content));
+			}
+		})();
+		return {
+			interrupt: async () => { this.interrupted++; return undefined; },
+			async *[Symbol.asyncIterator]() {
+				yield { type: 'system', subtype: 'init', session_id: 'session-1' };
+				await new Promise(resolve => child.once('exit', resolve));
+			},
+		};
+	}
+	/** Claude が道具の許可を求めた。 */
+	ask(toolName: string, input: Record<string, unknown>, suggestions: IParadisClaudePermissionUpdate[] = [], toolUseID = `tool-${toolName}`): Promise<ParadisClaudePermissionResult> {
+		const canUseTool = this.options.canUseTool as (name: string, input: Record<string, unknown>, options: { signal: AbortSignal; suggestions: IParadisClaudePermissionUpdate[]; toolUseID: string }) => Promise<ParadisClaudePermissionResult>;
+		return canUseTool(toolName, input, { signal: new AbortController().signal, suggestions, toolUseID });
+	}
+}
+
+const LOCAL_RULE: IParadisClaudePermissionUpdate = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }], behavior: 'allow', destination: 'localSettings' };
+
+suite('Paradis bot structured Claude chats', () => {
+
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	let root: string;
+
+	setup(async () => {
+		root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'paradis-bot-structured-')));
+	});
+
+	teardown(async () => {
+		await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+	});
+
+	let harnesses = 0;
+	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string> } = {}) {
+		const clock = { now: 1_000 };
+		const settings = { enabled: true };
+		const dir = join(root, `h${++harnesses}`);
+		const panes = disposables.add(new ParadisStructuredAgentPanes(100, () => false, undefined, async pid => options.startKeys?.get(pid) ?? `start-${pid}`, () => clock.now));
+		const requests = new ParadisStructuredAgentRequests();
+		const humanAsk = disposables.add(new ParadisHumanAskService(new ParadisHumanAskLedger(() => clock.now)));
+		const hooks = disposables.add(new Emitter<{ token: string; event: string; sessionId?: string }>());
+		let ids = 0;
+		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
+			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
+		}));
+		await service.ready;
+		const created = await service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		if (options.structured !== false) {
+			assert.ok((await service.updateBot(botId, { structuredChat: true })).ok);
+		}
+		const sdk = new FakeSdk();
+		const children: FakeChild[] = [];
+		const startKeys: number[] = [];
+		const chats = disposables.add(new ParadisBotStructuredChats(service, {
+			sessionDeps: {
+				loadSdk: async () => sdk,
+				spawn: () => {
+					const child = new FakeChild(options.pid ?? 500 + children.length, options.ignoreTerm);
+					children.push(child);
+					return child as unknown as IParadisStructuredClaudeChild;
+				},
+				readStartKey: async pid => { startKeys.push(pid); return options.startKeys?.get(pid) ?? `start-${pid}`; },
+			},
+			shellEnv: async () => ({ PATH: '/usr/bin', HOME: '/home/example', CLAUDE_CODE_PLUGIN_DIRS: '/mods', OTHER: 'kept' }),
+			findClaude: async () => '/opt/example/bin/claude',
+			requests,
+			idleMs: 30 * 60_000,
+			idleCheckMs: 60 * 60_000,
+			now: () => clock.now,
+		}, new NullLogService()));
+		return { clock, settings, panes, requests, service, botId, sdk, children, startKeys, chats, hooks };
+	}
+
+	const flush = () => new Promise(resolve => setImmediate(resolve));
+
+	test('起動: 選んだ Bot だけを、利用者の claude・利用者の設定だけ・身元のトークンで起こし、子の PID と起動時刻を照合の表に載せる', async () => {
+		const disposables = store.add(new DisposableStore());
+		const off = await harness(disposables, { structured: false });
+		const refused = await off.chats.start(off.botId);
+		const h = await harness(disposables);
+		const started = await h.chats.start(h.botId, 'こんにちは');
+		await flush();
+		const env = h.sdk.options.env as Record<string, string>;
+		const token = env[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.deepStrictEqual({
+			refused,
+			started,
+			options: {
+				executable: h.sdk.options.pathToClaudeCodeExecutable, settingSources: h.sdk.options.settingSources, cwd: String(h.sdk.options.cwd).endsWith('/bots/bot'),
+				resume: h.sdk.options.resume, permissionMode: h.sdk.options.permissionMode, canUseTool: typeof h.sdk.options.canUseTool,
+				appendsInstructions: typeof (h.sdk.options.systemPrompt as { append?: unknown } | undefined)?.append === 'string',
+			},
+			env: { token: /^structured-/.test(token ?? ''), pluginDirs: env.CLAUDE_CODE_PLUGIN_DIRS, other: env.OTHER },
+			identity: { bot: h.service.restrictedBotIdOfPane(token), shells: h.panes.shells(), startKeys: h.startKeys, verified: (await h.panes.verifiedShellOf(token))?.shellPid },
+			sent: h.sdk.sent,
+			open: h.chats.isOpen(h.botId),
+		}, {
+			refused: { ok: false, reason: 'not_selected' },
+			started: { ok: true },
+			options: { executable: '/opt/example/bin/claude', settingSources: ['user'], cwd: true, resume: undefined, permissionMode: undefined, canUseTool: 'function', appendsInstructions: true },
+			env: { token: true, pluginDirs: undefined, other: 'kept' },
+			identity: { bot: h.botId, shells: [{ token, shellPid: 500 }], startKeys: [500], verified: 500 },
+			sent: ['こんにちは'],
+			open: true,
+		});
+		await h.chats.stop(h.botId);
+	});
+
+	test('許可の往復: カードの帳簿へ載り、答えの口から返る。「この会話の間は許可」は保存先を session に書き換える（D6）。計画の確認・質問・知らない id', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables);
+		await h.chats.start(h.botId);
+		const token = (h.sdk.options.env as Record<string, string>)[PARADIS_PANE_TOKEN_ENV_VAR];
+		const added: string[] = [];
+		const settled: string[] = [];
+		disposables.add(h.requests.onDidAdd(request => added.push(`${request.id} ${request.kind} ${request.toolName} ${request.canAllowForSession}`)));
+		disposables.add(h.requests.onDidSettle(({ id }) => settled.push(id)));
+
+		const always = h.sdk.ask('Bash', { command: 'npm test' }, [LOCAL_RULE]);
+		const once = h.sdk.ask('Bash', { command: 'ls' }, [LOCAL_RULE]);
+		const denied = h.sdk.ask('Write', { file_path: '/tmp/x' });
+		const plan = h.sdk.ask('ExitPlanMode', { plan: '1. やる' });
+		const question = h.sdk.ask('AskUserQuestion', { questions: [{ question: 'どちら?', options: [{ label: 'A' }] }] });
+		const refusals = {
+			otherToken: h.requests.answer('pane-other', 'structured:1', 'yes'),
+			unknown: h.requests.answer(token, 'structured:99', 'yes'),
+			alwaysWithoutRules: h.requests.answer(token, 'structured:3', 'always'),
+			questionViaApproval: h.requests.answer(token, 'structured:5', 'yes'),
+			badChoice: h.requests.answer(token, 'structured:1', 'maybe'),
+		};
+		const answers = [
+			h.requests.answer(token, 'structured:1', 'always'),
+			h.requests.answer(token, 'structured:2', 'yes'),
+			h.requests.answer(token, 'structured:3', 'no'),
+			h.requests.answer(token, 'structured:4', 'no'),
+			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'A' }),
+			h.requests.answer(token, 'structured:1', 'yes'),
+		];
+		assert.deepStrictEqual({
+			added, refusals, answers,
+			always: await always, once: await once, denied: await denied, plan: await plan, question: await question,
+			settled, pending: h.requests.pending(token).length,
+		}, {
+			// 質問も帳簿に載る（答えの口からは許可を返せない。答えは質問の口から）
+			added: ['structured:1 approval Bash true', 'structured:2 approval Bash true', 'structured:3 approval Write false', 'structured:4 plan ExitPlanMode false', 'structured:5 question AskUserQuestion false'],
+			refusals: { otherToken: false, unknown: false, alwaysWithoutRules: false, questionViaApproval: false, badChoice: false },
+			answers: [true, true, true, true, true, false],
+			always: { behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: [{ ...LOCAL_RULE, destination: 'session' }], toolUseID: 'tool-Bash' },
+			once: { behavior: 'allow', updatedInput: { command: 'ls' }, toolUseID: 'tool-Bash' },
+			denied: { behavior: 'deny', message: 'User denied this action.', toolUseID: 'tool-Write' },
+			plan: { behavior: 'deny', message: PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, toolUseID: 'tool-ExitPlanMode' },
+			// 質問の答えは updatedInput.answers だけを変える（許可の決めは返さない）
+			question: { behavior: 'allow', updatedInput: { questions: [{ question: 'どちら?', options: [{ label: 'A' }] }], answers: { 'どちら?': 'A' } }, toolUseID: 'tool-AskUserQuestion' },
+			settled: ['structured:1', 'structured:2', 'structured:3', 'structured:4', 'structured:5'],
+			pending: 0,
+		});
+		await h.chats.stop(h.botId);
+	});
+
+	test('終了と片付け: 子が落ちたらその場で身元・Bot の制限・待っている要求が外れる。止めるときは SIGTERM、終わらなければ SIGKILL', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables);
+		await h.chats.start(h.botId);
+		const token = (h.sdk.options.env as Record<string, string>)[PARADIS_PANE_TOKEN_ENV_VAR];
+		const waiting = h.sdk.ask('Bash', { command: 'rm -rf build' });
+		const ide = paradisBotIdeActionRefusal(h.service);
+		const before = [h.panes.has(token), (await ide(token, 'launch_agent')) !== undefined, h.requests.pending(token).length];
+		h.children[0].end(1, null);
+		await flush();
+		await flush();
+		const crashed = [h.panes.has(token), h.panes.hasPid(500), (await ide(token, 'launch_agent')) !== undefined, h.requests.pending(token).length, h.chats.isOpen(h.botId), await waiting];
+		// 子が SIGTERM で終わらない（5 秒後に SIGKILL）
+		const stubborn = await harness(disposables, { ignoreTerm: true, pid: 700 });
+		await stubborn.chats.start(stubborn.botId);
+		const stopping = stubborn.chats.stop(stubborn.botId);
+		const signalsAfterTerm = [...stubborn.children[0].signals];
+		stubborn.children[0].end(null, 'SIGKILL');
+		await stopping;
+		assert.deepStrictEqual({ before, crashed, signalsAfterTerm, stubbornOpen: stubborn.chats.isOpen(stubborn.botId) }, {
+			before: [true, true, 1],
+			crashed: [false, false, false, 0, false, { behavior: 'deny', message: 'The conversation was closed before the user answered.', toolUseID: 'tool-Bash' }],
+			signalsAfterTerm: ['SIGTERM'],
+			stubbornOpen: false,
+		});
+	});
+
+	test('止める役: 何もしないまま 30 分で眠り（次は同じ会話の id で続ける）、Bot を消す・構造化をやめる・機能をオフにすると止まる', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables);
+		await h.chats.start(h.botId);
+		const token = (h.sdk.options.env as Record<string, string>)[PARADIS_PANE_TOKEN_ENV_VAR];
+		// 子の hook（利用者の設定の Para Code の hook が、子のトークンで送る）が会話の id を知らせ、1 ターン動いた
+		h.hooks.fire({ token, event: 'SessionStart', sessionId: 'session-1' });
+		h.hooks.fire({ token, event: 'UserPromptSubmit', sessionId: 'session-1' });
+		h.hooks.fire({ token, event: 'Stop', sessionId: 'session-1' });
+		h.clock.now += 29 * 60_000;
+		h.chats.stopIdle();
+		const before = h.chats.isOpen(h.botId);
+		h.clock.now += 60_000;
+		h.chats.stopIdle();
+		await flush();
+		const slept = h.chats.isOpen(h.botId);
+		await h.chats.start(h.botId, '続き');
+		const resumed = h.sdk.options.resume;
+		await h.chats.stop(h.botId);
+		const turnOff = await harness(disposables, { pid: 800 });
+		await turnOff.chats.start(turnOff.botId);
+		assert.ok((await turnOff.service.updateBot(turnOff.botId, { structuredChat: false })).ok);
+		await new Promise(resolve => setTimeout(resolve, 300));
+		const removed = await harness(disposables, { pid: 900 });
+		await removed.chats.start(removed.botId);
+		assert.ok((await removed.service.removeBot(removed.botId)).ok);
+		await flush();
+		await flush();
+		const disabled = await harness(disposables, { pid: 950 });
+		await disabled.chats.start(disabled.botId);
+		disabled.settings.enabled = false;
+		disabled.service.refresh();
+		await new Promise(resolve => setTimeout(resolve, 300));
+		assert.deepStrictEqual({ before, slept, resumed, turnedOff: turnOff.chats.isOpen(turnOff.botId), removed: removed.chats.isOpen(removed.botId), disabled: disabled.chats.isOpen(disabled.botId) }, {
+			before: true, slept: false, resumed: 'session-1', turnedOff: false, removed: false, disabled: false,
+		});
+	});
+
+	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {
+		const disposables = store.add(new DisposableStore());
+		// Para Code 自身の PID（100）は根にできない
+		const h = await harness(disposables, { pid: 100 });
+		const result = await h.chats.start(h.botId);
+		await flush();
+		assert.deepStrictEqual({ result, killed: h.children[0].signals, shells: h.panes.shells(), open: h.chats.isOpen(h.botId) }, {
+			result: { ok: false, reason: 'failed' }, killed: ['SIGKILL'], shells: [], open: false,
+		});
+	});
+});

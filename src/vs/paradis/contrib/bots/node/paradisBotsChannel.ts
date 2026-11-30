@@ -21,13 +21,14 @@ import { PARADIS_BOT_TASK_TOOLS } from '../../scheduledRuns/common/paradisSchedu
 import { PARADIS_BOT_ITEM_STATUSES } from '../common/paradisBotItems.js';
 import { PARADIS_BOT_PANE_PURPOSES, ParadisBotsServiceResult } from '../common/paradisBotsApi.js';
 import { ParadisBotsService } from './paradisBotsService.js';
+import { ParadisBotStructuredChats } from './paradisBotStructuredChats.js';
 import { PARADIS_BOT_WAKE_OUTCOMES } from '../common/paradisBotWake.js';
 
 const INVALID: ParadisBotsServiceResult<never> = { ok: false, code: 'invalid_argument', message: 'The arguments are not valid.' };
 
 export class ParadisBotsChannel implements IServerChannel<string> {
 
-	constructor(private readonly service: ParadisBotsService) { }
+	constructor(private readonly service: ParadisBotsService, private readonly structuredChats?: ParadisBotStructuredChats) { }
 
 	listen<T>(_ctx: string, event: string): Event<T> {
 		switch (event) {
@@ -49,6 +50,25 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 		const id = args.string(0);
 		switch (command) {
 			case 'getSnapshot': return service.getSnapshot();
+			// 構造化した会話（試験中。Bot の設定で選んだ Claude Code の Bot だけ。画面は 3 本目）
+			case 'startStructuredChat': {
+				const prompt = args.string(1);
+				return id !== undefined && this.structuredChats !== undefined ? this.structuredChats.start(id, prompt) : { ok: false, reason: 'not_selected' };
+			}
+			case 'sendStructuredChat': {
+				const text = args.string(1);
+				return id !== undefined && text !== undefined && (this.structuredChats?.send(id, text) ?? false);
+			}
+			case 'stopStructuredChat': return id !== undefined ? this.structuredChats?.stop(id) : undefined;
+			case 'interruptStructuredChat': return id !== undefined ? this.structuredChats?.interrupt(id) : undefined;
+			case 'isStructuredChatOpen': return id !== undefined && (this.structuredChats?.isOpen(id) ?? false);
+			case 'structuredChatRequests': return id !== undefined ? (this.structuredChats?.requestsOf(id) ?? []) : [];
+			case 'answerStructuredChatQuestion': {
+				const requestId = args.string(1);
+				const answers = asRecord(args.at(2));
+				const entries = answers !== undefined ? Object.entries(answers).filter((entry): entry is [string, string] => typeof entry[1] === 'string') : [];
+				return id !== undefined && requestId !== undefined && answers !== undefined && (this.structuredChats?.answerQuestion(id, requestId, Object.fromEntries(entries)) ?? false);
+			}
 
 			case 'createBot': {
 				const input = asRecord(args.at(0));
@@ -57,7 +77,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 			}
 			case 'updateBot': {
 				const patch = asRecord(args.at(1));
-				return id !== undefined && patch ? service.updateBot(id, { name: patch.name, agent: patch.agent, modelId: patch.modelId, effortId: patch.effortId, permissionId: patch.permissionId, paused: patch.paused, pinned: patch.pinned, faceColor: patch.faceColor, faceShape: patch.faceShape, watchGithub: patch.watchGithub }) : INVALID;
+				return id !== undefined && patch ? service.updateBot(id, { name: patch.name, agent: patch.agent, modelId: patch.modelId, effortId: patch.effortId, permissionId: patch.permissionId, paused: patch.paused, pinned: patch.pinned, faceColor: patch.faceColor, faceShape: patch.faceShape, watchGithub: patch.watchGithub, structuredChat: patch.structuredChat }) : INVALID;
 			}
 			case 'removeBot': return id !== undefined ? service.removeBot(id) : INVALID;
 
