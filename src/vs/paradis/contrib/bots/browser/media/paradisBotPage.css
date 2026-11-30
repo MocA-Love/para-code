@@ -1030,6 +1030,48 @@ button.paradis-bot-page-link:hover {
 	gap: var(--vscode-spacing-size60);
 }
 
+/* One-time timers: the date-and-time field, and the finished timers listed one line each under the tasks. */
+.paradis-bot-once-at {
+	width: 200px;
+}
+
+.paradis-bot-tasks-done {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--vscode-paradis-lineSubtle);
+	border-radius: var(--paradis-radius-inner, 8px);
+}
+
+.paradis-bot-task-done {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size120);
+}
+
+.paradis-bot-task-done + .paradis-bot-task-done {
+	border-top: 1px solid var(--vscode-paradis-lineSubtle);
+}
+
+.paradis-bot-task-done-text {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+}
+
+.paradis-bot-task-done-status {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+}
+
 .paradis-bot-page-tab-label {
 	min-width: 0;
 	overflow: hidden;

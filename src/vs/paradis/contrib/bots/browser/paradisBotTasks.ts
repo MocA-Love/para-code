@@ -20,10 +20,11 @@ import { ParadisSelect } from '../../../browser/paradisSelect.js';
 import { ParadisSwitch } from '../../../browser/paradisSwitch.js';
 import { paradisSanitizeDisplayText } from '../../agentBrowser/common/paradisAgentBrowserTabs.js';
 import { IParadisBotPatrolScheduleFields, paradisBotPatrolFieldsFromCron } from '../../scheduledRuns/common/paradisScheduledRunBotPatrol.js';
-import { IParadisBotTaskInput, IParadisBotTaskView } from '../../scheduledRuns/common/paradisScheduledRunBotTask.js';
+import { IParadisBotTaskInput, IParadisBotTaskView, paradisBotOnceMinute, paradisBotOnceTimeProblem } from '../../scheduledRuns/common/paradisScheduledRunBotTask.js';
 import { paradisDayOfWeekLabel } from '../../scheduledRuns/common/paradisScheduleCron.js';
-import { ParadisBotTaskTools, ParadisScheduledRunReason, PARADIS_BOT_PATROL_MAX_CONCURRENT, PARADIS_BOT_PATROL_MAX_DAILY_TOTAL, PARADIS_BOT_TASK_MAX_PROMPT_LENGTH, PARADIS_SCHEDULED_RUN_MAX_NAME_LENGTH, paradisScheduledRunReasonLabel } from '../../scheduledRuns/common/paradisScheduledRuns.js';
+import { ParadisBotTaskTools, ParadisScheduledRunReason, paradisScheduledRunStatusLabel, PARADIS_BOT_ONCE_MAX_DELAY_DAYS, PARADIS_BOT_ONCE_MIN_DELAY_MINUTES, PARADIS_BOT_PATROL_MAX_CONCURRENT, PARADIS_BOT_PATROL_MAX_DAILY_TOTAL, PARADIS_BOT_TASK_MAX_PROMPT_LENGTH, PARADIS_SCHEDULED_RUN_MAX_NAME_LENGTH, paradisScheduledRunReasonLabel } from '../../scheduledRuns/common/paradisScheduledRuns.js';
 import { paradisBotPatrolCronLabel, paradisBotPatrolScheduleCheck, paradisBotPatrolTime } from '../common/paradisBotPatrolModel.js';
+import { paradisParseBotLocalTime } from '../common/paradisBotTimer.js';
 import type { IParadisBotPatrolServices } from './paradisBotPatrol.js';
 
 const $ = DOM.$;
@@ -98,11 +99,45 @@ export function paradisBotTaskReasonLabel(reason: ParadisScheduledRunReason): st
 	}
 }
 
+/**
+ * 「いつ」の種類。繰り返し（毎日・平日・毎週・数時間ごと・cron 式）と、一回きり（日時・今から n 分後）。
+ * 繰り返しの細かい種類は `fields.scheduleKind` が持つ。
+ */
+type TaskWhen = 'repeat' | 'onceAt' | 'onceIn';
+
+/** 一回きりの「今から n 分後」の既定。 */
+const ONCE_DEFAULT_MINUTES = 30;
+
+/** 時刻を日時の欄（`<input type="datetime-local">`）の値にする。 */
+export function paradisBotOnceInputValue(time: number): string {
+	const date = new Date(time);
+	const pad = (value: number) => String(value).padStart(2, '0');
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 一回きりの欄から走らせる時刻を決める。日時の欄は `at`、「今から n 分後」は `minutes`。読めない・幅（今から 5 分〜30 日）を
+ * 外れるときは `problem`。
+ */
+export function paradisBotOnceDraftTime(when: Exclude<TaskWhen, 'repeat'>, at: string, minutes: number, now: number): { readonly at?: number; readonly problem?: string } {
+	const time = when === 'onceAt' ? paradisParseBotLocalTime(at) : Number.isInteger(minutes) && minutes > 0 ? paradisBotOnceMinute(now + minutes * 60_000) : undefined;
+	if (time === undefined) {
+		return { problem: when === 'onceAt' ? localize('paradis.botTasks.once.badAt', "日時を入れてください。") : localize('paradis.botTasks.once.badMinutes', "{0} 分以上の分数を入れてください。", PARADIS_BOT_ONCE_MIN_DELAY_MINUTES) };
+	}
+	const problem = paradisBotOnceTimeProblem(time, now);
+	return problem !== undefined ? { problem } : { at: time };
+}
+
 /** 書きかけの欄。 */
 interface ITaskDraft {
 	/** 変える定義（足すときは無し）。 */
 	readonly id?: string;
 	name: string;
+	when: TaskWhen;
+	/** 一回きり（日時）の欄の値（`YYYY-MM-DDTHH:MM`）。 */
+	onceAt: string;
+	/** 一回きり（今から n 分後）の分数。 */
+	onceMinutes: number;
 	fields: IParadisBotPatrolScheduleFields;
 	prompt: string;
 	tools: ParadisBotTaskTools;
@@ -176,11 +211,14 @@ export class ParadisBotTasksSection {
 			return;
 		}
 		const now = Date.now();
-		if (views.length === 0 && this.draft === undefined) {
-			DOM.append(body, $('.paradis-bot-page-hint')).textContent = localize('paradis.botTasks.empty', "決まった時刻に Bot へ頼むことを足せます。結果は会話の欄にカードで出し、ベルで知らせます。");
+		// 走り終えた一回きりのタイマーは一覧から外し、下の「済んだタイマー」に並べる（記録は残す）
+		const done = views.filter(view => view.once?.done === true);
+		const active = views.filter(view => view.once?.done !== true);
+		if (active.length === 0 && this.draft === undefined) {
+			DOM.append(body, $('.paradis-bot-page-hint')).textContent = localize('paradis.botTasks.emptyWithOnce', "決まった時刻に、または一回きりの時刻に、Bot へ頼むことを足せます。結果は会話の欄にカードで出し、ベルで知らせます。");
 		}
 		const list = DOM.append(body, $('.paradis-bot-tasks'));
-		for (const view of views) {
+		for (const view of active) {
 			if (this.draft?.id === view.id) {
 				this.renderForm(list, store);
 				continue;
@@ -191,13 +229,36 @@ export class ParadisBotTasksSection {
 			this.renderForm(list, store);
 		} else if (this.draft === undefined) {
 			const foot = DOM.append(body, $('.paradis-bot-settings-foot'));
-			DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTasks.help', "結果は会話の欄にカードで出ます。時刻を過ぎた回（スリープ中など）は後から走らせません。");
+			DOM.append(foot, $('span.paradis-bot-settings-help')).textContent = localize('paradis.botTasks.helpWithOnce', "結果は会話の欄にカードで出ます。繰り返しの回は、時刻を過ぎた回（スリープ中など）を後から走らせません。一回きりのタイマーは 12 時間以内なら起きた後に 1 回走らせます。");
 			const add = store.add(new ParadisButton(foot, { kind: 'secondary', label: localize('paradis.botTasks.add', "定期実行を足す") }));
 			add.enabled = !this.busy;
 			store.add(add.onDidClick(() => {
-				this.draft = { name: '', fields: { ...paradisBotPatrolFieldsFromCron(undefined), scheduleKind: 'daily', time: '09:00' }, prompt: '', tools: 'web', enabled: true };
+				this.draft = { name: '', when: 'repeat', onceAt: paradisBotOnceInputValue(paradisBotOnceMinute(Date.now() + 60 * 60_000)), onceMinutes: ONCE_DEFAULT_MINUTES, fields: { ...paradisBotPatrolFieldsFromCron(undefined), scheduleKind: 'daily', time: '09:00' }, prompt: '', tools: 'web', enabled: true };
 				this.rerender();
 			}));
+		}
+		if (done.length > 0) {
+			this.renderDone(body, done, store, now);
+		}
+	}
+
+	/** 走り終えた一回きりのタイマー（新しい順）。結果は会話の欄のカードに出るので、ここは 1 行ずつの記録と消す口だけ。 */
+	private renderDone(body: HTMLElement, done: readonly IParadisBotTaskView[], store: DisposableStore, now: number): void {
+		DOM.append(body, $('.paradis-bot-page-section')).textContent = localize('paradis.botTasks.doneSection', "済んだタイマー");
+		const list = DOM.append(body, $('.paradis-bot-tasks-done'));
+		for (const view of [...done].sort((a, b) => (b.once?.at ?? 0) - (a.once?.at ?? 0))) {
+			const row = DOM.append(list, $('.paradis-bot-task-done'));
+			const text = DOM.append(row, $('.paradis-bot-task-done-text'));
+			DOM.append(text, $('span.paradis-bot-task-name')).textContent = view.name;
+			const last = view.lastRun;
+			const status = last === undefined ? localize('paradis.botTasks.doneWaiting', "{0} に開始", paradisBotPatrolTime(view.once!.at, now))
+				: last.status === 'completed' ? localize('paradis.botTasks.doneCompleted', "{0} に完了", paradisBotPatrolTime(last.finishedAt ?? view.once!.at, now))
+					: last.reason !== undefined ? paradisBotTaskReasonLabel(last.reason)
+						: paradisScheduledRunStatusLabel(last.status);
+			DOM.append(text, $('span.paradis-bot-task-done-status')).textContent = status;
+			const remove = store.add(new ParadisButton(row, { kind: 'secondary', label: localize('paradis.botTasks.remove', "消す") }));
+			remove.enabled = !this.busy;
+			store.add(remove.onDidClick(() => void this.remove(view)));
 		}
 	}
 
@@ -211,9 +272,15 @@ export class ParadisBotTasksSection {
 		createParadisChip(head, paradisBotTaskToolsLabel(view.tools), view.tools === 'web' ? 'neutral' : 'warning');
 		if (view.agentReviewPending) {
 			createParadisChip(head, localize('paradis.botTasks.byAgent', "エージェントが作成"), 'info');
+		} else if (view.once !== undefined && view.createdByAgent) {
+			createParadisChip(head, localize('paradis.botTasks.byBot', "Bot が作成"), 'info');
 		}
-		const when = paradisBotPatrolCronLabel(view.cron);
-		const next = view.nextRunAt !== undefined ? localize('paradis.botTasks.next', "{0} · 次は {1}", when, paradisBotPatrolTime(view.nextRunAt, now)) : when;
+		const when = view.once !== undefined
+			? view.missed
+				? localize('paradis.botTasks.onceMissed', "一回きり · {0} · 無効のまま時刻を過ぎました（時刻を変えるか消してください）", paradisBotPatrolTime(view.once.at, now))
+				: localize('paradis.botTasks.onceWhen', "一回きり · {0}", paradisBotPatrolTime(view.once.at, now))
+			: paradisBotPatrolCronLabel(view.cron);
+		const next = view.nextRunAt !== undefined && view.once === undefined ? localize('paradis.botTasks.next', "{0} · 次は {1}", when, paradisBotPatrolTime(view.nextRunAt, now)) : when;
 		DOM.append(row, $('.paradis-bot-task-when')).textContent = view.activeRunId !== undefined ? localize('paradis.botTasks.running', "{0} · 実行中", when) : next;
 		// 頼むことと最後の結果は利用者・エージェントの言葉なので、制御文字を落として文字として出す（HTML として描かない）
 		DOM.append(row, $('.paradis-bot-task-prompt')).textContent = paradisSanitizeDisplayText(view.prompt, LAST_MESSAGE_LINE_LIMIT) ?? '';
@@ -235,7 +302,8 @@ export class ParadisBotTasksSection {
 			stop.enabled = !this.busy;
 			const runId = view.activeRunId;
 			store.add(stop.onDidClick(() => void this.act(() => this.port.stop(runId), error => localize('paradis.botTasks.stopFailed', "定期実行を止められませんでした: {0}", error))));
-		} else {
+		} else if (view.once === undefined) {
+			// 一回きりのタイマーは時刻に走らせるもの。今すぐ走らせると時刻の回と二度走るので、口を出さない
 			const run = store.add(new ParadisButton(actions, { kind: 'secondary', label: localize('paradis.botTasks.runNow', "今すぐ実行") }));
 			run.enabled = !this.busy && !view.agentReviewPending;
 			store.add(run.onDidClick(() => void this.act(() => this.port.runNow(view.id), error => localize('paradis.botTasks.runFailed', "定期実行を始められませんでした: {0}", error))));
@@ -243,7 +311,11 @@ export class ParadisBotTasksSection {
 		const edit = store.add(new ParadisButton(actions, { kind: 'secondary', label: localize('paradis.botTasks.edit', "変える...") }));
 		edit.enabled = !this.busy && this.draft === undefined;
 		store.add(edit.onDidClick(() => {
-			this.draft = { id: view.id, name: view.name, fields: paradisBotPatrolFieldsFromCron(view.cron), prompt: view.prompt, tools: view.tools, enabled: view.enabled, ...(view.agentReviewPending ? {} : { previousTools: view.tools }) };
+			this.draft = {
+				id: view.id, name: view.name, when: view.once !== undefined ? 'onceAt' : 'repeat',
+				onceAt: paradisBotOnceInputValue(view.once?.at ?? paradisBotOnceMinute(Date.now() + 60 * 60_000)), onceMinutes: ONCE_DEFAULT_MINUTES,
+				fields: paradisBotPatrolFieldsFromCron(view.once !== undefined ? undefined : view.cron), prompt: view.prompt, tools: view.tools, enabled: view.enabled, ...(view.agentReviewPending ? {} : { previousTools: view.tools })
+			};
 			this.rerender();
 		}));
 		const remove = store.add(new ParadisButton(actions, { kind: 'secondary', label: localize('paradis.botTasks.remove', "消す") }));
@@ -271,18 +343,47 @@ export class ParadisBotTasksSection {
 		const when = rowPair(localize('paradis.botTasks.when', "いつ"));
 		when.key.classList.add('top');
 		const whenLine = DOM.append(when.value, $('.paradis-bot-patrol-range'));
+		const repeatKind = draft.fields.scheduleKind === 'window' || draft.fields.scheduleKind === 'minutes' ? 'cron' : draft.fields.scheduleKind;
 		const kind = select(whenLine, [
+			['onceIn', localize('paradis.botTasks.kind.onceIn', "一回きり（今から）")],
+			['onceAt', localize('paradis.botTasks.kind.onceAt', "一回きり（日時）")],
 			['daily', localize('paradis.scheduledRuns.kind.daily', "毎日")],
 			['weekdays', localize('paradis.scheduledRuns.kind.weekdays', "平日（月〜金）")],
 			['weekly', localize('paradis.scheduledRuns.kind.weekly', "毎週")],
 			['hourly', localize('paradis.scheduledRuns.kind.hourly', "数時間ごと")],
 			['cron', localize('paradis.scheduledRuns.kind.cron', "cron 式")],
-		], draft.fields.scheduleKind === 'window' || draft.fields.scheduleKind === 'minutes' ? 'cron' : draft.fields.scheduleKind, localize('paradis.botTasks.aria.kind', "定期実行の時刻の種類"));
+		], draft.when === 'repeat' ? repeatKind : draft.when, localize('paradis.botTasks.aria.kind', "定期実行の時刻の種類"));
 		const setFields = (change: Partial<IParadisBotPatrolScheduleFields>) => {
 			draft.fields = { ...draft.fields, ...change };
 			update();
 		};
-		store.add(kind.onDidChange(value => setFields({ scheduleKind: value as IParadisBotPatrolScheduleFields['scheduleKind'] })));
+		store.add(kind.onDidChange(value => {
+			if (value === 'onceAt' || value === 'onceIn') {
+				draft.when = value;
+				update();
+				return;
+			}
+			draft.when = 'repeat';
+			setFields({ scheduleKind: value as IParadisBotPatrolScheduleFields['scheduleKind'] });
+		}));
+		const onceAt = store.add(new ParadisInputField(whenLine, { ariaLabel: localize('paradis.botTasks.aria.onceAt', "日時"), value: draft.onceAt }));
+		onceAt.element.classList.add('paradis-bot-once-at');
+		onceAt.inputElement.type = 'datetime-local';
+		store.add(onceAt.onDidChange(value => {
+			draft.onceAt = value;
+			update();
+		}));
+		const onceMinutes = store.add(new ParadisInputField(whenLine, { ariaLabel: localize('paradis.botTasks.aria.onceMinutes', "今から何分後"), value: String(draft.onceMinutes) }));
+		onceMinutes.element.classList.add('paradis-bot-patrol-minute');
+		onceMinutes.inputElement.type = 'number';
+		onceMinutes.inputElement.min = String(PARADIS_BOT_ONCE_MIN_DELAY_MINUTES);
+		onceMinutes.inputElement.max = String(PARADIS_BOT_ONCE_MAX_DELAY_DAYS * 24 * 60);
+		store.add(onceMinutes.onDidChange(value => {
+			draft.onceMinutes = Number(value) || 0;
+			update();
+		}));
+		const onceMinutesSuffix = DOM.append(whenLine, $('span'));
+		onceMinutesSuffix.textContent = localize('paradis.botTasks.once.minutesSuffix', "分後");
 		const dayOfWeek = select(whenLine, [1, 2, 3, 4, 5, 6, 0].map(day => [String(day), paradisDayOfWeekLabel(day)] as const), String(draft.fields.dayOfWeek), localize('paradis.scheduledRuns.aria.dayOfWeek', "曜日"));
 		store.add(dayOfWeek.onDidChange(value => setFields({ dayOfWeek: Number(value) })));
 		const time = store.add(new ParadisInputField(whenLine, { ariaLabel: localize('paradis.botTasks.aria.time', "時刻"), value: draft.fields.time }));
@@ -308,11 +409,21 @@ export class ParadisBotTasksSection {
 		preview.setAttribute('aria-live', 'polite');
 		const update = () => {
 			const fields = draft.fields;
-			const showTime = fields.scheduleKind === 'daily' || fields.scheduleKind === 'weekdays' || fields.scheduleKind === 'weekly';
-			DOM.setVisibility(fields.scheduleKind === 'weekly', dayOfWeek.element);
+			const repeat = draft.when === 'repeat';
+			const showTime = repeat && (fields.scheduleKind === 'daily' || fields.scheduleKind === 'weekdays' || fields.scheduleKind === 'weekly');
+			DOM.setVisibility(repeat && fields.scheduleKind === 'weekly', dayOfWeek.element);
 			DOM.setVisibility(showTime, time.element);
-			DOM.setVisibility(fields.scheduleKind === 'hourly', everyHours.element, minuteLabel, minute.element, minuteSuffix);
-			DOM.setVisibility(fields.scheduleKind === 'cron', cron.element);
+			DOM.setVisibility(repeat && fields.scheduleKind === 'hourly', everyHours.element, minuteLabel, minute.element, minuteSuffix);
+			DOM.setVisibility(repeat && fields.scheduleKind === 'cron', cron.element);
+			DOM.setVisibility(draft.when === 'onceAt', onceAt.element);
+			DOM.setVisibility(draft.when === 'onceIn', onceMinutes.element, onceMinutesSuffix);
+			if (draft.when !== 'repeat') {
+				const now = Date.now();
+				const once = paradisBotOnceDraftTime(draft.when, draft.onceAt, draft.onceMinutes, now);
+				preview.textContent = once.problem ?? localize('paradis.botTasks.once.summary', "{0} に 1 回だけ走らせ、走ったら一覧から外します（記録は残します）", paradisBotPatrolTime(once.at!, now));
+				preview.classList.toggle('paradis-bot-patrol-problem', once.problem !== undefined);
+				return;
+			}
 			const result = paradisBotPatrolScheduleCheck(fields, Date.now());
 			preview.textContent = result.problem ?? result.summary;
 			preview.classList.toggle('paradis-bot-patrol-problem', result.problem !== undefined);
@@ -360,10 +471,22 @@ export class ParadisBotTasksSection {
 		if (draft === undefined || this.busy) {
 			return;
 		}
-		const check = paradisBotPatrolScheduleCheck(draft.fields, Date.now());
-		if (check.problem !== undefined || check.cron === undefined) {
-			this.services.notificationService.warn(check.problem ?? '');
-			return;
+		let schedule = '';
+		let onceAt: number | undefined;
+		if (draft.when === 'repeat') {
+			const check = paradisBotPatrolScheduleCheck(draft.fields, Date.now());
+			if (check.problem !== undefined || check.cron === undefined) {
+				this.services.notificationService.warn(check.problem ?? '');
+				return;
+			}
+			schedule = check.cron;
+		} else {
+			const once = paradisBotOnceDraftTime(draft.when, draft.onceAt, draft.onceMinutes, Date.now());
+			if (once.at === undefined) {
+				this.services.notificationService.warn(once.problem ?? '');
+				return;
+			}
+			onceAt = once.at;
 		}
 		if (draft.prompt.trim().length === 0) {
 			this.services.notificationService.warn(localize('paradis.scheduledRuns.validate.botTaskPrompt', "Bot に頼むことを入れてください。"));
@@ -377,10 +500,9 @@ export class ParadisBotTasksSection {
 				return;
 			}
 		}
-		const schedule = check.cron;
 		await this.act(() => this.port.set(this.botId, {
 			...(draft.id !== undefined ? { id: draft.id } : {}),
-			name: draft.name, schedule, prompt: draft.prompt, tools: draft.tools, enabled: draft.enabled,
+			name: draft.name, schedule, ...(onceAt !== undefined ? { once: { at: onceAt } } : {}), prompt: draft.prompt, tools: draft.tools, enabled: draft.enabled,
 			...(confirmedBotTools ? { confirmedBotTools: true } : {}),
 		}), error => localize('paradis.botTasks.saveFailed', "定期実行を保存できませんでした: {0}", error), () => {
 			if (this.draft === draft) {
