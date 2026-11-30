@@ -166,6 +166,7 @@ export class ParadisBotStructuredChats extends Disposable {
 					onRequest: request => this.onRequest(botId, token, request),
 					onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
 					onMessage: () => this.touch(botId),
+					onAuthFailure: () => this.logService.warn('[ParadisBots] a structured chat could not sign in to Claude Code; it was stopped (use the terminal to sign in)'),
 					onExit: exit => {
 						if (this.chats.get(botId)?.token === token) {
 							this.chats.delete(botId);

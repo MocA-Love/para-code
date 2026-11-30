@@ -126,6 +126,8 @@ export interface IParadisStructuredClaudeHandlers {
 	onMessage?(message: Readonly<Record<string, unknown>>): void;
 	/** 会話の id（最初の system/init）。 */
 	onSessionId?(sessionId: string): void;
+	/** 認証が通らなかった（ログインしていない・キーが無効）。会話はこの後止める。 */
+	onAuthFailure?(message: string): void;
 	/** 子プロセスが終わった（身元はもう外してある）。`expected` は {@link ParadisStructuredClaudeSession.close} で止めたとき。 */
 	onExit?(exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly expected: boolean; readonly stderrTail: string }): void;
 }
@@ -145,6 +147,14 @@ const CLOSED_MESSAGE = 'The conversation was closed before the user answered.';
 
 /** 子へ渡さない環境変数（Claude Mod を読ませない。Para Code の中のペインの印を引き継がない）。 */
 const DROPPED_ENV = ['CLAUDE_CODE_PLUGIN_DIRS', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'];
+
+/** 認証が通らなかった結果か（`result` の `is_error` で、HTTP 401・403 か、ログイン・API キーの文言）。 */
+export function paradisIsClaudeAuthFailure(message: Readonly<Record<string, unknown>>): boolean {
+	if (message.type !== 'result' || message.is_error !== true) {
+		return false;
+	}
+	return message.api_error_status === 401 || message.api_error_status === 403 || /\/login|API key|not logged in/i.test(String(message.result ?? ''));
+}
 
 /** Claude が出した「以後確認しない」の規則を、その会話の間だけ効くものにする（D6）。 */
 export function paradisSessionScopedPermission(suggestion: IParadisClaudePermissionUpdate): IParadisClaudePermissionUpdate {
@@ -340,6 +350,12 @@ export class ParadisStructuredClaudeSession {
 					this.handlers.onSessionId?.(message.session_id);
 				}
 				this.handlers.onMessage?.(message);
+				// 認証が通らないと、claude は終わらずに 401 の結果を返して次の文を待つ（2.1.332 で実測）。止めて知らせる
+				if (paradisIsClaudeAuthFailure(message)) {
+					this.handlers.onAuthFailure?.(String(message.result ?? ''));
+					void this.close();
+					return;
+				}
 			}
 		} catch {
 			// 子の終わりは exit で受ける。読み取りだけが壊れたら子を止める（身元は exit で外れる）

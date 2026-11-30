@@ -23,7 +23,7 @@ import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskL
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
-import { IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
+import { paradisIsClaudeAuthFailure, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
@@ -316,6 +316,15 @@ suite('Paradis bot structured Claude chats', () => {
 		assert.deepStrictEqual({ result, identity: h.panes.has(token), bot: h.service.restrictedBotIdOfPane(token), open: h.chats.isOpen(h.botId), stderrRead: h.children[0].stderr.readableFlowing }, {
 			result: { ok: false, reason: 'failed' }, identity: false, bot: undefined, open: false, stderrRead: true,
 		});
+	});
+
+	test('認証が通らない結果（401）を受けたら会話を止め、身元を外す（claude は終わらずに次の文を待つため）', async () => {
+		assert.deepStrictEqual([
+			paradisIsClaudeAuthFailure({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Fix external API key', api_error_status: 401 }),
+			paradisIsClaudeAuthFailure({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' }),
+			paradisIsClaudeAuthFailure({ type: 'result', is_error: true, result: 'Overloaded', api_error_status: 529 }),
+			paradisIsClaudeAuthFailure({ type: 'result', is_error: false, result: 'ok' }),
+		], [true, true, false, false]);
 	});
 
 	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {

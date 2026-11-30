@@ -147,12 +147,12 @@ export class ParadisBotSettingsPanel {
 		}
 		// 会話を構造化して受け取る（試験中・既定オフ。Claude Code の Bot だけ。paradisBotStructuredChats.ts）
 		if (bot.agent === 'claude') {
-			const structuredValue = row(localize('paradis.botPage.settings.structuredChat', "会話を構造化して受け取る（試験中）"), true);
+			const structuredValue = row(localize('paradis.botPage.settings.structuredChat', "構造化した会話"), true);
 			structuredValue.previousElementSibling?.classList.toggle('switch', true);
-			const structured = store.add(new ParadisSwitch(structuredValue, { checked: bot.structuredChat === true, ariaLabel: localize('paradis.botPage.settings.structuredChat', "会話を構造化して受け取る（試験中）") }));
+			const structured = store.add(new ParadisSwitch(structuredValue, { checked: bot.structuredChat === true, ariaLabel: localize('paradis.botPage.settings.structuredChat', "構造化した会話") }));
 			store.add(structured.onDidChange(checked => void this.quick({ structuredChat: checked }, false)));
 			const help = DOM.append(structuredValue, $('.paradis-bot-settings-help'));
-			help.textContent = localize('paradis.botPage.settings.structuredChatHelp', "許可と質問をターミナルではなく Para Code が受け取ります。次に会話を起こしたときから効きます");
+			help.textContent = localize('paradis.botPage.settings.structuredChatHelp', "試験中。許可と質問をターミナルではなく Para Code が受け取ります。次に会話を起こしたときから効きます");
 		}
 
 		const colors = DOM.append(row(localize('paradis.botPage.settings.color', "色")), $('.paradis-bot-settings-swatches'));
