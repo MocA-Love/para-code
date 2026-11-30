@@ -1113,7 +1113,7 @@ suite('ParadisMobileAgentChat', () => {
 			await writeFile(transcriptPath, JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: '直して' } }) + '\n');
 			const persisted: string[][] = [];
 			const sessionStore = { persist: (entries: readonly { readonly token: string }[]) => persisted.push(entries.map(entry => entry.token)), load: async () => [] } as unknown as ParadisAgentSessionStore;
-			const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore, undefined, createDirectoryWalkBudget(true).budget);
+			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore, undefined, createDirectoryWalkBudget(true).budget);
 			const first = paradisStructuredAgentPanes.register();
 			const token = first.env().PARA_CODE_TERMINAL_PANE_ID;
 			const disposables: { dispose(): void }[] = [];
