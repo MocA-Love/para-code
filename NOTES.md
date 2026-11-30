@@ -3269,6 +3269,18 @@ Bot の台帳の欄 `structuredChat`（既定はオフ。設定の画面のス�
 - 構造化した子が落ちた（思わぬ終わり）・ログインできずに止めたときは、画面が 1 回だけ同じ会話をターミナルの経路で開き直す（`takeStructuredChatFallback`）。表示の記憶は変えない
 - 切り替えの間は、前の側のプロセスが終わってから次を起こすので、Bot の制限（#1293）の外で動くプロセスは無い（前の側の制限は本物の終わりまで残る）
 
+### Codex（5 本目、2026-12-01、D3）
+
+- Codex の Bot も「構造化した会話」を選べる（既定オフ・試験中）。Bot ごとに専用の `codex app-server`（stdio の JSON-RPC）を起こす（`node/paradisBotStructuredCodex.ts`）。どちらのエージェントでも `ParadisBotStructuredChats` が同じ口（送る・答える・止める・`busyOf`）で持つ。使えるかの判定（`structuredChatAvailable`）は Claude と同じものを使う（今は開発版だけ。規約の確認が済むまで）
+- 起こし方: 利用者の `codex`（PATH）に、ターミナルの経路の会話と同じ `-c` の値（para-browser の登録と Bot の道具の前もっての許可、`paradisBotChatCodexConfigValues`）を付けて `app-server`。`CODEX_HOME` は利用者のシェルの環境のまま（ターミナルの経路と同じ）。cwd は Bot の専用フォルダで、指示文は Codex が AGENTS.md から読む。`initialize` → `initialized` → `thread/start`（続けるときは `thread/resume`。続けられなければ新しい thread）→ 文ごとに `turn/start`。回の途中に送った文は、回が終わってから次の回で送る
+- 身元・制限: 構造化した Claude と同じ。子を自分のプロセスグループの頭として起こし（`detached`）、PID を身元の表に載せ、起動時刻を控え、子の `exit` を見たその場で外す。止めるときはグループごと SIGTERM、5 秒後に SIGKILL。shared process が居なくなったときの見張り（sh）も同じものが付く
+- 権限: Bot の設定が `skip-permissions` のときだけ `approvalPolicy: never`・`sandbox: danger-full-access`（ターミナルの `--dangerously-bypass-approvals-and-sandbox` と同じ）。それ以外は渡さず、利用者の `config.toml` のまま。Para Code が許可を足すのは、ターミナルと同じ Bot の道具だけ
+- 要求: カードにするのは `item/commandExecution/requestApproval`（道具の名前 `Bash`）・`item/fileChange/requestApproval`（`apply_patch`）・`item/tool/requestUserInput`（質問。答えは質問の id ごとに `{ answers: [..] }`）・`mcpServer/elicitation/request` のうち `_meta.codex_approval_kind === 'mcp_tool_call'`（`mcp__<server>__<tool>`）。答えは `accept`・`acceptForSession`・`decline`（MCP は `action: accept`、`_meta.persist: 'session'`、拒否は `cancel`）。`item/permissions/requestApproval` は何も与えずに返し（Orca と同じ）、MCP の入力フォーム・知らない要求は断る。止めたときに待っている要求は許可せずに返す
+- 記録: `thread/start` の応えの `thread.path`（rollout）を写しの元として知らせる（`publishSession`、`agent: 'codex'`）。ターミナルへ移すと `codex resume <thread の id>`（`--no-daemon` 付き）で同じ会話を続ける
+- 【要確認】app-server の文書の「App-server authentication has never been permitted for commercial or hosted services.」の一文。利用者の手元で利用者のログインのまま起こす今の形が当たるかは確かめていない。既定オフのまま
+- 【要確認】直に起こした `codex app-server`（stdio）が 0.157 以降の共有 daemon に相乗りしないか。本物の codex では測っていない（試験は偽の app-server）
+- 【要確認】rollout がまだ無い（最初の回の前）間の写し。偽の app-server では `thread/start` で rollout を作ったので出た
+
 ## 今後の方針候補（未確定、要議論）
 
 - 優先実装ターゲットの選定（機能1〜3のうちfork版でしか解決できない部分から着手すべきか）
