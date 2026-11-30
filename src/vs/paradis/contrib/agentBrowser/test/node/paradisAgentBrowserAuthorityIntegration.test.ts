@@ -985,6 +985,62 @@ suite('ParadisAgentBrowser authority integration', () => {
 		return { fixture, connection, send, paneSession, status };
 	}
 
+	test('a structured agent\'s hooks are accepted with its child as the root of the owner check, a process outside it cannot take its token, and nothing is accepted after the child ends', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'user-pane', shellPid: 300 }]));
+		Reflect.set(fixture.service, '_hookSyncGraceSince', Date.now() - 61_000);
+		Reflect.set(fixture.service, '_classifyCaller', async () => 'pane');
+		// shared process（この試験のプロセス）-> 構造化した claude 500 -> サブエージェントの claude 510。利用者のペインの shell 300 -> claude 310
+		Reflect.set(fixture.service, '_hookOwnership', new ParadisAgentHookOwnership({
+			snapshot: async () => new Map([
+				[500, { pid: 500, ppid: process.pid, command: 'claude', startKey: 'structured' }],
+				[510, { pid: 510, ppid: 500, command: 'claude', startKey: 'structured-sub' }],
+				[300, { pid: 300, ppid: 1, command: 'zsh', startKey: 'shell-user' }],
+				[310, { pid: 310, ppid: 300, command: 'claude', startKey: 'user-claude' }],
+			]),
+		}));
+		const child = paradisStructuredAgentPanes.register();
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.ok(child.attach(500));
+		const published: string[] = [];
+		const listener = onParadisAgentHookEvent(event => {
+			if (event.token === token) {
+				published.push(`${event.event}:${event.sessionId ?? '?'}`);
+			}
+		});
+		const send = async (pid: number, event: string, sessionId: string) => {
+			const request = new TestRequest('POST', `/agent-hook?pane=${token}&event=${event}&pid=${pid}`, JSON.stringify({ session_id: sessionId, transcript_path: `/tmp/example/.claude/projects/p/${sessionId}.jsonl` }));
+			const response = new TestResponse();
+			const pending = Reflect.get(fixture.service, '_handleRequest').call(fixture.service, request, response) as Promise<void>;
+			request.emit('data', Buffer.from(request.body));
+			request.emit('end');
+			await pending;
+			return response.statusCode;
+		};
+		try {
+			const statuses = [
+				await send(500, 'SessionStart', 'own'),
+				await send(500, 'UserPromptSubmit', 'own'),
+				// 利用者のペインのエージェントが子のトークン（ps で読める）を名乗る
+				await send(310, 'Stop', 'stolen'),
+			];
+			const shell = (Reflect.get(fixture.service, '_localPaneShell').call(fixture.service, token) as { readonly shellPid: number } | undefined)?.shellPid;
+			child.dispose();
+			const afterExit = await send(500, 'Stop', 'own');
+			assert.deepStrictEqual({ statuses, afterExit, shell, published }, {
+				statuses: [200, 200, 200],
+				afterExit: 404,
+				shell: 500,
+				published: ['SessionStart:own', 'UserPromptSubmit:own'],
+			});
+		} finally {
+			listener.dispose();
+			child.dispose();
+		}
+	});
+
 	test('a Codex pane follows only the conversation on screen when the command center switches conversations (recorded on 0.167.0)', async () => {
 		const { send, paneSession } = await codexPaneFixture();
 		const names: Readonly<Record<string, string>> = { [PARADIS_CODEX_COMMAND_CENTER_SESSIONS.A]: 'A', [PARADIS_CODEX_COMMAND_CENTER_SESSIONS.B]: 'B', [PARADIS_CODEX_COMMAND_CENTER_SESSIONS.OLD]: 'OLD' };
