@@ -177,8 +177,14 @@ export interface IParadisScheduledRunTarget {
  * - `bot`: Bot の権限のまま（会話と同じ）。選ぶときに確かめる
  * どの段も Bot の会話とは別の新しい会話で走る。
  */
-export type ParadisBotTaskTools = 'web' | 'readWeb' | 'bot';
+export type ParadisBotTaskTools = 'web' | 'readWeb' | 'bot' | 'tidy';
+/** 利用者・エージェントが選べる段。`tidy` は記憶の整理（{@link PARADIS_BOT_TASK_STORED_TOOLS}）専用で、選べない。 */
 export const PARADIS_BOT_TASK_TOOLS: readonly ParadisBotTaskTools[] = ['web', 'readWeb', 'bot'];
+/**
+ * 台帳に置ける段。`tidy` は記憶の整理（Bot のページの「記憶を整理する」と、その定期の設定）だけが作る段で、読むだけ
+ * （Web も無し）に絞って起動し、`MEMORY.md` を書き直す道具（bot_memory_tidy_write）だけを足す。
+ */
+export const PARADIS_BOT_TASK_STORED_TOOLS: readonly ParadisBotTaskTools[] = [...PARADIS_BOT_TASK_TOOLS, 'tidy'];
 
 /** Bot の定期実行の中身（定義の `target.botTask`）。 */
 export interface IParadisBotTaskTarget {
@@ -556,7 +562,7 @@ function validateBotPatrolDraft(draft: IParadisScheduledRunDraft): string | unde
 		return localize('paradis.scheduledRuns.validate.bot', "見回りの Bot が分かりません。");
 	}
 	if (draft.target.botTask !== undefined) {
-		if (!PARADIS_BOT_TASK_TOOLS.includes(draft.target.botTask.tools)) {
+		if (!PARADIS_BOT_TASK_STORED_TOOLS.includes(draft.target.botTask.tools)) {
 			return localize('paradis.scheduledRuns.validate.botTaskTools', "道具の段を選んでください。");
 		}
 		if (draft.prompt.trim().length === 0) {

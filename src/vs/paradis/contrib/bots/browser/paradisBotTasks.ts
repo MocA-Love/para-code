@@ -67,6 +67,7 @@ export function paradisBotTaskToolsLabel(tools: ParadisBotTaskTools): string {
 		case 'web': return localize('paradis.botTasks.tools.web', "Web だけ");
 		case 'readWeb': return localize('paradis.botTasks.tools.readWeb', "読む＋Web");
 		case 'bot': return localize('paradis.botTasks.tools.bot', "会話と同じ権限");
+		case 'tidy': return localize('paradis.botTasks.tools.tidy', "記憶の整理");
 	}
 }
 
@@ -76,6 +77,7 @@ export function paradisBotTaskToolsHelp(tools: ParadisBotTaskTools): string {
 		case 'web': return localize('paradis.botTasks.toolsHelp.web', "Web のページの取得と検索だけを使い、手元のファイルは読みません。Bot の会話とは別の会話で走ります。Codex の Bot では使えません。");
 		case 'readWeb': return localize('paradis.botTasks.toolsHelp.readWeb', "Bot のフォルダのファイルも読みます。読んだページの文に誘導されて、手元のファイルの中身が Web へ送られるおそれがあります。");
 		case 'bot': return localize('paradis.botTasks.toolsHelp.bot', "会話と同じ権限で動きます。Web から読んだ文に誘導されて、ファイルの書き換えやコマンドを使うおそれがあります。");
+		case 'tidy': return localize('paradis.botTasks.toolsHelp.tidy', "読むだけで記憶を読み、MEMORY.md だけを書き直します。");
 	}
 }
 

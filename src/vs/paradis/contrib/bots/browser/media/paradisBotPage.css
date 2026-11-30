@@ -940,6 +940,43 @@ button.paradis-bot-page-link:hover {
 	color: var(--vscode-paradis-danger);
 }
 
+/* Memory tidy-up: the difference between the copy taken before the last tidy-up and MEMORY.md now, folded around changes. */
+.paradis-bot-tidy-diff {
+	margin-top: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	border: 1px solid var(--vscode-paradis-lineSubtle);
+	border-radius: var(--paradis-radius-inner, 8px);
+	background: var(--vscode-paradis-raised);
+}
+
+.paradis-bot-tidy-diff-summary {
+	cursor: pointer;
+	color: var(--vscode-paradis-text);
+	overflow-wrap: anywhere;
+}
+
+.paradis-bot-tidy-diff-lines {
+	margin-top: var(--vscode-spacing-size80);
+	max-height: 320px;
+	overflow: auto;
+	font-family: var(--monaco-monospace-font);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.paradis-bot-tidy-diff-line {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-bot-tidy-diff-line.added {
+	color: var(--vscode-paradis-success);
+}
+
+.paradis-bot-tidy-diff-line.removed {
+	color: var(--vscode-paradis-danger);
+}
+
 /* Scheduled tasks of a bot (settings tab, above the look-around): one card per task, the form uses the look-around grid. */
 .paradis-bot-tasks {
 	display: flex;

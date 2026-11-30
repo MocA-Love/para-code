@@ -17,7 +17,7 @@ import {
 	IParadisScheduledRunSpace,
 	IParadisScheduledRunTarget,
 	ParadisScheduledRunReason,
-	PARADIS_BOT_TASK_TOOLS,
+	PARADIS_BOT_TASK_STORED_TOOLS,
 } from './paradisScheduledRuns.js';
 import { isRecord } from '../../../common/paradisGuards.js';
 
@@ -54,7 +54,7 @@ function sanitizeTarget(value: unknown, allowBot: boolean): IParadisScheduledRun
 		}
 		// 定期実行（botTask）は道具の段だけを持つ。読めない段の定義は通さない
 		if (value.botTask !== undefined) {
-			const tools = isRecord(value.botTask) ? PARADIS_BOT_TASK_TOOLS.find(candidate => candidate === (value.botTask as Record<string, unknown>).tools) : undefined;
+			const tools = isRecord(value.botTask) ? PARADIS_BOT_TASK_STORED_TOOLS.find(candidate => candidate === (value.botTask as Record<string, unknown>).tools) : undefined;
 			// 一回きりのタイマーは時刻と済んだ印を持つ。形が違えば通さない
 			const once = isRecord(value.botTask) ? sanitizeBotTaskOnce(value.botTask.once) : undefined;
 			return tools !== undefined && once !== false ? { kind, repositoryUri, repositoryName, botId, botTask: { tools, ...(once !== undefined ? { once } : {}) } } : undefined;

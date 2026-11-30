@@ -16,6 +16,7 @@ import { isPlainRecord } from '../../../common/paradisGuards.js';
 import type { IParadisMcpToolDefinition } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 import { PARADIS_BOT_BOARD_ADD_TASK_TOOL } from './paradisBotBoard.js';
 import { PARADIS_BOT_SCHEDULE_ONCE_TOOL } from './paradisBotTimer.js';
+import { PARADIS_BOT_MEMORY_TIDY_TOOLS } from './paradisBotMemoryTidy.js';
 import { PARADIS_BOT_ASK_TOOL, PARADIS_BOT_INBOX_TOOL, PARADIS_BOT_TELL_TOOL, paradisBotMessageCleanText } from './paradisBotMessages.js';
 import { PARADIS_BOT_SUGGESTION_LIMITS } from './paradisBotSuggestions.js';
 import { IParadisBotItem, IParadisBotItemChanges, IParadisBotItemEvent, IParadisBotItemLink, PARADIS_BOT_ITEM_LIMITS, PARADIS_BOT_ITEM_STATUSES, ParadisBotItemStatus, paradisBotItemUndelivered, paradisSanitizeBotItemLink, paradisSanitizeBotItemQuestions } from './paradisBotItems.js';
@@ -374,6 +375,26 @@ export function paradisBotPatrolLaunchArgs(context: ParadisBotPatrolLaunchContex
 			`mcp_servers.para-browser.enabled_tools=[${allowed.map(tool => `'${tool}'`).join(',')}]`,
 			...[...PARADIS_BOT_PATROL_TOOLS].map(tool => `mcp_servers.para-browser.tools.${tool}.approval_mode=approve`),
 		]).flatMap(value => ['-c', value]),
+	];
+}
+
+/**
+ * 記憶の整理の起動の引数（Claude Code だけ）。組み込みの道具を 1 つも渡さず（`--tools=`）、MCP は para-browser だけで、
+ * 許すのは MEMORY.md を読む・書く 2 つの道具だけ（見回りの道具・Web・ほかのファイルを読む道具は渡さない）。利用者の設定も
+ * 読まない（「Web だけ」の段と同じ）。Codex は読むコマンドで手元を読めるので起動しない（呼ぶ側が断る）。
+ */
+export function paradisBotTidyLaunchArgs(context: ParadisBotPatrolLaunchContext): readonly string[] {
+	if (context.agent !== 'claude') {
+		throw new Error('a memory tidy-up runs only with Claude Code');
+	}
+	return [
+		'--permission-mode', 'dontAsk',
+		`--settings=${context.settingsFile}`,
+		'--setting-sources=',
+		'--strict-mcp-config',
+		`--mcp-config=${context.mcpConfigFile}`,
+		'--tools=',
+		`--allowedTools=${PARADIS_BOT_MEMORY_TIDY_TOOLS.map(tool => `mcp__para-browser__${tool}`).join(',')}`,
 	];
 }
 
