@@ -92,7 +92,7 @@ export class ParadisBotSettingsPanel {
 	 */
 	signature(tab: 'settings' | 'files', bot: IParadisBotSummary): string {
 		return JSON.stringify(tab === 'settings'
-			? [tab, bot.name, bot.agent, bot.permissionId, bot.paused, bot.pinned, bot.faceColor, bot.faceShape, bot.watchGithub, bot.structuredChat, this.githubStatus(bot)]
+			? [tab, bot.name, bot.agent, bot.permissionId, bot.paused, bot.pinned, bot.faceColor, bot.faceShape, bot.watchGithub, this.githubStatus(bot)]
 			: [tab, bot.folder]);
 	}
 
@@ -144,15 +144,6 @@ export class ParadisBotSettingsPanel {
 			const help = DOM.append(githubValue, $('.paradis-bot-settings-help'));
 			help.textContent = githubStatus.text;
 			help.classList.toggle('attention', githubStatus.attention);
-		}
-		// 会話を構造化して受け取る（試験中・既定オフ。Claude Code の Bot だけ。paradisBotStructuredChats.ts）
-		if (bot.agent === 'claude') {
-			const structuredValue = row(localize('paradis.botPage.settings.structuredChat', "構造化した会話"), true);
-			structuredValue.previousElementSibling?.classList.toggle('switch', true);
-			const structured = store.add(new ParadisSwitch(structuredValue, { checked: bot.structuredChat === true, ariaLabel: localize('paradis.botPage.settings.structuredChat', "構造化した会話") }));
-			store.add(structured.onDidChange(checked => void this.quick({ structuredChat: checked }, false)));
-			const help = DOM.append(structuredValue, $('.paradis-bot-settings-help'));
-			help.textContent = localize('paradis.botPage.settings.structuredChatHelp', "試験中。許可と質問をターミナルではなく Para Code が受け取ります。次に会話を起こしたときから効きます");
 		}
 
 		const colors = DOM.append(row(localize('paradis.botPage.settings.color', "色")), $('.paradis-bot-settings-swatches'));

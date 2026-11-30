@@ -417,8 +417,7 @@ suite('Paradis bots page overlay', () => {
 		assert.deepStrictEqual([calls, warnings, switches().map(element => element.getAttribute('aria-checked'))], [
 			['update {"pinned":true}'],
 			['Bot を変えられませんでした: disk full'],
-			// 動かす・ピン留め・GitHub・構造化した会話（Claude Code の Bot だけに出る）
-			['true', 'false', 'false', 'false'],
+			['true', 'false', 'false'],
 		]);
 	});
 
