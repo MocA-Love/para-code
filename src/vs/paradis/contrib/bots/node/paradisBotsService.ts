@@ -158,8 +158,11 @@ export class ParadisBotsService extends Disposable {
 	private bots: IParadisBotsState = EMPTY_PARADIS_BOTS_STATE;
 	private githubView: IParadisBotGithubView = PARADIS_BOT_GITHUB_OFF_VIEW;
 	private items: IParadisBotItemsState = EMPTY_PARADIS_BOT_ITEMS_STATE;
-	/** ほかの Bot の起こす伝言で起こした時刻（メモリだけ）。 */
-	private readonly wokenByMessage = new Map<string, number>();
+	/**
+	 * ほかの Bot の起こす伝言で起こした番（メモリだけ）。`depth` は起こした番の深さ（paradisBotWake.ts と同じ数え方。
+	 * 持ち主の番は 0）、`started` はその番の会話のペインが作業中になったか。作業中から待機に戻ったら番が終わったので外す。
+	 */
+	private readonly wokenTurns = new Map<string, { readonly depth: number; readonly at: number; started: boolean }>();
 	private revision = 0;
 	private loaded = false;
 	private panesVersion = PARADIS_BOT_PANES_VERSION;
@@ -256,7 +259,10 @@ export class ParadisBotsService extends Disposable {
 				}
 				// 起動し直した後に現れた Bot のペインなら、保存した結び付けを戻す
 				const restored = this.restorePane(event.token);
-				if (this.panes.noteHook(event.token, event.event, this.now(), event.sessionId, botId => this.getBot(botId)?.agent)?.changed || restored) {
+				const noted = this.panes.noteHook(event.token, event.event, this.now(), event.sessionId, botId => this.getBot(botId)?.agent);
+				// 伝言で起こされた番の始まりと終わりを追う（終わったら、その Bot の伝言はまた起こせる）
+				const turnEnded = noted !== undefined && this.followWokenTurn(noted.botId);
+				if (noted?.changed || restored || turnEnded) {
 					this.notify();
 				}
 			}));
@@ -334,24 +340,46 @@ export class ParadisBotsService extends Disposable {
 		return {
 			revision: this.revision,
 			readOnly: this.bots.version !== PARADIS_BOTS_VERSION || this.items.version !== PARADIS_BOT_ITEMS_VERSION,
-			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageRecently(bot.id, now))),
+			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenTurns.has(bot.id))),
 			...(this.githubView.status.state !== 'off' ? { github: this.githubView } : {}),
 		};
 	}
 
-	/** ほかの Bot の起こす伝言でその Bot を起こした（伝言の道具だけが呼ぶ）。帯に印を出す。 */
-	noteWokenByMessage(botId: string): void {
-		this.wokenByMessage.set(botId, this.now());
+	/** ほかの Bot の起こす伝言でその Bot を起こした（伝言の道具だけが呼ぶ）。`depth` は起こした番の深さ。帯に印を出す。 */
+	noteWokenByMessage(botId: string, depth: number): void {
+		this.wokenTurns.set(botId, { depth, at: this.now(), started: this.panes.statesOf(botId, this.now()).some(pane => pane.purpose === 'chat' && pane.working) });
 		this.changed();
 	}
 
-	private wokenByMessageRecently(botId: string, now: number): boolean {
-		const at = this.wokenByMessage.get(botId);
-		if (at !== undefined && now - at >= PARADIS_BOT_MESSAGE_WAKE_LIMITS.chainMs) {
-			this.wokenByMessage.delete(botId);
+	/**
+	 * その Bot の今の番が、伝言で起こされた番なら深さ（そうでなければ undefined＝持ち主の番）。番は会話のペインが作業中から
+	 * 待機に戻る・ペインが閉じるまで続く。起こしたのに番が始まらないまま {@link PARADIS_BOT_MESSAGE_WAKE_LIMITS.unstartedMs}
+	 * 過ぎた、または {@link PARADIS_BOT_MESSAGE_WAKE_LIMITS.turnMs} を超えた印は外す（残り続けないように）。
+	 */
+	messageWakeDepth(botId: string): number | undefined {
+		this.followWokenTurn(botId);
+		return this.wokenTurns.get(botId)?.depth;
+	}
+
+	/** 伝言で起こされた番が終わったかを、会話のペインの様子から見る。終わったら印を外して true。 */
+	private followWokenTurn(botId: string): boolean {
+		const turn = this.wokenTurns.get(botId);
+		if (turn === undefined) {
 			return false;
 		}
-		return at !== undefined;
+		const now = this.now();
+		const chats = this.panes.statesOf(botId, now).filter(pane => pane.purpose === 'chat');
+		// 許可・質問で利用者を待っている間は番の途中（答えたら同じ番が続く）
+		const working = chats.some(pane => pane.working || pane.halt?.kind === 'needsUser');
+		if (working) {
+			turn.started = true;
+		}
+		const L = PARADIS_BOT_MESSAGE_WAKE_LIMITS;
+		const ended = (turn.started && !working) || (!turn.started && now - turn.at >= L.unstartedMs) || now - turn.at >= L.turnMs;
+		if (ended) {
+			this.wokenTurns.delete(botId);
+		}
+		return ended;
 	}
 
 	/** GitHub の見張りの様子が変わった（見張りだけが呼ぶ）。画面へ知らせる。 */
@@ -1173,6 +1201,8 @@ export class ParadisBotsService extends Disposable {
 		if (botId === undefined) {
 			return;
 		}
+		// 会話のペインが閉じたら、伝言で起こされた番も終わり
+		this.followWokenTurn(botId);
 		if (purpose === 'patrol') {
 			void this.write(async () => {
 				await this.saveSuggestions(paradisBotSuggestionsRunEnded(this.suggestions, botId));

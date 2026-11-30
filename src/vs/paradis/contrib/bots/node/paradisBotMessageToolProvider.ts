@@ -15,8 +15,9 @@
 // 内のときだけ。
 //
 // 送り手が `wake: true` を選ぶと、受け箱に入れた後で宛先を起こす（眠っていれば裏のタブで続きから、待機中ならそのペインへ
-// 固定の文「受け箱を見て」を送る。送り手の文は打ち込まない）。作業中・見回り中・利用者の操作が要る宛先、起こす回数の上限、
-// 伝言で起こされた送り手（連鎖）では起こさず、受け箱に入れたままにする。起こしても宛先の Bot の権限と見回りの制限は
+// 固定の文「受け箱を見て」を送る。送り手の文は打ち込まない）。起こせるのは持ち主の番の会話のペインからだけで、定期実行の
+// ペインと、伝言で起こされた番（連鎖）からは起こさない。作業中・見回り中・利用者の操作が要る宛先、起こす回数の上限でも
+// 起こさず、受け箱に入れたままにする。起こしても宛先の Bot の権限と見回りの制限は
 // そのまま（起こすのは会話のペインで、起動の引数はふだんと同じ）。`item` を選ぶと受け箱に入れず宛先の項目に記録する。
 
 import { IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -24,8 +25,6 @@ import { IParadisMcpToolCallContext, IParadisMcpToolDefinition, IParadisMcpToolP
 import {
 	IParadisBotGroupsPort,
 	ParadisBotMessageRateLimiter,
-	ParadisBotMessageWakeChain,
-	PARADIS_BOT_MESSAGE_WAKE_LIMITS,
 	paradisBotMessageWakeBlocker,
 	PARADIS_BOT_ASK_TOOL,
 	PARADIS_BOT_INBOX_NOTE,
@@ -40,6 +39,7 @@ import {
 	paradisBotMessageTarget,
 	paradisParseBotMessageArgs,
 } from '../common/paradisBotMessages.js';
+import { paradisBotWakeDepthAfter } from '../common/paradisBotWake.js';
 import { PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsWindowResult } from '../common/paradisBotsApi.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 
@@ -89,7 +89,6 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 	readonly cliGroup = 'ide';
 
 	private readonly limiter = new ParadisBotMessageRateLimiter();
-	private readonly chain = new ParadisBotMessageWakeChain();
 
 	/**
 	 * @param enabled Bot の機能（`paradis.bots.enabled`）がオンか
@@ -189,7 +188,7 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 		if (!recorded.ok) {
 			return toolError(recorded.message ?? 'Para Code could not record this message in the group.');
 		}
-		const wake = parsed.value.wake ? await this.wake(paneToken, bot.id, recipient.id, recorded.recordId, groups, context) : undefined;
+		const wake = parsed.value.wake ? await this.wake(paneToken, bot.id, recipient.id, recorded.recordId, groups, context, this.service.purposeOfPane(paneToken) === 'chat') : undefined;
 		return toolJson({
 			to: recipient.name,
 			sent: kind === 'asked' ? 'question' : 'message',
@@ -205,12 +204,17 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 	 * 起こす伝言で宛先を起こす（伝言はもう受け箱にある。起こせなくても送ったことは取り消さない）。連鎖・宛先の様子・起こす回数の
 	 * 上限の順に見て、起こしてよければ送り手のウィンドウに起こしてもらう。結果は記録に残す（部屋の印）。
 	 */
-	private async wake(paneToken: string, fromBotId: string, toBotId: string, recordId: string | undefined, groups: IParadisBotGroupsPort, context: IParadisMcpToolCallContext | undefined): Promise<{ readonly woke: boolean; readonly reason?: string }> {
+	private async wake(paneToken: string, fromBotId: string, toBotId: string, recordId: string | undefined, groups: IParadisBotGroupsPort, context: IParadisMcpToolCallContext | undefined, fromChat: boolean): Promise<{ readonly woke: boolean; readonly reason?: string }> {
 		const now = this.now();
 		const summary = this.service.getSnapshot().bots.find(candidate => candidate.id === toBotId);
+		// 伝言で起こされた番の深さ（持ち主の番は undefined）。起こせるのは持ち主の番から（起こした相手は深さ 1）
+		const wokenDepth = this.service.messageWakeDepth(fromBotId);
 		let reason: string | undefined;
-		if (!this.chain.mayWake(fromBotId, now)) {
-			reason = `you were woken by a bot message in the last ${PARADIS_BOT_MESSAGE_WAKE_LIMITS.chainMs / 60_000} minutes, and messages from a bot woken that way do not wake other bots (so bots do not keep waking each other)`;
+		if (!fromChat) {
+			// 定期実行のペインは利用者の居ない時刻に走るので、ほかの Bot を起こさない（会話のペインだけ）
+			reason = 'only a conversation with your owner can wake another bot, not a scheduled task';
+		} else if (wokenDepth !== undefined) {
+			reason = 'you were woken by a bot message, and until that turn ends your messages do not wake other bots (so bots do not keep waking each other)';
 		} else if (summary === undefined) {
 			reason = 'Para Code could not find it';
 		} else {
@@ -239,8 +243,7 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 		}
 		const woke = reason === undefined;
 		if (woke) {
-			this.chain.noteWoken(fromBotId, toBotId, this.now());
-			this.service.noteWokenByMessage(toBotId);
+			this.service.noteWokenByMessage(toBotId, paradisBotWakeDepthAfter(wokenDepth) + 1);
 		}
 		if (recordId !== undefined) {
 			await groups.noteWake?.(recordId, woke ? 'woke' : 'held').catch(() => undefined);
