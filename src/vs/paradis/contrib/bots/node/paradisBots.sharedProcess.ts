@@ -58,6 +58,20 @@ import { createParadisBotItemsFile, createParadisBotPanesFile, createParadisBots
 import { ParadisBotsMobileFeed } from './paradisBotsMobileFeed.js';
 
 let shared: ParadisBotsService | undefined;
+let structuredChatAvailable: boolean | undefined;
+
+/** Agent SDK（構造化した会話）を読める場所にあるか（読み込みはしない）。開発版で偽の SDK を差し替えていればそれ。 */
+function paradisStructuredChatSdkResolvable(): boolean {
+	if (process.env.VSCODE_DEV && process.env.PARADIS_BOTS_FAKE_AGENT_SDK) {
+		return true;
+	}
+	try {
+		import.meta.resolve('@anthropic-ai/claude-agent-sdk');
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 /** 利用者の Claude Code の全体の設定ファイル（`~/.claude.json` など）。決められなければ undefined。 */
 async function claudeConfigFile(): Promise<string | undefined> {
@@ -105,6 +119,9 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	const enabled = () => configurationService.getValue(PARADIS_BOTS_ENABLED_SETTING) === true;
 	const homes = new ParadisBotHomes(join(homedir(), '.para-code', 'bots'));
 	const service = store.add(new ParadisBotsService(createParadisBotsFile(userDataPath), createParadisBotItemsFile(userDataPath), paradisSharedHumanAskService(), accessor.get(ILogService), {
+		// 構造化した会話を使えるか（Agent SDK を読めるか）。配布版は SDK を持たないので使えない（Q695 の答えまで）。読み込まずに
+		// 場所だけを確かめ、起動の間は覚えておく
+		structuredChatAvailable: () => structuredChatAvailable ??= paradisStructuredChatSdkResolvable(),
 		hookEvents: onParadisAgentHookEvent,
 		paneAlive: paradisAgentPaneAlive,
 		enabled,

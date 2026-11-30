@@ -92,7 +92,7 @@ export class ParadisBotSettingsPanel {
 	 */
 	signature(tab: 'settings' | 'files', bot: IParadisBotSummary): string {
 		return JSON.stringify(tab === 'settings'
-			? [tab, bot.name, bot.agent, bot.permissionId, bot.paused, bot.pinned, bot.faceColor, bot.faceShape, bot.watchGithub, bot.structuredChat, this.githubStatus(bot)]
+			? [tab, bot.name, bot.agent, bot.permissionId, bot.paused, bot.pinned, bot.faceColor, bot.faceShape, bot.watchGithub, bot.structuredChat, this.services.botsService.snapshot.structuredChatAvailable === true, this.githubStatus(bot)]
 			: [tab, bot.folder]);
 	}
 
@@ -149,10 +149,14 @@ export class ParadisBotSettingsPanel {
 		if (bot.agent === 'claude') {
 			const structuredValue = row(localize('paradis.botPage.settings.structuredChat', "構造化した会話"), true);
 			structuredValue.previousElementSibling?.classList.toggle('switch', true);
-			const structured = store.add(new ParadisSwitch(structuredValue, { checked: bot.structuredChat === true, ariaLabel: localize('paradis.botPage.settings.structuredChat', "構造化した会話") }));
+			// この版で使えない（配布版は Agent SDK を持たない。Q695）ときは押せなくする。オンのまま残っていれば切るのだけは許す
+			const available = this.services.botsService.snapshot.structuredChatAvailable === true;
+			const structured = store.add(new ParadisSwitch(structuredValue, { checked: bot.structuredChat === true, ariaLabel: localize('paradis.botPage.settings.structuredChat', "構造化した会話"), disabled: !available && bot.structuredChat !== true }));
 			store.add(structured.onDidChange(checked => void this.setStructuredChat(bot, checked)));
 			const help = DOM.append(structuredValue, $('.paradis-bot-settings-help'));
-			help.textContent = localize('paradis.botPage.settings.structuredChatHelp', "試験中（Claude Code の規約の確認が済むまで）。許可・選択・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます");
+			help.textContent = available
+				? localize('paradis.botPage.settings.structuredChatHelp', "試験中（Claude Code の規約の確認が済むまで）。許可・選択・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
+				: localize('paradis.botPage.settings.structuredChatUnavailable', "この版では使えません（試験中の機能で、今は開発版だけで動きます）");
 		}
 
 		const colors = DOM.append(row(localize('paradis.botPage.settings.color', "色")), $('.paradis-bot-settings-swatches'));

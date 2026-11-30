@@ -115,6 +115,11 @@ export interface IParadisBotsSnapshot {
 	 * 見張っていなければ持たない。
 	 */
 	readonly github?: IParadisBotGithubView;
+	/**
+	 * この版で構造化した会話を使えるか（Agent SDK を読めるか。試験中）。使えなければ Bot の設定のスイッチを押せなくする。
+	 * 古い shared process は持たない（使えないとして扱う）。
+	 */
+	readonly structuredChatAvailable?: boolean;
 }
 
 /**

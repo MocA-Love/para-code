@@ -151,6 +151,8 @@ export interface IParadisBotsServiceOptions {
 	readonly codexBrowserRegistration?: () => Promise<{ readonly registration: ParadisCodexBrowserRegistration; readonly url: string | undefined }>;
 	/** 構造化した会話の子の身元の表（テストで差し替える。既定は shared process に 1 つの表）。 */
 	readonly structuredPanes?: ParadisStructuredAgentPanes;
+	/** この版で構造化した会話を使えるか（Agent SDK を読めるか）。渡さなければ使えない。 */
+	readonly structuredChatAvailable?: () => boolean;
 }
 
 /**
@@ -218,6 +220,7 @@ export class ParadisBotsService extends Disposable {
 	private readonly codexBrowserRegistration: IParadisBotsServiceOptions['codexBrowserRegistration'];
 	private readonly folderRoots: readonly string[];
 	private readonly structuredPanes: ParadisStructuredAgentPanes;
+	private readonly structuredChatAvailableProbe: (() => boolean) | undefined;
 	/**
 	 * 構造化した会話の子のトークン → Bot の id。外すのは子の本物の終わり（{@link IParadisBotStructuredChild.dispose}）だけで、
 	 * Bot を消した・止めた後も子が生きている間は Bot の制限（{@link restrictedBotIdOfPane}）を残す。
@@ -293,6 +296,7 @@ export class ParadisBotsService extends Disposable {
 		this.codexBrowserRegistration = options.codexBrowserRegistration;
 		this.folderRoots = options.paneFolderRoots ?? [];
 		this.structuredPanes = options.structuredPanes ?? paradisStructuredAgentPanes;
+		this.structuredChatAvailableProbe = options.structuredChatAvailable;
 		this.wakeQueue = this._register(new ParadisBotWakeQueue({
 			now: this.now,
 			uuid: this.uuid,
@@ -431,6 +435,7 @@ export class ParadisBotsService extends Disposable {
 			readOnly: this.bots.version !== PARADIS_BOTS_VERSION || this.items.version !== PARADIS_BOT_ITEMS_VERSION,
 			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageNow(bot.id))),
 			...(this.githubView.status.state !== 'off' ? { github: this.githubView } : {}),
+			...(this.structuredChatAvailable() ? { structuredChatAvailable: true } : {}),
 		};
 	}
 
@@ -1221,6 +1226,11 @@ export class ParadisBotsService extends Disposable {
 		const bot = this.getBot(botId);
 		const template = bot !== undefined ? this.agentTemplate?.(bot.agent) : undefined;
 		return bot !== undefined && template !== undefined ? paradisResolveAgentLaunchFlags(template, { modelId: bot.modelId, effortId: bot.effortId }) : undefined;
+	}
+
+	/** この版で構造化した会話を使えるか（{@link IParadisBotsServiceOptions.structuredChatAvailable}）。 */
+	private structuredChatAvailable(): boolean {
+		return this.structuredChatAvailableProbe?.() === true;
 	}
 
 	/** Bot の機能（`paradis.bots.enabled`）がオンか。 */
