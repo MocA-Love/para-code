@@ -257,6 +257,7 @@ export class ParadisBotsService extends Disposable {
 			uuid: this.uuid,
 			gate: botId => this.wakeGate(botId),
 			paneHashes: botId => this.paneHashesOf(botId, 'chat'),
+			liveChat: botId => this.panes.tokensOf(botId, { purpose: 'chat' }).length > 0,
 			claimed: (botId, notices) => {
 				// 続けて起こす前に印を消す（起こした番がまた途中で終わったときに、何度も起こし直さないよう回数を持ち越す）
 				if (notices.some(notice => notice.kind === 'resume')) {

@@ -27,6 +27,8 @@ export interface IParadisBotWakeQueueHost {
 	readonly uuid: () => string;
 	readonly gate: (botId: string) => ParadisBotWakeGate;
 	readonly paneHashes: (botId: string) => readonly string[];
+	/** その Bot の会話のペインが今ある（続きの起こし直しは、もう会話が動いていれば送らない）。 */
+	readonly liveChat: (botId: string) => boolean;
 	/** ウィンドウが引き受けた（続きの起こし直しの印を、起こす前に消すため）。 */
 	readonly claimed: (botId: string, notices: readonly ParadisBotWakeNotice[]) => void;
 }
@@ -127,10 +129,22 @@ export class ParadisBotWakeQueue extends Disposable {
 					this.tick();
 					return undefined;
 				}
-				entry.request.claimed = true;
-				// 依頼を出してから引き受けるまでに届いた知らせも、この回で送る。引き受けた後に届いた知らせは次の回へ回す
-				entry.request.notices = entry.notices;
+				// 依頼を出してから引き受けるまでに届いた知らせも、この回で送る。引き受けた後に届いた知らせは次の回へ回す。
+				// 続きの起こし直しは、もう会話が動いている（持ち主が先に話しかけた）なら送らない（印は消す）
+				const live = this.host.liveChat(botId);
+				const notices = entry.notices.filter(notice => notice.kind !== 'resume' || !live);
+				if (notices.length < entry.notices.length) {
+					this.host.claimed(botId, [{ kind: 'resume' }]);
+				}
 				entry.notices = [];
+				if (notices.length === 0) {
+					entry.request = undefined;
+					this.pending.delete(botId);
+					this.tick();
+					return undefined;
+				}
+				entry.request.claimed = true;
+				entry.request.notices = notices;
 				this.host.claimed(botId, entry.request.notices);
 				this.schedule();
 				return { botId, prompt: paradisBotWakePrompt(entry.request.notices) };
