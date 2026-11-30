@@ -9,8 +9,14 @@
 // Bot のテンプレート（作成の S のモーダルから開く M のモーダルの一覧）と、テンプレートごとの人格メモ（SOUL.md）の中身・
 // 付属のスキル（SKILL.md）。
 //
-// Orca（stablyai/orca、MIT License）の 24 個のテンプレートのうち、Slack・Linear・Google を前提にせず GitHub とこの PC
-// だけで動くものから、Para Code で意味のある 6 個を選び、中身とスキルを Para Code 向けに日本語で書き直した。
+// Orca（stablyai/orca、MIT License、Copyright (c) 2026 Lovecast Inc.、commit 97fbb71adfe の
+// src/shared/bots/bot-template-catalog/ と src/main/bots/bot-template-skills/）の 24 個のテンプレートのうち、Slack・Linear・
+// Google・外からの呼び出し（webhook）を前提にせず GitHub とこの PC だけで動くものから 14 個を選び（Orca の 2 個は見回り係に
+// まとめた）、中身とスキルを Para Code 向けに日本語で書き直した。出どころの表示は ThirdPartyNotices.txt の Orca の項目。
+//
+// Orca の「PR がマージされたら」「Issue が開いたら」などのきっかけは Para Code に無いので、持ち主の依頼か、Bot の設定の
+// タブの「定期実行」（決まった時刻に会話の 1 ターンを走らせる。作った直後は何も無い）に置き換えて書いた。テンプレートには
+// 定期実行・権限・見回りの設定を付ける欄が無い（付けるのは Bot の設定のタブで持ち主が決める）。
 // 作った後のテンプレートの変更は、作り済みの Bot に届かない（人格メモとスキルは作るときに 1 回だけ書く）。
 //
 // スキルは Bot の専用フォルダの `.claude/skills/<名前>/SKILL.md`（Claude Code のプロジェクトのスキル）と
@@ -18,8 +24,8 @@
 
 import { localize } from '../../../../nls.js';
 
-export type ParadisBotTemplateCategory = 'coding' | 'releases' | 'ops';
-export const PARADIS_BOT_TEMPLATE_CATEGORIES: readonly ParadisBotTemplateCategory[] = ['coding', 'releases', 'ops'];
+export type ParadisBotTemplateCategory = 'coding' | 'issues' | 'releases' | 'planning' | 'personal' | 'ops';
+export const PARADIS_BOT_TEMPLATE_CATEGORIES: readonly ParadisBotTemplateCategory[] = ['coding', 'issues', 'releases', 'planning', 'personal', 'ops'];
 
 export interface IParadisBotTemplateSkill {
 	/** フォルダの名前（英小文字とハイフン）。 */
@@ -51,7 +57,10 @@ export function paradisBotTemplateCategoryLabel(category: ParadisBotTemplateCate
 	switch (category) {
 		case 'all': return localize('paradis.bots.templates.all', "すべて（{0}）", count ?? 0);
 		case 'coding': return localize('paradis.bots.templates.coding', "コーディング");
+		case 'issues': return localize('paradis.bots.templates.issues', "Issue の整理");
 		case 'releases': return localize('paradis.bots.templates.releases', "リリースと CI");
+		case 'planning': return localize('paradis.bots.templates.planning', "計画と文書");
+		case 'personal': return localize('paradis.bots.templates.personal', "自分の仕事");
 		case 'ops': return localize('paradis.bots.templates.ops', "運用");
 	}
 }
@@ -94,9 +103,38 @@ const PATROL_SKILL: IParadisBotTemplateSkill = {
 	body: localize('paradis.bots.skill.patrol.body', "# スペースの見回り\n\n## 終わった・放置された\n\n- 終わった: PR がマージか閉じられ、その後に変更が無い。\n- 放置: 2 週間以上変更が無く、開いた PR も無い。\n- 誰も見ていない作業: エージェントが終えたのに、持ち主が差分も PR も見ていない。\n\n## 消す前に確かめること\n\n1. コミットしていない変更（ファイルを挙げる）。\n2. push していないコミット。\n3. その中で動いているエージェントやターミナル。\n\nコミットしていない・push していない作業のあるスペースは、持ち主が名前を挙げて良いと言わない限り消しません。\n\n## 書き方\n\n一覧: スペース、終わった・放置・未確認に見える理由、上の確かめたこと。消すのは持ち主が選んだものだけ。\n"),
 };
 
+const SECURITY_SKILL: IParadisBotTemplateSkill = {
+	name: 'security-checklist',
+	description: localize('paradis.bots.skill.security.description', "マージした変更から、漏れた秘密・注入・権限の確認漏れ・危ない既定値を探すときの手順。"),
+	body: localize('paradis.bots.skill.security.body', "# 変更のセキュリティの確認\n\nマージした変更を 1 つずつ読み、下の問題を探します。指させるものだけを書きます。\n\n## 秘密\n\n- コード・設定・テスト・テスト用のデータに入った鍵・トークン・パスワード・公開していない URL。\n- ヘッダー・トークン・Cookie・要求の本文を丸ごと出すログやエラーの文。\n\n## 注入\n\n- 使う人の入力が、エスケープや決まった引数の並びを通らずにシェルのコマンド・SQL・ファイルのパス・HTML・テンプレートへ届く。\n- 入力から作ったパスが、決めたフォルダの外（`..`）へ出られる。\n\n## 権限\n\n- 権限の確認の無い新しいエンドポイント・コマンド・経路。仕事をした後で確かめているもの。\n- 呼ぶ側が決められるもの（ヘッダー、本文の ID）を信じている確認。\n\n## 危ない既定値\n\n- 既定でオンの機能やデバッグの動き、広すぎる CORS、証明書の確認を切ったもの、誰でも読めるファイル。\n- 知らない発行元の新しい依存や、インストール時に動くスクリプト。\n\n## 書き方\n\n- 1 つの指摘を 1 行に、ファイルと行、攻める側に何ができるか、どれくらい起きそうか。\n- 秘密が漏れていたら最初に書く。消すだけでは足りず、取り替えが要る。\n- 何も無ければ「見つかりませんでした」と書く。数を増やさない。\n- 報告は会話に書く。PR や Issue にコメントするのは、持ち主が良いと言ってから。\n"),
+};
+
+const ISSUE_TRIAGE_SKILL: IParadisBotTemplateSkill = {
+	name: 'issue-triage',
+	description: localize('paradis.bots.skill.issueTriage.description', "Issue を読み、種類とラベル・重複・足りない情報を挙げるときの手順。"),
+	body: localize('paradis.bots.skill.issueTriage.body', "# Issue の仕分け\n\n## 1 件ごとに\n\n1. 全部読む。スクリーンショットとログも。\n2. 種類: 不具合・機能の要望・質問・使い方の相談。プロジェクトに既にあるラベルを使い、新しいラベルを作らない。\n3. 場所: 製品のどの部分の話か（プロジェクトが場所のラベルを使っていれば）。\n4. 重複: 開いている Issue と最近閉じた Issue から同じ症状を探す。一番近いものにリンクし、なぜ同じと見たかを書く。\n5. 足りない情報: 不具合なら、版・OS・手順・期待したこと・起きたことがあるか。足りないものを挙げる。\n\n## 古い Issue を棚卸しするとき\n\n- 60 日以上動きが無いもの、担当がいないもの、重複に見えるものを分けて挙げる。\n- 閉じてよさそうなものは、理由を 1 行で。\n\n## 足りない情報を聞くとき\n\n足りないものを全部、1 つのコメントで 1 回だけ聞く文を下書きする。具体的に（「版は何ですか。ヘルプ → バージョン情報で分かります」）、丁寧に。もう書いてあることは聞かない。\n\n## 書き方\n\n1 件 1 行: リンク、種類とラベルの案、重複の候補、足りないもの。ラベルを付ける・重複を閉じる・コメントするのは、持ち主が良いと言ってから。\n"),
+};
+
+const STATUS_BRIEF_SKILL: IParadisBotTemplateSkill = {
+	name: 'status-brief',
+	description: localize('paradis.bots.skill.statusBrief.description', "変わったこと・止まっていること・決めてほしいことを 10 行以内のまとめにするときの手順。"),
+	body: localize('paradis.bots.skill.statusBrief.body', "# 状況のまとめ\n\nまとめは 1 分で読めるものにします。いつも 10 行以内。\n\n## 3 つの部分\n\n1. 変わったこと: 前のまとめから動いたもの。マージした PR、閉じた Issue、終わったエージェントの作業（スペース）。小さいものはまとめる（「Issue を 6 件閉じた」）。\n2. 止まっていること: 動けないものと、何・誰を待っているか。どれだけ止まっているか。\n3. 決めてほしいこと: 人にしか答えられない問いと、その問いがある場所へのリンク。\n\n## 朝会のメモのとき\n\n上の 3 つの後に、必ず 4 つ目の「今日すること」を書く。自分の開いている PR・割り当てられた Issue・止まっているものから、今日手を付けるものを 3 件まで、リンクつきで。思い当たらなければ「決まっていません」と書き、持ち主に聞く。\n\n## 決まり\n\n- 手を動かすものがあれば、それを先に書く。\n- 説明よりリンク、形容詞より数。\n- 前のまとめから変わっていないものは書かない。\n- 何も変わっていなければ 1 行でそう書く。\n- まとめは会話に書く。ほかの場所へ貼るのは持ち主。\n"),
+};
+
+const SPEC_SKILL: IParadisBotTemplateSkill = {
+	name: 'spec-format',
+	description: localize('paradis.bots.skill.spec.description', "話し合い・Issue・メモから、1 ページの仕様（問題・決めたこと・範囲・残る問い）を書くときの手順。"),
+	body: localize('paradis.bots.skill.spec.body', "# 1 ページの仕様\n\n## 節\n\n1. 問題: 誰が・いつ困り、何を失っているか。2〜3 文。\n2. 決めたこと: 合意したことを飾らずに書く。決まっていなければそう書き、選択肢を挙げる。\n3. 範囲: 入れるものと、はっきり入れないもの。\n4. 残る問い: 1 つずつ、誰が答えられるか。\n\n## 決まり\n\n- 1 ページに収める。決めたことを変えない背景は削る。\n- 渡された話し合いの中の事実を使う。自分で推し量ったものには印を付ける。\n- 元の話し合い・Issue・メモの場所を冒頭に書く。\n- 残る問いは、仕様を「できた」と言う前に全部持ち主に聞く。\n- 書くのは会話か、持ち主が決めた場所のファイルだけ。Issue や PR に書くのは、持ち主が良いと言ってから。\n"),
+};
+
 // ---- テンプレート ----------------------------------------------------------------------------------
 
-/** 一覧の並び（分類の順、その中は使われそうな順）。白紙は一覧の外（作成のモーダルの既定）。 */
+/** 決まった時刻に動かすと役に立つテンプレートの補足（定期実行は付いてこない）。 */
+function scheduleNote(): string {
+	return localize('paradis.bots.template.scheduleNote', "決まった時刻には動きません。Bot の設定のタブの「定期実行」で時刻と頼むことを決めると、その時刻に動きます");
+}
+
+/** 一覧の並び（分類の順、その中は使われそうな順）。Issue の 2 つと週のまとめ・朝会のメモはスキルを共有する。白紙は一覧の外（作成のモーダルの既定）。 */
 export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 	{
 		id: 'review',
@@ -132,6 +170,42 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		skill: DEPS_SKILL,
 	},
 	{
+		id: 'security',
+		category: 'coding',
+		name: localize('paradis.bots.template.security', "セキュリティの確認係"),
+		role: localize('paradis.bots.template.securityRole', "マージした変更から、漏れた秘密と危ないコードを探す。"),
+		watches: localize('paradis.bots.template.securityWatches', "選んだリポジトリで、前の確認の後にマージした PR"),
+		does: localize('paradis.bots.template.securityDoes', "漏れた秘密・注入・権限の確認漏れ・危ない既定値を探し、ファイルと行つきで挙げる"),
+		reports: localize('paradis.bots.template.securityReports', "見直しが要るものがあったとき（無ければ「見つかりませんでした」と 1 行）"),
+		firstChat: localize('paradis.bots.template.securityFirst', "どのリポジトリを見るかを聞き、先週マージした PR を読んで、見直しが要るものを挙げる。PR や Issue にコメントするのは、持ち主が良いと言ってから。"),
+		skill: SECURITY_SKILL,
+		note: scheduleNote(),
+	},
+	{
+		id: 'issueTriage',
+		category: 'issues',
+		name: localize('paradis.bots.template.issueTriage', "Issue の仕分け係"),
+		role: localize('paradis.bots.template.issueTriageRole', "新しい Issue を読み、ラベルと重複の案と足りない情報を会話に書く（ラベルは付けない）。"),
+		watches: localize('paradis.bots.template.issueTriageWatches', "選んだリポジトリの新しい Issue と、自分に割り当てられた Issue"),
+		does: localize('paradis.bots.template.issueTriageDoes', "1 件ずつ種類とラベルの案・重複の候補・足りない情報を挙げ、聞くときのコメントを下書きする"),
+		reports: localize('paradis.bots.template.issueTriageReports', "仕分けの案ができたとき"),
+		firstChat: localize('paradis.bots.template.issueTriageFirst', "どのリポジトリを見るかを聞き、この 1 週間に開いた Issue の仕分けの案を会話に書く。ラベルを付ける・閉じる・コメントするのは、持ち主が良いと言ってから。"),
+		skill: ISSUE_TRIAGE_SKILL,
+		note: scheduleNote(),
+	},
+	{
+		id: 'backlog',
+		category: 'issues',
+		name: localize('paradis.bots.template.backlog', "Issue の棚卸し係"),
+		role: localize('paradis.bots.template.backlogRole', "動きの無い Issue・重複・担当のいない Issue を探す。"),
+		watches: localize('paradis.bots.template.backlogWatches', "選んだリポジトリの開いている Issue"),
+		does: localize('paradis.bots.template.backlogDoes', "60 日以上動きの無いもの・重複に見えるもの・担当のいないものを分けて挙げる"),
+		reports: localize('paradis.bots.template.backlogReports', "棚卸しの一覧ができたとき"),
+		firstChat: localize('paradis.bots.template.backlogFirst', "どのリポジトリを見るかを聞き、棚卸しの一覧を作る。閉じる・ラベルを変える・担当を決めるのは、持ち主が良いと言ってから。"),
+		skill: ISSUE_TRIAGE_SKILL,
+		note: scheduleNote(),
+	},
+	{
 		id: 'release',
 		category: 'releases',
 		name: localize('paradis.bots.template.release', "リリース係"),
@@ -152,6 +226,63 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		reports: localize('paradis.bots.template.ciReports', "本物の失敗だけ"),
 		firstChat: localize('paradis.bots.template.ciFirst', "最近 2 週間のチェックを読んで不安定なものを挙げ、開いている PR の落ちたチェックを 1 つずつ説明する。直し始めるのは持ち主が良いと言ってから。"),
 		skill: CI_SKILL,
+	},
+	{
+		id: 'briefing',
+		category: 'planning',
+		name: localize('paradis.bots.template.briefing', "週のまとめ係"),
+		role: localize('paradis.bots.template.briefingRole', "選んだリポジトリの 1 週間を、変わったこと・止まっていること・決めてほしいことにまとめる。"),
+		watches: localize('paradis.bots.template.briefingWatches', "選んだリポジトリの PR・Issue・マイルストーン"),
+		does: localize('paradis.bots.template.briefingDoes', "変わったこと・止まっていること・決めてほしいことを 10 行以内にまとめる"),
+		reports: localize('paradis.bots.template.briefingReports', "頼まれたとき（定期実行を決めればその時刻に）"),
+		firstChat: localize('paradis.bots.template.briefingFirst', "どのリポジトリ（とマイルストーン）をまとめるかを聞き、この 1 週間のまとめを書く。"),
+		skill: STATUS_BRIEF_SKILL,
+		note: scheduleNote(),
+	},
+	{
+		id: 'docs',
+		category: 'planning',
+		name: localize('paradis.bots.template.docs', "文書の見直し係"),
+		role: localize('paradis.bots.template.docsRole', "マージしたコードと合わなくなった文書を探す。"),
+		watches: localize('paradis.bots.template.docsWatches', "選んだリポジトリでマージした PR と、そのリポジトリの文書（README・docs など）"),
+		does: localize('paradis.bots.template.docsDoes', "マージした変更と合わなくなった文書を、ページ・行・何が変わったかつきで挙げる"),
+		reports: localize('paradis.bots.template.docsReports', "直したほうがよい文書が見つかったとき"),
+		firstChat: localize('paradis.bots.template.docsFirst', "どのリポジトリを見るかを聞き、先週マージした PR を読んで、間違いになった文書を挙げる。文書を書き直すのは、持ち主が良いと言ってから。"),
+		note: scheduleNote(),
+	},
+	{
+		id: 'spec',
+		category: 'planning',
+		name: localize('paradis.bots.template.spec', "仕様の下書き係"),
+		role: localize('paradis.bots.template.specRole', "話し合い・Issue・メモから、人に渡せる 1 ページの仕様を書く。"),
+		watches: localize('paradis.bots.template.specWatches', "持ち主が渡した話し合い・Issue・メモ"),
+		does: localize('paradis.bots.template.specDoes', "問題・決めたこと・範囲・残る問いの 1 ページの仕様を下書きし、残る問いを聞く"),
+		reports: localize('paradis.bots.template.specReports', "頼まれたとき"),
+		firstChat: localize('paradis.bots.template.specFirst', "何の仕様を書くかと、元になる話し合い・Issue・メモの場所を聞く。下書きは会話に書き、ファイルに置くのは持ち主が場所を決めてから。"),
+		skill: SPEC_SKILL,
+	},
+	{
+		id: 'standup',
+		category: 'personal',
+		name: localize('paradis.bots.template.standup', "朝会のメモ係"),
+		role: localize('paradis.bots.template.standupRole', "昨日自分とエージェントがしたことと、今日することをまとめる。"),
+		watches: localize('paradis.bots.template.standupWatches', "Para Code のスペース（ワークツリー）と、自分の PR・Issue"),
+		does: localize('paradis.bots.template.standupDoes', "昨日終わったエージェントの作業・マージした PR・動いた Issue と、今日の予定を書く"),
+		reports: localize('paradis.bots.template.standupReports', "頼まれたとき（定期実行を決めればその時刻に）"),
+		firstChat: localize('paradis.bots.template.standupFirst', "どのリポジトリを含めるかを聞き、昨日したことと今日することのメモを書く。チームが読む場所へ貼るのは持ち主。"),
+		skill: STATUS_BRIEF_SKILL,
+		note: scheduleNote(),
+	},
+	{
+		id: 'followup',
+		category: 'personal',
+		name: localize('paradis.bots.template.followup', "返事し忘れの確認係"),
+		role: localize('paradis.bots.template.followupRole', "まだ返していない質問と、やると言ったままのことを思い出させる。"),
+		watches: localize('paradis.bots.template.followupWatches', "選んだリポジトリの PR と Issue のコメント（自分宛て・自分が書いたもの）"),
+		does: localize('paradis.bots.template.followupDoes', "自分宛ての質問で返事の無いものと、「やります」と書いたままのものを古い順にリンクつきで挙げる"),
+		reports: localize('paradis.bots.template.followupReports', "頼まれたとき（定期実行を決めればその時刻に）"),
+		firstChat: localize('paradis.bots.template.followupFirst', "どのリポジトリを見るかを聞き、まだ返していないものと、やると書いたままのものを古い順に挙げる。代わりに返事を書くのは、持ち主が良いと言ってから。"),
+		note: scheduleNote(),
 	},
 	{
 		id: 'patrol',
