@@ -95,6 +95,17 @@ export interface IParadisAgentChatViewHost extends IParadisAgentChatComposerHost
 }
 
 /** 持ち主（Bot）が描いた顔の印（様子が変わったら描き直す）。 */
+/** 計画の確定（ExitPlanMode）の入力（`{"plan": "..."}` の JSON）から計画の本文を取り出す。読めなければ undefined。 */
+function paradisExitPlanText(input: string): string | undefined {
+	try {
+		const parsed: unknown = JSON.parse(input);
+		const plan = typeof parsed === 'object' && parsed !== null ? (parsed as { plan?: unknown }).plan : undefined;
+		return typeof plan === 'string' && plan.trim().length > 0 ? plan : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 const PERSONA_FACE_CLASS = 'paradis-agent-chat-face-persona';
 /** 持ち主が描いた顔を覚えておく数がこれを超えたら、外れた顔を忘れる。 */
 const PERSONA_FACE_PRUNE_SIZE = 200;
@@ -1611,10 +1622,14 @@ export class ParadisAgentChatView extends Disposable {
 		const card = $('.paradis-agent-chat-card.approval');
 		const title = append(card, $('.paradis-agent-chat-card-title'));
 		const tool = detail !== undefined ? /^([A-Za-z_][\w.-]*): /.exec(detail)?.[1] : undefined;
-		title.append(renderIcon(Codicon.shield), $('span', undefined, tool !== undefined
-			? localize('paradisAgentChat.approvalTitleTool', "{0} の実行を許可しますか", tool)
-			: interaction.title ?? localize('paradisAgentChat.approvalTitle', "操作を許可しますか")));
-		const body = tool !== undefined && detail !== undefined ? detail.slice(tool.length + 2) : detail ?? interaction.detail;
+		// 計画の確定（ExitPlanMode）は「計画を進めますか」と計画の本文で出す（入力の JSON をそのまま見せない）
+		const plan = tool === 'ExitPlanMode' && detail !== undefined ? paradisExitPlanText(detail.slice(tool.length + 2)) : undefined;
+		title.append(renderIcon(Codicon.shield), $('span', undefined, plan !== undefined
+			? localize('paradisAgentChat.approvalTitlePlan', "計画を進めますか")
+			: tool !== undefined
+				? localize('paradisAgentChat.approvalTitleTool', "{0} の実行を許可しますか", tool)
+				: interaction.title ?? localize('paradisAgentChat.approvalTitle', "操作を許可しますか")));
+		const body = plan ?? (tool !== undefined && detail !== undefined ? detail.slice(tool.length + 2) : detail ?? interaction.detail);
 		if (body !== undefined && body.length > 0) {
 			append(card, $('pre.paradis-agent-chat-card-detail')).textContent = body;
 		}

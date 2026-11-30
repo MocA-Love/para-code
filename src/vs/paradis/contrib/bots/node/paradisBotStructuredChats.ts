@@ -127,6 +127,15 @@ export class ParadisBotStructuredChats extends Disposable {
 				void this.stop(botId);
 			}
 		}));
+		// shared process が終わるとき、子（利用者の claude）は一緒には終わらないので、その場で止める（開発版で、Para Code を
+		// 閉じた後に子が残るのを見た）。落ちたとき（SIGKILL）はここも動かない
+		const onExit = () => {
+			for (const chat of this.chats.values()) {
+				chat.session.killNow();
+			}
+		};
+		process.once('exit', onExit);
+		this._register(toDisposable(() => process.removeListener('exit', onExit)));
 	}
 
 	/** その Bot の会話を構造化して起こすか（Bot の設定で選んだ Claude Code の Bot だけ）。 */

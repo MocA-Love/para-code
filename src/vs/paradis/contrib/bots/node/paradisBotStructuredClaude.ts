@@ -506,6 +506,11 @@ export class ParadisStructuredClaudeSession {
 		return this.child === undefined ? Promise.resolve() : this.exitPromise;
 	}
 
+	/** shared process が終わる（同期でしか動けない）。子をその場で SIGKILL で止める（子は親と一緒には終わらないため）。 */
+	killNow(): void {
+		this.kill('SIGKILL');
+	}
+
 	private kill(signal: NodeJS.Signals): void {
 		const child = this.child;
 		if (child !== undefined && !this.exited && child.exitCode === null) {
