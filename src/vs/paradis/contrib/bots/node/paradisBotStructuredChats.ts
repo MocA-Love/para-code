@@ -30,7 +30,7 @@ import { ParadisBotsService } from './paradisBotsService.js';
 import { paradisBotPaneTokenHash } from './paradisBotPanes.js';
 
 /** 起こせなかった理由（呼んだ側は今のターミナルの経路で起こす）。 */
-export type ParadisBotStructuredChatRefusal = 'not_selected' | 'not_claude' | 'disabled' | 'in_use' | 'no_claude' | 'no_home' | 'failed';
+export type ParadisBotStructuredChatRefusal = 'not_selected' | 'not_claude' | 'disabled' | 'in_use' | 'previous_may_run' | 'no_claude' | 'no_home' | 'failed';
 
 export interface IParadisBotStructuredChatsOptions {
 	readonly sessionDeps: IParadisStructuredClaudeDeps;
@@ -178,7 +178,9 @@ export class ParadisBotStructuredChats extends Disposable {
 			// 前の会話（ターミナルのペイン・応えの無かったペイン・起動し直した直後でまだ現れていないペイン）が動いているかもしれない
 			// 間は起こさない。応えの無かったペインのエージェントが終わったと確かめられたら、その印を外して起こす（#1270 と同じ）
 			if (await this.service.chatRunning(botId)) {
-				return { ok: false, reason: 'in_use' };
+				// 結び付いた会話があれば今の経路（前に出す依頼）へ。無ければ、前の会話がまだ動いているかもしれない（起動し直した直後で
+				// まだ現れていない・応えの無かったペイン）。その間はターミナルでも起こさない
+				return { ok: false, reason: this.service.chatOpen(botId) ? 'in_use' : 'previous_may_run' };
 			}
 			this.service.waiveDetachedChat(botId);
 			const identity = this.service.registerStructuredChild(botId, 'chat');

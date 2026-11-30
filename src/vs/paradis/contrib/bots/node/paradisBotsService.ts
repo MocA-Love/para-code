@@ -1170,6 +1170,11 @@ export class ParadisBotsService extends Disposable {
 		this.panes.waiveDetachedChat(botId);
 	}
 
+	/** その Bot の会話のペイン（か構造化した子）が今結び付いている・起動中か（保存しただけのもの・応えの無かったものは数えない）。 */
+	chatOpen(botId: string): boolean {
+		return this.panes.chatInUse(botId, this.now()) !== undefined;
+	}
+
 	/** その Bot の会話が作業中・許可や質問を待っている・起動中か（構造化した会話へ移す前に確かめる）。 */
 	chatBusy(botId: string): boolean {
 		return this.panes.chatBusy(botId, this.now());

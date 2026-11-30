@@ -473,9 +473,9 @@ suite('Paradis bot structured Claude chats', () => {
 		alive.set('pane-old', false);
 		const ended = [await h.service.chatRunning(h.botId), await h.chats.start(h.botId)];
 		assert.deepStrictEqual({ restoring, afterGrace, unknown, ended }, {
-			restoring: [true, { ok: false, reason: 'in_use' }],
+			restoring: [true, { ok: false, reason: 'previous_may_run' }],
 			afterGrace: false,
-			unknown: [true, { ok: false, reason: 'in_use' }],
+			unknown: [true, { ok: false, reason: 'previous_may_run' }],
 			ended: [false, { ok: true }],
 		});
 		await h.chats.stop(h.botId);

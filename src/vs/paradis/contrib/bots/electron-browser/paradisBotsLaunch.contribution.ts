@@ -188,6 +188,13 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 			const structured = await botsService.startStructuredChat(botId, paradisBotFirstPrompt(options, summary.sleeping === true));
 			// `in_use` は、構造化した会話が開いているときだけこのエディタで見せる。ターミナルの会話が Bot を持っている（会話の途中で
 			// スイッチを入れた・別のウィンドウ）なら、今の経路（前に出す依頼）へ進む
+			// 前の会話がまだ動いているかもしれない（起動し直した直後でまだ現れていないペイン・応えの無かったペイン）。ターミナルでも
+			// 起こさない（同じ会話を 2 つ動かさない。#1270 と同じ）
+			if (!structured.ok && structured.reason === 'previous_may_run') {
+				// allow-any-unicode-next-line
+				notificationService.info(localize('paradisBots.previousMayRun', "前の会話がまだ動いているかもしれません。少し待ってから、もう一度話しかけてください。"));
+				return { ok: false, error: 'detached_alive' };
+			}
 			if (structured.ok || (structured.reason === 'in_use' && await botsService.structuredChatToken(botId) !== undefined)) {
 				if (!fromAgent) {
 					await editorService.openEditor(ParadisBotSleepingChatEditorInput.getOrCreate(instantiationService, botId), { pinned: true });
