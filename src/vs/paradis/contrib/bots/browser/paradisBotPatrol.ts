@@ -27,6 +27,7 @@ import { PARADIS_BOT_PATROL_MAX_LOOK_FOR_LENGTH } from '../../scheduledRuns/comm
 import { paradisBotPatrolHeadline, paradisBotPatrolLastRun, paradisBotPatrolScheduleCheck } from '../common/paradisBotPatrolModel.js';
 import { paradisSanitizeDisplayText } from '../../agentBrowser/common/paradisAgentBrowserTabs.js';
 import { IParadisBotTasksPort, ParadisBotTasksSection } from './paradisBotTasks.js';
+import { IParadisBotMemoryTidyPort, ParadisBotMemoryTidySection } from './paradisBotMemoryTidy.js';
 
 const $ = DOM.$;
 
@@ -39,6 +40,8 @@ export interface IParadisBotPatrolPort {
 	runNow(botId: string): Promise<{ readonly ok: boolean; readonly error?: string }>;
 	/** Bot の定期実行の口（報告書の D6 (a)）。有れば設定のタブの見回りの欄の上に「定期実行」の欄を描く。 */
 	readonly tasks?: IParadisBotTasksPort;
+	/** 記憶の整理の口（設定のタブの「記憶の整理」の欄）。 */
+	readonly tidy?: IParadisBotMemoryTidyPort;
 }
 
 export interface IParadisBotPatrolServices {
@@ -70,6 +73,8 @@ export class ParadisBotPatrolSection {
 	private busy = false;
 	/** 設定のタブの「定期実行」の欄（口に `tasks` があるときだけ）。 */
 	private readonly tasks: ParadisBotTasksSection | undefined;
+	/** 設定のタブの「記憶の整理」の欄（口に `tidy` があるときだけ）。 */
+	private readonly tidy: ParadisBotMemoryTidySection | undefined;
 
 	constructor(
 		private readonly botId: string,
@@ -79,17 +84,20 @@ export class ParadisBotPatrolSection {
 		private readonly openSettings: () => void,
 	) {
 		this.tasks = port.tasks !== undefined ? new ParadisBotTasksSection(botId, port.tasks, services, rerender) : undefined;
+		this.tidy = port.tidy !== undefined ? new ParadisBotMemoryTidySection(botId, port.tidy, services, rerender) : undefined;
 	}
 
 	/** 口の知らせを受けて読み直す（読み込み中なら、読み終えた後にもう一度読む）。 */
 	invalidate(): void {
 		void this.load();
 		this.tasks?.invalidate();
+		this.tidy?.invalidate();
 	}
 
 	/** 表示していない Bot の分: 持っている状態を捨て、次に描くときに読む（読み込み中なら、読み終えた後にもう一度読む）。 */
 	forget(): void {
 		this.tasks?.forget();
+		this.tidy?.forget();
 		if (this.loading) {
 			this.stale = true;
 		} else {
@@ -156,6 +164,8 @@ export class ParadisBotPatrolSection {
 	renderSettings(body: HTMLElement, store: DisposableStore): void {
 		// 定期実行（会話に結果を書く）の欄を見回りの欄の上に描く
 		this.tasks?.renderSettings(body, store);
+		// 記憶の整理の欄を定期実行の欄の下に描く
+		this.tidy?.renderSettings(body, store);
 		const view = this.ensureLoaded();
 		DOM.append(body, $('.paradis-bot-page-section')).textContent = localize('paradis.botPatrol.settingsSection', "見回り");
 		if (view === undefined) {

@@ -13,6 +13,7 @@ import { Event } from '../../../../base/common/event.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
 import type { ParadisBotTaskTools } from '../../scheduledRuns/common/paradisScheduledRuns.js';
+import type { IParadisBotMemoryTidyDiff } from './paradisBotMemoryTidy.js';
 import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, IParadisBotItemsState, ParadisBotItemStatus, paradisBotItemCounts } from './paradisBotItems.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
@@ -365,16 +366,18 @@ export interface IParadisBotsService {
 	markSuggestionStarted(id: string): Promise<ParadisBotsServiceResult<IParadisBotSuggestion>>;
 	/** 「見送る」。同じ題を 30 日出さない。 */
 	dismissSuggestion(id: string): Promise<ParadisBotsServiceResult<IParadisBotSuggestion>>;
+	/** 最後の記憶の整理（整理の前の写しと、整理が書いた MEMORY.md、書いたか）。まだ整理していなければ `not_found`。 */
+	memoryTidyDiff(botId: string): Promise<ParadisBotsServiceResult<IParadisBotMemoryTidyDiff>>;
 	/**
 	 * 記憶の整理の前に、記憶のファイルの写しを取る（`kind: 'manual'`。会話の起動ごとの自動の写しでは押し出されない）。
 	 * `partial` なら上限で打ち切り、`total` 件のうち `files` 件だけを写した。
 	 */
-	snapshotMemory(botId: string): Promise<ParadisBotsServiceResult<{ readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }>>;
+	snapshotMemory(botId: string): Promise<ParadisBotsServiceResult<{ readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' | 'tidy' }>>;
 	/**
 	 * 記憶の写しの一覧（新しい順。時刻・写したファイルの数・記憶のファイルの数・一部だけか・種類）。`auto` は会話を起動する
 	 * たびに本体が取る写し、`manual` は {@link snapshotMemory} で取った写し。種類ごとに 5 件までで、古いものから消える。
 	 */
-	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }[]>>;
+	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' | 'tidy' }[]>>;
 	/**
 	 * 記憶の整理を取り消す。{@link listMemorySnapshots} から選んだ写し（`takenAt`）を書き戻す。その写しが無い（消えた・
 	 * 古すぎる）なら `not_found`。整理でできたファイルは `added` で知らせ、消さない。書き戻すのは `MEMORY.md` と

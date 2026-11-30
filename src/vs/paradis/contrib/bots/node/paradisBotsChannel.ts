@@ -17,7 +17,7 @@ import { Event } from '../../../../base/common/event.js';
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { ParadisChannelArgs } from '../../../common/paradisChannelArgs.js';
 import { asRecord, isRecord } from '../../../common/paradisGuards.js';
-import { PARADIS_BOT_TASK_TOOLS } from '../../scheduledRuns/common/paradisScheduledRuns.js';
+import { PARADIS_BOT_TASK_STORED_TOOLS } from '../../scheduledRuns/common/paradisScheduledRuns.js';
 import { PARADIS_BOT_ITEM_STATUSES } from '../common/paradisBotItems.js';
 import { PARADIS_BOT_PANE_PURPOSES, ParadisBotsServiceResult } from '../common/paradisBotsApi.js';
 import { ParadisBotsService } from './paradisBotsService.js';
@@ -113,7 +113,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 				// 定期実行の段（`{ task }`）。読めない値は断る
 				const options = args.at(2);
 				if (options !== undefined && options !== null) {
-					const task = isRecord(options) ? PARADIS_BOT_TASK_TOOLS.find(candidate => candidate === options.task) : undefined;
+					const task = isRecord(options) ? PARADIS_BOT_TASK_STORED_TOOLS.find(candidate => candidate === options.task) : undefined;
 					return id !== undefined && purpose === 'task' && task !== undefined ? service.requestLaunch(id, purpose, { task }) : INVALID;
 				}
 				return id !== undefined && purpose !== undefined ? service.requestLaunch(id, purpose) : INVALID;
@@ -206,6 +206,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 			case 'dismissSuggestion': return id !== undefined ? service.dismissSuggestion(id) : INVALID;
 			case 'snapshotMemory': return id !== undefined ? service.snapshotMemory(id) : INVALID;
 			case 'listMemorySnapshots': return id !== undefined ? service.listMemorySnapshots(id) : INVALID;
+			case 'memoryTidyDiff': return id !== undefined ? service.memoryTidyDiff(id) : INVALID;
 			case 'undoMemoryTidy': {
 				const takenAt = args.at(1);
 				return id !== undefined && typeof takenAt === 'number' && Number.isSafeInteger(takenAt) ? service.undoMemoryTidy(id, takenAt) : INVALID;

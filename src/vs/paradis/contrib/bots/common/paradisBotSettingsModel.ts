@@ -173,7 +173,7 @@ export interface IParadisBotMemorySnapshotInfo {
 	readonly total: number;
 	readonly partial: boolean;
 	/** `auto` は会話の Bot の起動時に本体が取った写し、`manual` は整理の前に取った写し（種類の無い古い写しも manual）。 */
-	readonly kind: 'auto' | 'manual';
+	readonly kind: 'auto' | 'manual' | 'tidy';
 }
 
 /** 写しの一覧の 1 行の件数の文（一部だけなら何件中かを出す）。 */

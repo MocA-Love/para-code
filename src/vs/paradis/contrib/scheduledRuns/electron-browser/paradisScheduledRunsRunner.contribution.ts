@@ -52,7 +52,7 @@ import {
 import { IParadisRunWatchState, PARADIS_RUN_WATCH_INITIAL, paradisAdvanceRunWatch, paradisRunWatchTimeoutReason } from '../common/paradisScheduledRunWatch.js';
 import { IParadisScheduledRunsClient } from './paradisScheduledRunsClient.js';
 import { paradisBotPatrolPrompt } from '../common/paradisScheduledRunBotPatrol.js';
-import { paradisBotTaskPaneClosable, paradisBotTaskPrompt } from '../common/paradisScheduledRunBotTask.js';
+import { paradisBotTaskPaneClosable, paradisBotTaskPrompt, paradisBotTidyPrompt } from '../common/paradisScheduledRunBotTask.js';
 import { paradisBotDraftAfterInput } from '../../bots/browser/paradisBotPaneHide.js';
 import { IParadisBotsService } from '../../bots/common/paradisBotsApi.js';
 import { IParadisBotLaunchedTerminal } from '../../bots/common/paradisBotLaunchSteps.js';
@@ -203,7 +203,7 @@ export class ParadisScheduledRunsRunner extends Disposable implements IWorkbench
 			const task = definition.target.botTask;
 			// 定期実行は Bot の会話とは別の新しい会話で走らせる。見回りは読むだけのペイン
 			await this.executeBotPatrol(run, definition.target.botId ?? '', task !== undefined
-				? { task: task.tools, prompt: paradisBotTaskPrompt(definition.name, request.definition.prompt, task.tools) }
+				? { task: task.tools, prompt: task.tools === 'tidy' ? paradisBotTidyPrompt() : paradisBotTaskPrompt(definition.name, request.definition.prompt, task.tools, task.once !== undefined) }
 				: { prompt: paradisBotPatrolPrompt(request.definition.prompt) });
 			return;
 		}
