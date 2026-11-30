@@ -15,7 +15,7 @@
 // - 要求は 5 種（コマンド・ファイルの変更・質問・MCP の道具の承認・権限の追加）。カードにするのはコマンド・ファイルの変更・
 //   質問・MCP の道具の承認だけ。権限の追加は何も与えずに返し、MCP の入力フォーム・知らない要求は断る（勝手に許可しない）
 // - 「この会話の間は許可」は `acceptForSession`（MCP の道具は `_meta.persist: 'session'`）。設定ファイルには書かない（D6）
-// - 権限は Bot の設定（`skip-permissions` だけ承認なし・サンドボックスなし）を写すだけで、Para Code が許可を足さない
+// - 権限は Bot の設定（`bypass`・`full-auto`）を写すだけで、Para Code が許可を足さない
 
 import { paradisDeletePtyDaemonEnv } from '../../ptyDaemon/common/paradisPtyEnvHygiene.js';
 import { paradisIsSecretTerminalEnvKey } from '../../terminalPrivateFiles/common/paradisTerminalPrivateFiles.js';
@@ -39,8 +39,11 @@ export interface IParadisStructuredCodexLaunch {
 	readonly model?: string;
 	/** `model_reasoning_effort` の値。 */
 	readonly effort?: string;
-	/** Bot の権限の設定が「確認しない」（`skip-permissions`）。承認なし・サンドボックスなしで動かす（ターミナルの経路と同じ）。 */
-	readonly bypassApprovals?: boolean;
+	/**
+	 * Bot の権限の設定（Codex の雛形の id）。`bypass` は承認なし・サンドボックスなし（`--dangerously-bypass-approvals-and-sandbox`）、
+	 * `full-auto` は `workspace-write`・`on-request`（PARADIS_CODEX_FULL_AUTO_FLAGS）。ほかは渡さず利用者の config.toml のまま。
+	 */
+	readonly permissionId?: string;
 }
 
 /** 起こしてから初期化が終わるまで待つ上限。 */
@@ -89,6 +92,13 @@ export function paradisStructuredCodexModelOptions(flags: { readonly model: stri
 	const model = /^(?:--model|-m)[ =](?<value>[A-Za-z0-9._\[\]:/-]{1,100})$/.exec(flags?.model.trim() ?? '')?.groups?.value;
 	const effort = /^-c model_reasoning_effort=(?<value>[a-z]{1,10})$/.exec(flags?.effort.trim() ?? '')?.groups?.value;
 	return { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+}
+
+/** Bot の権限の設定を thread の承認の方針へ写す（ターミナルの経路の雛形と同じ意味。Para Code が許可を足さない）。 */
+export function paradisStructuredCodexPolicy(permissionId: string | undefined): { readonly approvalPolicy?: string; readonly sandbox?: string } {
+	return permissionId === 'bypass' ? { approvalPolicy: 'never', sandbox: 'danger-full-access' }
+		: permissionId === 'full-auto' ? { approvalPolicy: 'on-request', sandbox: 'workspace-write' }
+			: {};
 }
 
 /** 答えの返し方（要求ごと）。 */
@@ -202,7 +212,7 @@ export class ParadisStructuredCodexSession {
 		await this.call('initialize', { clientInfo: { name: 'para-code', title: 'Para Code', version: '1.0.0' } });
 		this.notify('initialized');
 		// 権限は Bot の設定を写すだけ。何も選んでいなければ利用者の config.toml のまま（ターミナルの経路と同じ）
-		const policy = launch.bypassApprovals === true ? { approvalPolicy: 'never', sandbox: 'danger-full-access' } : {};
+		const policy = paradisStructuredCodexPolicy(launch.permissionId);
 		const config = launch.effort !== undefined ? { config: { model_reasoning_effort: launch.effort } } : {};
 		let opened: unknown;
 		if (launch.resume !== undefined) {

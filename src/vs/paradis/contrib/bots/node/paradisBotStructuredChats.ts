@@ -263,7 +263,7 @@ export class ParadisBotStructuredChats extends Disposable {
 						executable, cwd, env,
 						...(resume !== undefined ? { resume } : {}),
 						configValues: await this.options.codexConfigValues?.() ?? [],
-						...(bot.permissionId === 'skip-permissions' ? { bypassApprovals: true } : {}),
+						...(bot.permissionId !== undefined ? { permissionId: bot.permissionId } : {}),
 						...modelOptions,
 					}, identity, this.options.sessionDeps, handlers, undefined, this.options.startupGraceMs);
 				} else {

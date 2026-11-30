@@ -26,7 +26,7 @@ import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvi
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
 import { IParadisStructuredClaudeChild } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
-import { ParadisStructuredCodexSession, paradisCodexThreadOf, paradisStructuredCodexModelOptions } from '../../node/paradisBotStructuredCodex.js';
+import { ParadisStructuredCodexSession, paradisCodexThreadOf, paradisStructuredCodexModelOptions, paradisStructuredCodexPolicy } from '../../node/paradisBotStructuredCodex.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
 
@@ -145,7 +145,7 @@ suite('Paradis bot structured Codex chats', () => {
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
-			agentTemplate: id => ({ id, label: id, command: 'codex {prompt}', models: [{ id: 'gpt', label: 'gpt', flag: '--model gpt-5.5', efforts: ['high'] }], efforts: [{ id: 'high', flag: '-c model_reasoning_effort=high' }], permissions: [{ id: 'skip-permissions', label: 'skip', flag: '--dangerously-bypass-approvals-and-sandbox' }] }),
+			agentTemplate: id => ({ id, label: id, command: 'codex {prompt}', models: [{ id: 'gpt', label: 'gpt', flag: '--model gpt-5.5', efforts: ['high'] }], efforts: [{ id: 'high', flag: '-c model_reasoning_effort=high' }], permissions: [{ id: 'default', label: 'default', flag: '' }, { id: 'full-auto', label: 'full-auto', flag: '--sandbox workspace-write --ask-for-approval on-request' }, { id: 'bypass', label: 'bypass', flag: '--dangerously-bypass-approvals-and-sandbox' }] }),
 		}));
 		await service.ready;
 		const created = await service.createBot({ name: '会話係', agent: 'codex', modelId: 'gpt', effortId: 'high', ...(options.permissionId !== undefined ? { permissionId: options.permissionId } : {}) });
@@ -210,7 +210,7 @@ suite('Paradis bot structured Codex chats', () => {
 		const env = h.spawned[0].env;
 		const token = env[PARADIS_PANE_TOKEN_ENV_VAR] ?? '';
 		const threadStart = h.children[0].received.find(message => message.method === 'thread/start')?.params;
-		const bypass = await harness(disposables, { permissionId: 'skip-permissions' });
+		const bypass = await harness(disposables, { permissionId: 'bypass' });
 		await bypass.chats.start(bypass.botId);
 		assert.deepStrictEqual({
 			refused,
@@ -376,8 +376,9 @@ suite('Paradis bot structured Codex chats', () => {
 		assert.deepStrictEqual({ open: h.chats.isOpen(h.botId), fallback: h.chats.takeFallback(h.botId) }, { open: false, fallback: 'signIn' });
 	});
 
-	test('モデル・effort はターミナルと同じ雛形の解決から取り出す。thread の応えは入れ子・平らのどちらも読む', () => {
+	test('権限は Bot の設定（Codex の雛形の id）を写すだけ。モデル・effort はターミナルと同じ雛形の解決から取り出す。thread の応えは入れ子・平らのどちらも読む', () => {
 		assert.deepStrictEqual({
+			policies: ['bypass', 'full-auto', 'default', 'skip-permissions', undefined].map(paradisStructuredCodexPolicy),
 			flags: [
 				paradisStructuredCodexModelOptions({ model: '--model gpt-5.5', effort: '-c model_reasoning_effort=xhigh' }),
 				paradisStructuredCodexModelOptions({ model: '-m o3', effort: '' }),
@@ -385,6 +386,7 @@ suite('Paradis bot structured Codex chats', () => {
 			],
 			threads: [paradisCodexThreadOf({ thread: { id: 't', path: '/p' } }), paradisCodexThreadOf({ threadId: 't2' }), paradisCodexThreadOf({})],
 		}, {
+			policies: [{ approvalPolicy: 'never', sandbox: 'danger-full-access' }, { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, {}, {}, {}],
 			flags: [{ model: 'gpt-5.5', effort: 'xhigh' }, { model: 'o3' }, {}],
 			threads: [{ id: 't', path: '/p' }, { id: 't2', path: undefined }, undefined],
 		});
