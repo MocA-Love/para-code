@@ -30,7 +30,8 @@ import { EditorPane } from '../../../../workbench/browser/parts/editor/editorPan
 import { IEditorOpenContext, IUntypedEditorInput } from '../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../workbench/common/editor/editorInput.js';
 import { IEditorGroup } from '../../../../workbench/services/editor/common/editorGroupsService.js';
-import { IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatSource, IParadisAgentChatView } from '../../agentChat/common/paradisAgentChat.js';
+import { IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentChatSource, IParadisAgentChatView } from '../../agentChat/common/paradisAgentChat.js';
+import type { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
 import { ParadisAgentChatSendKey } from '../../agentChat/browser/paradisAgentChatComposer.js';
 import { IParadisAgentChatPersona } from '../../agentChat/browser/paradisAgentChatService.js';
 import { ParadisAgentChatSession } from '../../agentChat/browser/paradisAgentChatSession.js';
@@ -57,6 +58,37 @@ export function paradisSleepingChatView(token: string, chat: IParadisBotSleeping
 		return undefined;
 	}
 	return { token, agent: chat.agent, epoch: 'sleeping', rev: chat.messages.length, reset: true, messages: chat.messages, ...(chat.truncated ? { truncated: true } : {}), live: null, interaction: null, busy: false };
+}
+
+/**
+ * 構造化した会話の質問への答え（吹き出しの部品の形）を、質問の文 → 答えの文にする（AskUserQuestion の `answers`）。選択肢は
+ * その文言、複数選択は「, 」でつなぎ、自分で書いた答えはその文。質問と答えの数が合わない・選択肢の番号が範囲の外なら
+ * undefined（送らない）。
+ */
+export function paradisStructuredQuestionAnswers(questions: readonly Pick<IParadisAgentChatMessage, 'text' | 'options'>[], answers: readonly ParadisAgentQuestionAnswer[]): Record<string, string> | undefined {
+	if (questions.length === 0 || questions.length !== answers.length) {
+		return undefined;
+	}
+	const result: Record<string, string> = {};
+	for (let index = 0; index < questions.length; index++) {
+		const question = questions[index];
+		const answer = answers[index];
+		const labels = question.options?.map(option => option.label) ?? [];
+		let value: string | undefined;
+		if (answer.kind === 'option') {
+			value = labels[answer.index];
+		} else if (answer.kind === 'multi') {
+			const picked = answer.indices.map(choice => labels[choice]);
+			value = picked.length > 0 && picked.every(label => label !== undefined) ? picked.join(', ') : undefined;
+		} else {
+			value = answer.text.trim().length > 0 ? answer.text : undefined;
+		}
+		if (value === undefined) {
+			return undefined;
+		}
+		result[question.text] = value;
+	}
+	return result;
 }
 
 /** 眠った会話の案内（読めないときだけ。話しかければ起きるので、入力欄は止めない）。 */
@@ -158,7 +190,13 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	readonly onDidChangePersona = this._onDidChangePersona.event;
 	/** 吹き出しの顔（この Bot の顔）と、Para Code が送った指示の見分け。 */
 	private persona: IParadisBotChatPersona | undefined;
-	readonly readOnly = true;
+	/** 構造化した会話が開いている間は、その身元のトークン（吹き出しとカードを生きた会話の写しから読み、答えて送る）。 */
+	private structuredToken: string | undefined;
+	private readonly structuredStore = this._register(new DisposableStore());
+	private readonly structuredWatcherId = `paradis-bot-structured-${Math.random().toString(36).slice(2)}`;
+	get readOnly(): boolean {
+		return this.structuredToken === undefined;
+	}
 	/** 起こしている最中（二重に送らない）。 */
 	private waking = false;
 
@@ -221,6 +259,10 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		if (token.isCancellationRequested || this.botId !== botId) {
 			return;
 		}
+		// 構造化した会話が開いていれば、眠った会話ではなく生きた会話の写しを見せる
+		if (await this.attachStructured(botId)) {
+			return;
+		}
 		const source: IParadisAgentChatSource = {
 			onDidChangeAgentChat: Event.None,
 			watchAgentChat: async () => { },
@@ -242,7 +284,57 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		this._onDidChangeGuide.fire(NO_PANE);
 	}
 
+	/**
+	 * 構造化した会話が開いていれば、その会話の写し（mobileRelay の中継。会話のペインと同じ）を吹き出しの部品へ渡し、
+	 * 入力欄と答えをその会話へつなぐ。開いていなければ false。
+	 */
+	private async attachStructured(botId: string): Promise<boolean> {
+		const bot = this.botsService.snapshot.bots.find(candidate => candidate.id === botId);
+		const structuredToken = bot?.structuredChat === true ? await this.botsService.structuredChatToken(botId).catch(() => undefined) : undefined;
+		if (structuredToken === undefined || this.botId !== botId) {
+			return false;
+		}
+		if (this.structuredToken === structuredToken) {
+			return true;
+		}
+		this.structuredStore.clear();
+		this.structuredToken = structuredToken;
+		const source = this.botsService.structuredChatSource;
+		this.chatSession = this.structuredStore.add(new ParadisAgentChatSession(structuredToken, source, this.logService));
+		const watch = () => void source.watchAgentChat(this.structuredWatcherId, [structuredToken], [structuredToken]).catch(() => undefined);
+		watch();
+		// 見張りの登録には期限がある（中継の側で 30 秒）。開いている間は送り直す
+		const timer = setInterval(watch, 20_000);
+		this.structuredStore.add({ dispose: () => { clearInterval(timer); void source.watchAgentChat(this.structuredWatcherId, []).catch(() => undefined); } });
+		this.structuredStore.add(source.onDidChangeAgentChat(tokens => {
+			if (tokens.includes(structuredToken)) {
+				void this.chatSession?.refresh();
+			}
+		}));
+		if (this.view.value === undefined) {
+			this.view.value = this.instantiationService.createInstance(ParadisAgentChatView, this.chatContainer, this);
+		}
+		this.view.value.setHeaderHidden(true);
+		this.view.value.setTarget(NO_PANE, structuredToken);
+		await this.chatSession.refresh();
+		this._onDidChangeGuide.fire(NO_PANE);
+		return true;
+	}
+
+	/** 構造化した会話が終わった（眠った・止めた）。眠った会話の表示へ戻す。 */
+	private async detachStructured(): Promise<void> {
+		const botId = this.botId;
+		const input = this.input;
+		this.structuredStore.clear();
+		this.structuredToken = undefined;
+		if (botId !== undefined && input !== undefined) {
+			await this.setInput(input, undefined, {}, CancellationToken.None);
+		}
+	}
+
 	override clearInput(): void {
+		this.structuredStore.clear();
+		this.structuredToken = undefined;
 		this.page.value?.setSleepingBot(undefined, undefined);
 		this.view.value?.setTarget(undefined, undefined);
 		this.inputStore.clear();
@@ -273,6 +365,21 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		// 別の経路（スマホ・エージェントの道具・別のウィンドウ）で会話が起きた・続けられなくなったら、このタブは役目を終える。
 		// 見回りのペインが動いても会話は眠ったままなので閉じない。書きかけがあるとき・項目やファイルや設定の面を開いているときも
 		// 閉じない（書きかけを消さない）
+		// 構造化した会話はこのエディタで見せ続ける。開き終えた・終わったら、写しをつなぎ替える
+		if (bot.structuredChat === true && !this.waking && this.botId !== undefined) {
+			const botId = this.botId;
+			void this.botsService.structuredChatToken(botId).then(current => {
+				if (this.botId !== botId) {
+					return;
+				}
+				if (current === undefined && this.structuredToken !== undefined) {
+					void this.detachStructured();
+				} else if (current !== undefined && current !== this.structuredToken) {
+					void this.attachStructured(botId);
+				}
+			}, () => undefined);
+			return;
+		}
 		const token = this.token;
 		const draft = token !== undefined ? (this.drafts.get(token) ?? '') : '';
 		if (!this.waking && bot.sleeping !== true && draft.trim().length === 0 && (this.page.value?.showingChat ?? true) && this.input !== undefined) {
@@ -286,8 +393,12 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		return this.chatSession!;
 	}
 
-	/** 話しかけたら、その文を最初の指示にして同じ会話を続けて起こし、起きた Bot のページへ替える。 */
-	async sendMessage(_instanceId: number, _token: string, text: string): Promise<string | undefined> {
+	/** 話しかけたら、その文を最初の指示にして同じ会話を続けて起こし、起きた Bot のページへ替える。構造化した会話へはそのまま送る。 */
+	async sendMessage(_instanceId: number, token: string, text: string): Promise<string | undefined> {
+		const botId = this.botId;
+		if (botId !== undefined && this.structuredToken !== undefined && token === this.structuredToken) {
+			return await this.botsService.sendStructuredChat(botId, text) ? undefined : localize('paradis.botStructured.sendFailed', "送れませんでした。会話が止まっていれば、もう一度送ると起きます");
+		}
 		return this.wake(text);
 	}
 
@@ -313,6 +424,11 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 			}
 			return localize('paradis.botSleeping.failed', "起こせませんでした。もう一度送ってください");
 		}
+		// 構造化した会話はこのエディタのまま、生きた会話の写しへつなぎ替える
+		if (this.botsService.snapshot.bots.find(candidate => candidate.id === botId)?.structuredChat === true && await this.attachStructured(botId)) {
+			this.setWaking(false);
+			return undefined;
+		}
 		await this.group.closeEditor(input);
 		return undefined;
 	}
@@ -332,8 +448,31 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		return this.chatSession?.loaded === true ? paradisSleepingChatGuide(this.chat) : undefined;
 	}
 
-	async answerQuestions(): Promise<string | undefined> { return localize('paradis.botSleeping.readOnly', "眠っている会話には答えられません。話しかけると起きます"); }
-	async answerApproval(): Promise<string | undefined> { return localize('paradis.botSleeping.readOnly', "眠っている会話には答えられません。話しかけると起きます"); }
+	/** 構造化した会話の質問に答える（答えはその会話のその要求へだけ返る。許可の決めは返さない）。 */
+	async answerQuestions(_instanceId: number, token: string, group: string, answers: readonly ParadisAgentQuestionAnswer[]): Promise<string | undefined> {
+		const botId = this.botId;
+		if (botId === undefined || this.structuredToken === undefined || token !== this.structuredToken || this.chatSession === undefined) {
+			return localize('paradis.botSleeping.readOnly', "眠っている会話には答えられません。話しかけると起きます");
+		}
+		const questions = (this.chatSession.state?.pendingQuestions ?? []).filter(question => question.questionGroup === group);
+		const record = paradisStructuredQuestionAnswers(questions, answers);
+		if (record === undefined) {
+			return localize('paradis.botStructured.answerInvalid', "答えの形が質問と合いません。もう一度選んでください");
+		}
+		const answered = await this.botsService.answerStructuredChatQuestion(botId, group, record);
+		void this.chatSession.refresh();
+		return answered ? undefined : localize('paradis.botStructured.questionGone', "この質問はもう答えを待っていません");
+	}
+
+	/** 構造化した会話の許可・計画の確認に答える（答えはその会話のその要求へだけ返る。帳簿に無いカードには答えない）。 */
+	async answerApproval(_instanceId: number, token: string, interactionId: string, choiceId: string): Promise<string | undefined> {
+		if (this.structuredToken === undefined || token !== this.structuredToken || this.chatSession === undefined) {
+			return localize('paradis.botSleeping.readOnly', "眠っている会話には答えられません。話しかけると起きます");
+		}
+		const answered = await this.botsService.structuredChatSource.answerAgentChatApproval(token, interactionId, choiceId).catch(() => false);
+		void this.chatSession.refresh();
+		return answered ? undefined : localize('paradis.botStructured.approvalGone', "この確認はもう答えを待っていません");
+	}
 	showTerminal(): void { }
 	async getFullText(): Promise<string | undefined> { return undefined; }
 	async getImage(): Promise<IParadisAgentChatImageData | undefined> { return undefined; }

@@ -13,7 +13,7 @@ import { Event } from '../../../../base/common/event.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
 import type { ParadisBotTaskTools } from '../../scheduledRuns/common/paradisScheduledRuns.js';
-import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
+import type { IParadisAgentChatMessage, IParadisAgentChatSource } from '../../agentChat/common/paradisAgentChat.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, IParadisBotItemsState, ParadisBotItemStatus, paradisBotItemCounts } from './paradisBotItems.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
 import type { IParadisBotWakeClaim, IParadisBotWakeRequest, ParadisBotWakeOutcome } from './paradisBotWake.js';
@@ -300,6 +300,14 @@ export interface IParadisBotsService {
 	 * 起こせなければ理由（`in_use` 以外は、呼んだ側が今のターミナルの経路で起こす）。
 	 */
 	startStructuredChat(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+	/** 構造化した会話の身元のトークン（会話の写しを見るのに使う）。開いていなければ undefined。 */
+	structuredChatToken(botId: string): Promise<string | undefined>;
+	/** 構造化した会話へ話しかける。開いていなければ false。 */
+	sendStructuredChat(botId: string, text: string): Promise<boolean>;
+	/** 構造化した会話の質問（要求 id）に答える（質問の文 → 答え）。 */
+	answerStructuredChatQuestion(botId: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean>;
+	/** 構造化した会話の写し（吹き出しとカード）を読む口（会話のペインと同じ中継）。 */
+	readonly structuredChatSource: IParadisAgentChatSource;
 	/** 起動の依頼。返ったフォルダを cwd にエージェントを起動し、{@link reportLaunch} でペインを知らせる。 */
 	requestLaunch(botId: string, purpose?: ParadisBotPanePurpose, options?: IParadisBotLaunchOptions): Promise<ParadisBotsServiceResult<IParadisBotLaunch>>;
 	/** 起動したターミナルのペイントークンを知らせる。結び付いたら true。 */

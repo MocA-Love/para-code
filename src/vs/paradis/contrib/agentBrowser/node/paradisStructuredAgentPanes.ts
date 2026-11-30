@@ -154,6 +154,11 @@ export class ParadisStructuredAgentPanes {
 		};
 	}
 
+	/** 今ある身元のトークン（会話の写しで「生きているペイン」に数える）。 */
+	tokens(): string[] {
+		return [...this.entries.keys()];
+	}
+
 	/** 構造化した子のトークンか（外れた後は false）。 */
 	has(token: string): boolean {
 		return this.entries.has(token);

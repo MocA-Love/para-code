@@ -23,7 +23,7 @@ import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskL
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
-import { paradisIsClaudeAuthFailure, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
+import { paradisIsClaudeAuthFailure, paradisStructuredClaudeModelOptions, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
@@ -355,6 +355,15 @@ suite('Paradis bot structured Claude chats', () => {
 			paradisIsClaudeAuthFailure({ type: 'result', is_error: true, result: 'Overloaded', api_error_status: 529 }),
 			paradisIsClaudeAuthFailure({ type: 'result', is_error: false, result: 'ok' }),
 		], [true, true, false, false]);
+	});
+
+	test('Bot のモデルと effort は、ターミナルの経路と同じ雛形の解決から SDK の値にする（形の違うもの・知らない effort は渡さない）', () => {
+		assert.deepStrictEqual([
+			paradisStructuredClaudeModelOptions({ model: '--model opus', effort: '--effort high' }),
+			paradisStructuredClaudeModelOptions({ model: '--model claude-opus-5-5[1m]', effort: '' }),
+			paradisStructuredClaudeModelOptions({ model: '--model opus; rm -rf ~', effort: '--effort turbo' }),
+			paradisStructuredClaudeModelOptions(undefined),
+		], [{ model: 'opus', effort: 'high' }, { model: 'claude-opus-5-5[1m]' }, {}, {}]);
 	});
 
 	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {

@@ -61,6 +61,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 			}
 			case 'stopStructuredChat': return id !== undefined ? this.structuredChats?.stop(id) : undefined;
 			case 'interruptStructuredChat': return id !== undefined ? this.structuredChats?.interrupt(id) : undefined;
+			case 'structuredChatToken': return id !== undefined ? this.structuredChats?.tokenOf(id) : undefined;
 			case 'isStructuredChatOpen': return id !== undefined && (this.structuredChats?.isOpen(id) ?? false);
 			case 'structuredChatRequests': return id !== undefined ? (this.structuredChats?.requestsOf(id) ?? []) : [];
 			case 'answerStructuredChatQuestion': {

@@ -12,6 +12,7 @@
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
+import { pathToFileURL } from 'url';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { join } from '../../../../base/common/path.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -134,6 +135,11 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 			// SDK は使うときにだけ読む（読めない配布版・環境では、起こせないとして今のターミナルの経路へ戻す）。この代入が型の
 			// 検査を通ることで、paradisBotStructuredClaude.ts に書いた SDK の形が実物とずれていないことも確かめる
 			loadSdk: async () => {
+				// 開発版（scripts/code.sh）だけ、画面の確かめ用に偽の SDK を差し替えられる（本物のログインを使わずにカードを出すため）
+				const fake = process.env.VSCODE_DEV ? process.env.PARADIS_BOTS_FAKE_AGENT_SDK : undefined;
+				if (fake !== undefined && fake.length > 0) {
+					return await import(pathToFileURL(fake).href) as IParadisStructuredClaudeSdk;
+				}
 				const sdk: IParadisStructuredClaudeSdk = await import('@anthropic-ai/claude-agent-sdk');
 				return sdk;
 			},

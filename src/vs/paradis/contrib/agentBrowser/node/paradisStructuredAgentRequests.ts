@@ -34,6 +34,14 @@ export interface IParadisStructuredAgentRequest {
 	readonly canAllowForSession: boolean;
 }
 
+/** 構造化した会話の記録（{@link ParadisStructuredAgentRequests.publishSession}）。 */
+export interface IParadisStructuredAgentSession {
+	readonly token: string;
+	readonly agent: 'claude';
+	readonly sessionId: string;
+	readonly transcriptPath: string;
+}
+
 /** 会話を持つ側の答えの口。 */
 export interface IParadisStructuredAgentAnswerer {
 	answer(id: string, choice: ParadisStructuredAgentChoice): boolean;
@@ -50,9 +58,30 @@ export class ParadisStructuredAgentRequests {
 
 	private readonly _onDidAdd = new Emitter<IParadisStructuredAgentRequest>();
 	readonly onDidAdd: Event<IParadisStructuredAgentRequest> = this._onDidAdd.event;
-	private readonly _onDidSettle = new Emitter<{ readonly token: string; readonly id: string; readonly toolUseId: string }>();
-	/** 答えた・取り消された・会話が終わった（カードを答え終えた印にする。カードの id は `toolUseId`）。 */
-	readonly onDidSettle: Event<{ readonly token: string; readonly id: string; readonly toolUseId: string }> = this._onDidSettle.event;
+	private readonly _onDidSettle = new Emitter<{ readonly token: string; readonly id: string; readonly toolUseId: string; readonly kind: IParadisStructuredAgentRequest['kind'] }>();
+	/** 答えた・取り消された・会話が終わった（カードを答え終えた印にする。許可のカードの id は `toolUseId`、質問のカードの群は要求 id）。 */
+	readonly onDidSettle: Event<{ readonly token: string; readonly id: string; readonly toolUseId: string; readonly kind: IParadisStructuredAgentRequest['kind'] }> = this._onDidSettle.event;
+
+	private readonly sessions = new Map<string, IParadisStructuredAgentSession>();
+	private readonly _onDidPublishSession = new Emitter<IParadisStructuredAgentSession>();
+	/** 構造化した会話の記録の場所が分かった（会話の写しの元にする）。 */
+	readonly onDidPublishSession: Event<IParadisStructuredAgentSession> = this._onDidPublishSession.event;
+
+	/**
+	 * 構造化した会話の記録（transcript）の場所を知らせる（会話を持つ側だけが呼ぶ）。会話の写し（mobileRelay の tailer）は
+	 * ペインの hook か画面の番号から作られるので、ペインを持たない会話はここから写しの元として登録する。外すときは返したものを
+	 * dispose する。
+	 */
+	publishSession(session: IParadisStructuredAgentSession): IDisposable {
+		this.sessions.set(session.token, session);
+		this._onDidPublishSession.fire(session);
+		return { dispose: () => { if (this.sessions.get(session.token) === session) { this.sessions.delete(session.token); } } };
+	}
+
+	/** その構造化した会話の記録の場所（知らされていなければ undefined）。 */
+	sessionOf(token: string): IParadisStructuredAgentSession | undefined {
+		return this.sessions.get(token);
+	}
 
 	private key(token: string, id: string): string {
 		return `${token}\n${id}`;
@@ -71,7 +100,7 @@ export class ParadisStructuredAgentRequests {
 			dispose: () => {
 				if (this.entries.get(key) === entry) {
 					this.entries.delete(key);
-					this._onDidSettle.fire({ token: request.token, id: request.id, toolUseId: request.toolUseId });
+					this._onDidSettle.fire({ token: request.token, id: request.id, toolUseId: request.toolUseId, kind: request.kind });
 				}
 			},
 		};

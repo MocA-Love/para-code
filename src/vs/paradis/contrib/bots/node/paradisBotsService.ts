@@ -1186,6 +1186,13 @@ export class ParadisBotsService extends Disposable {
 		return this.homeFile(botId, (homes, bot) => homes.writeTemplateSkill(bot, templateId));
 	}
 
+	/** 構造化した会話へ渡す Bot のモデルと effort の雛形の解決（ターミナルの経路と同じ。雛形が無ければ undefined）。 */
+	chatLaunchFlags(botId: string): { readonly model: string; readonly effort: string } | undefined {
+		const bot = this.getBot(botId);
+		const template = bot !== undefined ? this.agentTemplate?.(bot.agent) : undefined;
+		return bot !== undefined && template !== undefined ? paradisResolveAgentLaunchFlags(template, { modelId: bot.modelId, effortId: bot.effortId }) : undefined;
+	}
+
 	/** Bot の機能（`paradis.bots.enabled`）がオンか。 */
 	botsEnabled(): boolean {
 		return this.enabled();

@@ -403,6 +403,24 @@ suite('Paradis bots page overlay', () => {
 		]);
 	});
 
+	test('設定: 構造化した会話は Claude Code の Bot だけに出し、オンにするときだけ「試験中・規約の確認が済むまで」を確かめてから当てる', async () => {
+		const { container, page, calls, confirms } = setup();
+		page.setInstance(1);
+		await settle();
+		tab(container, 3);
+		await settle();
+		const switches = () => [...container.querySelectorAll('.paradis-bot-settings [role="switch"]')] as HTMLElement[];
+		const labels = switches().map(element => element.getAttribute('aria-label'));
+		switches()[3].click();
+		await settle();
+		await settle();
+		assert.deepStrictEqual([labels.slice(0, 4), calls, confirms.map(confirmation => [confirmation.primaryButton, String(confirmation.detail).includes('規約'), String(confirmation.detail).includes('その会話の間だけ')])], [
+			['動かす', 'ピン留め', 'GitHub を見張る', '構造化した会話'],
+			['update {"structuredChat":true}'],
+			[['構造化して受け取る', true, true]],
+		]);
+	});
+
 	test('設定: 変えられなかったらスイッチを台帳の値へ戻して理由を出す', async () => {
 		const { container, page, calls, warnings, updateFails } = setup();
 		updateFails.value = true;
@@ -417,7 +435,8 @@ suite('Paradis bots page overlay', () => {
 		assert.deepStrictEqual([calls, warnings, switches().map(element => element.getAttribute('aria-checked'))], [
 			['update {"pinned":true}'],
 			['Bot を変えられませんでした: disk full'],
-			['true', 'false', 'false'],
+			// 動かす・ピン留め・GitHub・構造化した会話（Claude Code の Bot だけに出る）
+			['true', 'false', 'false', 'false'],
 		]);
 	});
 

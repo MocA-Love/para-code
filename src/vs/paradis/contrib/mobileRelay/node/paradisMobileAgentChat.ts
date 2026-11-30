@@ -89,7 +89,7 @@ import { PARADIS_AGENT_SETTINGS_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_ANSWER_ON_PC_
 import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
 import { paradisAntigravityApprovalCardInput } from '../../agentBrowser/common/paradisAntigravityApproval.js';
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
-import { IParadisStructuredAgentRequest, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
+import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
@@ -4403,13 +4403,37 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 構造化した会話（ペインを持たない子）が制御の通り道で受けた許可・計画の確認を、そのトークンの会話のカードにする
 		// （paradisStructuredAgentRequests.ts）。答えは answerAgentChatApproval から要求 id へ返す
 		this._register(paradisStructuredAgentRequests.onDidAdd(request => this.showStructuredRequest(request)));
-		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, toolUseId }) => {
+		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, id, toolUseId, kind }) => {
 			const tailer = this.tailers.get(token);
-			if (tailer !== undefined) {
+			if (tailer === undefined) {
+				return;
+			}
+			if (kind === 'question') {
+				tailer.clearPendingQuestions(id);
+			} else {
 				tailer.markApprovalAnswered(toolUseId);
 				this.settleLiveAfterApprovalAnswered(token);
 			}
 		}));
+		// 構造化した会話はペインも画面の番号も持たないので、会話を持つ側が知らせた記録の場所を写しの元にする
+		this._register(paradisStructuredAgentRequests.onDidPublishSession(session => this.bindStructuredSession(session)));
+	}
+
+	/** 構造化した会話の記録を、そのトークンの会話の写しの元にする（hook が先に同じ会話を結んでいれば何もしない）。 */
+	private bindStructuredSession(session: IParadisStructuredAgentSession): void {
+		if (!paradisStructuredAgentPanes.has(session.token)) {
+			return;
+		}
+		const previous = this.paneSessions.get(session.token);
+		if (previous?.transcriptPath === session.transcriptPath && previous.sessionId === session.sessionId) {
+			return;
+		}
+		if (previous !== undefined) {
+			this.disposeTailer(session.token);
+		}
+		const info: IPaneSessionInfo = { token: session.token, agent: session.agent, transcriptPath: session.transcriptPath, sessionId: session.sessionId };
+		this.bindPaneSession(info, previous);
+		this.ensureEagerTailer(session.token, info);
 	}
 
 	/**
@@ -4419,12 +4443,20 @@ export class ParadisMobileAgentChat extends Disposable {
 	 */
 	private showStructuredRequest(request: IParadisStructuredAgentRequest): void {
 		const tailer = this.tailers.get(request.token);
-		if (tailer === undefined || request.kind === 'question') {
+		if (tailer === undefined) {
 			return;
 		}
-		const choices: readonly IParadisAgentApprovalChoice[] = request.canAllowForSession
-			? [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }]
-			: PARADIS_DEFAULT_APPROVAL_CHOICES;
+		if (request.kind === 'question') {
+			// 質問は答えを文として返すだけ（許可の決めは返さない）。群の id を要求 id にして、答えの口から引けるようにする。
+			// モバイルからは答えを返す口が無いので、PC のチャット表示だけに出す
+			tailer.injectLiveQuestions(request.input, true, request.id);
+			return;
+		}
+		const choices: readonly IParadisAgentApprovalChoice[] = request.kind === 'plan'
+			? [{ id: 'yes', label: '計画を進める', tone: 'approve' }, { id: 'no', label: '練り直してもらう', tone: 'deny' }]
+			: request.canAllowForSession
+				? [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }]
+				: PARADIS_DEFAULT_APPROVAL_CHOICES;
 		tailer.injectApprovalRequest(request.toolName, request.input, request.toolUseId, false, undefined, 1, undefined, { choices });
 	}
 
@@ -8781,7 +8813,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (session === undefined || !this.isLiveToken(token)) {
 			return undefined;
 		}
-		const tailer = this.tailers.get(token) ?? (this.terminalIdForToken(token) !== undefined ? this.ensureTailer(token, session) : undefined);
+		const tailer = this.tailers.get(token) ?? (this.terminalIdForToken(token) !== undefined || paradisStructuredAgentPanes.has(token) ? this.ensureTailer(token, session) : undefined);
 		if (tailer === undefined) {
 			return undefined;
 		}
@@ -11661,6 +11693,10 @@ export class ParadisMobileAgentChat extends Disposable {
 		const tokens = new Set<string>();
 		for (const entry of this.paneRegistry.allEntries()) {
 			tokens.add(entry.token);
+		}
+		// 構造化した会話（ペインを持たない子。paradisStructuredAgentPanes.ts）も、身元がある間は生きている
+		for (const token of paradisStructuredAgentPanes.tokens()) {
+			tokens.add(token);
 		}
 		return tokens;
 	}

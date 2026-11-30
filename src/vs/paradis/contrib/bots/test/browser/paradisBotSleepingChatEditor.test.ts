@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisSleepingChatGuide, paradisSleepingChatView } from '../../browser/paradisBotSleepingChatEditor.js';
+import { paradisSleepingChatGuide, paradisSleepingChatView, paradisStructuredQuestionAnswers } from '../../browser/paradisBotSleepingChatEditor.js';
 
 suite('Paradis bot sleeping chat editor', () => {
 
@@ -27,5 +27,19 @@ suite('Paradis bot sleeping chat editor', () => {
 			unreadable: undefined,
 			unreadableGuide: { notice: '前の会話を読めません。話しかけると続きから起きます', sendable: true },
 		});
+	});
+
+	test('構造化した会話の質問の答えは、質問の文 → 選んだ文言（複数は「, 」）・書いた文にする。数が合わない・範囲の外・空の文は送らない', () => {
+		const questions = [
+			{ text: '進め方は?', options: [{ label: '小さく' }, { label: '大きく' }] },
+			{ text: '確かめるもの', options: [{ label: 'テスト' }, { label: '型' }, { label: '見た目' }] },
+			{ text: 'ほかに', options: [] },
+		];
+		assert.deepStrictEqual([
+			paradisStructuredQuestionAnswers(questions, [{ kind: 'option', index: 1 }, { kind: 'multi', indices: [0, 2] }, { kind: 'text', optionCount: 0, text: '急ぎで' }]),
+			paradisStructuredQuestionAnswers(questions, [{ kind: 'option', index: 0 }]),
+			paradisStructuredQuestionAnswers(questions, [{ kind: 'option', index: 5 }, { kind: 'multi', indices: [0] }, { kind: 'text', optionCount: 0, text: 'x' }]),
+			paradisStructuredQuestionAnswers(questions, [{ kind: 'option', index: 0 }, { kind: 'multi', indices: [0] }, { kind: 'text', optionCount: 0, text: '  ' }]),
+		], [{ '進め方は?': '大きく', '確かめるもの': 'テスト, 見た目', 'ほかに': '急ぎで' }, undefined, undefined, undefined]);
 	});
 });
