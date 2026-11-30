@@ -231,7 +231,7 @@ export function paradisBotViewsStringify(views: ReadonlyMap<string, ParadisBotCo
  * 移す・落ちて戻す）とき。
  */
 export function paradisBotUsesStructuredChat(bot: { readonly structuredChat?: boolean; readonly agent: string } | undefined, available: boolean, showsChat: boolean, terminalRequested: boolean): boolean {
-	return bot?.structuredChat === true && bot.agent === 'claude' && available && showsChat && !terminalRequested;
+	return bot?.structuredChat === true && (bot.agent === 'claude' || bot.agent === 'codex') && available && showsChat && !terminalRequested;
 }
 
 /**

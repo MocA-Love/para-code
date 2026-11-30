@@ -203,6 +203,7 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 			readStartKey: paradisReadProcessStartKey,
 		},
 		shellEnv: async () => ({ ...process.env, ...await structuredShellEnv.getEnv() }),
+		codexConfigValues: () => service.codexChatConfigValues(),
 	}, accessor.get(ILogService)));
 	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service, structuredChats));
 	shared = service;

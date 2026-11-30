@@ -283,8 +283,13 @@ export function paradisBotLaunchApprovalFlags(agent: string, registration: Parad
 	if (agent !== 'codex') {
 		return undefined;
 	}
-	const values = paradisCodexBrowserConfigValues(registration, browserUrl, PARADIS_BOT_CHAT_APPROVAL_TOOLS.map(tool => `mcp_servers.para-browser.tools.${tool}.approval_mode=approve`));
+	const values = paradisBotChatCodexConfigValues(registration, browserUrl);
 	return values.length > 0 ? values.map(value => `-c '${value}'`).join(' ') : undefined;
+}
+
+/** Codex の会話に `-c` で渡す設定の値（para-browser の登録と Bot の道具の前もっての許可）。構造化した会話も同じ値を使う。 */
+export function paradisBotChatCodexConfigValues(registration: ParadisCodexBrowserRegistration = { kind: 'everywhere' }, browserUrl?: string): readonly string[] {
+	return paradisCodexBrowserConfigValues(registration, browserUrl, PARADIS_BOT_CHAT_APPROVAL_TOOLS.map(tool => `mcp_servers.para-browser.tools.${tool}.approval_mode=approve`));
 }
 
 /** 見回りのペインで使える Bot の道具（読む道具と提案、受け箱を読む道具だけ。項目は書かない・伝言は送らない）。 */

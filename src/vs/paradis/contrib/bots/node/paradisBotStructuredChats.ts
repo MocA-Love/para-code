@@ -6,9 +6,11 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-// Bot ごとの構造化した会話（paradisBotStructuredClaude.ts）を持つ役。shared process に 1 つ。
+// Bot ごとの構造化した会話（Claude Code は paradisBotStructuredClaude.ts、Codex は paradisBotStructuredCodex.ts）を持つ役。
+// shared process に 1 つ。
 //
-// - 起こすのは、Bot の設定で「構造化して受け取る」（`structuredChat`。既定はオフ）を選んだ Claude Code の Bot の会話だけ（D1・D4・D5）。
+// - 起こすのは、Bot の設定で「構造化して受け取る」（`structuredChat`。既定はオフ）を選んだ Claude Code・Codex の Bot の会話だけ
+//   （D1・D3・D4・D5）。
 //   見回り・定期実行は今のターミナルの経路のまま
 // - 身元は ParadisBotsService.registerStructuredChild（#1293）で登録し、子の終わりで外れる
 // - 止める役（#1293 で 2 本目に回したもの）: 何もしないまま 30 分（眠る。次は同じ会話の id で続ける）、Bot を消した・止めた・
@@ -25,7 +27,8 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { ParadisStructuredAgentRequests, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { PARADIS_BOT_IDLE_STOP_MS } from '../common/paradisBotsApi.js';
-import { IParadisStructuredClaudeDeps, IParadisStructuredClaudeLaunch, IParadisStructuredClaudeRequest, ParadisStructuredClaudeSession, paradisStructuredClaudeModelOptions } from './paradisBotStructuredClaude.js';
+import { IParadisStructuredClaudeDeps, IParadisStructuredClaudeHandlers, IParadisStructuredClaudeLaunch, IParadisStructuredClaudeRequest, ParadisStructuredClaudeSession, paradisStructuredClaudeModelOptions } from './paradisBotStructuredClaude.js';
+import { ParadisStructuredCodexSession, paradisStructuredCodexModelOptions } from './paradisBotStructuredCodex.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 import { paradisBotPaneTokenHash } from './paradisBotPanes.js';
 
@@ -38,6 +41,10 @@ export interface IParadisBotStructuredChatsOptions {
 	readonly shellEnv: () => Promise<NodeJS.ProcessEnv>;
 	/** 利用者の `claude` を探す（既定は PATH から）。 */
 	readonly findClaude?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+	/** 利用者の `codex` を探す（既定は PATH から）。 */
+	readonly findCodex?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+	/** Codex の会話に `-c` で渡す設定（para-browser の登録と Bot の道具の前もっての許可。ターミナルの経路と同じ値）。 */
+	readonly codexConfigValues?: () => Promise<readonly string[]>;
 	readonly requests?: ParadisStructuredAgentRequests;
 	readonly idleMs?: number;
 	/** 起こしてすぐ終わったかを見る時間（テストで短くする）。 */
@@ -48,7 +55,16 @@ export interface IParadisBotStructuredChatsOptions {
 }
 
 /** PATH から利用者の `claude` を探す（Windows の .cmd は Agent SDK の起こし方では動かないので、今は探さない）。 */
-export async function paradisFindClaudeExecutable(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+export function paradisFindClaudeExecutable(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+	return paradisFindAgentExecutable(env, 'claude');
+}
+
+/** PATH から利用者の `codex` を探す（Windows の .cmd は今は探さない）。 */
+export function paradisFindCodexExecutable(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+	return paradisFindAgentExecutable(env, 'codex');
+}
+
+async function paradisFindAgentExecutable(env: NodeJS.ProcessEnv, name: string): Promise<string | undefined> {
 	if (process.platform === 'win32') {
 		return undefined;
 	}
@@ -56,7 +72,7 @@ export async function paradisFindClaudeExecutable(env: NodeJS.ProcessEnv): Promi
 		if (dir.length === 0) {
 			continue;
 		}
-		const candidate = join(dir, 'claude');
+		const candidate = join(dir, name);
 		try {
 			await fs.access(candidate, fs.constants.X_OK);
 			return candidate;
@@ -67,10 +83,13 @@ export async function paradisFindClaudeExecutable(env: NodeJS.ProcessEnv): Promi
 	return undefined;
 }
 
+/** 構造化した会話（Claude Code・Codex で同じ口）。 */
+type ParadisStructuredSession = ParadisStructuredClaudeSession | ParadisStructuredCodexSession;
+
 interface IChat {
 	readonly botId: string;
 	readonly token: string;
-	readonly session: ParadisStructuredClaudeSession;
+	readonly session: ParadisStructuredSession;
 	lastActiveAt: number;
 }
 
@@ -140,10 +159,10 @@ export class ParadisBotStructuredChats extends Disposable {
 		this._register(toDisposable(() => process.removeListener('exit', onExit)));
 	}
 
-	/** その Bot の会話を構造化して起こすか（Bot の設定で選んだ Claude Code の Bot だけ）。 */
+	/** その Bot の会話を構造化して起こすか（Bot の設定で選んだ Claude Code・Codex の Bot だけ）。 */
 	selected(botId: string): boolean {
 		const bot = this.service.getBot(botId);
-		return bot !== undefined && bot.structuredChat === true && bot.agent === 'claude' && !bot.paused && bot.preserved === undefined;
+		return bot !== undefined && bot.structuredChat === true && (bot.agent === 'claude' || bot.agent === 'codex') && !bot.paused && bot.preserved === undefined;
 	}
 
 	/** 構造化した会話が開いているか。 */
@@ -158,7 +177,7 @@ export class ParadisBotStructuredChats extends Disposable {
 	async start(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: ParadisBotStructuredChatRefusal }> {
 		const bot = this.service.getBot(botId);
 		if (bot === undefined || !this.selected(botId)) {
-			return { ok: false, reason: bot !== undefined && bot.agent !== 'claude' ? 'not_claude' : 'not_selected' };
+			return { ok: false, reason: bot !== undefined && bot.agent !== 'claude' && bot.agent !== 'codex' ? 'not_claude' : 'not_selected' };
 		}
 		if (this.isOpen(botId)) {
 			return { ok: false, reason: 'in_use' };
@@ -167,7 +186,8 @@ export class ParadisBotStructuredChats extends Disposable {
 		this.stopWhileStarting.delete(botId);
 		try {
 			const env = await this.options.shellEnv();
-			const executable = await (this.options.findClaude ?? paradisFindClaudeExecutable)(env);
+			const codex = bot.agent === 'codex';
+			const executable = codex ? await (this.options.findCodex ?? paradisFindCodexExecutable)(env) : await (this.options.findClaude ?? paradisFindClaudeExecutable)(env);
 			if (executable === undefined) {
 				return { ok: false, reason: 'no_claude' };
 			}
@@ -191,43 +211,36 @@ export class ParadisBotStructuredChats extends Disposable {
 			const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
 			const previous = this.service.chatSessionOf(botId);
 			const flags = this.service.chatLaunchFlags(botId);
-			const modelOptions = paradisStructuredClaudeModelOptions(flags);
-			if ((flags?.model.trim() && modelOptions.model === undefined) || (flags?.effort.trim() && modelOptions.effort === undefined)) {
-				// 手で直した雛形の値（引用符で囲んだものなど）は、ターミナルでは効いても SDK へは渡さない。黙って既定にしないよう残す
-				this.logService.info('[ParadisBots] the model or effort of the agent template is not in the form "--model x" / "--effort y", so the structured chat uses the default');
-			}
-			const launch: IParadisStructuredClaudeLaunch = {
-				executable,
-				cwd: home.value.folder,
-				env,
-				...(previous !== undefined && previous.agent === 'claude' ? { resume: previous.sessionId } : {}),
-				...(bot.permissionId === 'skip-permissions' ? { permissionMode: 'bypassPermissions' as const } : {}),
-				// Bot のモデルと effort（ターミナルの経路と同じ雛形の解決。#1294 の L2）
-				...modelOptions,
-				...(home.value.instructions !== undefined && home.value.instructions.trim().length > 0 ? { appendSystemPrompt: home.value.instructions } : {}),
-			};
+			const resume = previous !== undefined && previous.agent === bot.agent ? previous.sessionId : undefined;
+			const cwd = home.value.folder;
 			const requestStore = new DisposableStore();
-			let session: ParadisStructuredClaudeSession | undefined;
-			try {
-				session = await ParadisStructuredClaudeSession.open(launch, identity, this.options.sessionDeps, {
+			let session: ParadisStructuredSession | undefined;
+			const handlers: IParadisStructuredClaudeHandlers = {
 					// 答えは要求を出したこの会話へ返す（Bot の今の会話を引き直さない）
 					onRequest: request => this.onRequest(botId, token, request, () => session),
 					onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
 					onMessage: () => this.touch(botId),
 					// 会話の記録の場所を、会話の写し（吹き出し・カード）の元として知らせる
-					onSessionId: (sessionId, cwd) => {
+					// Codex は会話の記録（rollout）の場所を thread の応えで受け取る（無い版では hook が結ぶ）
+					onSessionId: (sessionId, location) => {
 						if (/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(sessionId)) {
-							// ターミナルの経路へ移す・落ちて戻す・眠った後に続けるときに、同じ会話を `--resume` する
+							// ターミナルの経路へ移す・落ちて戻す・眠った後に続けるときに、同じ会話を `--resume`（Codex は `resume`）する
 							this.service.noteStructuredChatSession(botId, sessionId);
+							if (codex) {
+								if (location !== undefined) {
+									requestStore.add(this.requests.publishSession({ token, agent: 'codex', sessionId, transcriptPath: location }));
+								}
+								return;
+							}
 							const configDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(env.HOME ?? homedir(), '.claude');
-							const transcriptPath = join(configDir, 'projects', paradisClaudeProjectSlug(cwd ?? launch.cwd), `${sessionId}.jsonl`);
+							const transcriptPath = join(configDir, 'projects', paradisClaudeProjectSlug(location ?? cwd), `${sessionId}.jsonl`);
 							requestStore.add(this.requests.publishSession({ token, agent: 'claude', sessionId, transcriptPath }));
 						}
 					},
 					onAuthFailure: () => {
 						// 止めた後は、ターミナルの経路で同じ会話を起こす（ログインの画面をターミナルで出す）
 						this.fallbacks.set(botId, 'signIn');
-						this.logService.warn('[ParadisBots] Claude Code refused the structured chat with a sign-in or permission error (401/403 or a login message); it was stopped');
+						this.logService.warn(`[ParadisBots] ${codex ? 'Codex' : 'Claude Code'} refused the structured chat with a sign-in error; it was stopped`);
 					},
 					onExit: exit => {
 						if (this.chats.get(botId)?.token === token) {
@@ -241,7 +254,34 @@ export class ParadisBotStructuredChats extends Disposable {
 						}
 						this.service.notifyStructuredChatChanged();
 					},
-				}, undefined, this.options.startupGraceMs);
+				};
+			try {
+				if (codex) {
+					// 指示文は専用フォルダの AGENTS.md（cwd）から Codex が読む（ターミナルの経路と同じ）
+					const modelOptions = paradisStructuredCodexModelOptions(flags);
+					session = await ParadisStructuredCodexSession.open({
+						executable, cwd, env,
+						...(resume !== undefined ? { resume } : {}),
+						configValues: await this.options.codexConfigValues?.() ?? [],
+						...(bot.permissionId === 'skip-permissions' ? { bypassApprovals: true } : {}),
+						...modelOptions,
+					}, identity, this.options.sessionDeps, handlers, undefined, this.options.startupGraceMs);
+				} else {
+					const modelOptions = paradisStructuredClaudeModelOptions(flags);
+					if ((flags?.model.trim() && modelOptions.model === undefined) || (flags?.effort.trim() && modelOptions.effort === undefined)) {
+						// 手で直した雛形の値（引用符で囲んだものなど）は、ターミナルでは効いても SDK へは渡さない。黙って既定にしないよう残す
+						this.logService.info('[ParadisBots] the model or effort of the agent template is not in the form "--model x" / "--effort y", so the structured chat uses the default');
+					}
+					const launch: IParadisStructuredClaudeLaunch = {
+						executable, cwd, env,
+						...(resume !== undefined ? { resume } : {}),
+						...(bot.permissionId === 'skip-permissions' ? { permissionMode: 'bypassPermissions' as const } : {}),
+						// Bot のモデルと effort（ターミナルの経路と同じ雛形の解決。#1294 の L2）
+						...modelOptions,
+						...(home.value.instructions !== undefined && home.value.instructions.trim().length > 0 ? { appendSystemPrompt: home.value.instructions } : {}),
+					};
+					session = await ParadisStructuredClaudeSession.open(launch, identity, this.options.sessionDeps, handlers, undefined, this.options.startupGraceMs);
+				}
 			} catch (error) {
 				requestStore.dispose();
 				this.logService.warn('[ParadisBots] could not start a structured chat; use the terminal instead', error instanceof Error ? error.message : String(error));
@@ -265,7 +305,7 @@ export class ParadisBotStructuredChats extends Disposable {
 		}
 	}
 
-	private onRequest(botId: string, token: string, request: IParadisStructuredClaudeRequest, sessionOf: () => ParadisStructuredClaudeSession | undefined): void {
+	private onRequest(botId: string, token: string, request: IParadisStructuredClaudeRequest, sessionOf: () => ParadisStructuredSession | undefined): void {
 		this.touch(botId);
 		const answerer = {
 			answer: (id: string, choice: 'yes' | 'always' | 'no') => {

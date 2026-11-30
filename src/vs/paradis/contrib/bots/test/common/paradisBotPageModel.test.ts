@@ -163,7 +163,7 @@ suite('Paradis bots page', () => {
 		], [false, true, true, true, true]);
 	});
 
-	test('構造化した会話で起こすのは、選んだ Claude Code の Bot で、この版で使え、見出しでターミナルを選んでおらず、ターミナルを頼まれていないときだけ', () => {
+	test('構造化した会話で起こすのは、選んだ Claude Code・Codex の Bot で、この版で使え、見出しでターミナルを選んでおらず、ターミナルを頼まれていないときだけ', () => {
 		const bot = { structuredChat: true, agent: 'claude' };
 		assert.deepStrictEqual([
 			paradisBotUsesStructuredChat(bot, true, true, false),
@@ -173,6 +173,7 @@ suite('Paradis bots page', () => {
 			paradisBotUsesStructuredChat(bot, true, false, false),
 			paradisBotUsesStructuredChat(bot, true, true, true),
 			paradisBotUsesStructuredChat(undefined, true, true, false),
-		], [true, false, false, false, false, false, false]);
+			paradisBotUsesStructuredChat({ ...bot, agent: 'opencode' }, true, true, false),
+		], [true, false, true, false, false, false, false, false]);
 	});
 });
