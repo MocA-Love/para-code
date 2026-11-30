@@ -19,7 +19,8 @@ import { IParadisScheduledRunRequest } from '../../../scheduledRuns/common/parad
 import { ParadisScheduledRunsService } from '../../../scheduledRuns/node/paradisScheduledRunsService.js';
 import { paradisBotLineDiff, paradisBotTidiedMemoryProblem, paradisBotTidyShrinkProblem } from '../../common/paradisBotMemoryTidy.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
-import { paradisBotPatrolToolRefusal } from '../../node/paradisBotManageToolProvider.js';
+import { paradisBotIdeActionRefusal, paradisBotPatrolToolRefusal } from '../../node/paradisBotManageToolProvider.js';
+import { ParadisStructuredAgentPanes } from '../../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { ParadisBotMemorySnapshots } from '../../node/paradisBotMemorySnapshots.js';
 import { ParadisBotMemoryTidyToolProvider } from '../../node/paradisBotMemoryTidyToolProvider.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
@@ -118,6 +119,53 @@ suite('Paradis bot memory tidy-up', () => {
 			snapshots: true,
 			// 作業フォルダには何も写さない（記憶は道具で渡す）
 			prepared: ['id1-task:'],
+		});
+	});
+
+	test('整理のペインと構造化した会話の子（#1294）は両立する: 道具の絞り・制限の印・releasePane がそれぞれに効き、取り違えない', async () => {
+		const userData = join(root, '..', 'userData');
+		await fs.mkdir(paradisBotsDataFolder(userData), { recursive: true });
+		await fs.writeFile(join(paradisBotsDataFolder(userData), 'bots.json'), JSON.stringify({ version: 1, bots: [{ id: 'id1', name: '天気係', folder: 'tenki', agent: 'claude', paused: false, pinned: false, faceColor: 'blue', faceShape: 'blob', createdAt: 1, updatedAt: 1 }] }));
+		let ids = 0;
+		const structuredPanes = store.add(new ParadisStructuredAgentPanes(100, () => false, () => 'structured-child', async () => undefined));
+		const service = store.add(new ParadisBotsService(createParadisBotsFile(userData), createParadisBotItemsFile(userData), store.add(new ParadisHumanAskService()), new NullLogService(), {
+			homes, enabled: () => true, uuid: () => `launch${++ids}`, panesFile: createParadisBotPanesFile(userData),
+			memorySnapshots: new ParadisBotMemorySnapshots(join(root, '..', 'snapshots'), homes),
+			preparePatrol: async () => CLAUDE,
+			agentTemplate: id => ({ id, label: id, command: 'claude {prompt}' }),
+			structuredPanes,
+		}));
+		await service.ready;
+		const bot = service.getBot('id1')!;
+		await homes.ensure(bot);
+		await homes.write(bot, 'MEMORY.md', MEMORY);
+		// 構造化した会話が開いている間に、整理のペインを起こす
+		const child = service.registerStructuredChild('id1', 'chat')!;
+		const childToken = child.env().PARA_CODE_TERMINAL_PANE_ID;
+		const tidy = await service.requestLaunch('id1', 'task', { task: 'tidy' });
+		assert.ok(tidy.ok && service.reportLaunch(tidy.value.launchId, 'pane-tidy'));
+		const provider = new ParadisBotMemoryTidyToolProvider(service, () => true);
+		const context = { classifyCaller: async () => 'pane' } as unknown as IParadisMcpToolCallContext;
+		const isError = (result: unknown) => (result as { isError?: boolean }).isError === true;
+		const refusal = paradisBotPatrolToolRefusal(service);
+		const ide = paradisBotIdeActionRefusal(service);
+		const state = async () => ({
+			tidyPane: [service.isTidyPane('pane-tidy'), service.restrictedBotIdOfPane('pane-tidy'), (await refusal('pane-tidy', 'get_text')) === undefined, (await refusal('pane-tidy', 'bot_memory_tidy_write')) === undefined, (await ide('pane-tidy', 'launch_agent')) !== undefined],
+			child: [service.isTidyPane(childToken), service.restrictedBotIdOfPane(childToken), provider.listTools(childToken).length, (await ide(childToken, 'launch_agent')) !== undefined],
+		});
+		const both = await state();
+		const childWrite = isError(await provider.callTool(childToken, 'bot_memory_tidy_write', { memory: TIDIED }, undefined, context));
+		// ウィンドウの releasePane は子には効かず、整理のペインには効く（整理の控えも消える）
+		service.releasePane(childToken);
+		service.releasePane('pane-tidy');
+		const afterRelease = await state();
+		child.dispose();
+		const afterExit = await state();
+		assert.deepStrictEqual({ both, childWrite, afterRelease, afterExit }, {
+			both: { tidyPane: [true, 'id1', false, true, true], child: [false, 'id1', 0, true] },
+			childWrite: true,
+			afterRelease: { tidyPane: [false, undefined, true, true, false], child: [false, 'id1', 0, true] },
+			afterExit: { tidyPane: [false, undefined, true, true, false], child: [false, undefined, 0, false] },
 		});
 	});
 
