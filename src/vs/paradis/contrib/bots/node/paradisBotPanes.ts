@@ -243,6 +243,12 @@ export class ParadisBotPanes {
 	 */
 	private readonly waived = new Set<string>();
 
+	/**
+	 * 構造化した会話の子のトークン（{@link bindStructured}）。Bot を消した・止めた（{@link releaseBot}）後も、子の本物の終わり
+	 * （{@link release}）まで結び付けと制限の印（見回り・読むだけ）を残す。
+	 */
+	private readonly structured = new Set<string>();
+
 	/** Bot ごとの最後の会話。 */
 	private readonly sessions = new Map<string, IParadisBotChatSessionRecord>();
 
@@ -414,6 +420,7 @@ export class ParadisBotPanes {
 			pane.limited = true;
 		}
 		this.panes.set(token, pane);
+		this.structured.add(token);
 		return botId;
 	}
 
@@ -454,7 +461,8 @@ export class ParadisBotPanes {
 	detachChat(botId: string): boolean {
 		let changed = false;
 		for (const [token, pane] of this.panes) {
-			if (pane.botId === botId && pane.purpose === 'chat') {
+			// 構造化した会話の子はウィンドウのペインではないので、前に出す依頼の応えでは外さない（本物の終わりまで印を残す）
+			if (pane.botId === botId && pane.purpose === 'chat' && !this.structured.has(token)) {
 				this.panes.delete(token);
 				this.detached.set(token, botId);
 				changed = true;
@@ -587,6 +595,7 @@ export class ParadisBotPanes {
 		this.panes.delete(paneToken);
 		this.detached.delete(paneToken);
 		this.waived.delete(paneToken);
+		this.structured.delete(paneToken);
 		const hash = paradisBotPaneTokenHash(paneToken);
 		this.forget(record => record.hash === hash);
 		return botId;
@@ -596,7 +605,7 @@ export class ParadisBotPanes {
 	releaseBot(botId: string): boolean {
 		let changed = false;
 		for (const [token, pane] of this.panes) {
-			if (pane.botId === botId) {
+			if (pane.botId === botId && !this.structured.has(token)) {
 				this.panes.delete(token);
 				changed = true;
 			}

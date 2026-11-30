@@ -264,6 +264,44 @@ suite('Paradis bots service', () => {
 		});
 	});
 
+	test('構造化した会話の子: Bot を消しても、見回りの子と読むだけに制限した子は本物の終わりまで読むだけ・IDE の操作の拒否のまま', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '見張り係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const patrol = h.service.registerStructuredChild(botId, 'patrol')!;
+		const limited = h.service.registerStructuredChild(botId, 'chat', { limited: true })!;
+		const tokens = [patrol.env()[PARADIS_PANE_TOKEN_ENV_VAR], limited.env()[PARADIS_PANE_TOKEN_ENV_VAR]];
+		const ideRefusal = paradisBotIdeActionRefusal(h.service);
+		const patrolRefusal = paradisBotPatrolToolRefusal(h.service);
+		const state = async () => {
+			const rows = [];
+			for (const token of tokens) {
+				rows.push([
+					h.service.isBotPane(token),
+					(await patrolRefusal(token, 'click')) !== undefined,
+					(await patrolRefusal(token, 'fill')) !== undefined,
+					(await patrolRefusal(token, 'take_snapshot')) !== undefined,
+					(await ideRefusal(token, 'launch_agent')) !== undefined,
+					(await h.call(token, 'bot_item_add', { title: 'x' })).error !== undefined,
+				]);
+			}
+			return rows;
+		};
+		const before = await state();
+		assert.ok((await h.service.removeBot(botId)).ok);
+		const removed = await state();
+		patrol.dispose();
+		limited.dispose();
+		const exited = await state();
+		assert.deepStrictEqual({ before, removed, exited }, {
+			before: [[true, true, true, false, true, true], [true, true, true, false, true, true]],
+			removed: [[true, true, true, false, true, true], [true, true, true, false, true, true]],
+			exited: [[false, false, false, false, false, true], [false, false, false, false, false, true]],
+		});
+	});
+
 	test('構造化した会話の子: 会話は 1 つの Bot に 1 つだけ（ペインの会話と互いに断る）。機能がオフでは身元を出さない', async () => {
 		const h = harness(store);
 		await h.service.ready;
