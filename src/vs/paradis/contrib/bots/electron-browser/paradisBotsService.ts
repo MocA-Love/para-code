@@ -20,6 +20,7 @@ import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPane
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, ParadisBotItemStatus } from '../common/paradisBotItems.js';
 import { IParadisBotSuggestion } from '../common/paradisBotSuggestions.js';
+import { IParadisBotWakeClaim, IParadisBotWakeRequest, ParadisBotWakeOutcome } from '../common/paradisBotWake.js';
 import { IParadisBot, IParadisBotPatch, ParadisBotFaceColor, ParadisBotFaceShape } from '../common/paradisBots.js';
 import { EMPTY_PARADIS_BOTS_SNAPSHOT, IParadisBotLaunch, IParadisBotLaunchOptions, IParadisBotRevealRequest, IParadisBotSleepingChat, IParadisBotsService, IParadisBotsSnapshot, IParadisBotStopRequest, PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING, ParadisBotPanePurpose, ParadisBotsServiceResult } from '../common/paradisBotsApi.js';
 
@@ -36,6 +37,7 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 
 	readonly onDidRequestStop: Event<IParadisBotStopRequest>;
 	readonly onDidRequestReveal: Event<IParadisBotRevealRequest>;
+	readonly onDidRequestWake: Event<IParadisBotWakeRequest>;
 
 	private _snapshot: IParadisBotsSnapshot = EMPTY_PARADIS_BOTS_SNAPSHOT;
 	/** shared process の台帳の知らせの購読（設定 {@link PARADIS_BOTS_ENABLED_SETTING} がオンの間だけ持つ）。 */
@@ -51,6 +53,7 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		this.channel = sharedProcessService.getChannel(PARADIS_BOTS_CHANNEL);
 		this.onDidRequestStop = this.channel.listen<IParadisBotStopRequest>('onDidRequestStop');
 		this.onDidRequestReveal = this.channel.listen<IParadisBotRevealRequest>('onDidRequestReveal');
+		this.onDidRequestWake = this.channel.listen<IParadisBotWakeRequest>('onDidRequestWake');
 		// 設定をオフにしたら台帳の購読を外して一覧を空にする（窓を読み直すまで shared process の知らせを受け続けない）。
 		// オンに戻したら購読し直して取り直す
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
@@ -88,6 +91,22 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 
 	get snapshot(): IParadisBotsSnapshot {
 		return this._snapshot;
+	}
+
+	async noteShutdownPanes(paneTokens: readonly string[]): Promise<void> {
+		await this.value<void>('noteShutdownPanes', [paneTokens], undefined);
+	}
+
+	async wakeWindowReady(): Promise<void> {
+		await this.value<void>('wakeWindowReady', [], undefined);
+	}
+
+	claimWake(wakeId: string): Promise<IParadisBotWakeClaim | undefined> {
+		return this.value<IParadisBotWakeClaim | undefined>('claimWake', [wakeId], undefined);
+	}
+
+	async finishWake(wakeId: string, outcome: ParadisBotWakeOutcome): Promise<void> {
+		await this.value<void>('finishWake', [wakeId, outcome], undefined);
 	}
 
 	createBot(input: { readonly name: string; readonly agent: ParadisAgentKind; readonly modelId?: string; readonly effortId?: string; readonly permissionId?: string; readonly faceColor?: ParadisBotFaceColor; readonly faceShape?: ParadisBotFaceShape }, soul?: string): Promise<ParadisBotsServiceResult<IParadisBot>> {
@@ -158,6 +177,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 
 	async notePaneActive(paneToken: string): Promise<void> {
 		await this.value('notePaneActive', [paneToken], undefined);
+	}
+
+	async noteOwnerSpoke(paneToken: string): Promise<void> {
+		await this.value('noteOwnerSpoke', [paneToken], undefined);
 	}
 
 	async reclaimPane(paneToken: string): Promise<void> {

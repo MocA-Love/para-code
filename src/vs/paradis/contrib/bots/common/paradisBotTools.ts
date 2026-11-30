@@ -16,7 +16,7 @@ import { isPlainRecord } from '../../../common/paradisGuards.js';
 import type { IParadisMcpToolDefinition } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 import { PARADIS_BOT_BOARD_ADD_TASK_TOOL } from './paradisBotBoard.js';
 import { PARADIS_BOT_SCHEDULE_ONCE_TOOL } from './paradisBotTimer.js';
-import { PARADIS_BOT_ASK_TOOL, PARADIS_BOT_INBOX_TOOL, PARADIS_BOT_TELL_TOOL } from './paradisBotMessages.js';
+import { PARADIS_BOT_ASK_TOOL, PARADIS_BOT_INBOX_TOOL, PARADIS_BOT_TELL_TOOL, paradisBotMessageCleanText } from './paradisBotMessages.js';
 import { PARADIS_BOT_SUGGESTION_LIMITS } from './paradisBotSuggestions.js';
 import { IParadisBotItem, IParadisBotItemChanges, IParadisBotItemEvent, IParadisBotItemLink, PARADIS_BOT_ITEM_LIMITS, PARADIS_BOT_ITEM_STATUSES, ParadisBotItemStatus, paradisBotItemUndelivered, paradisSanitizeBotItemLink, paradisSanitizeBotItemQuestions } from './paradisBotItems.js';
 
@@ -246,8 +246,8 @@ function normalizePrompt(text: string): string {
 
 /**
  * 起こすときに最初に渡す指示。作った直後なら挨拶させる。眠った会話を続けるときは挨拶しない（もう話したことのある Bot）。
- * それ以外は渡さない（利用者の入力を待つ）。ほかの Bot からの伝言では起こさない（受け箱に入れて未読の数を出すだけ。#1232 の
- * 決め。利用者の居ない所で頼まれたことを実行させない）。
+ * それ以外は渡さない（利用者の入力を待つ）。ほかの Bot の伝言で起こすとき（送り手が `wake` を選んだとき）は、固定の文
+ * （paradisBotMessages.ts の PARADIS_BOT_MESSAGE_WAKE_PROMPT）を `prompt` で渡す。送り手の文は渡さない。
  */
 export function paradisBotFirstPrompt(options: { readonly greet?: boolean; readonly prompt?: string }, resumed: boolean): string | undefined {
 	// 眠った会話の入力欄から話しかけた文は、続けて起こした会話の最初の指示にする
@@ -727,7 +727,9 @@ function iso(time: number): string {
 
 function eventView(event: IParadisBotItemEvent): object {
 	const { toBot: _pending, at, ...rest } = event;
-	return { ...rest, at: iso(at) };
+	// ほかの Bot の伝言を記録したもの（伝言の道具の item）は、受け箱と同じく相手の言葉を <<<bot … >>> で囲んで渡す
+	const fromBot = event.actor === 'system' && event.note !== undefined && event.refs?.some(ref => ref.startsWith('bot:')) === true;
+	return { ...rest, ...(fromBot ? { note: `<<<bot ${paradisBotMessageCleanText(event.note!)} >>>` } : {}), at: iso(at) };
 }
 
 /** 一覧の 1 行。 */

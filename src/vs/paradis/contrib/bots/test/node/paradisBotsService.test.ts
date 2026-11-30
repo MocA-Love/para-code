@@ -23,6 +23,10 @@ import { EMPTY_PARADIS_BOT_PANES_STATE, IParadisBotPanesState, PARADIS_BOT_LAUNC
 import { paradisBotIdeActionRefusal, paradisBotPatrolToolRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotToolProvider } from '../../node/paradisBotToolProvider.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
+import { ParadisStructuredAgentPanes } from '../../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../../agentBrowser/common/paradisAgentBrowser.js';
+import { IParadisPeerProcessProbe, IParadisProcessInfo, paradisClassifyPeer } from '../../../agentBrowser/node/paradisCdpPeerResolver.js';
+import { paradisCallerIsFromConfinedPane } from '../../../agentBrowser/node/paradisConfinedPaneCaller.js';
 import { IParadisBotsJsonFile } from '../../node/paradisBotsStore.js';
 
 /** メモリの保存先。`failing` を立てると書き込みが失敗する。 */
@@ -53,6 +57,8 @@ interface IHarness {
 	readonly clock: { now: number };
 	/** Bot の機能（試験中の設定）。 */
 	readonly settings: { enabled: boolean };
+	/** 構造化した会話の子の身元の表（トークンは `structured-<番号>`）。 */
+	readonly structured: ParadisStructuredAgentPanes;
 	/** 道具を呼び、結果の JSON（失敗なら `error: 文`）を返す。 */
 	call(paneToken: string, name: string, args?: unknown, caller?: ParadisMcpCallerKind | 'none'): Promise<Record<string, unknown>>;
 	/** Bot を作り、ペイン `pane-<名前>` を結び付ける。Bot の id を返す。 */
@@ -68,7 +74,9 @@ function harness(store: Pick<DisposableStore, 'add'>, files?: { botsFile: Memory
 	const hooks = store.add(new Emitter<{ token: string; event: string; observedExit?: true }>());
 	const settings = { enabled: true };
 	let ids = 0;
-	const service = store.add(new ParadisBotsService(botsFile, itemsFile, humanAsk, new NullLogService(), { now: () => clock.now, uuid: () => `id${++ids}`, hookEvents: hooks.event, panesFile, enabled: () => settings.enabled, ...(itemsByteLimit !== undefined ? { itemsByteLimit } : {}), ...(revealTimeoutMs !== undefined ? { revealTimeoutMs } : {}) }));
+	let structuredIds = 0;
+	const structured = store.add(new ParadisStructuredAgentPanes(100, () => false, () => `structured-${++structuredIds}`));
+	const service = store.add(new ParadisBotsService(botsFile, itemsFile, humanAsk, new NullLogService(), { now: () => clock.now, uuid: () => `id${++ids}`, hookEvents: hooks.event, panesFile, enabled: () => settings.enabled, structuredPanes: structured, ...(itemsByteLimit !== undefined ? { itemsByteLimit } : {}), ...(revealTimeoutMs !== undefined ? { revealTimeoutMs } : {}) }));
 	const tools = new ParadisBotToolProvider(service, () => settings.enabled);
 	const context = (caller: ParadisMcpCallerKind): IParadisMcpToolCallContext => ({
 		callOwningWindow: async () => ({ ok: false, error: 'unused' }),
@@ -78,7 +86,7 @@ function harness(store: Pick<DisposableStore, 'add'>, files?: { botsFile: Memory
 		classifyCaller: async () => caller,
 	});
 	return {
-		service, humanAsk, tools, botsFile, itemsFile, panesFile, hooks, clock, settings,
+		service, humanAsk, tools, botsFile, itemsFile, panesFile, hooks, clock, settings, structured,
 		async call(paneToken, name, args, caller = 'pane') {
 			const result = await tools.callTool(paneToken, name, args, undefined, caller === 'none' ? undefined : context(caller)) as { content: { text: string }[]; isError?: boolean };
 			return result.isError ? { error: result.content[0].text } : JSON.parse(result.content[0].text);
@@ -175,6 +183,181 @@ suite('Paradis bots service', () => {
 			forged: { chat: [true, true], patrol: [true, 'patrol', true, true], activity: ['patrolling', 'idle'] },
 			observed: { chat: [false, false], patrol: [false, undefined, false, false] },
 		});
+	});
+
+	// ---- 構造化した会話の子（ペインを持たない claude・codex app-server。paradisStructuredAgentPanes.ts） ----------------
+	// ペインの Bot の上の 2 つのテストと同じ組を、子プロセスの身元で通す
+
+	test('構造化した会話の子: isBotPane・IDE の操作を断る・見回りの読むだけ・Bot の道具が、ペインの Bot と同じに効く。機能をオフにしても外れない', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const chat = h.service.registerStructuredChild(botId, 'chat')!;
+		const patrol = h.service.registerStructuredChild(botId, 'patrol', { limited: true })!;
+		const chatToken = chat.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		const patrolToken = patrol.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		const ideRefusal = paradisBotIdeActionRefusal(h.service);
+		const patrolRefusal = paradisBotPatrolToolRefusal(h.service);
+		const check = async () => ({
+			bot: [h.service.isBotPane(chatToken), h.service.isBotPane(patrolToken), h.service.isBotPane('pane-other')],
+			refused: [
+				(await ideRefusal(chatToken, 'create_terminal')) !== undefined,
+				(await ideRefusal(chatToken, 'launch_agent')) !== undefined,
+				(await ideRefusal(chatToken, 'send_terminal_input')) !== undefined,
+				(await ideRefusal(patrolToken, 'create_terminal')) !== undefined,
+				(await patrolRefusal(patrolToken, 'click')) !== undefined,
+				(await patrolRefusal(chatToken, 'click')) !== undefined,
+				(await ideRefusal('pane-other', 'launch_agent')) !== undefined,
+			],
+		});
+		const on = await check();
+		h.settings.enabled = false;
+		const off = await check();
+		h.settings.enabled = true;
+		// Bot の道具は子のトークンから引く（引数で Bot を名乗らない）。見回りの子は項目を書けない
+		const added = await h.call(chatToken, 'bot_item_add', { title: '子から足した項目' });
+		const patrolAdd = String((await h.call(patrolToken, 'bot_item_add', { title: 'x' })).error).slice(0, 30);
+		assert.deepStrictEqual({ on, off, added, patrolAdd, owners: h.service.listItems().map(item => [item.botId, item.title]), purposes: [h.service.purposeOfPane(chatToken), h.service.purposeOfPane(patrolToken)] }, {
+			on: { bot: [true, true, false], refused: [true, true, true, true, true, false, false] },
+			off: { bot: [true, true, false], refused: [true, true, true, true, true, false, false] },
+			added: { number: 1, status: 'working', last_event: 1 },
+			patrolAdd: 'This is a look-around, which o',
+			owners: [[botId, '子から足した項目']],
+			purposes: ['chat', 'patrol'],
+		});
+		chat.dispose();
+		patrol.dispose();
+	});
+
+	test('構造化した会話の子: 偽の終わり（hook の TerminalExit・SessionEnd・ウィンドウの releasePane）と Bot の削除では外れず、起こした側が見た本物の終わりで外れる', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const child = h.service.registerStructuredChild(botId, 'chat')!;
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.ok(child.attach(500));
+		const ideRefusal = paradisBotIdeActionRefusal(h.service);
+		const state = async () => [h.service.isBotPane(token), (await ideRefusal(token, 'launch_agent')) !== undefined, h.structured.has(token), h.structured.hasPid(500)];
+		const started = await state();
+		// 子のエージェントが自分のトークンで送れるもの（agent-hook の HTTP）と、ウィンドウの口（子のトークンはどのウィンドウも持たない）
+		h.hooks.fire({ token, event: 'SessionEnd' });
+		h.hooks.fire({ token, event: 'TerminalExit' });
+		h.hooks.fire({ token, event: 'TerminalExit', observedExit: true });
+		h.service.releasePane(token);
+		const forged = await state();
+		// Bot を消しても、子が生きている間は制限を残す（子は起こした側が止める）
+		assert.ok((await h.service.removeBot(botId)).ok);
+		const removed = await state();
+		child.dispose();
+		const exited = await state();
+		child.dispose();
+		assert.deepStrictEqual({ started, forged, removed, exited, again: child.attach(600) }, {
+			started: [true, true, true, true],
+			forged: [true, true, true, true],
+			removed: [true, true, true, true],
+			exited: [false, false, false, false],
+			again: false,
+		});
+	});
+
+	test('構造化した会話の子: Bot を消しても、見回りの子と読むだけに制限した子は本物の終わりまで読むだけ・IDE の操作の拒否のまま', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '見張り係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const patrol = h.service.registerStructuredChild(botId, 'patrol')!;
+		const limited = h.service.registerStructuredChild(botId, 'chat', { limited: true })!;
+		const tokens = [patrol.env()[PARADIS_PANE_TOKEN_ENV_VAR], limited.env()[PARADIS_PANE_TOKEN_ENV_VAR]];
+		const ideRefusal = paradisBotIdeActionRefusal(h.service);
+		const patrolRefusal = paradisBotPatrolToolRefusal(h.service);
+		const state = async () => {
+			const rows = [];
+			for (const token of tokens) {
+				rows.push([
+					h.service.isBotPane(token),
+					(await patrolRefusal(token, 'click')) !== undefined,
+					(await patrolRefusal(token, 'fill')) !== undefined,
+					(await patrolRefusal(token, 'take_snapshot')) !== undefined,
+					(await ideRefusal(token, 'launch_agent')) !== undefined,
+					(await h.call(token, 'bot_item_add', { title: 'x' })).error !== undefined,
+				]);
+			}
+			return rows;
+		};
+		const before = await state();
+		assert.ok((await h.service.removeBot(botId)).ok);
+		const removed = await state();
+		patrol.dispose();
+		limited.dispose();
+		const exited = await state();
+		assert.deepStrictEqual({ before, removed, exited }, {
+			before: [[true, true, true, false, true, true], [true, true, true, false, true, true]],
+			removed: [[true, true, true, false, true, true], [true, true, true, false, true, true]],
+			exited: [[false, false, false, false, false, true], [false, false, false, false, false, true]],
+		});
+	});
+
+	test('構造化した会話の子: 会話は 1 つの Bot に 1 つだけ（ペインの会話と互いに断る）。機能がオフでは身元を出さない', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const a = await h.bot('A');
+		const created = await h.service.createBot({ name: 'B', agent: 'codex' });
+		assert.ok(created.ok);
+		const b = created.value.id;
+		const child = h.service.registerStructuredChild(b, 'chat')!;
+		const launchId = h.service.issueLaunch(b, 'chat');
+		const refusals = {
+			paneOpen: h.service.registerStructuredChild(a, 'chat'),
+			childOpen: h.service.registerStructuredChild(b, 'chat'),
+			paneAfterChild: launchId === undefined ? 'not-issued' : h.service.reportLaunch(launchId, 'pane-B'),
+		};
+		h.settings.enabled = false;
+		const disabled = h.service.registerStructuredChild(b, 'patrol');
+		h.settings.enabled = true;
+		child.dispose();
+		const reopened = h.service.registerStructuredChild(b, 'chat');
+		assert.deepStrictEqual({ refusals, disabled, reopened: reopened !== undefined }, {
+			refusals: { paneOpen: undefined, childOpen: undefined, paneAfterChild: false },
+			disabled: undefined,
+			reopened: true,
+		});
+		reopened?.dispose();
+	});
+
+	test('構造化した会話の子: ほかのペインのトークンを名乗った子と孫は断られ、自分のトークンなら子そのものと孫が本人と分かる', async () => {
+		const h = harness(store);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const child = h.service.registerStructuredChild(created.value.id, 'chat')!;
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.ok(child.attach(500));
+		// shared process 100 -> 構造化した claude 500 -> Bash の curl 510。利用者のペインの shell 300 -> エージェント 310
+		const table: Record<number, IParadisProcessInfo> = { 500: { ppid: 100 }, 510: { ppid: 500 }, 300: { ppid: 40 }, 310: { ppid: 300 } };
+		const probe = (peer: number): IParadisPeerProcessProbe => ({ findPeerPids: async () => [peer], readProcess: async pid => table[pid], readTokenFromEnv: async () => undefined });
+		// para-browser のサーバーと同じ並び: ウィンドウのペインのシェルと、PID の分かっている子
+		const shells = [{ token: 'pane-user', shellPid: 300 }, ...h.structured.shells()];
+		const sources = [{ active: () => true, isConfined: async (paneToken: string) => h.service.restrictedBotIdOfPane(paneToken) !== undefined }];
+		const caller = (claimed: string, peer: number) => paradisClassifyPeer(49768, 47286, 100, { ancestorPid: shells.find(shell => shell.token === claimed)?.shellPid }, probe(peer));
+		const impersonation = (claimed: string, peer: number) => paradisCallerIsFromConfinedPane(claimed, shells, sources, ancestorPids => paradisClassifyPeer(49768, 47286, 100, { ancestorPids }, probe(peer)));
+		assert.deepStrictEqual({
+			// 名乗ったトークンの根の子孫か（IDE の操作・Bot の道具の classifyCaller）
+			own: [await caller(token, 500), await caller(token, 510)],
+			stolenByChild: [await caller('pane-user', 510), await impersonation('pane-user', 510), await impersonation('pane-user', 500)],
+			stolenFromChild: await caller(token, 310),
+			ownNotImpersonation: [await impersonation(token, 510), await impersonation('pane-user', 310)],
+		}, {
+			own: ['descendant', 'descendant'],
+			stolenByChild: ['unknown', true, true],
+			stolenFromChild: 'unknown',
+			ownNotImpersonation: [false, false],
+		});
+		child.dispose();
 	});
 
 	test('Needs you → 「聞く・答える」に 1 件 → 回答 → 項目が作業中へ戻る', async () => {

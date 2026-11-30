@@ -137,6 +137,15 @@ suite('Paradis bots band', () => {
 		].map(paradisBotStatusLine), ['眠っています', '眠っています・見回り中', '眠っています', '待機中', '見回り中']);
 	});
 
+	test('ほかの Bot の伝言で起こされた Bot は、作業中・待機中の文に印を添える（止まっている理由・あなたの番があればそちら）', () => {
+		assert.deepStrictEqual([
+			bot('x', 'x', { activity: 'working', wokenByMessage: true }),
+			bot('x', 'x', { activity: 'idle', wokenByMessage: true }),
+			bot('x', 'x', { activity: 'idle', wokenByMessage: true, halt: { kind: 'needsUser' } }),
+			bot('x', 'x', { activity: 'working', wokenByMessage: true, needsYou: 1 }),
+		].map(paradisBotStatusLine), ['作業中（伝言で起こされた）', '待機中（伝言で起こされた）', '操作が要ります', '1 件があなたの番']);
+	});
+
 	test('顔は台帳の形と色、様子は帯の文と同じ順（停止中 → あなたの番 → 活動 → 止まっている理由）で決める', () => {
 		const states = [
 			{ paused: true, needsYou: 1, activity: 'working' },

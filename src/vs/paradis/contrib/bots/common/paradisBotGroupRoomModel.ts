@@ -26,9 +26,13 @@ export function paradisBotGroupRecordHead(record: Pick<IParadisBotGroupRecord, '
  * 記録の 1 行に添える印。Bot 同士の伝言（`asked`・`told`）は受け箱の未読・既読（「まだ読まれていない」「読まれた」）。
  * 読まれる前に宛先が外れた・消えた伝言は「読まれなかった」。あなたの `sent` には付けない。
  */
-export function paradisBotGroupRecordMark(record: Pick<IParadisBotGroupRecord, 'kind' | 'readAt' | 'droppedAt'>): string | undefined {
+export function paradisBotGroupRecordMark(record: Pick<IParadisBotGroupRecord, 'kind' | 'readAt' | 'droppedAt' | 'item'>): string | undefined {
 	if (record.kind === 'sent') {
 		return undefined;
+	}
+	// 受け箱に入れず、宛先の項目に記録した（読まれたかは数えない）
+	if (record.item !== undefined) {
+		return localize('paradis.botGroups.record.item', "項目 #{0} に記録（起こさない）", record.item);
 	}
 	if (record.droppedAt !== undefined) {
 		return localize('paradis.botGroups.record.dropped', "宛先が外れた（消えた）ので読まれなかった");
@@ -36,6 +40,18 @@ export function paradisBotGroupRecordMark(record: Pick<IParadisBotGroupRecord, '
 	return record.readAt !== undefined
 		? localize('paradis.botGroups.record.read', "読まれた")
 		: localize('paradis.botGroups.record.unread', "まだ読まれていない");
+}
+
+/**
+ * 起こす伝言の印。`woke` は起こした（あなたの `sent` では、眠っていた Bot を起こして届けた）、`held` は送り手が起こすのを
+ * 選んだが、宛先が作業中・操作が要る・上限などで起こさず受け箱に入れただけ。起こすのを選ばなかった伝言には付けない。
+ */
+export function paradisBotGroupRecordWakeMark(record: Pick<IParadisBotGroupRecord, 'wake'>): string | undefined {
+	switch (record.wake) {
+		case 'woke': return localize('paradis.botGroups.record.woke', "起こした");
+		case 'held': return localize('paradis.botGroups.record.held', "起こさず受け箱へ");
+		default: return undefined;
+	}
 }
 
 /** 名指しを読めなかったときの文。読めたら undefined。 */

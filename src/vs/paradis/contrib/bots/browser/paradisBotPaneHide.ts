@@ -72,10 +72,24 @@ export function paradisBotDraftAfterInput(previous: boolean, data: string): bool
 		return false;
 	}
 	const text = data
+		// 端末の問い合わせへの応答（OSC 10/11 の色など）・DCS は文字として数えない（出力から打ちかけに見せられないように）
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '')
+		.replace(/\x1bP[^\x1b]*(?:\x1b\\)?/g, '')
 		.replace(/\x1b\[[0-9;?<>]*[ -\/]*[@-~]/g, '')
 		.replace(/\x1bO./g, '')
 		.replace(/\x1b./g, '');
 	return /[^\x00-\x1f\x7f]/.test(text) ? true : previous;
+}
+
+/**
+ * 利用者の入力（`data`）で、入力欄の文が送られたか（文を打った後の Enter、または文と改行がまとめて届いた）。`draftBefore` は
+ * この入力の前に打ちかけがあったか（{@link paradisBotDraftAfterInput}）。許可や選択の画面の Enter だけ（文の無いもの）は数えない。
+ */
+export function paradisBotOwnerSubmitted(draftBefore: boolean, data: string): boolean {
+	if (!/[\r\n]$/.test(data)) {
+		return false;
+	}
+	return draftBefore || paradisBotDraftAfterInput(false, data.replace(/[\r\n]+$/, ''));
 }
 
 /**

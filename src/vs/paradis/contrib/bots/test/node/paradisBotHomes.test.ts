@@ -17,6 +17,7 @@ import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskCh
 import { PARADIS_BOT_CLAUDE_BODY, PARADIS_BOT_GENERATED_BEGIN, PARADIS_BOT_GENERATED_END, paradisBotInstructionName, paradisBotInstructions, paradisBotOwnerFile, paradisMergeBotGeneratedFile, paradisParseBotOwnerFile } from '../../common/paradisBotHome.js';
 import { IParadisBotLaunch } from '../../common/paradisBotsApi.js';
 import { PARADIS_READ_ONLY_MCP_TOOL_NAMES } from '../../../agentBrowser/common/paradisMcpReadOnlyTools.js';
+import { PARADIS_BOT_TEMPLATE_CATALOG, paradisBotTemplateSkillFile } from '../../common/paradisBotTemplates.js';
 import { paradisBotPatrolLaunchArgs } from '../../common/paradisBotTools.js';
 import { ParadisBotHomeError, ParadisBotHomes, PARADIS_BOT_HOME_FILE_LIMIT } from '../../node/paradisBotHomes.js';
 import { ParadisBotsChannel } from '../../node/paradisBotsChannel.js';
@@ -227,6 +228,20 @@ suite('Paradis bot homes', () => {
 			outsideEmpty: [],
 			otherSoul: false,
 		});
+	});
+
+	test('スキルの付くテンプレートはどれも、別々の Bot の専用フォルダに置ける', async () => {
+		const templates = PARADIS_BOT_TEMPLATE_CATALOG.filter(template => template.skill !== undefined);
+		const placed: string[] = [];
+		for (const [index, template] of templates.entries()) {
+			const bot = { id: `t${index}`, name: template.name, folder: `template-${index}` };
+			const home = await homes.ensure(bot, `# ${template.name}\n`);
+			const installed = await homes.writeTemplateSkill(bot, template.id);
+			const claude = await fs.readFile(join(home, '.claude', 'skills', installed, 'SKILL.md'), 'utf8');
+			const agents = await fs.readFile(join(home, '.agents', 'skills', installed, 'SKILL.md'), 'utf8');
+			placed.push(`${template.id}:${installed}:${claude === agents && claude === paradisBotTemplateSkillFile(template.skill!)}`);
+		}
+		assert.deepStrictEqual(placed, templates.map(template => `${template.id}:${template.skill!.name}:true`));
 	});
 
 	test('テンプレートのスキルと同じ名前のスキルが既にあれば、どちらの置き場にも書かずに断り、人格メモに節を足さない', async () => {
