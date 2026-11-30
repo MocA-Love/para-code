@@ -316,6 +316,11 @@ export interface IParadisBotsService {
 	 */
 	notePaneActive(paneToken: string): Promise<void>;
 	/**
+	 * 利用者がその Bot の会話のペインで発言を送った（Para Code が伝言で起こすときの決まった文は除く）。持ち主が起点の新しい番として、
+	 * 起こし合いの深さを外す。Bot の会話のペインでなければ何もしない。
+	 */
+	noteOwnerSpoke(paneToken: string): Promise<void>;
+	/**
 	 * Bot のペインを閉じた（ウィンドウを再読み込みする前に、隠したペインを閉じる）。シェルの終わりの知らせ（TerminalExit）は
 	 * 再読み込みの間に届かないことがあるので、ウィンドウから先に結び付けを外す。会話の控えは残るので「眠っています」になる。
 	 */

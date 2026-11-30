@@ -212,7 +212,11 @@ suite('Paradis bot wake after background work', () => {
 		service.reportLaunch(launch.value.launchId, 'pane-1');
 		hooks.fire({ token: 'pane-1', event: 'UserPromptSubmit', sessionId: SESSION });
 		await service.noteBotBoardTask(botId, 't-second');
+		// hook の Stop（エージェントが偽れる）では起こされた番の深さは外れない。ペインのプロセスが本当に終わったら外れる
 		hooks.fire({ token: 'pane-1', event: 'Stop', sessionId: SESSION });
+		await service.noteBotBoardTask(botId, 't-after-stop');
+		clock.now += PARADIS_BOT_WAKE_LIMITS.handoffMs;
+		hooks.fire({ token: 'pane-1', event: 'TerminalExit', observedExit: true });
 		await service.noteBotBoardTask(botId, 't-third');
 		const tasks = panesFile.state.boardTasks;
 		assert.deepStrictEqual({
@@ -226,7 +230,7 @@ suite('Paradis bot wake after background work', () => {
 			requests: [botId],
 			mentions: true,
 			leaksSummary: false,
-			depths: [['t-first', 0], ['t-second', 1], ['t-third', 0]],
+			depths: [['t-first', 0], ['t-second', 1], ['t-after-stop', 1], ['t-third', 0]],
 		});
 	});
 

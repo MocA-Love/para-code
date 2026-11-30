@@ -68,7 +68,7 @@ import { PARADIS_BOT_AGENTS_FILE, PARADIS_BOT_MEMORY_FILE, PARADIS_BOT_SOUL_FILE
 import { IParadisBotMemorySnapshot, IParadisBotMemoryUndo, ParadisBotMemorySnapshots } from './paradisBotMemorySnapshots.js';
 import { IParadisBotPanesState, IParadisBotTurnRecord, PARADIS_BOT_PANES_VERSION, PARADIS_BOT_SETUP_STALL_MS, ParadisBotPanes, paradisBotPaneTokenHash } from './paradisBotPanes.js';
 import { IParadisBotWakeClaim, IParadisBotWakeRequest, PARADIS_BOT_WAKE_LIMITS, ParadisBotWakeOutcome, paradisBotWakeDepthAfter } from '../common/paradisBotWake.js';
-import { ParadisBotWakeGate, ParadisBotWakeQueue } from './paradisBotWakeQueue.js';
+import { IParadisBotWakeSpent, ParadisBotWakeGate, ParadisBotWakeQueue } from './paradisBotWakeQueue.js';
 import { IParadisBotsJsonFile, IParadisBotsLoaded } from './paradisBotsStore.js';
 import { IParadisBotTranscriptRoots, paradisBotTurnWasCutOff, paradisReadBotSleepingChat } from './paradisBotSleepingChat.js';
 import { paradisClaudeConfigDir, paradisCodexHomes } from '../../agentBrowser/node/paradisAgentHome.js';
@@ -397,6 +397,18 @@ export class ParadisBotsService extends Disposable {
 			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageNow(bot.id))),
 			...(this.githubView.status.state !== 'off' ? { github: this.githubView } : {}),
 		};
+	}
+
+	/**
+	 * 持ち主がその Bot の会話のペインで話しかけた（ウィンドウが、利用者の入力で発言が送られたのを見て知らせる。Para Code が伝言で
+	 * 起こすときの決まった文は除く）。持ち主が起点の新しい番なので、起こし合いの深さを外す。
+	 */
+	noteOwnerSpoke(paneToken: string): void {
+		const botId = this.panes.purposeOf(paneToken) === 'chat' ? this.panes.botOf(paneToken) : undefined;
+		if (botId !== undefined && this.wakeQueue.wokenDepth(botId) !== undefined) {
+			this.wakeQueue.turnEnded(botId);
+			this.changed();
+		}
 	}
 
 	/** ほかの Bot の起こす伝言で起こした（伝言の道具が {@link spendWake} の後に呼ぶ）。帯に印を出す。 */
@@ -1260,6 +1272,10 @@ export class ParadisBotsService extends Disposable {
 		if (botId === undefined) {
 			return;
 		}
+		// 会話のペインのプロセスが本当に終わった（Para Code が見た終わり）: 起こし合いの深さを外す（起こすために閉じたペインは除く）
+		if (purpose === 'chat' && this.panes.tokensOf(botId, { purpose: 'chat' }).length === 0) {
+			this.wakeQueue.paneClosed(botId);
+		}
 		if (purpose === 'patrol') {
 			void this.write(async () => {
 				await this.saveSuggestions(paradisBotSuggestionsRunEnded(this.suggestions, botId));
@@ -1452,8 +1468,9 @@ export class ParadisBotsService extends Disposable {
 	 * `working` は hook を受けた後の、その Bot の会話のペインが作業中か。
 	 */
 	private noteTurn(botId: string, event: string, working: boolean): void {
+		// ターンの終わりの hook では、起こされた番の深さを外さない（hook はエージェントが偽れる。深さを外すのは、持ち主が話しかけた
+		// noteOwnerSpoke・ペインのプロセスの終わり releasePane・時間切れだけ）。ここは再起動の後に続けて起こす印だけを扱う
 		if (TURN_END_EVENTS.has(event)) {
-			this.wakeQueue.turnEnded(botId);
 			if (this.turns.delete(botId)) {
 				this.savePanes();
 			}
@@ -1517,9 +1534,18 @@ export class ParadisBotsService extends Disposable {
 		return this.wakeQueue.check(botId, depth);
 	}
 
-	/** ほかの経路が `botId` を深さ `depth` の番として起こした。1 時間の回数に数え、その番で始めた作業に深さを持たせる。 */
-	spendWake(botId: string, depth: number): void {
-		this.wakeQueue.spend(botId, depth);
+	/**
+	 * ほかの経路が `botId` を深さ `depth` の番として起こすと決めた。起こせたかを待たずに 1 時間の回数に数え、その番で始めた作業に
+	 * 深さを持たせる。起こせなかったと分かったら、返した控えを {@link refundWake} に渡す。
+	 */
+	spendWake(botId: string, depth: number): IParadisBotWakeSpent {
+		return this.wakeQueue.spend(botId, depth);
+	}
+
+	/** {@link spendWake} で数えた 1 回を戻す（窓が起こせなかったと答えたとき）。 */
+	refundWake(spent: IParadisBotWakeSpent): void {
+		this.wakeQueue.refund(spent);
+		this.changed();
 	}
 
 	/** ウィンドウがつながった（起こす依頼の受け手が増えた）。引き受けを待っている依頼を出し直す。 */
