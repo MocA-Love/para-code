@@ -27,6 +27,7 @@ import { ParadisSharedProcessContributions } from '../../../common/paradisProces
 import { paradisWriteFileAtomic } from '../../../node/paradisWriteFileAtomic.js';
 import { onParadisAgentHookEvent } from '../../agentBrowser/node/paradisAgentHookBus.js';
 import {
+	IParadisBotOnceTombstone,
 	IParadisScheduledRunDefinition,
 	IParadisScheduledRunRecord,
 	PARADIS_SCHEDULED_RUNS_CHANNEL,
@@ -148,7 +149,13 @@ export function paradisParseScheduledRunsState(raw: string): IParadisScheduledRu
 			}
 		}
 	}
-	return { version: 1, definitions, runs, lastEvaluatedAt };
+	// 済んで消した一回きりのタイマーの控え（形の違うものは捨てる）
+	const onceTombstones = Array.isArray(parsed.onceTombstones) ? parsed.onceTombstones.filter((value): value is IParadisBotOnceTombstone => isRecord(value)
+		&& typeof value.botId === 'string' && value.botId.length > 0 && value.botId.length <= 200
+		&& typeof value.createdAt === 'number' && Number.isFinite(value.createdAt)
+		&& typeof value.scheduledFor === 'number' && Number.isFinite(value.scheduledFor)
+		&& typeof value.ran === 'boolean').slice(-1000) : [];
+	return { version: 1, definitions, runs, lastEvaluatedAt, ...(onceTombstones.length > 0 ? { onceTombstones } : {}) };
 }
 
 /** 定義の中身の指紋（書き込み時と読み込み時で比べる）。 */

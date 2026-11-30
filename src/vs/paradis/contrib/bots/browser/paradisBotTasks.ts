@@ -273,7 +273,11 @@ export class ParadisBotTasksSection {
 		} else if (view.once !== undefined && view.createdByAgent) {
 			createParadisChip(head, localize('paradis.botTasks.byBot', "Bot が作成"), 'info');
 		}
-		const when = view.once !== undefined ? localize('paradis.botTasks.onceWhen', "一回きり · {0}", paradisBotPatrolTime(view.once.at, now)) : paradisBotPatrolCronLabel(view.cron);
+		const when = view.once !== undefined
+			? view.missed
+				? localize('paradis.botTasks.onceMissed', "一回きり · {0} · 無効のまま時刻を過ぎました（時刻を変えるか消してください）", paradisBotPatrolTime(view.once.at, now))
+				: localize('paradis.botTasks.onceWhen', "一回きり · {0}", paradisBotPatrolTime(view.once.at, now))
+			: paradisBotPatrolCronLabel(view.cron);
 		const next = view.nextRunAt !== undefined && view.once === undefined ? localize('paradis.botTasks.next', "{0} · 次は {1}", when, paradisBotPatrolTime(view.nextRunAt, now)) : when;
 		DOM.append(row, $('.paradis-bot-task-when')).textContent = view.activeRunId !== undefined ? localize('paradis.botTasks.running', "{0} · 実行中", when) : next;
 		// 頼むことと最後の結果は利用者・エージェントの言葉なので、制御文字を落として文字として出す（HTML として描かない）

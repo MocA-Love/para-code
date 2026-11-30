@@ -177,7 +177,64 @@ suite('ParadisScheduledRunsService: bot one-time timers', () => {
 		assert.deepStrictEqual({
 			names: views.map(view => view.name),
 			runs: state.stored!.runs.length,
-		}, { names: ['t2', 't3', 't4', 't5', 't6'], runs: 5 });
+			// 消した 2 件は控えに残る（見送りの回なので 1 日の回数には数えない）
+			tombstones: state.stored!.onceTombstones?.map(tombstone => [tombstone.botId, tombstone.ran]),
+		}, { names: ['t2', 't3', 't4', 't5', 't6'], runs: 5, tombstones: [['b1', false], ['b1', false]] });
+	});
+
+	test('受け持つウィンドウが無い間は、予定から 12 時間まで開始待ちのまま待ち、過ぎたらウィンドウが無かったと見送る', async () => {
+		const { state, service, requests } = setup();
+		await service.whenReady();
+		await service.setBotTask('b1', once(at(2026, 11, 27, 9, 30)));
+		state.now = at(2026, 11, 27, 9, 30);
+		service.tick();
+		state.now = at(2026, 11, 27, 9, 45);
+		service.tick();
+		const waiting = (await service.getBotTasks('b1'))[0].activeRunId !== undefined;
+		state.now = at(2026, 11, 27, 21, 31);
+		service.tick();
+		await service.flush();
+		assert.deepStrictEqual({
+			waiting,
+			resent: requests.length,
+			runs: state.stored?.runs.map(run => [run.status, run.reason]),
+		}, { waiting: true, resent: 2, runs: [['skipped', 'botNoWindow']] });
+	});
+
+	test('消したタイマーの控えも数える: 24 時間に作れる数と、Bot の枠の 1 日の回数', async () => {
+		const now = at(2026, 11, 27, 9, 0);
+		const created = Array.from({ length: 24 }, (_, index) => ({ botId: 'b1', createdAt: now - (index + 1) * MINUTE, scheduledFor: now - index * MINUTE, ran: false }));
+		const ran = Array.from({ length: 100 }, (_, index) => ({ botId: 'b2', createdAt: now - 30 * 60 * MINUTE, scheduledFor: at(2026, 11, 27, 0, 0) + index * MINUTE, ran: true }));
+		const { state, service } = setup(now, { version: 1, definitions: [], runs: [], lastEvaluatedAt: {}, onceTombstones: [...created, ...ran] });
+		await service.whenReady();
+		const tooMany = await service.setBotTask('b1', once(now + 30 * MINUTE));
+		const other = await service.setBotTask('b2', once(now + 30 * MINUTE));
+		state.now = now + 30 * MINUTE;
+		service.tick();
+		await service.flush();
+		assert.deepStrictEqual({
+			tooMany: tooMany.ok,
+			other: other.ok,
+			runs: state.stored?.runs.map(run => [run.status, run.reason]),
+		}, { tooMany: false, other: true, runs: [['skipped', 'botDailyLimit']] });
+	});
+
+	test('無効のまま時刻を過ぎたタイマーは未実行の 5 件に数えず、一覧に時刻を過ぎたと出す', async () => {
+		const { state, service } = setup();
+		await service.whenReady();
+		const now = at(2026, 11, 27, 9, 0);
+		for (let index = 0; index < 5; index++) {
+			await service.setBotTask('b1', once(now + (30 + index) * MINUTE, { enabled: false }));
+		}
+		const whileWaiting = await service.setBotTask('b1', once(now + 60 * MINUTE));
+		state.now = now + 2 * 60 * MINUTE;
+		const afterPast = await service.setBotTask('b1', once(state.now + 60 * MINUTE));
+		const views = await service.getBotTasks('b1');
+		assert.deepStrictEqual({
+			whileWaiting: whileWaiting.ok,
+			afterPast: afterPast.ok,
+			missed: views.map(view => view.missed === true),
+		}, { whileWaiting: false, afterPast: true, missed: [true, true, true, true, true, false] });
 	});
 
 	test('指紋は一回きりの時刻も見分け、一回きりでない定義の指紋は前と同じ', async () => {
@@ -254,6 +311,8 @@ suite('Paradis bot one-time timers: rules', () => {
 		const codex = await provider.callTool('codex', 'bot_schedule_once', { request: '会議', at: '2026-11-27T12:00' }, undefined, context);
 		const patrol = await provider.callTool('patrol', 'bot_schedule_once', { request: '会議', minutes_from_now: 30 }, undefined, context);
 		const paused = await provider.callTool('paused', 'bot_schedule_once', { request: '会議', minutes_from_now: 30 }, undefined, context);
+		const { now: _now, utc_offset: _offset, ...chatRest } = text(chat);
+		assert.deepStrictEqual([typeof _now, typeof _offset, Object.keys(chatRest).length > 0], ['string', 'string', true]);
 		assert.deepStrictEqual({
 			listed: [provider.listTools('chat').length, provider.listTools('patrol').length, provider.listTools('other').length],
 			chat: [text(chat).at, text(chat).enabled],

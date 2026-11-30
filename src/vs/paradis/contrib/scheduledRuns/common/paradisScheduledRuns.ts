@@ -208,6 +208,19 @@ export const PARADIS_BOT_ONCE_MIN_DELAY_MINUTES = 5;
 export const PARADIS_BOT_ONCE_MAX_DELAY_DAYS = 30;
 /** Bot ごとに残す、済んだ一回きりのタイマーの数。 */
 export const PARADIS_BOT_ONCE_KEEP_DONE = 5;
+/** 1 つの Bot が直近 24 時間に作れる一回きりのタイマーの数（済んで消えたものも数える）。 */
+export const PARADIS_BOT_ONCE_MAX_PER_DAY = 24;
+
+/**
+ * 済んで消した一回きりのタイマーの控え（記録の刈り込みで回数の数えから外れないように、記録とは別に持つ）。直近 48 時間だけ残す。
+ * `ran` はその回が 1 日の回数に数える回だったか（見送りは数えない）。
+ */
+export interface IParadisBotOnceTombstone {
+	readonly botId: string;
+	readonly createdAt: number;
+	readonly scheduledFor: number;
+	readonly ran: boolean;
+}
 
 /** 1 つの Bot が持てる定期実行の数。 */
 export const PARADIS_BOT_TASK_MAX_PER_BOT = 10;
@@ -710,6 +723,7 @@ export function paradisCheckRunGuards(
 	now: number,
 	scheduledFor?: number,
 	isBotPatrol?: (definitionId: string) => boolean,
+	extraBotDaily?: (dayStart: number, dayEnd: number) => number,
 ): ParadisScheduledRunReason | undefined {
 	const own = runs.filter(run => run.definitionId === definition.id);
 	// 同時実行と 1 日の回数は、Bot の見回りと利用者の定期実行で別の枠に数える
@@ -737,7 +751,9 @@ export function paradisCheckRunGuards(
 		return 'dailyLimit';
 	}
 	// 全体の 1 日の上限は自動の回だけで数える（手動の回は数えない）
-	if (pool.runs.filter(run => run.trigger !== 'manual' && sameDay(run)).length >= pool.maxDailyTotal) {
+	// Bot の枠は、刈り込みで消した一回きりのタイマーの回（控え）も数える
+	const extra = pool.botPatrol && extraBotDaily !== undefined ? extraBotDaily(dayStart, dayEnd) : 0;
+	if (pool.runs.filter(run => run.trigger !== 'manual' && sameDay(run)).length + extra >= pool.maxDailyTotal) {
 		return pool.botPatrol ? 'botDailyLimit' : 'globalDailyLimit';
 	}
 	const minGap = PARADIS_SCHEDULED_RUN_MIN_INTERVAL_MINUTES * PARADIS_MINUTE_MS;

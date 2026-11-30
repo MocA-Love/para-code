@@ -55,9 +55,12 @@ export function paradisIsBotOnceDefinition(definition: IParadisScheduledRunDefin
 	return paradisIsBotTaskDefinition(definition, botId) && definition.target.botTask?.once !== undefined;
 }
 
-/** まだ走っていない一回きりのタイマーか（上限を数えるのに使う）。 */
-export function paradisIsPendingBotOnce(definition: IParadisScheduledRunDefinition, botId?: string): boolean {
-	return paradisIsBotOnceDefinition(definition, botId) && definition.target.botTask?.once?.done !== true;
+/**
+ * まだ走っていない一回きりのタイマーか（未実行の上限を数えるのに使う）。無効のまま時刻を過ぎたもの（もう走らない）は数えない。
+ */
+export function paradisIsPendingBotOnce(definition: IParadisScheduledRunDefinition, now: number, botId?: string): boolean {
+	const once = definition.target.botTask?.once;
+	return paradisIsBotOnceDefinition(definition, botId) && once !== undefined && once.done !== true && (definition.enabled || once.at > now);
 }
 
 /** 時刻を分の頭へ切り上げる（cron と同じ分の細かさにそろえる）。 */
@@ -157,7 +160,8 @@ export function paradisBotTaskNeedsConfirmation(input: Pick<IParadisBotTaskInput
 export function paradisBotTaskRunsPerDay(definitions: readonly IParadisScheduledRunDefinition[], botId: string, except?: string): number {
 	let total = 0;
 	for (const definition of definitions) {
-		if (definition.enabled && definition.id !== except && paradisIsBotTaskDefinition(definition, botId)) {
+		// 一回きりのタイマーは 1 回で済むので数えない（未実行 5 件と 1 日 24 件で別に抑える）
+		if (definition.enabled && definition.id !== except && paradisIsBotTaskDefinition(definition, botId) && definition.target.botTask?.once === undefined) {
 			const parsed = paradisParseCron(definition.schedule);
 			total += parsed.schedule ? paradisCronRunsPerDay(parsed.schedule) : 0;
 		}
@@ -240,6 +244,8 @@ export interface IParadisBotTaskView {
 	readonly tools: ParadisBotTaskTools;
 	/** エージェント（Bot 自身を含む）が作った。 */
 	readonly createdByAgent?: boolean;
+	/** 一回きりのタイマーが、無効のまま時刻を過ぎた（もう走らない）。 */
+	readonly missed?: boolean;
 	/** エージェントの道具から作り、まだ利用者が一度も有効にしていない。 */
 	readonly agentReviewPending?: boolean;
 	/** 次に走る時刻。無効・門が開いていないときは無し。 */
@@ -273,6 +279,7 @@ export function paradisBotTaskViews(definitions: readonly IParadisScheduledRunDe
 			enabled: definition.enabled,
 			cron: definition.schedule,
 			...(once !== undefined ? { once } : {}),
+			...(once !== undefined && once.done !== true && !definition.enabled && once.at <= now ? { missed: true } : {}),
 			...(definition.createdByAgent ? { createdByAgent: true } : {}),
 			prompt: definition.prompt,
 			tools: definition.target.botTask?.tools ?? 'web',

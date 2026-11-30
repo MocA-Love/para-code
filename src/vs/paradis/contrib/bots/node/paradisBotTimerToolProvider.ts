@@ -94,10 +94,15 @@ export class ParadisBotTimerToolProvider implements IParadisMcpToolProvider {
 		if (!result.ok || result.definition === undefined) {
 			return toolError(result.error ?? 'Para Code could not set the timer.');
 		}
+		const now = this.now();
+		const offset = -new Date(now).getTimezoneOffset();
 		return toolJson({
 			timer: result.definition.id,
 			name: result.definition.name,
 			at: localTime(parsed.value.at),
+			// 会話のエージェントは今の時刻とタイムゾーンを知らないことがあるので、確かめられるように添える
+			now: localTime(now),
+			utc_offset: `${offset >= 0 ? '+' : '-'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`,
 			enabled: result.definition.enabled,
 			note: result.definition.enabled
 				? 'Set. Tell your owner when it will run; they can change or remove it in your settings tab.'
