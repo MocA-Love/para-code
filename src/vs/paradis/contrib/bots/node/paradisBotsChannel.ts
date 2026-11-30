@@ -21,6 +21,7 @@ import { PARADIS_BOT_TASK_TOOLS } from '../../scheduledRuns/common/paradisSchedu
 import { PARADIS_BOT_ITEM_STATUSES } from '../common/paradisBotItems.js';
 import { PARADIS_BOT_PANE_PURPOSES, ParadisBotsServiceResult } from '../common/paradisBotsApi.js';
 import { ParadisBotsService } from './paradisBotsService.js';
+import { PARADIS_BOT_WAKE_OUTCOMES } from '../common/paradisBotWake.js';
 
 const INVALID: ParadisBotsServiceResult<never> = { ok: false, code: 'invalid_argument', message: 'The arguments are not valid.' };
 
@@ -33,6 +34,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 			case 'onDidChange': return this.service.onDidChange as Event<T>;
 			case 'onDidRequestStop': return this.service.onDidRequestStop as Event<T>;
 			case 'onDidRequestReveal': return this.service.onDidRequestReveal as Event<T>;
+			case 'onDidRequestWake': return this.service.onDidRequestWake as Event<T>;
 			default: throw new Error(`Event not found: ${event}`);
 		}
 	}
@@ -139,6 +141,25 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 				return undefined;
 			}
 			case 'requestStop': return id !== undefined && service.requestStop(id);
+			case 'noteShutdownPanes': {
+				const tokens = args.at(0);
+				if (Array.isArray(tokens) && tokens.every(token => typeof token === 'string')) {
+					service.noteShutdownPanes(tokens);
+				}
+				return undefined;
+			}
+			case 'wakeWindowReady': {
+				service.wakeWindowReady();
+				return undefined;
+			}
+			case 'claimWake': return id !== undefined ? service.claimWake(id) : undefined;
+			case 'finishWake': {
+				const outcome = PARADIS_BOT_WAKE_OUTCOMES.find(candidate => candidate === args.at(1));
+				if (id !== undefined && outcome !== undefined) {
+					service.finishWake(id, outcome);
+				}
+				return undefined;
+			}
 			case 'requestReveal': return id !== undefined && service.requestReveal(id);
 			case 'ackReveal': {
 				if (id !== undefined) {

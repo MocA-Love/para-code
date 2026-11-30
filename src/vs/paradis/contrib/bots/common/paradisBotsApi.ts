@@ -16,6 +16,7 @@ import type { ParadisBotTaskTools } from '../../scheduledRuns/common/paradisSche
 import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, IParadisBotItemsState, ParadisBotItemStatus, paradisBotItemCounts } from './paradisBotItems.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
+import type { IParadisBotWakeClaim, IParadisBotWakeRequest, ParadisBotWakeOutcome } from './paradisBotWake.js';
 import { IParadisBot, IParadisBotPatch, ParadisBotFaceColor, ParadisBotFaceShape } from './paradisBots.js';
 
 /**
@@ -264,6 +265,19 @@ export interface IParadisBotsService {
 	 * 切り替えて前に出す。
 	 */
 	readonly onDidRequestReveal: Event<IParadisBotRevealRequest>;
+	/**
+	 * 利用者の操作以外で Bot を起こしてほしい（裏の作業の終わり・再起動の後の続き。common/paradisBotWake.ts）。全ウィンドウへ
+	 * 届く。この PC のウィンドウが {@link claimWake} で引き受け、最初の 1 つだけが文を受け取って起こし、{@link finishWake} で返す。
+	 */
+	readonly onDidRequestWake: Event<IParadisBotWakeRequest>;
+	/** Para Code を終了するので、これらの会話のペインを閉じる（途中のターンは次の起動で続けて起こす）。 */
+	noteShutdownPanes(paneTokens: readonly string[]): Promise<void>;
+	/** このウィンドウが起こす依頼を受けられるようになった（引き受けを待っている依頼を出し直してもらう）。 */
+	wakeWindowReady(): Promise<void>;
+	/** 起こす依頼を引き受ける。ほかのウィンドウが先に引き受けた・もう要らないなら undefined。 */
+	claimWake(wakeId: string): Promise<IParadisBotWakeClaim | undefined>;
+	/** 引き受けた依頼を起こし終えた。 */
+	finishWake(wakeId: string, outcome: ParadisBotWakeOutcome): Promise<void>;
 
 	createBot(input: { readonly name: string; readonly agent: ParadisAgentKind; readonly modelId?: string; readonly effortId?: string; readonly permissionId?: string; readonly faceColor?: ParadisBotFaceColor; readonly faceShape?: ParadisBotFaceShape }, soul?: string): Promise<ParadisBotsServiceResult<IParadisBot>>;
 	updateBot(botId: string, patch: IParadisBotPatch): Promise<ParadisBotsServiceResult<IParadisBot>>;
