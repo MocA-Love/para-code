@@ -427,7 +427,7 @@ class ParadisBotsWindowChannel implements IServerChannel {
 					: result.error === 'launching' ? 'This bot is starting in another Para Code window. Wait for it.'
 						: result.error === 'detached_alive' ? 'The previous agent of this bot may still be running in a pane that did not answer. Ask the user to open that pane or to stop it and start the bot again from Para Code.'
 							: result.error === 'previous_may_appear' ? 'Para Code restarted a moment ago and the previous chat of this bot has not reappeared yet. Try again in about two minutes.'
-							: result.error;
+								: result.error;
 			return { ok: false, error };
 		}
 		return { ok: true, data: { state: result.state } };
