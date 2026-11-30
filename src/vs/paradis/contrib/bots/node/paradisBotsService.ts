@@ -22,6 +22,8 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IParadisHumanAskAnswerRequest, paradisHumanAskKey, paradisSanitizeHumanAskInput } from '../../humanAsk/common/paradisHumanAsk.js';
 import { ParadisHumanAskService } from '../../humanAsk/node/paradisHumanAskChannel.js';
+import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../agentBrowser/common/paradisAgentBrowser.js';
+import { ParadisStructuredAgentPanes, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { paradisBotMessageCleanText } from '../common/paradisBotMessages.js';
 import { PARADIS_BOTS_ASK_OWNER, paradisBotAnswerComment, paradisBotAskId, paradisBotAskInput, paradisBotItemMailText, paradisParseBotAskId } from '../common/paradisBotAsk.js';
 import {
@@ -146,6 +148,21 @@ export interface IParadisBotsServiceOptions {
 	/** Bot のペインを起動するフォルダの親（会話の専用フォルダの親と、見回りのフォルダの親）。 */
 	readonly paneFolderRoots?: readonly string[];
 	readonly codexBrowserRegistration?: () => Promise<{ readonly registration: ParadisCodexBrowserRegistration; readonly url: string | undefined }>;
+	/** 構造化した会話の子の身元の表（テストで差し替える。既定は shared process に 1 つの表）。 */
+	readonly structuredPanes?: ParadisStructuredAgentPanes;
+}
+
+/**
+ * 構造化した会話の子（ペインを持たない `claude`・`codex app-server`）の Bot の身元（{@link ParadisBotsService.registerStructuredChild}）。
+ * 起こす側だけが持つ。ウィンドウの口（paradisBotsChannel.ts）には出さない。
+ */
+export interface IParadisBotStructuredChild {
+	/** 子プロセスに渡す環境変数（トークン）。 */
+	env(): Readonly<Record<string, string>>;
+	/** 起こした子プロセスの PID を載せる（1 回だけ）。断られたら false（その子は動かさない）。 */
+	attach(pid: number): boolean;
+	/** 子プロセスが本当に終わった（起こした側が終了を見た）。Bot の結び付けと制限を外す。 */
+	dispose(): void;
 }
 
 /** 前に出す依頼にウィンドウが応えるのを待つ時間。 */
@@ -193,6 +210,12 @@ export class ParadisBotsService extends Disposable {
 	private readonly forgetPatrol: IParadisBotsServiceOptions['forgetPatrol'];
 	private readonly codexBrowserRegistration: IParadisBotsServiceOptions['codexBrowserRegistration'];
 	private readonly folderRoots: readonly string[];
+	private readonly structuredPanes: ParadisStructuredAgentPanes;
+	/**
+	 * 構造化した会話の子のトークン → Bot の id。外すのは子の本物の終わり（{@link IParadisBotStructuredChild.dispose}）だけで、
+	 * Bot を消した・止めた後も子が生きている間は Bot の制限（{@link restrictedBotIdOfPane}）を残す。
+	 */
+	private readonly structuredChildren = new Map<string, string>();
 
 	/** 読み込みが終わった（壊れたファイルの退避も済んだ）。 */
 	readonly ready: Promise<void>;
@@ -258,6 +281,7 @@ export class ParadisBotsService extends Disposable {
 		this.forgetPatrol = options.forgetPatrol;
 		this.codexBrowserRegistration = options.codexBrowserRegistration;
 		this.folderRoots = options.paneFolderRoots ?? [];
+		this.structuredPanes = options.structuredPanes ?? paradisStructuredAgentPanes;
 		this.wakeQueue = this._register(new ParadisBotWakeQueue({
 			now: this.now,
 			uuid: this.uuid,
@@ -538,6 +562,10 @@ export class ParadisBotsService extends Disposable {
 	 * 設定のオン・オフは見ない（{@link isBotPane} と同じ）。
 	 */
 	restrictedBotIdOfPane(paneToken: string): string | undefined {
+		const structured = this.structuredChildren.get(paneToken);
+		if (structured !== undefined) {
+			return structured;
+		}
 		if (this.restorePane(paneToken)) {
 			this.notify();
 		}
@@ -1258,8 +1286,54 @@ export class ParadisBotsService extends Disposable {
 		}
 	}
 
-	/** ペインが閉じた。見回りのペインなら、その Bot はもう最初の見回りではない。 */
+	/**
+	 * ペインが閉じた。見回りのペインなら、その Bot はもう最初の見回りではない。構造化した会話の子のトークンは、ここ（ウィンドウの
+	 * 知らせと hook のバス）からは外さない。外すのは起こした側が子の終わりを見たとき（{@link registerStructuredChild}）だけ。
+	 */
 	releasePane(paneToken: string): void {
+		if (this.structuredChildren.has(paneToken)) {
+			return;
+		}
+		this.releaseBinding(paneToken);
+	}
+
+	/**
+	 * 構造化した会話の子（ペインを持たない。paradisStructuredAgentPanes.ts）を Bot に結び付け、身元を返す。ペインの起動の報告
+	 * （{@link reportLaunch}）と同じく、その Bot に会話がもう開いている・起動中なら断る（undefined）。shared process の中だけから
+	 * 呼ぶ（ウィンドウの口には出さない）。子のトークンは para-browser の入口でペインのトークンと同じに受けられ、Bot の制限
+	 * （IDE の操作・見回りの読むだけ・ほかのペインのなりすまし）はペインの Bot と同じに掛かる。
+	 */
+	registerStructuredChild(botId: string, purpose: ParadisBotPanePurpose, options: { readonly limited?: boolean } = {}): IParadisBotStructuredChild | undefined {
+		const bot = this.getBot(botId);
+		if (!this.enabled() || bot === undefined || bot.paused || (purpose === 'chat' && this.panes.chatInUse(botId, this.now()) !== undefined)) {
+			return undefined;
+		}
+		const identity = this.structuredPanes.register();
+		const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		if (this.panes.bindStructured(token, botId, purpose, this.now(), bot.agent, options.limited) === undefined) {
+			identity.dispose();
+			return undefined;
+		}
+		this.structuredChildren.set(token, botId);
+		this.notify();
+		let disposed = false;
+		return {
+			env: () => identity.env(),
+			attach: pid => !disposed && identity.attach(pid),
+			dispose: () => {
+				if (disposed) {
+					return;
+				}
+				disposed = true;
+				this.structuredChildren.delete(token);
+				this.releaseBinding(token);
+				identity.dispose();
+			},
+		};
+	}
+
+	/** 結び付けを外す（ペインの終わり・構造化した会話の子の終わり）。 */
+	private releaseBinding(paneToken: string): void {
 		this.idleStopRequested.delete(paneToken);
 		// Para Code の終了以外で閉じた会話のペイン（利用者の kill・閉じたシェル・止める）の途中のターンは、続けて起こさない
 		const closedBot = this.panes.purposeOf(paneToken) === 'chat' ? this.panes.botOf(paneToken) : undefined;

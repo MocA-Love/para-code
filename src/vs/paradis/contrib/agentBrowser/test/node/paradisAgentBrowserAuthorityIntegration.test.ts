@@ -10,7 +10,7 @@ import { EventEmitter } from 'events';
 import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER } from '../../common/paradisAgentGateway.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
-import { IParadisExactBrowserViewDescriptor, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent } from '../../common/paradisAgentBrowser.js';
+import { IParadisExactBrowserViewDescriptor, PARADIS_PANE_TOKEN_ENV_VAR, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent } from '../../common/paradisAgentBrowser.js';
 import { IParadisBindingAuthorityManifest, ParadisBindingAuthority } from '../../common/paradisBindingAuthority.js';
 import { ParadisExactViewBackgroundThrottlingCoordinator } from '../../common/paradisExactViewBackgroundThrottling.js';
 import { ParadisAgentBrowserChannel } from '../../node/paradisAgentBrowserChannel.js';
@@ -28,6 +28,7 @@ import { paradisOpenCodeBridge } from '../../node/paradisOpenCodeBridge.js';
 import { paradisAntigravityApprovalHold } from '../../node/paradisAntigravityApprovalHold.js';
 import { paradisOpenCodeCliRegistry } from '../../node/paradisOpenCodeCliRegistry.js';
 import { ParadisAgentHookOwnership } from '../../node/paradisAgentHookOwnership.js';
+import { paradisStructuredAgentPanes } from '../../node/paradisStructuredAgentPanes.js';
 import { ParadisCodexFrontSessions } from '../../common/paradisCodexFrontSession.js';
 import { PARADIS_CODEX_COMMAND_CENTER_HOOKS, PARADIS_CODEX_COMMAND_CENTER_SESSIONS } from './paradisCodexCommandCenterHooksFixture.js';
 import { PARADIS_CODEX_SUBAGENT_HOOKS, PARADIS_CODEX_SUBAGENT_SESSIONS } from './paradisCodexSubagentHooksFixture.js';
@@ -984,6 +985,62 @@ suite('ParadisAgentBrowser authority integration', () => {
 		return { fixture, connection, send, paneSession, status };
 	}
 
+	test('a structured agent\'s hooks are accepted with its child as the root of the owner check, a process outside it cannot take its token, and nothing is accepted after the child ends', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'user-pane', shellPid: 300 }]));
+		Reflect.set(fixture.service, '_hookSyncGraceSince', Date.now() - 61_000);
+		Reflect.set(fixture.service, '_classifyCaller', async () => 'pane');
+		// shared process（この試験のプロセス）-> 構造化した claude 500 -> サブエージェントの claude 510。利用者のペインの shell 300 -> claude 310
+		Reflect.set(fixture.service, '_hookOwnership', new ParadisAgentHookOwnership({
+			snapshot: async () => new Map([
+				[500, { pid: 500, ppid: process.pid, command: 'claude', startKey: 'structured' }],
+				[510, { pid: 510, ppid: 500, command: 'claude', startKey: 'structured-sub' }],
+				[300, { pid: 300, ppid: 1, command: 'zsh', startKey: 'shell-user' }],
+				[310, { pid: 310, ppid: 300, command: 'claude', startKey: 'user-claude' }],
+			]),
+		}));
+		const child = paradisStructuredAgentPanes.register();
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.ok(child.attach(500));
+		const published: string[] = [];
+		const listener = onParadisAgentHookEvent(event => {
+			if (event.token === token) {
+				published.push(`${event.event}:${event.sessionId ?? '?'}`);
+			}
+		});
+		const send = async (pid: number, event: string, sessionId: string) => {
+			const request = new TestRequest('POST', `/agent-hook?pane=${token}&event=${event}&pid=${pid}`, JSON.stringify({ session_id: sessionId, transcript_path: `/tmp/example/.claude/projects/p/${sessionId}.jsonl` }));
+			const response = new TestResponse();
+			const pending = Reflect.get(fixture.service, '_handleRequest').call(fixture.service, request, response) as Promise<void>;
+			request.emit('data', Buffer.from(request.body));
+			request.emit('end');
+			await pending;
+			return response.statusCode;
+		};
+		try {
+			const statuses = [
+				await send(500, 'SessionStart', 'own'),
+				await send(500, 'UserPromptSubmit', 'own'),
+				// 利用者のペインのエージェントが子のトークン（ps で読める）を名乗る
+				await send(310, 'Stop', 'stolen'),
+			];
+			const shell = (Reflect.get(fixture.service, '_localPaneShell').call(fixture.service, token) as { readonly shellPid: number } | undefined)?.shellPid;
+			child.dispose();
+			const afterExit = await send(500, 'Stop', 'own');
+			assert.deepStrictEqual({ statuses, afterExit, shell, published }, {
+				statuses: [200, 200, 200],
+				afterExit: 404,
+				shell: 500,
+				published: ['SessionStart:own', 'UserPromptSubmit:own'],
+			});
+		} finally {
+			listener.dispose();
+			child.dispose();
+		}
+	});
+
 	test('a Codex pane follows only the conversation on screen when the command center switches conversations (recorded on 0.167.0)', async () => {
 		const { send, paneSession } = await codexPaneFixture();
 		const names: Readonly<Record<string, string>> = { [PARADIS_CODEX_COMMAND_CENTER_SESSIONS.A]: 'A', [PARADIS_CODEX_COMMAND_CENTER_SESSIONS.B]: 'B', [PARADIS_CODEX_COMMAND_CENTER_SESSIONS.OLD]: 'OLD' };
@@ -1867,6 +1924,43 @@ suite('ParadisAgentBrowser authority integration', () => {
 			assert.strictEqual(response.body, expectedBody);
 		}
 		assert.strictEqual(Reflect.get(fixture.service, '_seenTokens').size, 0);
+	});
+
+	test('a structured agent (no pane) is accepted at the MCP ingress only while its child lives, and its PID is the root of the caller checks', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'owned', shellPid: 300 }]));
+		Reflect.set(fixture.service, '_hookSyncGraceSince', Date.now() - 61_000);
+		// 受け付けた直後（ingress の枠）で止める: 429 は入口を通った、404 は知らないトークンとして断った
+		Reflect.set(fixture.service, '_reserveIngressRequest', () => undefined);
+		const handleRequest = Reflect.get(fixture.service, '_handleRequest').bind(fixture.service) as (request: TestRequest, response: TestResponse) => Promise<void>;
+		const status = async (token: string) => {
+			const response = new TestResponse();
+			await handleRequest(mcpRequest(token), response);
+			return response.statusCode;
+		};
+		const localPaneShell = (token: string) => Reflect.get(fixture.service, '_localPaneShell').call(fixture.service, token) as { readonly token: string; readonly shellPid: number } | undefined;
+		const localPaneShells = () => (Reflect.get(fixture.service, '_localPaneShells').call(fixture.service) as { readonly token: string; readonly shellPid: number }[]).map(shell => [shell.token === 'owned' ? 'owned' : 'child', shell.shellPid]);
+		const child = paradisStructuredAgentPanes.register();
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		try {
+			const beforeAttach = { status: await status(token), shell: localPaneShell(token), shells: localPaneShells() };
+			assert.ok(child.attach(500));
+			const lease = fixture.service.captureIngressLease(token)!;
+			const attached = { status: await status(token), current: fixture.service.isIngressLeaseCurrent(lease), shell: localPaneShell(token)?.shellPid, shells: localPaneShells(), paneShells: fixture.paneShells.has(token) };
+			child.dispose();
+			const exited = { status: await status(token), current: fixture.service.isIngressLeaseCurrent(lease), lease: fixture.service.captureIngressLease(token), shell: localPaneShell(token), shells: localPaneShells() };
+			assert.deepStrictEqual({ beforeAttach, attached, exited, owned: await status('owned') }, {
+				// PID を載せる前は入口を通るが、接続元を確かめる根が無い（制限のある道具は unverified で断られる）
+				beforeAttach: { status: 429, shell: undefined, shells: [['owned', 300]] },
+				attached: { status: 429, current: true, shell: 500, shells: [['owned', 300], ['child', 500]], paneShells: false },
+				exited: { status: 404, current: false, lease: undefined, shell: undefined, shells: [['owned', 300]] },
+				owned: 429,
+			});
+		} finally {
+			child.dispose();
+		}
 	});
 
 	test('holds an MCP request for a pane that may not be synced yet instead of rejecting it, and leaves the waiting to the gateway when it came through one', async () => {

@@ -243,6 +243,12 @@ export class ParadisBotPanes {
 	 */
 	private readonly waived = new Set<string>();
 
+	/**
+	 * 構造化した会話の子のトークン（{@link bindStructured}）。Bot を消した・止めた（{@link releaseBot}）後も、子の本物の終わり
+	 * （{@link release}）まで結び付けと制限の印（見回り・読むだけ）を残す。
+	 */
+	private readonly structured = new Set<string>();
+
 	/** Bot ごとの最後の会話。 */
 	private readonly sessions = new Map<string, IParadisBotChatSessionRecord>();
 
@@ -396,6 +402,28 @@ export class ParadisBotPanes {
 		return entry.botId;
 	}
 
+	/**
+	 * 構造化した会話の子（ペインを持たない。paradisStructuredAgentPanes.ts）を結び付ける。発行した番号の報告（{@link report}）と
+	 * 同じ決まりで、もう結び付いているトークンと、その Bot に会話のペインがもうあるときの会話は断る。トークンは子ごとに新しく
+	 * 作るもので、起動し直した後に同じ値で現れることは無いので、保存する結び付け（{@link rememberedPanes}）には書かない。
+	 * 結び付けたら Bot の id、断ったら undefined。
+	 */
+	bindStructured(token: string, botId: string, purpose: ParadisBotPanePurpose, now: number, agent?: string, limited?: boolean): string | undefined {
+		if (token.length === 0 || this.panes.has(token) || this.detached.has(token)) {
+			return undefined;
+		}
+		if (purpose === 'chat' && [...this.panes.values()].some(pane => pane.botId === botId && pane.purpose === 'chat')) {
+			return undefined;
+		}
+		const pane = newPane(botId, purpose, now, agent);
+		if (limited === true) {
+			pane.limited = true;
+		}
+		this.panes.set(token, pane);
+		this.structured.add(token);
+		return botId;
+	}
+
 	/** 起動をやめた（失敗した）番号を捨てる。 */
 	cancel(launchId: string): boolean {
 		return this.pending.delete(launchId);
@@ -433,7 +461,8 @@ export class ParadisBotPanes {
 	detachChat(botId: string): boolean {
 		let changed = false;
 		for (const [token, pane] of this.panes) {
-			if (pane.botId === botId && pane.purpose === 'chat') {
+			// 構造化した会話の子はウィンドウのペインではないので、前に出す依頼の応えでは外さない（本物の終わりまで印を残す）
+			if (pane.botId === botId && pane.purpose === 'chat' && !this.structured.has(token)) {
 				this.panes.delete(token);
 				this.detached.set(token, botId);
 				changed = true;
@@ -566,6 +595,7 @@ export class ParadisBotPanes {
 		this.panes.delete(paneToken);
 		this.detached.delete(paneToken);
 		this.waived.delete(paneToken);
+		this.structured.delete(paneToken);
 		const hash = paradisBotPaneTokenHash(paneToken);
 		this.forget(record => record.hash === hash);
 		return botId;
@@ -575,7 +605,7 @@ export class ParadisBotPanes {
 	releaseBot(botId: string): boolean {
 		let changed = false;
 		for (const [token, pane] of this.panes) {
-			if (pane.botId === botId) {
+			if (pane.botId === botId && !this.structured.has(token)) {
 				this.panes.delete(token);
 				changed = true;
 			}
