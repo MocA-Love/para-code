@@ -166,6 +166,10 @@ export function paradisScheduledRunDefinitionDigest(definition: IParadisSchedule
 		// 定期実行は道具の段も見分ける（外で「読むだけ」から「Bot の権限」へ書き換えたものを有効のまま残さない）
 		if (target.botTask !== undefined) {
 			fields.push('botTask', target.botTask.tools);
+			// 一回きりのタイマーは時刻も見分ける（無いものは前と同じ指紋のまま）
+			if (target.botTask.once !== undefined) {
+				fields.push('once', target.botTask.once.at);
+			}
 		}
 	}
 	return createHash('sha256').update(JSON.stringify(fields)).digest('hex');

@@ -40,6 +40,7 @@ import { ParadisBotGithubToolProvider } from './paradisBotGithubToolProvider.js'
 import { ParadisBotHomes } from './paradisBotHomes.js';
 import { ParadisBotManageToolProvider, paradisBotIdeActionRefusal, paradisBotPatrolToolRefusal } from './paradisBotManageToolProvider.js';
 import { ParadisBotToolProvider } from './paradisBotToolProvider.js';
+import { ParadisBotTimerToolProvider } from './paradisBotTimerToolProvider.js';
 import { ParadisBotMessageToolProvider } from './paradisBotMessageToolProvider.js';
 import { ParadisBotsChannel } from './paradisBotsChannel.js';
 import { ParadisBotsService } from './paradisBotsService.js';
@@ -181,6 +182,14 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 		botsEnabled: enabled,
 		...(scheduledRuns !== undefined ? { scheduleTask: (botId: string, input: unknown) => scheduledRuns.setBotTask(botId, input, true) } : {}),
 	})));
+	// Bot が会話から頼む一回きりのタイマー（定期実行の台帳に、その Bot の「一回きり」として置く）
+	if (scheduledRuns !== undefined) {
+		store.add(paradisRegisterMcpToolProvider(new ParadisBotTimerToolProvider(service, enabled, (botId, input) => scheduledRuns.setBotTask(botId, input, true, { fromBot: true }).then(result => ({
+			ok: result.ok,
+			...(result.error !== undefined ? { error: result.error } : {}),
+			...(result.definition !== undefined ? { definition: { id: result.definition.id, name: result.definition.name, enabled: result.definition.enabled } } : {}),
+		})))));
+	}
 	// スマホへ送る Bot の一覧（PR 16、bots.page.v1）
 	store.add(new ParadisBotsMobileFeed(service, configurationService));
 	// Bot のペインと、Bot が載せたタスクのペインからは、別のペインを起こす・動かす IDE の道具と定期実行の作成を断る

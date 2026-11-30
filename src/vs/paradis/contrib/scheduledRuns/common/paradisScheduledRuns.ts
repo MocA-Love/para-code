@@ -183,7 +183,31 @@ export const PARADIS_BOT_TASK_TOOLS: readonly ParadisBotTaskTools[] = ['web', 'r
 /** Bot の定期実行の中身（定義の `target.botTask`）。 */
 export interface IParadisBotTaskTarget {
 	readonly tools: ParadisBotTaskTools;
+	/** 一回きりのタイマー（「30 分後に知らせて」）。有れば `schedule` の式ではなく、この時刻に 1 回だけ走らせる。 */
+	readonly once?: IParadisBotTaskOnce;
 }
+
+/**
+ * 一回きりのタイマーの中身。走らせた（または見送った）ら `done` にして、定義と記録は残す（結果のカードと「済んだタイマー」の
+ * 一覧が読む）。済んだものは Bot ごとに {@link PARADIS_BOT_ONCE_KEEP_DONE} 件まで残し、古いものから消す。
+ */
+export interface IParadisBotTaskOnce {
+	/** 走らせる時刻（エポックミリ秒。分の頭にそろえる）。 */
+	readonly at: number;
+	/** 走らせた・見送った。 */
+	readonly done?: boolean;
+	/** 走らせた回の記録の id（アプリを閉じて開始待ちのまま取りやめになった回を、開き直したときに走らせ直すのに使う）。 */
+	readonly runId?: string;
+}
+
+/** 1 つの Bot が持てる、まだ走っていない一回きりのタイマーの数。 */
+export const PARADIS_BOT_ONCE_MAX_PENDING_PER_BOT = 5;
+/** 一回きりのタイマーの、今からの最短（分）。 */
+export const PARADIS_BOT_ONCE_MIN_DELAY_MINUTES = 5;
+/** 一回きりのタイマーの、今からの最長（日）。 */
+export const PARADIS_BOT_ONCE_MAX_DELAY_DAYS = 30;
+/** Bot ごとに残す、済んだ一回きりのタイマーの数。 */
+export const PARADIS_BOT_ONCE_KEEP_DONE = 5;
 
 /** 1 つの Bot が持てる定期実行の数。 */
 export const PARADIS_BOT_TASK_MAX_PER_BOT = 10;
