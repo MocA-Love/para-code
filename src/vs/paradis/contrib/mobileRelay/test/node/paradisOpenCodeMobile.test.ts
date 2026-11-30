@@ -10,7 +10,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { paradisOpenCodeBridge } from '../../../agentBrowser/node/paradisOpenCodeBridge.js';
-import { ParadisMobileAgentChat } from '../../node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 
 async function waitFor(condition: () => boolean): Promise<void> {
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -34,7 +34,7 @@ suite('Paradis OpenCode mobile', () => {
 		const sendMessage = sandbox.stub(paradisOpenCodeBridge, 'sendMessage').resolves('accepted');
 		const sent: Record<string, unknown>[] = [];
 		const terminalActions: Uint8Array[] = [];
-		const chat = new ParadisMobileAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), (_mobile, _window, _session, _generation, bytes) => terminalActions.push(bytes), () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), (_mobile, _window, _session, _generation, bytes) => terminalActions.push(bytes), () => { }, new NullLogService());
 		const inbound = (message: Record<string, unknown>) => chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify(message)));
 		const hookBase = { transcriptPath: '/untrusted/payload.db', cwd: '/workspace' };
 		const hook = (token: string, sid: string) => fireParadisAgentHookEvent({ ...hookBase, token, sessionId: sid, event: 'SessionStart', transcriptPath: '/untrusted/payload.db', at: Date.now(), payload: { agent_kind: 'opencode' } });
@@ -108,7 +108,7 @@ suite('Paradis OpenCode mobile', () => {
 			...(reply !== undefined ? [{ id: 'msg_reply', role: 'assistant' as const, kind: 'message' as const, text: reply }] : []),
 		]);
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { epoch: string; messages: readonly { text: string }[] }> };
 		try {
 			chat.setEagerTailing(true);
@@ -163,7 +163,7 @@ suite('Paradis OpenCode mobile', () => {
 		const sendMessage = sandbox.stub(paradisOpenCodeBridge, 'sendMessage').callsFake(() => new Promise(resolve => { finishSend = resolve; }));
 		const permission = sandbox.stub(paradisOpenCodeBridge, 'answerPermission').resolves('unknown');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
 		const inbound = (message: Record<string, unknown>) => chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify(message)));
 		const hook = (event: string, payload: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token: 'pane-a', sessionId: 'ses_alpha', transcriptPath: '/untrusted/payload.db', cwd: '/workspace', event, at: Date.now(), payload: { agent_kind: 'opencode', ...payload }, ...extra });
 		const access = chat as unknown as { tailers: Map<string, { epoch: string; messages: readonly { text: string; kind: string }[]; currentInteraction(): { kind: string; id: string } | null }> };
@@ -216,7 +216,7 @@ suite('Paradis OpenCode mobile', () => {
 			...(reply !== undefined ? [{ id: 'msg_reply', role: 'assistant' as const, kind: 'message' as const, text: reply }] : []),
 		]);
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { epoch: string; messages: readonly { text: string }[] }> };
 		try {
 			chat.setEagerTailing(true);
@@ -259,7 +259,7 @@ suite('Paradis OpenCode mobile', () => {
 		desktopPermission.onFirstCall().rejects(new Error('frontend unavailable'));
 		desktopPermission.onSecondCall().resolves('accepted');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
 		const inbound = (message: Record<string, unknown>) => chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify(message)));
 		const hook = (event: string, payload: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token: 'pane-a', sessionId: 'ses_alpha', transcriptPath: '/untrusted/payload.db', cwd: '/workspace', event, at: Date.now(), payload: { agent_kind: 'opencode', ...payload }, ...extra });
 		const access = chat as unknown as { tailers: Map<string, { epoch: string; messages: readonly { text: string }[]; currentInteraction(): { kind: string; id: string } | null }> };

@@ -15,6 +15,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { paradisHeldApprovalNotifyAction } from '../../common/paradisCodexApprovalHold.js';
 import { ParadisMobileAgentChat } from '../../node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 
 // Codex の承認のカードを待つこと（自動の審査が先に決める）と、モデルが混み合って止まったターンを自動で続けること。
 // rollout の行の形は codex-cli 0.165.0 を偽の API サーバーで動かして写したもの（2026-10-29）。
@@ -73,7 +74,7 @@ async function withCodexHarness(run: (harness: IHarness) => Promise<void>): Prom
 	await writeFile(rollout, line('session_meta', { id: THREAD, cwd: '/workspace', originator: 'codex-tui', cli_version: '0.165.0', source: 'cli' }));
 	const token = 'pane-codex-overload';
 	const actions: Record<string, unknown>[] = [];
-	const chat = new ParadisMobileAgentChat(
+	const chat = createParadisTestAgentChat(
 		() => { },
 		(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 		() => { }, new NullLogService(),
