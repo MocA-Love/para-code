@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisBotGroupDialogProblem, paradisBotGroupMentionProblem, paradisBotGroupRecordHead, paradisBotGroupRecordMark, paradisBotGroupSendSummary } from '../../common/paradisBotGroupRoomModel.js';
+import { paradisBotGroupDialogProblem, paradisBotGroupMentionProblem, paradisBotGroupRecordHead, paradisBotGroupRecordMark, paradisBotGroupRecordWakeMark, paradisBotGroupSendSummary } from '../../common/paradisBotGroupRoomModel.js';
 
 suite('Paradis bot group room model', () => {
 
@@ -47,6 +47,20 @@ suite('Paradis bot group room model', () => {
 			'リリース係・レビュー係 に送りました',
 			'リリース係 に送りました。送れなかった Bot: レビュー係（起動していません）',
 			'送れませんでした: レビュー係（停止中）',
+		]);
+	});
+
+	test('項目へ記録した伝言と、起こす伝言の印', () => {
+		assert.deepStrictEqual([
+			paradisBotGroupRecordMark({ kind: 'told', item: 12 }),
+			paradisBotGroupRecordWakeMark({ wake: 'woke' }),
+			paradisBotGroupRecordWakeMark({ wake: 'held' }),
+			paradisBotGroupRecordWakeMark({}),
+		], [
+			'項目 #12 に記録（起こさない）',
+			'起こした',
+			'起こさず受け箱へ',
+			undefined,
 		]);
 	});
 

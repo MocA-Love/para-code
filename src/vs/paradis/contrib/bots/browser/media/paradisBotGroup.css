@@ -200,6 +200,12 @@
 	color: var(--vscode-textLink-foreground);
 }
 
+/* 伝言で起こした（宛先が利用者の居ない裏で動き出した）ことを、未読とは別の色で示す */
+.paradis-bot-group-room .pbgr-mark.pbgr-wake.woke {
+	border-color: color-mix(in srgb, var(--vscode-editorWarning-foreground) 40%, transparent);
+	color: var(--vscode-editorWarning-foreground);
+}
+
 .paradis-bot-group-room .pbgr-text {
 	flex: 1;
 	min-width: 0;

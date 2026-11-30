@@ -54,6 +54,7 @@ import { clearParadisAgentPaneActivity, clearParadisAgentPaneIssueUrls, firePara
 import { paradisNotifyPreviewFileOpened } from './paradisPreviewFileObservers.js';
 import { paradisSetPaneAgentStatusSource } from './paradisPaneAgentStatusSource.js';
 import { ParadisHookAgentKind, ParadisAgentHookOwnership, paradisHookAgentKindForTranscript } from './paradisAgentHookOwnership.js';
+import { paradisStructuredAgentPanes } from './paradisStructuredAgentPanes.js';
 import { PARADIS_AGENT_HIBERNATION_HOOK_SUPPRESS_MS, PARADIS_AGENT_HIBERNATION_KILL_GRACE_MS, ParadisHibernationResult } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { ParadisCodexFrontSessions } from '../common/paradisCodexFrontSession.js';
 import { paradisCodexRolloutIsSideChat } from './paradisCodexSideChat.js';
@@ -203,6 +204,8 @@ const MAX_BODY_BYTES = PARADIS_AGENT_HOOK_MAX_BODY_BYTES;
 const MAX_EXTERNAL_BINDINGS = PARADIS_EXACT_VIEW_BACKGROUND_THROTTLING_MAX_BINDINGS;
 const MAX_RENDERER_WINDOWS = 4096;
 const MAX_PANE_TOKEN_LENGTH = 200;
+/** 構造化した子（ウィンドウを持たない）を照合の表に並べるときの windowCtx。ウィンドウの ctx とは重ならない。 */
+const STRUCTURED_AGENT_WINDOW_CTX = '\u0000structured-agent';
 const MAX_HOOK_EVENT_LENGTH = 200;
 /** OpenCode のブリッジの持ち主の判定を使い回す時間（プロセス表の控えの 2 秒より長く、pid の再利用より十分短い）。 */
 const OPENCODE_OWNER_VERDICT_TTL_MS = 10_000;
@@ -1051,6 +1054,13 @@ export class ParadisAgentBrowserService extends Disposable {
 		// Bot が、前に出す依頼に応えなかったペインのエージェントがまだ動いているかを聞く（同じ会話を 2 つ起こさないため）
 		setParadisAgentPaneLivenessProbe(token => this._hookOwnership.ownerAlive(token));
 		this._register(toDisposable(() => setParadisAgentPaneLivenessProbe(undefined)));
+		// ペインを持たない構造化した子（paradisStructuredAgentPanes.ts）は、ウィンドウのペインのシェルと同じ PID を根にしない。
+		// 子の本物の終わりで外れたら、ペインの終わりと同じくトークンの状態を片付ける
+		this._register(paradisStructuredAgentPanes.setPidInUse(pid => [...this._paneShells.values()].some(entry => entry.remoteAuthority === undefined && entry.shellPid === pid)));
+		this._register(paradisStructuredAgentPanes.onDidRelease(token => {
+			this._runNonThrowingCleanup('structured-agent-release', () => this._cleanupTokenLocalState(token));
+			this._hookOwnership.clear(token);
+		}));
 		this._portFilePath = join(this._userDataPath, PARADIS_MCP_PORT_FILE_NAME);
 		this._hookSpoolDir = join(this._userDataPath, PARADIS_AGENT_HOOK_SPOOL_DIR_NAME);
 		void paradisOpenCodeCliRegistry.initialize(join(this._userDataPath, PARADIS_OPENCODE_CLI_REGISTRY_FILE_NAME));
@@ -2186,7 +2196,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			|| this._terminalExitedTokens.has(token)) {
 			return undefined;
 		}
-		return this._bindingAuthority.captureOwnedTokenLease(token);
+		// ウィンドウのペインのトークンでなければ、shared process が発行した構造化した子のトークン（paradisStructuredAgentPanes.ts）
+		return this._bindingAuthority.captureOwnedTokenLease(token) ?? paradisStructuredAgentPanes.leaseOf(token);
 	}
 
 	isIngressLeaseCurrent(lease: IParadisAgentBrowserIngressLease): boolean {
@@ -2196,7 +2207,25 @@ export class ParadisAgentBrowserService extends Disposable {
 			&& !this._authorityFaulted
 			&& !this._faultedTokens.has(lease.token)
 			&& !this._terminalExitedTokens.has(lease.token)
-			&& this._bindingAuthority.isOwnedTokenLeaseCurrent(ownerLease);
+			&& (this._bindingAuthority.isOwnedTokenLeaseCurrent(ownerLease) || paradisStructuredAgentPanes.isLeaseCurrent(ownerLease));
+	}
+
+	/**
+	 * 接続元の照合に使う、そのトークンのペインのシェル。ウィンドウが同期したペインに無ければ、構造化した子の PID
+	 * （paradisStructuredAgentPanes.ts。子そのものを根にする）。どちらも無ければ undefined。
+	 */
+	private _localPaneShell(token: string): IPaneShellEntry | undefined {
+		const pane = this._paneShells.get(token);
+		if (pane !== undefined) {
+			return pane;
+		}
+		const structured = paradisStructuredAgentPanes.shellOf(token);
+		return structured?.shellPid !== undefined ? { windowCtx: STRUCTURED_AGENT_WINDOW_CTX, token, shellPid: structured.shellPid } : undefined;
+	}
+
+	/** 照合に使うペインのシェルの一覧（ウィンドウのペインと、PID の分かっている構造化した子）。 */
+	private _localPaneShells(): IPaneShellEntry[] {
+		return [...this._paneShells.values(), ...paradisStructuredAgentPanes.shells().filter(shell => !this._paneShells.has(shell.token)).map(shell => ({ windowCtx: STRUCTURED_AGENT_WINDOW_CTX, ...shell }))];
 	}
 
 	private _requireIngressLease(lease: IParadisAgentBrowserIngressLease): void {
@@ -3862,7 +3891,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!socket || this._port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== this._port) {
 			return 'unverified';
 		}
-		const pane = this._paneShells.get(token);
+		const pane = this._localPaneShell(token);
 		if (!pane) {
 			this._noteCallerUnverified(token, 'pane-not-registered', 0);
 			return 'unverified';
@@ -3938,7 +3967,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
 			return false;
 		}
-		const pids = paradisOtherPaneShellPids(paneToken, this._paneShells.values());
+		const pids = paradisOtherPaneShellPids(paneToken, this._localPaneShells());
 		if (pids.length === 0) {
 			return false;
 		}
@@ -3990,7 +4019,8 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (sources.length === 0 || !socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
 			return false;
 		}
-		const pids = await paradisConfinedShellPids(token, this._paneShells.values(), sources);
+		const shells = this._localPaneShells();
+		const pids = await paradisConfinedShellPids(token, shells, sources);
 		if (pids.length === 0) {
 			return false;
 		}
@@ -4001,7 +4031,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			return hit.result;
 		}
 		const remotePort = socket.remotePort;
-		const result = paradisCallerIsFromConfinedPane(token, this._paneShells.values(), sources,
+		const result = paradisCallerIsFromConfinedPane(token, shells, sources,
 			ancestorPids => paradisClassifyPeer(remotePort, port, process.pid, { ancestorPids }, undefined, { budgetMs: 5_000 }));
 		if (!checks) {
 			checks = new Map();
@@ -4941,7 +4971,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		const reservation = this._reserveIngressRequest(lease.token, 'hook');
 		if (reservation === undefined) { this._sendIngressCapacityRejected(res); return; }
 		try {
-			const pane = this._paneShells.get(lease.token);
+			const pane = this._localPaneShell(lease.token);
 			const caller = await this._classifyCaller(lease.token, req.socket as Socket);
 			// ブリッジ対応の CLI は 400ms ごとに呼ぶ。持ち主の判定（プロセス表の照合）は、同じ登録・同じ pid・同じペインのシェルの間だけ
 			// 短い間使い回す。呼び出し元の照合（`_classifyCaller`）とリースの確認は毎回行う
@@ -5167,7 +5197,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				// 丸ごと 'invalid' で無言に落ち続ける（接続先の会話が一切出ない状態に戻る）。
 				// 素性の分からない発信元として、pid を使わない fail-closed 側の判定へ倒す。
 				// 接続先かどうかはクエリの `host=` だけでなくペインの属性でも見る（`host=` の無い古いスクリプトや偽装）
-				const paneShell = this._paneShells.get(token);
+				const paneShell = this._localPaneShell(token);
 				const hookPid = remoteHostId !== undefined || paneShell?.remoteAuthority !== undefined ? undefined : parsedPid;
 				// ペインのシェルの pid は手元のペインのときだけ渡す（所有者の後継をシェルの子孫に絞る・`claude attach` の会話を
 				// 所有者にする判定に使う。接続先の pid は手元のプロセス表と照合できない）。

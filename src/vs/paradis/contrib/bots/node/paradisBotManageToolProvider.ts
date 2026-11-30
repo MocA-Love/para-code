@@ -57,7 +57,7 @@ const TASK_WRITE_MESSAGE = 'This is a scheduled task that your owner limited to 
  * 見回りの起動の引数（`paradisBotPatrolLaunchArgs`）と同じ一覧で、利用者がエージェントの側で常に許可した書く道具も
  * サーバーの側で断る（見回りは誰も見ていない時間に外の文を読むので、読んだ文に誘導されて書かないように）。
  */
-export function paradisBotPatrolToolRefusal(service: Pick<ParadisBotsService, 'ready' | 'botOfPane' | 'purposeOfPane' | 'isReadOnlyPane' | 'isTidyPane'>): (paneToken: string, toolName: string) => Promise<string | undefined> {
+export function paradisBotPatrolToolRefusal(service: Pick<ParadisBotsService, 'ready' | 'restrictedBotIdOfPane' | 'purposeOfPane' | 'isReadOnlyPane' | 'isTidyPane'>): (paneToken: string, toolName: string) => Promise<string | undefined> {
 	return async (paneToken, toolName) => {
 		// 記憶の整理のペインは、MEMORY.md を読む・書く道具だけを通す（読むだけの道具・見回りの道具も断る）
 		if (service.isTidyPane(paneToken)) {
@@ -67,8 +67,9 @@ export function paradisBotPatrolToolRefusal(service: Pick<ParadisBotsService, 'r
 			return undefined;
 		}
 		await service.ready;
-		// 起動し直した後に初めて現れたペインの結び付けを戻してから、用途を引く
-		if (service.botOfPane(paneToken) === undefined || !service.isReadOnlyPane(paneToken)) {
+		// 起動し直した後に初めて現れたペインの結び付けを戻してから、用途を引く。Bot を消した後も、構造化した会話の子は
+		// 本物の終わりまで結び付けが残るので、Bot の有無ではなく制限の印で見る（#1264 と同じ）
+		if (service.restrictedBotIdOfPane(paneToken) === undefined || !service.isReadOnlyPane(paneToken)) {
 			return undefined;
 		}
 		return service.purposeOfPane(paneToken) === 'patrol' ? PATROL_WRITE_MESSAGE : TASK_WRITE_MESSAGE;

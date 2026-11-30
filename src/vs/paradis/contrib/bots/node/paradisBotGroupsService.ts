@@ -22,10 +22,10 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { ParadisJsonStateWriter } from '../../../node/paradisJsonStateWriter.js';
 import {
 	EMPTY_PARADIS_BOT_GROUPS_STATE, IParadisBotGroup, IParadisBotGroupInput, IParadisBotGroupRecord, IParadisBotGroupRecordInput, IParadisBotGroupsState,
-	PARADIS_BOT_GROUPS_VERSION, ParadisBotGroupsResult, paradisBotGroupAppendRecord, paradisBotGroupCreate, paradisBotGroupForgetBot, paradisBotGroupInbox, paradisBotGroupMarkRead, paradisBotGroupRemove, paradisBotGroupUpdate, paradisParseBotGroupsState,
+	PARADIS_BOT_GROUPS_VERSION, ParadisBotGroupsResult, paradisBotGroupAppendRecord, paradisBotGroupCreate, paradisBotGroupForgetBot, paradisBotGroupInbox, paradisBotGroupMarkRead, paradisBotGroupNoteWake, paradisBotGroupRemove, paradisBotGroupUpdate, paradisParseBotGroupsState,
 } from '../common/paradisBotGroups.js';
 import { IParadisBotGroupsSnapshot } from '../common/paradisBotGroupsApi.js';
-import { IParadisBotGroupsPort, IParadisBotInboxEntry } from '../common/paradisBotMessages.js';
+import { IParadisBotGroupsPort, IParadisBotInboxEntry, ParadisBotMessageWakeOutcome } from '../common/paradisBotMessages.js';
 import { ParadisBotsServiceResult } from '../common/paradisBotsApi.js';
 import { paradisBotsDataFolder } from './paradisBotsStore.js';
 
@@ -166,6 +166,12 @@ export class ParadisBotGroupsService extends Disposable {
 		return this.apply(paradisBotGroupMarkRead(this.state, botId, recordIds, this.now()));
 	}
 
+	/** 起こす伝言の結果を記録に残す（部屋の印）。 */
+	async noteWake(recordId: string, outcome: ParadisBotMessageWakeOutcome): Promise<ParadisBotsServiceResult<IParadisBotGroupRecord>> {
+		await this.ready;
+		return this.apply(paradisBotGroupNoteWake(this.state, recordId, outcome));
+	}
+
 	private async apply<T>(result: ParadisBotGroupsResult<T>): Promise<ParadisBotsServiceResult<T>> {
 		if (!result.ok) {
 			return result;
@@ -192,7 +198,7 @@ export class ParadisBotGroupsService extends Disposable {
  * Bot 同士の伝言の道具（paradisBotMessageToolProvider.ts）へ差し込む口。記録の id は口では文字列で返す。`appendRecord` で
  * 記録した伝言は、そのまま宛先の受け箱に入る（読まれるまで未読）。`inboxOf` で未読を返し、`markRead` で既読にする。
  */
-export function paradisBotGroupsMessagePort(service: Pick<ParadisBotGroupsService, 'ready' | 'groupsOf' | 'appendRecord' | 'inboxOf' | 'markRead'>): IParadisBotGroupsPort {
+export function paradisBotGroupsMessagePort(service: Pick<ParadisBotGroupsService, 'ready' | 'groupsOf' | 'appendRecord' | 'inboxOf' | 'markRead' | 'noteWake'>): IParadisBotGroupsPort {
 	return {
 		groupsOf: async botId => {
 			// 起動の直後に呼ばれても「グループに入っていない」と答えないよう、台帳を読み終えるのを待つ
@@ -200,7 +206,7 @@ export function paradisBotGroupsMessagePort(service: Pick<ParadisBotGroupsServic
 			return service.groupsOf(botId).map(group => ({ id: group.id, memberIds: group.members }));
 		},
 		appendRecord: async (groupId, record) => {
-			const result = await service.appendRecord(groupId, { kind: record.kind, from: record.from, to: [record.to], text: record.text });
+			const result = await service.appendRecord(groupId, { kind: record.kind, from: record.from, to: [record.to], text: record.text, ...(record.item !== undefined ? { item: record.item } : {}) });
 			return result.ok ? { ok: true, recordId: String(result.value.id) } : { ok: false, message: result.message };
 		},
 		inboxOf: botId => service.inboxOf(botId),
@@ -208,6 +214,9 @@ export function paradisBotGroupsMessagePort(service: Pick<ParadisBotGroupsServic
 			const result = await service.markRead(botId, recordIds);
 			// `not_found` は、ほかの呼び出しが先に既読にした（もう受け箱に出ない）ので、既読にできたのと同じ
 			return result.ok || result.code === 'not_found';
+		},
+		noteWake: async (recordId, outcome) => {
+			await service.noteWake(recordId, outcome);
 		},
 	};
 }

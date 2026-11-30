@@ -10,7 +10,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { PARADIS_BOT_ROLE_MAX_LENGTH } from '../../common/paradisBotsBandModel.js';
 import { paradisBotHomeRelativePath, PARADIS_BOT_LIMITS } from '../../common/paradisBots.js';
-import { PARADIS_BOT_TEMPLATE_CATALOG, paradisBotTemplate, paradisBotTemplateDefaultName, paradisBotTemplateSkillFile, paradisBotTemplateSkillPaths, paradisBotTemplateSkillSection, paradisBotTemplateSoul, paradisFilterBotTemplates } from '../../common/paradisBotTemplates.js';
+import { PARADIS_BOT_TEMPLATE_CATALOG, PARADIS_BOT_TEMPLATE_CATEGORIES, paradisBotTemplate, paradisBotTemplateDefaultName, paradisBotTemplateSkillFile, paradisBotTemplateSkillPaths, paradisBotTemplateSkillSection, paradisBotTemplateSoul, paradisFilterBotTemplates } from '../../common/paradisBotTemplates.js';
 
 suite('Paradis bot templates', () => {
 
@@ -25,13 +25,44 @@ suite('Paradis bot templates', () => {
 			none: paradisFilterBotTemplates('ops', 'レビュー').length,
 			unknown: paradisBotTemplate('blank'),
 		}, {
-			all: ['coding:review:pr-review-checklist', 'coding:repro:bug-reproduction', 'coding:deps:dependency-upgrade', 'releases:release:release-readiness', 'releases:ci:ci-failure-triage', 'ops:patrol:workspace-hygiene'],
+			all: [
+				'coding:review:pr-review-checklist', 'coding:repro:bug-reproduction', 'coding:deps:dependency-upgrade', 'coding:security:security-checklist',
+				'issues:issueTriage:issue-triage', 'issues:backlog:issue-triage',
+				'releases:release:release-readiness', 'releases:ci:ci-failure-triage',
+				'planning:briefing:status-brief', 'planning:docs:-', 'planning:spec:spec-format',
+				'personal:standup:status-brief', 'personal:followup:-',
+				'ops:patrol:workspace-hygiene',
+			],
 			releases: ['release', 'ci'],
 			search: ['ci'],
 			searchRole: ['patrol'],
 			none: 0,
 			unknown: undefined,
 		});
+	});
+
+	test('分類はどれも 1 つ以上のテンプレートを持ち、id とテンプレートの名前は重ならない', () => {
+		const ids = PARADIS_BOT_TEMPLATE_CATALOG.map(template => template.id);
+		const names = PARADIS_BOT_TEMPLATE_CATALOG.map(template => template.name);
+		assert.deepStrictEqual({
+			empty: PARADIS_BOT_TEMPLATE_CATEGORIES.filter(category => paradisFilterBotTemplates(category, '').length === 0),
+			ids: new Set(ids).size === ids.length,
+			names: new Set(names).size === names.length,
+			count: ids.length,
+		}, { empty: [], ids: true, names: true, count: 14 });
+	});
+
+	test('文言は日本語で書き、Orca の外のサービス（Slack・Linear・Google・メール）を前提にしない', () => {
+		const texts = PARADIS_BOT_TEMPLATE_CATALOG.flatMap(template => [
+			[template.id, template.name], [template.id, template.role], [template.id, template.watches], [template.id, template.does], [template.id, template.reports], [template.id, template.firstChat],
+			...(template.note !== undefined ? [[template.id, template.note]] : []),
+			...(template.skill !== undefined ? [[template.id, template.skill.description], [template.id, template.skill.body]] : []),
+		]);
+		const japanese = /[\u3040-\u30ff\u4e00-\u9fff]/u;
+		assert.deepStrictEqual({
+			notJapanese: texts.filter(([, text]) => !japanese.test(text)).map(([id]) => id),
+			outside: texts.filter(([, text]) => /slack|linear|google|gmail|calendar|webhook|orca|カレンダー|メール/iu.test(text)).map(([id]) => id),
+		}, { notJapanese: [], outside: [] });
 	});
 
 	test('名前と役割は作成のモーダルの上限に収まり、スキルの場所は専用フォルダの中', () => {
@@ -96,7 +127,8 @@ suite('Paradis bot templates', () => {
 			.map(file => file.split('\n---\n')[0].split('\n').slice(1).map(line => line.split(':')[0]));
 		const quoted = PARADIS_BOT_TEMPLATE_CATALOG.flatMap(template => template.skill ? [paradisBotTemplateSkillFile(template.skill).split('\n')[2]] : [])
 			.every(line => /^description: ".*"$/u.test(line));
-		assert.deepStrictEqual({ heads: [...new Set(heads.map(keys => keys.join(',')))], quoted }, { heads: ['name,description'], quoted: true });
+		const named = PARADIS_BOT_TEMPLATE_CATALOG.flatMap(template => template.skill ? [/^name: [a-z][a-z0-9-]*$/u.test(paradisBotTemplateSkillFile(template.skill).split('\n')[1])] : []);
+		assert.deepStrictEqual({ heads: [...new Set(heads.map(keys => keys.join(',')))], quoted, named: named.every(ok => ok), allowed: PARADIS_BOT_TEMPLATE_CATALOG.some(template => template.skill !== undefined && /allowed-tools/iu.test(paradisBotTemplateSkillFile(template.skill))) }, { heads: ['name,description'], quoted: true, named: true, allowed: false });
 	});
 
 	test('同じテンプレートから 2 体目を作るときは名前に番号を足す', () => {

@@ -25,6 +25,8 @@ export interface IParadisBotBoardTaskRecord {
 	readonly taskId: string;
 	readonly botId: string;
 	readonly at: number;
+	/** 起こされた番の中で載せたタスクなら、その番の深さ（持ち主の番で載せたものは無い。common/paradisBotWake.ts）。 */
+	readonly depth?: number;
 }
 
 /** Bot が載せたタスクのために、ボードが動かしたペイン 1 件。`terminal` はボードの接続口のターミナルの id（トークンのハッシュ）。 */
@@ -56,7 +58,7 @@ function parseList<T>(value: unknown, parse: (entry: Record<string, unknown>) =>
 export function paradisParseBotBoardOrigins(tasks: unknown, panes: unknown): { readonly boardTasks: IParadisBotBoardTaskRecord[]; readonly boardPanes: IParadisBotBoardPaneRecord[] } {
 	const valid = (entry: Record<string, unknown>) => typeof entry.taskId === 'string' && TASK_ID.test(entry.taskId) && typeof entry.botId === 'string' && entry.botId.length > 0 && typeof entry.at === 'number' && Number.isFinite(entry.at);
 	return {
-		boardTasks: parseList(tasks, entry => valid(entry) ? { taskId: entry.taskId as string, botId: entry.botId as string, at: entry.at as number } : undefined),
+		boardTasks: parseList(tasks, entry => valid(entry) ? { taskId: entry.taskId as string, botId: entry.botId as string, at: entry.at as number, ...(typeof entry.depth === 'number' && Number.isSafeInteger(entry.depth) && entry.depth > 0 && entry.depth <= 100 ? { depth: entry.depth } : {}) } : undefined),
 		boardPanes: parseList(panes, entry => valid(entry) && typeof entry.terminal === 'string' && TERMINAL_ID.test(entry.terminal)
 			? { terminal: entry.terminal, taskId: entry.taskId as string, botId: entry.botId as string, at: entry.at as number }
 			: undefined),
@@ -107,15 +109,20 @@ export class ParadisBotBoardOrigins {
 		return [...this.panes.values()];
 	}
 
-	/** Bot がボードへ載せたタスクを控える。変わったら true。 */
-	noteTask(taskId: string, botId: string, now: number): boolean {
+	/** Bot がボードへ載せたタスクを控える。`depth` は起こされた番の深さ（持ち主の番なら 0）。変わったら true。 */
+	noteTask(taskId: string, botId: string, now: number, depth = 0): boolean {
 		if (!TASK_ID.test(taskId) || botId.length === 0 || this.tasks.get(taskId)?.botId === botId) {
 			return false;
 		}
 		this.tasks.delete(taskId);
-		this.tasks.set(taskId, { taskId, botId, at: now });
+		this.tasks.set(taskId, { taskId, botId, at: now, ...(depth > 0 ? { depth } : {}) });
 		trim(this.tasks);
 		return true;
+	}
+
+	/** そのタスクを載せた番の深さ（控えていない・持ち主の番なら 0）。 */
+	depthOfTask(taskId: string): number {
+		return this.tasks.get(taskId)?.depth ?? 0;
 	}
 
 	/** そのタスクを載せた Bot（控えていなければ undefined）。 */

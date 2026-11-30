@@ -22,6 +22,9 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IParadisHumanAskAnswerRequest, paradisHumanAskKey, paradisSanitizeHumanAskInput } from '../../humanAsk/common/paradisHumanAsk.js';
 import { ParadisHumanAskService } from '../../humanAsk/node/paradisHumanAskChannel.js';
+import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../agentBrowser/common/paradisAgentBrowser.js';
+import { ParadisStructuredAgentPanes, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { paradisBotMessageCleanText } from '../common/paradisBotMessages.js';
 import { PARADIS_BOTS_ASK_OWNER, paradisBotAnswerComment, paradisBotAskId, paradisBotAskInput, paradisBotItemMailText, paradisParseBotAskId } from '../common/paradisBotAsk.js';
 import {
 	EMPTY_PARADIS_BOT_ITEMS_STATE,
@@ -36,6 +39,7 @@ import {
 	paradisBotItemAdd,
 	paradisBotItemLinkBoardTask,
 	paradisBotItemNoteBoardStep,
+	paradisBotItemNoteFromBot,
 	paradisBotItemOwnerComment,
 	paradisBotItemOwnerSnooze,
 	paradisBotItemOwnerStatus,
@@ -65,9 +69,11 @@ import { ParadisBotHomeError, ParadisBotHomes } from './paradisBotHomes.js';
 import type { IParadisBotPatrolHome } from './paradisBotPatrolLaunch.js';
 import { PARADIS_BOT_AGENTS_FILE, PARADIS_BOT_MEMORY_FILE, PARADIS_BOT_SOUL_FILE, paradisDefuseBotMarker } from '../common/paradisBotHome.js';
 import { IParadisBotMemorySnapshot, IParadisBotMemoryUndo, ParadisBotMemorySnapshots } from './paradisBotMemorySnapshots.js';
-import { IParadisBotPanesState, PARADIS_BOT_PANES_VERSION, PARADIS_BOT_SETUP_STALL_MS, ParadisBotPanes, paradisBotPaneTokenHash } from './paradisBotPanes.js';
+import { IParadisBotPanesState, IParadisBotTurnRecord, PARADIS_BOT_PANES_VERSION, PARADIS_BOT_SETUP_STALL_MS, ParadisBotPanes, paradisBotPaneTokenHash } from './paradisBotPanes.js';
+import { IParadisBotWakeClaim, IParadisBotWakeRequest, PARADIS_BOT_WAKE_LIMITS, ParadisBotWakeOutcome, paradisBotWakeDepthAfter } from '../common/paradisBotWake.js';
+import { IParadisBotWakeSpent, ParadisBotWakeGate, ParadisBotWakeQueue } from './paradisBotWakeQueue.js';
 import { IParadisBotsJsonFile, IParadisBotsLoaded } from './paradisBotsStore.js';
-import { IParadisBotTranscriptRoots, paradisReadBotSleepingChat } from './paradisBotSleepingChat.js';
+import { IParadisBotTranscriptRoots, paradisBotTurnWasCutOff, paradisReadBotSleepingChat } from './paradisBotSleepingChat.js';
 import { paradisClaudeConfigDir, paradisCodexHomes } from '../../agentBrowser/node/paradisAgentHome.js';
 
 /** 連続した変更をまとめてから知らせる間隔。 */
@@ -80,6 +86,9 @@ const CREATE_FOLDER_ATTEMPTS = 5;
 const IDLE_CHECK_INTERVAL_MS = 60_000;
 
 /** Bot へ渡す、持ち主の書き込み 1 項目ぶん。 */
+/** 会話のターンの終わりの hook（SessionEnd は数えない。終了でエージェントが止められたときにも来るので、途中の印を消さない）。 */
+const TURN_END_EVENTS: ReadonlySet<string> = new Set(['Stop', 'StopFailure', 'agent-turn-complete', 'task_complete']);
+
 /** 「止めて起こし直す」で、止まったのを確かめるまで待つ時間。 */
 const PARADIS_BOT_RESTART_TIMEOUT_MS = 10_000;
 /** 止まったかを確かめ直す間隔。 */
@@ -140,6 +149,21 @@ export interface IParadisBotsServiceOptions {
 	/** Bot のペインを起動するフォルダの親（会話の専用フォルダの親と、見回りのフォルダの親）。 */
 	readonly paneFolderRoots?: readonly string[];
 	readonly codexBrowserRegistration?: () => Promise<{ readonly registration: ParadisCodexBrowserRegistration; readonly url: string | undefined }>;
+	/** 構造化した会話の子の身元の表（テストで差し替える。既定は shared process に 1 つの表）。 */
+	readonly structuredPanes?: ParadisStructuredAgentPanes;
+}
+
+/**
+ * 構造化した会話の子（ペインを持たない `claude`・`codex app-server`）の Bot の身元（{@link ParadisBotsService.registerStructuredChild}）。
+ * 起こす側だけが持つ。ウィンドウの口（paradisBotsChannel.ts）には出さない。
+ */
+export interface IParadisBotStructuredChild {
+	/** 子プロセスに渡す環境変数（トークン）。 */
+	env(): Readonly<Record<string, string>>;
+	/** 起こした子プロセスの PID を載せる（1 回だけ）。断られたら false（その子は動かさない）。 */
+	attach(pid: number): boolean;
+	/** 子プロセスが本当に終わった（起こした側が終了を見た）。Bot の結び付けと制限を外す。 */
+	dispose(): void;
 }
 
 /** 前に出す依頼にウィンドウが応えるのを待つ時間。 */
@@ -157,6 +181,8 @@ export class ParadisBotsService extends Disposable {
 	private bots: IParadisBotsState = EMPTY_PARADIS_BOTS_STATE;
 	private githubView: IParadisBotGithubView = PARADIS_BOT_GITHUB_OFF_VIEW;
 	private items: IParadisBotItemsState = EMPTY_PARADIS_BOT_ITEMS_STATE;
+	/** ほかの Bot の起こす伝言で起こした Bot（帯の印。起こした番が終わる＝待ち行列の深さが外れるまで）。 */
+	private readonly wokenByMessage = new Set<string>();
 	private revision = 0;
 	private loaded = false;
 	private panesVersion = PARADIS_BOT_PANES_VERSION;
@@ -189,6 +215,12 @@ export class ParadisBotsService extends Disposable {
 	private readonly forgetPatrol: IParadisBotsServiceOptions['forgetPatrol'];
 	private readonly codexBrowserRegistration: IParadisBotsServiceOptions['codexBrowserRegistration'];
 	private readonly folderRoots: readonly string[];
+	private readonly structuredPanes: ParadisStructuredAgentPanes;
+	/**
+	 * 構造化した会話の子のトークン → Bot の id。外すのは子の本物の終わり（{@link IParadisBotStructuredChild.dispose}）だけで、
+	 * Bot を消した・止めた後も子が生きている間は Bot の制限（{@link restrictedBotIdOfPane}）を残す。
+	 */
+	private readonly structuredChildren = new Map<string, string>();
 
 	/** 読み込みが終わった（壊れたファイルの退避も済んだ）。 */
 	readonly ready: Promise<void>;
@@ -214,6 +246,17 @@ export class ParadisBotsService extends Disposable {
 	readonly onDidRequestReveal: Event<IParadisBotRevealRequest> = this._onDidRequestReveal.event;
 
 	private readonly changeScheduler = this._register(new RunOnceScheduler(() => this._onDidChange.fire(this.getSnapshot()), CHANGE_DELAY));
+
+	/** 利用者の操作以外で Bot を起こす待ち行列（裏の作業の終わり・再起動の後の続き。common/paradisBotWake.ts）。 */
+	private readonly wakeQueue: ParadisBotWakeQueue;
+	/** 起こしてほしい（全ウィンドウへ。最初に {@link claimWake} したウィンドウが起こす）。 */
+	readonly onDidRequestWake: Event<IParadisBotWakeRequest>;
+	/** ターンの途中の会話（Bot の id → 始まり。保存して、次の起動で続けて起こす）。 */
+	private readonly turns = new Map<string, IParadisBotTurnRecord>();
+	/** 続けて起こした Bot（次に始まるターンに、続けて起こした回数を持たせる）。 */
+	private readonly resumeCarry = new Map<string, number>();
+	/** Para Code の終了でウィンドウが閉じた会話のペイン（このペインの終わりではターンの途中の印を消さない）。 */
+	private readonly shutdownTokens = new Set<string>();
 	/** 後回しの期限が来たら、件数と「あなたの番」を数え直す。 */
 	private readonly wakeScheduler = this._register(new RunOnceScheduler(() => this.changed(), 0));
 	private readonly setupCheck = this._register(new TimeoutTimer());
@@ -243,6 +286,29 @@ export class ParadisBotsService extends Disposable {
 		this.forgetPatrol = options.forgetPatrol;
 		this.codexBrowserRegistration = options.codexBrowserRegistration;
 		this.folderRoots = options.paneFolderRoots ?? [];
+		this.structuredPanes = options.structuredPanes ?? paradisStructuredAgentPanes;
+		this.wakeQueue = this._register(new ParadisBotWakeQueue({
+			now: this.now,
+			uuid: this.uuid,
+			gate: botId => this.wakeGate(botId),
+			paneHashes: botId => this.paneHashesOf(botId, 'chat'),
+			liveChat: botId => this.panes.tokensOf(botId, { purpose: 'chat' }).length > 0,
+			resumeDropped: botId => {
+				if (this.turns.delete(botId)) {
+					this.savePanes();
+				}
+			},
+			claimed: (botId, notices) => {
+				// 続けて起こす前に印を消す（起こした番がまた途中で終わったときに、何度も起こし直さないよう回数を持ち越す）
+				if (notices.some(notice => notice.kind === 'resume')) {
+					this.resumeCarry.set(botId, (this.turns.get(botId)?.resumed ?? 0) + 1);
+					if (this.turns.delete(botId)) {
+						this.savePanes();
+					}
+				}
+			},
+		}, this.logService));
+		this.onDidRequestWake = this.wakeQueue.onDidRequestWake;
 		this._register(this.humanAsk.onDidRequestAnswer(request => this.onAnswerRequest(request)));
 		if (options.hookEvents) {
 			this._register(options.hookEvents(event => {
@@ -257,7 +323,11 @@ export class ParadisBotsService extends Disposable {
 				}
 				// 起動し直した後に現れた Bot のペインなら、保存した結び付けを戻す
 				const restored = this.restorePane(event.token);
-				if (this.panes.noteHook(event.token, event.event, this.now(), event.sessionId, botId => this.getBot(botId)?.agent)?.changed || restored) {
+				const noted = this.panes.noteHook(event.token, event.event, this.now(), event.sessionId, botId => this.getBot(botId)?.agent);
+				if (noted !== undefined && this.panes.purposeOf(event.token) === 'chat') {
+					this.noteTurn(noted.botId, event.event, this.panes.statesOf(noted.botId).some(pane => pane.purpose === 'chat' && pane.working));
+				}
+				if (noted?.changed || restored) {
 					this.notify();
 				}
 			}));
@@ -288,6 +358,10 @@ export class ParadisBotsService extends Disposable {
 			byBot.set(botId, [...byBot.get(botId) ?? [], paradisBotPaneTokenHash(token)]);
 		}
 		for (const [botId, paneHashes] of byBot) {
+			// 30 分動いていない会話はターンの途中ではない（Esc で止めたターンは Stop が来ない）。再起動の後に続けて起こさない
+			if (this.turns.delete(botId)) {
+				this.savePanes();
+			}
 			this.logService.info(`[ParadisBots] stopping an idle bot conversation (${paneHashes.length} pane)`);
 			this._onDidRequestStop.fire({ botId, paneHashes, idle: true });
 		}
@@ -300,6 +374,7 @@ export class ParadisBotsService extends Disposable {
 	}
 
 	private async load(): Promise<void> {
+		let staleTurns = false;
 		try {
 			const [bots, items, panes, suggestions] = await Promise.all([this.botsFile.read(), this.itemsFile.read(), this.readPanes(), this.readSuggestions()]);
 			for (const quarantined of [bots.quarantined, items.quarantined, panes?.quarantined, suggestions?.quarantined]) {
@@ -316,6 +391,15 @@ export class ParadisBotsService extends Disposable {
 			this.panesVersion = panes?.state.version ?? PARADIS_BOT_PANES_VERSION;
 			// 印は Bot を消した後も残す（消した Bot が書いたタスクのペインも、Bot を変える道具を断る）
 			this.boardOrigins.load(panes?.state.boardTasks ?? [], panes?.state.boardPanes ?? []);
+			// 前の起動でターンの途中だった会話は、続けて起こす（Orca 59af1a602dd の「再起動をまたいで会話を生かす」に当たる分）。
+			// 古すぎるもの・続けて起こした番がまた途中で終わるのを繰り返したもの・一時停止中の Bot は起こさず印だけ消す
+			for (const turn of panes?.state.turns ?? []) {
+				const bot = this.getBot(turn.botId);
+				if (bot !== undefined && !bot.paused && this.now() - turn.at <= PARADIS_BOT_WAKE_LIMITS.resumeWithinMs && (turn.resumed ?? 0) < PARADIS_BOT_WAKE_LIMITS.resumeRepeats) {
+					this.turns.set(turn.botId, turn);
+				}
+			}
+			staleTurns = (panes?.state.turns?.length ?? 0) !== this.turns.size;
 		} catch (error) {
 			// 読めなかったときは空で動かすが、上書きはしない（次の起動で読めるかもしれない）
 			this.logService.error('[ParadisBots] could not read the saved bots; they are read-only until the next start', error);
@@ -325,6 +409,10 @@ export class ParadisBotsService extends Disposable {
 		this.loaded = true;
 		if (!this._store.isDisposed) {
 			this.changed();
+			if (staleTurns) {
+				this.savePanes();
+			}
+			void this.resumeCutTurns();
 		}
 	}
 
@@ -335,9 +423,35 @@ export class ParadisBotsService extends Disposable {
 		return {
 			revision: this.revision,
 			readOnly: this.bots.version !== PARADIS_BOTS_VERSION || this.items.version !== PARADIS_BOT_ITEMS_VERSION,
-			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined)),
+			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageNow(bot.id))),
 			...(this.githubView.status.state !== 'off' ? { github: this.githubView } : {}),
 		};
+	}
+
+	/**
+	 * 持ち主がその Bot の会話のペインで話しかけた（ウィンドウが、利用者の入力で発言が送られたのを見て知らせる。Para Code が伝言で
+	 * 起こすときの決まった文は除く）。持ち主が起点の新しい番なので、起こし合いの深さを外す。
+	 */
+	noteOwnerSpoke(paneToken: string): void {
+		const botId = this.panes.purposeOf(paneToken) === 'chat' ? this.panes.botOf(paneToken) : undefined;
+		if (botId !== undefined && this.wakeQueue.wokenDepth(botId) !== undefined) {
+			this.wakeQueue.turnEnded(botId);
+			this.changed();
+		}
+	}
+
+	/** ほかの Bot の起こす伝言で起こした（伝言の道具が {@link spendWake} の後に呼ぶ）。帯に印を出す。 */
+	noteWokenByMessage(botId: string): void {
+		this.wokenByMessage.add(botId);
+		this.changed();
+	}
+
+	/** 伝言で起こされた番の途中か（帯の印）。番が終わって待ち行列の深さが外れたら印も外す。 */
+	private wokenByMessageNow(botId: string): boolean {
+		if (this.wokenByMessage.has(botId) && this.wakeQueue.wokenDepth(botId) === undefined) {
+			this.wokenByMessage.delete(botId);
+		}
+		return this.wokenByMessage.has(botId);
 	}
 
 	/** GitHub の見張りの様子が変わった（見張りだけが呼ぶ）。画面へ知らせる。 */
@@ -399,7 +513,8 @@ export class ParadisBotsService extends Disposable {
 		if (!this.loaded) {
 			await this.ready;
 		}
-		if (this.boardOrigins.noteTask(taskId, botId, this.now())) {
+		// 起こされた番の中で載せたタスクは、その番の深さを持たせる（終わって起こすときに連鎖の深さを数える）
+		if (this.boardOrigins.noteTask(taskId, botId, this.now(), paradisBotWakeDepthAfter(this.wakeQueue.wokenDepth(botId)))) {
 			this.savePanes();
 		}
 		// 控えに入ったか（形の違う id は控えない）。入っていれば 1 時間の数はここから数える
@@ -452,6 +567,10 @@ export class ParadisBotsService extends Disposable {
 	 * 設定のオン・オフは見ない（{@link isBotPane} と同じ）。
 	 */
 	restrictedBotIdOfPane(paneToken: string): string | undefined {
+		const structured = this.structuredChildren.get(paneToken);
+		if (structured !== undefined) {
+			return structured;
+		}
 		if (this.restorePane(paneToken)) {
 			this.notify();
 		}
@@ -491,7 +610,7 @@ export class ParadisBotsService extends Disposable {
 		if (!this.loaded || this.panesFile === undefined || this.panesVersion !== PARADIS_BOT_PANES_VERSION) {
 			return;
 		}
-		this.panesFile.write({ version: PARADIS_BOT_PANES_VERSION, panes: this.panes.rememberedPanes(), sessions: this.panes.chatSessions(), boardTasks: this.boardOrigins.boardTasks(), boardPanes: this.boardOrigins.boardPanes() }).catch(error => {
+		this.panesFile.write({ version: PARADIS_BOT_PANES_VERSION, panes: this.panes.rememberedPanes(), sessions: this.panes.chatSessions(), boardTasks: this.boardOrigins.boardTasks(), boardPanes: this.boardOrigins.boardPanes(), ...(this.turns.size > 0 ? { turns: [...this.turns.values()] } : {}) }).catch(error => {
 			this.logService.warn('[ParadisBots] could not save the bot panes', error);
 		});
 	}
@@ -666,6 +785,23 @@ export class ParadisBotsService extends Disposable {
 		});
 	}
 
+	/**
+	 * ほかの Bot の伝言を、宛先の Bot の開いている項目に記録する（Bot 同士の伝言の道具の `item`）。宛先を起こさず、
+	 * 届けた印も付けない。台帳の大きさの上限を超えるなら断る。
+	 */
+	noteItemFromBot(recipientBotId: string, number: number, fromBotId: string, message: string): Promise<Result<IParadisBotItem>> {
+		return this.write(async () => {
+			const fromName = paradisBotMessageCleanText(this.getBot(fromBotId)?.name ?? fromBotId) || fromBotId;
+			const result = paradisBotItemNoteFromBot(this.items, recipientBotId, number, fromBotId, fromName, message, this.now());
+			return result.ok && this.tooLarge(result.state) ? { ok: false, code: 'limit', message: ITEMS_FULL_MESSAGE } : this.apply(result);
+		});
+	}
+
+	/** 宛先にできる、その Bot の開いている項目（新しい順に `limit` 件）。 */
+	openItemsOf(botId: string, limit: number): { readonly number: number; readonly title: string }[] {
+		return paradisBotItemsOf(this.items, { botId, open: true }).slice(0, limit).map(item => ({ number: item.number, title: item.title }));
+	}
+
 	// ---- タスクボードとの行き来（Para Code が書く） ----------------------------------------------------
 
 	/** Bot が自分の項目からボードへ載せたタスクを項目に結ぶ。ボードへ載せた道具だけが呼ぶ。 */
@@ -683,10 +819,16 @@ export class ParadisBotsService extends Disposable {
 			return;
 		}
 		const taskId = launchId.slice(0, at);
-		await this.write<IParadisBotItem | undefined>(async () => {
+		const written = await this.write<IParadisBotItem | undefined>(async () => {
 			const result = paradisBotItemNoteBoardStep(this.items, taskId, launchId, summary, this.now());
 			return result === undefined ? { ok: true, value: undefined } : this.apply(result);
 		});
+		// 項目へ写せた（その Bot が自分の項目から載せたタスクで、同じ報告は 1 回だけ）なら、載せた Bot を起こして知らせる
+		// （Orca 97944b2b59c。眠っていれば起こし、作業中なら次の番に。上限と連鎖の深さは common/paradisBotWake.ts）
+		if (written.ok && written.value !== undefined) {
+			const item = written.value;
+			this.wakeQueue.add(item.botId, { kind: 'board', item: item.number, title: item.title, taskId, depth: this.boardOrigins.depthOfTask(taskId) });
+		}
 	}
 
 	// ---- ペインとの結び付け ----------------------------------------------------------------------
@@ -926,6 +1068,11 @@ export class ParadisBotsService extends Disposable {
 
 	/** Bot を止める依頼を全ウィンドウへ出す。結び付いた・保存したペインが無ければ false。 */
 	requestStop(botId: string): boolean {
+		// 利用者が止めた会話は、再起動の後にも続けて起こさない
+		this.wakeQueue.discard(botId, 'resume');
+		if (this.turns.delete(botId)) {
+			this.savePanes();
+		}
 		// 起動し直した後でまだ現れていないペインも止める（保存した結び付けのハッシュも渡す）
 		const paneHashes = this.paneHashesOf(botId);
 		if (paneHashes.length === 0) {
@@ -1165,14 +1312,80 @@ export class ParadisBotsService extends Disposable {
 		}
 	}
 
-	/** ペインが閉じた。見回りのペインなら、その Bot はもう最初の見回りではない。 */
+	/**
+	 * Para Code を終了するので、ウィンドウがこの会話のペインを閉じる（Bot のペインは終了で閉じる。#1260）。このペインの終わりでは
+	 * ターンの途中の印を消さず、次の起動で続けて起こす。ほかの閉じ方（利用者の kill・「止める」・再読み込みで隠したペイン）は消す。
+	 */
+	noteShutdownPanes(paneTokens: readonly string[]): void {
+		for (const token of paneTokens) {
+			this.shutdownTokens.add(token);
+		}
+	}
+
+	/**
+	 * ペインが閉じた。見回りのペインなら、その Bot はもう最初の見回りではない。構造化した会話の子のトークンは、ここ（ウィンドウの
+	 * 知らせと hook のバス）からは外さない。外すのは起こした側が子の終わりを見たとき（{@link registerStructuredChild}）だけ。
+	 */
 	releasePane(paneToken: string): void {
+		if (this.structuredChildren.has(paneToken)) {
+			return;
+		}
+		this.releaseBinding(paneToken);
+	}
+
+	/**
+	 * 構造化した会話の子（ペインを持たない。paradisStructuredAgentPanes.ts）を Bot に結び付け、身元を返す。ペインの起動の報告
+	 * （{@link reportLaunch}）と同じく、その Bot に会話がもう開いている・起動中なら断る（undefined）。shared process の中だけから
+	 * 呼ぶ（ウィンドウの口には出さない）。子のトークンは para-browser の入口でペインのトークンと同じに受けられ、Bot の制限
+	 * （IDE の操作・見回りの読むだけ・ほかのペインのなりすまし）はペインの Bot と同じに掛かる。
+	 */
+	registerStructuredChild(botId: string, purpose: ParadisBotPanePurpose, options: { readonly limited?: boolean } = {}): IParadisBotStructuredChild | undefined {
+		const bot = this.getBot(botId);
+		if (!this.enabled() || bot === undefined || bot.paused || (purpose === 'chat' && this.panes.chatInUse(botId, this.now()) !== undefined)) {
+			return undefined;
+		}
+		const identity = this.structuredPanes.register();
+		const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		if (this.panes.bindStructured(token, botId, purpose, this.now(), bot.agent, options.limited) === undefined) {
+			identity.dispose();
+			return undefined;
+		}
+		this.structuredChildren.set(token, botId);
+		this.notify();
+		let disposed = false;
+		return {
+			env: () => identity.env(),
+			attach: pid => !disposed && identity.attach(pid),
+			dispose: () => {
+				if (disposed) {
+					return;
+				}
+				disposed = true;
+				this.structuredChildren.delete(token);
+				this.releaseBinding(token);
+				identity.dispose();
+			},
+		};
+	}
+
+	/** 結び付けを外す（ペインの終わり・構造化した会話の子の終わり）。 */
+	private releaseBinding(paneToken: string): void {
 		this.idleStopRequested.delete(paneToken);
 		this.tidyPanes.delete(paneToken);
+		// Para Code の終了以外で閉じた会話のペイン（利用者の kill・閉じたシェル・止める）の途中のターンは、続けて起こさない
+		const closedBot = this.panes.purposeOf(paneToken) === 'chat' ? this.panes.botOf(paneToken) : undefined;
+		if (closedBot !== undefined && !this.shutdownTokens.has(paneToken) && this.turns.delete(closedBot)) {
+			this.savePanes();
+		}
+		this.shutdownTokens.delete(paneToken);
 		const purpose = this.panes.purposeOf(paneToken);
 		const botId = this.panes.release(paneToken);
 		if (botId === undefined) {
 			return;
+		}
+		// 会話のペインのプロセスが本当に終わった（Para Code が見た終わり）: 起こし合いの深さを外す（起こすために閉じたペインは除く）
+		if (purpose === 'chat' && this.panes.tokensOf(botId, { purpose: 'chat' }).length === 0) {
+			this.wakeQueue.paneClosed(botId);
 		}
 		if (purpose === 'patrol') {
 			void this.write(async () => {
@@ -1434,6 +1647,110 @@ export class ParadisBotsService extends Disposable {
 	private notify(): void {
 		this.revision++;
 		this.changeScheduler.schedule();
+		// 会話の様子が変わった: 待たせていた起こす知らせを送れるか見直す
+		this.wakeQueue.tick();
+	}
+
+	// ---- 利用者の操作以外で起こす（裏の作業の終わり・再起動の後の続き） ---------------------------------
+
+	/**
+	 * 会話のターンの始まりと終わりを控える（保存する）。途中のまま Para Code が終わったら、次の起動で続けて起こす。
+	 * `working` は hook を受けた後の、その Bot の会話のペインが作業中か。
+	 */
+	private noteTurn(botId: string, event: string, working: boolean): void {
+		// ターンの終わりの hook では、起こされた番の深さを外さない（hook はエージェントが偽れる。深さを外すのは、持ち主が話しかけた
+		// noteOwnerSpoke・ペインのプロセスの終わり releasePane・時間切れだけ）。ここは再起動の後に続けて起こす印だけを扱う
+		if (TURN_END_EVENTS.has(event)) {
+			if (this.turns.delete(botId)) {
+				this.savePanes();
+			}
+			return;
+		}
+		if (working && !this.turns.has(botId)) {
+			const resumed = this.resumeCarry.get(botId);
+			this.resumeCarry.delete(botId);
+			this.turns.set(botId, { botId, at: this.now(), ...(resumed !== undefined ? { resumed } : {}) });
+			this.savePanes();
+		}
+	}
+
+	/** 今その Bot を起こせるか（待ち行列が聞く）。 */
+	private wakeGate(botId: string): ParadisBotWakeGate {
+		if (!this.loaded) {
+			return 'hold';
+		}
+		const bot = this.getBot(botId);
+		if (!this.enabled() || bot === undefined || bot.paused || bot.preserved !== undefined) {
+			return 'drop';
+		}
+		// 作業中・許可や質問の答え待ち・起動中は待つ（作業中なら次の番に送る。答え待ちの画面へ文を打ち込まない）
+		return this.panes.chatBusy(botId, this.now()) ? 'hold' : 'ok';
+	}
+
+	/**
+	 * 前の起動でターンの途中だった会話のうち、会話の記録で本当に途中で切れていた（利用者の中断・ターンの終わりが無い）ものだけを
+	 * 続けて起こす。記録が読めない・分からないものは起こさず印を消す。
+	 */
+	private async resumeCutTurns(): Promise<void> {
+		for (const turn of [...this.turns.values()]) {
+			const bot = this.getBot(turn.botId);
+			const session = bot !== undefined ? this.resumableSession(bot) : undefined;
+			const record = session !== undefined ? this.panes.chatSessionOf(turn.botId) : undefined;
+			const cut = record !== undefined && await paradisBotTurnWasCutOff(record, turn.at, this.transcriptRoots()).catch(() => false);
+			if (this._store.isDisposed) {
+				return;
+			}
+			if (cut && this.turns.get(turn.botId) === turn) {
+				this.wakeQueue.add(turn.botId, { kind: 'resume' }, true);
+			} else if (this.turns.get(turn.botId) === turn) {
+				this.turns.delete(turn.botId);
+				this.savePanes();
+			}
+		}
+	}
+
+	// ---- 伝言など、ほかの経路が起こすときの数え方（common/paradisBotWake.ts の上限を正とする） -----------
+
+	/**
+	 * `senderBotId` の Bot が今の番の中で相手を起こすときの番の深さ（持ち主の番で送るなら 1、起こされた番の中で送るならその深さ + 1）。
+	 * 送り手が Bot でない（持ち主）なら 1。
+	 */
+	wakeDepthFrom(senderBotId: string | undefined): number {
+		return (senderBotId !== undefined ? this.wakeQueue.causeDepth(senderBotId) : 0) + 1;
+	}
+
+	/** `botId` を深さ `depth` の番として起こしてよいか（1 時間の上限 `hour`・連鎖の上限 `chain`）。 */
+	checkWake(botId: string, depth: number): 'ok' | 'hour' | 'chain' {
+		return this.wakeQueue.check(botId, depth);
+	}
+
+	/**
+	 * ほかの経路が `botId` を深さ `depth` の番として起こすと決めた。起こせたかを待たずに 1 時間の回数に数え、その番で始めた作業に
+	 * 深さを持たせる。起こせなかったと分かったら、返した控えを {@link refundWake} に渡す。
+	 */
+	spendWake(botId: string, depth: number): IParadisBotWakeSpent {
+		return this.wakeQueue.spend(botId, depth);
+	}
+
+	/** {@link spendWake} で数えた 1 回を戻す（窓が起こせなかったと答えたとき）。 */
+	refundWake(spent: IParadisBotWakeSpent): void {
+		this.wakeQueue.refund(spent);
+		this.changed();
+	}
+
+	/** ウィンドウがつながった（起こす依頼の受け手が増えた）。引き受けを待っている依頼を出し直す。 */
+	wakeWindowReady(): void {
+		this.wakeQueue.refire();
+	}
+
+	/** 起こす依頼を引き受ける。最初の 1 つのウィンドウにだけ、Bot の id と送る文を返す。 */
+	claimWake(wakeId: string): IParadisBotWakeClaim | undefined {
+		return this.wakeQueue.claim(wakeId);
+	}
+
+	/** 引き受けたウィンドウが起こし終えた。 */
+	finishWake(wakeId: string, outcome: ParadisBotWakeOutcome): void {
+		this.wakeQueue.finish(wakeId, outcome);
 	}
 
 	/**

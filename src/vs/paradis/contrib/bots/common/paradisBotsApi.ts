@@ -17,6 +17,7 @@ import type { IParadisBotMemoryTidyDiff } from './paradisBotMemoryTidy.js';
 import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, IParadisBotItemsState, ParadisBotItemStatus, paradisBotItemCounts } from './paradisBotItems.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
+import type { IParadisBotWakeClaim, IParadisBotWakeRequest, ParadisBotWakeOutcome } from './paradisBotWake.js';
 import { IParadisBot, IParadisBotPatch, ParadisBotFaceColor, ParadisBotFaceShape } from './paradisBots.js';
 
 /**
@@ -86,6 +87,11 @@ export interface IParadisBotSummary extends Omit<IParadisBot, 'preserved'> {
 	 * 再起動の後・何もしない 30 分で止めた後・止めた後に付く。
 	 */
 	readonly sleeping?: true;
+	/**
+	 * ほかの Bot の起こす伝言で起こされた（30 分の間、会話のペインがあるときだけ）。帯に「伝言で起こされた」と出し、
+	 * 利用者の居ない裏で動き出したことを見せる。
+	 */
+	readonly wokenByMessage?: true;
 }
 
 /** 眠っている Bot の前の会話（{@link IParadisBotsService.sleepingChat}）。 */
@@ -150,7 +156,7 @@ export function paradisBotActivity(bot: Pick<IParadisBot, 'paused'>, panes: read
 	return panes.some(pane => pane.working) ? 'patrolling' : 'idle';
 }
 
-export function paradisBotSummary(bot: IParadisBot, items: IParadisBotItemsState, panes: readonly IParadisBotPaneState[], now: number, openSuggestions = 0, resumable = false): IParadisBotSummary {
+export function paradisBotSummary(bot: IParadisBot, items: IParadisBotItemsState, panes: readonly IParadisBotPaneState[], now: number, openSuggestions = 0, resumable = false, wokenByMessage = false): IParadisBotSummary {
 	const counts = paradisBotItemCounts(items, bot.id, now);
 	// 読んだ値（知らない欄）は画面へ送らず、読み取り専用の印だけにする
 	const { preserved, ...known } = bot;
@@ -166,6 +172,7 @@ export function paradisBotSummary(bot: IParadisBot, items: IParadisBotItemsState
 		...(halt !== undefined ? { halt } : {}),
 		// 会話のペインが無ければ眠っている（見回りのペインが動いていても、会話は眠ったまま）
 		...(!panes.some(pane => pane.purpose === 'chat') && !bot.paused && resumable ? { sleeping: true } : {}),
+		...(wokenByMessage && !bot.paused && panes.some(pane => pane.purpose === 'chat') ? { wokenByMessage: true } : {}),
 		lastActivityAt: Math.max(bot.createdAt, counts.lastActivityAt, ...panes.map(pane => pane.lastSeenAt)),
 	};
 }
@@ -265,6 +272,19 @@ export interface IParadisBotsService {
 	 * 切り替えて前に出す。
 	 */
 	readonly onDidRequestReveal: Event<IParadisBotRevealRequest>;
+	/**
+	 * 利用者の操作以外で Bot を起こしてほしい（裏の作業の終わり・再起動の後の続き。common/paradisBotWake.ts）。全ウィンドウへ
+	 * 届く。この PC のウィンドウが {@link claimWake} で引き受け、最初の 1 つだけが文を受け取って起こし、{@link finishWake} で返す。
+	 */
+	readonly onDidRequestWake: Event<IParadisBotWakeRequest>;
+	/** Para Code を終了するので、これらの会話のペインを閉じる（途中のターンは次の起動で続けて起こす）。 */
+	noteShutdownPanes(paneTokens: readonly string[]): Promise<void>;
+	/** このウィンドウが起こす依頼を受けられるようになった（引き受けを待っている依頼を出し直してもらう）。 */
+	wakeWindowReady(): Promise<void>;
+	/** 起こす依頼を引き受ける。ほかのウィンドウが先に引き受けた・もう要らないなら undefined。 */
+	claimWake(wakeId: string): Promise<IParadisBotWakeClaim | undefined>;
+	/** 引き受けた依頼を起こし終えた。 */
+	finishWake(wakeId: string, outcome: ParadisBotWakeOutcome): Promise<void>;
 
 	createBot(input: { readonly name: string; readonly agent: ParadisAgentKind; readonly modelId?: string; readonly effortId?: string; readonly permissionId?: string; readonly faceColor?: ParadisBotFaceColor; readonly faceShape?: ParadisBotFaceShape }, soul?: string): Promise<ParadisBotsServiceResult<IParadisBot>>;
 	updateBot(botId: string, patch: IParadisBotPatch): Promise<ParadisBotsServiceResult<IParadisBot>>;
@@ -296,6 +316,11 @@ export interface IParadisBotsService {
 	 * 始める。Bot のペインでなければ何もしない。
 	 */
 	notePaneActive(paneToken: string): Promise<void>;
+	/**
+	 * 利用者がその Bot の会話のペインで発言を送った（Para Code が伝言で起こすときの決まった文は除く）。持ち主が起点の新しい番として、
+	 * 起こし合いの深さを外す。Bot の会話のペインでなければ何もしない。
+	 */
+	noteOwnerSpoke(paneToken: string): Promise<void>;
 	/**
 	 * Bot のペインを閉じた（ウィンドウを再読み込みする前に、隠したペインを閉じる）。シェルの終わりの知らせ（TerminalExit）は
 	 * 再読み込みの間に届かないことがあるので、ウィンドウから先に結び付けを外す。会話の控えは残るので「眠っています」になる。
