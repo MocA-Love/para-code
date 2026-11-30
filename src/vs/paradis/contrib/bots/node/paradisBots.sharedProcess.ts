@@ -12,6 +12,7 @@
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
+import { pathToFileURL } from 'url';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { join } from '../../../../base/common/path.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -57,6 +58,51 @@ import { createParadisBotItemsFile, createParadisBotPanesFile, createParadisBots
 import { ParadisBotsMobileFeed } from './paradisBotsMobileFeed.js';
 
 let shared: ParadisBotsService | undefined;
+let structuredChatAvailable: boolean | undefined;
+
+/**
+ * 構造化した会話の子（利用者の claude）は shared process と一緒には終わらない（macOS・Linux で、Para Code を閉じた後に子が
+ * 残るのを見た。shared process は `exit` の知らせを出さずに終わることがある）。子ごとに小さな見張り（sh）を起こし、shared
+ * process が居なくなったら子を止める。子が先に終われば、見張りは何もせずに終わる（使い回された PID を止めない）。
+ */
+function paradisWatchStructuredChildOwner(childPid: number | undefined): void {
+	if (childPid === undefined || process.platform === 'win32') {
+		return;
+	}
+	// 親（shared process）と子の起動時刻を最初に控え、照合のたびに比べる（使い回された PID を親や子と取り違えない）。親が居なく
+	// なったら子のグループごと SIGTERM、5 秒後に SIGKILL。子が先に終われば何もせずに終わる（グループの残りは会話の側が止める）
+	const script = [
+		'P=$(ps -o lstart= -p "$1" 2>/dev/null); C=$(ps -o lstart= -p "$2" 2>/dev/null)',
+		'[ -n "$P" ] && [ -n "$C" ] || exit 0',
+		'while [ "$(ps -o lstart= -p "$2" 2>/dev/null)" = "$C" ]; do',
+		'  if [ "$(ps -o lstart= -p "$1" 2>/dev/null)" != "$P" ]; then',
+		'    kill -TERM -- -"$2" 2>/dev/null; sleep 5',
+		// グループに誰か残っている間は、その番号は別のプロセスに使われない（POSIX）。頭が先に終わっていても残りを止める
+		'    kill -KILL -- -"$2" 2>/dev/null',
+		'    exit 0',
+		'  fi',
+		'  sleep 2',
+		'done',
+	].join('\n');
+	try {
+		spawn('/bin/sh', ['-c', script, 'paradis-structured-chat-watch', String(process.pid), String(childPid)], { detached: true, stdio: 'ignore' }).unref();
+	} catch {
+		// 見張りを起こせなくても会話は続ける（Para Code を閉じたときに子が残りうるだけ）
+	}
+}
+
+/** Agent SDK（構造化した会話）を読める場所にあるか（読み込みはしない）。開発版で偽の SDK を差し替えていればそれ。 */
+function paradisStructuredChatSdkResolvable(): boolean {
+	if (process.env.VSCODE_DEV && process.env.PARADIS_BOTS_FAKE_AGENT_SDK) {
+		return true;
+	}
+	try {
+		import.meta.resolve('@anthropic-ai/claude-agent-sdk');
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 /** 利用者の Claude Code の全体の設定ファイル（`~/.claude.json` など）。決められなければ undefined。 */
 async function claudeConfigFile(): Promise<string | undefined> {
@@ -104,6 +150,9 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	const enabled = () => configurationService.getValue(PARADIS_BOTS_ENABLED_SETTING) === true;
 	const homes = new ParadisBotHomes(join(homedir(), '.para-code', 'bots'));
 	const service = store.add(new ParadisBotsService(createParadisBotsFile(userDataPath), createParadisBotItemsFile(userDataPath), paradisSharedHumanAskService(), accessor.get(ILogService), {
+		// 構造化した会話を使えるか（Agent SDK を読めるか）。配布版は SDK を持たないので使えない（Q695 の答えまで）。読み込まずに
+		// 場所だけを確かめ、起動の間は覚えておく
+		structuredChatAvailable: () => structuredChatAvailable ??= paradisStructuredChatSdkResolvable(),
 		hookEvents: onParadisAgentHookEvent,
 		paneAlive: paradisAgentPaneAlive,
 		enabled,
@@ -136,10 +185,21 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 			// SDK は使うときにだけ読む（読めない配布版・環境では、起こせないとして今のターミナルの経路へ戻す）。この代入が型の
 			// 検査を通ることで、paradisBotStructuredClaude.ts に書いた SDK の形が実物とずれていないことも確かめる
 			loadSdk: async () => {
+				// 開発版（scripts/code.sh）だけ、画面の確かめ用に偽の SDK を差し替えられる（本物のログインを使わずにカードを出すため）
+				const fake = process.env.VSCODE_DEV ? process.env.PARADIS_BOTS_FAKE_AGENT_SDK : undefined;
+				if (fake !== undefined && fake.length > 0) {
+					return await import(pathToFileURL(fake).href) as IParadisStructuredClaudeSdk;
+				}
 				const sdk: IParadisStructuredClaudeSdk = await import('@anthropic-ai/claude-agent-sdk');
 				return sdk;
 			},
-			spawn: (command, args, options) => spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) as unknown as IParadisStructuredClaudeChild,
+			spawn: (command, args, options) => {
+				// 子を自分のプロセスグループの頭にする（止めるときに、子が起こしたコマンド・MCP サーバーもグループごと止める）
+				const child = spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
+				paradisWatchStructuredChildOwner(child.pid);
+				return child as unknown as IParadisStructuredClaudeChild;
+			},
+			...(process.platform !== 'win32' ? { killGroup: (pid: number, signal: NodeJS.Signals) => process.kill(-pid, signal) } : {}),
 			readStartKey: paradisReadProcessStartKey,
 		},
 		shellEnv: async () => ({ ...process.env, ...await structuredShellEnv.getEnv() }),

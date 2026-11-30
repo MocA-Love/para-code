@@ -90,6 +90,11 @@ export interface IParadisStructuredClaudeDeps {
 	spawn(command: string, args: readonly string[], options: { readonly cwd?: string; readonly env: NodeJS.ProcessEnv }): IParadisStructuredClaudeChild;
 	/** プロセスの起動時刻（paradisReadProcessStartKey）。 */
 	readStartKey(pid: number): Promise<string | undefined>;
+	/**
+	 * 子を自分のプロセスグループの頭として起こした（`detached`）とき、そのグループごとに送る（`process.kill(-pid)`）。Bash の道具で
+	 * 動かしているコマンドや MCP サーバーも一緒に止めるため。渡さなければ子だけに送る（Windows）。
+	 */
+	killGroup?(pid: number, signal: NodeJS.Signals): void;
 }
 
 export interface IParadisStructuredClaudeLaunch {
@@ -101,6 +106,10 @@ export interface IParadisStructuredClaudeLaunch {
 	/** 続ける会話の id（眠った会話・作業の途中の会話）。 */
 	readonly resume?: string;
 	readonly permissionMode?: ParadisClaudePermissionMode;
+	/** Bot のモデル（ターミナルの経路と同じ雛形の `--model` の値）。 */
+	readonly model?: string;
+	/** Bot の effort（ターミナルの経路と同じ雛形の `--effort` の値）。 */
+	readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 	/** Bot の指示文（専用フォルダの CLAUDE.md。設定を `user` に絞ると読まれないので、システムプロンプトの後ろに足す）。 */
 	readonly appendSystemPrompt?: string;
 }
@@ -127,7 +136,7 @@ export interface IParadisStructuredClaudeHandlers {
 	onRequestSettled?(id: string): void;
 	onMessage?(message: Readonly<Record<string, unknown>>): void;
 	/** 会話の id（最初の system/init）。 */
-	onSessionId?(sessionId: string): void;
+	onSessionId?(sessionId: string, cwd: string | undefined): void;
 	/** 認証が通らなかった（ログインしていない・キーが無効）。会話はこの後止める。 */
 	onAuthFailure?(message: string): void;
 	/** 子プロセスが終わった（身元はもう外してある）。`expected` は {@link ParadisStructuredClaudeSession.close} で止めたとき。 */
@@ -149,6 +158,18 @@ const CLOSED_MESSAGE = 'The conversation was closed before the user answered.';
 
 /** 子へ渡さない環境変数（Claude Mod を読ませない。Para Code の中のペインの印を引き継がない）。 */
 const DROPPED_ENV = ['CLAUDE_CODE_PLUGIN_DIRS', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'];
+
+const EFFORT_LEVELS: ReadonlySet<string> = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+
+/**
+ * ターミナルの経路と同じ雛形の解決（paradisResolveAgentLaunchFlags の `--model x`・`--effort y`）から、SDK の `model`・`effort`
+ * の値を取り出す。形の違うもの・知らない effort は渡さない。
+ */
+export function paradisStructuredClaudeModelOptions(flags: { readonly model: string; readonly effort: string } | undefined): Pick<IParadisStructuredClaudeLaunch, 'model' | 'effort'> {
+	const model = /^--model[ =](?<value>[A-Za-z0-9._\[\]:-]{1,100})$/.exec(flags?.model.trim() ?? '')?.groups?.value;
+	const effort = /^--effort[ =](?<value>[a-z]{1,10})$/.exec(flags?.effort.trim() ?? '')?.groups?.value;
+	return { ...(model !== undefined ? { model } : {}), ...(effort !== undefined && EFFORT_LEVELS.has(effort) ? { effort: effort as IParadisStructuredClaudeLaunch['effort'] } : {}) };
+}
 
 /** 認証が通らなかった結果か（`result` の `is_error` で、HTTP 401・403 か、ログイン・API キーの文言）。 */
 export function paradisIsClaudeAuthFailure(message: Readonly<Record<string, unknown>>): boolean {
@@ -296,6 +317,8 @@ export class ParadisStructuredClaudeSession {
 				...(launch.permissionMode !== undefined ? { permissionMode: launch.permissionMode } : {}),
 				...(launch.permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
 				...(launch.resume !== undefined ? { resume: launch.resume } : {}),
+				...(launch.model !== undefined ? { model: launch.model } : {}),
+				...(launch.effort !== undefined ? { effort: launch.effort } : {}),
 				...(launch.appendSystemPrompt !== undefined ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: launch.appendSystemPrompt } } : {}),
 			},
 		});
@@ -343,6 +366,12 @@ export class ParadisStructuredClaudeSession {
 		}
 		this.exited = true;
 		clearTimeout(this.killTimer);
+		// 子が終わっても、子が起こしたもの（Bash の道具のコマンド・MCP サーバー）が同じグループに残りうる。止めて、残れば SIGKILL
+		const pid = this.child?.pid;
+		if (pid !== undefined && this.deps.killGroup !== undefined) {
+			this.signalGroup(pid, 'SIGTERM');
+			setTimeout(() => this.signalGroup(pid, 'SIGKILL'), PARADIS_STRUCTURED_CLAUDE_KILL_GRACE_MS);
+		}
 		this.identity.dispose();
 		this.inbox.end();
 		this.settleAll(CLOSED_MESSAGE);
@@ -354,7 +383,7 @@ export class ParadisStructuredClaudeSession {
 		try {
 			for await (const message of query) {
 				if (message.type === 'system' && message.subtype === 'init' && typeof message.session_id === 'string') {
-					this.handlers.onSessionId?.(message.session_id);
+					this.handlers.onSessionId?.(message.session_id, typeof message.cwd === 'string' ? message.cwd : undefined);
 				}
 				this.handlers.onMessage?.(message);
 				// 認証が通らないと、claude は終わらずに 401 の結果を返して次の文を待つ（2.1.332 で実測）。止めて知らせる
@@ -488,14 +517,34 @@ export class ParadisStructuredClaudeSession {
 		return this.child === undefined ? Promise.resolve() : this.exitPromise;
 	}
 
+	/**
+	 * shared process が終わる（同期でしか動けず、待てない）。子のグループへ SIGTERM を送る（claude が後片付けできるように）。
+	 * 終わらなければ、子ごとの見張り（paradisBots.sharedProcess.ts）が SIGKILL で止める。
+	 */
+	killNow(): void {
+		this.kill('SIGTERM');
+	}
+
 	private kill(signal: NodeJS.Signals): void {
 		const child = this.child;
 		if (child !== undefined && !this.exited && child.exitCode === null) {
+			if (child.pid !== undefined && this.deps.killGroup !== undefined) {
+				this.signalGroup(child.pid, signal);
+				return;
+			}
 			try {
 				child.kill(signal);
 			} catch {
 				// 既に終わっている
 			}
+		}
+	}
+
+	private signalGroup(pid: number, signal: NodeJS.Signals): void {
+		try {
+			this.deps.killGroup?.(pid, signal);
+		} catch {
+			// グループにもう誰もいない
 		}
 	}
 }

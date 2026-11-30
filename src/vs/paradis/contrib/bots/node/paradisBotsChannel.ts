@@ -61,13 +61,16 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 			}
 			case 'stopStructuredChat': return id !== undefined ? this.structuredChats?.stop(id) : undefined;
 			case 'interruptStructuredChat': return id !== undefined ? this.structuredChats?.interrupt(id) : undefined;
+			case 'structuredChatToken': return id !== undefined ? this.structuredChats?.tokenOf(id) : undefined;
 			case 'isStructuredChatOpen': return id !== undefined && (this.structuredChats?.isOpen(id) ?? false);
 			case 'structuredChatRequests': return id !== undefined ? (this.structuredChats?.requestsOf(id) ?? []) : [];
 			case 'answerStructuredChatQuestion': {
 				const requestId = args.string(1);
 				const answers = asRecord(args.at(2));
 				const entries = answers !== undefined ? Object.entries(answers).filter((entry): entry is [string, string] => typeof entry[1] === 'string') : [];
-				return id !== undefined && requestId !== undefined && answers !== undefined && (this.structuredChats?.answerQuestion(id, requestId, Object.fromEntries(entries)) ?? false);
+				// 答える会話の身元（ウィンドウが開いている会話のトークン）。違う会話の同じ番号の質問へは答えない
+				const token = args.string(3);
+				return id !== undefined && requestId !== undefined && answers !== undefined && token !== undefined && (this.structuredChats?.answerQuestion(id, requestId, Object.fromEntries(entries), token) ?? false);
 			}
 
 			case 'createBot': {

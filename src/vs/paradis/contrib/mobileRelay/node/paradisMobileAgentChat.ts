@@ -89,8 +89,8 @@ import { PARADIS_AGENT_SETTINGS_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_ANSWER_ON_PC_
 import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
 import { paradisAntigravityApprovalCardInput } from '../../agentBrowser/common/paradisAntigravityApproval.js';
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
-import { IParadisStructuredAgentRequest, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
-import { paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
+import { paradisIsStructuredAgentToken, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisAgentMonitor, ParadisAgentMonitorWatch, paradisMonitorsForStoppedPane } from '../../agentChat/common/paradisAgentMonitors.js';
@@ -3155,6 +3155,16 @@ class TranscriptTailer {
 	}
 
 	/**
+	 * 書き足された記録を今すぐ読む（列に積む）。構造化した会話の許可は記録より先に届くことがあるので、カードを積む前に
+	 * 読んで、カードが会話の流れの後ろに出るようにする。
+	 */
+	readNow(): void {
+		if (this.agent !== 'opencode') {
+			this.enqueue(() => this.readAppended());
+		}
+	}
+
+	/**
 	 * Para Code からの知らせを会話に 1 行足す（transcript には無い）。送った発言がエージェントへ届かなかったときなど、
 	 * もう答え終えた操作の失敗を伝えるのに使う。`notice` を付け、新しいアプリとデスクトップはエージェントの発言と
 	 * 分けて灰色の 1 行で出す（古いアプリは本文として出す）。
@@ -4412,13 +4422,62 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 構造化した会話（ペインを持たない子）が制御の通り道で受けた許可・計画の確認を、そのトークンの会話のカードにする
 		// （paradisStructuredAgentRequests.ts）。答えは answerAgentChatApproval から要求 id へ返す
 		this._register(paradisStructuredAgentRequests.onDidAdd(request => this.showStructuredRequest(request)));
-		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, toolUseId }) => {
+		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, id, toolUseId, kind }) => {
 			const tailer = this.tailers.get(token);
-			if (tailer !== undefined) {
+			if (tailer === undefined) {
+				return;
+			}
+			if (kind === 'question') {
+				tailer.clearPendingQuestions(id);
+			} else {
 				tailer.markApprovalAnswered(toolUseId);
 				this.settleLiveAfterApprovalAnswered(token);
 			}
 		}));
+		// 構造化した会話はペインも画面の番号も持たないので、会話を持つ側が知らせた記録の場所を写しの元にする
+		this._register(paradisStructuredAgentRequests.onDidPublishSession(session => this.bindStructuredSession(session)));
+		// 構造化した子が本当に終わった（眠った・止めた・落ちた）。その会話の写しを片付け、同じ記録を次の会話（続きの構造化した会話・
+		// ターミナルの経路）が結べるようにする
+		this._register(paradisStructuredAgentPanes.onDidRelease(token => this.releaseStructuredSession(token)));
+	}
+
+	/** 構造化した子の身元が外れた。その会話の写し・記録の持ち主の印・生成中の様子を片付ける（退避はしない）。 */
+	private releaseStructuredSession(token: string): void {
+		const session = this.paneSessions.get(token);
+		if (session !== undefined) {
+			this.paneSessions.delete(token);
+			if (this.transcriptClaims.get(session.transcriptPath) === token) {
+				this.transcriptClaims.delete(session.transcriptPath);
+			}
+		}
+		this.retiredSessions.delete(token);
+		this.disposeTailer(token);
+		this.clearLiveState(token);
+		this.activityTrackers.delete(token);
+		this.emitConfirmedAgentPanesIfChanged();
+	}
+
+	/** 構造化した会話の記録を、そのトークンの会話の写しの元にする（hook が先に同じ会話を結んでいれば何もしない）。 */
+	private bindStructuredSession(session: IParadisStructuredAgentSession): void {
+		if (!paradisStructuredAgentPanes.has(session.token)) {
+			return;
+		}
+		const previous = this.paneSessions.get(session.token);
+		if (previous?.transcriptPath === session.transcriptPath && previous.sessionId === session.sessionId) {
+			return;
+		}
+		// ほかの生きているペイン（利用者が手で同じ会話を `claude --resume` しているなど）が持つ記録は取り上げない
+		const owner = this.transcriptClaims.get(session.transcriptPath);
+		if (owner !== undefined && owner !== session.token && this.isLiveToken(owner)) {
+			this.logService.info('[paradisAgentChat] a structured chat did not take a transcript that another live pane is showing');
+			return;
+		}
+		if (previous !== undefined) {
+			this.disposeTailer(session.token);
+		}
+		const info: IPaneSessionInfo = { token: session.token, agent: session.agent, transcriptPath: session.transcriptPath, sessionId: session.sessionId };
+		this.bindPaneSession(info, previous);
+		this.ensureEagerTailer(session.token, info);
 	}
 
 	/**
@@ -4428,12 +4487,22 @@ export class ParadisMobileAgentChat extends Disposable {
 	 */
 	private showStructuredRequest(request: IParadisStructuredAgentRequest): void {
 		const tailer = this.tailers.get(request.token);
-		if (tailer === undefined || request.kind === 'question') {
+		if (tailer === undefined) {
 			return;
 		}
-		const choices: readonly IParadisAgentApprovalChoice[] = request.canAllowForSession
-			? [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }]
-			: PARADIS_DEFAULT_APPROVAL_CHOICES;
+		// 要求より前に書かれた会話を先に読み、カードを流れの後ろに出す
+		tailer.readNow();
+		if (request.kind === 'question') {
+			// 質問は答えを文として返すだけ（許可の決めは返さない）。群の id を要求 id にして、答えの口から引けるようにする。
+			// モバイルからは答えを返す口が無いので、PC のチャット表示だけに出す
+			tailer.injectLiveQuestions(request.input, true, request.id);
+			return;
+		}
+		const choices: readonly IParadisAgentApprovalChoice[] = request.kind === 'plan'
+			? [{ id: 'yes', label: '計画を進める', tone: 'approve' }, { id: 'no', label: '練り直してもらう', tone: 'deny' }]
+			: request.canAllowForSession
+				? [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }]
+				: PARADIS_DEFAULT_APPROVAL_CHOICES;
 		tailer.injectApprovalRequest(request.toolName, request.input, request.toolUseId, false, undefined, 1, undefined, { choices });
 	}
 
@@ -4910,14 +4979,16 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		this.lastPersistedSessionSignature = signature;
+		// 構造化した会話（ペインを持たない子）の身元のトークンは保存しない（#1293。子ごとに新しく、起動し直すと意味が無い）
+		const persistable = (session: IPaneSessionInfo) => !paradisIsStructuredAgentToken(session.token);
 		this.sessionStore.persist([
-			...[...this.paneSessions.values()].map(session => ({
+			...[...this.paneSessions.values()].filter(persistable).map(session => ({
 				token: session.token, agent: session.agent, transcriptPath: session.transcriptPath,
 				...(session.sessionId !== undefined ? { sessionId: session.sessionId } : {}),
 				savedAt: now,
 				...this.persistedAntigravityHookAt(session),
 			})),
-			...[...this.retiredSessions.values()].map(({ session, retiredAt }) => ({
+			...[...this.retiredSessions.values()].filter(({ session }) => persistable(session)).map(({ session, retiredAt }) => ({
 				token: session.token, agent: session.agent, transcriptPath: session.transcriptPath,
 				...(session.sessionId !== undefined ? { sessionId: session.sessionId } : {}),
 				savedAt: retiredAt,
@@ -8790,7 +8861,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (session === undefined || !this.isLiveToken(token)) {
 			return undefined;
 		}
-		const tailer = this.tailers.get(token) ?? (this.terminalIdForToken(token) !== undefined ? this.ensureTailer(token, session) : undefined);
+		const tailer = this.tailers.get(token) ?? (this.terminalIdForToken(token) !== undefined || paradisStructuredAgentPanes.has(token) ? this.ensureTailer(token, session) : undefined);
 		if (tailer === undefined) {
 			return undefined;
 		}
@@ -10689,6 +10760,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// transcript へ flush しないため、PreToolUse hook の tool_input から合成質問カードを
 		// 注入する（チャット表示・回答待ちバッジ・プッシュ通知の唯一のライブな供給源）。
 		if (event.event === 'PreToolUse' && event.toolName === 'AskUserQuestion' && event.toolInput !== undefined
+			// 構造化した会話の質問は制御の通り道（canUseTool）の要求からだけカードにする（hook からも出すと二重になり、hook の
+			// カードはキーで答える経路しか無い）
+			&& !paradisStructuredAgentPanes.has(event.token)
 			&& (this.eagerTailing || this.humanAskTailing || this.subscribers.has(event.token) || this.isDesktopChatWatched(event.token))) {
 			// デスクトップのチャット表示のためだけに入れる（モバイル向けの注入が動いていない）ときは、
 			// モバイルへの質問通知を出さない。モバイルから見た振る舞いを変えないため。
@@ -11670,6 +11744,10 @@ export class ParadisMobileAgentChat extends Disposable {
 		const tokens = new Set<string>();
 		for (const entry of this.paneRegistry.allEntries()) {
 			tokens.add(entry.token);
+		}
+		// 構造化した会話（ペインを持たない子。paradisStructuredAgentPanes.ts）も、身元がある間は生きている
+		for (const token of paradisStructuredAgentPanes.tokens()) {
+			tokens.add(token);
 		}
 		return tokens;
 	}

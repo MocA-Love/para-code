@@ -184,7 +184,9 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 		// 吹き出しのエディタで見せる（入力とカードの配線は次の段）。起こせなければ今のターミナルの経路で起こす
 		if (summary?.structuredChat === true && summary.agent === 'claude') {
 			const structured = await botsService.startStructuredChat(botId, paradisBotFirstPrompt(options, summary.sleeping === true));
-			if (structured.ok || structured.reason === 'in_use') {
+			// `in_use` は、構造化した会話が開いているときだけこのエディタで見せる。ターミナルの会話が Bot を持っている（会話の途中で
+			// スイッチを入れた・別のウィンドウ）なら、今の経路（前に出す依頼）へ進む
+			if (structured.ok || (structured.reason === 'in_use' && await botsService.structuredChatToken(botId) !== undefined)) {
 				if (!fromAgent) {
 					await editorService.openEditor(ParadisBotSleepingChatEditorInput.getOrCreate(instantiationService, botId), { pinned: true });
 				}

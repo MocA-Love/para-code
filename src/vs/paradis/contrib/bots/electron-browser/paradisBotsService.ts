@@ -11,7 +11,9 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
-import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
+import { IChannel, ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
+import type { IParadisAgentChatSource } from '../../agentChat/common/paradisAgentChat.js';
+import { PARADIS_MOBILE_RELAY_CHANNEL } from '../../mobileRelay/common/paradisMobileRelay.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
@@ -32,6 +34,7 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 	declare readonly _serviceBrand: undefined;
 
 	private readonly channel: IChannel;
+	readonly structuredChatSource: IParadisAgentChatSource;
 
 	private readonly _onDidChange = this._register(new Emitter<void>());
 	readonly onDidChange: Event<void> = this._onDidChange.event;
@@ -52,6 +55,8 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 	) {
 		super();
 		this.channel = sharedProcessService.getChannel(PARADIS_BOTS_CHANNEL);
+		// 構造化した会話の写しは、会話のペインと同じ中継（mobileRelay の会話の写し）から読む
+		this.structuredChatSource = ProxyChannel.toService<IParadisAgentChatSource>(sharedProcessService.getChannel(PARADIS_MOBILE_RELAY_CHANNEL));
 		this.onDidRequestStop = this.channel.listen<IParadisBotStopRequest>('onDidRequestStop');
 		this.onDidRequestReveal = this.channel.listen<IParadisBotRevealRequest>('onDidRequestReveal');
 		this.onDidRequestWake = this.channel.listen<IParadisBotWakeRequest>('onDidRequestWake');
@@ -140,6 +145,18 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 
 	ownerSnooze(uid: string, until: number | undefined): Promise<ParadisBotsServiceResult<IParadisBotItem>> {
 		return this.result('ownerSnooze', [uid, until]);
+	}
+
+	structuredChatToken(botId: string): Promise<string | undefined> {
+		return this.value<string | undefined>('structuredChatToken', [botId], undefined);
+	}
+
+	sendStructuredChat(botId: string, text: string): Promise<boolean> {
+		return this.value('sendStructuredChat', [botId, text], false);
+	}
+
+	answerStructuredChatQuestion(botId: string, token: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean> {
+		return this.value('answerStructuredChatQuestion', [botId, requestId, answers, token], false);
 	}
 
 	startStructuredChat(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {

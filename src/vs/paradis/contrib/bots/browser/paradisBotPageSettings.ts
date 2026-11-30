@@ -92,7 +92,7 @@ export class ParadisBotSettingsPanel {
 	 */
 	signature(tab: 'settings' | 'files', bot: IParadisBotSummary): string {
 		return JSON.stringify(tab === 'settings'
-			? [tab, bot.name, bot.agent, bot.permissionId, bot.paused, bot.pinned, bot.faceColor, bot.faceShape, bot.watchGithub, this.githubStatus(bot)]
+			? [tab, bot.name, bot.agent, bot.permissionId, bot.paused, bot.pinned, bot.faceColor, bot.faceShape, bot.watchGithub, bot.structuredChat, this.services.botsService.snapshot.structuredChatAvailable === true, this.githubStatus(bot)]
 			: [tab, bot.folder]);
 	}
 
@@ -144,6 +144,19 @@ export class ParadisBotSettingsPanel {
 			const help = DOM.append(githubValue, $('.paradis-bot-settings-help'));
 			help.textContent = githubStatus.text;
 			help.classList.toggle('attention', githubStatus.attention);
+		}
+		// 構造化した会話（試験中・既定オフ。Claude Code の Bot だけ。paradisBotStructuredChats.ts）。オンにするときだけ確かめる
+		if (bot.agent === 'claude') {
+			const structuredValue = row(localize('paradis.botPage.settings.structuredChat', "構造化した会話"), true);
+			structuredValue.previousElementSibling?.classList.toggle('switch', true);
+			// この版で使えない（配布版は Agent SDK を持たない。Q695）ときは押せなくする。オンのまま残っていれば切るのだけは許す
+			const available = this.services.botsService.snapshot.structuredChatAvailable === true;
+			const structured = store.add(new ParadisSwitch(structuredValue, { checked: bot.structuredChat === true, ariaLabel: localize('paradis.botPage.settings.structuredChat', "構造化した会話"), disabled: !available && bot.structuredChat !== true }));
+			store.add(structured.onDidChange(checked => void this.setStructuredChat(bot, checked)));
+			const help = DOM.append(structuredValue, $('.paradis-bot-settings-help'));
+			help.textContent = available
+				? localize('paradis.botPage.settings.structuredChatHelp', "試験中（Claude Code の規約の確認が済むまで）。許可・選択・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
+				: localize('paradis.botPage.settings.structuredChatUnavailable', "この版では使えません（試験中の機能で、今は開発版だけで動きます）");
 		}
 
 		const colors = DOM.append(row(localize('paradis.botPage.settings.color', "色")), $('.paradis-bot-settings-swatches'));
@@ -259,6 +272,22 @@ export class ParadisBotSettingsPanel {
 			}
 		}
 		await this.quick({ watchGithub: on }, false);
+	}
+
+	/** 構造化した会話を入り切りする。オンにするときは、試験中で規約の確認が済んでいないことを確かめ、やめたらスイッチを戻す。 */
+	private async setStructuredChat(bot: IParadisBotSummary, on: boolean): Promise<void> {
+		if (on) {
+			const { confirmed } = await this.services.paradisDialogService.confirm({
+				message: localize('paradis.botPage.settings.structuredChatConfirm', "Bot「{0}」の会話を構造化して受け取りますか?", bot.name),
+				detail: localize('paradis.botPage.settings.structuredChatConfirmDetail', "試験中の機能です。Para Code が利用者の Claude Code を Agent SDK で起こし、許可・選択・質問を吹き出しのカードで受け取ります。Claude Code の規約でこの使い方が認められるかの確認が済むまでは試験としてお使いください。「この会話の間は許可」はその会話の間だけ効き、設定ファイルには残りません。"),
+				primaryButton: localize('paradis.botPage.settings.structuredChatConfirmAction', "構造化して受け取る"),
+			});
+			if (!confirmed) {
+				this.rerender();
+				return;
+			}
+		}
+		await this.quick({ structuredChat: on }, false);
 	}
 
 	/** 動かす・ピン留め・顔。確かめずに当てる（update_bot でも確かめないもの）。 */

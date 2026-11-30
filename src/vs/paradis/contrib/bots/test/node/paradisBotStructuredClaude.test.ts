@@ -7,6 +7,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
@@ -23,7 +24,7 @@ import { ParadisHumanAskLedger } from '../../../humanAsk/common/paradisHumanAskL
 import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskChannel.js';
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
-import { paradisIsClaudeAuthFailure, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
+import { ParadisStructuredClaudeSession, paradisIsClaudeAuthFailure, paradisStructuredClaudeModelOptions, IParadisClaudePermissionUpdate, IParadisClaudeSpawnOptions, IParadisClaudeUserMessage, IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk, PARADIS_STRUCTURED_CLAUDE_PLAN_DENY, ParadisClaudePermissionResult } from '../../node/paradisBotStructuredClaude.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
@@ -107,7 +108,7 @@ suite('Paradis bot structured Claude chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void> } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void>; readonly model?: { readonly modelId: string; readonly effortId: string } } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -118,9 +119,10 @@ suite('Paradis bot structured Claude chats', () => {
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
+			agentTemplate: id => ({ id, label: id, command: 'claude {prompt}', models: [{ id: 'opus', label: 'opus', flag: '--model opus', efforts: ['high'] }], efforts: [{ id: 'high', flag: '--effort high' }] }),
 		}));
 		await service.ready;
-		const created = await service.createBot({ name: '会話係', agent: 'claude' });
+		const created = await service.createBot({ name: '会話係', agent: 'claude', ...(options.model ?? {}) });
 		assert.ok(created.ok);
 		const botId = created.value.id;
 		if (options.structured !== false) {
@@ -194,6 +196,17 @@ suite('Paradis bot structured Claude chats', () => {
 		await h.chats.stop(h.botId);
 	});
 
+	test('Bot のモデルと effort を、ターミナルの経路と同じ雛形の解決で SDK の options に渡す（#1294 の L2）', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables, { model: { modelId: 'opus', effortId: 'high' } });
+		await h.chats.start(h.botId);
+		const plain = await harness(disposables, { pid: 600 });
+		await plain.chats.start(plain.botId);
+		assert.deepStrictEqual([[h.sdk.options.model, h.sdk.options.effort], [plain.sdk.options.model, plain.sdk.options.effort]], [['opus', 'high'], [undefined, undefined]]);
+		await h.chats.stop(h.botId);
+		await plain.chats.stop(plain.botId);
+	});
+
 	test('許可の往復: カードの帳簿へ載り、答えの口から返る。「この会話の間は許可」は保存先を session に書き換える（D6）。計画の確認・質問・知らない id', async () => {
 		const disposables = store.add(new DisposableStore());
 		const h = await harness(disposables);
@@ -224,7 +237,9 @@ suite('Paradis bot structured Claude chats', () => {
 			h.requests.answer(token, 'structured:2', 'yes'),
 			h.requests.answer(token, 'tool-Write', 'no'),
 			h.requests.answer(token, 'structured:4', 'no'),
-			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'A' }),
+			// 違う会話の身元を添えた答えは渡さない（要求 id は会話ごとに数え直す）
+			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'B' }, 'structured-other-conversation'),
+			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'A' }, token),
 			h.requests.answer(token, 'structured:1', 'yes'),
 		];
 		assert.deepStrictEqual({
@@ -235,7 +250,7 @@ suite('Paradis bot structured Claude chats', () => {
 			// 質問も帳簿に載る（答えの口からは許可を返せない。答えは質問の口から）
 			added: ['structured:1 approval Bash true', 'structured:2 approval Bash true', 'structured:3 approval Write false', 'structured:4 plan ExitPlanMode false', 'structured:5 question AskUserQuestion false'],
 			refusals: { otherToken: false, byToolUseIdOtherToken: false, byToolUseId: true, unknown: false, alwaysWithoutRules: false, questionViaApproval: false, badChoice: false },
-			answers: [true, true, true, true, true, false],
+			answers: [true, true, true, true, false, true, false],
 			always: { behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: [{ ...LOCAL_RULE, destination: 'session' }], toolUseID: 'tool-Bash' },
 			once: { behavior: 'allow', updatedInput: { command: 'ls' }, toolUseID: 'tool-Bash' },
 			denied: { behavior: 'deny', message: 'User denied this action.', toolUseID: 'tool-Write' },
@@ -355,6 +370,41 @@ suite('Paradis bot structured Claude chats', () => {
 			paradisIsClaudeAuthFailure({ type: 'result', is_error: true, result: 'Overloaded', api_error_status: 529 }),
 			paradisIsClaudeAuthFailure({ type: 'result', is_error: false, result: 'ok' }),
 		], [true, true, false, false]);
+	});
+
+	test('Bot のモデルと effort は、ターミナルの経路と同じ雛形の解決から SDK の値にする（形の違うもの・知らない effort は渡さない）', () => {
+		assert.deepStrictEqual([
+			paradisStructuredClaudeModelOptions({ model: '--model opus', effort: '--effort high' }),
+			paradisStructuredClaudeModelOptions({ model: '--model claude-opus-5-5[1m]', effort: '' }),
+			paradisStructuredClaudeModelOptions({ model: '--model opus; rm -rf ~', effort: '--effort turbo' }),
+			paradisStructuredClaudeModelOptions(undefined),
+		], [{ model: 'opus', effort: 'high' }, { model: 'claude-opus-5-5[1m]' }, {}, {}]);
+	});
+
+	test('止めるときは子のプロセスグループごと止める: 子が Bash の道具で起こしたコマンド（孫）も残らない（実物のプロセス）', async function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const marker = join(root, 'grandchild.pid');
+		const sdk = new FakeSdk();
+		const identity = { env: () => ({ PARA_CODE_TERMINAL_PANE_ID: 'structured-group-test' }), attach: () => true, recordStart: () => { }, dispose: () => { } };
+		const session = await ParadisStructuredClaudeSession.open({ executable: '/bin/sh', cwd: root, env: { PATH: '/usr/bin:/bin' } }, identity, {
+			loadSdk: async () => sdk,
+			// 偽の claude: 孫（長く動くコマンド）を起こして待つ。自分のプロセスグループの頭にする（shared process と同じ）
+			spawn: () => spawn('/bin/sh', ['-c', `sleep 300 & echo $! > '${marker}'; wait`], { stdio: ['pipe', 'pipe', 'pipe'], detached: true }) as unknown as IParadisStructuredClaudeChild,
+			readStartKey: async () => undefined,
+			killGroup: (pid, signal) => process.kill(-pid, signal),
+		}, {}, undefined, 50);
+		let grandchild = 0;
+		for (let i = 0; i < 50 && grandchild === 0; i++) {
+			await new Promise(resolve => setTimeout(resolve, 20));
+			grandchild = Number(await fs.readFile(marker, 'utf8').catch(() => '0'));
+		}
+		const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+		const before = alive(grandchild);
+		await session.close();
+		await new Promise(resolve => setTimeout(resolve, 200));
+		assert.deepStrictEqual({ started: grandchild > 0, before, after: alive(grandchild) }, { started: true, before: true, after: false });
 	});
 
 	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {

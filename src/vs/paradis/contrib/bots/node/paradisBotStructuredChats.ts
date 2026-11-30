@@ -17,13 +17,15 @@
 // - 許可・計画の確認は帳簿（paradisStructuredAgentRequests.ts）に載せ、カードと答えの口（answerAgentChatApproval）へ流す
 
 import { promises as fs } from 'fs';
+import { homedir } from 'os';
+import { paradisClaudeProjectSlug } from '../../../common/paradisClaudeProjectSlug.js';
 import { delimiter, join } from '../../../../base/common/path.js';
 import { Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { ParadisStructuredAgentRequests, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { PARADIS_BOT_IDLE_STOP_MS } from '../common/paradisBotsApi.js';
-import { IParadisStructuredClaudeDeps, IParadisStructuredClaudeLaunch, IParadisStructuredClaudeRequest, ParadisStructuredClaudeSession } from './paradisBotStructuredClaude.js';
+import { IParadisStructuredClaudeDeps, IParadisStructuredClaudeLaunch, IParadisStructuredClaudeRequest, ParadisStructuredClaudeSession, paradisStructuredClaudeModelOptions } from './paradisBotStructuredClaude.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 import { paradisBotPaneTokenHash } from './paradisBotPanes.js';
 
@@ -125,6 +127,15 @@ export class ParadisBotStructuredChats extends Disposable {
 				void this.stop(botId);
 			}
 		}));
+		// shared process が終わるとき、子（利用者の claude）は一緒には終わらないので、その場で止める（開発版で、Para Code を
+		// 閉じた後に子が残るのを見た）。落ちたとき（SIGKILL）はここも動かない
+		const onExit = () => {
+			for (const chat of this.chats.values()) {
+				chat.session.killNow();
+			}
+		};
+		process.once('exit', onExit);
+		this._register(toDisposable(() => process.removeListener('exit', onExit)));
 	}
 
 	/** その Bot の会話を構造化して起こすか（Bot の設定で選んだ Claude Code の Bot だけ）。 */
@@ -168,12 +179,20 @@ export class ParadisBotStructuredChats extends Disposable {
 			}
 			const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
 			const previous = this.service.chatSessionOf(botId);
+			const flags = this.service.chatLaunchFlags(botId);
+			const modelOptions = paradisStructuredClaudeModelOptions(flags);
+			if ((flags?.model.trim() && modelOptions.model === undefined) || (flags?.effort.trim() && modelOptions.effort === undefined)) {
+				// 手で直した雛形の値（引用符で囲んだものなど）は、ターミナルでは効いても SDK へは渡さない。黙って既定にしないよう残す
+				this.logService.info('[ParadisBots] the model or effort of the agent template is not in the form "--model x" / "--effort y", so the structured chat uses the default');
+			}
 			const launch: IParadisStructuredClaudeLaunch = {
 				executable,
 				cwd: home.value.folder,
 				env,
 				...(previous !== undefined && previous.agent === 'claude' ? { resume: previous.sessionId } : {}),
 				...(bot.permissionId === 'skip-permissions' ? { permissionMode: 'bypassPermissions' as const } : {}),
+				// Bot のモデルと effort（ターミナルの経路と同じ雛形の解決。#1294 の L2）
+				...modelOptions,
 				...(home.value.instructions !== undefined && home.value.instructions.trim().length > 0 ? { appendSystemPrompt: home.value.instructions } : {}),
 			};
 			const requestStore = new DisposableStore();
@@ -184,6 +203,14 @@ export class ParadisBotStructuredChats extends Disposable {
 					onRequest: request => this.onRequest(botId, token, request, () => session),
 					onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
 					onMessage: () => this.touch(botId),
+					// 会話の記録の場所を、会話の写し（吹き出し・カード）の元として知らせる
+					onSessionId: (sessionId, cwd) => {
+						if (/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(sessionId)) {
+							const configDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(env.HOME ?? homedir(), '.claude');
+							const transcriptPath = join(configDir, 'projects', paradisClaudeProjectSlug(cwd ?? launch.cwd), `${sessionId}.jsonl`);
+							requestStore.add(this.requests.publishSession({ token, agent: 'claude', sessionId, transcriptPath }));
+						}
+					},
 					onAuthFailure: () => this.logService.warn('[ParadisBots] Claude Code refused the structured chat with a sign-in or permission error (401/403 or a login message); it was stopped'),
 					onExit: exit => {
 						if (this.chats.get(botId)?.token === token) {
@@ -242,15 +269,27 @@ export class ParadisBotStructuredChats extends Disposable {
 		return chat?.session.send(text) ?? false;
 	}
 
-	/** 質問に答える。 */
-	answerQuestion(botId: string, id: string, answers: Readonly<Record<string, string>>): boolean {
+	/**
+	 * 質問に答える。`token` を渡したら、その身元の会話のときだけ答える（要求 id は会話ごとに数え直すので、前の会話の同じ番号の
+	 * 質問へ答えを渡さない）。
+	 */
+	answerQuestion(botId: string, id: string, answers: Readonly<Record<string, string>>, token?: string): boolean {
+		const chat = this.chats.get(botId);
+		if (chat === undefined || (token !== undefined && chat.token !== token)) {
+			return false;
+		}
 		this.touch(botId);
-		return this.chats.get(botId)?.session.answerQuestion(id, answers) ?? false;
+		return chat.session.answerQuestion(id, answers);
 	}
 
 	/** 今のターンを止める。 */
 	async interrupt(botId: string): Promise<void> {
 		await this.chats.get(botId)?.session.interrupt();
+	}
+
+	/** その Bot の構造化した会話の身元のトークン（ウィンドウが会話の写しを見るのに使う）。開いていなければ undefined。 */
+	tokenOf(botId: string): string | undefined {
+		return this.chats.get(botId)?.token;
 	}
 
 	/** その Bot の待っている要求。 */

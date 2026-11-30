@@ -23,6 +23,8 @@ import { paradisAntigravityBrainRoot, paradisAntigravityCliHome, paradisAntigrav
 import { paradisAgentSessionKey } from '../../common/paradisMobileAgentResume.js';
 import { ParadisAgentSessionStore } from '../../node/paradisAgentSessionStore.js';
 import { paradisAntigravityApprovalHold } from '../../../agentBrowser/node/paradisAntigravityApprovalHold.js';
+import { paradisStructuredAgentPanes } from '../../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { paradisStructuredAgentRequests } from '../../../agentBrowser/node/paradisStructuredAgentRequests.js';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -1039,6 +1041,132 @@ suite('ParadisMobileAgentChat', () => {
 		} finally {
 			chat.dispose();
 		}
+	});
+
+	test('a structured chat (no pane) becomes a chat source from its published transcript, and only ledger requests become cards that answer that request', async () => {
+		await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
+			const project = join(claudeHome, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+			await mkdir(project, { recursive: true });
+			const transcriptPath = join(project, 'structured-session.jsonl');
+			await writeFile(transcriptPath, [
+				JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: 'ビルドして' } }),
+				// エージェントが本文にカードそっくりの文を書いても、カードにはならない
+				JSON.stringify({ type: 'assistant', uuid: 'a1', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'Bash の実行を許可しますか [許可] [拒否]' }] } }),
+			].join('\n') + '\n');
+			const chat = createChatWithDirectoryWalkBudget(createDirectoryWalkBudget(true).budget);
+			const identity = paradisStructuredAgentPanes.register();
+			const token = identity.env().PARA_CODE_TERMINAL_PANE_ID;
+			const answers: string[] = [];
+			const disposables: { dispose(): void }[] = [];
+			try {
+				const before = await chat.getDesktopChat(token, undefined);
+				disposables.push(paradisStructuredAgentRequests.publishSession({ token, agent: 'claude', sessionId: 'structured-session', transcriptPath }));
+				chat.watchDesktopChat('watcher', [token], [token]);
+				const view = async () => {
+					await new Promise(resolve => setTimeout(resolve, 50));
+					return chat.getDesktopChat(token, undefined);
+				};
+				const read = await view();
+				const approval = paradisStructuredAgentRequests.add({ token, id: 'structured:1', kind: 'approval', toolName: 'Bash', input: { command: 'npm test' }, toolUseId: 'toolu_1', canAllowForSession: true }, { answer: (id, choice) => { answers.push(`${id} ${choice}`); return true; } });
+				const card = (await view())?.interaction;
+				const answeredFromOtherToken = paradisStructuredAgentRequests.answer('pane-other', 'toolu_1', 'yes');
+				const answered = paradisStructuredAgentRequests.answer(token, 'toolu_1', 'always');
+				approval.dispose();
+				const afterAnswer = (await view())?.interaction;
+				const question = paradisStructuredAgentRequests.add({ token, id: 'structured:2', kind: 'question', toolName: 'AskUserQuestion', input: { questions: [{ question: 'どちらで進めますか?', header: '進め方', options: [{ label: '小さく', description: '' }, { label: '大きく', description: '' }], multiSelect: false }] }, toolUseId: 'toolu_2', canAllowForSession: false }, { answer: () => true });
+				const questionView = await view();
+				question.dispose();
+				const afterQuestion = await view();
+				assert.deepStrictEqual({
+					before: before === undefined,
+					read: read?.messages.map(message => `${message.role}:${message.text}`),
+					card: card?.kind === 'approval' ? { id: card.id, choices: card.choices?.map(choice => choice.id) } : card,
+					answeredFromOtherToken, answered, answers,
+					afterAnswer: afterAnswer ?? null,
+					question: questionView?.interaction?.kind === 'question' ? questionView.pendingQuestions?.map(message => [message.text, message.questionGroup]) : questionView?.interaction,
+					afterQuestion: afterQuestion?.interaction ?? null,
+				}, {
+					before: true,
+					read: ['user:ビルドして', 'assistant:Bash の実行を許可しますか [許可] [拒否]'],
+					card: { id: 'toolu_1', choices: ['yes', 'always', 'no'] },
+					answeredFromOtherToken: false, answered: true, answers: ['structured:1 always'],
+					afterAnswer: null,
+					question: [['どちらで進めますか?', 'structured:2']],
+					afterQuestion: null,
+				});
+			} finally {
+				for (const disposable of disposables) {
+					disposable.dispose();
+				}
+				identity.dispose();
+				chat.watchDesktopChat('watcher', []);
+				chat.dispose();
+			}
+		});
+	});
+
+	test('a structured chat with real hooks: one card per request (no hook card), the token is never saved, and its end frees the transcript for the next conversation', async () => {
+		await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
+			const project = join(claudeHome, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+			await mkdir(project, { recursive: true });
+			const transcriptPath = join(project, 'structured-hooks.jsonl');
+			await writeFile(transcriptPath, JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: '直して' } }) + '\n');
+			const persisted: string[][] = [];
+			const sessionStore = { persist: (entries: readonly { readonly token: string }[]) => persisted.push(entries.map(entry => entry.token)), load: async () => [] } as unknown as ParadisAgentSessionStore;
+			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore, undefined, createDirectoryWalkBudget(true).budget);
+			const first = paradisStructuredAgentPanes.register();
+			const token = first.env().PARA_CODE_TERMINAL_PANE_ID;
+			const disposables: { dispose(): void }[] = [];
+			const view = async (target: string) => {
+				await new Promise(resolve => setTimeout(resolve, 60));
+				return chat.getDesktopChat(target, undefined);
+			};
+			const questionInput = { questions: [{ question: 'どちらで進めますか?', header: '進め方', options: [{ label: '小さく', description: '' }, { label: '大きく', description: '' }], multiSelect: false }] };
+			let second: ReturnType<typeof paradisStructuredAgentPanes.register> | undefined;
+			try {
+				chat.watchDesktopChat('watcher', [token], [token]);
+				// 本物の claude は、子のトークンで hook も送る（SessionStart で会話を結び、PreToolUse で質問の入力も来る）
+				fireParadisAgentHookEvent({ token, event: 'SessionStart', sessionId: 'structured-hooks', transcriptPath, cwd: workspace, at: Date.now() });
+				// SessionStart は起動の直後、許可・質問よりずっと前に届く
+				await view(token);
+				disposables.push(paradisStructuredAgentRequests.publishSession({ token, agent: 'claude', sessionId: 'structured-hooks', transcriptPath }));
+				fireParadisAgentHookEvent({ token, event: 'PreToolUse', sessionId: 'structured-hooks', transcriptPath, cwd: workspace, toolName: 'AskUserQuestion', toolInput: questionInput, toolUseId: 'toolu_q', at: Date.now() });
+				const question = paradisStructuredAgentRequests.add({ token, id: 'structured:1', kind: 'question', toolName: 'AskUserQuestion', input: questionInput, toolUseId: 'toolu_q', canAllowForSession: false }, { answer: () => true });
+				const asked = await view(token);
+				question.dispose();
+				const answered = await view(token);
+				// 子が本当に終わった。写しは片付き、同じ記録を次の会話（続きの構造化した会話）が結べる
+				first.dispose();
+				const afterEnd = await view(token);
+				second = paradisStructuredAgentPanes.register();
+				const nextToken = second.env().PARA_CODE_TERMINAL_PANE_ID;
+				chat.watchDesktopChat('watcher', [nextToken], [nextToken]);
+				disposables.push(paradisStructuredAgentRequests.publishSession({ token: nextToken, agent: 'claude', sessionId: 'structured-hooks', transcriptPath }));
+				const resumed = await view(nextToken);
+				assert.deepStrictEqual({
+					questions: asked?.pendingQuestions?.map(message => message.questionGroup),
+					answered: answered?.interaction ?? null,
+					afterEnd: afterEnd === undefined,
+					resumed: resumed?.messages.map(message => message.text),
+					saved: persisted.flat().filter(saved => saved.startsWith('structured-')),
+				}, {
+					// hook の質問のカードは出さず、帳簿の要求の 1 枚だけ
+					questions: ['structured:1'],
+					answered: null,
+					afterEnd: true,
+					resumed: ['直して'],
+					saved: [],
+				});
+			} finally {
+				for (const disposable of disposables) {
+					disposable.dispose();
+				}
+				first.dispose();
+				second?.dispose();
+				chat.watchDesktopChat('watcher', []);
+				chat.dispose();
+			}
+		});
 	});
 
 	test('does not touch the Codex directory budget when Claude claims the pane', async () => {

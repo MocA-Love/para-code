@@ -76,6 +76,7 @@ suite('Paradis bots page overlay', () => {
 		const failAnswer = { value: false };
 		const sendFails = { value: false };
 		const snapshotGone = { value: false };
+		const structuredAvailable = { value: true };
 		const updateFails = { value: false };
 		const calls: string[] = [];
 		const confirms: IParadisConfirmation[] = [];
@@ -83,7 +84,7 @@ suite('Paradis bots page overlay', () => {
 		const statuses: string[] = [];
 		const botsChanged = disposables.add(new Emitter<void>());
 		instantiation.stub(IParadisBotsService, {
-			get snapshot() { return { revision: 1, readOnly: false, bots }; },
+			get snapshot() { return { revision: 1, readOnly: false, bots, ...(structuredAvailable.value ? { structuredChatAvailable: true } : {}) }; },
 			onDidChange: botsChanged.event,
 			onDidRequestStop: Event.None,
 			listItems: async () => items,
@@ -188,7 +189,7 @@ suite('Paradis bots page overlay', () => {
 		instantiation.stub(IStorageService, storage ?? disposables.add(new InMemoryStorageService()));
 		const container = document.createElement('div');
 		const page = disposables.add(instantiation.createInstance(ParadisBotPage, container, resolver, patrol, measureClamp));
-		return { groupsSnapshot, groupsChanged, container, page, configuration, panes, patrolPanes, changed, answered, disposables, snapshotGone, updateFails, sendFails, warnings, failAnswer, calls, confirms, files, bots, botsChanged, statuses, chatShown: () => { draftTaken = true; }, headerCalls, chatCalls, guides, personas, setHeader: (value: typeof header) => { header = value; headerChanged.fire(1); }, setChatActive: (id: number, active: boolean) => { if (active) { chatActive.add(id); } else { chatActive.delete(id); } chatActiveChanged.fire(id); } };
+		return { structuredAvailable, groupsSnapshot, groupsChanged, container, page, configuration, panes, patrolPanes, changed, answered, disposables, snapshotGone, updateFails, sendFails, warnings, failAnswer, calls, confirms, files, bots, botsChanged, statuses, chatShown: () => { draftTaken = true; }, headerCalls, chatCalls, guides, personas, setHeader: (value: typeof header) => { header = value; headerChanged.fire(1); }, setChatActive: (id: number, active: boolean) => { if (active) { chatActive.add(id); } else { chatActive.delete(id); } chatActiveChanged.fire(id); } };
 	}
 
 	const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -403,6 +404,38 @@ suite('Paradis bots page overlay', () => {
 		]);
 	});
 
+	test('設定: 構造化した会話は Claude Code の Bot だけに出し、オンにするときだけ「試験中・規約の確認が済むまで」を確かめてから当てる', async () => {
+		const { container, page, calls, confirms } = setup();
+		page.setInstance(1);
+		await settle();
+		tab(container, 3);
+		await settle();
+		const switches = () => [...container.querySelectorAll('.paradis-bot-settings [role="switch"]')] as HTMLElement[];
+		const labels = switches().map(element => element.getAttribute('aria-label'));
+		switches()[3].click();
+		await settle();
+		await settle();
+		assert.deepStrictEqual([labels.slice(0, 4), calls, confirms.map(confirmation => [confirmation.primaryButton, String(confirmation.detail).includes('規約'), String(confirmation.detail).includes('その会話の間だけ')])], [
+			['動かす', 'ピン留め', 'GitHub を見張る', '構造化した会話'],
+			['update {"structuredChat":true}'],
+			[['構造化して受け取る', true, true]],
+		]);
+	});
+
+	test('設定: この版で構造化した会話を使えない（配布版は Agent SDK を持たない）ときは、スイッチを押せなくして「この版では使えません」と出す', async () => {
+		const { container, page, calls, confirms, structuredAvailable } = setup();
+		structuredAvailable.value = false;
+		page.setInstance(1);
+		await settle();
+		tab(container, 3);
+		await settle();
+		const structured = [...container.querySelectorAll('.paradis-bot-settings [role="switch"]')][3] as HTMLButtonElement;
+		structured.click();
+		await settle();
+		const help = structured.parentElement?.querySelector('.paradis-bot-settings-help')?.textContent;
+		assert.deepStrictEqual([structured.disabled, calls, confirms.length, help?.startsWith('この版では使えません')], [true, [], 0, true]);
+	});
+
 	test('設定: 変えられなかったらスイッチを台帳の値へ戻して理由を出す', async () => {
 		const { container, page, calls, warnings, updateFails } = setup();
 		updateFails.value = true;
@@ -417,7 +450,8 @@ suite('Paradis bots page overlay', () => {
 		assert.deepStrictEqual([calls, warnings, switches().map(element => element.getAttribute('aria-checked'))], [
 			['update {"pinned":true}'],
 			['Bot を変えられませんでした: disk full'],
-			['true', 'false', 'false'],
+			// 動かす・ピン留め・GitHub・構造化した会話（Claude Code の Bot だけに出る）
+			['true', 'false', 'false', 'false'],
 		]);
 	});
 
