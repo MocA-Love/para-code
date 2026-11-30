@@ -203,7 +203,7 @@ export class ParadisScheduledRunsRunner extends Disposable implements IWorkbench
 			const task = definition.target.botTask;
 			// 定期実行は Bot の会話とは別の新しい会話で走らせる。見回りは読むだけのペイン
 			await this.executeBotPatrol(run, definition.target.botId ?? '', task !== undefined
-				? { task: task.tools, prompt: paradisBotTaskPrompt(definition.name, request.definition.prompt, task.tools) }
+				? { task: task.tools, prompt: paradisBotTaskPrompt(definition.name, request.definition.prompt, task.tools, task.once !== undefined) }
 				: { prompt: paradisBotPatrolPrompt(request.definition.prompt) });
 			return;
 		}
