@@ -118,7 +118,7 @@ const ISSUE_TRIAGE_SKILL: IParadisBotTemplateSkill = {
 const STATUS_BRIEF_SKILL: IParadisBotTemplateSkill = {
 	name: 'status-brief',
 	description: localize('paradis.bots.skill.statusBrief.description', "変わったこと・止まっていること・決めてほしいことを 10 行以内のまとめにするときの手順。"),
-	body: localize('paradis.bots.skill.statusBrief.body', "# 状況のまとめ\n\nまとめは 1 分で読めるものにします。いつも 10 行以内。\n\n## 3 つの部分\n\n1. 変わったこと: 前のまとめから動いたもの。マージした PR、閉じた Issue、終わったエージェントの作業（スペース）。小さいものはまとめる（「Issue を 6 件閉じた」）。\n2. 止まっていること: 動けないものと、何・誰を待っているか。どれだけ止まっているか。\n3. 決めてほしいこと: 人にしか答えられない問いと、その問いがある場所へのリンク。\n\n## 決まり\n\n- 手を動かすものがあれば、それを先に書く。\n- 説明よりリンク、形容詞より数。\n- 前のまとめから変わっていないものは書かない。\n- 何も変わっていなければ 1 行でそう書く。\n- まとめは会話に書く。ほかの場所へ貼るのは持ち主。\n"),
+	body: localize('paradis.bots.skill.statusBrief.body', "# 状況のまとめ\n\nまとめは 1 分で読めるものにします。いつも 10 行以内。\n\n## 3 つの部分\n\n1. 変わったこと: 前のまとめから動いたもの。マージした PR、閉じた Issue、終わったエージェントの作業（スペース）。小さいものはまとめる（「Issue を 6 件閉じた」）。\n2. 止まっていること: 動けないものと、何・誰を待っているか。どれだけ止まっているか。\n3. 決めてほしいこと: 人にしか答えられない問いと、その問いがある場所へのリンク。\n\n## 朝会のメモのとき\n\n上の 3 つの後に、必ず 4 つ目の「今日すること」を書く。自分の開いている PR・割り当てられた Issue・止まっているものから、今日手を付けるものを 3 件まで、リンクつきで。思い当たらなければ「決まっていません」と書き、持ち主に聞く。\n\n## 決まり\n\n- 手を動かすものがあれば、それを先に書く。\n- 説明よりリンク、形容詞より数。\n- 前のまとめから変わっていないものは書かない。\n- 何も変わっていなければ 1 行でそう書く。\n- まとめは会話に書く。ほかの場所へ貼るのは持ち主。\n"),
 };
 
 const SPEC_SKILL: IParadisBotTemplateSkill = {
@@ -185,7 +185,7 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		id: 'issueTriage',
 		category: 'issues',
 		name: localize('paradis.bots.template.issueTriage', "Issue の仕分け係"),
-		role: localize('paradis.bots.template.issueTriageRole', "新しい Issue にラベルと重複の案を付け、足りない情報を挙げる。"),
+		role: localize('paradis.bots.template.issueTriageRole', "新しい Issue を読み、ラベルと重複の案と足りない情報を会話に書く（ラベルは付けない）。"),
 		watches: localize('paradis.bots.template.issueTriageWatches', "選んだリポジトリの新しい Issue と、自分に割り当てられた Issue"),
 		does: localize('paradis.bots.template.issueTriageDoes', "1 件ずつ種類とラベルの案・重複の候補・足りない情報を挙げ、聞くときのコメントを下書きする"),
 		reports: localize('paradis.bots.template.issueTriageReports', "仕分けの案ができたとき"),
@@ -269,19 +269,19 @@ export const PARADIS_BOT_TEMPLATE_CATALOG: readonly IParadisBotTemplate[] = [
 		watches: localize('paradis.bots.template.standupWatches', "Para Code のスペース（ワークツリー）と、自分の PR・Issue"),
 		does: localize('paradis.bots.template.standupDoes', "昨日終わったエージェントの作業・マージした PR・動いた Issue と、今日の予定を書く"),
 		reports: localize('paradis.bots.template.standupReports', "頼まれたとき（定期実行を決めればその時刻に）"),
-		firstChat: localize('paradis.bots.template.standupFirst', "どのリポジトリを含めるかを聞き、昨日の分のメモを書く。チームが読む場所へ貼るのは持ち主。"),
+		firstChat: localize('paradis.bots.template.standupFirst', "どのリポジトリを含めるかを聞き、昨日したことと今日することのメモを書く。チームが読む場所へ貼るのは持ち主。"),
 		skill: STATUS_BRIEF_SKILL,
 		note: scheduleNote(),
 	},
 	{
 		id: 'followup',
 		category: 'personal',
-		name: localize('paradis.bots.template.followup', "返事の残り係"),
+		name: localize('paradis.bots.template.followup', "返事し忘れの確認係"),
 		role: localize('paradis.bots.template.followupRole', "まだ返していない質問と、やると言ったままのことを思い出させる。"),
 		watches: localize('paradis.bots.template.followupWatches', "選んだリポジトリの PR と Issue のコメント（自分宛て・自分が書いたもの）"),
 		does: localize('paradis.bots.template.followupDoes', "自分宛ての質問で返事の無いものと、「やります」と書いたままのものを古い順にリンクつきで挙げる"),
 		reports: localize('paradis.bots.template.followupReports', "頼まれたとき（定期実行を決めればその時刻に）"),
-		firstChat: localize('paradis.bots.template.followupFirst', "どのリポジトリを見るかを聞き、返事の残りを古い順に挙げる。代わりに返事を書くのは、持ち主が良いと言ってから。"),
+		firstChat: localize('paradis.bots.template.followupFirst', "どのリポジトリを見るかを聞き、まだ返していないものと、やると書いたままのものを古い順に挙げる。代わりに返事を書くのは、持ち主が良いと言ってから。"),
 		note: scheduleNote(),
 	},
 	{
