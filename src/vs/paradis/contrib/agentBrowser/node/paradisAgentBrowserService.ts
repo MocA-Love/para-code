@@ -1057,10 +1057,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// ペインを持たない構造化した子（paradisStructuredAgentPanes.ts）は、ウィンドウのペインのシェルと同じ PID を根にしない。
 		// 子の本物の終わりで外れたら、ペインの終わりと同じくトークンの状態を片付ける
 		this._register(paradisStructuredAgentPanes.setPidInUse(pid => [...this._paneShells.values()].some(entry => entry.remoteAuthority === undefined && entry.shellPid === pid)));
-		this._register(paradisStructuredAgentPanes.onDidRelease(token => {
-			this._runNonThrowingCleanup('structured-agent-release', () => this._cleanupTokenLocalState(token));
-			this._hookOwnership.clear(token);
-		}));
+		this._register(paradisStructuredAgentPanes.onDidRelease(token => this._onStructuredAgentReleased(token)));
 		this._portFilePath = join(this._userDataPath, PARADIS_MCP_PORT_FILE_NAME);
 		this._hookSpoolDir = join(this._userDataPath, PARADIS_AGENT_HOOK_SPOOL_DIR_NAME);
 		void paradisOpenCodeCliRegistry.initialize(join(this._userDataPath, PARADIS_OPENCODE_CLI_REGISTRY_FILE_NAME));
@@ -2213,6 +2210,12 @@ export class ParadisAgentBrowserService extends Disposable {
 			&& !this._faultedTokens.has(lease.token)
 			&& !this._terminalExitedTokens.has(lease.token)
 			&& (this._bindingAuthority.isOwnedTokenLeaseCurrent(ownerLease) || paradisStructuredAgentPanes.isLeaseCurrent(ownerLease));
+	}
+
+	/** 構造化した子が本当に終わった（身元が外れた）。ペインの終わりと同じく、そのトークンの状態を片付ける。 */
+	private _onStructuredAgentReleased(token: string): void {
+		this._runNonThrowingCleanup('structured-agent-release', () => this._cleanupTokenLocalState(token));
+		this._hookOwnership.clear(token);
 	}
 
 	/**

@@ -206,6 +206,9 @@ suite('Paradis bot structured Claude chats', () => {
 		const question = h.sdk.ask('AskUserQuestion', { questions: [{ question: 'どちら?', options: [{ label: 'A' }] }] });
 		const refusals = {
 			otherToken: h.requests.answer('pane-other', 'structured:1', 'yes'),
+			// カードは道具の呼び出しの id で出すので、その id でも引ける（ほかのトークンからは引けない）
+			byToolUseIdOtherToken: h.requests.isPending('pane-other', 'tool-Write'),
+			byToolUseId: h.requests.isPending(token, 'tool-Write'),
 			unknown: h.requests.answer(token, 'structured:99', 'yes'),
 			alwaysWithoutRules: h.requests.answer(token, 'structured:3', 'always'),
 			questionViaApproval: h.requests.answer(token, 'structured:5', 'yes'),
@@ -214,7 +217,7 @@ suite('Paradis bot structured Claude chats', () => {
 		const answers = [
 			h.requests.answer(token, 'structured:1', 'always'),
 			h.requests.answer(token, 'structured:2', 'yes'),
-			h.requests.answer(token, 'structured:3', 'no'),
+			h.requests.answer(token, 'tool-Write', 'no'),
 			h.requests.answer(token, 'structured:4', 'no'),
 			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'A' }),
 			h.requests.answer(token, 'structured:1', 'yes'),
@@ -226,7 +229,7 @@ suite('Paradis bot structured Claude chats', () => {
 		}, {
 			// 質問も帳簿に載る（答えの口からは許可を返せない。答えは質問の口から）
 			added: ['structured:1 approval Bash true', 'structured:2 approval Bash true', 'structured:3 approval Write false', 'structured:4 plan ExitPlanMode false', 'structured:5 question AskUserQuestion false'],
-			refusals: { otherToken: false, unknown: false, alwaysWithoutRules: false, questionViaApproval: false, badChoice: false },
+			refusals: { otherToken: false, byToolUseIdOtherToken: false, byToolUseId: true, unknown: false, alwaysWithoutRules: false, questionViaApproval: false, badChoice: false },
 			answers: [true, true, true, true, true, false],
 			always: { behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: [{ ...LOCAL_RULE, destination: 'session' }], toolUseID: 'tool-Bash' },
 			once: { behavior: 'allow', updatedInput: { command: 'ls' }, toolUseID: 'tool-Bash' },

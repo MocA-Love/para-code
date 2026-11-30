@@ -986,6 +986,33 @@ suite('ParadisAgentBrowser authority integration', () => {
 		return { fixture, connection, send, paneSession, status };
 	}
 
+	test('a window shell that takes a structured agent\'s PID revokes the agent\'s root, and the agent\'s end clears its token state', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		const sleeper = spawn('sleep', ['30']);
+		const childPid = sleeper.pid!;
+		const child = paradisStructuredAgentPanes.register();
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		const verified = async () => (await (Reflect.get(fixture.service, '_verifiedLocalPaneShell').call(fixture.service, token) as Promise<{ readonly shellPid: number } | undefined>))?.shellPid === childPid;
+		try {
+			assert.ok(child.attach(childPid));
+			const before = await verified();
+			// 子が終わって PID が使い回され、ウィンドウのシェルになった（ここでは同じ PID を同期して作る）
+			await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'user-pane', shellPid: childPid }]));
+			const afterOverlap = await verified();
+			Reflect.get(fixture.service, '_paneStatuses').set(token, { status: 'working', changedAt: 1 });
+			Reflect.get(fixture.service, '_hookReportedTokens').add(token);
+			Reflect.get(fixture.service, '_onStructuredAgentReleased').call(fixture.service, token);
+			assert.deepStrictEqual({ before, afterOverlap, stillRegistered: paradisStructuredAgentPanes.has(token), userPane: fixture.paneShells.get('user-pane')?.shellPid === childPid, status: Reflect.get(fixture.service, '_paneStatuses').has(token), hooks: Reflect.get(fixture.service, '_hookReportedTokens').has(token) }, {
+				before: true, afterOverlap: false, stillRegistered: true, userPane: true, status: false, hooks: false,
+			});
+		} finally {
+			child.dispose();
+			sleeper.kill();
+		}
+	});
+
 	test('a structured agent\'s hooks are accepted with its child as the root of the owner check, a process outside it cannot take its token, and nothing is accepted after the child ends', async () => {
 		const fixture = createFixture();
 		const connection = {};

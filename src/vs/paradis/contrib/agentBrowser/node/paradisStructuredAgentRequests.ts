@@ -50,8 +50,9 @@ export class ParadisStructuredAgentRequests {
 
 	private readonly _onDidAdd = new Emitter<IParadisStructuredAgentRequest>();
 	readonly onDidAdd: Event<IParadisStructuredAgentRequest> = this._onDidAdd.event;
-	private readonly _onDidSettle = new Emitter<{ readonly token: string; readonly id: string }>();
-	readonly onDidSettle: Event<{ readonly token: string; readonly id: string }> = this._onDidSettle.event;
+	private readonly _onDidSettle = new Emitter<{ readonly token: string; readonly id: string; readonly toolUseId: string }>();
+	/** 答えた・取り消された・会話が終わった（カードを答え終えた印にする。カードの id は `toolUseId`）。 */
+	readonly onDidSettle: Event<{ readonly token: string; readonly id: string; readonly toolUseId: string }> = this._onDidSettle.event;
 
 	private key(token: string, id: string): string {
 		return `${token}\n${id}`;
@@ -70,7 +71,7 @@ export class ParadisStructuredAgentRequests {
 			dispose: () => {
 				if (this.entries.get(key) === entry) {
 					this.entries.delete(key);
-					this._onDidSettle.fire({ token: request.token, id: request.id });
+					this._onDidSettle.fire({ token: request.token, id: request.id, toolUseId: request.toolUseId });
 				}
 			},
 		};
@@ -87,16 +88,33 @@ export class ParadisStructuredAgentRequests {
 	}
 
 	/**
+	 * そのトークンで待っている要求を、要求 id かカードの id（道具の呼び出しの `toolUseId`。カードは hook のツールの完了で
+	 * 片付くよう、この id で出す）で引く。
+	 */
+	private find(token: string, id: string): IEntry | undefined {
+		const direct = this.entries.get(this.key(token, id));
+		if (direct !== undefined) {
+			return direct;
+		}
+		return [...this.entries.values()].find(entry => entry.request.token === token && entry.request.toolUseId === id);
+	}
+
+	/** その id（要求 id かカードの id）の要求を、そのトークンで待っているか（答えの口がこちらへ回すかの見分け）。 */
+	isPending(token: string, id: string): boolean {
+		return this.find(token, id) !== undefined;
+	}
+
+	/**
 	 * カードの答えを返す。そのトークンで待っている要求で、許可・計画の確認のときだけ（質問の答えでは許可を返さない）。
 	 * `always` は「この会話の間は許可」を出せる要求だけ。返せたら true。
 	 */
 	answer(token: string, id: string, choice: string): boolean {
-		const entry = this.entries.get(this.key(token, id));
+		const entry = this.find(token, id);
 		if (entry === undefined || entry.request.kind === 'question' || (choice !== 'yes' && choice !== 'no' && choice !== 'always')
 			|| (choice === 'always' && !entry.request.canAllowForSession)) {
 			return false;
 		}
-		return entry.answerer.answer(id, choice);
+		return entry.answerer.answer(entry.request.id, choice);
 	}
 }
 

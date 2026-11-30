@@ -1721,7 +1721,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			return false;
 		}
 		// 構造化した会話（ペインを持たない子）の許可・計画の確認は、制御の通り道の要求 id へ返す（paradisStructuredAgentRequests.ts）
-		if (paradisStructuredAgentRequests.isStructuredId(interactionId)) {
+		if (paradisStructuredAgentRequests.isStructuredId(interactionId) || paradisStructuredAgentRequests.isPending(token, interactionId)) {
 			return paradisStructuredAgentRequests.answer(token, interactionId, choiceId);
 		}
 		if (choiceId === 'always') {

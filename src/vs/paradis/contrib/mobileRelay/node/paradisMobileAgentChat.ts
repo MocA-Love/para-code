@@ -4403,17 +4403,18 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 構造化した会話（ペインを持たない子）が制御の通り道で受けた許可・計画の確認を、そのトークンの会話のカードにする
 		// （paradisStructuredAgentRequests.ts）。答えは answerAgentChatApproval から要求 id へ返す
 		this._register(paradisStructuredAgentRequests.onDidAdd(request => this.showStructuredRequest(request)));
-		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, id }) => {
+		this._register(paradisStructuredAgentRequests.onDidSettle(({ token, toolUseId }) => {
 			const tailer = this.tailers.get(token);
 			if (tailer !== undefined) {
-				tailer.markApprovalAnswered(id);
+				tailer.markApprovalAnswered(toolUseId);
 				this.settleLiveAfterApprovalAnswered(token);
 			}
 		}));
 	}
 
 	/**
-	 * 構造化した会話の要求をカードにする。会話の写し（tailer）が無ければ出さない（要求は帳簿に残り、答えの口からは答えられる）。
+	 * 構造化した会話の要求をカードにする。カードの id は道具の呼び出しの id（hook のツールの完了・拒否でカードが片付く）。会話の
+	 * 写し（tailer）がまだ無ければ、写しを作ったときに帳簿から出し直す（{@link replayStructuredRequests}）。
 	 * 質問のカードは 3 本目で配線する（今は許可と計画の確認だけ）。
 	 */
 	private showStructuredRequest(request: IParadisStructuredAgentRequest): void {
@@ -4424,7 +4425,14 @@ export class ParadisMobileAgentChat extends Disposable {
 		const choices: readonly IParadisAgentApprovalChoice[] = request.canAllowForSession
 			? [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }]
 			: PARADIS_DEFAULT_APPROVAL_CHOICES;
-		tailer.injectApprovalRequest(request.toolName, request.input, request.id, false, undefined, 1, undefined, { choices });
+		tailer.injectApprovalRequest(request.toolName, request.input, request.toolUseId, false, undefined, 1, undefined, { choices });
+	}
+
+	/** 会話の写しができた。そのトークンの構造化した会話が待っている要求をカードにする。 */
+	private replayStructuredRequests(token: string): void {
+		for (const request of paradisStructuredAgentRequests.pending(token)) {
+			this.showStructuredRequest(request);
+		}
 	}
 
 	/**
@@ -11031,6 +11039,8 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.schedulePersistedAgentActivityReconcile(token, 0);
 				// 初回読み込みのカードは onDelta を通らない。mod が先に待っていた質問を keys のまま残さない
 				this.refreshModQuestions(token);
+				// 写しができる前に構造化した会話が受けた許可・計画の確認を、カードに出し直す
+				this.replayStructuredRequests(token);
 			}
 		}).catch(error => this.logService.trace('[paradisAgentChat] initial persisted activity recovery failed', String(error)));
 		return tailer;

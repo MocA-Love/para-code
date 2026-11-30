@@ -133,7 +133,10 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 		sessionDeps: {
 			// SDK は使うときにだけ読む（読めない配布版・環境では、起こせないとして今のターミナルの経路へ戻す）。この代入が型の
 			// 検査を通ることで、paradisBotStructuredClaude.ts に書いた SDK の形が実物とずれていないことも確かめる
-			loadSdk: async () => await import('@anthropic-ai/claude-agent-sdk') as IParadisStructuredClaudeSdk,
+			loadSdk: async () => {
+				const sdk: IParadisStructuredClaudeSdk = await import('@anthropic-ai/claude-agent-sdk');
+				return sdk;
+			},
 			spawn: (command, args, options) => spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) as unknown as IParadisStructuredClaudeChild,
 			readStartKey: paradisReadProcessStartKey,
 		},
