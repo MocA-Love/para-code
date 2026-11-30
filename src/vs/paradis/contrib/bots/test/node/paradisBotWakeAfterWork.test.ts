@@ -161,6 +161,26 @@ suite('Paradis bot wake after background work', () => {
 		assert.deepStrictEqual({ afterRetries, afterSilence, requests: requests.length }, { afterRetries: [], afterSilence: ['b2'], requests: PARADIS_BOT_WAKE_LIMITS.attempts + 1 });
 	});
 
+	test('再起動の直後で前の会話のペインがまだ現れていない（wait）: ボードの知らせも途中で切れたターンの続きも捨てず、回数に数えずに間を空けてもう一度起こしに行く', () => {
+		const { clock, wakes, requests } = queue();
+		wakes.add('b1', { kind: 'resume' }, true);
+		wakes.add('b1', board(1), true);
+		// 試し直しの回数の上限より多く待っても捨てない
+		for (let attempt = 0; attempt < PARADIS_BOT_WAKE_LIMITS.attempts + 1; attempt++) {
+			const request = requests.at(-1)!;
+			wakes.claim(request.wakeId);
+			wakes.finish(request.wakeId, 'wait');
+			clock.now += PARADIS_BOT_WAKE_LIMITS.retryMs;
+			wakes.tick();
+		}
+		const waiting = wakes.pendingBots();
+		// ペインが現れた・2 分たった後は起こせる。知らせは両方とも 1 回だけ届く
+		const last = wakes.claim(requests.at(-1)!.wakeId);
+		wakes.finish(requests.at(-1)!.wakeId, 'done');
+		assert.deepStrictEqual({ waiting, prompt: last?.prompt === paradisBotWakePrompt([{ kind: 'resume' }, board(1)]), requests: requests.length }, { waiting: ['b1'], prompt: true, requests: PARADIS_BOT_WAKE_LIMITS.attempts + 2 });
+		wakes.discard('b1');
+	});
+
 	/** Claude Code の会話の記録を置くフォルダ（`lines` は JSONL の行）。 */
 	async function transcriptRoot(lines: readonly object[] | undefined): Promise<string> {
 		const root = await fs.mkdtemp(join(tmpdir(), 'paradis-bot-wake-'));

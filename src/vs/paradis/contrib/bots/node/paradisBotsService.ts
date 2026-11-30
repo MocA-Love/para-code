@@ -1161,8 +1161,13 @@ export class ParadisBotsService extends Disposable {
 	 * いることがある）。起動から {@link PARADIS_BOT_RESTORE_GRACE_MS} の間は、現れるかもしれないので「動いている」側に数える
 	 * （同じ会話を 2 つ動かさない。#1297 のレビュー M1）。その後も現れない保存はもう閉じたものとみなす。
 	 */
-	private chatPaneMayStillAppear(botId: string): boolean {
+	chatPaneMayStillAppear(botId: string): boolean {
 		return this.now() - this.startedAt < PARADIS_BOT_RESTORE_GRACE_MS && this.panes.unappearedChatsOf(botId).length > 0;
+	}
+
+	/** 前の会話が動いているかもしれない理由が、まだ現れていない保存したペインだけ（時間が経てば解ける）。 */
+	previousChatMayRunOnlyUnappeared(botId: string): boolean {
+		return this.chatPaneMayStillAppear(botId) && this.panes.uncheckedDetachedTokensOf(botId).length === 0;
 	}
 
 	/**
