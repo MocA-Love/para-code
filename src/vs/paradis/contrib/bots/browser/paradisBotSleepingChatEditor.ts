@@ -205,6 +205,8 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	}
 	/** 起こしている最中（二重に送らない）。 */
 	private waking = false;
+	/** ターミナルへ移す確かめを出している（連打で確かめを 2 つ出さない）。 */
+	private confirmingMove = false;
 
 	constructor(
 		group: IEditorGroup,
@@ -352,31 +354,24 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	}
 
 	/**
-	 * 構造化した会話を、同じ会話のままターミナルへ移す。待っている許可・質問があれば確かめ（拒否で返し、ターミナルで聞き直される）、
+	 * 構造化した会話を、同じ会話のままターミナルへ移す。作業中の回・待っている許可や質問があれば確かめ（許可は拒否で返し、ターミナルで聞き直される）、
 	 * 子が終わったのを確かめてからターミナルで起こす。移せなければ false。
 	 */
 	private async moveToTerminal(): Promise<boolean> {
 		const botId = this.botId;
-		if (botId === undefined || this.waking) {
+		if (botId === undefined || this.waking || this.confirmingMove) {
 			return false;
 		}
-		// 連打で確かめを 2 つ出さない（印は最初の待ちの前に立てる）
-		this.setWaking(true);
-		// 作業中の回・待っている許可や質問があれば確かめる（読めなければ確かめる側に倒す）
-		const busy = await this.botsService.structuredChatBusy(botId).catch(() => ({ pending: 1, working: true }));
-		if (busy.working || busy.pending > 0) {
-			const { confirmed } = await this.paradisDialogService.confirm({
-				message: localize('paradis.botStructured.moveConfirm', "作業中の回が止まります。ターミナルへ移しますか?"),
-				detail: busy.pending > 0
-					? localize('paradis.botStructured.moveConfirmDetailPending', "吹き出しの会話を止めてから、同じ会話をターミナルで続けます。待っている許可・質問は許可せず「答えずに移した」として返します。必要なら、ターミナルでもう一度聞かれます。")
-					: localize('paradis.botStructured.moveConfirmDetail', "吹き出しの会話を止めてから、同じ会話をターミナルで続けます。"),
-				primaryButton: localize('paradis.botStructured.moveConfirmAction', "止めてターミナルへ移す"),
-			});
-			if (!confirmed) {
-				this.setWaking(false);
+		// 連打で確かめを 2 つ出さない（印は最初の待ちの前に立てる。見出しを「起こしています」にしないよう、起こす印とは分ける）
+		this.confirmingMove = true;
+		try {
+			if (!await this.confirmMoveToTerminal(botId)) {
 				return false;
 			}
+		} finally {
+			this.confirmingMove = false;
 		}
+		this.setWaking(true);
 		const stopped = await this.botsService.moveStructuredChatToTerminal(botId).catch(() => false);
 		if (!stopped) {
 			this.setWaking(false);
@@ -388,6 +383,22 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		const opened = await this.openInTerminal(botId);
 		this.setWaking(false);
 		return opened;
+	}
+
+	/** 作業中の回・待っている許可や質問があれば確かめる（読めなければ確かめる側に倒す）。移してよければ true。 */
+	private async confirmMoveToTerminal(botId: string): Promise<boolean> {
+		const busy = await this.botsService.structuredChatBusy(botId).catch(() => ({ pending: 1, working: true }));
+		if (!busy.working && busy.pending === 0) {
+			return true;
+		}
+		const { confirmed } = await this.paradisDialogService.confirm({
+			message: localize('paradis.botStructured.moveConfirm', "作業中の回が止まります。ターミナルへ移しますか?"),
+			detail: busy.pending > 0
+				? localize('paradis.botStructured.moveConfirmDetailPending', "吹き出しの会話を止めてから、同じ会話をターミナルで続けます。待っている許可・質問は許可せず「答えずに移した」として返します。必要なら、ターミナルでもう一度聞かれます。")
+				: localize('paradis.botStructured.moveConfirmDetail', "吹き出しの会話を止めてから、同じ会話をターミナルで続けます。"),
+			primaryButton: localize('paradis.botStructured.moveConfirmAction', "止めてターミナルへ移す"),
+		});
+		return confirmed;
 	}
 
 	/** 同じ会話を今のターミナルの経路で起こし（`--resume`）、Bot のページへ替えてこのタブを閉じる。 */
