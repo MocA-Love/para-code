@@ -302,6 +302,28 @@ suite('Paradis bots service', () => {
 		});
 	});
 
+	test('構造化した会話の子が開いている Bot を別のウィンドウから開くと、待たずに断り、同じ会話でターミナルを起こさない', async () => {
+		// 前に出す依頼の待ちを長くして、待たずに返ることを確かめる
+		const h = harness(store, undefined, undefined, 60_000);
+		await h.service.ready;
+		const created = await h.service.createBot({ name: '会話係', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const child = h.service.registerStructuredChild(botId, 'chat')!;
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		const reveals: string[] = [];
+		const listener = h.service.onDidRequestReveal(request => reveals.push(request.botId));
+		const startedAt = Date.now();
+		const reveal = await h.service.requestReveal(botId);
+		const waited = Date.now() - startedAt;
+		const launch = await h.service.requestLaunch(botId, 'chat');
+		assert.deepStrictEqual({ reveal, quick: waited < 1_000, reveals, launch: launch.ok ? 'launched' : launch.code, restricted: h.service.restrictedBotIdOfPane(token), stillChat: h.service.purposeOfPane(token) }, {
+			reveal: false, quick: true, reveals: [], launch: 'already_open', restricted: botId, stillChat: 'chat',
+		});
+		listener.dispose();
+		child.dispose();
+	});
+
 	test('構造化した会話の子: 会話は 1 つの Bot に 1 つだけ（ペインの会話と互いに断る）。機能がオフでは身元を出さない', async () => {
 		const h = harness(store);
 		await h.service.ready;

@@ -295,6 +295,11 @@ export interface IParadisBotsService {
 	ownerSetStatus(uid: string, to: ParadisBotItemStatus, note?: string): Promise<ParadisBotsServiceResult<IParadisBotItem>>;
 	ownerSnooze(uid: string, until: number | undefined): Promise<ParadisBotsServiceResult<IParadisBotItem>>;
 
+	/**
+	 * 会話を構造化して起こす（試験中。Bot の設定で選んだ Claude Code の Bot だけ。shared process が Agent SDK で起こす）。
+	 * 起こせなければ理由（`in_use` 以外は、呼んだ側が今のターミナルの経路で起こす）。
+	 */
+	startStructuredChat(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
 	/** 起動の依頼。返ったフォルダを cwd にエージェントを起動し、{@link reportLaunch} でペインを知らせる。 */
 	requestLaunch(botId: string, purpose?: ParadisBotPanePurpose, options?: IParadisBotLaunchOptions): Promise<ParadisBotsServiceResult<IParadisBotLaunch>>;
 	/** 起動したターミナルのペイントークンを知らせる。結び付いたら true。 */

@@ -32,6 +32,7 @@ import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/par
 class FakeChild extends EventEmitter {
 	readonly stdin = new PassThrough();
 	readonly stdout = new PassThrough();
+	readonly stderr = new PassThrough();
 	exitCode: number | null = null;
 	signalCode: NodeJS.Signals | null = null;
 	killed = false;
@@ -106,7 +107,7 @@ suite('Paradis bot structured Claude chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string> } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -134,6 +135,10 @@ suite('Paradis bot structured Claude chats', () => {
 				spawn: () => {
 					const child = new FakeChild(options.pid ?? 500 + children.length, options.ignoreTerm);
 					children.push(child);
+					if (options.exitAtStart !== undefined) {
+						const reason = options.exitAtStart;
+						setImmediate(() => { child.stderr.write(reason); child.end(1, null); });
+					}
 					return child as unknown as IParadisStructuredClaudeChild;
 				},
 				readStartKey: async pid => { startKeys.push(pid); return options.startKeys?.get(pid) ?? `start-${pid}`; },
@@ -142,6 +147,7 @@ suite('Paradis bot structured Claude chats', () => {
 			findClaude: async () => '/opt/example/bin/claude',
 			requests,
 			idleMs: 30 * 60_000,
+			startupGraceMs: 20,
 			idleCheckMs: 60 * 60_000,
 			now: () => clock.now,
 		}, new NullLogService()));
@@ -296,6 +302,16 @@ suite('Paradis bot structured Claude chats', () => {
 		await new Promise(resolve => setTimeout(resolve, 300));
 		assert.deepStrictEqual({ before, slept, resumed, turnedOff: turnOff.chats.isOpen(turnOff.botId), removed: removed.chats.isOpen(removed.botId), disabled: disabled.chats.isOpen(disabled.botId) }, {
 			before: true, slept: false, resumed: 'session-1', turnedOff: false, removed: false, disabled: false,
+		});
+	});
+
+	test('起こしてすぐ終わった（ログインしていないなど）なら起こせなかったとし、身元を外す。stderr は読み捨てて詰まらせない', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables, { exitAtStart: 'Invalid API key · Please run /login' });
+		const result = await h.chats.start(h.botId);
+		const token = (h.sdk.options.env as Record<string, string>)[PARADIS_PANE_TOKEN_ENV_VAR];
+		assert.deepStrictEqual({ result, identity: h.panes.has(token), bot: h.service.restrictedBotIdOfPane(token), open: h.chats.isOpen(h.botId), stderrRead: h.children[0].stderr.readableFlowing }, {
+			result: { ok: false, reason: 'failed' }, identity: false, bot: undefined, open: false, stderrRead: true,
 		});
 	});
 

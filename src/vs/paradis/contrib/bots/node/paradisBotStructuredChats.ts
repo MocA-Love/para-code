@@ -38,6 +38,8 @@ export interface IParadisBotStructuredChatsOptions {
 	readonly findClaude?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
 	readonly requests?: ParadisStructuredAgentRequests;
 	readonly idleMs?: number;
+	/** 起こしてすぐ終わったかを見る時間（テストで短くする）。 */
+	readonly startupGraceMs?: number;
 	/** 何もしていないかを見る間隔。 */
 	readonly idleCheckMs?: number;
 	readonly now?: () => number;
@@ -173,7 +175,7 @@ export class ParadisBotStructuredChats extends Disposable {
 							this.logService.info(`[ParadisBots] a structured chat ended by itself (code=${exit.code ?? 'none'}, signal=${exit.signal ?? 'none'})`);
 						}
 					},
-				});
+				}, undefined, this.options.startupGraceMs);
 			} catch (error) {
 				requestStore.dispose();
 				this.logService.warn('[ParadisBots] could not start a structured chat; use the terminal instead', error instanceof Error ? error.message : String(error));

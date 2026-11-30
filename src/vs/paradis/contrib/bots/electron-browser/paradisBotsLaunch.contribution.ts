@@ -180,6 +180,17 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 			await editorService.openEditor(ParadisBotSleepingChatEditorInput.getOrCreate(instantiationService, botId), { pinned: true });
 			return { ok: true, state: 'sleeping', focused: true };
 		}
+		// 会話を構造化して受け取る Bot（試験中・Bot の設定で選んだ Claude Code の Bot だけ）。shared process が Agent SDK で起こし、
+		// 吹き出しのエディタで見せる（入力とカードの配線は次の段）。起こせなければ今のターミナルの経路で起こす
+		if (summary?.structuredChat === true && summary.agent === 'claude') {
+			const structured = await botsService.startStructuredChat(botId, paradisBotFirstPrompt(options, summary.sleeping === true));
+			if (structured.ok || structured.reason === 'in_use') {
+				if (!fromAgent) {
+					await editorService.openEditor(ParadisBotSleepingChatEditorInput.getOrCreate(instantiationService, botId), { pinned: true });
+				}
+				return structured.ok ? { ok: true, state: 'started', focused: !fromAgent } : { ok: false, error: 'already_open' };
+			}
+		}
 		let launch = await botsService.requestLaunch(botId, 'chat');
 		// 会話は 1 つの Bot に 1 つだけ。利用者が開いたときは、開いているウィンドウに前へ出してもらう。どのウィンドウも
 		// 応えなければ（閉じたことが伝わらなかったペイン）、shared process がその結び付けを外すので、起動し直す。

@@ -1005,6 +1005,11 @@ export class ParadisBotsService extends Disposable {
 		if (inUse?.state !== 'open') {
 			return false;
 		}
+		// 構造化した会話（ペインを持たない子）はどのウィンドウも前に出せない。待たずに断り、会話として数えるのもやめない
+		// （子が生きている間に、同じ会話の id でターミナルの会話を起こさない）
+		if (inUse.tokens.every(token => this.panes.isStructured(token))) {
+			return false;
+		}
 		const revealId = this.uuid();
 		const answered = await new Promise<boolean>(resolve => {
 			const timer = setTimeout(() => {

@@ -72,6 +72,8 @@ export interface IParadisStructuredClaudeChild {
 	readonly pid: number | undefined;
 	readonly stdin: NodeJS.WritableStream;
 	readonly stdout: NodeJS.ReadableStream;
+	/** 読まないと詰まるので、こちらで読み捨てる（終わりの理由に最後の部分だけ残す）。 */
+	readonly stderr?: NodeJS.ReadableStream | null;
 	readonly killed: boolean;
 	readonly exitCode: number | null;
 	kill(signal: NodeJS.Signals): boolean;
@@ -125,11 +127,15 @@ export interface IParadisStructuredClaudeHandlers {
 	/** 会話の id（最初の system/init）。 */
 	onSessionId?(sessionId: string): void;
 	/** 子プロセスが終わった（身元はもう外してある）。`expected` は {@link ParadisStructuredClaudeSession.close} で止めたとき。 */
-	onExit?(exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly expected: boolean }): void;
+	onExit?(exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly expected: boolean; readonly stderrTail: string }): void;
 }
 
 /** 起こしてから子が現れるまで待つ上限。 */
 export const PARADIS_STRUCTURED_CLAUDE_SPAWN_TIMEOUT_MS = 30_000;
+/** 起こしてすぐ終わった（ログインしていない・引数を受け付けない）かを見る時間。この間に終わったら起こせなかったとする。 */
+export const PARADIS_STRUCTURED_CLAUDE_STARTUP_GRACE_MS = 1_500;
+/** 終わりの理由として残す stderr の長さ（後ろから）。 */
+const STDERR_TAIL_CHARS = 4_000;
 /** 止める（SIGTERM）から、終わらなければ SIGKILL を送るまで。 */
 export const PARADIS_STRUCTURED_CLAUDE_KILL_GRACE_MS = 5_000;
 /** 計画の確認を断ったときに返す文（Orca と同じ）。 */
@@ -207,6 +213,7 @@ export class ParadisStructuredClaudeSession {
 	private query: { interrupt(): Promise<unknown> } | undefined;
 	private readonly inbox = new ParadisUserMessageQueue();
 	private killTimer: ReturnType<typeof setTimeout> | undefined;
+	private stderrTail = '';
 
 	private constructor(
 		private readonly identity: IParadisBotStructuredChild,
@@ -220,10 +227,15 @@ export class ParadisStructuredClaudeSession {
 	 * 会話を起こす。子が起こせなかった・身元の PID を載せられなかったら投げる（身元は外してある。今のターミナルの経路で
 	 * 起こし直すのは呼んだ側）。
 	 */
-	static async open(launch: IParadisStructuredClaudeLaunch, identity: IParadisBotStructuredChild, deps: IParadisStructuredClaudeDeps, handlers: IParadisStructuredClaudeHandlers = {}, spawnTimeoutMs = PARADIS_STRUCTURED_CLAUDE_SPAWN_TIMEOUT_MS): Promise<ParadisStructuredClaudeSession> {
+	static async open(launch: IParadisStructuredClaudeLaunch, identity: IParadisBotStructuredChild, deps: IParadisStructuredClaudeDeps, handlers: IParadisStructuredClaudeHandlers = {}, spawnTimeoutMs = PARADIS_STRUCTURED_CLAUDE_SPAWN_TIMEOUT_MS, startupGraceMs = PARADIS_STRUCTURED_CLAUDE_STARTUP_GRACE_MS): Promise<ParadisStructuredClaudeSession> {
 		const session = new ParadisStructuredClaudeSession(identity, deps, handlers);
 		try {
 			await session.start(launch, spawnTimeoutMs);
+			// 起こしてすぐ終わった（ログインしていない・CLI が古い）なら、起こせなかったとする（呼んだ側が今の経路で起こす）
+			await Promise.race([session.exitPromise, new Promise(resolve => setTimeout(resolve, startupGraceMs))]);
+			if (session.exited) {
+				throw new Error(`claude ended right after it started${session.stderrTail.trim() ? `: ${session.stderrTail.trim().slice(-300)}` : ''}`);
+			}
 		} catch (error) {
 			session.inbox.end();
 			session.kill('SIGKILL');
@@ -290,6 +302,10 @@ export class ParadisStructuredClaudeSession {
 		// 終わりはその場で身元を外す（PID が使い回される前に。#1293 の条件 a）
 		child.once('exit', (code, signal) => this.onChildExit(code, signal));
 		child.once('error', () => this.onChildExit(child.exitCode, null));
+		// stderr を読まないとパイプが詰まって claude が止まる（Orca と同じく、こちらで読む）
+		child.stderr?.on('data', (chunk: Buffer | string) => {
+			this.stderrTail = (this.stderrTail + String(chunk)).slice(-STDERR_TAIL_CHARS);
+		});
 		const pid = child.pid;
 		if (pid === undefined || !this.identity.attach(pid)) {
 			child.kill('SIGKILL');
@@ -314,7 +330,7 @@ export class ParadisStructuredClaudeSession {
 		this.inbox.end();
 		this.settleAll(CLOSED_MESSAGE);
 		this.resolveExit();
-		this.handlers.onExit?.({ code, signal, expected: this.closing });
+		this.handlers.onExit?.({ code, signal, expected: this.closing, stderrTail: this.stderrTail });
 	}
 
 	private async read(query: AsyncIterable<Record<string, unknown>>): Promise<void> {
