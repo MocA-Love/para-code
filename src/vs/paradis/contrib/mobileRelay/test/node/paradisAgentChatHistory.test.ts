@@ -14,7 +14,8 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { IParadisHistoryCursor, paradisDecodeHistoryCursor, paradisEncodeHistoryCursor, paradisReadTranscriptHistory } from '../../node/paradisAgentChatHistory.js';
-import { ParadisMobileAgentChat, paradisIsValidAgentInboundForTest } from '../../node/paradisMobileAgentChat.js';
+import { paradisIsValidAgentInboundForTest } from '../../node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 
 /** Claude の transcript の 1 行（ユーザーの発言）。 */
 function userLine(text: string): string {
@@ -142,7 +143,7 @@ suite('paradisAgentChatHistory (W2-30)', () => {
 		const token = 'pane-history';
 		const transcriptPath = join(root, 'projects', 'demo', 'history.jsonl');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, () => { }, new NullLogService(),
 		);

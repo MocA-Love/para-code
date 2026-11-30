@@ -14,7 +14,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { IParadisAgentPaneInsight, PARADIS_PROMPT_CACHE_TTL_1H } from '../../../agentInsights/common/paradisAgentInsights.js';
-import { ParadisMobileAgentChat } from '../../node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 
 async function waitFor(predicate: () => boolean, message: string): Promise<void> {
 	const deadline = Date.now() + 3_000;
@@ -68,7 +68,7 @@ suite('ParadisMobileAgentChat desktop insights', () => {
 		].join('\n'));
 
 		const sent: unknown[] = [];
-		const chat = new ParadisMobileAgentChat(payload => sent.push(payload), () => { }, info => sent.push(info), new NullLogService());
+		const chat = createParadisTestAgentChat(payload => sent.push(payload), () => { }, info => sent.push(info), new NullLogService());
 		let changes = 0;
 		const listener = chat.onDidChangeDesktopPaneInsights(() => changes++);
 		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>> };

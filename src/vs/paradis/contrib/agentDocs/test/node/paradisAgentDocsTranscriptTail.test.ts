@@ -19,7 +19,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent, onParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { onParadisAgentTranscriptEntries } from '../../../agentBrowser/node/paradisAgentTranscriptEntryBus.js';
-import { ParadisMobileAgentChat } from '../../../mobileRelay/node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from '../../../mobileRelay/test/node/paradisMobileAgentChatTestChat.js';
 import { ParadisRemoteTranscriptMirrorStore } from '../../../mobileRelay/node/paradisRemoteTranscriptMirror.js';
 import { ParadisAgentDocsLedger } from '../../node/paradisAgentDocsLedger.js';
 import { ParadisAgentDocsService } from '../../node/paradisAgentDocsService.js';
@@ -59,7 +59,7 @@ suite('paradisAgentDocs transcript tail', () => {
 		// Para Code が止まっていた間に書かれた分（起動の後の読み込みで拾う）
 		await writeFile(transcript, writeLines('toolu_before', '/srv/app/before.md'));
 		const { ledger } = createDocs();
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true);
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true);
 		const token = 'pane-docs-local';
 		try {
 			assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]), true);
@@ -92,7 +92,7 @@ suite('paradisAgentDocs transcript tail', () => {
 		const transcript = join(home, 'projects', 'p', `${fork}.jsonl`);
 		await mkdir(join(home, 'projects', 'p'), { recursive: true });
 		const { ledger } = createDocs();
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true);
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true);
 		const token = 'pane-docs-fork';
 		try {
 			// 元の会話が書いた資料（別の会話が引き取った）と、元の会話が持ち主の資料
@@ -127,7 +127,7 @@ suite('paradisAgentDocs transcript tail', () => {
 		const userData = await realpath(await mkdtemp(join(tmpdir(), 'paradis-docs-mirror-')));
 		const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService());
 		const { ledger, service } = createDocs();
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, undefined, mirror);
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, undefined, mirror);
 		const token = 'pane-docs-remote';
 		const session = '22222222-3333-4444-8555-666666666666';
 		const remotePath = `/home/alice/.claude/projects/-srv-app/${session}.jsonl`;

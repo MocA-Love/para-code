@@ -17,6 +17,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { paradisClaudeConfigDir } from '../../../agentBrowser/node/paradisAgentHome.js';
 import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { ParadisMobileAgentChat } from '../../../mobileRelay/node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from '../../../mobileRelay/test/node/paradisMobileAgentChatTestChat.js';
 import { paradisInboxPaneKey } from '../../../notificationInbox/common/paradisNotificationInbox.js';
 
 /** 読み直しの知らせが来るたびに確かめ、条件が満たされたら終わる（満たされなければテストの時間切れで落ちる）。 */
@@ -42,7 +43,7 @@ suite('Paradis human ask: pane source (relay)', () => {
 		const token = 'pane-human-ask-source';
 		const sessionId = 'session-human-ask-source';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'human-ask-source.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		// 持ち主と同じく、知らせの中で読む
 		const seen: string[] = [];
 		const listener = chat.onDidCheckDesktopPanes(() => {
@@ -91,7 +92,7 @@ suite('Paradis human ask: pane source (relay)', () => {
 		const token = 'pane-human-ask-unwatched';
 		const sessionId = 'session-human-ask-unwatched';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'human-ask-unwatched.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const base = { token, sessionId, transcriptPath, cwd: '/workspace' };
 		let reading: IDisposable | undefined;
 		try {
@@ -123,7 +124,7 @@ suite('Paradis human ask: pane source (relay)', () => {
 		const token = 'pane-human-ask-two-readers';
 		const sessionId = 'session-human-ask-two-readers';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'human-ask-two-readers.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const base = { token, sessionId, transcriptPath, cwd: '/workspace' };
 		const first = chat.retainHumanAskTailing();
 		const second = chat.retainHumanAskTailing();

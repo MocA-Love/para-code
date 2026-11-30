@@ -17,6 +17,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent, fireParadisAgentNestedHookEvent, onParadisAgentTurnEnded } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { paradisClaudeConfigDir, paradisCodexHome } from '../../../agentBrowser/node/paradisAgentHome.js';
 import { ParadisMobileAgentChat, paradisAgentChatImageLimitsForTest, paradisIsAllowedTranscriptPathForTest, paradisClaudeAgentIdFromTranscriptPath, paradisClaudeRootTranscriptPath, paradisClaudeSubagentTranscriptCandidates, paradisCliDiscoveryCandidateIsFresh, paradisCodexForkCandidateAllowed, paradisConfirmedAgentPaneTokens, paradisHasPendingDuplicateQuestion, paradisIsCodexDaemonApprovalInteraction, paradisIsCodexRootThreadSource, paradisIsValidAgentInboundForTest, paradisParseClaudeTranscriptLineForTest, paradisParseCodexDetailLinesForTest, paradisParseCodexSessionMeta, paradisParseCodexThreadSource, paradisIsLateHookAfterTurnEnd, paradisParseCodexTranscriptLineForTest, paradisParseCodexTranscriptLinesForTest, paradisPickCurrentInteraction, paradisReadCodexForkHistory, paradisResolveHookSessionTranscript, paradisSelectUnambiguousSessionCandidate, paradisSharedImageCacheForTest, paradisTakeLiveQuestionSyntheticId, paradisToolImageMeta, paradisQuestionReadyMarker } from '../../node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 import { ParadisRemoteTranscriptMirrorStore } from '../../node/paradisRemoteTranscriptMirror.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityCliHome, paradisAntigravitySummariesDatabasePath } from '../../../sessionResume/node/paradisAntigravityHistory.js';
 import { paradisAgentSessionKey } from '../../common/paradisMobileAgentResume.js';
@@ -84,7 +85,7 @@ function createDirectoryWalkBudget(allow: boolean): { readonly budget: IDirector
 }
 
 function createChatWithDirectoryWalkBudget(budget: IDirectoryWalkBudget): ParadisMobileAgentChat {
-	return new ParadisMobileAgentChat(
+	return createParadisTestAgentChat(
 		() => { }, () => { }, () => { }, new NullLogService(),
 		async () => true, () => { }, undefined, undefined, budget,
 	);
@@ -254,7 +255,7 @@ suite('ParadisMobileAgentChat', () => {
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'approval-options.jsonl');
 		const sent: Record<string, unknown>[] = [];
 		const actions: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, new NullLogService(),
@@ -320,7 +321,7 @@ suite('ParadisMobileAgentChat', () => {
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'send-dedupe.jsonl');
 		const sent: Record<string, unknown>[] = [];
 		const actions: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, new NullLogService(),
@@ -339,10 +340,11 @@ suite('ParadisMobileAgentChat', () => {
 			inbound({ t: 'action/sendMessage', id: 1, token, epoch, requestId: 'send-1', text: '続きをお願い', sendId: 'send-abc' });
 			assert.strictEqual(chat.claimSendMessageAction('mobile-1', 'send-1', token, epoch, 1, 'window-session'), 'claimed');
 			inbound({ t: 'action/sendMessage', id: 1, token, epoch, requestId: 'send-2', text: '続きをお願い', sendId: 'send-abc' });
-			await waitFor(() => sent.length >= 1, 'the re-send was not answered');
+			await waitFor(() => sent.some(message => message.t === 'action-result'), 'the re-send was not answered');
 			assert.deepStrictEqual({
 				dispatched: actions.filter(action => action.t === 'action/sendMessage').map(action => action.requestId),
-				reply: sent.map(message => ({ requestId: message.requestId, status: message.status, code: message.code })),
+				// 応答だけを見る。transcript の読み込みや既定の effort の補完で、info の delta が後から届くことがある
+				reply: sent.filter(message => message.t === 'action-result').map(message => ({ requestId: message.requestId, status: message.status, code: message.code })),
 			}, {
 				dispatched: ['send-1'],
 				reply: [{ requestId: 'send-2', status: 'accepted', code: 'duplicate' }],
@@ -357,7 +359,7 @@ suite('ParadisMobileAgentChat', () => {
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'send-refused.jsonl');
 		const sent: Record<string, unknown>[] = [];
 		const actions: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, new NullLogService(),
@@ -380,10 +382,11 @@ suite('ParadisMobileAgentChat', () => {
 			inbound({ t: 'action/sendMessage', id: 1, token, epoch, requestId: 'send-2', text: '続きをお願い', sendId: 'send-abc' });
 			chat.noteWindowSendRejected('mobile-1', 'send-1', token, 1, 'window-session');
 			inbound({ t: 'action/sendMessage', id: 1, token, epoch, requestId: 'send-3', text: '続きをお願い', sendId: 'send-abc' });
-			await waitFor(() => sent.length >= 1 && actions.filter(action => action.t === 'action/sendMessage').length >= 2, 'the re-sends were not handled');
+			await waitFor(() => sent.some(message => message.t === 'action-result') && actions.filter(action => action.t === 'action/sendMessage').length >= 2, 'the re-sends were not handled');
 			assert.deepStrictEqual({
 				dispatched: actions.filter(action => action.t === 'action/sendMessage').map(action => action.requestId),
-				reply: sent.map(message => ({ requestId: message.requestId, status: message.status, code: message.code })),
+				// 応答だけを見る。transcript の読み込みや既定の effort の補完で、info の delta が後から届くことがある
+				reply: sent.filter(message => message.t === 'action-result').map(message => ({ requestId: message.requestId, status: message.status, code: message.code })),
 			}, {
 				dispatched: ['send-1', 'send-3'],
 				reply: [{ requestId: 'send-2', status: 'accepted', code: 'duplicate' }],
@@ -400,7 +403,7 @@ suite('ParadisMobileAgentChat', () => {
 		const transcriptPath = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const sent: Record<string, unknown>[] = [];
 		const actions: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, new NullLogService(),
@@ -454,7 +457,7 @@ suite('ParadisMobileAgentChat', () => {
 		const transcriptPath = join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-2026-01-01T00-00-00-${threadId}.jsonl`);
 		const sent: Record<string, unknown>[] = [];
 		const actions: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, new NullLogService(),
@@ -499,7 +502,7 @@ suite('ParadisMobileAgentChat', () => {
 			{ terminalId: 2, token: 'pane-antigravity-fields', agentKind: 'antigravity' as const, sessionId: conversationId, transcriptPath: join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl') },
 		];
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, () => { }, new NullLogService(),
 		);
@@ -561,7 +564,7 @@ suite('ParadisMobileAgentChat', () => {
 		const conversationId = '00000000-0000-4000-8000-00000000a6e2';
 		const transcriptPath = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, () => { }, new NullLogService(),
 		);
@@ -630,7 +633,7 @@ suite('ParadisMobileAgentChat', () => {
 		const conversationId = '00000000-0000-4000-8000-00000000a6e4';
 		const transcriptPath = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, () => { }, new NullLogService(),
 		);
@@ -695,7 +698,7 @@ suite('ParadisMobileAgentChat', () => {
 		const logs = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs');
 		const transcriptPath = join(logs, 'transcript_full.jsonl');
 		const sent: { readonly mobileId: string; readonly message: Record<string, unknown> }[] = [];
-		const chat = new ParadisMobileAgentChat((mobileId, payload) => sent.push({ mobileId, message: JSON.parse(new TextDecoder().decode(payload)) }), () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((mobileId, payload) => sent.push({ mobileId, message: JSON.parse(new TextDecoder().decode(payload)) }), () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			tailers: Map<string, { readonly epoch: string; readonly rev: number; readonly messages: readonly unknown[]; readonly delegate: { onEpochReset(): void } }>;
 			pushInfoToSubscribers(token: string): void;
@@ -765,7 +768,7 @@ suite('ParadisMobileAgentChat', () => {
 		const logs = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs');
 		const transcriptPath = join(logs, 'transcript_full.jsonl');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat((_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat((_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { readonly epoch: string; readonly messages: readonly { readonly kind: string; readonly text: string; readonly toolUseId?: string }[]; readonly pendingQuestions: ReadonlySet<string> }> };
 		try {
 			await mkdir(logs, { recursive: true });
@@ -825,7 +828,7 @@ suite('ParadisMobileAgentChat', () => {
 		const conversationId = '00000000-0000-4000-8000-00000000a6e4';
 		const logs = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs');
 		const transcriptPath = join(logs, 'transcript_full.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { readonly messages: readonly { readonly kind: string; readonly toolUseId?: string }[]; readonly pendingQuestions: ReadonlySet<string> }>; hookProcessing: Map<string, unknown> };
 		const question = { question: 'どちらにしますか', options: ['A', 'B'], is_multi_select: false };
 		try {
@@ -857,7 +860,7 @@ suite('ParadisMobileAgentChat', () => {
 		const childId = '00000000-0000-4000-8000-00000000a6e6';
 		const parentPath = join(brain, parentId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const childPath = join(brain, childId, '.system_generated', 'logs', 'transcript_full.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { paneSessions: Map<string, { readonly transcriptPath: string }>; desktopInteractions: Map<string, unknown>; sessionEndedAt: Map<string, number>; hookProcessing: Map<string, unknown> };
 		try {
 			await mkdir(join(brain, childId, '.system_generated', 'logs'), { recursive: true });
@@ -890,7 +893,7 @@ suite('ParadisMobileAgentChat', () => {
 		const listedChildId = '00000000-0000-4000-8000-00000000a702';
 		const unlistedChildId = '00000000-0000-4000-8000-00000000a703';
 		const laterTopId = '00000000-0000-4000-8000-00000000a704';
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { hookProcessing: Map<string, unknown> };
 		const hook = (token: string, sessionId: string) => fireParadisAgentHookEvent({ token, event: 'PreToolUse', sessionId, transcriptPath: pathOf(sessionId), cwd: '/workspace', agentKind: 'antigravity', at: Date.now() });
 		const settled = (token: string) => waitFor(() => !access.hookProcessing.has(token), 'the hooks were not handled');
@@ -938,7 +941,7 @@ suite('ParadisMobileAgentChat', () => {
 		const parentPath = join(brain, parentId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const childPath = join(brain, childId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const storePath = join(home, 'paradis-agent-sessions.json');
-		const start = (store: ParadisAgentSessionStore) => new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), undefined, undefined, store);
+		const start = (store: ParadisAgentSessionStore) => createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), undefined, undefined, store);
 		const hook = (event: string, sessionId: string, transcriptPath: string, at: number) => fireParadisAgentHookEvent({ token, event, sessionId, transcriptPath, cwd: '/workspace', agentKind: 'antigravity', at });
 		const store = new ParadisAgentSessionStore(storePath, new NullLogService());
 		const chat = start(store);
@@ -1005,7 +1008,7 @@ suite('ParadisMobileAgentChat', () => {
 
 	test('uses the production five-minute directory walk budget', () => {
 		const clock = sinon.useFakeTimers({ now: 1_000 });
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const budget = (chat as unknown as { codexDirectoryWalkLedger: IDirectoryWalkBudget }).codexDirectoryWalkLedger;
 		try {
 			budget.mark('workspace');
@@ -1020,7 +1023,7 @@ suite('ParadisMobileAgentChat', () => {
 	});
 
 	test('uses the production 128-entry directory walk limit', () => {
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const budget = (chat as unknown as { codexDirectoryWalkLedger: IDirectoryWalkBudget }).codexDirectoryWalkLedger;
 		try {
 			for (let index = 0; index < 129; index++) {
@@ -1110,7 +1113,7 @@ suite('ParadisMobileAgentChat', () => {
 			await writeFile(transcriptPath, JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: '直して' } }) + '\n');
 			const persisted: string[][] = [];
 			const sessionStore = { persist: (entries: readonly { readonly token: string }[]) => persisted.push(entries.map(entry => entry.token)), load: async () => [] } as unknown as ParadisAgentSessionStore;
-			const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore, undefined, createDirectoryWalkBudget(true).budget);
+			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore, undefined, createDirectoryWalkBudget(true).budget);
 			const first = paradisStructuredAgentPanes.register();
 			const token = first.env().PARA_CODE_TERMINAL_PANE_ID;
 			const disposables: { dispose(): void }[] = [];
@@ -1237,7 +1240,7 @@ suite('ParadisMobileAgentChat', () => {
 		const sent: unknown[] = [];
 		const syncRequests: unknown[] = [];
 		const clock = sinon.useFakeTimers();
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { },
 			() => { },
@@ -1277,7 +1280,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('preserves AskUserQuestion when a later hook arrives during path validation', async () => {
 		const token = 'pane-question-order';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'question-order.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			tailers: Map<string, { currentInteraction(): { readonly kind: string } | null }>;
 		};
@@ -1305,7 +1308,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('preserves AskUserQuestion hooks that arrive before the pane sync', async () => {
 		const token = 'pane-pending-question-order';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'pending-question-order.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			hookProcessing: Map<string, Promise<void>>;
 			tailers: Map<string, { currentInteraction(): { readonly kind: string } | null }>;
@@ -1344,7 +1347,7 @@ suite('ParadisMobileAgentChat', () => {
 		const localTranscript = join(projectDir, 'local-session.jsonl');
 		await writeFile(localTranscript, '');
 
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			paneSessions: Map<string, { readonly transcriptPath: string }>;
 			tokenToRemoteHost: Map<string, { readonly host: string }>;
@@ -1410,14 +1413,15 @@ suite('ParadisMobileAgentChat', () => {
 		const previousHome = process.env['CLAUDE_CONFIG_DIR'];
 		process.env['CLAUDE_CONFIG_DIR'] = home;
 		await mkdir(join(home, 'projects', 'para-code-tests'), { recursive: true });
-		await writeFile(join(home, 'settings.json'), JSON.stringify({ effortLevel: 'high' }));
 		const localTranscript = join(home, 'projects', 'para-code-tests', 'effort-local.jsonl');
 		await writeFile(localTranscript, '');
 
 		const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService());
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			() => { }, () => { }, () => { }, new NullLogService(),
-			async () => true, () => { }, undefined, mirror,
+			async () => true, () => { }, undefined, mirror, undefined, undefined, undefined, undefined,
+			// settings.json の effortLevel が high のつもり
+			async () => 'high',
 		);
 		const access = chat as unknown as { tailers: Map<string, { readonly effort: string | undefined }> };
 		try {
@@ -1437,7 +1441,7 @@ suite('ParadisMobileAgentChat', () => {
 				cwd: '/srv/app', remoteHostId: 'ssh-remote-server', at: Date.now(),
 			});
 
-			// 手元のぶんが読み終わるのを待つ。ここが「settings.json を読む時間はあった」の目印になり、
+			// 手元のぶんが読み終わるのを待つ。ここが「既定の effort を読む時間はあった」の目印になり、
 			// 接続先のぶんが未設定のままであることを意味のある形で確かめられる
 			await waitFor(() => access.tailers.get('pane-local')?.effort === 'high', 'the local session never picked up the default effort');
 			assert.deepStrictEqual([
@@ -1464,7 +1468,7 @@ suite('ParadisMobileAgentChat', () => {
 		const userData = await realpath(await mkdtemp(join(tmpdir(), 'paradis-agent-resume-data-')));
 		const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService());
 		const notified: string[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			() => { }, () => { }, info => notified.push(info.text), new NullLogService(),
 			async () => true, () => { }, undefined, mirror,
 		);
@@ -1514,7 +1518,7 @@ suite('ParadisMobileAgentChat', () => {
 		const userData = await realpath(await mkdtemp(join(tmpdir(), 'paradis-agent-resume-other-')));
 		const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService());
 		const notified: string[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			() => { }, () => { }, info => notified.push(info.text), new NullLogService(),
 			async () => true, () => { }, undefined, mirror,
 		);
@@ -1563,7 +1567,7 @@ suite('ParadisMobileAgentChat', () => {
 		// 追いついた後に書かれたターンの終わりは今までどおり知らせる
 		const userData = await realpath(await mkdtemp(join(tmpdir(), 'paradis-agent-resume-codex-')));
 		const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService());
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			() => { }, () => { }, () => { }, new NullLogService(),
 			async () => true, () => { }, undefined, mirror,
 		);
@@ -1622,7 +1626,7 @@ suite('ParadisMobileAgentChat', () => {
 			JSON.stringify({ type: 'user', timestamp: at(1_000), toolUseResult: { taskId: 'bmonitor1', timeoutMs: 0, persistent: true }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_m1', content: 'Monitor started (task bmonitor1, persistent — runs until TaskStop or session end).' }] } }),
 		];
 		await writeFile(transcript, lines.join('\n') + '\n');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { readonly epoch: string; monitors(): readonly { readonly id: string; readonly status: string; readonly estimated?: true; readonly output: readonly { readonly text: string }[] }[] }> };
 		const monitorsOf = () => access.tailers.get('pane-monitor')?.monitors().map(monitor => `${monitor.id}:${monitor.status}${monitor.estimated ? '?' : ''}:${monitor.output.map(line => line.text).join('|')}`);
 		try {
@@ -1674,7 +1678,7 @@ suite('ParadisMobileAgentChat', () => {
 			JSON.stringify({ type: 'user', timestamp: at(500), toolUseResult: { backgroundTaskId: 'bshell1' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_s1', content: 'Command running in background with ID: bshell1. Output is being written to: /private/tmp/claude-501/-workspace/shell-session/tasks/bshell1.output' }] } }),
 		];
 		await writeFile(transcript, lines.join('\n') + '\n');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { shells(): readonly { readonly id: string; readonly status: string; readonly stoppedBy?: string }[] }> };
 		const shellsOf = () => access.tailers.get('pane-shell')?.shells().map(shell => `${shell.id}:${shell.status}:${shell.stoppedBy ?? ''}`);
 		try {
@@ -1706,7 +1710,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('applies complete turn cleanup when Stop is overtaken during path validation', async () => {
 		const token = 'pane-stop-order';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'stop-order.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			activeTurnTokens: Set<string>;
 			lastTurnEndedAt: Map<string, number>;
@@ -1752,7 +1756,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('keeps a teammate\'s pending approval across the main conversation\'s Stop until the teammate\'s turn ends', async () => {
 		const token = 'pane-teammate-approval';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'teammate-approval.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			lastTurnEndedAt: Map<string, number>;
 			tailers: Map<string, { currentInteraction(): { readonly kind: string; readonly id: string } | null; afterQueue(work: () => void): Promise<void> }>;
@@ -1785,7 +1789,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('keeps the main conversation\'s open tool calls across a subagent\'s post-compaction SessionStart', async () => {
 		const token = 'pane-subagent-compact';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'subagent-compact.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as { openToolUses: Map<string, Map<string, unknown>> };
 		const base = { token, sessionId: 'session-subagent-compact', transcriptPath, cwd: '/workspace' };
 		const openIds = () => [...access.openToolUses.get(token)?.keys() ?? []];
@@ -1953,7 +1957,7 @@ suite('ParadisMobileAgentChat', () => {
 		const token = 'pane-codex-subagent';
 		const parentPath = join(paradisCodexHome(), 'sessions', 'para-code-tests', 'rollout-parent.jsonl');
 		const childPath = join(paradisCodexHome(), 'sessions', 'para-code-tests', 'rollout-child.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			paneSessions: Map<string, { readonly transcriptPath: string; readonly sessionId?: string }>;
 			codexRolloutOrigins: Map<string, string>;
@@ -1999,7 +2003,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('counts a background subagent\'s deadline from its latest hook instead of its start (15-minute repeat notifications)', async () => {
 		const token = 'pane-subagent-alive-sign';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'subagent-alive-sign.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			tailers: Map<string, { readonly backgroundTasks: ReadonlyMap<string, number> }>;
 			hookProcessing: Map<string, Promise<void>>;
@@ -2036,7 +2040,7 @@ suite('ParadisMobileAgentChat', () => {
 			JSON.stringify({ type: 'user', isSidechain: true, timestamp: at, toolUseResult: { stdout: '', stderr: '', interrupted: false, isImage: false, backgroundTaskId: 'bfile' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_file', content: 'Command running in background with ID: bfile.' }] } }),
 			'',
 		].join('\n'));
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			tailers: Map<string, { shells(): readonly { readonly id: string; readonly status: string; readonly command?: string }[] }>;
 			hookProcessing: Map<string, Promise<void>>;
@@ -2065,7 +2069,7 @@ suite('ParadisMobileAgentChat', () => {
 		const token = 'pane-keep-encodings';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'keep-encodings.jsonl');
 		const sent: Record<string, unknown>[] = [];
-		const chat = new ParadisMobileAgentChat(
+		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 			() => { }, () => { }, new NullLogService(),
 		);
@@ -2099,7 +2103,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('reflects SubagentStart/SubagentStop into backgroundTasks so review notifications wait for the subagent', async () => {
 		const token = 'pane-subagent-background-task';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'subagent-background-task.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			tailers: Map<string, { readonly backgroundTasks: ReadonlyMap<string, number> }>;
 			hookProcessing: Map<string, Promise<void>>;
@@ -2142,7 +2146,7 @@ suite('ParadisMobileAgentChat', () => {
 	test('clears a leftover hook background task (SubagentStop firing loss) once the next user turn starts', async () => {
 		const token = 'pane-subagent-leftover-task';
 		const transcriptPath = join(paradisClaudeConfigDir(), 'projects', 'para-code-tests', 'subagent-leftover-task.jsonl');
-		const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 		const access = chat as unknown as {
 			tailers: Map<string, { readonly backgroundTasks: ReadonlyMap<string, number> }>;
 			hookProcessing: Map<string, Promise<void>>;
@@ -2365,7 +2369,7 @@ suite('ParadisMobileAgentChat', () => {
 					{ id: OTHER_FORK, path: paths[OTHER_FORK], cwd: elsewhere, createdAt: now + 1_000, updatedAt: now + 1_000 },
 				];
 				await writeStateDatabase(codexHome, rows);
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as ICodexForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -2420,7 +2424,7 @@ suite('ParadisMobileAgentChat', () => {
 					{ id: ROOT, path: root, cwd: workspace, createdAt: now - 600_000, updatedAt: now - 600_000 },
 					{ id: FORK, path: fork, cwd: workspace, createdAt: now + 1_000, updatedAt: now + 1_000 },
 				]);
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as ICodexForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -2465,7 +2469,7 @@ suite('ParadisMobileAgentChat', () => {
 				// 1 回ずつ新しいペインで探す（前の回の claim を持ち越さない）
 				const discover = async (rows: readonly IThreadRow[]) => {
 					await writeStateDatabase(codexHome, rows);
-					const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+					const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 					const access = chat as unknown as ICodexForkAccess;
 					try {
 						assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-new', cwd: workspace }]), true);
@@ -2502,7 +2506,7 @@ suite('ParadisMobileAgentChat', () => {
 					{ id: FORK, path: paths[FORK], cwd: workspace, createdAt: now + 1_000, updatedAt: now + 1_000 },
 					{ id: OTHER_FORK, path: paths[OTHER_FORK], cwd: workspace, createdAt: now + 1_000, updatedAt: now + 1_000 },
 				]);
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as ICodexForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -2545,7 +2549,7 @@ suite('ParadisMobileAgentChat', () => {
 				await writeFile(fork, forkLines);
 				await writeFile(forkOfFork, jsonl([meta(FORK_OF_FORK, workspace, { parent: FORK, endByteOffset: Buffer.byteLength(forkLines) }), user(31, '二度目の fork')]));
 				await writeStateDatabase(codexHome, [ROOT, FORK, FORK_OF_FORK].map(id => ({ id, path: rolloutPath(codexHome, id), cwd: workspace, createdAt: Date.now(), updatedAt: Date.now() })));
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as ICodexForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-fork', cwd: workspace }]), true);
@@ -2652,7 +2656,7 @@ suite('ParadisMobileAgentChat', () => {
 				const hooklessResumed = join(hooklessProject, '55555555-5555-4555-8555-555555555555.jsonl');
 				await write(original, transcript(ORIGINAL), 1);
 				await write(hooklessOriginal, transcript('hookless'), 1);
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as IForkAccess;
 				const discover = sinon.spy(access, 'discoverAndNotify');
 				const clock = sinon.useFakeTimers({ now, toFake: ['setInterval', 'clearInterval'] });
@@ -2719,7 +2723,7 @@ suite('ParadisMobileAgentChat', () => {
 				const cleared = join(project, '33333333-3333-4333-8333-333333333333.jsonl');
 				await writeFile(original, transcript(ORIGINAL));
 				await writeFile(cleared, transcript('cleared'));
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as IForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-clear', cwd: workspace }]), true);
@@ -2745,7 +2749,7 @@ suite('ParadisMobileAgentChat', () => {
 				const fork = join(project, `${FORK}.jsonl`);
 				await writeFile(own, transcript(ORIGINAL));
 				await writeFile(fork, transcript(FORK, 'bg'));
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as IForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -2788,7 +2792,7 @@ suite('ParadisMobileAgentChat', () => {
 				await writeFile(fork, transcript(FORK, 'bg'));
 				await writeFile(nested, transcript('nested'));
 				await writeFile(daemonHosted, transcript('daemon'));
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as IForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -2836,7 +2840,7 @@ suite('ParadisMobileAgentChat', () => {
 					await mkdir(join(claudeHome, 'jobs', shortId), { recursive: true });
 					await writeFile(join(claudeHome, 'jobs', shortId, 'state.json'), JSON.stringify({ name, sessionId, state: 'working' }));
 				}
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as IForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -2886,7 +2890,7 @@ suite('ParadisMobileAgentChat', () => {
 				await mkdir(project, { recursive: true });
 				const shared = join(project, `${ORIGINAL}.jsonl`);
 				await writeFile(shared, transcript(ORIGINAL));
-				const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
 				const access = chat as unknown as IForkAccess;
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [
@@ -3311,7 +3315,7 @@ suite('ParadisMobileAgentChat', () => {
 			const userData = await realpath(await mkdtemp(join(tmpdir(), 'paradis-stale-chat-')));
 			const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService(), maxBytes, windowBytes);
 			const sent: Record<string, unknown>[] = [];
-			const chat = new ParadisMobileAgentChat(
+			const chat = createParadisTestAgentChat(
 				(_m, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService(),
 				async () => true, () => { }, undefined, mirror,
 			);
@@ -3403,7 +3407,7 @@ suite('ParadisMobileAgentChat', () => {
 			this.timeout(10_000);
 			const userData = await realpath(await mkdtemp(join(tmpdir(), 'paradis-stale-a1-')));
 			const mirror = new ParadisRemoteTranscriptMirrorStore(userData, new NullLogService());
-			const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, undefined, mirror);
+			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, undefined, mirror);
 			const access = chat as unknown as { paneSessions: Map<string, { readonly transcriptPath: string }> };
 			const token = 'pane-a1';
 			const id1 = '11111111-1111-4111-8111-111111111111';
@@ -3446,7 +3450,7 @@ suite('ParadisMobileAgentChat', () => {
 			const transcript = join(home, 'projects', 'p', 'session.jsonl');
 			await writeFile(transcript, line('user', 'a', '最初の依頼'));
 			const sent: Record<string, unknown>[] = [];
-			const chat = new ParadisMobileAgentChat((_m, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService(), async () => true);
+			const chat = createParadisTestAgentChat((_m, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService(), async () => true);
 			const token = 'pane-b1';
 			try {
 				chat.setEagerTailing(true);

@@ -18,6 +18,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent, getParadisAgentPaneActivity, onParadisAgentAwaitingUser, registerParadisAgentPaneActivityGuard } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { ParadisClaudeModBridge } from '../../../claudeMod/node/paradisClaudeModBridge.js';
 import { ParadisMobileAgentChat, paradisModApprovalChoices } from '../../node/paradisMobileAgentChat.js';
+import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 import { paradisApprovalDenyMessage } from '../../common/paradisAgentApprovalRequest.js';
 
 const SESSION = 'session-claude-mod';
@@ -84,7 +85,7 @@ async function withHarness(run: (harness: IHarness) => Promise<void>, options: I
 	bridge.setApprovalWait(() => 600_000);
 	const sent: Record<string, unknown>[] = [];
 	const actions: Record<string, unknown>[] = [];
-	const chat = new ParadisMobileAgentChat(
+	const chat = createParadisTestAgentChat(
 		(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
 		(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
 		() => { }, new NullLogService(), async () => true, () => { }, undefined, undefined, undefined, bridge, () => Date.now() + harness.clockOffset,
