@@ -60,6 +60,23 @@ import { ParadisBotsMobileFeed } from './paradisBotsMobileFeed.js';
 let shared: ParadisBotsService | undefined;
 let structuredChatAvailable: boolean | undefined;
 
+/**
+ * 構造化した会話の子（利用者の claude）は shared process と一緒には終わらない（macOS・Linux で、Para Code を閉じた後に子が
+ * 残るのを見た。shared process は `exit` の知らせを出さずに終わることがある）。子ごとに小さな見張り（sh）を起こし、shared
+ * process が居なくなったら子を止める。子が先に終われば、見張りは何もせずに終わる（使い回された PID を止めない）。
+ */
+function paradisWatchStructuredChildOwner(childPid: number | undefined): void {
+	if (childPid === undefined || process.platform === 'win32') {
+		return;
+	}
+	const script = 'while kill -0 "$2" 2>/dev/null; do if ! kill -0 "$1" 2>/dev/null; then kill -TERM "$2" 2>/dev/null; sleep 5; kill -0 "$2" 2>/dev/null && kill -KILL "$2" 2>/dev/null; exit 0; fi; sleep 2; done';
+	try {
+		spawn('/bin/sh', ['-c', script, 'paradis-structured-chat-watch', String(process.pid), String(childPid)], { detached: true, stdio: 'ignore' }).unref();
+	} catch {
+		// 見張りを起こせなくても会話は続ける（Para Code を閉じたときに子が残りうるだけ）
+	}
+}
+
 /** Agent SDK（構造化した会話）を読める場所にあるか（読み込みはしない）。開発版で偽の SDK を差し替えていればそれ。 */
 function paradisStructuredChatSdkResolvable(): boolean {
 	if (process.env.VSCODE_DEV && process.env.PARADIS_BOTS_FAKE_AGENT_SDK) {
@@ -162,7 +179,11 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 				const sdk: IParadisStructuredClaudeSdk = await import('@anthropic-ai/claude-agent-sdk');
 				return sdk;
 			},
-			spawn: (command, args, options) => spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) as unknown as IParadisStructuredClaudeChild,
+			spawn: (command, args, options) => {
+				const child = spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+				paradisWatchStructuredChildOwner(child.pid);
+				return child as unknown as IParadisStructuredClaudeChild;
+			},
 			readStartKey: paradisReadProcessStartKey,
 		},
 		shellEnv: async () => ({ ...process.env, ...await structuredShellEnv.getEnv() }),
