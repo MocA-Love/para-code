@@ -986,6 +986,27 @@ suite('ParadisAgentBrowser authority integration', () => {
 		return { fixture, connection, send, paneSession, status };
 	}
 
+	test('while a structured agent\'s start time cannot be read, the refusal checks still count its PID (they never fall open), and only the allow side drops it', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'user-pane', shellPid: 300 }]));
+		const child = paradisStructuredAgentPanes.register();
+		const token = child.env()[PARADIS_PANE_TOKEN_ENV_VAR];
+		// 無いプロセスの PID（ps が起動時刻を読めない）
+		const missingPid = 2_000_000_000;
+		try {
+			assert.ok(child.attach(missingPid));
+			const allow = await (Reflect.get(fixture.service, '_verifiedLocalPaneShell').call(fixture.service, token) as Promise<{ readonly shellPid: number } | undefined>);
+			const refusal = (Reflect.get(fixture.service, '_localPaneShellsForRefusal').call(fixture.service) as { readonly token: string; readonly shellPid: number }[]).map(shell => shell.shellPid);
+			assert.deepStrictEqual({ allow: allow?.shellPid, refusal, revoked: paradisStructuredAgentPanes.shellOf(token)?.shellPid }, {
+				allow: undefined, refusal: [300, missingPid], revoked: missingPid,
+			});
+		} finally {
+			child.dispose();
+		}
+	});
+
 	test('a window shell that takes a structured agent\'s PID revokes the agent\'s root, and the agent\'s end clears its token state', async () => {
 		const fixture = createFixture();
 		const connection = {};
@@ -1972,7 +1993,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			return response.statusCode;
 		};
 		const localPaneShell = async (token: string) => await (Reflect.get(fixture.service, '_verifiedLocalPaneShell').call(fixture.service, token) as Promise<{ readonly token: string; readonly shellPid: number } | undefined>);
-		const localPaneShells = async () => (await (Reflect.get(fixture.service, '_verifiedLocalPaneShells').call(fixture.service) as Promise<{ readonly token: string; readonly shellPid: number }[]>)).map(shell => [shell.token === 'owned' ? 'owned' : 'child', shell.shellPid === childPid ? 'child-pid' : shell.shellPid]);
+		const localPaneShells = async () => (Reflect.get(fixture.service, '_localPaneShellsForRefusal').call(fixture.service) as { readonly token: string; readonly shellPid: number }[]).map(shell => [shell.token === 'owned' ? 'owned' : 'child', shell.shellPid === childPid ? 'child-pid' : shell.shellPid]);
 		// 偽の子プロセス（起動時刻を照合で読むので、実在するプロセスにする）
 		const sleeper = spawn('sleep', ['30']);
 		const childPid = sleeper.pid!;

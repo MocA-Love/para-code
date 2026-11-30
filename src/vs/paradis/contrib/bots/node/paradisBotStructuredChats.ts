@@ -77,6 +77,8 @@ export class ParadisBotStructuredChats extends Disposable {
 	private readonly chats = new Map<string, IChat>();
 	/** 起こしている途中の Bot（同じ Bot を 2 つ起こさない）。 */
 	private readonly starting = new Set<string>();
+	/** 起こしている途中に止める依頼が来た Bot（起き終わったところで止める）。 */
+	private readonly stopWhileStarting = new Set<string>();
 	/** 要求ごとの帳簿の登録（トークン\n要求 id → 外す口）。 */
 	private readonly requestEntries = this._register(new DisposableMap<string>());
 	private readonly requests: ParadisStructuredAgentRequests;
@@ -92,8 +94,22 @@ export class ParadisBotStructuredChats extends Disposable {
 		this.requests = options.requests ?? paradisStructuredAgentRequests;
 		this.now = options.now ?? Date.now;
 		this.idleMs = options.idleMs ?? PARADIS_BOT_IDLE_STOP_MS;
-		this._register(service.onDidRemoveBot(botId => void this.stop(botId)));
+		this._register(service.onDidRemoveBot(botId => {
+			if (this.starting.has(botId)) {
+				this.stopWhileStarting.add(botId);
+			}
+			void this.stop(botId);
+		}));
+		this._register(service.onDidRequestStopBot(botId => {
+			if (this.starting.has(botId)) {
+				this.stopWhileStarting.add(botId);
+			}
+			void this.stop(botId);
+		}));
 		this._register(service.onDidRequestStop(request => {
+			if (this.starting.has(request.botId)) {
+				this.stopWhileStarting.add(request.botId);
+			}
 			const chat = this.chats.get(request.botId);
 			// 止める依頼は Bot ごと（Bot を消した・止めた）か、ペインのハッシュの指定。構造化した会話のハッシュが入っていれば止める
 			if (chat !== undefined && (request.paneHashes.length === 0 || request.paneHashes.includes(paradisBotPaneTokenHash(chat.token)))) {
@@ -135,6 +151,7 @@ export class ParadisBotStructuredChats extends Disposable {
 			return { ok: false, reason: 'in_use' };
 		}
 		this.starting.add(botId);
+		this.stopWhileStarting.delete(botId);
 		try {
 			const env = await this.options.shellEnv();
 			const executable = await (this.options.findClaude ?? paradisFindClaudeExecutable)(env);
@@ -147,7 +164,7 @@ export class ParadisBotStructuredChats extends Disposable {
 			}
 			const identity = this.service.registerStructuredChild(botId, 'chat');
 			if (identity === undefined) {
-				return { ok: false, reason: this.service.getBot(botId) === undefined ? 'not_selected' : 'in_use' };
+				return { ok: false, reason: !this.service.botsEnabled() ? 'disabled' : this.service.getBot(botId) === undefined ? 'not_selected' : 'in_use' };
 			}
 			const token = identity.env()[PARADIS_PANE_TOKEN_ENV_VAR];
 			const previous = this.service.chatSessionOf(botId);
@@ -160,13 +177,14 @@ export class ParadisBotStructuredChats extends Disposable {
 				...(home.value.instructions !== undefined && home.value.instructions.trim().length > 0 ? { appendSystemPrompt: home.value.instructions } : {}),
 			};
 			const requestStore = new DisposableStore();
-			let session: ParadisStructuredClaudeSession;
+			let session: ParadisStructuredClaudeSession | undefined;
 			try {
 				session = await ParadisStructuredClaudeSession.open(launch, identity, this.options.sessionDeps, {
-					onRequest: request => this.onRequest(botId, token, request),
+					// 答えは要求を出したこの会話へ返す（Bot の今の会話を引き直さない）
+					onRequest: request => this.onRequest(botId, token, request, () => session),
 					onRequestSettled: id => this.requestEntries.deleteAndDispose(`${token}\n${id}`),
 					onMessage: () => this.touch(botId),
-					onAuthFailure: () => this.logService.warn('[ParadisBots] a structured chat could not sign in to Claude Code; it was stopped (use the terminal to sign in)'),
+					onAuthFailure: () => this.logService.warn('[ParadisBots] Claude Code refused the structured chat with a sign-in or permission error (401/403 or a login message); it was stopped'),
 					onExit: exit => {
 						if (this.chats.get(botId)?.token === token) {
 							this.chats.delete(botId);
@@ -182,6 +200,11 @@ export class ParadisBotStructuredChats extends Disposable {
 				this.logService.warn('[ParadisBots] could not start a structured chat; use the terminal instead', error instanceof Error ? error.message : String(error));
 				return { ok: false, reason: 'failed' };
 			}
+			// 起こしている間に Bot を消した・止めた・構造化をやめた・機能をオフにした・止める依頼が来たなら、ここで止める
+			if (this.stopWhileStarting.has(botId) || !this.selected(botId) || !this.service.botsEnabled()) {
+				await session.close();
+				return { ok: false, reason: 'disabled' };
+			}
 			this.chats.set(botId, { botId, token, session, lastActiveAt: this.now() });
 			if (prompt !== undefined && prompt.trim().length > 0) {
 				session.send(prompt);
@@ -189,15 +212,15 @@ export class ParadisBotStructuredChats extends Disposable {
 			return { ok: true };
 		} finally {
 			this.starting.delete(botId);
+			this.stopWhileStarting.delete(botId);
 		}
 	}
 
-	private onRequest(botId: string, token: string, request: IParadisStructuredClaudeRequest): void {
+	private onRequest(botId: string, token: string, request: IParadisStructuredClaudeRequest, sessionOf: () => ParadisStructuredClaudeSession | undefined): void {
 		this.touch(botId);
-		const chat = this.chats.get(botId);
 		const answerer = {
 			answer: (id: string, choice: 'yes' | 'always' | 'no') => {
-				const session = this.chats.get(botId)?.session ?? chat?.session;
+				const session = sessionOf();
 				this.touch(botId);
 				return session?.answer(id, choice === 'yes' ? 'allow' : choice === 'always' ? 'allowForSession' : 'deny') ?? false;
 			},

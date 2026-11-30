@@ -2232,11 +2232,15 @@ export class ParadisAgentBrowserService extends Disposable {
 		return structured?.shellPid !== undefined && !this._paneShells.has(token) ? { windowCtx: STRUCTURED_AGENT_WINDOW_CTX, token, shellPid: structured.shellPid } : this._paneShells.get(token);
 	}
 
-	/** 照合に使うペインのシェルの一覧（ウィンドウのペインと、起動時刻を確かめた構造化した子）。 */
-	private async _verifiedLocalPaneShells(): Promise<IPaneShellEntry[]> {
-		const structured = await paradisStructuredAgentPanes.verifiedShells();
-		return [...this._paneShells.values(), ...structured.filter(shell => !this._paneShells.has(shell.token)).map(shell => ({ windowCtx: STRUCTURED_AGENT_WINDOW_CTX, ...shell }))];
+	/**
+	 * 断る側の照合（ほかのペインのなりすまし・Bot から抜け出す呼び出し）に使うペインのシェルの一覧。構造化した子は、起動時刻が
+	 * 違うと分かった（取り消した）ものだけを除き、起動時刻を読めない間も残す（読めないことで照合の候補から子を外して、通す側に
+	 * 倒れないように）。
+	 */
+	private _localPaneShellsForRefusal(): IPaneShellEntry[] {
+		return [...this._paneShells.values(), ...paradisStructuredAgentPanes.shells().filter(shell => !this._paneShells.has(shell.token)).map(shell => ({ windowCtx: STRUCTURED_AGENT_WINDOW_CTX, ...shell }))];
 	}
+
 
 	private _requireIngressLease(lease: IParadisAgentBrowserIngressLease): void {
 		if (!this.isIngressLeaseCurrent(lease)) {
@@ -3977,7 +3981,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
 			return false;
 		}
-		const pids = paradisOtherPaneShellPids(paneToken, await this._verifiedLocalPaneShells());
+		const pids = paradisOtherPaneShellPids(paneToken, this._localPaneShellsForRefusal());
 		if (pids.length === 0) {
 			return false;
 		}
@@ -4029,7 +4033,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (sources.length === 0 || !socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
 			return false;
 		}
-		const shells = await this._verifiedLocalPaneShells();
+		const shells = this._localPaneShellsForRefusal();
 		const pids = await paradisConfinedShellPids(token, shells, sources);
 		if (pids.length === 0) {
 			return false;

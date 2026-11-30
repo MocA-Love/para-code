@@ -107,7 +107,7 @@ suite('Paradis bot structured Claude chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void> } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -131,7 +131,10 @@ suite('Paradis bot structured Claude chats', () => {
 		const startKeys: number[] = [];
 		const chats = disposables.add(new ParadisBotStructuredChats(service, {
 			sessionDeps: {
-				loadSdk: async () => sdk,
+				loadSdk: async () => {
+					await options.sdkGate;
+					return sdk;
+				},
 				spawn: () => {
 					const child = new FakeChild(options.pid ?? 500 + children.length, options.ignoreTerm);
 					children.push(child);
@@ -143,7 +146,9 @@ suite('Paradis bot structured Claude chats', () => {
 				},
 				readStartKey: async pid => { startKeys.push(pid); return options.startKeys?.get(pid) ?? `start-${pid}`; },
 			},
-			shellEnv: async () => ({ PATH: '/usr/bin', HOME: '/home/example', CLAUDE_CODE_PLUGIN_DIRS: '/mods', OTHER: 'kept', PARA_CODE_TERMINAL_PANE_ID: 'pane-of-someone-else', PARA_CODE_VOICE_TOKEN: 'voice', ELECTRON_RUN_AS_NODE: '1', VSCODE_PID: '1', PARADIS_PTY_DAEMON_SOCKET: '/sock' }),
+			shellEnv: async () => {
+				return { PATH: '/usr/bin', HOME: '/home/example', CLAUDE_CODE_PLUGIN_DIRS: '/mods', OTHER: 'kept', PARA_CODE_TERMINAL_PANE_ID: 'pane-of-someone-else', PARA_CODE_VOICE_TOKEN: 'voice', ELECTRON_RUN_AS_NODE: '1', VSCODE_PID: '1', PARADIS_PTY_DAEMON_SOCKET: '/sock' };
+			},
 			findClaude: async () => '/opt/example/bin/claude',
 			requests,
 			idleMs: 30 * 60_000,
@@ -306,6 +311,31 @@ suite('Paradis bot structured Claude chats', () => {
 		assert.deepStrictEqual({ before, slept, resumed, turnedOff: turnOff.chats.isOpen(turnOff.botId), removed: removed.chats.isOpen(removed.botId), disabled: disabled.chats.isOpen(disabled.botId) }, {
 			before: true, slept: false, resumed: 'session-1', turnedOff: false, removed: false, disabled: false,
 		});
+	});
+
+	test('起こしている途中に Bot を消す・止める・構造化をやめる・機能をオフにすると、起き終わったところで止める', async () => {
+		const disposables = store.add(new DisposableStore());
+		const run = async (pid: number, interrupt: (h: Awaited<ReturnType<typeof harness>>) => Promise<void> | void) => {
+			// 身元を登録した後、SDK を読んでいる間（配布版の読み込みやシェルの環境の解決で数秒かかる）に止める
+			let release!: () => void;
+			const gate = new Promise<void>(resolve => { release = resolve; });
+			const h = await harness(disposables, { pid, sdkGate: gate });
+			const starting = h.chats.start(h.botId);
+			// 身元を登録して SDK を待つところまで進める
+			await new Promise(resolve => setTimeout(resolve, 50));
+			await interrupt(h);
+			release();
+			const result = await starting;
+			await flush();
+			return { result, open: h.chats.isOpen(h.botId), signals: h.children[0]?.signals ?? [], identity: h.panes.shells().length };
+		};
+		const removed = await run(1100, async h => { assert.ok((await h.service.removeBot(h.botId)).ok); });
+		const stopped = await run(1200, async h => { await h.service.requestStop(h.botId); });
+		const optedOut = await run(1300, async h => { assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok); });
+		const disabled = await run(1400, h => { h.settings.enabled = false; });
+		// 子は SDK を読み終えてから起こすので、起き終わったところで SIGTERM で止める
+		const expected = { result: { ok: false, reason: 'disabled' }, open: false, signals: ['SIGTERM'], identity: 0 };
+		assert.deepStrictEqual({ removed, stopped, optedOut, disabled }, { removed: expected, stopped: expected, optedOut: expected, disabled: expected });
 	});
 
 	test('起こしてすぐ終わった（ログインしていないなど）なら起こせなかったとし、身元を外す。stderr は読み捨てて詰まらせない', async () => {

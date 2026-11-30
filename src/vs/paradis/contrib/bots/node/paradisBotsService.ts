@@ -235,6 +235,10 @@ export class ParadisBotsService extends Disposable {
 	/** Bot を止めてほしい。そのターミナルを持つウィンドウが閉じる（閉じると結び付けが外れる）。 */
 	readonly onDidRequestStop: Event<IParadisBotStopRequest> = this._onDidRequestStop.event;
 
+	private readonly _onDidRequestStopBot = this._register(new Emitter<string>());
+	/** 利用者が Bot を止めた（{@link requestStop}。ペインが無くても出す。shared process の中だけで使う）。 */
+	readonly onDidRequestStopBot: Event<string> = this._onDidRequestStopBot.event;
+
 	private readonly _onDidRemoveBot = this._register(new Emitter<string>());
 	/** Bot を台帳から外した（定期実行の見回りの定義を消すのに使う）。 */
 	readonly onDidRemoveBot: Event<string> = this._onDidRemoveBot.event;
@@ -1045,6 +1049,8 @@ export class ParadisBotsService extends Disposable {
 
 	/** Bot を止める依頼を全ウィンドウへ出す。結び付いた・保存したペインが無ければ false。 */
 	requestStop(botId: string): boolean {
+		// 構造化した会話は、起こしている途中（まだ結び付いていない）でも止める（paradisBotStructuredChats.ts）
+		this._onDidRequestStopBot.fire(botId);
 		// 利用者が止めた会話は、再起動の後にも続けて起こさない
 		this.wakeQueue.discard(botId, 'resume');
 		if (this.turns.delete(botId)) {
