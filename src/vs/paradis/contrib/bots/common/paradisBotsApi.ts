@@ -13,6 +13,7 @@ import { Event } from '../../../../base/common/event.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
 import type { ParadisBotTaskTools } from '../../scheduledRuns/common/paradisScheduledRuns.js';
+import type { IParadisBotMemoryTidyDiff } from './paradisBotMemoryTidy.js';
 import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
 import { IParadisBotItem, IParadisBotItemOwnerComment, IParadisBotItemsState, ParadisBotItemStatus, paradisBotItemCounts } from './paradisBotItems.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
@@ -344,6 +345,8 @@ export interface IParadisBotsService {
 	 * 記憶の写しの一覧（新しい順。時刻・写したファイルの数・記憶のファイルの数・一部だけか・種類）。`auto` は会話を起動する
 	 * たびに本体が取る写し、`manual` は {@link snapshotMemory} で取った写し。種類ごとに 5 件までで、古いものから消える。
 	 */
+	/** 最後の記憶の整理の前の写しの MEMORY.md と、今の MEMORY.md（差分を見せる）。整理の前の写しが無ければ `not_found`。 */
+	memoryTidyDiff(botId: string): Promise<ParadisBotsServiceResult<IParadisBotMemoryTidyDiff>>;
 	listMemorySnapshots(botId: string): Promise<ParadisBotsServiceResult<readonly { readonly takenAt: number; readonly files: number; readonly total: number; readonly partial: boolean; readonly kind: 'auto' | 'manual' }[]>>;
 	/**
 	 * 記憶の整理を取り消す。{@link listMemorySnapshots} から選んだ写し（`takenAt`）を書き戻す。その写しが無い（消えた・

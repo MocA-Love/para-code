@@ -22,6 +22,8 @@ import { IParadisBotPaneResolver, ParadisBotPage, paradisRegisterBotPageFactory 
 import { ParadisBotTabLabels } from '../browser/paradisBotTabLabel.js';
 import { IParadisBotPatrolPort } from '../browser/paradisBotPatrol.js';
 import { IParadisBotTasksPort, paradisRegisterBotTasksPort } from '../browser/paradisBotTasks.js';
+import { IParadisBotMemoryTidyPort } from '../browser/paradisBotMemoryTidy.js';
+import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { localize } from '../../../../nls.js';
 import { IParadisBotPatrolInput } from '../../scheduledRuns/common/paradisScheduledRunBotPatrol.js';
@@ -104,15 +106,28 @@ class ParadisBotPatrolPort extends Disposable implements IParadisBotPatrolPort {
 
 	readonly onDidChange: Event<void>;
 	readonly tasks: IParadisBotTasksPort;
+	readonly tidy: IParadisBotMemoryTidyPort;
 
 	constructor(
 		@IParadisScheduledRunsClient private readonly scheduledRunsClient: IParadisScheduledRunsClient,
-		@IParadisBotsService botsService: IParadisBotsService,
+		@IParadisBotsService private readonly botsService: IParadisBotsService,
 		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
+		@INotificationService private readonly notificationService: INotificationService,
 	) {
 		super();
 		this.onDidChange = Event.any(this.scheduledRunsClient.onDidChange, botsService.onDidChange);
 		const client = this.scheduledRunsClient;
+		this.tidy = {
+			get: botId => client.getBotMemoryTidy(botId),
+			set: (botId, value) => client.setBotMemoryTidy(botId, value),
+			runNow: botId => client.runBotMemoryTidyNow(botId),
+			stop: runId => client.stop(runId),
+			diff: async botId => {
+				const result = await botsService.memoryTidyDiff(botId);
+				return result.ok ? result.value : undefined;
+			},
+			undo: (botId, takenAt) => this.undoTidy(botId, takenAt),
+		};
 		this.tasks = {
 			get: botId => client.getBotTasks(botId),
 			set: (botId, input) => client.setBotTask(botId, input),
@@ -134,6 +149,24 @@ class ParadisBotPatrolPort extends Disposable implements IParadisBotPatrolPort {
 				primaryButton: localize('paradis.botTasks.confirmRemoveAction', "消す"),
 			})).confirmed,
 		};
+	}
+
+	private async undoTidy(botId: string, takenAt: number): Promise<boolean> {
+		const name = this.botsService.snapshot.bots.find(bot => bot.id === botId)?.name ?? '';
+		const { confirmed } = await this.paradisDialogService.confirm({
+			message: localize('paradis.botTidy.undoConfirm', "「{0}」の記憶を整理の前に戻しますか?", name),
+			detail: localize('paradis.botTidy.undoConfirmDetail', "{0} に取った写しを書き戻します。その後に書き足した記憶も、写しの時点に戻ります。", new Date(takenAt).toLocaleString()),
+			primaryButton: localize('paradis.botTidy.undoAction', "戻す"),
+			destructive: true,
+		});
+		if (!confirmed) {
+			return false;
+		}
+		const result = await this.botsService.undoMemoryTidy(botId, takenAt);
+		if (!result.ok) {
+			this.notificationService.warn(localize('paradis.botTidy.undoFailed', "記憶を整理の前に戻せませんでした: {0}", result.message));
+		}
+		return result.ok;
 	}
 
 	get(botId: string) {

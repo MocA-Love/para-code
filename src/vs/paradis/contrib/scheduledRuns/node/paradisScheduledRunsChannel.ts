@@ -97,6 +97,9 @@ export class ParadisScheduledRunsChannel implements IServerChannel<string> {
 			// ウィンドウの画面（Bot のページ）からの保存。エージェントの道具からは byAgent を付けて呼ぶ（ここからは付けさせない）
 			case 'setBotTask': return this.service.setBotTask(text(0), args[1]) as Promise<T>;
 			case 'deleteBotTask': return this.service.deleteBotTask(text(0), text(1)) as Promise<T>;
+			case 'getBotMemoryTidy': return this.service.getBotMemoryTidy(text(0)) as Promise<T>;
+			case 'setBotMemoryTidy': return this.service.setBotMemoryTidy(text(0), args[1]) as Promise<T>;
+			case 'runBotMemoryTidyNow': return this.service.runBotMemoryTidyNow(text(0)) as Promise<T>;
 		}
 		throw new Error(`Call not found: ${command}`);
 	}

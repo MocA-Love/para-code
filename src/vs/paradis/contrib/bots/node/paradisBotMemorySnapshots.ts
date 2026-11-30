@@ -181,6 +181,18 @@ export class ParadisBotMemorySnapshots {
 		}
 	}
 
+	/** 一番新しい明示の写し（記憶の整理の前に取る写し）の時刻と、その MEMORY.md の文。無ければ undefined。 */
+	async latestManual(bot: SnapshotBot): Promise<{ readonly takenAt: number; readonly memory: string } | undefined> {
+		for (const takenAt of await this.list(bot)) {
+			const snapshot = await this.read(bot, takenAt);
+			if (snapshot?.record.kind === 'manual') {
+				const memory = snapshot.files[PARADIS_BOT_MEMORY_FILE];
+				return { takenAt, memory: typeof memory === 'string' ? memory : '' };
+			}
+		}
+		return undefined;
+	}
+
 	/** その Bot の写しを全部消す（Bot を消したとき）。 */
 	async remove(bot: Pick<IParadisBot, 'id'>): Promise<void> {
 		if (!/^[A-Za-z0-9_-]{1,200}$/.test(bot.id)) {

@@ -344,8 +344,9 @@ const PARADIS_CODEX_DISABLED_URL = 'http://127.0.0.1:9/';
  *
  * @param readOnlyBrowserTools para-browser の読むだけの道具（`PARADIS_READ_ONLY_MCP_TOOL_NAMES`）
  */
-export function paradisBotPatrolLaunchArgs(context: ParadisBotPatrolLaunchContext, readOnlyBrowserTools: ReadonlySet<string>): readonly string[] {
-	const allowed = [...PARADIS_BOT_PATROL_TOOLS, ...readOnlyBrowserTools];
+export function paradisBotPatrolLaunchArgs(context: ParadisBotPatrolLaunchContext, readOnlyBrowserTools: ReadonlySet<string>, extraBotTools: readonly string[] = []): readonly string[] {
+	// `extraBotTools` は記憶の整理が足す道具（MEMORY.md を書き直す道具）。見回りは渡さない
+	const allowed = [...PARADIS_BOT_PATROL_TOOLS, ...extraBotTools, ...readOnlyBrowserTools];
 	if (context.agent === 'claude') {
 		return [
 			'--permission-mode', 'dontAsk',
@@ -371,7 +372,7 @@ export function paradisBotPatrolLaunchArgs(context: ParadisBotPatrolLaunchContex
 		// para-browser を登録していない環境では定義も足す（無いまま道具の設定だけ渡すと Codex が起動しない）
 		...paradisCodexBrowserConfigValues(context.browser?.registration ?? { kind: 'everywhere' }, context.browser?.url, [
 			`mcp_servers.para-browser.enabled_tools=[${allowed.map(tool => `'${tool}'`).join(',')}]`,
-			...[...PARADIS_BOT_PATROL_TOOLS].map(tool => `mcp_servers.para-browser.tools.${tool}.approval_mode=approve`),
+			...[...PARADIS_BOT_PATROL_TOOLS, ...extraBotTools].map(tool => `mcp_servers.para-browser.tools.${tool}.approval_mode=approve`),
 		]).flatMap(value => ['-c', value]),
 	];
 }

@@ -40,6 +40,7 @@ import { ParadisBotGithubToolProvider } from './paradisBotGithubToolProvider.js'
 import { ParadisBotHomes } from './paradisBotHomes.js';
 import { ParadisBotManageToolProvider, paradisBotIdeActionRefusal, paradisBotPatrolToolRefusal } from './paradisBotManageToolProvider.js';
 import { ParadisBotToolProvider } from './paradisBotToolProvider.js';
+import { ParadisBotMemoryTidyToolProvider } from './paradisBotMemoryTidyToolProvider.js';
 import { ParadisBotMessageToolProvider } from './paradisBotMessageToolProvider.js';
 import { ParadisBotsChannel } from './paradisBotsChannel.js';
 import { ParadisBotsService } from './paradisBotsService.js';
@@ -181,6 +182,8 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 		botsEnabled: enabled,
 		...(scheduledRuns !== undefined ? { scheduleTask: (botId: string, input: unknown) => scheduledRuns.setBotTask(botId, input, true) } : {}),
 	})));
+	// 記憶の整理のペインが新しい MEMORY.md を渡す道具（書くのは Para Code で、MEMORY.md だけ）
+	store.add(paradisRegisterMcpToolProvider(new ParadisBotMemoryTidyToolProvider(service, enabled)));
 	// スマホへ送る Bot の一覧（PR 16、bots.page.v1）
 	store.add(new ParadisBotsMobileFeed(service, configurationService));
 	// Bot のペインと、Bot が載せたタスクのペインからは、別のペインを起こす・動かす IDE の道具と定期実行の作成を断る

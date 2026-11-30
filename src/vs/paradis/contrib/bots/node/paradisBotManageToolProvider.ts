@@ -34,6 +34,7 @@ import { PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsS
 import { PARADIS_READ_ONLY_MCP_TOOL_NAMES } from '../../agentBrowser/common/paradisMcpReadOnlyTools.js';
 import { PARADIS_BOT_PATROL_TOOLS } from '../common/paradisBotTools.js';
 import { PARADIS_CREATE_SCHEDULED_RUN_TOOL } from '../../scheduledRuns/common/paradisScheduledRunTools.js';
+import { PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL } from '../common/paradisBotMemoryTidy.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 
 const CALLER_UNVERIFIED_MESSAGE = 'Para Code could not confirm that this request comes from a process inside your own terminal pane, so it refuses changes to bots. This always happens for agents connected over SSH.';
@@ -55,12 +56,16 @@ const TASK_WRITE_MESSAGE = 'This is a scheduled task that your owner limited to 
  * 見回りの起動の引数（`paradisBotPatrolLaunchArgs`）と同じ一覧で、利用者がエージェントの側で常に許可した書く道具も
  * サーバーの側で断る（見回りは誰も見ていない時間に外の文を読むので、読んだ文に誘導されて書かないように）。
  */
-export function paradisBotPatrolToolRefusal(service: Pick<ParadisBotsService, 'ready' | 'botOfPane' | 'purposeOfPane' | 'isReadOnlyPane'>): (paneToken: string, toolName: string) => Promise<string | undefined> {
+export function paradisBotPatrolToolRefusal(service: Pick<ParadisBotsService, 'ready' | 'botOfPane' | 'purposeOfPane' | 'isReadOnlyPane' | 'isTidyPane'>): (paneToken: string, toolName: string) => Promise<string | undefined> {
 	return async (paneToken, toolName) => {
 		if (PARADIS_READ_ONLY_MCP_TOOL_NAMES.has(toolName) || PARADIS_BOT_PATROL_TOOLS.has(toolName)) {
 			return undefined;
 		}
 		await service.ready;
+		// 記憶の整理のペインだけは、MEMORY.md を書き直す道具を通す（道具の側でも整理のペインかを確かめる）
+		if (toolName === PARADIS_BOT_MEMORY_TIDY_WRITE_TOOL && service.isTidyPane(paneToken)) {
+			return undefined;
+		}
 		// 起動し直した後に初めて現れたペインの結び付けを戻してから、用途を引く
 		if (service.botOfPane(paneToken) === undefined || !service.isReadOnlyPane(paneToken)) {
 			return undefined;
