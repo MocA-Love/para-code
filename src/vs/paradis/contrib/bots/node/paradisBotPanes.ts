@@ -281,6 +281,22 @@ export class ParadisBotPanes {
 		return this.sessions.get(botId);
 	}
 
+	/**
+	 * 構造化した会話（ペインを持たない子）の会話の id を、その Bot の最後の会話として控える（ターミナルの経路へ移す・眠った後に
+	 * 続けるときの `--resume <id>`）。ペインの会話は hook から控えるが、構造化した会話は SDK の `system/init` から控える。
+	 */
+	rememberChatSession(botId: string, agent: string, sessionId: string, now: number): void {
+		if (!SESSION_ID_PATTERN.test(sessionId)) {
+			return;
+		}
+		const previous = this.sessions.get(botId);
+		if (previous?.sessionId === sessionId && previous.agent === agent) {
+			return;
+		}
+		this.sessions.set(botId, { botId, agent, sessionId, at: now });
+		this.onDidChangeRemembered();
+	}
+
 	/** その Bot の最後の会話を忘れる（Bot を消した・エージェントを変えた・続けられなかった）。忘れたら true。 */
 	forgetChatSession(botId: string): boolean {
 		if (!this.sessions.delete(botId)) {

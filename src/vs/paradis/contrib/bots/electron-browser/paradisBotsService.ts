@@ -147,6 +147,19 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.result('ownerSnooze', [uid, until]);
 	}
 
+	moveStructuredChatToTerminal(botId: string): Promise<boolean> {
+		return this.value('moveStructuredChatToTerminal', [botId], false);
+	}
+
+	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined> {
+		return this.value<'crashed' | 'signIn' | undefined>('takeStructuredChatFallback', [botId], undefined);
+	}
+
+	async structuredChatPendingCount(botId: string): Promise<number> {
+		const requests = await this.value<readonly unknown[]>('structuredChatRequests', [botId], []);
+		return Array.isArray(requests) ? requests.length : 0;
+	}
+
 	structuredChatToken(botId: string): Promise<string | undefined> {
 		return this.value<string | undefined>('structuredChatToken', [botId], undefined);
 	}

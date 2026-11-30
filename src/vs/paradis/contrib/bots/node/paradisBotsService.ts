@@ -1238,6 +1238,19 @@ export class ParadisBotsService extends Disposable {
 		return this.enabled();
 	}
 
+	/** 構造化した会話が開いた・終わった（画面が写しをつなぎ替える・ターミナルの経路へ戻すのに、一覧の変化として知らせる）。 */
+	notifyStructuredChatChanged(): void {
+		this.notify();
+	}
+
+	/** 構造化した会話の会話の id を、その Bot の最後の会話として控える（ターミナルへ移すときの `--resume`）。 */
+	noteStructuredChatSession(botId: string, sessionId: string): void {
+		const bot = this.getBot(botId);
+		if (bot !== undefined) {
+			this.panes.rememberChatSession(botId, bot.agent, sessionId, this.now());
+		}
+	}
+
 	/** その Bot の最後の会話（構造化した会話を同じ id で続けるのに使う）。 */
 	chatSessionOf(botId: string): { readonly agent: string; readonly sessionId: string } | undefined {
 		return this.panes.chatSessionOf(botId);

@@ -7,6 +7,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
@@ -117,6 +118,8 @@ suite('Paradis bots page overlay', () => {
 		} as Partial<IParadisHumanAskService> as IParadisHumanAskService);
 		instantiation.stub(IParadisDialogService, { confirm: async (confirmation: IParadisConfirmation) => { confirms.push(confirmation); return { confirmed: true }; } } as unknown as IParadisDialogService);
 		instantiation.stub(IContextViewService, {});
+		const commands: string[] = [];
+		instantiation.stub(ICommandService, { executeCommand: async (id: string, ...args: unknown[]) => { commands.push(`${id} ${args.map(arg => JSON.stringify(arg)).join(' ')}`); return true; } } as unknown as ICommandService);
 		let draftTaken = false;
 		const headerChanged = disposables.add(new Emitter<number>());
 		const headerCalls: string[] = [];
@@ -189,7 +192,7 @@ suite('Paradis bots page overlay', () => {
 		instantiation.stub(IStorageService, storage ?? disposables.add(new InMemoryStorageService()));
 		const container = document.createElement('div');
 		const page = disposables.add(instantiation.createInstance(ParadisBotPage, container, resolver, patrol, measureClamp));
-		return { structuredAvailable, groupsSnapshot, groupsChanged, container, page, configuration, panes, patrolPanes, changed, answered, disposables, snapshotGone, updateFails, sendFails, warnings, failAnswer, calls, confirms, files, bots, botsChanged, statuses, chatShown: () => { draftTaken = true; }, headerCalls, chatCalls, guides, personas, setHeader: (value: typeof header) => { header = value; headerChanged.fire(1); }, setChatActive: (id: number, active: boolean) => { if (active) { chatActive.add(id); } else { chatActive.delete(id); } chatActiveChanged.fire(id); } };
+		return { commands, structuredAvailable, groupsSnapshot, groupsChanged, container, page, configuration, panes, patrolPanes, changed, answered, disposables, snapshotGone, updateFails, sendFails, warnings, failAnswer, calls, confirms, files, bots, botsChanged, statuses, chatShown: () => { draftTaken = true; }, headerCalls, chatCalls, guides, personas, setHeader: (value: typeof header) => { header = value; headerChanged.fire(1); }, setChatActive: (id: number, active: boolean) => { if (active) { chatActive.add(id); } else { chatActive.delete(id); } chatActiveChanged.fire(id); } };
 	}
 
 	const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -747,6 +750,24 @@ suite('Paradis bots page overlay', () => {
 			patrolGuide: undefined,
 			cleared: undefined,
 			calls: ['pin 1 true', 'pin 1 true'],
+		});
+	});
+
+	test('構造化した会話を選んだ Bot がターミナルで動いているとき、見出しの「吹き出し」は同じ会話を構造化した会話へ移す（使えない版では今までどおり表示を替える）', async () => {
+		const run = async (available: boolean) => {
+			const { container, page, commands, structuredAvailable, bots, chatCalls } = setup();
+			structuredAvailable.value = available;
+			bots.splice(0, bots.length, { ...bots[0], structuredChat: true, agent: 'claude' });
+			page.setInstance(1);
+			await settle();
+			const before = chatCalls.length;
+			(container.getElementsByClassName('paradis-bot-page-view-option')[0] as HTMLElement).click();
+			await settle();
+			return { commands: [...commands], pinned: chatCalls.slice(before).filter(call => call.startsWith('pin')).length > 0 };
+		};
+		assert.deepStrictEqual({ available: await run(true), unavailable: await run(false) }, {
+			available: { commands: ['paradis.bots.moveToStructured "release"'], pinned: false },
+			unavailable: { commands: [], pinned: true },
 		});
 	});
 

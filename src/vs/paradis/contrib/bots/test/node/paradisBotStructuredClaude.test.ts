@@ -407,6 +407,45 @@ suite('Paradis bot structured Claude chats', () => {
 		assert.deepStrictEqual({ started: grandchild > 0, before, after: alive(grandchild) }, { started: true, before: true, after: false });
 	});
 
+	test('ターミナルへ移す: 待っている確認は拒否で返し、子が終わったのを確かめてから移せると返す。会話の id は控え、次は同じ会話を続ける', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables);
+		await h.chats.start(h.botId);
+		const waiting = h.sdk.ask('Bash', { command: 'npm test' });
+		const moved = await h.chats.moveToTerminal(h.botId);
+		assert.deepStrictEqual({
+			moved,
+			open: h.chats.isOpen(h.botId),
+			childSignals: h.children[0].signals,
+			denied: await waiting,
+			// ターミナルの経路（requestLaunch の `--resume`）が続ける会話
+			session: h.service.chatSessionOf(h.botId),
+			fallback: h.chats.takeFallback(h.botId),
+			restricted: h.panes.shells().length,
+		}, {
+			moved: true,
+			open: false,
+			childSignals: ['SIGTERM'],
+			denied: { behavior: 'deny', message: 'The user moved this conversation to the terminal. Ask again there if it is still needed.', toolUseID: 'tool-Bash' },
+			session: { botId: h.botId, agent: 'claude', sessionId: 'session-1', at: 1_000 },
+			fallback: undefined,
+			restricted: 0,
+		});
+	});
+
+	test('落ちた・ログインできずに止めたら、画面が今のターミナルの経路で起こし直すための理由を 1 回だけ返す（止めた・眠ったときは返さない）', async () => {
+		const disposables = store.add(new DisposableStore());
+		const crashed = await harness(disposables);
+		await crashed.chats.start(crashed.botId);
+		crashed.children[0].end(1, null);
+		await flush();
+		await flush();
+		const stopped = await harness(disposables, { pid: 700 });
+		await stopped.chats.start(stopped.botId);
+		await stopped.chats.stop(stopped.botId);
+		assert.deepStrictEqual([crashed.chats.takeFallback(crashed.botId), crashed.chats.takeFallback(crashed.botId), stopped.chats.takeFallback(stopped.botId)], ['crashed', undefined, undefined]);
+	});
+
 	test('身元の PID を載せられない子は動かさない（起こせないとして返し、身元を外す）', async () => {
 		const disposables = store.add(new DisposableStore());
 		// Para Code 自身の PID（100）は根にできない

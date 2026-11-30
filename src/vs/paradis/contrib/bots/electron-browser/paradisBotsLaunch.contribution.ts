@@ -17,7 +17,7 @@
 //   道具からの起動は利用者のフォーカスを奪わず（裏のタブ）、削除は利用者の確認を通す。
 
 import { IStorageService, StorageScope } from '../../../../platform/storage/common/storage.js';
-import { paradisBotLaunchShowsChat, PARADIS_BOT_VIEWS_STORAGE_KEY } from '../common/paradisBotPageModel.js';
+import { paradisBotLaunchShowsChat, paradisBotUsesStructuredChat, PARADIS_BOT_VIEWS_STORAGE_KEY } from '../common/paradisBotPageModel.js';
 import { getActiveWindow } from '../../../../base/browser/dom.js';
 import { Event } from '../../../../base/common/event.js';
 import { RunOnceScheduler, timeout } from '../../../../base/common/async.js';
@@ -45,7 +45,7 @@ import { IParadisAgentChatService } from '../../agentChat/browser/paradisAgentCh
 import { IParadisDialogService, paradisNotifyConfirmation } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisBotChangeDetail } from '../browser/paradisBotChangeDetail.js';
-import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
+import { PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
 import { paradisRevealNotifiedPane } from '../../notifications/electron-browser/paradisNotificationReveal.js';
 import { paradisBotInstancesInWindow, paradisBotPaneTokenHashInWindow, paradisBotShutdownInstancesInWindow, paradisFindBotPane } from '../browser/paradisBotPaneHash.js';
 import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
@@ -105,6 +105,8 @@ export interface IParadisOpenBotOptions {
 	readonly read?: boolean;
 	/** 眠った会話の入力欄から話しかけた文。続けて起こした会話の最初の指示にする。 */
 	readonly prompt?: string;
+	/** 構造化した会話を選んだ Bot でも、今のターミナルの経路で起こす（ターミナルへ移す・構造化した会話が落ちて戻す）。 */
+	readonly terminal?: boolean;
 }
 
 /**
@@ -181,8 +183,8 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 			return { ok: true, state: 'sleeping', focused: true };
 		}
 		// 会話を構造化して受け取る Bot（試験中・Bot の設定で選んだ Claude Code の Bot だけ）。shared process が Agent SDK で起こし、
-		// 吹き出しのエディタで見せる（入力とカードの配線は次の段）。起こせなければ今のターミナルの経路で起こす
-		if (summary?.structuredChat === true && summary.agent === 'claude') {
+		// 吹き出しのエディタで見せる。見出しでターミナルを選んだ Bot・ターミナルを頼まれたときは今の経路。起こせなければ今のターミナルの経路で起こす
+		if (summary !== undefined && paradisBotUsesStructuredChat(summary, botsService.snapshot.structuredChatAvailable === true, paradisBotLaunchShowsChat(storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION), botId), options.terminal === true)) {
 			const structured = await botsService.startStructuredChat(botId, paradisBotFirstPrompt(options, summary.sleeping === true));
 			// `in_use` は、構造化した会話が開いているときだけこのエディタで見せる。ターミナルの会話が Bot を持っている（会話の途中で
 			// スイッチを入れた・別のウィンドウ）なら、今の経路（前に出す依頼）へ進む
@@ -269,6 +271,34 @@ async function paradisWaitForBotChatRelease(botsService: IParadisBotsService, bo
 	}
 }
 
+/**
+ * ターミナルで動いている Bot の会話を、同じ会話のまま構造化した会話へ移す（見出しの「吹き出し」）。ターミナルのペインを止めて、
+ * 会話の結び付けが外れた（エージェントが終わった）のを確かめてから構造化して起こす。外れなければ起こさない（同じ会話を 2 つ
+ * 動かさない。#1270 と同じ守り。shared process の側も、会話のペインが結び付いている間は構造化した会話を起こさない）。
+ */
+registerAction2(class extends Action2 {
+	constructor() {
+		super({ id: PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, title: localize2('paradisBots.moveToStructured', "Move Bot Conversation to Chat"), f1: false });
+	}
+	async run(accessor: ServicesAccessor, botId: unknown): Promise<boolean> {
+		if (typeof botId !== 'string' || botId.length === 0) {
+			return false;
+		}
+		const botsService = accessor.get(IParadisBotsService);
+		const notificationService = accessor.get(INotificationService);
+		const instantiationService = accessor.get(IInstantiationService);
+		await botsService.requestStop(botId);
+		await paradisWaitForBotChatRelease(botsService, botId);
+		if ((await botsService.paneHashesOf(botId, 'chat')).length > 0) {
+			// allow-any-unicode-next-line
+			notificationService.warn(localize('paradisBots.moveToStructuredNotStopped', "ターミナルの会話を止められなかったので、吹き出しへ移しませんでした。ターミナルを閉じてから、もう一度選んでください。"));
+			return false;
+		}
+		const result = await instantiationService.invokeFunction(paradisOpenBot, botId, false, {});
+		return result.ok;
+	}
+});
+
 registerAction2(class extends Action2 {
 	constructor() {
 		super({ id: PARADIS_BOTS_OPEN_COMMAND, title: localize2('paradisBots.open', "Open Bot"), f1: false });
@@ -283,6 +313,7 @@ registerAction2(class extends Action2 {
 			...(given.greet === true ? { greet: true } : {}),
 			...(given.read === true ? { read: true } : {}),
 			...(typeof given.prompt === 'string' ? { prompt: given.prompt } : {}),
+			...(given.terminal === true ? { terminal: true } : {}),
 		});
 		if (!result.ok && result.error === 'already_open') {
 			// allow-any-unicode-next-line

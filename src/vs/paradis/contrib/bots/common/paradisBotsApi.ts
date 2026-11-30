@@ -312,6 +312,15 @@ export interface IParadisBotsService {
 	sendStructuredChat(botId: string, text: string): Promise<boolean>;
 	/** 構造化した会話の質問（要求 id）に答える（質問の文 → 答え）。 */
 	answerStructuredChatQuestion(botId: string, token: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean>;
+	/**
+	 * 構造化した会話をターミナルの経路へ移すために止める（待っている許可・質問は拒否で返す）。子が終わったのを確かめたら true。
+	 * 呼んだ側はその後、同じ会話を `--resume` でターミナルに起こす。
+	 */
+	moveStructuredChatToTerminal(botId: string): Promise<boolean>;
+	/** 構造化した会話が落ちた・ログインできずに止めたなら、その理由（1 回だけ返す）。 */
+	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined>;
+	/** 構造化した会話が待っている許可・質問の数（ターミナルへ移す前に確かめる）。 */
+	structuredChatPendingCount(botId: string): Promise<number>;
 	/** 構造化した会話の写し（吹き出しとカード）を読む口（会話のペインと同じ中継）。 */
 	readonly structuredChatSource: IParadisAgentChatSource;
 	/** 起動の依頼。返ったフォルダを cwd にエージェントを起動し、{@link reportLaunch} でペインを知らせる。 */

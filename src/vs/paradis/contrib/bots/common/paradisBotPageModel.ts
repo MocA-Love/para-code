@@ -226,6 +226,15 @@ export function paradisBotViewsStringify(views: ReadonlyMap<string, ParadisBotCo
 }
 
 /**
+ * その Bot の会話を構造化して起こすか（Agent SDK）。Bot の設定で選んだ Claude Code の Bot で、この版で使え（配布版は使えない。
+ * Q695）、見出しでターミナルを選んでいない（{@link paradisBotLaunchShowsChat}）、呼んだ側がターミナルを頼んでいない（ターミナルへ
+ * 移す・落ちて戻す）とき。
+ */
+export function paradisBotUsesStructuredChat(bot: { readonly structuredChat?: boolean; readonly agent: string } | undefined, available: boolean, showsChat: boolean, terminalRequested: boolean): boolean {
+	return bot?.structuredChat === true && bot.agent === 'claude' && available && showsChat && !terminalRequested;
+}
+
+/**
  * Bot を起こしたペインを吹き出しで見せるか（起こす経路の `pinChatMode` の `show`）。ターミナルを選んだ Bot だけ false で、
  * 吹き出しを選んだ Bot・選んでいない Bot・壊れた値は true。`raw` は {@link PARADIS_BOT_VIEWS_STORAGE_KEY} の保存の値。
  */

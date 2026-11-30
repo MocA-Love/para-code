@@ -506,10 +506,10 @@ export class ParadisStructuredClaudeSession {
 	 * 終わらなければ {@link PARADIS_STRUCTURED_CLAUDE_KILL_GRACE_MS} 後に SIGKILL を送る。子が終わったら解ける（身元は
 	 * 子の exit で外れる）。
 	 */
-	close(): Promise<void> {
+	close(denyMessage = CLOSED_MESSAGE): Promise<void> {
 		if (!this.closing && !this.exited) {
 			this.closing = true;
-			this.settleAll(CLOSED_MESSAGE);
+			this.settleAll(denyMessage);
 			this.inbox.end();
 			this.kill('SIGTERM');
 			this.killTimer = setTimeout(() => this.kill('SIGKILL'), PARADIS_STRUCTURED_CLAUDE_KILL_GRACE_MS);

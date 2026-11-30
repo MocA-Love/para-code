@@ -37,6 +37,7 @@ import { getDefaultHoverDelegate } from '../../../../base/browser/ui/hover/hover
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { createParadisChip } from '../../../browser/paradisBadges.js';
@@ -51,8 +52,8 @@ import { paradisInboxAskRefusedText } from '../../notificationInbox/common/parad
 import { paradisBotAskId } from '../common/paradisBotAsk.js';
 import { IParadisBotItem, IParadisBotItemLink, paradisBotItemWaitsForOwner, paradisIsBotItemClosed, paradisIsBotItemLocked, paradisIsBotItemSnoozed } from '../common/paradisBotItems.js';
 import { IParadisBotSummary, IParadisBotsService, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
-import { paradisBotFace } from '../common/paradisBotsBandModel.js';
-import { paradisBotChatGuide, ParadisBotConversationView, paradisBotItemEventLabel, paradisBotItemGroups, paradisBotItemStatusLabel, PARADIS_BOT_PAGE_TABS, PARADIS_BOT_VIEWS_STORAGE_KEY, ParadisBotPageTab, paradisBotStripHeader, paradisBotSuggestionText, paradisBotViewsParse, paradisBotViewsStringify } from '../common/paradisBotPageModel.js';
+import { paradisBotFace, PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND } from '../common/paradisBotsBandModel.js';
+import { paradisBotChatGuide, ParadisBotConversationView, paradisBotItemEventLabel, paradisBotItemGroups, paradisBotItemStatusLabel, PARADIS_BOT_PAGE_TABS, PARADIS_BOT_VIEWS_STORAGE_KEY, ParadisBotPageTab, paradisBotStripHeader, paradisBotSuggestionText, paradisBotViewsParse, paradisBotViewsStringify, paradisBotUsesStructuredChat } from '../common/paradisBotPageModel.js';
 import { IParadisBotGroupsService } from '../common/paradisBotGroupsApi.js';
 import { paradisBotGroupUnreadCount } from '../common/paradisBotGroups.js';
 import { onDidRequestParadisBotPageTab, paradisTakeRequestedBotPageTab } from './paradisBotPageTabRequest.js';
@@ -256,6 +257,7 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 		@IHoverService private readonly hoverService: IHoverService,
 		@IParadisBotGroupsService private readonly groupsService: IParadisBotGroupsService,
 		@IStorageService private readonly storageService: IStorageService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super();
 		this.views = paradisBotViewsParse(this.storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION));
@@ -616,6 +618,15 @@ export class ParadisBotPage extends Disposable implements IParadisEditorTerminal
 			this.setTab('chat');
 		}
 		const chatMode = this.agentChatService.isChatMode(instanceId);
+		// 構造化した会話を選んだ Bot がターミナルで動いている: 吹き出しを選んだら、同じ会話のまま構造化した会話へ移す（ターミナルを
+		// 止め、止まったのを確かめてから起こす）。この版で使えなければ今までどおりペインの表示を替える
+		const bot = this.botsService.snapshot.bots.find(candidate => candidate.id === this.botId);
+		if (view === 'chat' && this.botId !== undefined && paradisBotUsesStructuredChat(bot, this.botsService.snapshot.structuredChatAvailable === true, true, false)) {
+			const botId = this.botId;
+			this.rememberView('chat');
+			void this.commandService.executeCommand(PARADIS_BOTS_MOVE_TO_STRUCTURED_COMMAND, botId);
+			return;
+		}
 		if (view === 'terminal' && chatMode) {
 			this.agentChatService.showTerminal(instanceId);
 		} else if (view === 'chat' && !chatMode) {
