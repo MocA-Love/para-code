@@ -12,7 +12,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { EditorCloseContext } from '../../../../../workbench/common/editor.js';
 import { ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { PARADIS_BOT_GREETING_PROMPT, paradisBotFirstPrompt } from '../../common/paradisBotTools.js';
-import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisDisposeBotPane, paradisIsBotPaneHidden, paradisMarkBotPaneHidden, paradisResetBotPaneHideForTest, paradisShowHiddenBotPane } from '../../browser/paradisBotPaneHide.js';
+import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisBotOwnerSubmitted, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisDisposeBotPane, paradisIsBotPaneHidden, paradisMarkBotPaneHidden, paradisResetBotPaneHideForTest, paradisShowHiddenBotPane } from '../../browser/paradisBotPaneHide.js';
 import { paradisAddTerminalHiddenOnClose, paradisResetTerminalHiddenOnCloseForTest, paradisTerminalEditorsHideOnClose } from '../../../workspaceSwitch/browser/paradisTerminalHideOnClose.js';
 
 suite('Paradis bot pane hide on close', () => {
@@ -123,5 +123,16 @@ suite('Paradis bot pane hide on close', () => {
 		// トークンが分からないペインは外せない（TerminalExit を待つ）
 		await paradisDisposeBotPane({ releasePane: async token => { calls.push(`release ${token}`); } }, undefined, instance);
 		assert.deepStrictEqual(calls, ['dispose', 'release pane-1', 'dispose', 'release pane-2', 'dispose']);
+	});
+
+	test('利用者の発言の見分け: 文を打った後の Enter、文と改行がまとめて届いたもの。文の無い Enter（許可・選択）は数えない', () => {
+		assert.deepStrictEqual([
+			paradisBotOwnerSubmitted(true, '\r'),
+			paradisBotOwnerSubmitted(false, 'レビューして\r'),
+			paradisBotOwnerSubmitted(false, '\x1b[200~長い文\x1b[201~\r'),
+			paradisBotOwnerSubmitted(false, '\r'),
+			paradisBotOwnerSubmitted(false, '\x1b[B\r'),
+			paradisBotOwnerSubmitted(true, 'a'),
+		], [true, true, true, false, false, false]);
 	});
 });

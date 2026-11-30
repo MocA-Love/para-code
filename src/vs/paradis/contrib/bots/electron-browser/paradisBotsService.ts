@@ -179,6 +179,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		await this.value('notePaneActive', [paneToken], undefined);
 	}
 
+	async noteOwnerSpoke(paneToken: string): Promise<void> {
+		await this.value('noteOwnerSpoke', [paneToken], undefined);
+	}
+
 	async reclaimPane(paneToken: string): Promise<void> {
 		await this.value('reclaimPane', [paneToken], undefined);
 	}

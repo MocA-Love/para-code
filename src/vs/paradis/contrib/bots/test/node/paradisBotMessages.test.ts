@@ -194,10 +194,11 @@ suite('Paradis bot messages', () => {
 		});
 	});
 
-	test('起こされた番の深さは、Para Code が見た終わり（ペインが閉じた・エージェントのコマンドが終わった）でだけ外れ、hook の Stop や偽の TerminalExit では外れない', async () => {
+	test('起こし合いの深さは、持ち主の発言・ペインのプロセスの終わり・時間切れでだけ外れ、hook の Stop・偽の TerminalExit・偽の OSC の終わりでは外れない。起こすために閉じたペインでは外さない', async () => {
 		let ids = 0;
+		let clock = 30_000_000;
 		const hooks = store.add(new Emitter<{ token: string; event: string; observedExit?: true }>());
-		const service = store.add(new ParadisBotsService(new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), new MemoryFile<IParadisBotItemsState>(EMPTY_PARADIS_BOT_ITEMS_STATE), store.add(new ParadisHumanAskService()), new NullLogService(), { uuid: () => `id${++ids}`, enabled: () => true, hookEvents: hooks.event }));
+		const service = store.add(new ParadisBotsService(new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), new MemoryFile<IParadisBotItemsState>(EMPTY_PARADIS_BOT_ITEMS_STATE), store.add(new ParadisHumanAskService()), new NullLogService(), { uuid: () => `id${++ids}`, enabled: () => true, now: () => clock, hookEvents: hooks.event }));
 		assert.ok((await service.createBot({ name: '起こされ係', agent: 'claude' })).ok);
 		const bind = (token: string) => {
 			const launchId = service.issueLaunch('id1', 'chat');
@@ -207,21 +208,37 @@ suite('Paradis bot messages', () => {
 		const depth = () => service.wakeDepthFrom('id1');
 		service.spendWake('id1', 2);
 		const woken = depth();
-		// エージェントが自分のトークンで送れる hook（ターンの終わり・observedExit の無い TerminalExit）
+		// エージェントが出せる合図（hook のターンの終わり・observedExit の無い TerminalExit・ペインの出力の OSC から作る「コマンドの終わり」）
 		hooks.fire({ token: 'pane-a', event: 'UserPromptSubmit' });
 		hooks.fire({ token: 'pane-a', event: 'Stop' });
 		hooks.fire({ token: 'pane-a', event: 'TerminalExit' });
+		service.notePaneCommand('pane-a', 0, true);
 		const afterForged = depth();
-		// ペインが閉じた（Para Code が見た終わり）
+		// 持ち主が話しかけた（ウィンドウが知らせる）
+		service.noteOwnerSpoke('pane-a');
+		const afterOwner = depth();
+		// 起こすと決めてすぐ閉じたペイン（終わったペインを閉じて起こし直す）では外さない
+		service.spendWake('id1', 2);
+		clock += 60_000;
 		hooks.fire({ token: 'pane-a', event: 'TerminalExit', observedExit: true });
-		const afterClose = depth();
-		// ウィンドウがシェル統合で見た、エージェントのコマンドの終わり
+		const afterHandoffClose = depth();
+		// ペインのプロセスが本当に終わった（起こしてから 2 分より後）
 		bind('pane-b');
-		service.spendWake('id1', 1);
-		const again = depth();
-		service.notePaneCommand('pane-b', 0, true);
-		const afterCommandEnd = depth();
-		assert.deepStrictEqual({ woken, afterForged, afterClose, again, afterCommandEnd }, { woken: 3, afterForged: 3, afterClose: 1, again: 2, afterCommandEnd: 1 });
+		clock += 2 * 60_000;
+		hooks.fire({ token: 'pane-b', event: 'TerminalExit', observedExit: true });
+		const afterClose = depth();
+		// 時間切れ（2 時間）
+		bind('pane-c');
+		service.spendWake('id1', 3);
+		const beforeExpiry = depth();
+		clock += 2 * 60 * 60_000;
+		const afterExpiry = depth();
+		// 戻しは、後から立った深い深さを消さない
+		const shallow = service.spendWake('id1', 1);
+		service.spendWake('id1', 3);
+		service.refundWake(shallow);
+		const afterRefund = depth();
+		assert.deepStrictEqual({ woken, afterForged, afterOwner, afterHandoffClose, afterClose, beforeExpiry, afterExpiry, afterRefund }, { woken: 3, afterForged: 3, afterOwner: 1, afterHandoffClose: 3, afterClose: 1, beforeExpiry: 4, afterExpiry: 1, afterRefund: 4 });
 	});
 
 	test('起こすと決めた時点で数える: 窓の返事が時間切れでも数えと深さは残り、窓が起こさなかったと答えたら戻す（二重に数えない）', async () => {

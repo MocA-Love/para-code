@@ -399,6 +399,18 @@ export class ParadisBotsService extends Disposable {
 		};
 	}
 
+	/**
+	 * 持ち主がその Bot の会話のペインで話しかけた（ウィンドウが、利用者の入力で発言が送られたのを見て知らせる。Para Code が伝言で
+	 * 起こすときの決まった文は除く）。持ち主が起点の新しい番なので、起こし合いの深さを外す。
+	 */
+	noteOwnerSpoke(paneToken: string): void {
+		const botId = this.panes.purposeOf(paneToken) === 'chat' ? this.panes.botOf(paneToken) : undefined;
+		if (botId !== undefined && this.wakeQueue.wokenDepth(botId) !== undefined) {
+			this.wakeQueue.turnEnded(botId);
+			this.changed();
+		}
+	}
+
 	/** ほかの Bot の起こす伝言で起こした（伝言の道具が {@link spendWake} の後に呼ぶ）。帯に印を出す。 */
 	noteWokenByMessage(botId: string): void {
 		this.wokenByMessage.add(botId);
@@ -1184,11 +1196,6 @@ export class ParadisBotsService extends Disposable {
 
 	/** Bot のペインのシェルでコマンドが始まった・終わった（ウィンドウがシェル統合から知らせる）。 */
 	notePaneCommand(paneToken: string, exitCode: number | undefined, finished: boolean): void {
-		// 会話のペインのエージェントのコマンドが終わった（ウィンドウがシェル統合で見た終わり）: 起こされた番も終わり
-		const endedBot = finished && this.panes.purposeOf(paneToken) === 'chat' ? this.panes.botOf(paneToken) : undefined;
-		if (endedBot !== undefined) {
-			this.wakeQueue.turnEnded(endedBot);
-		}
 		if (this.panes.noteCommand(paneToken, exitCode, finished, this.now()) !== undefined) {
 			this.notify();
 		}
@@ -1265,9 +1272,9 @@ export class ParadisBotsService extends Disposable {
 		if (botId === undefined) {
 			return;
 		}
-		// 会話のペインが閉じた（Para Code が見た終わり）: 起こされた番も終わり。深さを外す
+		// 会話のペインのプロセスが本当に終わった（Para Code が見た終わり）: 起こし合いの深さを外す（起こすために閉じたペインは除く）
 		if (purpose === 'chat' && this.panes.tokensOf(botId, { purpose: 'chat' }).length === 0) {
-			this.wakeQueue.turnEnded(botId);
+			this.wakeQueue.paneClosed(botId);
 		}
 		if (purpose === 'patrol') {
 			void this.write(async () => {
@@ -1461,8 +1468,8 @@ export class ParadisBotsService extends Disposable {
 	 * `working` は hook を受けた後の、その Bot の会話のペインが作業中か。
 	 */
 	private noteTurn(botId: string, event: string, working: boolean): void {
-		// ターンの終わりの hook では、起こされた番の深さを外さない（hook はエージェントが偽れる。深さを外すのは Para Code が見た
-		// 終わりだけ: releasePane・notePaneCommand）。ここは再起動の後に続けて起こす印だけを扱う
+		// ターンの終わりの hook では、起こされた番の深さを外さない（hook はエージェントが偽れる。深さを外すのは、持ち主が話しかけた
+		// noteOwnerSpoke・ペインのプロセスの終わり releasePane・時間切れだけ）。ここは再起動の後に続けて起こす印だけを扱う
 		if (TURN_END_EVENTS.has(event)) {
 			if (this.turns.delete(botId)) {
 				this.savePanes();

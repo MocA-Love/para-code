@@ -56,7 +56,7 @@ import { ParadisBotSleepingChatEditorInput } from '../browser/paradisBotSleeping
 import '../browser/paradisBotSleepingChatEditor.contribution.js';
 import { IParadisBotChangeRequest, paradisApplyBotChange } from '../common/paradisBotManageTools.js';
 import { paradisBotFirstPrompt } from '../common/paradisBotTools.js';
-import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisDisposeBotPane, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisHiddenBotPanes, paradisMarkBotPaneHidden } from '../browser/paradisBotPaneHide.js';
+import { paradisBotDraftAfterInput, paradisBotOwnerSubmitted, paradisBotHasDraft, paradisDisposeBotPane, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisHiddenBotPanes, paradisMarkBotPaneHidden } from '../browser/paradisBotPaneHide.js';
 import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
 import { paradisClaudeComposerState } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { paradisCodexComposerState } from '../../mobileRelay/electron-browser/paradisCodexAutoContinueWindow.js';
@@ -70,6 +70,12 @@ const findInstance = paradisFindBotTerminalInstance;
 
 /** 起動の途中の Bot（同じ Bot を続けて押されても 2 つ起動しない）。 */
 const opening = new Set<string>();
+
+/**
+ * ほかの Bot の起こす伝言で、Para Code が決まった文を送っている途中の Bot。その間の入力は利用者の発言に数えない
+ * （利用者の発言は起こし合いの深さを外すため）。
+ */
+const wakingForMessage = new Set<string>();
 
 /** 開いた結果。`running` はもうこのウィンドウで動いていた（前に出したかは `focused`）。 */
 export type ParadisOpenBotResult =
@@ -350,7 +356,13 @@ class ParadisBotsWindowChannel implements IServerChannel {
 		if (blocker !== undefined) {
 			return { ok: false, error: blocker };
 		}
-		const result = await this.instantiationService.invokeFunction(paradisOpenBot, botId, true, { prompt: PARADIS_BOT_MESSAGE_WAKE_PROMPT });
+		wakingForMessage.add(botId);
+		let result: ParadisOpenBotResult;
+		try {
+			result = await this.instantiationService.invokeFunction(paradisOpenBot, botId, true, { prompt: PARADIS_BOT_MESSAGE_WAKE_PROMPT });
+		} finally {
+			wakingForMessage.delete(botId);
+		}
 		return result.ok ? { ok: true, data: { state: result.state } } : { ok: false, error: result.error };
 	}
 
@@ -633,12 +645,12 @@ class ParadisBotsWindowWorker extends Disposable {
 				paradisAddTerminalHiddenOnClose(instanceId);
 				// 再読み込みの後に戻ったペインも、どのスペースにも属さないペインとして控え直す
 				paradisMarkTerminalSpaceFree(instanceId);
-				this.watchPaneUse(instanceId, bot.agent);
+				this.watchPaneUse(instanceId, bot.agent, bot.id);
 			}
 		}
 	}
 
-	private watchPaneUse(instanceId: number, agent: string): void {
+	private watchPaneUse(instanceId: number, agent: string, botId: string): void {
 		const instance = findInstance(this.terminalService, this.terminalGroupService, instanceId);
 		if (this.paneUseWatchers.has(instanceId) || instance === undefined || instance.isDisposed) {
 			return;
@@ -648,7 +660,15 @@ class ParadisBotsWindowWorker extends Disposable {
 		const store = new DisposableStore();
 		store.add(instance.onData(() => { use.lastOutputAt = Date.now(); }));
 		store.add(instance.onDidInputData(data => {
+			const draftBefore = use.draft;
 			use.draft = paradisBotDraftAfterInput(use.draft, data);
+			// 利用者がこの Bot に話しかけた（Para Code が伝言で起こすときの決まった文は除く）: 起こし合いをやり直す
+			if (!wakingForMessage.has(botId) && paradisBotOwnerSubmitted(draftBefore, data)) {
+				const token = this.paneTokenService.getTokenForInstance(instanceId);
+				if (token !== undefined) {
+					this.botsService.noteOwnerSpoke(token).catch(error => this.logService.warn('[paradisBots] noting the owner\'s message failed', error));
+				}
+			}
 		}));
 		store.add(instance.onDisposed(() => {
 			this.paneUse.delete(instanceId);

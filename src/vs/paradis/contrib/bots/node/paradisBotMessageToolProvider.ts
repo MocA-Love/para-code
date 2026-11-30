@@ -78,7 +78,7 @@ const WAKE_TIMEOUT_MS = 60_000;
 function wakeLimitReason(check: 'ok' | 'hour' | 'chain'): string | undefined {
 	switch (check) {
 		case 'hour': return `that bot was already woken ${PARADIS_BOT_WAKE_LIMITS.perHour} times in the last hour`;
-		case 'chain': return `bots already woke each other ${PARADIS_BOT_WAKE_LIMITS.chain} times in a row from your owner's request`;
+		case 'chain': return `bots already woke each other ${PARADIS_BOT_WAKE_LIMITS.chain} times in a row from your owner's request (this resets when your owner talks to you, when your pane closes, or ${PARADIS_BOT_WAKE_LIMITS.wokenDepthMs / 3_600_000} hours after you were woken)`;
 		default: return undefined;
 	}
 }

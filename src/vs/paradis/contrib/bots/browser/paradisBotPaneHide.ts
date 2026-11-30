@@ -79,6 +79,17 @@ export function paradisBotDraftAfterInput(previous: boolean, data: string): bool
 }
 
 /**
+ * 利用者の入力（`data`）で、入力欄の文が送られたか（文を打った後の Enter、または文と改行がまとめて届いた）。`draftBefore` は
+ * この入力の前に打ちかけがあったか（{@link paradisBotDraftAfterInput}）。許可や選択の画面の Enter だけ（文の無いもの）は数えない。
+ */
+export function paradisBotOwnerSubmitted(draftBefore: boolean, data: string): boolean {
+	if (!/[\r\n]$/.test(data)) {
+		return false;
+	}
+	return draftBefore || paradisBotDraftAfterInput(false, data.replace(/[\r\n]+$/, ''));
+}
+
+/**
  * 打ちかけがあるか。入力欄の中身を画面から読めればそれで決め（`text` ならある、`empty` なら無い）、読めなければ
  * {@link paradisBotDraftAfterInput} で数えた入力で決める。
  */
