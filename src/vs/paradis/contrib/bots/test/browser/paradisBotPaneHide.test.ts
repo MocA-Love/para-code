@@ -13,6 +13,7 @@ import { EditorCloseContext } from '../../../../../workbench/common/editor.js';
 import { ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { PARADIS_BOT_GREETING_PROMPT, paradisBotFirstPrompt } from '../../common/paradisBotTools.js';
 import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisBotOwnerSubmitted, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisDisposeBotPane, paradisIsBotPaneHidden, paradisMarkBotPaneHidden, paradisResetBotPaneHideForTest, paradisShowHiddenBotPane } from '../../browser/paradisBotPaneHide.js';
+import { paradisBotOwnerSpokeInput, paradisBotTypeByParaCode } from '../../browser/paradisBotParaCodeInput.js';
 import { paradisAddTerminalHiddenOnClose, paradisResetTerminalHiddenOnCloseForTest, paradisTerminalEditorsHideOnClose } from '../../../workspaceSwitch/browser/paradisTerminalHideOnClose.js';
 
 suite('Paradis bot pane hide on close', () => {
@@ -134,5 +135,31 @@ suite('Paradis bot pane hide on close', () => {
 			paradisBotOwnerSubmitted(false, '\x1b[B\r'),
 			paradisBotOwnerSubmitted(true, 'a'),
 		], [true, true, true, false, false, false]);
+	});
+
+	test('Para Code が打つ文（伝言・ボードの知らせ・続きの起こし直し・起動の行）の間の入力は利用者の発言に数えない。重なった呼び出しも最後まで印が残る', async () => {
+		const seen: boolean[] = [];
+		let release!: () => void;
+		const second = new Promise<void>(resolve => { release = resolve; });
+		const first = paradisBotTypeByParaCode('b1', async () => {
+			// 起こすときの文と改行（sendText は onDidInputData に出る）
+			seen.push(paradisBotOwnerSpokeInput('b1', false, 'Read your inbox\r'));
+			await paradisBotTypeByParaCode('b1', async () => { await second; });
+			seen.push(paradisBotOwnerSpokeInput('b1', true, '\r'));
+			return 'done';
+		});
+		// ほかの Bot への利用者の発言は数える
+		seen.push(paradisBotOwnerSpokeInput('b2', false, 'hello\r'));
+		release();
+		const result = await first;
+		// 印が外れた後の利用者の発言は数える
+		seen.push(paradisBotOwnerSpokeInput('b1', false, 'こんにちは\r'));
+		assert.deepStrictEqual({ result, seen }, { result: 'done', seen: [false, true, false, true] });
+	});
+
+	test('端末の問い合わせへの応答（OSC・DCS）は打ちかけにしない（その後の Enter だけを発言に数えない）', () => {
+		const afterOsc = paradisBotDraftAfterInput(false, '\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\');
+		const afterDcs = paradisBotDraftAfterInput(false, '\x1bP>|xterm.js(5.5.0)\x1b\\');
+		assert.deepStrictEqual([afterOsc, afterDcs, paradisBotOwnerSubmitted(afterOsc, '\r')], [false, false, false]);
 	});
 });

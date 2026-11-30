@@ -72,6 +72,9 @@ export function paradisBotDraftAfterInput(previous: boolean, data: string): bool
 		return false;
 	}
 	const text = data
+		// 端末の問い合わせへの応答（OSC 10/11 の色など）・DCS は文字として数えない（出力から打ちかけに見せられないように）
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '')
+		.replace(/\x1bP[^\x1b]*(?:\x1b\\)?/g, '')
 		.replace(/\x1b\[[0-9;?<>]*[ -\/]*[@-~]/g, '')
 		.replace(/\x1bO./g, '')
 		.replace(/\x1b./g, '');
