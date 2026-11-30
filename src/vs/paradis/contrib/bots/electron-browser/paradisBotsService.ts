@@ -93,6 +93,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this._snapshot;
 	}
 
+	async noteShutdownPanes(paneTokens: readonly string[]): Promise<void> {
+		await this.value<void>('noteShutdownPanes', [paneTokens], undefined);
+	}
+
 	async wakeWindowReady(): Promise<void> {
 		await this.value<void>('wakeWindowReady', [], undefined);
 	}

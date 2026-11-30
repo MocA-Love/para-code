@@ -270,6 +270,8 @@ export interface IParadisBotsService {
 	 * 届く。この PC のウィンドウが {@link claimWake} で引き受け、最初の 1 つだけが文を受け取って起こし、{@link finishWake} で返す。
 	 */
 	readonly onDidRequestWake: Event<IParadisBotWakeRequest>;
+	/** Para Code を終了するので、これらの会話のペインを閉じる（途中のターンは次の起動で続けて起こす）。 */
+	noteShutdownPanes(paneTokens: readonly string[]): Promise<void>;
 	/** このウィンドウが起こす依頼を受けられるようになった（引き受けを待っている依頼を出し直してもらう）。 */
 	wakeWindowReady(): Promise<void>;
 	/** 起こす依頼を引き受ける。ほかのウィンドウが先に引き受けた・もう要らないなら undefined。 */

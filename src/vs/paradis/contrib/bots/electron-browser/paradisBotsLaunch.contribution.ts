@@ -484,6 +484,9 @@ class ParadisBotsWindowWorker extends Disposable {
 		this.leftoverScheduler.schedule();
 		this._register(lifecycleService.onBeforeShutdown(event => {
 			if (paradisBotClosesPanesOnShutdown(event.reason)) {
+				// 終了で閉じるペインだと先に知らせる（そのペインの途中のターンだけを、次の起動で続けて起こす）
+				const tokens = this.botInstances.map(instanceId => this.paneTokenService.getTokenForInstance(instanceId)).filter((token): token is string => token !== undefined);
+				this.botsService.noteShutdownPanes(tokens).catch(error => this.logService.warn('[paradisBots] telling the bot service about the shutdown failed', error));
 				this.closeBotPanes();
 			} else {
 				// 裏に回したペインは、再読み込みの後に繋ぎ直すエディタのタブが無い。エージェントが残ると次に開いたときに同じ会話を

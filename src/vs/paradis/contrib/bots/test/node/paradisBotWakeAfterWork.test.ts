@@ -8,6 +8,9 @@
 
 import assert from 'assert';
 import { execFileSync } from 'child_process';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../../base/common/path.js';
 import { PosixShellType } from '../../../../../platform/terminal/common/terminal.js';
 import { paradisBuildAgentCommand } from '../../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { paradisBotResumeArgs } from '../../common/paradisBotTools.js';
@@ -47,7 +50,7 @@ suite('Paradis bot wake after background work', () => {
 		const clock = { now: 1_000_000 };
 		let id = 0;
 		const claimed: string[] = [];
-		const wakes = store.add(new ParadisBotWakeQueue({ now: () => clock.now, uuid: () => `w${++id}`, gate, paneHashes: () => [], liveChat: () => live, claimed: botId => claimed.push(botId) }, new NullLogService()));
+		const wakes = store.add(new ParadisBotWakeQueue({ now: () => clock.now, uuid: () => `w${++id}`, gate, paneHashes: () => [], liveChat: () => live, claimed: botId => claimed.push(botId), resumeDropped: botId => claimed.push(`dropped:${botId}`) }, new NullLogService()));
 		const requests: IParadisBotWakeRequest[] = [];
 		store.add(wakes.onDidRequestWake(request => requests.push(request)));
 		return { clock, wakes, requests, claimed };
@@ -134,7 +137,7 @@ suite('Paradis bot wake after background work', () => {
 		const mixed = wakes.claim(requests[1].wakeId);
 		wakes.finish(requests[1].wakeId, 'done');
 		assert.deepStrictEqual({ resumeOnly, restarted: mixed?.prompt.includes('restarted'), item: mixed?.prompt.includes('Item #5'), claimed, pending: wakes.pendingBots() }, {
-			resumeOnly: undefined, restarted: false, item: true, claimed: ['b1', 'b2', 'b2'], pending: [],
+			resumeOnly: undefined, restarted: false, item: true, claimed: ['dropped:b1', 'dropped:b2', 'b2'], pending: [],
 		});
 	});
 
@@ -158,16 +161,30 @@ suite('Paradis bot wake after background work', () => {
 		assert.deepStrictEqual({ afterRetries, afterSilence, requests: requests.length }, { afterRetries: [], afterSilence: ['b2'], requests: PARADIS_BOT_WAKE_LIMITS.attempts + 1 });
 	});
 
-	async function setup(disposables: DisposableStore, panesFile = new MemoryFile<IParadisBotPanesState>(EMPTY_PARADIS_BOT_PANES_STATE), botsFile = new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), clock = { now: 1_000_000 }) {
+	/** Claude Code の会話の記録を置くフォルダ（`lines` は JSONL の行）。 */
+	async function transcriptRoot(lines: readonly object[] | undefined): Promise<string> {
+		const root = await fs.mkdtemp(join(tmpdir(), 'paradis-bot-wake-'));
+		if (lines !== undefined) {
+			await fs.mkdir(join(root, 'projects', 'p'), { recursive: true });
+			await fs.writeFile(join(root, 'projects', 'p', `${SESSION}.jsonl`), lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+		}
+		return root;
+	}
+	const userLine = (at: number, text: string) => ({ type: 'user', timestamp: new Date(at).toISOString(), message: { role: 'user', content: [{ type: 'text', text }] } });
+	/** 読み込みの後の、続けて起こすかの確かめ（記録を読む）を待つ。 */
+	const settle = () => new Promise(resolve => setTimeout(resolve, 200));
+
+	async function setup(disposables: DisposableStore, panesFile = new MemoryFile<IParadisBotPanesState>(EMPTY_PARADIS_BOT_PANES_STATE), botsFile = new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), clock = { now: 1_000_000 }, claudeConfigDir = '/nonexistent-paradis-test') {
 		const homes = { ensure: async () => '/tmp/bot-home', read: async () => undefined, existingFolders: async () => [] } as unknown as ParadisBotHomes;
 		const hooks = disposables.add(new Emitter<{ token: string; event: string; sessionId?: string; observedExit?: true }>());
 		let id = 0;
 		const service = disposables.add(new ParadisBotsService(botsFile, new MemoryFile<IParadisBotItemsState>(EMPTY_PARADIS_BOT_ITEMS_STATE), disposables.add(new ParadisHumanAskService(new ParadisHumanAskLedger(() => clock.now))), new NullLogService(), {
-			now: () => clock.now, uuid: () => `id${++id}`, hookEvents: hooks.event, panesFile, homes,
+			now: () => clock.now, uuid: () => `id${++id}`, hookEvents: hooks.event, panesFile, homes, transcriptRoots: { claudeConfigDir, codexHomes: [] },
 		}));
 		const requests: IParadisBotWakeRequest[] = [];
 		disposables.add(service.onDidRequestWake(request => requests.push(request)));
 		await service.ready;
+		await settle();
 		return { service, hooks, requests, clock, panesFile, botsFile };
 	}
 
@@ -215,7 +232,8 @@ suite('Paradis bot wake after background work', () => {
 
 	test('ターンの途中で Para Code が終わった会話は、次の起動で続きとして起こす。印は起こす前に消し、続けて落ちるのは 2 回まで', async () => {
 		const disposables = store.add(new DisposableStore());
-		const first = await setup(disposables);
+		const root = await transcriptRoot([userLine(1_000_000, 'リリースノートをまとめて')]);
+		const first = await setup(disposables, undefined, undefined, undefined, root);
 		const created = await first.service.createBot({ name: 'A', agent: 'claude' });
 		assert.ok(created.ok);
 		const botId = created.value.id;
@@ -224,11 +242,12 @@ suite('Paradis bot wake after background work', () => {
 		first.service.reportLaunch(launch.value.launchId, 'pane-1');
 		first.hooks.fire({ token: 'pane-1', event: 'SessionStart', sessionId: SESSION });
 		first.hooks.fire({ token: 'pane-1', event: 'UserPromptSubmit', sessionId: SESSION });
-		// 終了でエージェントが止められる（SessionEnd・ペインの終わり）だけでは、途中の印は消えない
+		// 終了で閉じるペインだと窓が知らせた後なら、エージェントが止められる（SessionEnd・ペインの終わり）だけでは、途中の印は消えない
+		first.service.noteShutdownPanes(['pane-1']);
 		first.hooks.fire({ token: 'pane-1', event: 'SessionEnd', sessionId: SESSION });
 		first.hooks.fire({ token: 'pane-1', event: 'TerminalExit', observedExit: true });
 		const restart = async () => {
-			const next = await setup(disposables, first.panesFile, first.botsFile, first.clock);
+			const next = await setup(disposables, first.panesFile, first.botsFile, first.clock, root);
 			return next;
 		};
 		const second = await restart();
@@ -252,12 +271,64 @@ suite('Paradis bot wake after background work', () => {
 			current.service.claimWake(request.wakeId);
 			current.service.finishWake(request.wakeId, 'done');
 		}
+		await fs.rm(root, { recursive: true, force: true });
 		assert.deepStrictEqual({ resumed, restarted: prompt?.startsWith('[Para Code: Para Code was restarted'), turnsAfterClaim, rounds }, {
 			resumed: [botId],
 			restarted: true,
 			turnsAfterClaim: undefined,
 			rounds: PARADIS_BOT_WAKE_LIMITS.resumeRepeats - 1,
 		});
+	});
+
+	test('続けて起こさない: Esc で止めたターン（記録の末尾が中断）・利用者が閉じた（kill した）ペイン・記録が読めない会話', async () => {
+		const disposables = store.add(new DisposableStore());
+		const cases: Record<string, boolean> = {};
+		for (const [name, lines, close] of [
+			['escaped', [userLine(1_000_000, 'まとめて'), userLine(1_000_500, '[Request interrupted by user]')], false],
+			['killed', [userLine(1_000_000, 'まとめて')], true],
+			['unreadable', undefined, false],
+			['cut', [userLine(1_000_000, 'まとめて')], false],
+		] as const) {
+			const root = await transcriptRoot(lines);
+			const first = await setup(disposables, undefined, undefined, undefined, root);
+			const created = await first.service.createBot({ name, agent: 'claude' });
+			assert.ok(created.ok);
+			const launch = await first.service.requestLaunch(created.value.id, 'chat');
+			assert.ok(launch.ok);
+			first.service.reportLaunch(launch.value.launchId, 'pane-1');
+			first.hooks.fire({ token: 'pane-1', event: 'UserPromptSubmit', sessionId: SESSION });
+			if (close) {
+				// 終了の知らせ無しにペインが終わった（利用者がターミナルを閉じた・kill した）
+				first.hooks.fire({ token: 'pane-1', event: 'TerminalExit', observedExit: true });
+			}
+			const second = await setup(disposables, first.panesFile, first.botsFile, first.clock, root);
+			cases[name] = second.requests.length > 0;
+			cases[`${name}:mark`] = (first.panesFile.state.turns ?? []).length > 0;
+			await fs.rm(root, { recursive: true, force: true });
+		}
+		assert.deepStrictEqual(cases, {
+			'escaped': false, 'escaped:mark': false,
+			'killed': false, 'killed:mark': false,
+			'unreadable': false, 'unreadable:mark': false,
+			'cut': true, 'cut:mark': true,
+		});
+	});
+
+	test('伝言など、ほかの経路の数え方: 同じ 1 時間の上限と連鎖の深さを使い、起こした番で載せたタスクに深さが付く', async () => {
+		const disposables = store.add(new DisposableStore());
+		const { service } = await setup(disposables);
+		const created = await service.createBot({ name: 'A', agent: 'claude' });
+		assert.ok(created.ok);
+		const botId = created.value.id;
+		const fromOwner = service.wakeDepthFrom(undefined);
+		service.spendWake(botId, fromOwner);
+		const fromWoken = service.wakeDepthFrom(botId);
+		await service.noteBotBoardTask(botId, 't-msg');
+		const checks = [service.checkWake('other', PARADIS_BOT_WAKE_LIMITS.chain), service.checkWake('other', PARADIS_BOT_WAKE_LIMITS.chain + 1)];
+		for (let index = 1; index < PARADIS_BOT_WAKE_LIMITS.perHour; index++) {
+			service.spendWake(botId, 1);
+		}
+		assert.deepStrictEqual({ fromOwner, fromWoken, checks, hour: service.checkWake(botId, 1) }, { fromOwner: 1, fromWoken: 2, checks: ['ok', 'chain'], hour: 'hour' });
 	});
 
 	test('ターンが終わった・利用者が止めた会話は、次の起動で続けて起こさない', async () => {
