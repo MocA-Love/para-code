@@ -263,10 +263,17 @@ export class ParadisBotStructuredChats extends Disposable {
 		return chat?.session.send(text) ?? false;
 	}
 
-	/** 質問に答える。 */
-	answerQuestion(botId: string, id: string, answers: Readonly<Record<string, string>>): boolean {
+	/**
+	 * 質問に答える。`token` を渡したら、その身元の会話のときだけ答える（要求 id は会話ごとに数え直すので、前の会話の同じ番号の
+	 * 質問へ答えを渡さない）。
+	 */
+	answerQuestion(botId: string, id: string, answers: Readonly<Record<string, string>>, token?: string): boolean {
+		const chat = this.chats.get(botId);
+		if (chat === undefined || (token !== undefined && chat.token !== token)) {
+			return false;
+		}
 		this.touch(botId);
-		return this.chats.get(botId)?.session.answerQuestion(id, answers) ?? false;
+		return chat.session.answerQuestion(id, answers);
 	}
 
 	/** 今のターンを止める。 */

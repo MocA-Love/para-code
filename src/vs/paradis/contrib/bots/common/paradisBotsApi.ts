@@ -311,7 +311,7 @@ export interface IParadisBotsService {
 	/** 構造化した会話へ話しかける。開いていなければ false。 */
 	sendStructuredChat(botId: string, text: string): Promise<boolean>;
 	/** 構造化した会話の質問（要求 id）に答える（質問の文 → 答え）。 */
-	answerStructuredChatQuestion(botId: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean>;
+	answerStructuredChatQuestion(botId: string, token: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean>;
 	/** 構造化した会話の写し（吹き出しとカード）を読む口（会話のペインと同じ中継）。 */
 	readonly structuredChatSource: IParadisAgentChatSource;
 	/** 起動の依頼。返ったフォルダを cwd にエージェントを起動し、{@link reportLaunch} でペインを知らせる。 */

@@ -155,8 +155,8 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.value('sendStructuredChat', [botId, text], false);
 	}
 
-	answerStructuredChatQuestion(botId: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean> {
-		return this.value('answerStructuredChatQuestion', [botId, requestId, answers], false);
+	answerStructuredChatQuestion(botId: string, token: string, requestId: string, answers: Readonly<Record<string, string>>): Promise<boolean> {
+		return this.value('answerStructuredChatQuestion', [botId, requestId, answers, token], false);
 	}
 
 	startStructuredChat(botId: string, prompt?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {

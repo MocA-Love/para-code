@@ -1102,6 +1102,70 @@ suite('ParadisMobileAgentChat', () => {
 		});
 	});
 
+	test('a structured chat with real hooks: one card per request (no hook card), the token is never saved, and its end frees the transcript for the next conversation', async () => {
+		await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
+			const project = join(claudeHome, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+			await mkdir(project, { recursive: true });
+			const transcriptPath = join(project, 'structured-hooks.jsonl');
+			await writeFile(transcriptPath, JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: '直して' } }) + '\n');
+			const persisted: string[][] = [];
+			const sessionStore = { persist: (entries: readonly { readonly token: string }[]) => persisted.push(entries.map(entry => entry.token)), load: async () => [] } as unknown as ParadisAgentSessionStore;
+			const chat = new ParadisMobileAgentChat(() => { }, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore, undefined, createDirectoryWalkBudget(true).budget);
+			const first = paradisStructuredAgentPanes.register();
+			const token = first.env().PARA_CODE_TERMINAL_PANE_ID;
+			const disposables: { dispose(): void }[] = [];
+			const view = async (target: string) => {
+				await new Promise(resolve => setTimeout(resolve, 60));
+				return chat.getDesktopChat(target, undefined);
+			};
+			const questionInput = { questions: [{ question: 'どちらで進めますか?', header: '進め方', options: [{ label: '小さく', description: '' }, { label: '大きく', description: '' }], multiSelect: false }] };
+			let second: ReturnType<typeof paradisStructuredAgentPanes.register> | undefined;
+			try {
+				chat.watchDesktopChat('watcher', [token], [token]);
+				// 本物の claude は、子のトークンで hook も送る（SessionStart で会話を結び、PreToolUse で質問の入力も来る）
+				fireParadisAgentHookEvent({ token, event: 'SessionStart', sessionId: 'structured-hooks', transcriptPath, cwd: workspace, at: Date.now() });
+				// SessionStart は起動の直後、許可・質問よりずっと前に届く
+				await view(token);
+				disposables.push(paradisStructuredAgentRequests.publishSession({ token, agent: 'claude', sessionId: 'structured-hooks', transcriptPath }));
+				fireParadisAgentHookEvent({ token, event: 'PreToolUse', sessionId: 'structured-hooks', transcriptPath, cwd: workspace, toolName: 'AskUserQuestion', toolInput: questionInput, toolUseId: 'toolu_q', at: Date.now() });
+				const question = paradisStructuredAgentRequests.add({ token, id: 'structured:1', kind: 'question', toolName: 'AskUserQuestion', input: questionInput, toolUseId: 'toolu_q', canAllowForSession: false }, { answer: () => true });
+				const asked = await view(token);
+				question.dispose();
+				const answered = await view(token);
+				// 子が本当に終わった。写しは片付き、同じ記録を次の会話（続きの構造化した会話）が結べる
+				first.dispose();
+				const afterEnd = await view(token);
+				second = paradisStructuredAgentPanes.register();
+				const nextToken = second.env().PARA_CODE_TERMINAL_PANE_ID;
+				chat.watchDesktopChat('watcher', [nextToken], [nextToken]);
+				disposables.push(paradisStructuredAgentRequests.publishSession({ token: nextToken, agent: 'claude', sessionId: 'structured-hooks', transcriptPath }));
+				const resumed = await view(nextToken);
+				assert.deepStrictEqual({
+					questions: asked?.pendingQuestions?.map(message => message.questionGroup),
+					answered: answered?.interaction ?? null,
+					afterEnd: afterEnd === undefined,
+					resumed: resumed?.messages.map(message => message.text),
+					saved: persisted.flat().filter(saved => saved.startsWith('structured-')),
+				}, {
+					// hook の質問のカードは出さず、帳簿の要求の 1 枚だけ
+					questions: ['structured:1'],
+					answered: null,
+					afterEnd: true,
+					resumed: ['直して'],
+					saved: [],
+				});
+			} finally {
+				for (const disposable of disposables) {
+					disposable.dispose();
+				}
+				first.dispose();
+				second?.dispose();
+				chat.watchDesktopChat('watcher', []);
+				chat.dispose();
+			}
+		});
+	});
+
 	test('does not touch the Codex directory budget when Claude claims the pane', async () => {
 		await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
 			const project = join(claudeHome, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'));

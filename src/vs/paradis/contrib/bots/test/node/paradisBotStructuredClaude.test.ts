@@ -107,7 +107,7 @@ suite('Paradis bot structured Claude chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void> } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly pid?: number; readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly startKeys?: Map<number, string>; readonly exitAtStart?: string; readonly sdkGate?: Promise<void>; readonly model?: { readonly modelId: string; readonly effortId: string } } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -118,9 +118,10 @@ suite('Paradis bot structured Claude chats', () => {
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
+			agentTemplate: id => ({ id, label: id, command: 'claude {prompt}', models: [{ id: 'opus', label: 'opus', flag: '--model opus', efforts: ['high'] }], efforts: [{ id: 'high', flag: '--effort high' }] }),
 		}));
 		await service.ready;
-		const created = await service.createBot({ name: '会話係', agent: 'claude' });
+		const created = await service.createBot({ name: '会話係', agent: 'claude', ...(options.model ?? {}) });
 		assert.ok(created.ok);
 		const botId = created.value.id;
 		if (options.structured !== false) {
@@ -194,6 +195,17 @@ suite('Paradis bot structured Claude chats', () => {
 		await h.chats.stop(h.botId);
 	});
 
+	test('Bot のモデルと effort を、ターミナルの経路と同じ雛形の解決で SDK の options に渡す（#1294 の L2）', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables, { model: { modelId: 'opus', effortId: 'high' } });
+		await h.chats.start(h.botId);
+		const plain = await harness(disposables, { pid: 600 });
+		await plain.chats.start(plain.botId);
+		assert.deepStrictEqual([[h.sdk.options.model, h.sdk.options.effort], [plain.sdk.options.model, plain.sdk.options.effort]], [['opus', 'high'], [undefined, undefined]]);
+		await h.chats.stop(h.botId);
+		await plain.chats.stop(plain.botId);
+	});
+
 	test('許可の往復: カードの帳簿へ載り、答えの口から返る。「この会話の間は許可」は保存先を session に書き換える（D6）。計画の確認・質問・知らない id', async () => {
 		const disposables = store.add(new DisposableStore());
 		const h = await harness(disposables);
@@ -224,7 +236,9 @@ suite('Paradis bot structured Claude chats', () => {
 			h.requests.answer(token, 'structured:2', 'yes'),
 			h.requests.answer(token, 'tool-Write', 'no'),
 			h.requests.answer(token, 'structured:4', 'no'),
-			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'A' }),
+			// 違う会話の身元を添えた答えは渡さない（要求 id は会話ごとに数え直す）
+			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'B' }, 'structured-other-conversation'),
+			h.chats.answerQuestion(h.botId, 'structured:5', { 'どちら?': 'A' }, token),
 			h.requests.answer(token, 'structured:1', 'yes'),
 		];
 		assert.deepStrictEqual({
@@ -235,7 +249,7 @@ suite('Paradis bot structured Claude chats', () => {
 			// 質問も帳簿に載る（答えの口からは許可を返せない。答えは質問の口から）
 			added: ['structured:1 approval Bash true', 'structured:2 approval Bash true', 'structured:3 approval Write false', 'structured:4 plan ExitPlanMode false', 'structured:5 question AskUserQuestion false'],
 			refusals: { otherToken: false, byToolUseIdOtherToken: false, byToolUseId: true, unknown: false, alwaysWithoutRules: false, questionViaApproval: false, badChoice: false },
-			answers: [true, true, true, true, true, false],
+			answers: [true, true, true, true, false, true, false],
 			always: { behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: [{ ...LOCAL_RULE, destination: 'session' }], toolUseID: 'tool-Bash' },
 			once: { behavior: 'allow', updatedInput: { command: 'ls' }, toolUseID: 'tool-Bash' },
 			denied: { behavior: 'deny', message: 'User denied this action.', toolUseID: 'tool-Write' },

@@ -463,7 +463,7 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		if (record === undefined) {
 			return localize('paradis.botStructured.answerInvalid', "答えの形が質問と合いません。もう一度選んでください");
 		}
-		const answered = await this.botsService.answerStructuredChatQuestion(botId, group, record);
+		const answered = await this.botsService.answerStructuredChatQuestion(botId, token, group, record);
 		void this.chatSession.refresh();
 		return answered ? undefined : localize('paradis.botStructured.questionGone', "この質問はもう答えを待っていません");
 	}

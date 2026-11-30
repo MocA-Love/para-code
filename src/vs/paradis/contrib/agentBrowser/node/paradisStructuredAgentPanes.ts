@@ -31,6 +31,11 @@ import { PARADIS_PANE_TOKEN_ENV_VAR } from '../common/paradisAgentBrowser.js';
 /** 構造化した子のトークンの頭（ログやテストで見分けるため。値の残りは乱数）。 */
 const STRUCTURED_TOKEN_PREFIX = 'structured-';
 
+/** 構造化した子の身元のトークンの形か（保存しない・ペインとして扱わない、の見分け）。 */
+export function paradisIsStructuredAgentToken(token: string): boolean {
+	return token.startsWith(STRUCTURED_TOKEN_PREFIX);
+}
+
 /** 構造化した子の 1 件（サーバーがシェルの PID の代わりに使う）。 */
 export interface IParadisStructuredAgentPaneShell {
 	readonly token: string;

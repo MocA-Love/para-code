@@ -90,7 +90,7 @@ import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor } from '../../agentCh
 import { paradisAntigravityApprovalCardInput } from '../../agentBrowser/common/paradisAntigravityApproval.js';
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
 import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
-import { paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { paradisIsStructuredAgentToken, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisAgentMonitor, ParadisAgentMonitorWatch, paradisMonitorsForStoppedPane } from '../../agentChat/common/paradisAgentMonitors.js';
@@ -4427,6 +4427,25 @@ export class ParadisMobileAgentChat extends Disposable {
 		}));
 		// 構造化した会話はペインも画面の番号も持たないので、会話を持つ側が知らせた記録の場所を写しの元にする
 		this._register(paradisStructuredAgentRequests.onDidPublishSession(session => this.bindStructuredSession(session)));
+		// 構造化した子が本当に終わった（眠った・止めた・落ちた）。その会話の写しを片付け、同じ記録を次の会話（続きの構造化した会話・
+		// ターミナルの経路）が結べるようにする
+		this._register(paradisStructuredAgentPanes.onDidRelease(token => this.releaseStructuredSession(token)));
+	}
+
+	/** 構造化した子の身元が外れた。その会話の写し・記録の持ち主の印・生成中の様子を片付ける（退避はしない）。 */
+	private releaseStructuredSession(token: string): void {
+		const session = this.paneSessions.get(token);
+		if (session !== undefined) {
+			this.paneSessions.delete(token);
+			if (this.transcriptClaims.get(session.transcriptPath) === token) {
+				this.transcriptClaims.delete(session.transcriptPath);
+			}
+		}
+		this.retiredSessions.delete(token);
+		this.disposeTailer(token);
+		this.clearLiveState(token);
+		this.activityTrackers.delete(token);
+		this.emitConfirmedAgentPanesIfChanged();
 	}
 
 	/** 構造化した会話の記録を、そのトークンの会話の写しの元にする（hook が先に同じ会話を結んでいれば何もしない）。 */
@@ -4945,14 +4964,16 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		this.lastPersistedSessionSignature = signature;
+		// 構造化した会話（ペインを持たない子）の身元のトークンは保存しない（#1293。子ごとに新しく、起動し直すと意味が無い）
+		const persistable = (session: IPaneSessionInfo) => !paradisIsStructuredAgentToken(session.token);
 		this.sessionStore.persist([
-			...[...this.paneSessions.values()].map(session => ({
+			...[...this.paneSessions.values()].filter(persistable).map(session => ({
 				token: session.token, agent: session.agent, transcriptPath: session.transcriptPath,
 				...(session.sessionId !== undefined ? { sessionId: session.sessionId } : {}),
 				savedAt: now,
 				...this.persistedAntigravityHookAt(session),
 			})),
-			...[...this.retiredSessions.values()].map(({ session, retiredAt }) => ({
+			...[...this.retiredSessions.values()].filter(({ session }) => persistable(session)).map(({ session, retiredAt }) => ({
 				token: session.token, agent: session.agent, transcriptPath: session.transcriptPath,
 				...(session.sessionId !== undefined ? { sessionId: session.sessionId } : {}),
 				savedAt: retiredAt,
@@ -10724,6 +10745,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// transcript へ flush しないため、PreToolUse hook の tool_input から合成質問カードを
 		// 注入する（チャット表示・回答待ちバッジ・プッシュ通知の唯一のライブな供給源）。
 		if (event.event === 'PreToolUse' && event.toolName === 'AskUserQuestion' && event.toolInput !== undefined
+			// 構造化した会話の質問は制御の通り道（canUseTool）の要求からだけカードにする（hook からも出すと二重になり、hook の
+			// カードはキーで答える経路しか無い）
+			&& !paradisStructuredAgentPanes.has(event.token)
 			&& (this.eagerTailing || this.humanAskTailing || this.subscribers.has(event.token) || this.isDesktopChatWatched(event.token))) {
 			// デスクトップのチャット表示のためだけに入れる（モバイル向けの注入が動いていない）ときは、
 			// モバイルへの質問通知を出さない。モバイルから見た振る舞いを変えないため。
