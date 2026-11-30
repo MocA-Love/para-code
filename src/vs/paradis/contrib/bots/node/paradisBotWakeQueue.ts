@@ -1,0 +1,278 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// 利用者の操作以外で Bot を起こす待ち行列（shared process。決まりは common/paradisBotWake.ts）。
+//
+// 決めるのはここ、起こすのはウィンドウ。知らせを Bot ごとに少し待ってまとめ、会話が作業中・許可や質問の答え待ちの間は
+// 持ったまま待つ（作業中なら次の番に送る）。送れる様子になったら全ウィンドウへ「起こしてほしい」を出し、最初に引き受けた
+// ウィンドウにだけ文を渡す。そのウィンドウは今ある会話へ送るか、眠っていれば続きとして起こし（paradisOpenBot）、結果を返す。
+// 引き受けたまま返事が無い・送れなかったときは、間を空けて試し直す。
+
+import { TimeoutTimer } from '../../../../base/common/async.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { IParadisBotWakeClaim, IParadisBotWakeRequest, PARADIS_BOT_WAKE_LIMITS, ParadisBotWakeNotice, ParadisBotWakeOutcome, paradisBotWakeAddNotice, paradisBotWakeDepthAfter, paradisBotWakeDepthAllowed, paradisBotWakeDepthOf, paradisBotWakePrompt, paradisBotWakesLeft, paradisBotWakeSpend } from '../common/paradisBotWake.js';
+
+/** 今その Bot を起こせるか。`hold` は待つ（作業中・答え待ち・起動中）、`drop` は捨てる（一時停止・機能オフ・消した）。 */
+export type ParadisBotWakeGate = 'ok' | 'hold' | 'drop';
+
+export interface IParadisBotWakeQueueHost {
+	readonly now: () => number;
+	readonly uuid: () => string;
+	readonly gate: (botId: string) => ParadisBotWakeGate;
+	readonly paneHashes: (botId: string) => readonly string[];
+	/** その Bot の会話のペインが今ある（続きの起こし直しは、もう会話が動いていれば送らない）。 */
+	readonly liveChat: (botId: string) => boolean;
+	/** ウィンドウが引き受けた（続きの起こし直しの印を、起こす前に消すため）。 */
+	readonly claimed: (botId: string, notices: readonly ParadisBotWakeNotice[]) => void;
+}
+
+interface IPending {
+	notices: ParadisBotWakeNotice[];
+	notBefore: number;
+	attempts: number;
+	/** 出した依頼（引き受けを待っている・引き受けられた）。 */
+	request?: { readonly wakeId: string; readonly at: number; claimed: boolean; notices: readonly ParadisBotWakeNotice[] };
+}
+
+export class ParadisBotWakeQueue extends Disposable {
+
+	private readonly pending = new Map<string, IPending>();
+	/** Bot ごとの、起こした時刻（1 時間あたりの上限）。 */
+	private readonly spent = new Map<string, number[]>();
+	/** 起こした番の深さ（その番が終わるまで。持ち主の番では無い）。 */
+	private readonly woken = new Map<string, number>();
+	private readonly timer = this._register(new TimeoutTimer());
+
+	private readonly _onDidRequestWake = this._register(new Emitter<IParadisBotWakeRequest>());
+	/** 起こしてほしい（全ウィンドウへ）。 */
+	readonly onDidRequestWake: Event<IParadisBotWakeRequest> = this._onDidRequestWake.event;
+
+	constructor(private readonly host: IParadisBotWakeQueueHost, private readonly logService: ILogService) {
+		super();
+	}
+
+	/** 知らせを足す。`board` は連鎖の深さが上限を超えていれば足さない（項目のコメントには残っている）。足したら true。 */
+	add(botId: string, notice: ParadisBotWakeNotice, immediate = false): boolean {
+		if (notice.kind === 'board' && !paradisBotWakeDepthAllowed(notice.depth)) {
+			this.logService.info(`[ParadisBots] not waking a bot: the chain of wakes reached ${PARADIS_BOT_WAKE_LIMITS.chain}`);
+			return false;
+		}
+		const now = this.host.now();
+		const existing = this.pending.get(botId);
+		if (existing !== undefined) {
+			existing.notices = paradisBotWakeAddNotice(existing.notices, notice);
+			if (immediate) {
+				existing.notBefore = Math.min(existing.notBefore, now);
+			}
+		} else {
+			this.pending.set(botId, { notices: [notice], notBefore: immediate ? now : now + PARADIS_BOT_WAKE_LIMITS.gatherMs, attempts: 0 });
+		}
+		this.tick();
+		return true;
+	}
+
+	/** 起こした番の深さ（持ち主の番なら undefined）。その番の中で始めた作業の深さを決めるのに使う。 */
+	wokenDepth(botId: string): number | undefined {
+		return this.woken.get(botId);
+	}
+
+	/**
+	 * ほかの Bot の起こす伝言で、今すぐ起こしてよいかを同じ台帳で決めて数える（伝言の道具が送り手の窓に起こしてもらう前に
+	 * 呼ぶ。待ち行列には入れない）。`senderDepth` は送り手の今の番の深さ（持ち主の番は undefined）。連鎖の深さか 1 時間の
+	 * 回数が上限なら断りの理由（英文）。通れば数え、起こす番の深さを控えて undefined。
+	 */
+	takeMessageWake(botId: string, senderDepth: number | undefined): string | undefined {
+		const depth = paradisBotWakeDepthAfter(senderDepth);
+		if (!paradisBotWakeDepthAllowed(depth)) {
+			return `bots already woke each other ${PARADIS_BOT_WAKE_LIMITS.chain} times in a row from your owner's request`;
+		}
+		const now = this.host.now();
+		const spent = this.spent.get(botId) ?? [];
+		if (paradisBotWakesLeft(spent, now) === 0) {
+			return `that bot was already woken ${PARADIS_BOT_WAKE_LIMITS.perHour} times in the last hour`;
+		}
+		this.spent.set(botId, paradisBotWakeSpend(spent, now));
+		this.woken.set(botId, depth + 1);
+		return undefined;
+	}
+
+	/** その Bot の会話のターンが終わった。起こした番の深さを外す（次の番は持ち主のもの）。 */
+	turnEnded(botId: string): void {
+		this.woken.delete(botId);
+	}
+
+	/** 持っている知らせのうち、その種類のものを捨てる（利用者が止めた Bot の続きの起こし直しなど）。 */
+	discard(botId: string, kind?: ParadisBotWakeNotice['kind']): void {
+		const entry = this.pending.get(botId);
+		if (entry === undefined) {
+			return;
+		}
+		entry.notices = kind === undefined ? [] : entry.notices.filter(notice => notice.kind !== kind);
+		if (entry.notices.length === 0 && entry.request?.claimed !== true) {
+			this.pending.delete(botId);
+		}
+	}
+
+	/** 待っている Bot（テストと記録用）。 */
+	pendingBots(): string[] {
+		return [...this.pending.keys()];
+	}
+
+	/** ウィンドウが（新しく）つながった。引き受けを待っている依頼を出し直す。 */
+	refire(): void {
+		for (const [botId, entry] of this.pending) {
+			if (entry.request !== undefined && !entry.request.claimed) {
+				this._onDidRequestWake.fire({ wakeId: entry.request.wakeId, botId, paneHashes: this.host.paneHashes(botId) });
+			}
+		}
+		this.tick();
+	}
+
+	/** ウィンドウが引き受ける。最初の 1 つにだけ文を渡す。 */
+	claim(wakeId: string): IParadisBotWakeClaim | undefined {
+		for (const [botId, entry] of this.pending) {
+			if (entry.request?.wakeId === wakeId && !entry.request.claimed) {
+				// 引き受けた後もまだ送れる様子か確かめ直す（出してから引き受けるまでに作業が始まっていたら待ちへ戻す）
+				const gate = this.host.gate(botId);
+				if (gate !== 'ok') {
+					entry.request = undefined;
+					if (gate === 'drop') {
+						this.pending.delete(botId);
+					}
+					this.tick();
+					return undefined;
+				}
+				// 依頼を出してから引き受けるまでに届いた知らせも、この回で送る。引き受けた後に届いた知らせは次の回へ回す。
+				// 続きの起こし直しは、もう会話が動いている（持ち主が先に話しかけた）なら送らない（印は消す）
+				const live = this.host.liveChat(botId);
+				const notices = entry.notices.filter(notice => notice.kind !== 'resume' || !live);
+				if (notices.length < entry.notices.length) {
+					this.host.claimed(botId, [{ kind: 'resume' }]);
+				}
+				entry.notices = [];
+				if (notices.length === 0) {
+					entry.request = undefined;
+					this.pending.delete(botId);
+					this.tick();
+					return undefined;
+				}
+				entry.request.claimed = true;
+				entry.request.notices = notices;
+				this.host.claimed(botId, entry.request.notices);
+				this.schedule();
+				return { botId, prompt: paradisBotWakePrompt(entry.request.notices) };
+			}
+		}
+		return undefined;
+	}
+
+	/** 引き受けたウィンドウが起こし終えた。 */
+	finish(wakeId: string, outcome: ParadisBotWakeOutcome): void {
+		for (const [botId, entry] of this.pending) {
+			if (entry.request?.wakeId !== wakeId || !entry.request.claimed) {
+				continue;
+			}
+			const request = entry.request;
+			entry.request = undefined;
+			const now = this.host.now();
+			if (outcome === 'done') {
+				this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], now));
+				this.woken.set(botId, paradisBotWakeDepthOf(request.notices));
+				entry.attempts = 0;
+				entry.notBefore = now + PARADIS_BOT_WAKE_LIMITS.gatherMs;
+			} else if (outcome === 'retry' && entry.attempts + 1 < PARADIS_BOT_WAKE_LIMITS.attempts) {
+				// 送れなかった分を戻す（続きの起こし直しは、もう印を消したので戻さない。会話は眠ったまま話しかければ続く）
+				entry.attempts++;
+				for (const notice of request.notices) {
+					if (notice.kind !== 'resume') {
+						entry.notices = paradisBotWakeAddNotice(entry.notices, notice);
+					}
+				}
+				entry.notBefore = now + PARADIS_BOT_WAKE_LIMITS.retryMs;
+			} else {
+				this.logService.info(`[ParadisBots] gave up waking a bot (${outcome})`);
+				entry.attempts = 0;
+			}
+			if (entry.notices.length === 0) {
+				this.pending.delete(botId);
+			}
+			this.tick();
+			return;
+		}
+	}
+
+	/** Bot の様子が変わった・時刻が来た。送れる Bot へ依頼を出す。 */
+	tick(): void {
+		const now = this.host.now();
+		for (const [botId, entry] of [...this.pending]) {
+			if (entry.request !== undefined) {
+				// 引き受けが無い・引き受けたまま返事が無い: 外して試し直す
+				if (now - entry.request.at >= PARADIS_BOT_WAKE_LIMITS.claimMs) {
+					const request = entry.request;
+					entry.request = undefined;
+					if (request.claimed) {
+						for (const notice of request.notices) {
+							if (notice.kind !== 'resume') {
+								entry.notices = paradisBotWakeAddNotice(entry.notices, notice);
+							}
+						}
+					}
+					entry.attempts++;
+					entry.notBefore = now + PARADIS_BOT_WAKE_LIMITS.retryMs;
+					if (entry.attempts >= PARADIS_BOT_WAKE_LIMITS.attempts || entry.notices.length === 0) {
+						this.pending.delete(botId);
+					}
+				}
+				continue;
+			}
+			if (entry.notices.length === 0) {
+				this.pending.delete(botId);
+				continue;
+			}
+			if (entry.notBefore > now) {
+				continue;
+			}
+			const gate = this.host.gate(botId);
+			if (gate === 'drop') {
+				this.pending.delete(botId);
+				continue;
+			}
+			if (gate === 'hold') {
+				continue;
+			}
+			const spent = this.spent.get(botId) ?? [];
+			if (paradisBotWakesLeft(spent, now) === 0) {
+				// 1 時間の上限: いちばん古い回が 1 時間を過ぎるまで待つ
+				const oldest = Math.min(...spent.filter(at => at > now - 60 * 60_000));
+				entry.notBefore = oldest + 60 * 60_000 + 1;
+				continue;
+			}
+			const wakeId = this.host.uuid();
+			entry.request = { wakeId, at: now, claimed: false, notices: entry.notices };
+			this._onDidRequestWake.fire({ wakeId, botId, paneHashes: this.host.paneHashes(botId) });
+		}
+		this.schedule();
+	}
+
+	/** 次に見直す時刻にタイマーを掛ける。 */
+	private schedule(): void {
+		const now = this.host.now();
+		let next: number | undefined;
+		for (const entry of this.pending.values()) {
+			const at = entry.request !== undefined ? entry.request.at + PARADIS_BOT_WAKE_LIMITS.claimMs : entry.notBefore;
+			next = next === undefined ? at : Math.min(next, at);
+		}
+		if (next === undefined) {
+			this.timer.cancel();
+			return;
+		}
+		this.timer.cancelAndSet(() => this.tick(), Math.max(0, next - now) + 10);
+	}
+}

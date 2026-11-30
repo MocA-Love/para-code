@@ -80,6 +80,31 @@ export interface IParadisBotPanesState {
 	readonly boardTasks?: readonly IParadisBotBoardTaskRecord[];
 	/** Bot が載せたタスクのためにボードが動かしたペイン（ターミナルの id。paradisBotBoardOrigins.ts）。 */
 	readonly boardPanes?: readonly IParadisBotBoardPaneRecord[];
+	/** ターンの途中の会話（{@link IParadisBotTurnRecord}）。 */
+	readonly turns?: readonly IParadisBotTurnRecord[];
+}
+
+/**
+ * 会話のターンが始まって、まだ終わっていない（hook の Stop が来ていない）Bot。Para Code を終了・異常終了したときに残って
+ * いれば、次の起動でその会話を続けて起こす（common/paradisBotWake.ts の `resume`）。`at` はターンの始まり、`resumed` は
+ * Para Code が続けて起こした番なら、続けて起こした回数。
+ */
+export interface IParadisBotTurnRecord {
+	readonly botId: string;
+	readonly at: number;
+	readonly resumed?: number;
+}
+
+/** 保存したターンの途中の印を読む（形の違う 1 件は捨てる）。 */
+export function paradisParseBotTurns(value: unknown): IParadisBotTurnRecord[] {
+	const turns: IParadisBotTurnRecord[] = [];
+	for (const entry of Array.isArray(value) ? value.slice(-PARADIS_BOT_REMEMBERED_PANES_LIMIT) : []) {
+		if (isPlainRecord(entry) && typeof entry.botId === 'string' && entry.botId.length > 0 && typeof entry.at === 'number' && Number.isFinite(entry.at)) {
+			const resumed = typeof entry.resumed === 'number' && Number.isSafeInteger(entry.resumed) && entry.resumed > 0 && entry.resumed <= 100 ? entry.resumed : undefined;
+			turns.push({ botId: entry.botId, at: entry.at, ...(resumed !== undefined ? { resumed } : {}) });
+		}
+	}
+	return turns;
 }
 
 export const PARADIS_BOT_PANES_VERSION = 1;
@@ -113,7 +138,8 @@ export function paradisParseBotPanesState(value: unknown): IParadisBotPanesState
 		}
 	}
 	const { boardTasks, boardPanes } = paradisParseBotBoardOrigins(value.boardTasks, value.boardPanes);
-	return { version: PARADIS_BOT_PANES_VERSION, panes, ...(sessions.length > 0 ? { sessions } : {}), ...(boardTasks.length > 0 ? { boardTasks } : {}), ...(boardPanes.length > 0 ? { boardPanes } : {}) };
+	const turns = paradisParseBotTurns(value.turns);
+	return { version: PARADIS_BOT_PANES_VERSION, panes, ...(sessions.length > 0 ? { sessions } : {}), ...(boardTasks.length > 0 ? { boardTasks } : {}), ...(boardPanes.length > 0 ? { boardPanes } : {}), ...(turns.length > 0 ? { turns } : {}) };
 }
 
 interface IPending {
@@ -475,6 +501,14 @@ export class ParadisBotPanes {
 		// 結び付けてから最初の hook までは、シェルのプロンプトを待って起動している最中なので動いていると数える
 		return [...this.panes.values()].some(pane => pane.botId === botId && pane.purpose === 'task' && (pane.working || !pane.hookSeen))
 			|| [...this.pending.values()].some(entry => entry.botId === botId && entry.purpose === 'task' && now - entry.issuedAt <= PARADIS_BOT_LAUNCHING_TTL_MS);
+	}
+
+	/** 会話のペインが作業中・答え待ち（許可・質問）・起動中か（利用者の操作以外で起こす知らせを、送れるまで待たせる）。 */
+	chatBusy(botId: string, now: number): boolean {
+		if (this.chatInUse(botId, now)?.state === 'launching') {
+			return true;
+		}
+		return [...this.panes.values()].some(pane => pane.botId === botId && pane.purpose === 'chat' && (pane.working || pane.asking));
 	}
 
 	purposeOf(paneToken: string): ParadisBotPanePurpose | undefined {

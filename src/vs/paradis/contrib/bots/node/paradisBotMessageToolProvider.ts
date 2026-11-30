@@ -39,7 +39,6 @@ import {
 	paradisBotMessageTarget,
 	paradisParseBotMessageArgs,
 } from '../common/paradisBotMessages.js';
-import { paradisBotWakeDepthAfter } from '../common/paradisBotWake.js';
 import { PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsWindowResult } from '../common/paradisBotsApi.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 
@@ -205,21 +204,19 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 	 * 上限の順に見て、起こしてよければ送り手のウィンドウに起こしてもらう。結果は記録に残す（部屋の印）。
 	 */
 	private async wake(paneToken: string, fromBotId: string, toBotId: string, recordId: string | undefined, groups: IParadisBotGroupsPort, context: IParadisMcpToolCallContext | undefined, fromChat: boolean): Promise<{ readonly woke: boolean; readonly reason?: string }> {
-		const now = this.now();
 		const summary = this.service.getSnapshot().bots.find(candidate => candidate.id === toBotId);
-		// 伝言で起こされた番の深さ（持ち主の番は undefined）。起こせるのは持ち主の番から（起こした相手は深さ 1）
-		const wokenDepth = this.service.messageWakeDepth(fromBotId);
 		let reason: string | undefined;
 		if (!fromChat) {
 			// 定期実行のペインは利用者の居ない時刻に走るので、ほかの Bot を起こさない（会話のペインだけ）
 			reason = 'only a conversation with your owner can wake another bot, not a scheduled task';
-		} else if (wokenDepth !== undefined) {
-			reason = 'you were woken by a bot message, and until that turn ends your messages do not wake other bots (so bots do not keep waking each other)';
 		} else if (summary === undefined) {
 			reason = 'Para Code could not find it';
 		} else {
-			reason = paradisBotMessageWakeBlocker(summary) ?? this.limiter.takeWake(fromBotId, toBotId, now);
+			// 回数と起こし合いの深さは、裏の作業の後に起こすのと同じ台帳で数える（起こそうとした回を数える）
+			reason = paradisBotMessageWakeBlocker(summary) ?? this.service.takeMessageWake(fromBotId, toBotId);
 		}
+		// ここまで来て理由が無ければ台帳で数えた（窓が起こせなかったら帯の印と番の深さを外す）
+		const counted = reason === undefined;
 		if (reason === undefined && context === undefined) {
 			reason = 'this Para Code build cannot reach its window';
 		}
@@ -242,8 +239,8 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 			}
 		}
 		const woke = reason === undefined;
-		if (woke) {
-			this.service.noteWokenByMessage(toBotId, paradisBotWakeDepthAfter(wokenDepth) + 1);
+		if (!woke && counted) {
+			this.service.noteMessageWakeFailed(toBotId);
 		}
 		if (recordId !== undefined) {
 			await groups.noteWake?.(recordId, woke ? 'woke' : 'held').catch(() => undefined);
