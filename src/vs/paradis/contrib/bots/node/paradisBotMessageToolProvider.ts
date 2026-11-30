@@ -224,13 +224,18 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 		} else if (summary === undefined) {
 			reason = 'Para Code could not find it';
 		} else {
-			// 回数と起こし合いの深さは、裏の作業の後に起こすのと同じ台帳で決める（数えるのは起こせたときだけ。#1288 と同じ）
+			// 回数と起こし合いの深さは、裏の作業の後に起こすのと同じ台帳で決める
 			reason = paradisBotMessageWakeBlocker(summary) ?? wakeLimitReason(this.service.checkWake(toBotId, depth));
 		}
 		if (reason === undefined && context === undefined) {
 			reason = 'this Para Code build cannot reach its window';
 		}
+		let woke = false;
 		if (reason === undefined && context !== undefined) {
+			// 起こすと決めた時点で数える（窓の起動が遅くて返事が時間切れになっても、窓は起こし続けるので数えを外さない）。深さは
+			// 起こす番に立てる（作業中・答え待ちの宛先は上で断っているので、立てるのは待機中か眠っている宛先の次の番）
+			const spent = this.service.spendWake(toBotId, depth);
+			this.service.noteWokenByMessage(toBotId);
 			const call = await context.callOwningWindow<ParadisBotsWindowResult>({
 				channelName: PARADIS_BOTS_WINDOW_CHANNEL,
 				method: 'wakeForMessage',
@@ -241,19 +246,15 @@ export class ParadisBotMessageToolProvider implements IParadisMcpToolProvider {
 			});
 			const value = call.ok ? call.value : undefined;
 			if (!call.ok) {
-				reason = call.error;
-			} else if (!value || typeof value !== 'object' || typeof value.ok !== 'boolean') {
-				reason = 'Para Code returned an unexpected response';
-			} else if (!value.ok) {
-				reason = wakeFailure(value.error);
+				// 返事が来なかった（時間切れなど）: 起きたかは分からない。数えたままにし、起こせなかったものとして記録する
+				reason = `${call.error.replace(/\.$/, '')}; Para Code may still be waking it, and it counts toward the wake limits`;
+			} else if (!value || typeof value !== 'object' || typeof value.ok !== 'boolean' || !value.ok) {
+				// 窓が起こさなかったと答えた: 数えを戻す（二重に数えない）
+				reason = value && typeof value === 'object' && value.ok === false ? wakeFailure(value.error) : 'Para Code returned an unexpected response';
+				this.service.refundWake(spent);
+			} else {
+				woke = true;
 			}
-		}
-		const woke = reason === undefined;
-		// 深さは起こした番（次のターン）に立てる。作業中・答え待ちの宛先は上で断っているので、ここで数えるのは待機中か眠っていた
-		// 宛先を窓が起こしたときだけ（作業中の今の番に立てると、その番の Stop で外れて連鎖が 0 に戻るため。#1288 のレビューの M1）
-		if (woke) {
-			this.service.spendWake(toBotId, depth);
-			this.service.noteWokenByMessage(toBotId);
 		}
 		if (recordId !== undefined) {
 			await groups.noteWake?.(recordId, woke ? 'woke' : 'held').catch(() => undefined);

@@ -40,7 +40,14 @@ interface IPending {
 	notBefore: number;
 	attempts: number;
 	/** 出した依頼（引き受けを待っている・引き受けられた）。 */
-	request?: { readonly wakeId: string; readonly at: number; claimed: boolean; notices: readonly ParadisBotWakeNotice[] };
+	request?: { readonly wakeId: string; readonly at: number; claimed: boolean; notices: readonly ParadisBotWakeNotice[]; previousDepth?: number };
+}
+
+/** {@link ParadisBotWakeQueue.spend} の控え（戻すときに渡す）。 */
+export interface IParadisBotWakeSpent {
+	readonly botId: string;
+	readonly at: number;
+	readonly previousDepth: number | undefined;
 }
 
 export class ParadisBotWakeQueue extends Disposable {
@@ -91,10 +98,39 @@ export class ParadisBotWakeQueue extends Disposable {
 		return paradisBotWakesLeft(this.spent.get(botId) ?? [], this.host.now()) === 0 ? 'hour' : 'ok';
 	}
 
-	/** ほかの経路が Bot を起こした。1 時間の回数に数え、起こした番の深さを立てる（その番の Stop で外れる）。 */
-	spend(botId: string, depth: number): void {
-		this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], this.host.now()));
-		this.woken.set(botId, depth);
+	/**
+	 * ほかの経路が Bot を起こすと決めた。起こせたかを待たずに 1 時間の回数に数え、起こした番の深さを立てる（深い方を残す）。
+	 * 起こせなかったと分かったら、返した控えを {@link refund} に渡して戻す。
+	 */
+	spend(botId: string, depth: number): IParadisBotWakeSpent {
+		const at = this.host.now();
+		const previousDepth = this.woken.get(botId);
+		this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], at));
+		this.raiseDepth(botId, depth);
+		return { botId, at, previousDepth };
+	}
+
+	/** {@link spend} で数えた 1 回を戻す（起こせなかったと分かったとき）。回数から 1 つ外し、深さをその前の値へ戻す。 */
+	refund(spent: IParadisBotWakeSpent): void {
+		const times = this.spent.get(spent.botId) ?? [];
+		const index = times.lastIndexOf(spent.at);
+		if (index >= 0) {
+			this.spent.set(spent.botId, [...times.slice(0, index), ...times.slice(index + 1)]);
+		}
+		this.restoreDepth(spent.botId, spent.previousDepth);
+	}
+
+	/** 起こした番の深さを立てる。もっと深い番がもう立っていれば、そちらを残す（連鎖を緩めない）。 */
+	private raiseDepth(botId: string, depth: number): void {
+		this.woken.set(botId, Math.max(depth, this.woken.get(botId) ?? 0));
+	}
+
+	private restoreDepth(botId: string, previous: number | undefined): void {
+		if (previous === undefined) {
+			this.woken.delete(botId);
+		} else {
+			this.woken.set(botId, previous);
+		}
 	}
 
 	/** その Bot が今の番の中で何かを始めたときの深さ（持ち主の番なら 0）。それで相手を起こす番は、この深さ + 1。 */
@@ -107,7 +143,11 @@ export class ParadisBotWakeQueue extends Disposable {
 		return this.woken.get(botId);
 	}
 
-	/** その Bot の会話のターンが終わった。起こした番の深さを外す（次の番は持ち主のもの）。 */
+	/**
+	 * その Bot の起こされた番が本当に終わった（Para Code が見た終わり: 会話のペインが閉じた・エージェントのコマンドが終わった）。
+	 * 起こした番の深さを外す。agent-hook の HTTP の Stop では呼ばない（エージェントが自分のトークンで送れて、深さを外して連鎖の
+	 * 上限をすり抜けられるため。#1264 と同じ考え）。
+	 */
 	turnEnded(botId: string): void {
 		this.woken.delete(botId);
 	}
@@ -169,8 +209,9 @@ export class ParadisBotWakeQueue extends Disposable {
 				}
 				entry.request.claimed = true;
 				entry.request.notices = notices;
-				// 起こした番の深さは引き受けた時点で立てる（起こした番の Stop が、窓の返事より先に届くことがあるため）
-				this.woken.set(botId, paradisBotWakeDepthOf(notices));
+				// 起こした番の深さは引き受けた時点で立てる（窓の返事より先に起こした番が始まることがあるため）。深い方を残す
+				entry.request.previousDepth = this.woken.get(botId);
+				this.raiseDepth(botId, paradisBotWakeDepthOf(notices));
 				this.host.claimed(botId, entry.request.notices);
 				this.schedule();
 				return { botId, prompt: paradisBotWakePrompt(entry.request.notices) };
@@ -189,7 +230,8 @@ export class ParadisBotWakeQueue extends Disposable {
 			entry.request = undefined;
 			const now = this.host.now();
 			if (outcome !== 'done') {
-				this.woken.delete(botId);
+				// 起こせなかった: 引き受けたときに立てた深さを、その前の値へ戻す
+				this.restoreDepth(botId, request.previousDepth);
 			}
 			if (outcome === 'done') {
 				this.spent.set(botId, paradisBotWakeSpend(this.spent.get(botId) ?? [], now));
