@@ -396,6 +396,27 @@ export class ParadisBotPanes {
 		return entry.botId;
 	}
 
+	/**
+	 * 構造化した会話の子（ペインを持たない。paradisStructuredAgentPanes.ts）を結び付ける。発行した番号の報告（{@link report}）と
+	 * 同じ決まりで、もう結び付いているトークンと、その Bot に会話のペインがもうあるときの会話は断る。トークンは子ごとに新しく
+	 * 作るもので、起動し直した後に同じ値で現れることは無いので、保存する結び付け（{@link rememberedPanes}）には書かない。
+	 * 結び付けたら Bot の id、断ったら undefined。
+	 */
+	bindStructured(token: string, botId: string, purpose: ParadisBotPanePurpose, now: number, agent?: string, limited?: boolean): string | undefined {
+		if (token.length === 0 || this.panes.has(token) || this.detached.has(token)) {
+			return undefined;
+		}
+		if (purpose === 'chat' && [...this.panes.values()].some(pane => pane.botId === botId && pane.purpose === 'chat')) {
+			return undefined;
+		}
+		const pane = newPane(botId, purpose, now, agent);
+		if (limited === true) {
+			pane.limited = true;
+		}
+		this.panes.set(token, pane);
+		return botId;
+	}
+
 	/** 起動をやめた（失敗した）番号を捨てる。 */
 	cancel(launchId: string): boolean {
 		return this.pending.delete(launchId);
