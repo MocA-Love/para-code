@@ -54,7 +54,7 @@ import { PARADIS_PRESET_FOLDERS_SETTING } from '../../terminalPresets/common/par
 import { PARADIS_BROWSER_HOME_PAGE_SETTING, PARADIS_BROWSER_IMPORT_LOGINS_COMMAND_ID, PARADIS_BROWSER_SITE_PERMISSIONS_COMMAND_ID } from '../../browserSettings/common/paradisBrowserSettings.js';
 import { paradisResourceTitleBarFormatTitle, paradisResourceTitleBarItemLabel } from '../../resourceMonitor/common/paradisResourceTitleBar.js';
 import { PARADIS_TRANSPARENCY_ENABLED_KEY, paradisTransparencyRestartPending } from '../../windowTransparency/common/paradisTransparency.js';
-import { PARADIS_BOTS_ENABLED_SETTING } from '../../bots/common/paradisBotsApi.js';
+import { PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../../bots/common/paradisBotsApi.js';
 import { PARADIS_AGENT_HIBERNATION_ENABLED_SETTING, PARADIS_AGENT_HIBERNATION_IDLE_MINUTES_SETTING } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import {
 	PARADIS_MENU_BAR_INCLUDE_REMOTE_SETTING,
@@ -429,6 +429,25 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		description: localize('paradis.settings.botsEnabledDesc', "スペースの一覧の「プロジェクト」の上に Bot の帯を出し、名前と役割を持って動き続ける Bot を作れるようにします。試験中です。"),
 		keywords: 'bot bots band agent create pin',
+	},
+	{
+		sectionId: 'psd-sec-space',
+		group: GROUP_SPACE_LIST,
+		experimental: true,
+		key: PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING,
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.botsStructuredDefault', "Bot の会話を吹き出しで受け取る"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.botsStructuredDefaultDesc', "Bot ごとに決めていない Bot（新しく作る Bot も）の会話を、ターミナルではなく吹き出しで受け取り、許可や質問にその場で答えます。Claude Code・Codex の規約の確認が済むまでは「使わない」のままにしてください。"),
+		choiceLabels: {
+			// allow-any-unicode-next-line
+			off: localize('paradis.settings.botsStructuredDefault.off', "使わない"),
+			claude: 'Claude Code',
+			codex: 'Codex',
+			// allow-any-unicode-next-line
+			both: localize('paradis.settings.botsStructuredDefault.both', "Claude Code と Codex"),
+		},
+		keywords: 'bot structured chat default bubble card approval claude codex agent sdk app-server',
 	},
 	{
 		sectionId: 'psd-sec-space',

@@ -33,6 +33,8 @@ import { IParadisBot, IParadisBotPatch, ParadisBotFaceColor, ParadisBotFaceShape
  * 持つ（帯・Bot の道具・管理の道具が同じ id を読む）。
  */
 export const PARADIS_BOTS_ENABLED_SETTING = 'paradis.bots.enabled';
+/** Bot ごとに決めていない Bot の会話を構造化して受け取るか（`off`・`claude`・`codex`・`both`。既定は `off`。試験中）。 */
+export const PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING = 'paradis.bots.structuredChat.default';
 
 /**
  * 会話のペインのエージェントが、何もしないままこの時間が過ぎたら止める（Orca と同じ 30 分。待機中の CPU とメモリを返す）。
@@ -70,6 +72,8 @@ export interface IParadisBotPaneState {
 
 /** 一覧の 1 行に要る値。最後の発言の本文は会話の記録の側（agentChat）から取るので、ここには持たない。 */
 export interface IParadisBotSummary extends Omit<IParadisBot, 'preserved'> {
+	/** Bot ごとの欄が無く、構造化した会話の全体の既定に従っている（`structuredChat` は既定から決めた値）。 */
+	readonly structuredChatFollowsDefault?: true;
 	/** 新しい Para Code が足した欄を持っていて、この版からは変えられない。 */
 	readonly readOnly?: true;
 	/** 「あなたの番」の件数（Needs you の項目。後回し中と、一時停止中の Bot の分は数えない）。 */

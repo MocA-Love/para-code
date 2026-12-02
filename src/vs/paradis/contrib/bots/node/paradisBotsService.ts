@@ -53,7 +53,7 @@ import {
 	paradisBotItemWaitsForOwner,
 	paradisIsBotItemSnoozed,
 } from '../common/paradisBotItems.js';
-import { EMPTY_PARADIS_BOTS_STATE, IParadisBot, IParadisBotCreateInput, IParadisBotPatch, IParadisBotsState, PARADIS_BOTS_VERSION, paradisBotCreate, paradisBotRemove, paradisBotUpdate } from '../common/paradisBots.js';
+import { EMPTY_PARADIS_BOTS_STATE, IParadisBot, IParadisBotCreateInput, IParadisBotPatch, IParadisBotsState, PARADIS_BOTS_VERSION, paradisBotCreate, paradisBotRemove, paradisBotUpdate, ParadisBotStructuredChatDefault, paradisBotStructuredChatDefault, paradisBotStructuredChatOn, paradisBotStructuredDefaultCovers } from '../common/paradisBots.js';
 import { IParadisBotGithubView, PARADIS_BOT_GITHUB_OFF_VIEW } from '../common/paradisBotGithub.js';
 import { IParadisBotLaunch, IParadisBotLaunchOptions, IParadisBotRevealRequest, IParadisBotSleepingChat, IParadisBotsSnapshot, IParadisBotStopRequest, ParadisBotPanePurpose, ParadisBotsServiceResult, paradisBotSummary } from '../common/paradisBotsApi.js';
 import { IParadisAgentCommandTemplate, paradisResolveAgentLaunchFlags } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
@@ -153,6 +153,8 @@ export interface IParadisBotsServiceOptions {
 	readonly structuredPanes?: ParadisStructuredAgentPanes;
 	/** この版で構造化した会話を使えるか（Agent SDK を読めるか）。渡さなければ使えない。 */
 	readonly structuredChatAvailable?: () => boolean;
+	/** 欄の無い Bot の構造化した会話の既定（設定 `paradis.bots.structuredChat.default` の生の値）。渡さなければオフ。 */
+	readonly structuredChatDefault?: () => unknown;
 }
 
 /**
@@ -224,6 +226,7 @@ export class ParadisBotsService extends Disposable {
 	private readonly folderRoots: readonly string[];
 	private readonly structuredPanes: ParadisStructuredAgentPanes;
 	private readonly structuredChatAvailableProbe: (() => boolean) | undefined;
+	private readonly structuredChatDefaultProbe: (() => unknown) | undefined;
 	/** このサービスを作った時刻（起動し直した直後の、保存した会話のペインの復元を待つのに使う）。 */
 	private readonly startedAt: number;
 	/**
@@ -303,6 +306,7 @@ export class ParadisBotsService extends Disposable {
 		this.folderRoots = options.paneFolderRoots ?? [];
 		this.structuredPanes = options.structuredPanes ?? paradisStructuredAgentPanes;
 		this.structuredChatAvailableProbe = options.structuredChatAvailable;
+		this.structuredChatDefaultProbe = options.structuredChatDefault;
 		this.wakeQueue = this._register(new ParadisBotWakeQueue({
 			now: this.now,
 			uuid: this.uuid,
@@ -439,7 +443,12 @@ export class ParadisBotsService extends Disposable {
 		return {
 			revision: this.revision,
 			readOnly: this.bots.version !== PARADIS_BOTS_VERSION || this.items.version !== PARADIS_BOT_ITEMS_VERSION,
-			bots: this.bots.bots.map(bot => paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageNow(bot.id))),
+			bots: this.bots.bots.map(bot => {
+				const summary = paradisBotSummary(bot, this.items, this.panes.statesOf(bot.id, now), now, paradisBotOpenSuggestions(this.suggestions, bot.id).length, this.resumableSession(bot) !== undefined, this.wokenByMessageNow(bot.id));
+				// 画面へは、欄と全体の既定から決めた値を送る（欄が無ければ既定に従っている印も）
+				const { structuredChat: _field, ...rest } = summary;
+				return { ...rest, ...(this.structuredChatOn(bot) ? { structuredChat: true } : {}), ...(bot.structuredChat === undefined ? { structuredChatFollowsDefault: true as const } : {}) };
+			}),
 			...(this.githubView.status.state !== 'off' ? { github: this.githubView } : {}),
 			...(this.structuredChatAvailable() ? { structuredChatAvailable: true } : {}),
 		};
@@ -694,6 +703,11 @@ export class ParadisBotsService extends Disposable {
 	updateBot(botId: string, patch: IParadisBotPatch): Promise<Result<IParadisBot>> {
 		return this.write(async () => {
 			const before = this.getBot(botId);
+			// 構造化した会話を切ったとき、全体の既定がこの Bot を構造化しないなら欄を消す（`false` を書くのは既定を打ち消すときだけ）
+			const agent = typeof patch.agent === 'string' ? patch.agent : before?.agent;
+			if (patch.structuredChat === false && agent !== undefined && !paradisBotStructuredDefaultCovers(agent, this.structuredChatDefault())) {
+				patch = { ...patch, structuredChat: null };
+			}
 			const result = paradisBotUpdate(this.bots, botId, patch, this.now());
 			// エージェントを変えたら、前のエージェントの会話は続けない（眠った会話も忘れる）
 			if (result.ok && before !== undefined && before.agent !== result.bot.agent && this.panes.forgetChatSession(botId)) {
@@ -1290,6 +1304,16 @@ export class ParadisBotsService extends Disposable {
 		const bot = this.getBot(botId);
 		const template = bot !== undefined ? this.agentTemplate?.(bot.agent) : undefined;
 		return bot !== undefined && template !== undefined ? paradisResolveAgentLaunchFlags(template, { modelId: bot.modelId, effortId: bot.effortId }) : undefined;
+	}
+
+	/** 欄の無い Bot の構造化した会話の既定。 */
+	structuredChatDefault(): ParadisBotStructuredChatDefault {
+		return paradisBotStructuredChatDefault(this.structuredChatDefaultProbe?.());
+	}
+
+	/** その Bot の会話を構造化するか（Bot ごとの欄、無ければ全体の既定）。 */
+	structuredChatOn(bot: IParadisBot): boolean {
+		return paradisBotStructuredChatOn(bot, this.structuredChatDefault());
 	}
 
 	/** この版で構造化した会話を使えるか（{@link IParadisBotsServiceOptions.structuredChatAvailable}）。 */

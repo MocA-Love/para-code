@@ -167,7 +167,7 @@ export class ParadisBotStructuredChats extends Disposable {
 	/** その Bot の会話を構造化して起こすか（Bot の設定で選んだ Claude Code・Codex の Bot だけ）。 */
 	selected(botId: string): boolean {
 		const bot = this.service.getBot(botId);
-		return bot !== undefined && bot.structuredChat === true && (bot.agent === 'claude' || bot.agent === 'codex') && !bot.paused && bot.preserved === undefined;
+		return bot !== undefined && this.service.structuredChatOn(bot) && !bot.paused && bot.preserved === undefined;
 	}
 
 	/** 構造化した会話が開いているか。 */

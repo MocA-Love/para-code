@@ -3282,6 +3282,14 @@ Bot の台帳の欄 `structuredChat`（既定はオフ。設定の画面のス�
 - 【要確認】直に起こした `codex app-server`（stdio）が 0.157 以降の共有 daemon に相乗りしないか。本物の codex では測っていない（試験は偽の app-server）
 - 【要確認】rollout がまだ無い（最初の回の前）間の写し。偽の app-server では `thread/start` で rollout を作ったので出た
 
+### 既定の切り替え（6 本目、2026-12-02）
+
+- 設定 `paradis.bots.structuredChat.default`（`off`・`claude`・`codex`・`both`、既定 `off`、試験中）で、Bot ごとの欄（`structuredChat`）が無い Bot の既定を決める。新しく作る Bot は欄を持たないので既定に従う。決めるのは `paradisBotStructuredChatOn`（`common/paradisBots.ts`）だけで、shared process の `selected` と画面へ送る一覧（`structuredChat` は決めた値、欄が無ければ `structuredChatFollowsDefault`）が同じ値を使う
+- 欄は 3 通り。無い（既定に従う）・`true`・`false`。`false` は既定がその Bot を含むときに利用者が切ったときだけ書く（`updateBot` が、既定が含まない Bot を切る変更を `structuredChat: null`＝欄を消す、に読み替える）。古い版がこの Bot を読み取り専用にしないよう、要らない欄は書かない
+- 使う範囲を広げる変更（`off` → `claude` など）は、前面のウィンドウが 1 回だけ確かめ、やめたら前の値に戻す（`electron-browser/paradisBotsStructuredDefault.contribution.ts`。設定の画面・設定 (Para Code) のダイアログ・settings.json のどこで変えても同じ）
+- この版で使えない（`structuredChatAvailable` が false。Q695 待ち）ときは、既定がオンでも今のターミナルの経路のまま（`paradisBotUsesStructuredChat` が `available` を見る）
+- 既定をオンにするのは、D1（Claude の Agent SDK と利用者のログイン）・D3（Codex の app-server の認証）の規約を利用者が確かめた後
+
 ## 今後の方針候補（未確定、要議論）
 
 - 優先実装ターゲットの選定（機能1〜3のうちfork版でしか解決できない部分から着手すべきか）

@@ -29,6 +29,7 @@ import { ParadisProcessTreeKiller, paradisDescendantsOf, paradisListProcesses, p
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisStructuredCodexSession, paradisCodexThreadOf, paradisStructuredCodexModelOptions, paradisStructuredCodexPolicy } from '../../node/paradisBotStructuredCodex.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
+import { paradisBotStructuredChatDefault, paradisBotStructuredChatOn, paradisBotStructuredDefaultNeedsConfirm } from '../../common/paradisBots.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
 
 type Json = Record<string, unknown>;
@@ -133,7 +134,7 @@ suite('Paradis bot structured Codex chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly permissionId?: string; readonly failResume?: boolean; readonly exitAtStart?: string; readonly launchHome?: string } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly permissionId?: string; readonly failResume?: boolean; readonly exitAtStart?: string; readonly launchHome?: string; readonly structuredDefault?: { value: string } } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -146,6 +147,8 @@ suite('Paradis bot structured Codex chats', () => {
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
+			structuredChatAvailable: () => true,
+			...(options.structuredDefault !== undefined ? { structuredChatDefault: () => options.structuredDefault?.value } : {}),
 			agentTemplate: id => ({ id, label: id, command: 'codex {prompt}', models: [{ id: 'gpt', label: 'gpt', flag: '--model gpt-5.5', efforts: ['high'] }], efforts: [{ id: 'high', flag: '-c model_reasoning_effort=high' }], permissions: [{ id: 'default', label: 'default', flag: '' }, { id: 'full-auto', label: 'full-auto', flag: '--sandbox workspace-write --ask-for-approval on-request' }, { id: 'bypass', label: 'bypass', flag: '--dangerously-bypass-approvals-and-sandbox' }] }),
 		}));
 		await service.ready;
@@ -437,6 +440,63 @@ suite('Paradis bot structured Codex chats', () => {
 		await new Promise(resolve => setTimeout(resolve, 200));
 		assert.deepStrictEqual({ started: grandchild > 0, before, after: alive(grandchild) }, { started: true, before: true, after: false });
 	});
+	test('既定の切り替え（6 本目）: 既定オフでは何も変わらない。既定がその Bot のエージェントを含めば、欄の無い Bot を構造化する。Bot ごとの欄が優先し、切ったときは既定を打ち消すときだけ false を書く', async () => {
+		const disposables = store.add(new DisposableStore());
+		const setting = { value: 'off' };
+		const h = await harness(disposables, { structured: false, structuredDefault: setting });
+		const view = () => {
+			const bot = h.service.getSnapshot().bots.find(candidate => candidate.id === h.botId);
+			return { on: bot?.structuredChat === true, followsDefault: bot?.structuredChatFollowsDefault === true, field: h.service.getBot(h.botId)?.structuredChat, selected: h.chats.selected(h.botId) };
+		};
+		const off = view();
+		const refusedWhileOff = await h.chats.start(h.botId);
+		setting.value = 'claude';
+		const claudeOnly = view();
+		setting.value = 'both';
+		const both = view();
+		const started = await h.chats.start(h.botId);
+		await flush();
+		await h.chats.stop(h.botId);
+		// 既定がオンの間に、この Bot だけ切る（false を書く）
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		const explicitOff = view();
+		// 既定をオフに戻してから入れ直して切ると、欄を消す（要らない false を書かない）
+		setting.value = 'off';
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		const explicitOn = view();
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		const cleared = view();
+		assert.deepStrictEqual({ off, refusedWhileOff, claudeOnly, both, started, explicitOff, explicitOn, cleared }, {
+			off: { on: false, followsDefault: true, field: undefined, selected: false },
+			refusedWhileOff: { ok: false, reason: 'not_selected' },
+			claudeOnly: { on: false, followsDefault: true, field: undefined, selected: false },
+			both: { on: true, followsDefault: true, field: undefined, selected: true },
+			started: { ok: true },
+			explicitOff: { on: false, followsDefault: false, field: false, selected: false },
+			explicitOn: { on: true, followsDefault: false, field: true, selected: true },
+			cleared: { on: false, followsDefault: true, field: undefined, selected: false },
+		});
+	});
+
+	test('既定の値の読み方と、Bot ごとの欄・既定から決める値。確かめるのは使う範囲を広げたときだけ', () => {
+		const claude = { agent: 'claude' }, codex = { agent: 'codex' }, other = { agent: 'opencode' };
+		assert.deepStrictEqual({
+			read: ['off', 'claude', 'codex', 'both', 'all', undefined, 1].map(paradisBotStructuredChatDefault),
+			on: [
+				paradisBotStructuredChatOn(claude, 'off'), paradisBotStructuredChatOn(claude, 'claude'), paradisBotStructuredChatOn(codex, 'claude'), paradisBotStructuredChatOn(codex, 'both'),
+				paradisBotStructuredChatOn({ ...claude, structuredChat: false }, 'both'), paradisBotStructuredChatOn({ ...codex, structuredChat: true }, 'off'), paradisBotStructuredChatOn({ ...other, structuredChat: true }, 'both'),
+			],
+			confirm: [
+				paradisBotStructuredDefaultNeedsConfirm('off', 'claude'), paradisBotStructuredDefaultNeedsConfirm('claude', 'both'), paradisBotStructuredDefaultNeedsConfirm('both', 'codex'),
+				paradisBotStructuredDefaultNeedsConfirm('codex', 'off'), paradisBotStructuredDefaultNeedsConfirm('off', 'off'),
+			],
+		}, {
+			read: ['off', 'claude', 'codex', 'both', 'off', 'off', 'off'],
+			on: [false, true, false, true, false, true, false],
+			confirm: [true, true, false, false, false],
+		});
+	});
+
 	test('止める役は、別のプロセスグループに入った子孫も起動時刻ごと覚えて止める。子が終わった後も、同じプロセスのままのものだけへ送る（#1298 のレビュー M3）', () => {
 		const rows = (lines: string) => paradisParseProcessRows(lines);
 		let table = rows([

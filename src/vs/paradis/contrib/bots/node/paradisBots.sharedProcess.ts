@@ -35,7 +35,7 @@ import { paradisSharedHumanAskService } from '../../humanAsk/node/paradisHumanAs
 import { paradisSharedScheduledRunsService } from '../../scheduledRuns/node/paradisScheduledRunsChannel.js';
 import { IParadisTaskBoardBotHost, PARADIS_TASK_BOARD_BOT_HOST_CHANNEL } from '../../taskBoard/common/paradisTaskBoardHost.js';
 import { onParadisTaskBoardStepCompleted, onParadisTaskBoardTerminalTask } from '../../taskBoard/node/paradisTaskBoardStepEvents.js';
-import { PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
+import { PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../common/paradisBotsApi.js';
 import { ParadisBotBoardToolProvider } from './paradisBotBoardToolProvider.js';
 import { createParadisBotGhRunner, ParadisBotGithubWatcher } from './paradisBotGithubWatcher.js';
 import { ParadisBotGithubToolProvider } from './paradisBotGithubToolProvider.js';
@@ -156,6 +156,7 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 		// 構造化した会話を使えるか（Agent SDK を読めるか）。配布版は SDK を持たないので使えない（Q695 の答えまで）。読み込まずに
 		// 場所だけを確かめ、起動の間は覚えておく
 		structuredChatAvailable: () => structuredChatAvailable ??= paradisStructuredChatSdkResolvable(),
+		structuredChatDefault: () => configurationService.getValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING),
 		hookEvents: onParadisAgentHookEvent,
 		paneAlive: paradisAgentPaneAlive,
 		enabled,
@@ -217,7 +218,7 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service, structuredChats));
 	shared = service;
 	store.add(configurationService.onDidChangeConfiguration(event => {
-		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING)) {
+		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING) || event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
 			service.refresh();
 		}
 	}));
