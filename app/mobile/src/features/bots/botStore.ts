@@ -47,6 +47,8 @@ import {
 
 const READ_TIMEOUT_MS = 10_000;
 const WRITE_TIMEOUT_MS = 15_000;
+/** 会話へ送る待ち時間（眠っていれば PC がシェルのプロンプトとエージェントの起動を待ってから返す）。 */
+const CHAT_SEND_TIMEOUT_MS = 60_000;
 
 /** 送った結果。断られたら `code`（PC の要求の断り）。 */
 export type BotResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string | undefined };
@@ -203,7 +205,7 @@ export async function refreshBotChat(pcId: string, botId: string): Promise<BotRe
  * 同じ `opId` を使う。当たったら会話を読み直す。
  */
 export async function sendBotChat(pcId: string, botId: string, text: string, opId: string): Promise<BotResult<'sent' | 'started'>> {
-	const result = await call(pcId, botChatSendRequest(opId, botId, text), WRITE_TIMEOUT_MS, parseBotChatSendReply);
+	const result = await call(pcId, botChatSendRequest(opId, botId, text), CHAT_SEND_TIMEOUT_MS, parseBotChatSendReply);
 	if (result.ok) {
 		void refreshBotChat(pcId, botId);
 	}

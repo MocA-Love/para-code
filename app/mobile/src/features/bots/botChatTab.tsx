@@ -112,6 +112,11 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 				setSentAt(Date.now());
 				return;
 			}
+			// PC が理由を付けて断った: PC は同じ opId に同じ断りを返し続けるので、押し直しは新しい opId で送る。
+			// 時間切れ・届かなかった（code が無い）ときは、PC で当たっているかもしれないので同じ opId のまま
+			if (result.code !== undefined) {
+				opId.current = undefined;
+			}
 			useParaToast.getState().show({
 				key: `bot-chat-${bot.id}`,
 				text: '送れませんでした',

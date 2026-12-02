@@ -749,6 +749,7 @@ export function botRefusalText(code: string | undefined): string {
 		case 'item_changed': return 'ほかの場所で書き換わりました。開き直してください';
 		case 'invalid': case 'invalid_argument': return '送れない内容でした';
 		case 'paused': return '一時停止中です。設定のタブで動かしてください';
+		case 'needs_user': return '許可や質問の答えを待っています。セッションの画面か PC で答えてください';
 		case 'other_window': return 'PC の別のウィンドウでこの Bot のペインが開いています';
 		case 'launching': return 'PC でこの Bot が起動しているところです。少し待ってください';
 		case 'detached_alive': return '前の会話のエージェントがまだ動いているかもしれません。PC で確かめてください';
