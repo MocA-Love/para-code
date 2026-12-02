@@ -10,6 +10,7 @@
 // `paradis.sharedProcess.contribution.ts` から副作用 import される（MCP の説明の段は登録の順に並ぶので、並びの最後に置く）。
 
 import { spawn } from 'child_process';
+import { paradisWatchChildOwner } from '../../../node/paradisChildOwnerWatch.js';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { pathToFileURL } from 'url';
@@ -62,37 +63,6 @@ import { ParadisBotsMobileFeed } from './paradisBotsMobileFeed.js';
 
 let shared: ParadisBotsService | undefined;
 let structuredChatAvailable: boolean | undefined;
-
-/**
- * 構造化した会話の子（利用者の claude）は shared process と一緒には終わらない（macOS・Linux で、Para Code を閉じた後に子が
- * 残るのを見た。shared process は `exit` の知らせを出さずに終わることがある）。子ごとに小さな見張り（sh）を起こし、shared
- * process が居なくなったら子を止める。子が先に終われば、見張りは何もせずに終わる（使い回された PID を止めない）。
- */
-function paradisWatchStructuredChildOwner(childPid: number | undefined): void {
-	if (childPid === undefined || process.platform === 'win32') {
-		return;
-	}
-	// 親（shared process）と子の起動時刻を最初に控え、照合のたびに比べる（使い回された PID を親や子と取り違えない）。親が居なく
-	// なったら子のグループごと SIGTERM、5 秒後に SIGKILL。子が先に終われば何もせずに終わる（グループの残りは会話の側が止める）
-	const script = [
-		'P=$(ps -o lstart= -p "$1" 2>/dev/null); C=$(ps -o lstart= -p "$2" 2>/dev/null)',
-		'[ -n "$P" ] && [ -n "$C" ] || exit 0',
-		'while [ "$(ps -o lstart= -p "$2" 2>/dev/null)" = "$C" ]; do',
-		'  if [ "$(ps -o lstart= -p "$1" 2>/dev/null)" != "$P" ]; then',
-		'    kill -TERM -- -"$2" 2>/dev/null; sleep 5',
-		// グループに誰か残っている間は、その番号は別のプロセスに使われない（POSIX）。頭が先に終わっていても残りを止める
-		'    kill -KILL -- -"$2" 2>/dev/null',
-		'    exit 0',
-		'  fi',
-		'  sleep 2',
-		'done',
-	].join('\n');
-	try {
-		spawn('/bin/sh', ['-c', script, 'paradis-structured-chat-watch', String(process.pid), String(childPid)], { detached: true, stdio: 'ignore' }).unref();
-	} catch {
-		// 見張りを起こせなくても会話は続ける（Para Code を閉じたときに子が残りうるだけ）
-	}
-}
 
 /** Agent SDK（構造化した会話）を読める場所にあるか（読み込みはしない）。開発版で偽の SDK を差し替えていればそれ。 */
 function paradisStructuredChatSdkResolvable(): boolean {
@@ -203,7 +173,9 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 			spawn: (command, args, options) => {
 				// 子を自分のプロセスグループの頭にする（止めるときに、子が起こしたコマンド・MCP サーバーもグループごと止める）
 				const child = spawn(command, [...args], { ...options, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
-				paradisWatchStructuredChildOwner(child.pid);
+				// 構造化した会話の子（利用者の claude）は shared process と一緒には終わらない（macOS・Linux で、Para Code を閉じた後に子が
+				// 残るのを見た。shared process は `exit` の知らせを出さずに終わることがある）。shared process が居なくなったら子を止める
+				paradisWatchChildOwner(child.pid, 'paradis-structured-chat-watch');
 				return child as unknown as IParadisStructuredClaudeChild;
 			},
 			// プロセスグループと、別のグループに入った子孫（エージェントが起こしたコマンド）も止める（#1298 のレビュー M3）
