@@ -159,6 +159,12 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 				}
 				return undefined;
 			}
+			case 'noteOwnerSpokeToBot': {
+				if (id !== undefined) {
+					service.noteOwnerSpokeToBot(id);
+				}
+				return undefined;
+			}
 			case 'noteOwnerSpoke': {
 				const paneToken = args.string(0);
 				if (paneToken !== undefined) {
@@ -211,6 +217,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 				return id !== undefined && (args.at(1) === undefined || purpose !== undefined) ? service.paneHashesOf(id, purpose) : [];
 			}
 			case 'sleepingChat': return id !== undefined ? service.sleepingChat(id) : undefined;
+			case 'chatHistory': return id !== undefined ? service.chatHistory(id) : undefined;
 			case 'allPaneHashes': return service.allPaneHashes();
 			case 'listSuggestions': return id !== undefined ? service.listSuggestions(id) : [];
 			case 'startSuggestion': return id !== undefined ? service.startSuggestion(id) : INVALID;

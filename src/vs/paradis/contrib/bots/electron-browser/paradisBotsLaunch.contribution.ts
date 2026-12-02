@@ -27,6 +27,8 @@ import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
+import { PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND } from '../common/paradisBotsMobileProtocol.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
@@ -56,7 +58,7 @@ import { ParadisBotSleepingChatEditorInput } from '../browser/paradisBotSleeping
 import '../browser/paradisBotSleepingChatEditor.contribution.js';
 import { IParadisBotChangeRequest, paradisApplyBotChange } from '../common/paradisBotManageTools.js';
 import { paradisBotFirstPrompt } from '../common/paradisBotTools.js';
-import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisDisposeBotPane, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisHiddenBotPanes, paradisMarkBotPaneHidden } from '../browser/paradisBotPaneHide.js';
+import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisDisposeBotPane, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisHiddenBotPanes, paradisHideBotPane, paradisMarkBotPaneHidden } from '../browser/paradisBotPaneHide.js';
 import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
 import { paradisClaudeComposerState } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { paradisCodexComposerState } from '../../mobileRelay/electron-browser/paradisCodexAutoContinueWindow.js';
@@ -109,6 +111,11 @@ export interface IParadisOpenBotOptions {
 	readonly prompt?: string;
 	/** 構造化した会話を選んだ Bot でも、今のターミナルの経路で起こす（ターミナルへ移す・構造化した会話が落ちて戻す）。 */
 	readonly terminal?: boolean;
+	/**
+	 * 起動したペインを、どのスペースのタブにもせず裏に回す（スマホから起こしたとき。今のスペースのタブを増やさず、切り替えず、
+	 * 前に出さない）。Bot を開けばエディタのタブへ戻る。`fromAgent` と一緒に使う。
+	 */
+	readonly hidden?: boolean;
 }
 
 /**
@@ -239,7 +246,7 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 		// 裏のタブで開くにはスペースが要る（スペースを使っていないウィンドウでは、今のウィンドウに開く）
 		// 最初の指示: 作った直後なら挨拶。眠った会話を続けるときは挨拶しない
 		const prompt = paradisBotFirstPrompt(options, launch.value.resumed === true);
-		const outcome = await instantiationService.invokeFunction(paradisLaunchBotTerminal, launch.value, { stateKey, background: fromAgent, ...(prompt !== undefined ? { prompt } : {}) });
+		const outcome = await instantiationService.invokeFunction(paradisLaunchBotTerminal, launch.value, { stateKey, background: fromAgent, ...(prompt !== undefined ? { prompt } : {}), ...(options.hidden === true ? { keepFocus: true } : {}) });
 		if (outcome.ok) {
 			// 閉じても止めず隠すペインとして、すぐ控える（Bot の様子の見直しを待つ間に閉じられても確認を出さない）
 			paradisAddTerminalHiddenOnClose(outcome.terminal.instanceId);
@@ -248,11 +255,18 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 			// 会話は吹き出しで見せる（会話が見つかる前から。最初の挨拶・続けた会話もそのまま吹き出しに出る）。ターミナルは裏に持つ。
 			// 利用者がこの Bot でターミナルを選んでいたら、控えるだけでターミナルのまま見せる（Bot のページの見出しで選んだ表示）
 			agentChatService.pinChatMode(outcome.terminal.instanceId, !fromAgent, paradisBotLaunchShowsChat(storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION), botId));
+			// スマホから起こした: タブは今のスペースに残さず裏に回す（PC の画面は何も変えない。Bot を開けば戻る）
+			if (options.hidden === true) {
+				const instance = findInstance(terminalService, terminalGroupService, outcome.terminal.instanceId);
+				if (instance !== undefined) {
+					paradisHideBotPane(terminalService, instance);
+				}
+			}
 		}
 		if (!outcome.ok) {
 			return { ok: false, error: outcome.reason === 'refused' ? 'Para Code could not connect the terminal to the bot. Try again.' : 'Para Code could not start the terminal for the bot.' };
 		}
-		return { ok: true, state: 'started', focused: !(fromAgent && stateKey !== undefined) };
+		return { ok: true, state: 'started', focused: !(fromAgent && (stateKey !== undefined || options.hidden === true)) };
 	} finally {
 		opening.delete(botId);
 	}
@@ -385,6 +399,17 @@ registerAction2(class extends Action2 {
 		// 開けたか（眠った会話のタブは、起こせたときだけ閉じる）
 		return result.ok;
 	}
+});
+
+/**
+ * スマホから送った文で Bot を起こす（paradisBotsMobileRequests.ts の botChatSend。引数は Bot の id と文）。PC の窓を前に出さず、
+ * スペースを切り替えず、フォーカスを奪わず、起動したペインはどのスペースのタブにもせず裏に回す（設計の D3）。結果を返す。
+ */
+CommandsRegistry.registerCommand(PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, (accessor: ServicesAccessor, botId: unknown, text: unknown): Promise<ParadisOpenBotResult> | ParadisOpenBotResult => {
+	if (typeof botId !== 'string' || botId.length === 0 || typeof text !== 'string' || text.trim().length === 0) {
+		return { ok: false, error: 'invalid' };
+	}
+	return paradisOpenBot(accessor, botId, true, { prompt: text, hidden: true });
 });
 
 /** エージェントの管理の道具から呼ばれる、このウィンドウの窓口。引数は `[呼び出し元のペイントークン, Bot の id, …]`。 */

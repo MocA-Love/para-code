@@ -20,9 +20,24 @@ import { paradisBotChangeDetail } from '../browser/paradisBotChangeDetail.js';
 import { paradisApplyBotChange, paradisBotChangeRequest } from '../common/paradisBotManageTools.js';
 import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
 import { IParadisBotsService, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
-import { PARADIS_MOBILE_BOT_FILES, PARADIS_MOBILE_BOT_KINDS, PARADIS_MOBILE_BOT_LIMITS, paradisMobileBotId, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotOpId, paradisMobileBotSuggestion, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../common/paradisBotsMobileProtocol.js';
+import { PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, PARADIS_MOBILE_BOT_FILES, PARADIS_MOBILE_BOT_KINDS, PARADIS_MOBILE_BOT_LIMITS, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotId, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotOpId, paradisMobileBotSuggestion, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../common/paradisBotsMobileProtocol.js';
 
 type Handle = (services: { readonly bots: IParadisBotsService; readonly commands: ICommandService }, request: IParadisMobileRequest, context: IParadisMobileRequestContext) => Promise<void>;
+
+/** 起こせなかった理由（paradisOpenBot の error）を、アプリが文にできる code にする。 */
+function chatSendRefusal(error: string): string {
+	switch (error) {
+		// 会話のペインが別のウィンドウにある（要求はこのウィンドウにしか届かない。アプリはペインの行へ送り直す）
+		case 'already_open': return 'other_window';
+		case 'launching':
+		case 'detached_alive':
+		case 'previous_may_appear':
+		case 'remote':
+			return error;
+		default:
+			return 'failed';
+	}
+}
 
 /** 書き込みの opId ごとの返事（端末と opId の組ごとに 1 回目の返事を覚え、再送には同じ返事を返す）。 */
 const opResults = new ParadisMobileOpResults();
@@ -197,6 +212,55 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 			// PC で開く（このウィンドウにペインがあれば前に出し、無ければ起動する。#1207 のコマンド）
 			await commands.executeCommand(PARADIS_BOTS_OPEN_COMMAND, botId);
 			context.reply({ t: PARADIS_MOBILE_BOT_KINDS.open, ok: true });
+		});
+	},
+	[PARADIS_MOBILE_BOT_KINDS.chat]: async ({ bots }, request, context) => {
+		const botId = paradisMobileBotId(request.botId);
+		const bot = botId !== undefined ? bots.snapshot.bots.find(candidate => candidate.id === botId) : undefined;
+		if (botId === undefined || bot === undefined) {
+			return refuse(context, 'not_found', 'no such bot');
+		}
+		// 起きていても眠っていても、構造化した会話でも、最後の会話の記録のファイルから読む（ターミナルの行が無い会話も読める）
+		const [token, chatPanes, chat] = await Promise.all([bots.structuredChatToken(botId), bots.paneHashesOf(botId, 'chat'), bots.chatHistory(botId)]);
+		context.reply(paradisMobileBotChatReply(paradisMobileBotChatKind(bot, token !== undefined, chatPanes.length > 0), chat));
+	},
+	[PARADIS_MOBILE_BOT_KINDS.chatSend]: async ({ bots, commands }, request, context) => {
+		const parsed = paradisParseMobileBotChatSend(request);
+		if (parsed === undefined) {
+			return refuse(context, 'invalid', 'invalid botChatSend');
+		}
+		const bot = bots.snapshot.bots.find(candidate => candidate.id === parsed.botId);
+		if (bot === undefined) {
+			return refuse(context, 'not_found', 'no such bot');
+		}
+		if (bot.paused) {
+			return refuse(context, 'paused', 'the bot is paused');
+		}
+		return writeOnce(context, parsed.opId, async context => {
+			// 構造化した会話が開いていれば、そこへ話しかける（吹き出しのエディタは開かない）
+			if (await bots.structuredChatToken(parsed.botId) !== undefined && await bots.sendStructuredChat(parsed.botId, parsed.text)) {
+				await bots.noteOwnerSpokeToBot(parsed.botId);
+				context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatSend, state: 'sent' });
+				return;
+			}
+			// 会話のペインのエージェントが許可・質問の答えを待っている: 文を打つと答えの画面へ入ってしまうので送らない
+			if (bot.halt?.kind === 'needsUser') {
+				return refuse(context, 'needs_user', 'the bot is waiting for an answer to a permission or a question');
+			}
+			// このウィンドウの会話のペインへ送るか、眠っていれば続きとして起こす。PC の窓を前に出さず、スペースを切り替えず、
+			// 起動したペインは今のスペースのタブにもせず裏に回す（設計の D3。Bot はどのスペースにも属さないので、開いたときに
+			// 今のスペースへ出る）。生きているペインへは、今ある場所のまま送る
+			const result = await commands.executeCommand<{ readonly ok: true; readonly state: string } | { readonly ok: false; readonly error: string }>(PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, parsed.botId, parsed.text);
+			if (result === undefined) {
+				return refuse(context, 'failed', 'the bot could not be woken in this window');
+			}
+			if (!result.ok) {
+				return refuse(context, chatSendRefusal(result.error), result.error);
+			}
+			// 持ち主の発言として数える（起こし合いの深さを外す。PC のペインで打ったときの noteOwnerSpoke と同じ扱い）。
+			// 裏の起動は Para Code が打つ文として数えない印の中で打つので、ここで知らせる
+			await bots.noteOwnerSpokeToBot(parsed.botId);
+			context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatSend, state: result.state === 'running' ? 'sent' : 'started' });
 		});
 	},
 };

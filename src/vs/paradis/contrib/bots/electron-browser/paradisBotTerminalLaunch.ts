@@ -85,12 +85,22 @@ export interface IParadisBotTerminalLaunchOptions {
 	readonly background: boolean;
 	/** エージェントへ最初に渡す指示（見回り・定期実行）。 */
 	readonly prompt?: string;
+	/**
+	 * スペースが無くてもフォーカスを奪わない（スマホから起こしたとき。起動したペインはすぐ裏に回すので、どの窓でも前に出さず
+	 * 入力を奪わない）。
+	 */
+	readonly keepFocus?: boolean;
 }
 
 export type ParadisBotTerminalLaunchResult =
 	| { readonly ok: true; readonly terminal: IParadisBotLaunchedTerminal }
 	/** `refused`: shared process が結び付けを断った。`failed`: ターミナルかエージェントを起動できなかった。 */
 	| { readonly ok: false; readonly reason: 'refused' | 'failed' };
+
+/** 起動したタブがフォーカスを取らないか（裏の起動はスペースがあるとき、スマホからの起動はいつでも）。 */
+export function paradisBotLaunchPreservesFocus(options: Pick<IParadisBotTerminalLaunchOptions, 'background' | 'stateKey' | 'keepFocus'>): boolean {
+	return options.keepFocus === true || (options.background && options.stateKey !== undefined);
+}
 
 /** `requestLaunch` で受けた起動を、このウィンドウで行う。 */
 export async function paradisLaunchBotTerminal(accessor: ServicesAccessor, launch: IParadisBotLaunch, options: IParadisBotTerminalLaunchOptions): Promise<ParadisBotTerminalLaunchResult> {
@@ -115,7 +125,7 @@ export async function paradisLaunchBotTerminal(accessor: ServicesAccessor, launc
 					...(launch.permissionId !== undefined ? { permissionId: launch.permissionId } : {}),
 					...(launch.extraFlags !== undefined ? { extraFlags: launch.extraFlags } : {}),
 					...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
-					...(options.background && options.stateKey !== undefined ? { preserveFocus: true } : {}),
+					...(paradisBotLaunchPreservesFocus(options) ? { preserveFocus: true } : {}),
 					// 見回り・定期実行・最初の指示つきの長い起動の行は、シェルのプロンプトが出てから打つ
 					beforeCommand: paradisBotLaunchWaitsForPrompt(launch, options.prompt) ? async launched => {
 						if (!await beforeCommand(launched)) {

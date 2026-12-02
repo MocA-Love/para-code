@@ -241,6 +241,20 @@ suite('Paradis bot messages', () => {
 		assert.deepStrictEqual({ woken, afterForged, afterOwner, afterHandoffClose, afterClose, beforeExpiry, afterExpiry, afterRefund }, { woken: 3, afterForged: 3, afterOwner: 1, afterHandoffClose: 3, afterClose: 1, beforeExpiry: 4, afterExpiry: 1, afterRefund: 4 });
 	});
 
+	test('スマホから話しかけた（ペインのトークンが無い経路）も持ち主の発言として深さを外す。知らない Bot には何もしない', async () => {
+		let ids = 0;
+		const clock = 40_000_000;
+		const service = store.add(new ParadisBotsService(new MemoryFile<IParadisBotsState>(EMPTY_PARADIS_BOTS_STATE), new MemoryFile<IParadisBotItemsState>(EMPTY_PARADIS_BOT_ITEMS_STATE), store.add(new ParadisHumanAskService()), new NullLogService(), { uuid: () => `id${++ids}`, enabled: () => true, now: () => clock }));
+		assert.ok((await service.createBot({ name: '起こされ係', agent: 'claude' })).ok);
+		const depth = () => service.wakeDepthFrom('id1');
+		service.spendWake('id1', 2);
+		const woken = depth();
+		service.noteOwnerSpokeToBot('unknown');
+		const afterUnknown = depth();
+		service.noteOwnerSpokeToBot('id1');
+		assert.deepStrictEqual({ woken, afterUnknown, afterPhone: depth() }, { woken: 3, afterUnknown: 3, afterPhone: 1 });
+	});
+
 	test('起こすと決めた時点で数える: 窓の返事が時間切れでも数えと深さは残り、窓が起こさなかったと答えたら戻す（二重に数えない）', async () => {
 		let ids = 0;
 		let clock = 20_000_000;

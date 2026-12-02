@@ -133,13 +133,13 @@ suite('ParadisMobileWireGolden', () => {
 		assert.deepStrictEqual({ shape: shapeOf(built), values: pick(built) }, { shape: shapeOf(golden.current), values: pick(golden.current) });
 	});
 
-	test('Bot の画面（bots.page.v1・bots.status.v1）は、Bot の一覧が置かれている間（設定がオンの間）だけ広告する', () => {
+	test('Bot の画面（bots.page.v1・bots.status.v1・bots.runs.v1・bots.chat.v1）は、Bot の一覧が置かれている間（設定がオンの間）だけ広告する', () => {
 		const registry = new ParadisMobileTerminalRegistry('bots-capability-epoch');
 		const advertised = () => {
 			const capabilities = registry.desktopState().capabilities as readonly string[];
-			// 様子の元（bots.status.v1）と定期実行の節（bots.runs.v1）も一緒に出し入れする
-			const bots = ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1'].filter(capability => capabilities.includes(capability)).length;
-			return bots === 3 ? true : bots > 0 ? 'half' : false;
+			// 様子の元（bots.status.v1）・定期実行の節（bots.runs.v1）・会話タブ（bots.chat.v1）も一緒に出し入れする
+			const bots = ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1'].filter(capability => capabilities.includes(capability)).length;
+			return bots === 4 ? true : bots > 0 ? 'half' : false;
 		};
 		const off = advertised();
 		registry.setBots({ bots: [], botOfToken: () => undefined, panesKey: '' });
