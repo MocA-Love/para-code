@@ -59,8 +59,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
 		],
-		// Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
-		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'human-ask.v1'],
+		// Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
+		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1'],
 		bots: DEMO_BOTS,
 		battery: { level: 82, charging: true },
 		pcName: 'MacBook Pro',
@@ -185,6 +185,44 @@ export function installDemoData(): void {
 					{ rev: 4, role: 'tool', kind: 'tool_result', text: '## 未リリース\n\n### 改善\n\n- 試験中の機能で…', ts: now - 39 * 60_000 },
 					{ rev: 5, role: 'assistant', kind: 'text', text: '下書きを項目 #43 に置きました。「新機能」が 3 件、「改善」が 9 件、「修正」が 4 件です。ベータで直した 2 件は「修正」に入れています。\n\nタグを打つ前に、Safari のログインの件（#42）を確かめてもらえますか。', ts: now - 4 * 60_000 },
 				],
+			},
+			// 吹き出しで受け取る会話（構造化した会話）のカード（bots.chat.cards.v1）。レビュー係は「この会話の間は許可」のある許可、
+			// 集計係は 2 問の質問、計測係は書き込める場所を足す求め（「この会話の間は許可」が無い許可）
+			[botKey(MBP, 'bot-review')]: {
+				kind: 'structured', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'PR #1301 の指摘を直しておいて', ts: now - 12 * 60_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '指摘は 3 件です。型の抜けを直してからテストを流します。', ts: now - 11 * 60_000 },
+					{ rev: 3, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'pnpm vitest run src/features/bots', ts: now - 2 * 60_000 },
+				],
+				card: {
+					kind: 'approval', chat: 'demo-chat-review', id: 'toolu_demo_1', title: 'Bash', detail: 'Bash: pnpm vitest run src/features/bots --reporter=dot',
+					choices: [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }],
+				},
+			},
+			[botKey(MBP, 'bot-off')]: {
+				kind: 'structured', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: '先週の使用量をまとめて、共有用の表にして', ts: now - 8 * 60_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '集計できました。まとめ方を 2 つだけ確かめさせてください。', ts: now - 60_000 },
+				],
+				card: {
+					kind: 'question', chat: 'demo-chat-off', id: 'structured:2',
+					questions: [
+						{ header: '単位', text: '金額は円とドルのどちらで出しますか?', options: [{ label: '円', description: '今日のレートで換算します' }, { label: 'ドル' }] },
+						{ header: '列', text: '表に入れる列を選んでください', options: [{ label: 'モデルごと' }, { label: '日ごと' }, { label: 'Bot ごと' }], multiSelect: true },
+					],
+				},
+			},
+			[botKey(MBP, 'bot-exited')]: {
+				kind: 'structured', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: '計測の結果を ~/reports に書き出して', ts: now - 3 * 60_000 },
+				],
+				card: {
+					kind: 'approval', chat: 'demo-chat-exited', id: 'structured:1', title: 'apply_patch', detail: '書き込める場所を足します: ~/reports',
+					choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }],
+				},
 			},
 			[botKey(MBP, 'bot-sleep')]: {
 				kind: 'sleeping', truncated: false, unreadable: false,

@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { memo, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ArrowDown, ArrowUp, Monitor } from 'lucide-react-native';
 import { haptic } from '../../haptics.js';
@@ -13,8 +13,9 @@ import { monoFamily } from '../../monoFont.js';
 import { useParaToast } from '../../paraToast.js';
 import { colors, radius, space, type } from '../../theme.js';
 import { EmptyState, Icon, iconSize, useThemeColors } from '../../ui/index.js';
+import { BotChatCardView } from './botChatCard.js';
 import { useBotConversation } from './botConversation.js';
-import { botChatHasNewBelow, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
+import { botChatCardKey, botChatHasNewBelow, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
 import { botKey, refreshBotChat, sendBotChat, useBotPages } from './botStore.js';
 
 /** 作業中・送った直後に会話を読み直す間隔。 */
@@ -29,9 +30,10 @@ const SEND_MAX = 8_000;
 /**
  * Bot のページの「会話」タブ（`bots.chat.v1` の PC だけ）。その Bot の最後の会話を、起きていても眠っていても PC の
  * 吹き出しで受け取る会話でも、同じ場所で読む。入力欄から送ると、眠っていれば PC の画面を前に出さずに裏で起こす（PC が
- * 持ち主の発言として扱う）。許可・質問のカードは後の版で足す（今はセッションの画面か PC で答える）。
+ * 持ち主の発言として扱う）。吹き出しで受け取る会話（構造化した会話）が許可・計画の確認・質問の答えを待っていれば、そのカードを
+ * 会話の下に出してここで答えられる（`cards`。`bots.chat.cards.v1` の PC だけ）。ターミナルの会話のカードはセッションの画面か PC で答える。
  */
-export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot: MobileBot; active: boolean; connected: boolean }) {
+export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: string; bot: MobileBot; active: boolean; connected: boolean; cards: boolean }) {
 	const router = useRouter();
 	const theme = useThemeColors();
 	const insets = useStableInsets();
@@ -40,6 +42,8 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 	const conversation = useBotConversation(router, pcId, bot.id, active);
 	const chat = useBotPages(s => s.chats[botKey(pcId, bot.id)]);
 	const [failed, setFailed] = useState(false);
+	/** ここで答えたカード（読み直しでカードが替わる・消えるまで「答えました」を出す）。 */
+	const [answeredKey, setAnsweredKey] = useState<string | undefined>(undefined);
 	const [text, setText] = useState('');
 	const [sending, setSending] = useState(false);
 	const [focused, setFocused] = useState(false);
@@ -69,8 +73,11 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- load は最新の値を読む
 	}, [pcId, bot.id, active, connected, signature]);
 
-	// 作業中と、送った直後は少しずつ読み直す（記録に返事が出るまで State の時刻が動かないことがある）
-	const polling = active && connected && (bot.activity === 'working' || Date.now() - sentAt < AFTER_SEND_MS);
+	// 作業中と、送った直後は少しずつ読み直す（記録に返事が出るまで State の時刻が動かないことがある）。吹き出しで受け取る会話は、
+	// 許可・質問のカードが出た・PC で答えられたのを State の様子では知れないので、開いている間は読み直し続ける
+	const card = cards ? chat?.card : undefined;
+	const watchesCards = cards && chat?.kind === 'structured';
+	const polling = active && connected && (bot.activity === 'working' || watchesCards || Date.now() - sentAt < AFTER_SEND_MS);
 	useEffect(() => {
 		if (!polling) {
 			return undefined;
@@ -98,6 +105,13 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 		const timer = setTimeout(() => setPending(undefined), Math.max(0, pending.at + PENDING_MS - Date.now()));
 		return () => clearTimeout(timer);
 	}, [chat, pending]);
+
+	// 答えたカードが PC で片付いた（替わった・消えた）ら、「答えました」を外す
+	useEffect(() => {
+		if (answeredKey !== undefined && (card === undefined || botChatCardKey(card) !== answeredKey)) {
+			setAnsweredKey(undefined);
+		}
+	}, [card, answeredKey]);
 
 	const trimmed = text.trim();
 	// 許可・質問の答えを待っている会話へは送らない（PC も needs_user で断る。答えはセッションの画面か PC で）
@@ -143,8 +157,11 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 	useShortcutSlot('send', focused ? { send: () => void submit() } : undefined);
 
 	const messages = chat?.messages ?? [];
-	const empty = messages.length === 0 && pending === undefined;
-	const place = waitsForAnswer ? '許可や質問の答えを待っています。セッションの画面か PC で答えてください' : chat !== undefined ? botChatPlaceLine(chat.kind) : undefined;
+	const empty = messages.length === 0 && pending === undefined && card === undefined;
+	const cardWaiting = card !== undefined && answeredKey !== botChatCardKey(card);
+	const place = cardWaiting ? '答えを待っています。下のカードで答えてください'
+		: waitsForAnswer ? '許可や質問の答えを待っています。セッションの画面か PC で答えてください'
+			: chat !== undefined ? botChatPlaceLine(chat.kind) : undefined;
 	const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
 		atBottom.current = botChatNearBottom({ offsetY: contentOffset.y, viewHeight: layoutMeasurement.height, contentHeight: contentSize.height });
@@ -163,6 +180,19 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 		} else if (botChatHasNewBelow(seenRev.current, lastRev)) {
 			// 印は発言が増えたときだけ（送った印が消えて縮んだ・道具の行が書き換わっただけでは出さない）
 			setNewBelow(true);
+		}
+	};
+	// キーボードが出ると、下の入力欄の外枠の余白（keyboardCover）の分だけ一覧が下から縮む。内容の高さは変わらないので
+	// onContentSizeChange は走らない。縮んだときに、一番下に居た・カードの入力欄で書こうとしている（下の入力欄に
+	// フォーカスが無いのにキーボードが出た。会話タブで文を書けるのはこの 2 つだけ）なら一番下へ送り、書いている欄を
+	// キーボードと下の入力欄の上に出す
+	const viewHeight = useRef(0);
+	const onListLayout = (event: LayoutChangeEvent) => {
+		const height = event.nativeEvent.layout.height;
+		const shrank = height < viewHeight.current;
+		viewHeight.current = height;
+		if (shrank && (atBottom.current || (keyboardCover > 0 && !focused && cardWaiting))) {
+			scroll.current?.scrollToEnd({ animated: true });
 		}
 	};
 	const toBottom = () => {
@@ -193,6 +223,7 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 					onScroll={onScroll}
 					scrollEventThrottle={100}
 					onContentSizeChange={onContentSizeChange}
+					onLayout={onListLayout}
 				>
 					{empty ? (
 						<EmptyState
@@ -211,6 +242,9 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 									</View>
 									<Text style={styles.pendingNote}>送りました</Text>
 								</View>
+							) : null}
+							{card !== undefined ? (
+								<BotChatCardView key={botChatCardKey(card)} pcId={pcId} botId={bot.id} card={card} answered={answeredKey === botChatCardKey(card)} onAnswered={setAnsweredKey} disabled={!connected} />
 							) : null}
 						</>
 					)}

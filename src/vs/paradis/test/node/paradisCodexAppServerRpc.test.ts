@@ -182,6 +182,16 @@ rl.on('line', line => {
 		}
 	});
 
+	// app-server が initialize を書く前に終わっていると、書き込みの EPIPE が `exit` より先に届く（Linux の CI で見た）。
+	// それでも終了コード付きの失敗で断る
+	test('reports the exit code of an app-server that exits before initialize is written', async () => {
+		const command = join(root, 'codex-exit-now');
+		writeFileSync(command, '#!/bin/sh\nexit 2\n');
+		chmodSync(command, 0o755);
+		const failure = await paradisStartCodexAppServerRpc(command, process.env, new NullLogService()).then(() => undefined, error => error) as Error & { exitCode?: number };
+		assert.deepStrictEqual({ exited: failure.message.startsWith('codex app-server exited'), exitCode: failure.exitCode }, { exited: true, exitCode: 2 });
+	});
+
 	test('reports the exit code of an app-server that dies during initialize', async () => {
 		const command = fakeCodex(`process.exit(2);`);
 		const failure = await paradisStartCodexAppServerRpc(command, process.env, new NullLogService()).then(() => undefined, error => error) as Error & { exitCode?: number };

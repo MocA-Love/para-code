@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.36',
+		date: '2026-12-03',
+		items: [
+			{
+				icon: 'shield-checkmark-outline',
+				title: '試験中の機能で、Bot の「会話」タブから許可・選択・質問に答えられるようになりました',
+				body: 'PC の吹き出しで受け取っている会話が答えを待つと、会話の下にカードが出ます。「この会話の間は許可」も選べます。PC の Para Code の更新が要ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.35',
 		date: '2026-12-03',
 		items: [

@@ -10,7 +10,13 @@ import {
 	botFaceState,
 	botSendConfirmedChange,
 	botAskFor,
+	botChatAnswerRequest,
+	botChatCardKey,
 	botChatHasNewBelow,
+	botChatPermissionChoiceId,
+	botChatPermissionChoices,
+	botChatQuestionAnswer,
+	botChatQuestionMessages,
 	botChatNearBottom,
 	botChatPendingSeen,
 	botChatPlaceLine,
@@ -18,6 +24,8 @@ import {
 	botComposerAfterSend,
 	botChatSendRequest,
 	botRefusalText,
+	parseBotChatAnswerReply,
+	parseBotChatCard,
 	parseBotChatReply,
 	parseBotChatSendReply,
 	botItemActRequest,
@@ -304,5 +312,49 @@ describe('Bot の会話', () => {
 
 	test('会話タブの「新しい発言」の印は、一番下で見た発言より新しい発言が増えたときだけ', () => {
 		expect([botChatHasNewBelow(10, 10), botChatHasNewBelow(10, 9), botChatHasNewBelow(10, 12), botChatHasNewBelow(undefined, undefined), botChatHasNewBelow(undefined, 3)]).toEqual([false, false, true, false, true]);
+	});
+
+	test('会話タブのカード（bots.chat.cards.v1）: 返事のカードを読み、崩れたカードは出さない。答えは会話の印とカードの id を返し、質問は番号と文だけを送る', () => {
+		const approval = { kind: 'approval', chat: 'c1', id: 'toolu_1', title: 'Bash', choices: [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] };
+		const question = { kind: 'question', chat: 'c1', id: 'structured:2', questions: [{ header: '単位', text: 'どちらで?', options: [{ label: '円' }, { label: 'ドル' }] }, { text: 'どれを?', options: [{ label: 'a' }, { label: 'b' }], multiSelect: true }] };
+		const parsedQuestion = parseBotChatCard(question);
+		expect({
+			reply: parseBotChatReply({ t: 'botChat', kind: 'structured', messages: [], truncated: false, card: approval })?.card,
+			noCard: 'card' in (parseBotChatReply({ t: 'botChat', kind: 'structured', messages: [], truncated: false }) ?? {}),
+			broken: [
+				parseBotChatCard({ ...approval, choices: [] }),
+				parseBotChatCard({ ...approval, choices: [{ id: 'yes', label: '許可', tone: 'loud' }] }),
+				parseBotChatCard({ ...approval, chat: undefined }),
+				parseBotChatCard({ ...question, questions: [{ text: 'q', options: [{}] }] }),
+				parseBotChatCard({ kind: 'other', chat: 'c', id: 'i' }),
+			],
+			messages: parsedQuestion?.kind === 'question' ? botChatQuestionMessages(parsedQuestion).map(message => [message.text, message.header, message.multiSelect, message.questionGroup === botChatCardKey(parsedQuestion), message.questionIndex, message.questionCount]) : undefined,
+			request: botChatAnswerRequest('op', 'bot-1', { chat: 'c1', id: 'toolu_1' }, { kind: 'approval', choice: 'always' }),
+			answers: [
+				botChatQuestionAnswer({ kind: 'option', index: 1 }),
+				botChatQuestionAnswer({ kind: 'multi', indices: [0, 1] }),
+				botChatQuestionAnswer({ kind: 'text', optionCount: 2, text: '自分で書いた答え' }),
+				botChatQuestionAnswer({ kind: 'text', optionCount: 2, text: '  ' }),
+				botChatQuestionAnswer({ kind: 'option', index: 0, notes: 'メモ' }),
+				botChatQuestionAnswer({ kind: 'notes', notes: 'メモ' }),
+			],
+			replies: [parseBotChatAnswerReply({ t: 'botChatAnswer', state: 'answered' }), parseBotChatAnswerReply({ t: 'botChatAnswer' })],
+			gone: botRefusalText('gone'),
+			// 許可のカードの部品は候補の無い `always` を隠すので、別の id で渡して送るときに戻す
+			permission: [botChatPermissionChoices(approval.choices as never).map(choice => choice.id), ['yes', '__bot:session-allow', 'no'].map(botChatPermissionChoiceId)],
+			// カードが替わったら読み直した会話を置き換える（吹き出しが同じでも）
+			sameWithNewCard: botChatSame(parseBotChatReply({ kind: 'structured', messages: [], truncated: false }), parseBotChatReply({ kind: 'structured', messages: [], truncated: false, card: approval })!),
+		}).toEqual({
+			reply: approval,
+			noCard: false,
+			broken: [undefined, undefined, undefined, undefined, undefined],
+			messages: [['どちらで?', '単位', undefined, true, 0, 2], ['どれを?', undefined, true, true, 1, 2]],
+			request: { t: 'botChatAnswer', opId: 'op', botId: 'bot-1', chat: 'c1', id: 'toolu_1', kind: 'approval', choice: 'always' },
+			answers: [{ kind: 'option', index: 1 }, { kind: 'multi', indices: [0, 1] }, { kind: 'text', text: '自分で書いた答え' }, undefined, undefined, undefined],
+			replies: ['answered', undefined],
+			gone: 'もう答えを待っていません。PC かほかの場所で答えたか、会話が終わりました',
+			permission: [['yes', '__bot:session-allow', 'no'], ['yes', 'always', 'no']],
+			sameWithNewCard: false,
+		});
 	});
 });
