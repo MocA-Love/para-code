@@ -4494,7 +4494,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		tailer.readNow();
 		if (request.kind === 'question') {
 			// 質問は答えを文として返すだけ（許可の決めは返さない）。群の id を要求 id にして、答えの口から引けるようにする。
-			// モバイルからは答えを返す口が無いので、PC のチャット表示だけに出す
+			// ペインのセッションの画面（モバイル）からは答えを返す口が無いので、そちらへは出さない。Bot の会話タブは botChat の
+			// card で受け取り、botChatAnswer で同じ口へ答える（bots の paradisBotsMobileRequests.ts）
 			tailer.injectLiveQuestions(request.input, true, request.id);
 			return;
 		}

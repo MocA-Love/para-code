@@ -12,6 +12,7 @@
 // 設定 `paradis.bots.enabled` がオフなら、どの要求も `code: 'disabled'` で断る。書き込みは同じ端末の同じ opId を 2 回当てない。
 
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { hashAsync } from '../../../../base/common/hash.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { ParadisMobileOpResults } from '../../mobileRelay/common/paradisMobileOpResults.js';
@@ -20,7 +21,8 @@ import { paradisBotChangeDetail } from '../browser/paradisBotChangeDetail.js';
 import { paradisApplyBotChange, paradisBotChangeRequest } from '../common/paradisBotManageTools.js';
 import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
 import { IParadisBotsService, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
-import { PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, PARADIS_MOBILE_BOT_FILES, PARADIS_MOBILE_BOT_KINDS, PARADIS_MOBILE_BOT_LIMITS, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotId, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotOpId, paradisMobileBotSuggestion, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../common/paradisBotsMobileProtocol.js';
+import { paradisStructuredQuestionAnswers } from '../common/paradisBotStructuredAnswers.js';
+import { PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, PARADIS_MOBILE_BOT_FILES, PARADIS_MOBILE_BOT_KINDS, PARADIS_MOBILE_BOT_LIMITS, IParadisMobileBotChatCard, paradisMobileBotChatAnswerFor, paradisMobileBotChatCard, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotId, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotOpId, paradisMobileBotSuggestion, paradisParseMobileBotChatAnswer, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../common/paradisBotsMobileProtocol.js';
 
 type Handle = (services: { readonly bots: IParadisBotsService; readonly commands: ICommandService }, request: IParadisMobileRequest, context: IParadisMobileRequestContext) => Promise<void>;
 
@@ -37,6 +39,31 @@ function chatSendRefusal(error: string): string {
 		default:
 			return 'failed';
 	}
+}
+
+/** 会話の身元のトークンから作る、カードの会話の印（トークンそのものはスマホへ送らない）。 */
+async function chatRef(token: string): Promise<string> {
+	return (await hashAsync(`paradis-bot-chat:${token}`)).slice(0, 24);
+}
+
+/**
+ * 会話ごとに、前に写しを読んだ位置（epoch と rev）。会話タブは開いている間 4 秒ごとに読み直すので、2 回目からは位置を渡して
+ * 差分だけを引く（使うのは interaction と pendingQuestions で、どちらも差分の返事にも全部載る）。会話は少ないので数で区切る。
+ */
+const cardCursors = new Map<string, { readonly epoch: string; readonly rev: number }>();
+const CARD_CURSOR_LIMIT = 32;
+
+/** 構造化した会話が今答えを待っているカード（写しを読めなければ undefined）。 */
+async function pendingCard(bots: IParadisBotsService, token: string): Promise<{ readonly card: IParadisMobileBotChatCard | undefined; readonly questions: readonly { readonly text: string; readonly options?: readonly { readonly label: string }[] }[] }> {
+	const view = await bots.structuredChatSource.getAgentChat(token, cardCursors.get(token)).catch(() => undefined);
+	if (view !== undefined) {
+		cardCursors.delete(token);
+		if (cardCursors.size >= CARD_CURSOR_LIMIT) {
+			cardCursors.delete(cardCursors.keys().next().value!);
+		}
+		cardCursors.set(token, { epoch: view.epoch, rev: view.rev });
+	}
+	return { card: paradisMobileBotChatCard(view, await chatRef(token)), questions: view?.pendingQuestions ?? [] };
 }
 
 /** 書き込みの opId ごとの返事（端末と opId の組ごとに 1 回目の返事を覚え、再送には同じ返事を返す）。 */
@@ -222,7 +249,46 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 		}
 		// 起きていても眠っていても、構造化した会話でも、最後の会話の記録のファイルから読む（ターミナルの行が無い会話も読める）
 		const [token, chatPanes, chat] = await Promise.all([bots.structuredChatToken(botId), bots.paneHashesOf(botId, 'chat'), bots.chatHistory(botId)]);
-		context.reply(paradisMobileBotChatReply(paradisMobileBotChatKind(bot, token !== undefined, chatPanes.length > 0), chat));
+		// 構造化した会話が許可・計画の確認・質問の答えを待っていれば、そのカードも載せる（ターミナルの会話のカードはセッションの画面で答える）
+		const card = token !== undefined ? (await pendingCard(bots, token)).card : undefined;
+		context.reply(paradisMobileBotChatReply(paradisMobileBotChatKind(bot, token !== undefined, chatPanes.length > 0), chat, card));
+	},
+	[PARADIS_MOBILE_BOT_KINDS.chatAnswer]: async ({ bots }, request, context) => {
+		const parsed = paradisParseMobileBotChatAnswer(request);
+		if (parsed === undefined) {
+			return refuse(context, 'invalid', 'invalid botChatAnswer');
+		}
+		if (!bots.snapshot.bots.some(candidate => candidate.id === parsed.botId)) {
+			return refuse(context, 'not_found', 'no such bot');
+		}
+		return writeOnce(context, parsed.opId, async context => {
+			// PC の窓で答えるのと同じ口へ渡す（起こさない・ペインを開かない）。今の会話の今のカードと突き合わせ、会話が終わった・
+			// 替わった（前の会話が現れうる間に起こし直したなど）・PC かほかの端末で答えた後なら gone で断る。同時に 2 か所から
+			// 答えても、要求を待っている会話の側が 1 回目だけを受ける
+			const token = await bots.structuredChatToken(parsed.botId);
+			if (token === undefined) {
+				return refuse(context, 'gone', 'the chat is not waiting for this answer');
+			}
+			const { card, questions } = await pendingCard(bots, token);
+			const check = paradisMobileBotChatAnswerFor(card, parsed);
+			if (!check.ok) {
+				return refuse(context, check.code, check.code === 'gone' ? 'the chat is not waiting for this answer' : 'the answer does not fit the card');
+			}
+			let answered: boolean;
+			if (parsed.kind === 'approval') {
+				answered = await bots.structuredChatSource.answerAgentChatApproval(token, parsed.id, parsed.choice).catch(() => false);
+			} else {
+				const record = paradisStructuredQuestionAnswers(questions, parsed.answers);
+				if (record === undefined) {
+					return refuse(context, 'invalid', 'the answer does not fit the card');
+				}
+				answered = await bots.answerStructuredChatQuestion(parsed.botId, token, parsed.id, record).catch(() => false);
+			}
+			if (!answered) {
+				return refuse(context, 'gone', 'the chat is not waiting for this answer');
+			}
+			context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatAnswer, state: 'answered' });
+		});
 	},
 	[PARADIS_MOBILE_BOT_KINDS.chatSend]: async ({ bots, commands }, request, context) => {
 		const parsed = paradisParseMobileBotChatSend(request);
