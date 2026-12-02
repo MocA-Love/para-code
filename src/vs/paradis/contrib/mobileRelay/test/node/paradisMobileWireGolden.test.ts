@@ -137,8 +137,9 @@ suite('ParadisMobileWireGolden', () => {
 		const registry = new ParadisMobileTerminalRegistry('bots-capability-epoch');
 		const advertised = () => {
 			const capabilities = registry.desktopState().capabilities as readonly string[];
-			// 様子の元（bots.status.v1）も一緒に出し入れする
-			return capabilities.includes('bots.page.v1') && capabilities.includes('bots.status.v1') ? true : capabilities.includes('bots.page.v1') || capabilities.includes('bots.status.v1') ? 'half' : false;
+			// 様子の元（bots.status.v1）と定期実行の節（bots.runs.v1）も一緒に出し入れする
+			const bots = ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1'].filter(capability => capabilities.includes(capability)).length;
+			return bots === 3 ? true : bots > 0 ? 'half' : false;
 		};
 		const off = advertised();
 		registry.setBots({ bots: [], botOfToken: () => undefined, panesKey: '' });

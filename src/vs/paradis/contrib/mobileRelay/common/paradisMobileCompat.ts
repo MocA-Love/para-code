@@ -315,6 +315,13 @@ export const ParadisMobileCapability = {
 	 * などを出し、顔を `sleeping` の有無で眠り・止まりに分ける（広告しない古い PC では今までの文と顔のまま）。
 	 */
 	BotsStatus: 'bots.status.v1',
+	/**
+	 * Bot のページの「定期実行」の節（`paradisBotsMobileRuns.ts` / `paradisBotsMobileRunRequests.ts`）。fs の `botRuns`（その Bot の
+	 * 定期実行と一回きりのタイマーの一覧・次の時刻・前の結果）と `botRunAct`（止める・再開する・まだ走っていないタイマーを
+	 * 取りやめる。作る・変える・今すぐ走らせるは PC だけ）。PC だけが広告し、`bots.page.v1` と一緒に出し入れする。アプリは
+	 * 広告している PC でだけ節を出す。
+	 */
+	BotsRuns: 'bots.runs.v1',
 } as const;
 
 /** この PC のビルドが実装している capability。State の `capabilities` で広告する。 */
@@ -383,15 +390,16 @@ export const PARADIS_MOBILE_PC_CAPABILITIES: readonly string[] = [
 	ParadisMobileCapability.AgentLiveAppendV2,
 	ParadisMobileCapability.BotsPage,
 	ParadisMobileCapability.BotsStatus,
+	ParadisMobileCapability.BotsRuns,
 	ParadisMobileCapability.HumanAsk,
 ];
 
 /**
- * State で広告する capability。設定でオン・オフする機能（`bots.page.v1`・`bots.status.v1` は `paradis.bots.enabled`）は、オンの間だけ
+ * State で広告する capability。設定でオン・オフする機能（`bots.page.v1`・`bots.status.v1`・`bots.runs.v1` は `paradis.bots.enabled`）は、オンの間だけ
  * 広告する（オフの PC に Bot の画面を出させない。設定が変わると State が送り直され、広告も変わる）。
  */
 export function paradisMobilePcCapabilities(options: { readonly botsPage: boolean }): readonly string[] {
-	return options.botsPage ? PARADIS_MOBILE_PC_CAPABILITIES : PARADIS_MOBILE_PC_CAPABILITIES.filter(capability => capability !== ParadisMobileCapability.BotsPage && capability !== ParadisMobileCapability.BotsStatus);
+	return options.botsPage ? PARADIS_MOBILE_PC_CAPABILITIES : PARADIS_MOBILE_PC_CAPABILITIES.filter(capability => capability !== ParadisMobileCapability.BotsPage && capability !== ParadisMobileCapability.BotsStatus && capability !== ParadisMobileCapability.BotsRuns);
 }
 
 /** このアプリのビルドが実装している capability。State の要求の `capabilities` で広告する。 */
