@@ -14,7 +14,8 @@ import { IParadisBotItem, paradisBotItemWaitsForOwner } from './paradisBotItems.
 import { IParadisBotUpdateArgs, paradisParseBotUpdateArgs } from './paradisBotManageTools.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
 import type { IParadisBotSleepingChat, IParadisBotSummary } from './paradisBotsApi.js';
-import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
+import type { IParadisAgentApprovalChoice, IParadisAgentChatMessage, IParadisAgentChatView } from '../../agentChat/common/paradisAgentChat.js';
+import type { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
 
 export const PARADIS_MOBILE_BOT_KINDS = Object.freeze({
 	items: 'botItems',
@@ -29,6 +30,8 @@ export const PARADIS_MOBILE_BOT_KINDS = Object.freeze({
 	chat: 'botChat',
 	/** 会話へ文を送る。眠っていれば PC の窓を前に出さずに裏で起こす（`bots.chat.v1`）。 */
 	chatSend: 'botChatSend',
+	/** 構造化した会話の許可・計画の確認・質問のカードに答える（`bots.chat.cards.v1`）。 */
+	chatAnswer: 'botChatAnswer',
 });
 
 export const PARADIS_MOBILE_BOT_LIMITS = Object.freeze({
@@ -44,6 +47,13 @@ export const PARADIS_MOBILE_BOT_LIMITS = Object.freeze({
 	chatText: 6_000,
 	/** スマホから送る文の長さ。 */
 	sendText: 8_000,
+	/** カードの見出し・本文・選択肢の文の長さ（超えた分は切る）。 */
+	cardText: 4_000,
+	/** 質問のカード 1 枚の質問の数・選択肢の数。 */
+	cardQuestions: 10,
+	cardOptions: 20,
+	/** スマホから文で答える質問の答えの長さ。 */
+	answerText: 4_000,
 });
 
 /** スマホで読み書きできる専用フォルダのファイル（SOUL.md は読むだけ。役割の書き換えは botUpdate で確かめてから）。 */
@@ -173,7 +183,7 @@ export function paradisMobileBotChatKind(bot: Pick<IParadisBotSummary, 'sleeping
 	return chatPane ? 'terminal' : 'none';
 }
 
-/** 会話タブへ送る吹き出し 1 つ（本文のほかは表示に要る欄だけ。画像・質問の選択肢はカードの PR で足す）。 */
+/** 会話タブへ送る吹き出し 1 つ（本文のほかは表示に要る欄だけ。画像は送らない。答えを待っている質問の選択肢は返事の `card` で送る）。 */
 export interface IParadisMobileBotChatMessage {
 	readonly rev: number;
 	readonly role: IParadisAgentChatMessage['role'];
@@ -200,8 +210,129 @@ function chatMessage(message: IParadisAgentChatMessage): IParadisMobileBotChatMe
 	};
 }
 
+/**
+ * 構造化した会話が答えを待っているカード（会話の写しの今の interaction。1 度に 1 枚）。`chat` は会話の身元のトークンから作った
+ * 印で、トークンそのものは送らない。要求 id は会話ごとに数え直すので、答えるときに `chat` を返してもらい、今の会話と違えば断る
+ * （前の会話の同じ番号のカードへ答えを渡さない）。
+ * - `approval`: 許可・計画の確認。`choices` は PC が出した選択肢そのまま（「この会話の間は許可」を出せない要求には無い）
+ * - `question`: 質問（AskUserQuestion）。`id` は質問の群
+ */
+export type IParadisMobileBotChatCard =
+	| {
+		readonly kind: 'approval'; readonly chat: string; readonly id: string; readonly title?: string; readonly detail?: string;
+		readonly choices: readonly IParadisAgentApprovalChoice[];
+	}
+	| {
+		readonly kind: 'question'; readonly chat: string; readonly id: string;
+		readonly questions: readonly { readonly header?: string; readonly text: string; readonly options: readonly { readonly label: string; readonly description?: string }[]; readonly multiSelect?: true }[];
+	};
+
+function cut(value: string): string {
+	const limit = PARADIS_MOBILE_BOT_LIMITS.cardText;
+	return value.length > limit ? value.slice(0, limit) : value;
+}
+
+/**
+ * 会話の写し（構造化した会話の `getAgentChat`）から、答えを待っているカードを作る。待っていない・選択肢の無い許可（時間切れ・
+ * PC でしか答えられない）・質問の中身が読めないときは undefined。伏せて答える質問（Codex の `isSecret`）は会話を持つ側が
+ * カードにせずに断るので、ここへは来ない（paradisBotStructuredCodex.ts）。
+ */
+export function paradisMobileBotChatCard(view: Pick<IParadisAgentChatView, 'interaction' | 'pendingQuestions'> | undefined, chat: string): IParadisMobileBotChatCard | undefined {
+	const interaction = view?.interaction ?? null;
+	if (interaction === null) {
+		return undefined;
+	}
+	if (interaction.kind === 'approval') {
+		const choices = interaction.choices ?? [];
+		if (choices.length === 0 || interaction.expired === true || interaction.answerOn === 'pc') {
+			return undefined;
+		}
+		return {
+			kind: 'approval', chat, id: interaction.id,
+			...(interaction.title !== undefined ? { title: cut(interaction.title) } : {}),
+			...(interaction.detail !== undefined ? { detail: cut(interaction.detail) } : {}),
+			choices: choices.map(choice => ({ id: choice.id, label: cut(choice.label), tone: choice.tone })),
+		};
+	}
+	const questions = (view?.pendingQuestions ?? []).filter(message => message.kind === 'question');
+	if (questions.length === 0 || questions.length > PARADIS_MOBILE_BOT_LIMITS.cardQuestions) {
+		return undefined;
+	}
+	return {
+		kind: 'question', chat, id: interaction.id,
+		questions: questions.map(question => ({
+			...(question.header !== undefined ? { header: cut(question.header) } : {}),
+			text: cut(question.text),
+			options: (question.options ?? []).slice(0, PARADIS_MOBILE_BOT_LIMITS.cardOptions).map(option => ({ label: cut(option.label), ...(option.description !== undefined ? { description: cut(option.description) } : {}) })),
+			...(question.multiSelect === true ? { multiSelect: true } : {}),
+		})),
+	};
+}
+
+/** botChatAnswer の要求（答えの中身の検めは {@link paradisMobileBotChatAnswerFor} で今のカードと突き合わせて行う）。 */
+export type IParadisMobileBotChatAnswer = { readonly opId: string; readonly botId: string; readonly chat: string; readonly id: string } & (
+	| { readonly kind: 'approval'; readonly choice: string }
+	| { readonly kind: 'question'; readonly answers: readonly ParadisAgentQuestionAnswer[] }
+);
+
+function questionAnswer(value: unknown): ParadisAgentQuestionAnswer | undefined {
+	if (typeof value !== 'object' || value === null) {
+		return undefined;
+	}
+	const answer = value as Record<string, unknown>;
+	const index = (candidate: unknown) => typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 0 && candidate < PARADIS_MOBILE_BOT_LIMITS.cardOptions;
+	if (answer.kind === 'option' && index(answer.index)) {
+		return { kind: 'option', index: answer.index as number };
+	}
+	if (answer.kind === 'multi' && Array.isArray(answer.indices) && answer.indices.length > 0 && answer.indices.length <= PARADIS_MOBILE_BOT_LIMITS.cardOptions && answer.indices.every(index)) {
+		return { kind: 'multi', indices: [...new Set(answer.indices as number[])] };
+	}
+	const body = text(answer.text, PARADIS_MOBILE_BOT_LIMITS.answerText);
+	if (answer.kind === 'text' && body !== undefined && body.trim().length > 0) {
+		return { kind: 'text', optionCount: 0, text: body };
+	}
+	return undefined;
+}
+
+/** botChatAnswer の要求の形を検める。 */
+export function paradisParseMobileBotChatAnswer(request: Record<string, unknown>): IParadisMobileBotChatAnswer | undefined {
+	const opId = paradisMobileBotOpId(request.opId);
+	const botId = paradisMobileBotId(request.botId);
+	const chat = paradisMobileBotId(request.chat);
+	const id = paradisMobileBotId(request.id);
+	if (opId === undefined || botId === undefined || chat === undefined || id === undefined) {
+		return undefined;
+	}
+	if (request.kind === 'approval') {
+		const choice = paradisMobileBotId(request.choice);
+		return choice !== undefined ? { opId, botId, chat, id, kind: 'approval', choice } : undefined;
+	}
+	if (request.kind === 'question' && Array.isArray(request.answers) && request.answers.length > 0 && request.answers.length <= PARADIS_MOBILE_BOT_LIMITS.cardQuestions) {
+		const answers = request.answers.map(questionAnswer);
+		return answers.every(answer => answer !== undefined) ? { opId, botId, chat, id, kind: 'question', answers: answers as ParadisAgentQuestionAnswer[] } : undefined;
+	}
+	return undefined;
+}
+
+/**
+ * 答えを今のカードと突き合わせる。会話が違う（前の会話のカード）・カードが替わった・もう待っていない・PC が出していない選択肢
+ * （「この会話の間は許可」を出せない要求への `always` など）・質問の数が合わないときは undefined（`gone` か `invalid` で断る）。
+ */
+export function paradisMobileBotChatAnswerFor(card: IParadisMobileBotChatCard | undefined, answer: IParadisMobileBotChatAnswer): { readonly ok: true } | { readonly ok: false; readonly code: 'gone' | 'invalid' } {
+	if (card === undefined || card.chat !== answer.chat || card.id !== answer.id) {
+		return { ok: false, code: 'gone' };
+	}
+	if (card.kind !== answer.kind) {
+		return { ok: false, code: 'gone' };
+	}
+	if (answer.kind === 'approval') {
+		return card.kind === 'approval' && card.choices.some(choice => choice.id === answer.choice) ? { ok: true } : { ok: false, code: 'invalid' };
+	}
+	return card.kind === 'question' && card.questions.length === answer.answers.length ? { ok: true } : { ok: false, code: 'invalid' };
+}
+
 /** botChat の返事（会話の id・記録のパス・ペインのトークンは載せない）。考え中（thinking）の吹き出しは送らない。 */
-export function paradisMobileBotChatReply(kind: ParadisMobileBotChatKind, chat: IParadisBotSleepingChat | undefined): { readonly t: string; readonly kind: ParadisMobileBotChatKind; readonly messages: readonly IParadisMobileBotChatMessage[]; readonly truncated: boolean; readonly unreadable?: true } {
+export function paradisMobileBotChatReply(kind: ParadisMobileBotChatKind, chat: IParadisBotSleepingChat | undefined, card?: IParadisMobileBotChatCard): { readonly t: string; readonly kind: ParadisMobileBotChatKind; readonly messages: readonly IParadisMobileBotChatMessage[]; readonly truncated: boolean; readonly unreadable?: true; readonly card?: IParadisMobileBotChatCard } {
 	const shown = (chat?.messages ?? []).filter(message => message.kind !== 'thinking');
 	const limit = PARADIS_MOBILE_BOT_LIMITS.chatMessages;
 	return {
@@ -210,6 +341,7 @@ export function paradisMobileBotChatReply(kind: ParadisMobileBotChatKind, chat: 
 		messages: shown.slice(-limit).map(chatMessage),
 		truncated: (chat?.truncated ?? false) || shown.length > limit,
 		...(chat?.unreadable === true ? { unreadable: true } : {}),
+		...(card !== undefined ? { card } : {}),
 	};
 }
 

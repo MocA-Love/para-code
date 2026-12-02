@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisBotItem } from '../../common/paradisBotItems.js';
-import { PARADIS_MOBILE_BOT_LIMITS, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotSuggestion, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../../common/paradisBotsMobileProtocol.js';
+import { PARADIS_MOBILE_BOT_LIMITS, paradisMobileBotChatAnswerFor, paradisMobileBotChatCard, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotSuggestion, paradisParseMobileBotChatAnswer, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../../common/paradisBotsMobileProtocol.js';
 
 const ITEM: IParadisBotItem = {
 	uid: 'u1', number: 42, botId: 'b', title: 'Safari でログインが切れる', status: 'needs_you',
@@ -124,5 +124,72 @@ suite('Paradis bots mobile protocol', () => {
 			paradisParseMobileBotChatSend({ opId: 'o', botId: 'b', text: 'x'.repeat(PARADIS_MOBILE_BOT_LIMITS.sendText + 1) }),
 			paradisParseMobileBotChatSend({ opId: 'o', botId: 'b', text: 'a\0b' }),
 		], [{ opId: 'o', botId: 'b', text }, undefined, undefined, undefined, undefined]);
+	});
+
+	test('カード: 許可は PC の選択肢のまま（「この会話の間は許可」を出せない要求には無い）、時間切れ・PC でしか答えられない許可と待っていない会話は出さない。質問は群の質問と選択肢', () => {
+		const approval = (choices: { id: string; label: string; tone: 'approve' | 'deny' }[], extra: object = {}) => paradisMobileBotChatCard({ interaction: { kind: 'approval', id: 'toolu_1', title: 'Bash', detail: 'npm test', choices, ...extra } }, 'ref');
+		const always = [{ id: 'yes', label: '今回だけ許可', tone: 'approve' as const }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' as const }, { id: 'no', label: '拒否', tone: 'deny' as const }];
+		const plain = [{ id: 'yes', label: '許可', tone: 'approve' as const }, { id: 'no', label: '拒否', tone: 'deny' as const }];
+		assert.deepStrictEqual({
+			always: approval(always),
+			grantRoot: ((card => card?.kind === 'approval' ? card.choices.map(choice => choice.id) : undefined)(approval(plain))),
+			expired: approval([], { expired: true }),
+			pcOnly: approval(plain, { answerOn: 'pc' }),
+			none: paradisMobileBotChatCard({ interaction: null }, 'ref'),
+			unread: paradisMobileBotChatCard(undefined, 'ref'),
+			question: paradisMobileBotChatCard({
+				interaction: { kind: 'question', id: 'structured:2' },
+				pendingQuestions: [
+					{ rev: 1, role: 'assistant', kind: 'question', text: 'どちらで?', header: '方式', options: [{ label: 'A', description: '速い' }, { label: 'B' }], questionGroup: 'structured:2' },
+					{ rev: 2, role: 'assistant', kind: 'question', text: 'どれを?', options: [{ label: 'x' }, { label: 'y' }], multiSelect: true, questionGroup: 'structured:2' },
+				],
+			}, 'ref'),
+		}, {
+			always: { kind: 'approval', chat: 'ref', id: 'toolu_1', title: 'Bash', detail: 'npm test', choices: always },
+			grantRoot: ['yes', 'no'],
+			expired: undefined,
+			pcOnly: undefined,
+			none: undefined,
+			unread: undefined,
+			question: {
+				kind: 'question', chat: 'ref', id: 'structured:2', questions: [
+					{ header: '方式', text: 'どちらで?', options: [{ label: 'A', description: '速い' }, { label: 'B' }] },
+					{ text: 'どれを?', options: [{ label: 'x' }, { label: 'y' }], multiSelect: true },
+				],
+			},
+		});
+	});
+
+	test('カードへの答え: 形を検め、前の会話のカード・替わったカード・出していない選択肢・質問の数の違いは断る', () => {
+		const card = paradisMobileBotChatCard({ interaction: { kind: 'approval', id: 'toolu_1', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] } }, 'ref');
+		const question = paradisMobileBotChatCard({ interaction: { kind: 'question', id: 'structured:2' }, pendingQuestions: [{ rev: 1, role: 'assistant', kind: 'question', text: 'q', options: [{ label: 'A' }] }] }, 'ref');
+		const answer = (body: Record<string, unknown>) => paradisParseMobileBotChatAnswer({ opId: 'o', botId: 'b', chat: 'ref', id: 'toolu_1', kind: 'approval', choice: 'yes', ...body });
+		const check = (target: typeof card, body: Record<string, unknown>) => {
+			const parsed = answer(body);
+			return parsed === undefined ? 'malformed' : paradisMobileBotChatAnswerFor(target, parsed);
+		};
+		assert.deepStrictEqual([
+			check(card, {}),
+			check(card, { chat: 'old' }),
+			check(card, { id: 'toolu_0' }),
+			check(card, { choice: 'always' }),
+			check(undefined, {}),
+			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'text', text: '自分で書いた答え' }] }),
+			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'option', index: 0 }, { kind: 'option', index: 0 }] }),
+			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'text', text: 'a\0b' }] }),
+			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'multi', indices: [] }] }),
+			check(card, { opId: undefined }),
+		], [
+			{ ok: true },
+			{ ok: false, code: 'gone' },
+			{ ok: false, code: 'gone' },
+			{ ok: false, code: 'invalid' },
+			{ ok: false, code: 'gone' },
+			{ ok: true },
+			{ ok: false, code: 'invalid' },
+			'malformed',
+			'malformed',
+			'malformed',
+		]);
 	});
 });

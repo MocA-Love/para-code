@@ -30,7 +30,24 @@ suite('Paradis bots mobile requests', () => {
 		const files = new Map<string, string>([['MEMORY.md', '# Memory\n']]);
 		const failUpdate = { value: false };
 		const chat = { structuredToken: undefined as string | undefined, structuredSends: true, open: { ok: true, state: 'started' } as object };
+		// 構造化した会話の写し（今の interaction）と、答えの口が受ける答え（1 回目だけ受ける。会話を持つ側と同じ）
+		const view = { current: undefined as object | undefined, accepts: true };
 		const bots = {
+			structuredChatSource: {
+				getAgentChat: async () => view.current,
+				answerAgentChatApproval: async (token: string, id: string, choice: string) => {
+					calls.push(`approval ${token} ${id} ${choice}`);
+					const accepted = view.accepts;
+					view.accepts = false;
+					return accepted;
+				},
+			},
+			answerStructuredChatQuestion: async (bot: string, token: string, id: string, answers: object) => {
+				calls.push(`question ${bot} ${token} ${id} ${JSON.stringify(answers)}`);
+				const accepted = view.accepts;
+				view.accepts = false;
+				return accepted;
+			},
 			structuredChatToken: async () => chat.structuredToken,
 			paneHashesOf: async () => ['hash'],
 			sendStructuredChat: async (_bot: string, text: string) => { calls.push(`structured ${text}`); return chat.structuredSends; },
@@ -60,7 +77,7 @@ suite('Paradis bots mobile requests', () => {
 		const send = async (kind: string, body: Record<string, unknown>) => {
 			await paradisCreateMobileBotHandler(kind, PARADIS_MOBILE_BOT_HANDLERS[kind]).handle(accessor, { t: kind, id: 'r', ...body } as IParadisMobileRequest, context);
 		};
-		return { send, replies, calls, files, failUpdate, chat, bots: bots as unknown as { snapshot: { bots: IParadisBotSummary[] } } };
+		return { send, replies, calls, files, failUpdate, chat, view, bots: bots as unknown as { snapshot: { bots: IParadisBotSummary[] } } };
 	}
 
 	test('設定がオフならどの要求も断る', async () => {
@@ -173,6 +190,51 @@ suite('Paradis bots mobile requests', () => {
 				'structured 構造化へ', 'owner bot-1',
 				'open bot-1 true {"prompt":"別の窓","hidden":true}',
 			],
+		]);
+	});
+
+	test('カードに答える: 会話の写しの今のカードを返事に載せ（トークンは送らない）、答えは PC の窓と同じ口へ渡す。前の会話のカード・答え済み・会話が終わった・出していない選択肢は断り、同じ opId は 2 回当てない', async () => {
+		const { send, replies, calls, chat, view } = setup();
+		const choices = [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }];
+		view.current = { interaction: { kind: 'approval', id: 'toolu_1', title: 'Bash', choices } };
+		// 構造化した会話が開いていなければカードは無い
+		await send('botChat', { botId: 'bot-1' });
+		chat.structuredToken = 'token-A';
+		await send('botChat', { botId: 'bot-1' });
+		const card = (replies[1] as { card: { chat: string } }).card;
+		const answer = (body: object) => send('botChatAnswer', { botId: 'bot-1', chat: card.chat, id: 'toolu_1', kind: 'approval', choice: 'always', ...body });
+		await answer({ opId: 'card-a1' });
+		// 再送は同じ返事で、口へは 2 回渡さない
+		await answer({ opId: 'card-a1' });
+		// PC で先に答えた（口が受けない）
+		await answer({ opId: 'card-a2' });
+		await answer({ opId: 'card-a3', choice: 'maybe' });
+		// 会話が替わった（同じ id でも前の会話の印）
+		chat.structuredToken = 'token-B';
+		view.accepts = true;
+		await answer({ opId: 'card-a4' });
+		chat.structuredToken = undefined;
+		await answer({ opId: 'card-a5' });
+		// 質問: PC の写しの質問の文で答えの組を作る
+		chat.structuredToken = 'token-A';
+		view.current = { interaction: { kind: 'question', id: 'structured:3' }, pendingQuestions: [{ rev: 1, role: 'assistant', kind: 'question', text: 'どちらで?', options: [{ label: 'A' }, { label: 'B' }] }] };
+		await send('botChatAnswer', { botId: 'bot-1', chat: card.chat, id: 'structured:3', kind: 'question', answers: [{ kind: 'option', index: 1 }], opId: 'card-q1' });
+		await send('botChatAnswer', { botId: 'bot-1', chat: card.chat, id: 'structured:3', kind: 'question', answers: [{ kind: 'option', index: 5 }], opId: 'card-q2' });
+		assert.deepStrictEqual([replies.map(reply => (reply as { card?: unknown }).card ?? reply), card.chat.includes('token'), calls], [
+			[
+				{ t: 'botChat', kind: 'terminal', messages: [{ rev: 1, role: 'assistant', kind: 'text', text: '前の返事' }], truncated: false },
+				{ kind: 'approval', chat: card.chat, id: 'toolu_1', title: 'Bash', choices },
+				{ t: 'botChatAnswer', state: 'answered' },
+				{ t: 'botChatAnswer', state: 'answered', duplicate: true },
+				{ error: 'the chat is not waiting for this answer', code: 'gone' },
+				{ error: 'the answer does not fit the card', code: 'invalid' },
+				{ error: 'the chat is not waiting for this answer', code: 'gone' },
+				{ error: 'the chat is not waiting for this answer', code: 'gone' },
+				{ t: 'botChatAnswer', state: 'answered' },
+				{ error: 'the answer does not fit the card', code: 'invalid' },
+			],
+			false,
+			['approval token-A toolu_1 always', 'approval token-A toolu_1 always', 'question bot-1 token-A structured:3 {"どちらで?":"B"}'],
 		]);
 	});
 });
