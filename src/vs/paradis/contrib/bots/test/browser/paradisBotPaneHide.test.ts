@@ -12,7 +12,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { EditorCloseContext } from '../../../../../workbench/common/editor.js';
 import { ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { PARADIS_BOT_GREETING_PROMPT, paradisBotFirstPrompt } from '../../common/paradisBotTools.js';
-import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisBotOwnerSubmitted, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisDisposeBotPane, paradisIsBotPaneHidden, paradisMarkBotPaneHidden, paradisResetBotPaneHideForTest, paradisShowHiddenBotPane } from '../../browser/paradisBotPaneHide.js';
+import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisBotOwnerSubmitted, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisDisposeBotPane, paradisHideBotPane, paradisIsBotPaneHidden, paradisMarkBotPaneHidden, paradisResetBotPaneHideForTest, paradisShowHiddenBotPane } from '../../browser/paradisBotPaneHide.js';
 import { paradisBotOwnerSpokeInput, paradisBotTypeByParaCode } from '../../browser/paradisBotParaCodeInput.js';
 import { paradisAddTerminalHiddenOnClose, paradisResetTerminalHiddenOnCloseForTest, paradisTerminalEditorsHideOnClose } from '../../../workspaceSwitch/browser/paradisTerminalHideOnClose.js';
 
@@ -54,6 +54,20 @@ suite('Paradis bot pane hide on close', () => {
 		const first = await paradisShowHiddenBotPane(terminalService, shown);
 		const second = await paradisShowHiddenBotPane(terminalService, shown);
 		assert.deepStrictEqual({ first, second, backgrounds, endedHidden: paradisIsBotPaneHidden(4) }, { first: true, second: false, backgrounds: [3], endedHidden: false });
+	});
+
+	test('スマホから起こしたペインは今のスペースのタブにせず裏に回し（エディタのタブへは開かない）、Bot を開けばタブへ戻す。終わったペインは触らない', async () => {
+		const woken = fakeInstance(7);
+		const ended = { ...fakeInstance(8), isDisposed: true } as ITerminalInstance;
+		const calls: string[] = [];
+		const terminalService = {
+			moveToBackground: (instance: ITerminalInstance) => { calls.push(`background ${instance.instanceId}`); },
+			showBackgroundTerminal: async (instance: ITerminalInstance) => { calls.push(`show ${instance.instanceId}`); },
+		} as Pick<ITerminalService, 'moveToBackground' | 'showBackgroundTerminal'>;
+		const hidden = [paradisHideBotPane(terminalService, woken), paradisHideBotPane(terminalService, ended)];
+		const hiddenNow = paradisIsBotPaneHidden(7);
+		const shown = await paradisShowHiddenBotPane(terminalService, woken);
+		assert.deepStrictEqual({ hidden, hiddenNow, shown, calls }, { hidden: [true, false], hiddenNow: true, shown: true, calls: ['background 7', 'show 7'] });
 	});
 
 	test('閉じても止めずに隠すのは、利用者が閉じた Bot の会話のタブだけ（スペースの切り替え・置き換え・終了の途中・ほかのターミナルは触らない）', () => {

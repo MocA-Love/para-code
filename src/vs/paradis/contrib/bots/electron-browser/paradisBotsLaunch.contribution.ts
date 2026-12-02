@@ -56,7 +56,7 @@ import { ParadisBotSleepingChatEditorInput } from '../browser/paradisBotSleeping
 import '../browser/paradisBotSleepingChatEditor.contribution.js';
 import { IParadisBotChangeRequest, paradisApplyBotChange } from '../common/paradisBotManageTools.js';
 import { paradisBotFirstPrompt } from '../common/paradisBotTools.js';
-import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisDisposeBotPane, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisHiddenBotPanes, paradisMarkBotPaneHidden } from '../browser/paradisBotPaneHide.js';
+import { paradisBotDraftAfterInput, paradisBotHasDraft, paradisDisposeBotPane, paradisBotPaneHidesOnClose, paradisBotPaneIdleStopAllowed, paradisHiddenBotPanes, paradisHideBotPane, paradisMarkBotPaneHidden } from '../browser/paradisBotPaneHide.js';
 import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
 import { paradisClaudeComposerState } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { paradisCodexComposerState } from '../../mobileRelay/electron-browser/paradisCodexAutoContinueWindow.js';
@@ -109,6 +109,11 @@ export interface IParadisOpenBotOptions {
 	readonly prompt?: string;
 	/** 構造化した会話を選んだ Bot でも、今のターミナルの経路で起こす（ターミナルへ移す・構造化した会話が落ちて戻す）。 */
 	readonly terminal?: boolean;
+	/**
+	 * 起動したペインを、どのスペースのタブにもせず裏に回す（スマホから起こしたとき。今のスペースのタブを増やさず、切り替えず、
+	 * 前に出さない）。Bot を開けばエディタのタブへ戻る。`fromAgent` と一緒に使う。
+	 */
+	readonly hidden?: boolean;
 }
 
 /**
@@ -248,6 +253,13 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 			// 会話は吹き出しで見せる（会話が見つかる前から。最初の挨拶・続けた会話もそのまま吹き出しに出る）。ターミナルは裏に持つ。
 			// 利用者がこの Bot でターミナルを選んでいたら、控えるだけでターミナルのまま見せる（Bot のページの見出しで選んだ表示）
 			agentChatService.pinChatMode(outcome.terminal.instanceId, !fromAgent, paradisBotLaunchShowsChat(storageService.get(PARADIS_BOT_VIEWS_STORAGE_KEY, StorageScope.APPLICATION), botId));
+			// スマホから起こした: タブは今のスペースに残さず裏に回す（PC の画面は何も変えない。Bot を開けば戻る）
+			if (options.hidden === true) {
+				const instance = findInstance(terminalService, terminalGroupService, outcome.terminal.instanceId);
+				if (instance !== undefined) {
+					paradisHideBotPane(terminalService, instance);
+				}
+			}
 		}
 		if (!outcome.ok) {
 			return { ok: false, error: outcome.reason === 'refused' ? 'Para Code could not connect the terminal to the bot. Try again.' : 'Para Code could not start the terminal for the bot.' };

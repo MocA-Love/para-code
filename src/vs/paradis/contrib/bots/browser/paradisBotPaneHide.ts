@@ -133,6 +133,19 @@ export async function paradisShowHiddenBotPane(terminalService: Pick<ITerminalSe
 	return true;
 }
 
+/**
+ * 起動したばかりの Bot の会話のペインを、どのスペースのタブにもせず裏に回す（スマホから起こしたとき。今のスペースのタブを
+ * 増やさず、スペースも切り替えない）。閉じて裏に回したペインと同じ扱いなので、Bot を開くとエディタのタブへ戻る。
+ */
+export function paradisHideBotPane(terminalService: Pick<ITerminalService, 'moveToBackground'>, instance: ITerminalInstance): boolean {
+	if (instance.isDisposed) {
+		return false;
+	}
+	terminalService.moveToBackground(instance);
+	paradisMarkBotPaneHidden(instance);
+	return true;
+}
+
 /** テスト用に台帳を空にする。 */
 export function paradisResetBotPaneHideForTest(): void {
 	for (const instanceId of [...hiddenPanes.keys()]) {

@@ -248,9 +248,10 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 			if (bot.halt?.kind === 'needsUser') {
 				return refuse(context, 'needs_user', 'the bot is waiting for an answer to a permission or a question');
 			}
-			// このウィンドウの会話のペインへ送るか、眠っていれば続きとして起こす。エージェントの道具の start_bot と同じく、PC の窓を
-			// 前に出さず、ペインのスペースへ切り替えず、利用者の入力を奪わない裏のタブで起こす（設計の D3）
-			const result = await instantiation.invokeFunction(paradisOpenBot, parsed.botId, true, { prompt: parsed.text });
+			// このウィンドウの会話のペインへ送るか、眠っていれば続きとして起こす。PC の窓を前に出さず、スペースを切り替えず、
+			// 起動したペインは今のスペースのタブにもせず裏に回す（設計の D3。Bot はどのスペースにも属さないので、開いたときに
+			// 今のスペースへ出る）。生きているペインへは、今ある場所のまま送る
+			const result = await instantiation.invokeFunction(paradisOpenBot, parsed.botId, true, { prompt: parsed.text, hidden: true });
 			if (!result.ok) {
 				return refuse(context, chatSendRefusal(result.error), result.error);
 			}
