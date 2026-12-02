@@ -58,7 +58,7 @@ import { IParadisBotGithubView, PARADIS_BOT_GITHUB_OFF_VIEW } from '../common/pa
 import { IParadisBotLaunch, IParadisBotLaunchOptions, IParadisBotRevealRequest, IParadisBotSleepingChat, IParadisBotsSnapshot, IParadisBotStopRequest, ParadisBotPanePurpose, ParadisBotsServiceResult, paradisBotSummary } from '../common/paradisBotsApi.js';
 import { IParadisAgentCommandTemplate, paradisResolveAgentLaunchFlags } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { IParadisBotMemoryTidyDiff, paradisBotMemoryLineCount, paradisBotTidiedMemoryProblem, paradisBotTidyShrinkProblem } from '../common/paradisBotMemoryTidy.js';
-import { IParadisBotItemAddArgs, paradisBotLaunchApprovalFlags, paradisBotResumeArgs, ParadisCodexBrowserRegistration, paradisBotPatrolLaunchArgs, ParadisBotPatrolLaunchContext, paradisBotPatrolSupported, paradisBotTaskFolderKey, paradisBotTaskLaunchArgs, paradisBotTidyLaunchArgs, paradisBotPatrolTemplateRefusal } from '../common/paradisBotTools.js';
+import { IParadisBotItemAddArgs, paradisBotChatCodexConfigValues, paradisBotLaunchApprovalFlags, paradisBotResumeArgs, ParadisCodexBrowserRegistration, paradisBotPatrolLaunchArgs, ParadisBotPatrolLaunchContext, paradisBotPatrolSupported, paradisBotTaskFolderKey, paradisBotTaskLaunchArgs, paradisBotTidyLaunchArgs, paradisBotPatrolTemplateRefusal } from '../common/paradisBotTools.js';
 import { PARADIS_READ_ONLY_MCP_TOOL_NAMES } from '../../agentBrowser/common/paradisMcpReadOnlyTools.js';
 import { ParadisBotPatrolGateState } from '../../scheduledRuns/common/paradisScheduledRunBotPatrol.js';
 import type { ParadisBotTaskTools } from '../../scheduledRuns/common/paradisScheduledRuns.js';
@@ -1313,6 +1313,12 @@ export class ParadisBotsService extends Disposable {
 		if (bot !== undefined) {
 			this.panes.rememberChatSession(botId, bot.agent, sessionId, this.now());
 		}
+	}
+
+	/** Codex の構造化した会話に `-c` で渡す設定（ターミナルの経路の会話と同じ値。para-browser の登録の様子を読んでから決める）。 */
+	async codexChatConfigValues(): Promise<readonly string[]> {
+		const browser = this.codexBrowserRegistration !== undefined ? await this.codexBrowserRegistration().catch(() => undefined) : undefined;
+		return paradisBotChatCodexConfigValues(browser?.registration, browser?.url);
 	}
 
 	/** その Bot の最後の会話（構造化した会話を同じ id で続けるのに使う）。 */

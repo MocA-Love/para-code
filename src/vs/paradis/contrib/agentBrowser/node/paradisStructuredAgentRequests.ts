@@ -37,7 +37,7 @@ export interface IParadisStructuredAgentRequest {
 /** 構造化した会話の記録（{@link ParadisStructuredAgentRequests.publishSession}）。 */
 export interface IParadisStructuredAgentSession {
 	readonly token: string;
-	readonly agent: 'claude';
+	readonly agent: 'claude' | 'codex';
 	readonly sessionId: string;
 	readonly transcriptPath: string;
 }

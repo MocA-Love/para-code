@@ -145,8 +145,8 @@ export class ParadisBotSettingsPanel {
 			help.textContent = githubStatus.text;
 			help.classList.toggle('attention', githubStatus.attention);
 		}
-		// 構造化した会話（試験中・既定オフ。Claude Code の Bot だけ。paradisBotStructuredChats.ts）。オンにするときだけ確かめる
-		if (bot.agent === 'claude') {
+		// 構造化した会話（試験中・既定オフ。Claude Code・Codex の Bot だけ。paradisBotStructuredChats.ts）。オンにするときだけ確かめる
+		if (bot.agent === 'claude' || bot.agent === 'codex') {
 			const structuredValue = row(localize('paradis.botPage.settings.structuredChat', "構造化した会話"), true);
 			structuredValue.previousElementSibling?.classList.toggle('switch', true);
 			// この版で使えない（配布版は Agent SDK を持たない。Q695）ときは押せなくする。オンのまま残っていれば切るのだけは許す
@@ -155,7 +155,9 @@ export class ParadisBotSettingsPanel {
 			store.add(structured.onDidChange(checked => void this.setStructuredChat(bot, checked)));
 			const help = DOM.append(structuredValue, $('.paradis-bot-settings-help'));
 			help.textContent = available
-				? localize('paradis.botPage.settings.structuredChatHelp', "試験中（Claude Code の規約の確認が済むまで）。許可・選択・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
+				? bot.agent === 'codex'
+					? localize('paradis.botPage.settings.structuredChatHelpCodex', "試験中（Codex の規約の確認が済むまで）。許可・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
+					: localize('paradis.botPage.settings.structuredChatHelp', "試験中（Claude Code の規約の確認が済むまで）。許可・選択・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
 				: localize('paradis.botPage.settings.structuredChatUnavailable', "この版では使えません（試験中の機能で、今は開発版だけで動きます）");
 		}
 
@@ -279,7 +281,9 @@ export class ParadisBotSettingsPanel {
 		if (on) {
 			const { confirmed } = await this.services.paradisDialogService.confirm({
 				message: localize('paradis.botPage.settings.structuredChatConfirm', "Bot「{0}」の会話を構造化して受け取りますか?", bot.name),
-				detail: localize('paradis.botPage.settings.structuredChatConfirmDetail', "試験中の機能です。Para Code が利用者の Claude Code を Agent SDK で起こし、許可・選択・質問を吹き出しのカードで受け取ります。Claude Code の規約でこの使い方が認められるかの確認が済むまでは試験としてお使いください。「この会話の間は許可」はその会話の間だけ効き、設定ファイルには残りません。"),
+				detail: bot.agent === 'codex'
+					? localize('paradis.botPage.settings.structuredChatConfirmDetailCodex', "試験中の機能です。Para Code が利用者の Codex を Bot ごとの app-server で起こし、許可・質問を吹き出しのカードで受け取ります。Codex の規約でこの使い方が認められるかの確認が済むまでは試験としてお使いください。「この会話の間は許可」はその会話の間だけ効き、設定ファイルには残りません。")
+					: localize('paradis.botPage.settings.structuredChatConfirmDetail', "試験中の機能です。Para Code が利用者の Claude Code を Agent SDK で起こし、許可・選択・質問を吹き出しのカードで受け取ります。Claude Code の規約でこの使い方が認められるかの確認が済むまでは試験としてお使いください。「この会話の間は許可」はその会話の間だけ効き、設定ファイルには残りません。"),
 				primaryButton: localize('paradis.botPage.settings.structuredChatConfirmAction', "構造化して受け取る"),
 			});
 			if (!confirmed) {
