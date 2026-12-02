@@ -159,6 +159,10 @@ export class ParadisBotSettingsPanel {
 					? localize('paradis.botPage.settings.structuredChatHelpCodex', "試験中（Codex の規約の確認が済むまで）。許可・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
 					: localize('paradis.botPage.settings.structuredChatHelp', "試験中（Claude Code の規約の確認が済むまで）。許可・選択・質問をターミナルではなく吹き出しのカードで受け取ります。次に会話を起こしたときから効きます")
 				: localize('paradis.botPage.settings.structuredChatUnavailable', "この版では使えません（試験中の機能で、今は開発版だけで動きます）");
+			if (available && bot.structuredChatFollowsDefault === true && bot.structuredChat === true) {
+				// 全体の既定で吹き出しになっている（この Bot では決めていない）
+				help.textContent = localize('paradis.botPage.settings.structuredChatByDefault', "{0}（全体の既定でオンになっています。切るとこの Bot だけ吹き出しをやめます）", help.textContent);
+			}
 		}
 
 		const colors = DOM.append(row(localize('paradis.botPage.settings.color', "色")), $('.paradis-bot-settings-swatches'));
@@ -287,6 +291,11 @@ export class ParadisBotSettingsPanel {
 				primaryButton: localize('paradis.botPage.settings.structuredChatConfirmAction', "構造化して受け取る"),
 			});
 			if (!confirmed) {
+				this.rerender();
+				return;
+			}
+			// この Bot への承認を記録する（記録の無い Bot は、欄があっても構造化しない。全体の既定への同意にはしない。#1300 のレビュー）
+			if (!await this.services.botsService.grantStructuredChatBotConsent(bot.id).catch(() => false)) {
 				this.rerender();
 				return;
 			}

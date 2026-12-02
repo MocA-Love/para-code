@@ -128,6 +128,8 @@ suite('Paradis bot structured Claude chats', () => {
 		assert.ok(created.ok);
 		const botId = created.value.id;
 		if (options.structured !== false) {
+			// 利用者が Bot の設定のスイッチで確かめて入れたのと同じ（同意の記録と欄）
+			assert.ok(await service.grantStructuredChatBotConsent(botId));
 			assert.ok((await service.updateBot(botId, { structuredChat: true })).ok);
 		}
 		const sdk = new FakeSdk();

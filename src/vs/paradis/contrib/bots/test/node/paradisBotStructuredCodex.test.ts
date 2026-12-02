@@ -29,6 +29,8 @@ import { ParadisProcessTreeKiller, paradisDescendantsOf, paradisListProcesses, p
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisStructuredCodexSession, paradisCodexThreadOf, paradisStructuredCodexModelOptions, paradisStructuredCodexPolicy } from '../../node/paradisBotStructuredCodex.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
+import { EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE, IParadisBotStructuredConsentState, paradisBotStructuredChatDefault, paradisBotStructuredChatOn } from '../../common/paradisBots.js';
+import { paradisBotStructuredConsentMissing } from '../../common/paradisBotStructuredConsent.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
 
 type Json = Record<string, unknown>;
@@ -133,7 +135,7 @@ suite('Paradis bot structured Codex chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly permissionId?: string; readonly failResume?: boolean; readonly exitAtStart?: string; readonly launchHome?: string } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly permissionId?: string; readonly failResume?: boolean; readonly exitAtStart?: string; readonly launchHome?: string; readonly structuredDefault?: { value: string } } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -142,10 +144,14 @@ suite('Paradis bot structured Codex chats', () => {
 		const published: IParadisStructuredAgentSession[] = [];
 		disposables.add(requests.onDidPublishSession(session => published.push(session)));
 		const humanAsk = disposables.add(new ParadisHumanAskService(new ParadisHumanAskLedger(() => clock.now)));
+		const consentFile = { state: EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE as IParadisBotStructuredConsentState, async read() { return { state: this.state }; }, async write(state: IParadisBotStructuredConsentState) { this.state = state; } };
 		const hooks = disposables.add(new Emitter<{ token: string; event: string; sessionId?: string }>());
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
+			structuredChatAvailable: () => true,
+			structuredConsentFile: consentFile,
+			...(options.structuredDefault !== undefined ? { structuredChatDefault: () => options.structuredDefault?.value } : {}),
 			agentTemplate: id => ({ id, label: id, command: 'codex {prompt}', models: [{ id: 'gpt', label: 'gpt', flag: '--model gpt-5.5', efforts: ['high'] }], efforts: [{ id: 'high', flag: '-c model_reasoning_effort=high' }], permissions: [{ id: 'default', label: 'default', flag: '' }, { id: 'full-auto', label: 'full-auto', flag: '--sandbox workspace-write --ask-for-approval on-request' }, { id: 'bypass', label: 'bypass', flag: '--dangerously-bypass-approvals-and-sandbox' }] }),
 		}));
 		await service.ready;
@@ -153,6 +159,8 @@ suite('Paradis bot structured Codex chats', () => {
 		assert.ok(created.ok);
 		const botId = created.value.id;
 		if (options.structured !== false) {
+			// 利用者が Bot の設定のスイッチで確かめて入れたのと同じ（同意の記録と欄）
+			assert.ok(await service.grantStructuredChatBotConsent(botId));
 			assert.ok((await service.updateBot(botId, { structuredChat: true })).ok);
 		}
 		const children: FakeAppServer[] = [];
@@ -188,7 +196,7 @@ suite('Paradis bot structured Codex chats', () => {
 			idleCheckMs: 60 * 60_000,
 			now: () => clock.now,
 		}, new NullLogService()));
-		return { clock, settings, panes, requests, published, service, botId, children, spawned, groupSignals, chats };
+		return { clock, settings, panes, requests, published, service, botId, children, spawned, groupSignals, chats, consentFile };
 	}
 
 	const flush = async () => {
@@ -437,6 +445,123 @@ suite('Paradis bot structured Codex chats', () => {
 		await new Promise(resolve => setTimeout(resolve, 200));
 		assert.deepStrictEqual({ started: grandchild > 0, before, after: alive(grandchild) }, { started: true, before: true, after: false });
 	});
+	test('既定の切り替え（6 本目）: 既定オフでは何も変わらない。設定の値と同意の記録の両方が含むエージェントの、欄の無い Bot だけを構造化する。Bot ごとの欄が優先し、切ったときは既定を打ち消すときだけ false を書く', async () => {
+		const disposables = store.add(new DisposableStore());
+		const setting = { value: 'off' };
+		const h = await harness(disposables, { structured: false, structuredDefault: setting });
+		const view = () => {
+			const bot = h.service.getSnapshot().bots.find(candidate => candidate.id === h.botId);
+			return { on: bot?.structuredChat === true, followsDefault: bot?.structuredChatFollowsDefault === true, field: h.service.getBot(h.botId)?.structuredChat, selected: h.chats.selected(h.botId) };
+		};
+		const off = view();
+		setting.value = 'both';
+		// 同意が無い（前面の窓が無いときに変わった・起動する前に書かれた・確かめの途中で窓を閉じた・確かめの途中で広げた）間は使わない
+		const noConsent = view();
+		const wokeWithoutConsent = await h.chats.start(h.botId);
+		// 確かめで Claude Code だけ承認した（Codex の Bot はまだ使わない）
+		assert.ok(await h.service.grantStructuredChatConsent(['claude']));
+		const claudeOnly = view();
+		assert.ok(await h.service.grantStructuredChatConsent(['codex', 'unknown']));
+		const both = view();
+		const started = await h.chats.start(h.botId);
+		await flush();
+		await h.chats.stop(h.botId);
+		// 既定がオンの間に、この Bot だけ切る（false を書く）
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		const explicitOff = view();
+		// 既定をオフに戻すと、要らなくなった false を片付ける（#1300 のレビュー LOW-1）
+		setting.value = 'off';
+		await h.service.tidyStructuredChatFields();
+		const tidied = view();
+		assert.ok(await h.service.grantStructuredChatBotConsent(h.botId));
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		const explicitOn = view();
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		const cleared = view();
+		assert.deepStrictEqual({ off, noConsent, wokeWithoutConsent, claudeOnly, both, consent: h.service.structuredChatConsent(), started, explicitOff, tidied, explicitOn, cleared }, {
+			off: { on: false, followsDefault: true, field: undefined, selected: false },
+			noConsent: { on: false, followsDefault: true, field: undefined, selected: false },
+			wokeWithoutConsent: { ok: false, reason: 'not_selected' },
+			claudeOnly: { on: false, followsDefault: true, field: undefined, selected: false },
+			both: { on: true, followsDefault: true, field: undefined, selected: true },
+			consent: ['claude', 'codex'],
+			started: { ok: true },
+			explicitOff: { on: false, followsDefault: false, field: false, selected: false },
+			tidied: { on: false, followsDefault: true, field: undefined, selected: false },
+			explicitOn: { on: true, followsDefault: false, field: true, selected: true },
+			cleared: { on: false, followsDefault: true, field: undefined, selected: false },
+		});
+	});
+
+	test('Bot ごとの欄（structuredChat: true）だけが書かれていて同意の記録が無ければ構造化しない（台帳を直に書いた・同意の前の版で入れた）', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables, { structured: false });
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		const withoutConsent = [h.chats.selected(h.botId), h.service.getSnapshot().bots[0].structuredChat === true, await h.chats.start(h.botId)];
+		// 全体の既定への同意では、Bot ごとの欄は効かない
+		assert.ok(await h.service.grantStructuredChatConsent(['codex']));
+		const withDefaultConsent = h.chats.selected(h.botId);
+		assert.ok(await h.service.grantStructuredChatBotConsent(h.botId));
+		const withConsent = [withDefaultConsent, h.chats.selected(h.botId), h.service.getSnapshot().bots[0].structuredChat === true];
+		assert.deepStrictEqual({ withoutConsent, withConsent }, {
+			withoutConsent: [false, false, { ok: false, reason: 'not_selected' }],
+			withConsent: [false, true, true],
+		});
+	});
+
+	test('同意は全体の既定と Bot ごとに分けて持ち、取り消せる: Bot を 1 つ承認しても既定には効かず確かめが残る。既定を狭めると全体の既定への同意が外れ、広げ直すと確かめが出る。Bot のスイッチを切る・Bot を消すとその Bot の同意が外れる', async () => {
+		const disposables = store.add(new DisposableStore());
+		const setting = { value: 'off' };
+		const h = await harness(disposables, { structured: false, structuredDefault: setting });
+		const other = await h.service.createBot({ name: '別の係', agent: 'codex' });
+		assert.ok(other.ok);
+		const otherId = other.value.id;
+		// 1 つの Bot だけスイッチで承認した後、外から既定が書かれた
+		assert.ok(await h.service.grantStructuredChatBotConsent(h.botId));
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		setting.value = 'codex';
+		const afterExternalDefault = { missing: paradisBotStructuredConsentMissing('codex', h.service.structuredChatConsent()), switched: h.chats.selected(h.botId), other: h.chats.selected(otherId) };
+		// 既定を承認した後に狭め、広げ直す
+		assert.ok(await h.service.grantStructuredChatConsent(['codex']));
+		const approved = h.chats.selected(otherId);
+		setting.value = 'off';
+		await h.service.reconcileStructuredChatConsent();
+		setting.value = 'codex';
+		const rewidened = { missing: paradisBotStructuredConsentMissing('codex', h.service.structuredChatConsent()), other: h.chats.selected(otherId) };
+		// スイッチを切ると、その Bot の同意が外れる（入れ直すにはまた確かめが要る）
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		await flush();
+		const switchedBackOn = h.chats.selected(h.botId);
+		// Bot を消すと、その Bot の同意が外れる
+		assert.ok(await h.service.grantStructuredChatBotConsent(otherId));
+		assert.ok((await h.service.updateBot(otherId, { structuredChat: true })).ok);
+		assert.ok((await h.service.removeBot(otherId)).ok);
+		await flush();
+		const consentFile = h.consentFile.state;
+		assert.deepStrictEqual({ afterExternalDefault, approved, rewidened, switchedBackOn, consentFile }, {
+			afterExternalDefault: { missing: ['codex'], switched: true, other: false },
+			approved: true,
+			rewidened: { missing: ['codex'], other: false },
+			switchedBackOn: false,
+			consentFile: { version: 1, defaultAgents: [], bots: [] },
+		});
+	});
+
+	test('既定の値の読み方と、Bot ごとの欄・既定から決める値', () => {
+		const claude = { agent: 'claude' }, codex = { agent: 'codex' }, other = { agent: 'opencode' };
+		assert.deepStrictEqual({
+			read: ['off', 'claude', 'codex', 'both', 'all', undefined, 1].map(paradisBotStructuredChatDefault),
+			on: [
+				paradisBotStructuredChatOn(claude, 'off'), paradisBotStructuredChatOn(claude, 'claude'), paradisBotStructuredChatOn(codex, 'claude'), paradisBotStructuredChatOn(codex, 'both'),
+				paradisBotStructuredChatOn({ ...claude, structuredChat: false }, 'both'), paradisBotStructuredChatOn({ ...codex, structuredChat: true }, 'off'), paradisBotStructuredChatOn({ ...other, structuredChat: true }, 'both'),
+			],
+		}, {
+			read: ['off', 'claude', 'codex', 'both', 'off', 'off', 'off'],
+			on: [false, true, false, true, false, true, false],
+		});
+	});
+
 	test('止める役は、別のプロセスグループに入った子孫も起動時刻ごと覚えて止める。子が終わった後も、同じプロセスのままのものだけへ送る（#1298 のレビュー M3）', () => {
 		const rows = (lines: string) => paradisParseProcessRows(lines);
 		let table = rows([
