@@ -13,7 +13,7 @@
 //   Claude のアカウント追加・hook の信頼・モデル一覧がここを使う（候補の場所はここだけで決める）。
 // - Para Code のペイン用ランチャー（`resources/paradis/bin/codex`）は PATH から外して探す。
 //   あれはターミナルの中で使う入口で、裏で CLI を起こす用途に挟む意味が無い。
-// - 起動した子プロセスは、時間切れでも必ずツリーごと止める。
+// - 起動した子プロセスは、時間切れでも、このプロセスが終わるときでも、必ずツリーごと止める。
 
 import * as cp from 'child_process';
 import * as fs from 'fs';
@@ -21,6 +21,7 @@ import { homedir } from 'os';
 import { delimiter, isAbsolute, join } from '../../base/common/path.js';
 import { findExecutable } from '../../base/node/processes.js';
 import { paradisWrapWindowsScriptShim } from '../common/paradisWindowsScriptShim.js';
+import { paradisWatchChildOwner } from './paradisChildOwnerWatch.js';
 import { paradisKillChildProcessTree, paradisKillExitedProcessGroup } from './paradisKillChildProcess.js';
 
 export type ParadisAgentCliName = 'claude' | 'codex' | 'ccusage' | 'agy';
@@ -133,14 +134,68 @@ export function paradisDetachedAgentCliEnv(env: NodeJS.ProcessEnv): NodeJS.Proce
 }
 
 /**
+ * {@link paradisSpawnAgentCli} で起こして（POSIX は自分のプロセスグループで）、まだ終わっていない子。
+ * 値は、終わるときに SIGTERM の後すぐ SIGKILL まで送ってよいか（{@link paradisRunAgentCli} の版・一覧を読むだけの CLI）。
+ */
+const runningAgentClis = new Map<cp.ChildProcess, boolean>();
+/** {@link paradisKillRunningAgentClis} で止めた子。{@link paradisRunAgentCli} は途中の出力を結果にせず失敗にする。 */
+const stoppedForShutdown = new WeakSet<cp.ChildProcess>();
+let exitListenerInstalled = false;
+
+/**
+ * {@link paradisSpawnAgentCli} で起こして、まだ終わっていない子をグループ（Windows はツリー）ごと止める
+ * （{@link paradisRunAgentCli} の版・一覧の確認と、モデル一覧などの codex app-server）。
+ * このプロセス（shared process・REH サーバー）が終わるときに呼ぶ（fork の登録の後始末と、process の `exit`）。
+ * 子は親と一緒には終わらないので、呼ばないと時間切れを待っていた CLI とその子孫が launchd の子として残る。
+ * shared process は終わる合図で後始末をした後、Electron に止められて `exit` が来ないことがあるので、後始末からも呼ぶ。
+ *
+ * 終わる間際でタイマーは動かないので、POSIX は SIGTERM を送り、{@link paradisRunAgentCli} の子（版・一覧を読むだけの
+ * CLI）にだけ猶予を置かず SIGKILL も送る。設定を書きうる `codex app-server`（hook の信頼など）は SIGTERM だけにし、
+ * 自分で後始末して終わらせる。Windows は taskkill を同期で待つ。
+ */
+export function paradisKillRunningAgentClis(platform: NodeJS.Platform = process.platform): void {
+	for (const [child, force] of [...runningAgentClis]) {
+		runningAgentClis.delete(child);
+		const pid = child.pid;
+		if (typeof pid !== 'number' || child.exitCode !== null || child.signalCode !== null) {
+			continue;
+		}
+		stoppedForShutdown.add(child);
+		try {
+			if (platform === 'win32') {
+				cp.execFileSync(join(process.env['WINDIR'] || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true, timeout: 5_000 });
+			} else {
+				process.kill(-pid, 'SIGTERM');
+				if (force) {
+					process.kill(-pid, 'SIGKILL');
+				}
+			}
+		} catch {
+			// もう終わっている
+		}
+	}
+}
+
+function trackRunningAgentCli(child: cp.ChildProcess, force: boolean): void {
+	runningAgentClis.set(child, force);
+	const untrack = () => runningAgentClis.delete(child);
+	child.once('exit', untrack);
+	child.once('error', untrack);
+	if (!exitListenerInstalled) {
+		exitListenerInstalled = true;
+		process.on('exit', () => paradisKillRunningAgentClis());
+	}
+}
+
+/**
  * 子プロセスを起こす。Windows の .cmd/.bat シムは cmd.exe で包む
  * （包まずに spawn すると CVE-2024-27980 対策後の Node では EINVAL になる）。
  *
  * `args` は固定文字列だけを渡すこと（{@link paradisWrapWindowsScriptShim} の注意を参照）。
  */
-export function paradisSpawnAgentCli(command: string, args: readonly string[], options: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string; readonly processGroup?: boolean }): cp.ChildProcessWithoutNullStreams {
+export function paradisSpawnAgentCli(command: string, args: readonly string[], options: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string; readonly processGroup?: boolean; readonly forceStopOnShutdown?: boolean }): cp.ChildProcessWithoutNullStreams {
 	const shim = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, args) : undefined;
-	return cp.spawn(shim?.file ?? command, shim?.args ?? [...args], {
+	const child = cp.spawn(shim?.file ?? command, shim?.args ?? [...args], {
 		env: options.env,
 		cwd: options.cwd,
 		// POSIX で自分のプロセスグループを持たせる（止めるときにグループごと止めるため。
@@ -150,6 +205,17 @@ export function paradisSpawnAgentCli(command: string, args: readonly string[], o
 		windowsHide: true,
 		windowsVerbatimArguments: shim !== undefined,
 	});
+	// このプロセスが終わるときに止められるよう覚える（POSIX はグループで止めるので、グループの先頭にしたものだけ）
+	if (options.processGroup === true || process.platform === 'win32') {
+		trackRunningAgentCli(child, options.forceStopOnShutdown === true);
+	}
+	// このプロセスが終了の合図も `exit` も出さずに終わったとき（main を SIGTERM で止めた・落ちた）は上の後始末が動かないので、
+	// 別のプロセス（sh）の見張りがグループごと止める。Windows には見張りが無い
+	if (options.processGroup === true) {
+		// 版・一覧を読むだけの CLI 以外（設定を書きうる `codex app-server`）には SIGTERM だけを送り、自分で後始末させる
+		paradisWatchChildOwner(child.pid, 'paradis-agent-cli-watch', { termOnly: options.forceStopOnShutdown !== true });
+	}
+	return child;
 }
 
 export interface IParadisRunAgentCliResult {
@@ -177,6 +243,14 @@ export interface IParadisRunAgentCliOptions {
 
 const DEFAULT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
+/** {@link paradisRunAgentCli} が時間切れで止めたときの例外。 */
+export class ParadisAgentCliTimeoutError extends Error {
+	constructor(command: string, timeoutMs: number) {
+		super(`${command} timed out after ${timeoutMs}ms`);
+		this.name = 'ParadisAgentCliTimeoutError';
+	}
+}
+
 /**
  * CLI を1回だけ動かして出力を集める。起動できない・時間切れのときは例外にする。
  * 終了コードが 0 以外でも例外にはしない（呼び出し側が出力を見て判断する）。
@@ -187,7 +261,7 @@ export function paradisRunAgentCli(command: string, args: readonly string[], opt
 		let child: cp.ChildProcessWithoutNullStreams;
 		try {
 			// 自分のプロセスグループで起こし、時間切れのときはグループごと止める（CLI が起こした子まで残さない）。
-			child = paradisSpawnAgentCli(command, args, { env: options.env, cwd: options.cwd, processGroup: true });
+			child = paradisSpawnAgentCli(command, args, { env: options.env, cwd: options.cwd, processGroup: true, forceStopOnShutdown: true });
 		} catch (error) {
 			reject(error);
 			return;
@@ -211,7 +285,7 @@ export function paradisRunAgentCli(command: string, args: readonly string[], opt
 		};
 		const timer = setTimeout(() => {
 			paradisKillChildProcessTree(child, undefined, { processGroup: true });
-			finish(new Error(`${command} timed out after ${options.timeoutMs}ms`), null);
+			finish(new ParadisAgentCliTimeoutError(command, options.timeoutMs), null);
 		}, options.timeoutMs);
 		const checkStop = () => {
 			if (settled || options.stopWhen === undefined) {
@@ -243,7 +317,8 @@ export function paradisRunAgentCli(command: string, args: readonly string[], opt
 		child.on('error', error => finish(error, null));
 		// CLI が終わった時点で、グループに残した子（裏で起こしたものなど）も止める。
 		child.on('exit', () => paradisKillExitedProcessGroup(child));
-		child.on('close', code => finish(undefined, code));
+		// 終わるときに止めた CLI の途中の出力は結果にしない（空の一覧などを正しい答えとして扱わせない）
+		child.on('close', code => finish(stoppedForShutdown.has(child) ? new Error(`${command} was stopped because this process is shutting down`) : undefined, code));
 		// 子が先に終わると stdin への書き込みは EPIPE になる。そのときは close の結果で判断する
 		child.stdin.on('error', () => { /* handled by close */ });
 		if (options.stdin !== undefined) {
