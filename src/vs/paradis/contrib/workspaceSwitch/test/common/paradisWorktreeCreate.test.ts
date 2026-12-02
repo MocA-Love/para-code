@@ -11,13 +11,36 @@ import { decodeBase64 } from '../../../../../base/common/buffer.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { GeneralShellType, PosixShellType, WindowsShellType } from '../../../../../platform/terminal/common/terminal.js';
 import { paradisIsPlainBranchName, paradisPullRequestBranchName } from '../../common/paradisWorktreeExistingBranch.js';
-import { PARADIS_DEFAULT_AGENT_COMMANDS, paradisBuildAgentCommand, paradisBuildWorktreeNames, paradisMobileAgentRefusal, paradisMobileFormAgents, paradisDeduplicateBranchName, paradisParseWorktreeNaming, paradisToBranchName, paradisToWorktreeTitle, paradisDeduplicateWorktreeDirName, paradisFindWorktreeLock, paradisFormatWorktreeLockReason, paradisParseGhPrStatus, paradisParseWorktreeListPorcelain, paradisShouldCreateDefaultTerminal, paradisNextBranchNameAfter, paradisReferenceNamingPrompt, paradisToReferenceBranchName, paradisToReferenceWorktreeTitle } from '../../common/paradisWorktreeCreate.js';
+import { PARADIS_DEFAULT_AGENT_COMMANDS, paradisBuildAgentCommand, paradisDefaultBaseBranch, paradisBuildWorktreeNames, paradisMobileAgentRefusal, paradisMobileFormAgents, paradisDeduplicateBranchName, paradisParseWorktreeNaming, paradisToBranchName, paradisToWorktreeTitle, paradisDeduplicateWorktreeDirName, paradisFindWorktreeLock, paradisFormatWorktreeLockReason, paradisParseGhPrStatus, paradisParseWorktreeListPorcelain, paradisShouldCreateDefaultTerminal, paradisNextBranchNameAfter, paradisReferenceNamingPrompt, paradisToReferenceBranchName, paradisToReferenceWorktreeTitle } from '../../common/paradisWorktreeCreate.js';
 
 suite('paradisWorktreeCreate', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	/** 大文字小文字を区別し、バックスラッシュを区切りとみなさない環境（Linux）。 */
 	const posix = { ignoreCase: false, backslashIsSeparator: false };
+
+	test('the base branch of a new space defaults to origin\'s default branch, then main, then the current branch', () => {
+		const local = ['work', 'develop', 'main'];
+		assert.deepStrictEqual({
+			originDefault: paradisDefaultBaseBranch({ branches: local, head: 'work', originDefault: 'develop' }),
+			originDefaultNotLocal: paradisDefaultBaseBranch({ branches: local, head: 'work', originDefault: 'trunk' }),
+			noOriginDefault: paradisDefaultBaseBranch({ branches: local, head: 'work' }),
+			noMain: paradisDefaultBaseBranch({ branches: ['work', 'develop'], head: 'work' }),
+			detachedWithoutMain: paradisDefaultBaseBranch({ branches: ['work', 'develop'], head: undefined }),
+			pending: paradisDefaultBaseBranch({ branches: local, head: 'work', originDefault: 'develop' }, 'work'),
+			pendingGone: paradisDefaultBaseBranch({ branches: local, head: 'work', originDefault: 'develop' }, 'deleted'),
+			empty: paradisDefaultBaseBranch({ branches: [], head: undefined, originDefault: 'main' }),
+		}, {
+			originDefault: 'develop',
+			originDefaultNotLocal: 'main',
+			noOriginDefault: 'main',
+			noMain: 'work',
+			detachedWithoutMain: undefined,
+			pending: 'work',
+			pendingGone: 'develop',
+			empty: undefined,
+		});
+	});
 
 	test('uses the space name only as the display name', () => {
 		assert.deepStrictEqual(

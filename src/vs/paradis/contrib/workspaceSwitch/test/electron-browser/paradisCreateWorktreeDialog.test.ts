@@ -32,6 +32,7 @@ import { IParadisGithubReferenceInfo } from '../../../../common/paradisIssueDete
 import { IParadisWorktreeCreateQueueService } from '../../electron-browser/paradisWorktreeCreateQueue.js';
 import { IParadisHeadlessWorktreeRequest } from '../../electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisWorktreeImage } from '../../common/paradisWorktreeImageAttach.js';
+import { IParadisGitBranches } from '../../common/paradisWorktreeCreate.js';
 
 suite('create worktree dialog: setup switch', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -140,17 +141,21 @@ suite('create worktree dialog: setup switch', () => {
 suite('create worktree dialog: closing and drafts', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	/** ダイアログを開く。git は名前ごとに決まった答えを返し、一覧（プルダウン）はその場の箱に描く。 */
-	function open(container: HTMLElement, prefill?: IParadisHeadlessWorktreeRequest, sections: readonly IParadisSpaceSection[] = []) {
+	/**
+	 * ダイアログを開く。git は名前ごとに決まった答えを返し、一覧（プルダウン）はその場の箱に描く。
+	 * `branchesOf` を渡すと、リポジトリ（パス）ごとのブランチ一覧を返し、`/repo` と `/other` の 2 つのリポジトリを並べる。
+	 */
+	function open(container: HTMLElement, prefill?: IParadisHeadlessWorktreeRequest, sections: readonly IParadisSpaceSection[] = [], branchesOf?: (path: string) => IParadisGitBranches) {
 		const fileService = store.add(new FileService(new NullLogService()));
 		store.add(fileService.registerProvider('file', store.add(new InMemoryFileSystemProvider())));
 		const repository = { id: 'repo', name: 'repo', uri: URI.file('/repo') } satisfies IParadisWorkspaceRepository;
+		const repositories = branchesOf ? [repository, { id: 'other', name: 'other', uri: URI.file('/other') } satisfies IParadisWorkspaceRepository] : [repository];
 		const answers: Record<string, unknown> = {
 			listBranches: { branches: ['main'], head: 'main' },
 			listBranchCandidates: { local: [{ name: 'feature' }], remote: [], inUse: [], hasOrigin: false },
 			inspectExistingBranch: { localSha: 'a', behind: 0, ahead: 0 },
 		};
-		const channel = { call: async (command: string) => answers[command], listen: () => Event.None } as unknown as IChannel;
+		const channel = { call: async (command: string, args: unknown[]) => command === 'listBranches' && branchesOf ? branchesOf(String(args[0])) : answers[command], listen: () => Event.None } as unknown as IChannel;
 		const gitHost: IParadisWorktreeGitHost = { channel, path: resource => resource.path as unknown as ReturnType<IParadisWorktreeGitHost['path']> };
 		const contextViewService = {
 			showContextView: (delegate: IContextViewDelegate) => {
@@ -166,7 +171,7 @@ suite('create worktree dialog: closing and drafts', () => {
 		const dialog = new ParadisCreateWorktreeDialog(
 			{ activeContainer: container } as unknown as ILayoutService,
 			() => gitHost,
-			{ repositories: [repository], activeRepository: repository } as unknown as IParadisWorkspaceSwitchService,
+			{ repositories, activeRepository: repository } as unknown as IParadisWorkspaceSwitchService,
 			{ getDetectedWorktrees: () => [] } as unknown as IParadisWorktreeService,
 			new TestConfigurationService(),
 			fileService,
@@ -323,6 +328,52 @@ suite('create worktree dialog: closing and drafts', () => {
 			sectionPlusNoDraft: { form: { repositoryId: 'repo', sectionId: 'review' }, restored: false },
 			nothing: { form: undefined, restored: false },
 		});
+	});
+
+	test('the base branch starts at the default branch of the repository each time; only a retry keeps the one it was given', async () => {
+		const container = mainWindow.document.createElement('div');
+		mainWindow.document.body.appendChild(container);
+		// The main checkout of /repo is on a work branch, origin's default is develop. /other has no origin, only main.
+		const branchesOf = (path: string): IParadisGitBranches => path === '/repo'
+			? { branches: ['work', 'develop', 'main'], head: 'work', originDefault: 'develop' }
+			: { branches: ['topic', 'main'], head: 'topic' };
+		const baseBranch = (modal: HTMLElement) => modal.querySelector<HTMLSelectElement>('select.pcw-branch-select')!.value;
+		const settle = async () => { await timeout(0); await timeout(0); };
+		try {
+			// Opened as usual: origin's default, not the branch the main checkout is on.
+			const first = open(container, undefined, [], branchesOf);
+			await settle();
+			const opened = baseBranch(first.modal);
+			first.dialog.dispose();
+
+			// A retry after a failed creation keeps the branch it was given. Leaving it with Escape keeps the prompt as a draft, but not the branch.
+			const retry = open(container, { repositoryId: 'repo', prompt: 'fix the login error', baseRef: 'main' }, [], branchesOf);
+			await settle();
+			const retried = baseBranch(retry.modal);
+			escape(retry.modal.querySelector<HTMLTextAreaElement>('textarea')!);
+			const reopened = open(container, undefined, [], branchesOf);
+			await settle();
+			const afterDraft = { prompt: reopened.modal.querySelector<HTMLTextAreaElement>('textarea')!.value, base: baseBranch(reopened.modal) };
+
+			// Choosing the other repository gives its own default (main), not the branch of the repository chosen before.
+			const repoSelect = reopened.modal.querySelector<HTMLSelectElement>('select.pcw-d-adv-select')!;
+			repoSelect.selectedIndex = 1;
+			repoSelect.dispatchEvent(new globalThis.Event('change'));
+			await settle();
+			const switched = baseBranch(reopened.modal);
+			reopened.modal.querySelector<HTMLButtonElement>('.pcw-create')!.click();
+
+			assert.deepStrictEqual({ opened, retried, afterDraft, switched, enqueued: reopened.enqueued.map(request => [request.repositoryId, request.baseRef]) }, {
+				opened: 'develop',
+				retried: 'main',
+				afterDraft: { prompt: 'fix the login error', base: 'develop' },
+				switched: 'main',
+				enqueued: [['other', 'main']],
+			});
+		} finally {
+			discardDrafts(container);
+			container.remove();
+		}
 	});
 
 	test('Escape with the branch list open closes only the list', async () => {

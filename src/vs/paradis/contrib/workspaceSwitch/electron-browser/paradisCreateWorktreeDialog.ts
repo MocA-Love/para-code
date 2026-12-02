@@ -37,6 +37,7 @@ import {
 	IParadisAgentCommandTemplate,
 	IParadisAgentLaunchOptions,
 	IParadisGitBranches,
+	paradisDefaultBaseBranch,
 	IParadisWorktreeGitCommandResult,
 	paradisBuildAgentCommand,
 	paradisCleanReferenceTitle,
@@ -624,7 +625,7 @@ export class ParadisCreateWorktreeDialog extends Disposable {
 			repositoryId,
 			name,
 			branch,
-			baseRef: this._branchSelect.value || undefined,
+			// ベースブランチは下書きに残さない（開き直すと、そのリポジトリの既定のブランチに戻す）
 			prompt,
 			agentId: this._selectedAgentId,
 			...this._currentLaunchOptions(),
@@ -907,7 +908,11 @@ export class ParadisCreateWorktreeDialog extends Disposable {
 		this._createBtn.element.classList.add('pcw-create');
 		this._register(this._createBtn.onDidClick(() => this._doCreate()));
 
-		this._register(this._repoSelect.onDidChange(() => this._onRepositoryChanged()));
+		this._register(this._repoSelect.onDidChange(() => {
+			// 再表示の値は開いたときのリポジトリのもの。選び直したら、選んだリポジトリの既定のブランチにする
+			this._pendingBaseRef = undefined;
+			this._onRepositoryChanged();
+		}));
 		this._register(this._branchSelect.onDidChange(() => this._updateSubtitle()));
 		this._register(dom.addDisposableListener(this._branchInput, 'input', () => this._updatePathPreview()));
 		this._register(this._modelSelect.onDidChange(() => this._onModelChanged()));
@@ -1393,9 +1398,8 @@ export class ParadisCreateWorktreeDialog extends Disposable {
 			this._branches = branches;
 			const pendingBaseRef = this._pendingBaseRef;
 			this._pendingBaseRef = undefined;
-			const selectedBranch = pendingBaseRef && branches.branches.includes(pendingBaseRef)
-				? pendingBaseRef
-				: branches.head && branches.branches.includes(branches.head) ? branches.head : undefined;
+			// 再表示の値が無ければ、origin の既定のブランチ（無ければ main、それも無ければ今のブランチ）
+			const selectedBranch = paradisDefaultBaseBranch(branches, pendingBaseRef);
 			this._branchSelect.setOptions(branches.branches.length === 0
 				? [{ value: '', label: STR_NO_BRANCHES }]
 				: branches.branches.map(branch => ({ value: branch, label: branch })), selectedBranch);
