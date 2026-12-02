@@ -47,9 +47,23 @@ async function chatRef(token: string): Promise<string> {
 	return (await hashAsync(`paradis-bot-chat:${token}`)).slice(0, 24);
 }
 
+/**
+ * 会話ごとに、前に写しを読んだ位置（epoch と rev）。会話タブは開いている間 4 秒ごとに読み直すので、2 回目からは位置を渡して
+ * 差分だけを引く（使うのは interaction と pendingQuestions で、どちらも差分の返事にも全部載る）。会話は少ないので数で区切る。
+ */
+const cardCursors = new Map<string, { readonly epoch: string; readonly rev: number }>();
+const CARD_CURSOR_LIMIT = 32;
+
 /** 構造化した会話が今答えを待っているカード（写しを読めなければ undefined）。 */
 async function pendingCard(bots: IParadisBotsService, token: string): Promise<{ readonly card: IParadisMobileBotChatCard | undefined; readonly questions: readonly { readonly text: string; readonly options?: readonly { readonly label: string }[] }[] }> {
-	const view = await bots.structuredChatSource.getAgentChat(token, undefined).catch(() => undefined);
+	const view = await bots.structuredChatSource.getAgentChat(token, cardCursors.get(token)).catch(() => undefined);
+	if (view !== undefined) {
+		cardCursors.delete(token);
+		if (cardCursors.size >= CARD_CURSOR_LIMIT) {
+			cardCursors.delete(cardCursors.keys().next().value!);
+		}
+		cardCursors.set(token, { epoch: view.epoch, rev: view.rev });
+	}
 	return { card: paradisMobileBotChatCard(view, await chatRef(token)), questions: view?.pendingQuestions ?? [] };
 }
 

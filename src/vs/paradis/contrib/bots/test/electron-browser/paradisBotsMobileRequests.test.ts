@@ -31,10 +31,10 @@ suite('Paradis bots mobile requests', () => {
 		const failUpdate = { value: false };
 		const chat = { structuredToken: undefined as string | undefined, structuredSends: true, open: { ok: true, state: 'started' } as object };
 		// 構造化した会話の写し（今の interaction）と、答えの口が受ける答え（1 回目だけ受ける。会話を持つ側と同じ）
-		const view = { current: undefined as object | undefined, accepts: true };
+		const view = { current: undefined as object | undefined, accepts: true, cursors: [] as string[] };
 		const bots = {
 			structuredChatSource: {
-				getAgentChat: async () => view.current,
+				getAgentChat: async (token: string, cursor: { epoch: string; rev: number } | undefined) => { view.cursors.push(`${token} ${cursor === undefined ? '-' : `${cursor.epoch}:${cursor.rev}`}`); return view.current; },
 				answerAgentChatApproval: async (token: string, id: string, choice: string) => {
 					calls.push(`approval ${token} ${id} ${choice}`);
 					const accepted = view.accepts;
@@ -193,10 +193,10 @@ suite('Paradis bots mobile requests', () => {
 		]);
 	});
 
-	test('カードに答える: 会話の写しの今のカードを返事に載せ（トークンは送らない）、答えは PC の窓と同じ口へ渡す。前の会話のカード・答え済み・会話が終わった・出していない選択肢は断り、同じ opId は 2 回当てない', async () => {
+	test('カードに答える: 会話の写しの今のカードを返事に載せ（トークンは送らない。2 回目からは差分を引く）、答えは PC の窓と同じ口へ渡す。前の会話のカード・答え済み・会話が終わった・出していない選択肢は断り、同じ opId は 2 回当てない', async () => {
 		const { send, replies, calls, chat, view } = setup();
 		const choices = [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }];
-		view.current = { interaction: { kind: 'approval', id: 'toolu_1', title: 'Bash', choices } };
+		view.current = { epoch: 'e1', rev: 5, interaction: { kind: 'approval', id: 'toolu_1', title: 'Bash', choices } };
 		// 構造化した会話が開いていなければカードは無い
 		await send('botChat', { botId: 'bot-1' });
 		chat.structuredToken = 'token-A';
@@ -217,10 +217,11 @@ suite('Paradis bots mobile requests', () => {
 		await answer({ opId: 'card-a5' });
 		// 質問: PC の写しの質問の文で答えの組を作る
 		chat.structuredToken = 'token-A';
-		view.current = { interaction: { kind: 'question', id: 'structured:3' }, pendingQuestions: [{ rev: 1, role: 'assistant', kind: 'question', text: 'どちらで?', options: [{ label: 'A' }, { label: 'B' }] }] };
+		view.current = { epoch: 'e1', rev: 7, interaction: { kind: 'question', id: 'structured:3' }, pendingQuestions: [{ rev: 1, role: 'assistant', kind: 'question', text: 'どちらで?', options: [{ label: 'A' }, { label: 'B' }] }] };
 		await send('botChatAnswer', { botId: 'bot-1', chat: card.chat, id: 'structured:3', kind: 'question', answers: [{ kind: 'option', index: 1 }], opId: 'card-q1' });
 		await send('botChatAnswer', { botId: 'bot-1', chat: card.chat, id: 'structured:3', kind: 'question', answers: [{ kind: 'option', index: 5 }], opId: 'card-q2' });
-		assert.deepStrictEqual([replies.map(reply => (reply as { card?: unknown }).card ?? reply), card.chat.includes('token'), calls], [
+		// 2 回目からは前に読んだ位置を渡して差分だけを引く
+		assert.deepStrictEqual([replies.map(reply => (reply as { card?: unknown }).card ?? reply), card.chat.includes('token'), calls, view.cursors], [
 			[
 				{ t: 'botChat', kind: 'terminal', messages: [{ rev: 1, role: 'assistant', kind: 'text', text: '前の返事' }], truncated: false },
 				{ kind: 'approval', chat: card.chat, id: 'toolu_1', title: 'Bash', choices },
@@ -235,6 +236,7 @@ suite('Paradis bots mobile requests', () => {
 			],
 			false,
 			['approval token-A toolu_1 always', 'approval token-A toolu_1 always', 'question bot-1 token-A structured:3 {"どちらで?":"B"}'],
+			['token-A -', 'token-A e1:5', 'token-A e1:5', 'token-A e1:5', 'token-B -', 'token-A e1:5', 'token-A e1:7'],
 		]);
 	});
 });
