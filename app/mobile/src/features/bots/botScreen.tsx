@@ -83,6 +83,8 @@ export function BotScreen() {
 	const statusKnown = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsStatus));
 	// 会話タブの中で読む・送る（bots.chat.v1）。広告しない古い PC は今までの「PC で起動して開く」のカードのまま
 	const chatInTab = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsChat));
+	// 吹き出しで受け取る会話の許可・質問のカードに会話タブで答える（bots.chat.cards.v1）
+	const chatCards = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsChatCards));
 	const bot = useAppStore(s => (active && botId !== undefined ? s.workspace?.bots?.find(candidate => candidate.id === botId) : undefined));
 	const connected = pc?.connection === 'online';
 	const [tab, setTabState] = useState<Tab>(() => (botId !== undefined ? lastTabs.get(botId) : undefined) ?? 'items');
@@ -116,7 +118,7 @@ export function BotScreen() {
 		}
 		switch (tab) {
 			case 'items': return <ItemsTab pcId={pcId} bot={bot} />;
-			case 'chat': return chatInTab ? <BotChatTab pcId={pcId} bot={bot} active={active} connected={connected} /> : <ChatTab pcId={pcId} bot={bot} active={active} />;
+			case 'chat': return chatInTab ? <BotChatTab pcId={pcId} bot={bot} active={active} connected={connected} cards={chatCards} /> : <ChatTab pcId={pcId} bot={bot} active={active} />;
 			case 'files': return <FilesTab pcId={pcId} bot={bot} connected={connected} />;
 			case 'settings': return <SettingsTab pcId={pcId} bot={bot} />;
 		}
