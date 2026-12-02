@@ -244,7 +244,7 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 		// 裏のタブで開くにはスペースが要る（スペースを使っていないウィンドウでは、今のウィンドウに開く）
 		// 最初の指示: 作った直後なら挨拶。眠った会話を続けるときは挨拶しない
 		const prompt = paradisBotFirstPrompt(options, launch.value.resumed === true);
-		const outcome = await instantiationService.invokeFunction(paradisLaunchBotTerminal, launch.value, { stateKey, background: fromAgent, ...(prompt !== undefined ? { prompt } : {}) });
+		const outcome = await instantiationService.invokeFunction(paradisLaunchBotTerminal, launch.value, { stateKey, background: fromAgent, ...(prompt !== undefined ? { prompt } : {}), ...(options.hidden === true ? { keepFocus: true } : {}) });
 		if (outcome.ok) {
 			// 閉じても止めず隠すペインとして、すぐ控える（Bot の様子の見直しを待つ間に閉じられても確認を出さない）
 			paradisAddTerminalHiddenOnClose(outcome.terminal.instanceId);
@@ -264,7 +264,7 @@ async function openBot(accessor: ServicesAccessor, botId: string, fromAgent: boo
 		if (!outcome.ok) {
 			return { ok: false, error: outcome.reason === 'refused' ? 'Para Code could not connect the terminal to the bot. Try again.' : 'Para Code could not start the terminal for the bot.' };
 		}
-		return { ok: true, state: 'started', focused: !(fromAgent && stateKey !== undefined) };
+		return { ok: true, state: 'started', focused: !(fromAgent && (stateKey !== undefined || options.hidden === true)) };
 	} finally {
 		opening.delete(botId);
 	}

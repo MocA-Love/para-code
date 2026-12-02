@@ -440,7 +440,7 @@ export interface IParadisAgentLaunchInWorkspaceRequest {
 	readonly rootUri: URI;
 	/**
 	 * ワークスペースの状態キー（リポジトリid または worktree:...）。ターミナルのスコープ付けに使う。
-	 * undefined はスペースを使っていないウィンドウ（今のウィンドウにそのまま開く。preserveFocus とは併用できない）。
+	 * undefined はスペースを使っていないウィンドウ（今のウィンドウにそのまま開く。preserveFocus なら裏のタブとして開く）。
 	 */
 	readonly stateKey: string | undefined;
 	readonly agentId: string;
@@ -472,6 +472,13 @@ export interface IParadisAgentLaunchInWorkspaceRequest {
 function paradisBackgroundEditorLocation(): TerminalEditorLocation {
 	// 毎回作り直す: terminalService の `_getEditorOptions` は渡した場所の `viewColumn` を実際のグループへ書き換える
 	return { viewColumn: ACTIVE_GROUP, preserveFocus: true, paradisInactive: true };
+}
+
+/** スペースを使っていないウィンドウで、エディタエリアのターミナルを前に出さずに裏のタブとして開く（PTY の起動を待つ）。 */
+async function paradisOpenBackgroundEditorTerminal(terminalService: ITerminalService, rootUri: URI): Promise<ITerminalInstance> {
+	const instance = await terminalService.createTerminal({ cwd: rootUri, location: paradisBackgroundEditorLocation() });
+	await instance.processReady;
+	return instance;
 }
 
 /**
@@ -603,11 +610,11 @@ export async function paradisLaunchAgentInWorkspace(accessor: ServicesAccessor, 
 		throw new Error(`unknown agent: ${request.agentId}`);
 	}
 	if (request.preserveFocus === true) {
-		if (request.stateKey === undefined) {
-			throw new Error('preserveFocus needs a space');
-		}
-		// 利用者の入力を横取りしない: 前に出さず、setActiveInstance も呼ばない
-		const background = await paradisOpenEditorTerminalInSpace({ terminalService, terminalEditorService, terminalScopeService }, request.rootUri, request.stateKey, true);
+		// 利用者の入力を横取りしない: 前に出さず、setActiveInstance も呼ばない。スペースを使っていないウィンドウでは、
+		// スペースへ割り当てずに今のウィンドウの裏のタブとして開く（スマホから起こした Bot の会話。すぐ裏に回す）
+		const background = request.stateKey !== undefined
+			? await paradisOpenEditorTerminalInSpace({ terminalService, terminalEditorService, terminalScopeService }, request.rootUri, request.stateKey, true)
+			: await paradisOpenBackgroundEditorTerminal(terminalService, request.rootUri);
 		await paradisWaitForShellTypeIfNeeded(background, request.prompt);
 		const backgroundCommand = paradisBuildCommandOrClose(background, () => paradisBuildAgentCommand(agent, (request.prompt ?? '').trim(), background.shellType, {
 			modelId: request.modelId,

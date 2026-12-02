@@ -85,18 +85,88 @@ export async function paradisFindBotTranscript(agent: string, sessionId: string,
 	return undefined;
 }
 
-/** ファイルの末尾 {@link TAIL_BYTES} を行に分ける（途中から読んだときは、切れた最初の行を捨てる）。 */
-async function readTailLines(path: string): Promise<{ readonly lines: string[]; readonly cut: boolean }> {
+/**
+ * ファイルの末尾 `tailBytes` を行に分ける（途中から読んだときは、切れた最初の行を捨てる）。`offsets` は各行の先頭の、ファイルの
+ * 中のバイト位置（読む範囲がずれても変わらない番号）。
+ */
+async function readTailLines(path: string, tailBytes = TAIL_BYTES): Promise<{ readonly lines: string[]; readonly offsets: number[]; readonly cut: boolean }> {
 	const handle = await fs.open(path, 'r');
 	try {
 		const size = (await handle.stat()).size;
-		const start = Math.max(0, size - TAIL_BYTES);
+		const start = Math.max(0, size - tailBytes);
 		const buffer = Buffer.alloc(size - start);
 		await handle.read(buffer, 0, buffer.length, start);
 		const lines = buffer.toString('utf8').split('\n');
-		return { lines: start > 0 ? lines.slice(1) : lines, cut: start > 0 };
+		const offsets: number[] = [];
+		let at = start;
+		for (const line of lines) {
+			offsets.push(at);
+			at += Buffer.byteLength(line, 'utf8') + 1;
+		}
+		return start > 0 ? { lines: lines.slice(1), offsets: offsets.slice(1), cut: true } : { lines, offsets, cut: false };
 	} finally {
 		await handle.close();
+	}
+}
+
+/** スマホの会話タブが読む末尾の大きさ（返すのは最後の 120 件なので、眠った会話の吹き出しより小さくてよい）。 */
+const HISTORY_TAIL_BYTES = 1024 * 1024;
+
+/** 会話の id ごとに、見つけた記録のパスと、最後に読んだときの大きさ・更新時刻・結果。 */
+interface IHistoryCacheEntry {
+	readonly path: string;
+	readonly size: number;
+	readonly mtimeMs: number;
+	readonly chat: IParadisBotSleepingChat;
+}
+
+/**
+ * スマホの会話タブ（作業中は数秒ごとに読み直す）のために、最後の会話を読む。記録のパスは会話ごとに覚え（探し直さない）、
+ * 大きさと更新時刻が前と同じなら読まずに前の結果を返す。`rev` は行の先頭のバイト位置から作るので、読む範囲が滑っても
+ * 同じ発言は同じ番号のまま。
+ */
+export class ParadisBotChatHistoryReader {
+
+	private readonly cache = new Map<string, IHistoryCacheEntry>();
+
+	constructor(private readonly tailBytes = HISTORY_TAIL_BYTES) { }
+
+	async read(record: { readonly agent: string; readonly sessionId: string }, roots: IParadisBotTranscriptRoots): Promise<IParadisBotSleepingChat | undefined> {
+		const agent = record.agent === 'claude' || record.agent === 'codex' ? record.agent : undefined;
+		if (agent === undefined) {
+			return undefined;
+		}
+		const key = `${agent}\n${record.sessionId}`;
+		try {
+			const cached = this.cache.get(key);
+			let path = cached?.path;
+			let stat = path !== undefined ? await fs.lstat(path).catch(() => undefined) : undefined;
+			if (stat === undefined || !stat.isFile()) {
+				path = await paradisFindBotTranscript(agent, record.sessionId, roots);
+				stat = path !== undefined ? await fs.lstat(path).catch(() => undefined) : undefined;
+			}
+			if (path === undefined || stat === undefined || !stat.isFile()) {
+				this.cache.delete(key);
+				return { agent, messages: [], truncated: false, unreadable: true };
+			}
+			if (cached !== undefined && cached.path === path && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+				return cached.chat;
+			}
+			const tail = await readTailLines(path, this.tailBytes);
+			const { messages, truncated } = paradisAgentTranscriptSnapshot(agent, tail.lines, undefined, tail.offsets);
+			const chat: IParadisBotSleepingChat = { agent, messages, truncated: truncated || tail.cut };
+			// 会話を変えた Bot の古い控えが溜まらないよう、新しい会話を入れるときに古いものを 1 つ落とす（数十 Bot 程度を想定）
+			if (!this.cache.has(key) && this.cache.size >= 64) {
+				const oldest = this.cache.keys().next().value;
+				if (oldest !== undefined) {
+					this.cache.delete(oldest);
+				}
+			}
+			this.cache.set(key, { path, size: stat.size, mtimeMs: stat.mtimeMs, chat });
+			return chat;
+		} catch {
+			return { agent, messages: [], truncated: false, unreadable: true };
+		}
 	}
 }
 
