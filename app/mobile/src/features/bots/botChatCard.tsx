@@ -56,7 +56,7 @@ export const BotChatCardView = memo(function BotChatCardView({ pcId, botId, card
 	const answerQuestions = useCallback((answers: readonly (AgentQuestionAnswer | undefined)[]): Promise<AgentMessageSendResult> => {
 		const items = answers.map(answer => (answer !== undefined ? botChatQuestionAnswer(answer) : undefined));
 		if (items.length === 0 || !items.every(item => item !== undefined)) {
-			return Promise.resolve({ status: 'rejected', message: '送れない答えです。選び直してください' });
+			return Promise.resolve({ status: 'rejected', message: botRefusalText('invalid') });
 		}
 		return send({ kind: 'question', answers: items as Extract<BotChatCardAnswer, { kind: 'question' }>['answers'] });
 	}, [send]);

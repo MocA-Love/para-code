@@ -771,7 +771,7 @@ export function botChatQuestionAnswer(answer: AgentQuestionAnswer): Extract<BotC
 }
 
 /** 許可のカードの部品へ渡す「この会話の間は許可」の id（部品は `always` を候補の無い mod の選択肢として隠すため、別の id で渡す）。 */
-const SESSION_ALLOW_ID = 'bot-session-allow';
+const SESSION_ALLOW_ID = '__bot:session-allow';
 
 /** 許可のカードの部品へ渡す選択肢（「この会話の間は許可」を隠させない）。 */
 export function botChatPermissionChoices(choices: readonly BotChatCardChoice[]): BotChatCardChoice[] {

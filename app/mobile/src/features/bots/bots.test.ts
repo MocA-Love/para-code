@@ -341,7 +341,7 @@ describe('Bot の会話', () => {
 			replies: [parseBotChatAnswerReply({ t: 'botChatAnswer', state: 'answered' }), parseBotChatAnswerReply({ t: 'botChatAnswer' })],
 			gone: botRefusalText('gone'),
 			// 許可のカードの部品は候補の無い `always` を隠すので、別の id で渡して送るときに戻す
-			permission: [botChatPermissionChoices(approval.choices as never).map(choice => choice.id), ['yes', 'bot-session-allow', 'no'].map(botChatPermissionChoiceId)],
+			permission: [botChatPermissionChoices(approval.choices as never).map(choice => choice.id), ['yes', '__bot:session-allow', 'no'].map(botChatPermissionChoiceId)],
 			// カードが替わったら読み直した会話を置き換える（吹き出しが同じでも）
 			sameWithNewCard: botChatSame(parseBotChatReply({ kind: 'structured', messages: [], truncated: false }), parseBotChatReply({ kind: 'structured', messages: [], truncated: false, card: approval })!),
 		}).toEqual({
@@ -353,7 +353,7 @@ describe('Bot の会話', () => {
 			answers: [{ kind: 'option', index: 1 }, { kind: 'multi', indices: [0, 1] }, { kind: 'text', text: '自分で書いた答え' }, undefined, undefined, undefined],
 			replies: ['answered', undefined],
 			gone: 'もう答えを待っていません。PC かほかの場所で答えたか、会話が終わりました',
-			permission: [['yes', 'bot-session-allow', 'no'], ['yes', 'always', 'no']],
+			permission: [['yes', '__bot:session-allow', 'no'], ['yes', 'always', 'no']],
 			sameWithNewCard: false,
 		});
 	});

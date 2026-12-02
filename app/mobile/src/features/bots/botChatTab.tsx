@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { memo, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ArrowDown, ArrowUp, Monitor } from 'lucide-react-native';
 import { haptic } from '../../haptics.js';
@@ -182,6 +182,19 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 			setNewBelow(true);
 		}
 	};
+	// キーボードが出ると、下の入力欄の外枠の余白（keyboardCover）の分だけ一覧が下から縮む。内容の高さは変わらないので
+	// onContentSizeChange は走らない。縮んだときに、一番下に居た・カードの入力欄で書こうとしている（下の入力欄に
+	// フォーカスが無いのにキーボードが出た。会話タブで文を書けるのはこの 2 つだけ）なら一番下へ送り、書いている欄を
+	// キーボードと下の入力欄の上に出す
+	const viewHeight = useRef(0);
+	const onListLayout = (event: LayoutChangeEvent) => {
+		const height = event.nativeEvent.layout.height;
+		const shrank = height < viewHeight.current;
+		viewHeight.current = height;
+		if (shrank && (atBottom.current || (keyboardCover > 0 && !focused && cardWaiting))) {
+			scroll.current?.scrollToEnd({ animated: true });
+		}
+	};
 	const toBottom = () => {
 		setNewBelow(false);
 		scroll.current?.scrollToEnd({ animated: true });
@@ -210,6 +223,7 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 					onScroll={onScroll}
 					scrollEventThrottle={100}
 					onContentSizeChange={onContentSizeChange}
+					onLayout={onListLayout}
 				>
 					{empty ? (
 						<EmptyState
