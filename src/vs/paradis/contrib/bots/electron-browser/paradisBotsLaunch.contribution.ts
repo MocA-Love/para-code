@@ -27,6 +27,8 @@ import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
+import { PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND } from '../common/paradisBotsMobileProtocol.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
@@ -397,6 +399,17 @@ registerAction2(class extends Action2 {
 		// 開けたか（眠った会話のタブは、起こせたときだけ閉じる）
 		return result.ok;
 	}
+});
+
+/**
+ * スマホから送った文で Bot を起こす（paradisBotsMobileRequests.ts の botChatSend。引数は Bot の id と文）。PC の窓を前に出さず、
+ * スペースを切り替えず、フォーカスを奪わず、起動したペインはどのスペースのタブにもせず裏に回す（設計の D3）。結果を返す。
+ */
+CommandsRegistry.registerCommand(PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, (accessor: ServicesAccessor, botId: unknown, text: unknown): Promise<ParadisOpenBotResult> | ParadisOpenBotResult => {
+	if (typeof botId !== 'string' || botId.length === 0 || typeof text !== 'string' || text.trim().length === 0) {
+		return { ok: false, error: 'invalid' };
+	}
+	return paradisOpenBot(accessor, botId, true, { prompt: text, hidden: true });
 });
 
 /** エージェントの管理の道具から呼ばれる、このウィンドウの窓口。引数は `[呼び出し元のペイントークン, Bot の id, …]`。 */
