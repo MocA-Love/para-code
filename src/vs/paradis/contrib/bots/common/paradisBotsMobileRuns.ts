@@ -76,12 +76,12 @@ function lastMessageText(text: string | undefined): string | undefined {
 	if (typeof text !== 'string') {
 		return undefined;
 	}
-	const cleaned = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, '').trim();
+	const cleaned = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim();
 	if (cleaned.length === 0) {
 		return undefined;
 	}
 	const characters = Array.from(cleaned);
-	return characters.length > PARADIS_MOBILE_BOT_RUN_LIMITS.lastMessage ? `${characters.slice(0, PARADIS_MOBILE_BOT_RUN_LIMITS.lastMessage).join('')}…` : cleaned;
+	return characters.length > PARADIS_MOBILE_BOT_RUN_LIMITS.lastMessage ? `${characters.slice(0, PARADIS_MOBILE_BOT_RUN_LIMITS.lastMessage).join('')}\u2026` : cleaned;
 }
 
 /** 定期実行の画面の 1 行を、スマホへ送る形にする（送る欄を選び、長さを切る）。 */
