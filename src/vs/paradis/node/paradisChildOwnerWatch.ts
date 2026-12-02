@@ -36,11 +36,12 @@ const PARADIS_CHILD_OWNER_WATCH_SCRIPT = [
 	// `ps` が空でも `kill -0` が通れば、親は居て `ps` が失敗しただけかもしれない（数えて次の回で確かめ直す）
 	'  if [ "$N" = "$P" ]; then M=0; elif [ -z "$N" ] && kill -0 "$1" 2>/dev/null; then M=$((M + 1)); else M=' + String(PARADIS_OWNER_MISSING_LIMIT) + '; fi',
 	'  if [ "$M" -ge ' + String(PARADIS_OWNER_MISSING_LIMIT) + ' ]; then',
-	'    kill -TERM -- -"$2" 2>/dev/null',
+	// グループへは `kill -TERM -<番号>` で送る（`kill -TERM -- -<番号>` は Linux の dash が受け付けず、何も送らずに失敗する）
+	'    kill -TERM -"$2" 2>/dev/null',
 	'    [ "$3" = term ] && exit 0',
 	'    sleep 5',
 	'    H=$(ps -o lstart= -p "$2" 2>/dev/null)',
-	'    if [ -z "$H" ] || [ "$H" = "$C" ]; then kill -KILL -- -"$2" 2>/dev/null; fi',
+	'    if [ -z "$H" ] || [ "$H" = "$C" ]; then kill -KILL -"$2" 2>/dev/null; fi',
 	'    exit 0',
 	'  fi',
 	'  sleep 2',
