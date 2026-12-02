@@ -1015,7 +1015,7 @@ export class ParadisWorktreeGitService {
 		return lookup;
 	}
 
-	/** ローカルブランチ一覧（コミット日時の新しい順）と現在の HEAD ブランチを返す。 */
+	/** ローカルブランチ一覧（コミット日時の新しい順）と現在の HEAD ブランチ、origin の既定のブランチを返す。 */
 	async listBranches(repoPath: string): Promise<IParadisGitBranches> {
 		const raw = await this.exec(['-C', paradisWslPathArg(repoPath), 'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads/']);
 		const branches = raw.split('\n').map(line => line.trim()).filter(line => line.length > 0);
@@ -1026,7 +1026,9 @@ export class ParadisWorktreeGitService {
 		} catch {
 			head = undefined;
 		}
-		return { branches, head };
+		// 「新しいスペース」のベースブランチの既定に使う（`origin/main` の形で返るので `origin/` を外す）
+		const originDefault = (await this.originDefaultBranch(repoPath))?.replace(/^origin\//, '');
+		return { branches, head, ...(originDefault ? { originDefault } : {}) };
 	}
 
 	/**

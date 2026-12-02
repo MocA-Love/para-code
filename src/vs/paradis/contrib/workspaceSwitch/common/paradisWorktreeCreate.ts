@@ -30,6 +30,22 @@ export interface IParadisGitBranches {
 	readonly branches: string[];
 	/** メインチェックアウトの現在ブランチ（detached HEAD なら undefined）。 */
 	readonly head: string | undefined;
+	/**
+	 * origin の既定のブランチ（`refs/remotes/origin/HEAD` の先。`origin/` を外した `main` の形）。origin が無い・
+	 * origin/HEAD が無い・古い接続先のサーバーが返さないときは undefined。
+	 */
+	readonly originDefault?: string;
+}
+
+/**
+ * 「新しいスペース」のダイアログで、ベースブランチの欄に最初に選ぶブランチ。プルダウンはローカルブランチだけなので、
+ * 一覧にある名前だけを返す。順は、作成に失敗した後の再表示で渡された値（`pending`）、origin の既定のブランチ、`main`、
+ * メインチェックアウトの今のブランチ。どれも一覧に無ければ undefined。
+ * エージェントの道具・モバイル・定期実行の既定（省略時はメインチェックアウトの今のブランチ）はこれを使わない。
+ */
+export function paradisDefaultBaseBranch(branches: IParadisGitBranches, pending?: string): string | undefined {
+	const candidates = [pending, branches.originDefault, 'main', branches.head];
+	return candidates.find((name): name is string => !!name && branches.branches.includes(name));
 }
 
 /**
