@@ -19,7 +19,8 @@
 // 渡し合うもの（notifications → agentBrowser → simulator / mobileRelay）があるので、
 // 並びを変えるときは渡している値の出どころを確かめる。
 
-import { DisposableStore, IDisposable } from '../base/common/lifecycle.js';
+import { DisposableStore, IDisposable, toDisposable } from '../base/common/lifecycle.js';
+import { paradisKillRunningAgentClis } from './node/paradisAgentCli.js';
 import { IPCServer } from '../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../platform/configuration/common/configuration.js';
 import { NativeParsedArgs } from '../platform/environment/common/argv.js';
@@ -176,6 +177,10 @@ export function registerParadisSharedProcessContributions(server: IPCServer<stri
 
 	// 上の登録口（この先頭の副作用 import）に入ったチャネルをすべて
 	store.add(ParadisSharedProcessContributions.instantiate(server, accessor, accessor.get(ILogService)));
+
+	// shared process が終わるとき、裏で起こしたまま終わっていない CLI（claude・codex の版やモデル一覧の確認など）を
+	// グループごと止める。子は親と一緒には終わらないので、止めないと CLI とその子孫が残る
+	store.add(toDisposable(() => paradisKillRunningAgentClis()));
 
 	return store;
 }
