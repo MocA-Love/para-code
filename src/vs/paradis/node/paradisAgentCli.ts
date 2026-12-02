@@ -21,6 +21,7 @@ import { homedir } from 'os';
 import { delimiter, isAbsolute, join } from '../../base/common/path.js';
 import { findExecutable } from '../../base/node/processes.js';
 import { paradisWrapWindowsScriptShim } from '../common/paradisWindowsScriptShim.js';
+import { paradisWatchChildOwner } from './paradisChildOwnerWatch.js';
 import { paradisKillChildProcessTree, paradisKillExitedProcessGroup } from './paradisKillChildProcess.js';
 
 export type ParadisAgentCliName = 'claude' | 'codex' | 'ccusage' | 'agy';
@@ -207,6 +208,11 @@ export function paradisSpawnAgentCli(command: string, args: readonly string[], o
 	// このプロセスが終わるときに止められるよう覚える（POSIX はグループで止めるので、グループの先頭にしたものだけ）
 	if (options.processGroup === true || process.platform === 'win32') {
 		trackRunningAgentCli(child, options.forceStopOnShutdown === true);
+	}
+	// このプロセスが終了の合図も `exit` も出さずに終わったとき（main を SIGTERM で止めた・落ちた）は上の後始末が動かないので、
+	// 別のプロセス（sh）の見張りがグループごと止める。Windows には見張りが無い
+	if (options.processGroup === true) {
+		paradisWatchChildOwner(child.pid, 'paradis-agent-cli-watch');
 	}
 	return child;
 }
