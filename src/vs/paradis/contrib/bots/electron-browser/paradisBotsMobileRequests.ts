@@ -27,7 +27,7 @@ type Handle = (services: { readonly bots: IParadisBotsService; readonly commands
 /** 書き込みの opId ごとの返事（端末と opId の組ごとに 1 回目の返事を覚え、再送には同じ返事を返す）。 */
 const opResults = new ParadisMobileOpResults();
 
-function refuse(context: IParadisMobileRequestContext, code: string, error: string): void {
+export function refuse(context: IParadisMobileRequestContext, code: string, error: string): void {
 	context.reply({ error, code });
 }
 
@@ -35,7 +35,7 @@ function refuse(context: IParadisMobileRequestContext, code: string, error: stri
  * 書き込みを 1 回だけ当てる。同じ端末の同じ opId の再送には、1 回目の返事をそのまま返す（1 回目を断っていれば同じ断り、
  * 当てていれば `duplicate: true` を足した同じ返事。アプリは duplicate を受けたら読み直して確かめる）。
  */
-async function writeOnce(context: IParadisMobileRequestContext, opId: string | undefined, work: (context: IParadisMobileRequestContext) => Promise<void>): Promise<void> {
+export async function writeOnce(context: IParadisMobileRequestContext, opId: string | undefined, work: (context: IParadisMobileRequestContext) => Promise<void>): Promise<void> {
 	const mobileId = context.mobileId;
 	if (mobileId === undefined) {
 		return refuse(context, 'forbidden', 'unknown device');
