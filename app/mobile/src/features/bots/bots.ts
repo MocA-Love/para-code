@@ -792,3 +792,8 @@ export function botChatPendingSeen(messages: readonly BotChatMessage[], afterRev
 	const wanted = text.trim();
 	return messages.some(message => message.rev > afterRev && message.role === 'user' && message.text.includes(wanted));
 }
+
+/** 上を読んでいる間に、一番下で最後に見た発言より新しい発言が増えたか（「新しい発言」の印を出すか）。 */
+export function botChatHasNewBelow(seenRev: number | undefined, lastRev: number | undefined): boolean {
+	return lastRev !== undefined && (seenRev === undefined || lastRev > seenRev);
+}

@@ -10,6 +10,7 @@ import {
 	botFaceState,
 	botSendConfirmedChange,
 	botAskFor,
+	botChatHasNewBelow,
 	botChatNearBottom,
 	botChatPendingSeen,
 	botChatPlaceLine,
@@ -299,5 +300,9 @@ describe('Bot の会話', () => {
 			same: [true, false, false],
 			seen: [false, true],
 		});
+	});
+
+	test('会話タブの「新しい発言」の印は、一番下で見た発言より新しい発言が増えたときだけ', () => {
+		expect([botChatHasNewBelow(10, 10), botChatHasNewBelow(10, 9), botChatHasNewBelow(10, 12), botChatHasNewBelow(undefined, undefined), botChatHasNewBelow(undefined, 3)]).toEqual([false, false, true, false, true]);
 	});
 });

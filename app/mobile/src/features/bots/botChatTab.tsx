@@ -14,7 +14,7 @@ import { useParaToast } from '../../paraToast.js';
 import { colors, radius, space, type } from '../../theme.js';
 import { EmptyState, Icon, iconSize, useThemeColors } from '../../ui/index.js';
 import { useBotConversation } from './botConversation.js';
-import { botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
+import { botChatHasNewBelow, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
 import { botKey, refreshBotChat, sendBotChat, useBotPages } from './botStore.js';
 
 /** 作業中・送った直後に会話を読み直す間隔。 */
@@ -48,6 +48,8 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 	const atBottom = useRef(true);
 	const followNext = useRef(true);
 	const [newBelow, setNewBelow] = useState(false);
+	/** 一番下で最後に見た発言の番号（PC が記録の中の位置から作る、変わらない番号）。 */
+	const seenRev = useRef<number | undefined>(undefined);
 	const [sentAt, setSentAt] = useState(0);
 	// 同じ文の押し直しは同じ opId で送る（PC が 2 回送らない）。文を変えたら新しくする
 	const opId = useRef<{ readonly text: string; readonly id: string } | undefined>(undefined);
@@ -147,15 +149,19 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 		const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
 		atBottom.current = botChatNearBottom({ offsetY: contentOffset.y, viewHeight: layoutMeasurement.height, contentHeight: contentSize.height });
 		if (atBottom.current) {
+			seenRev.current = chat?.messages.at(-1)?.rev;
 			setNewBelow(false);
 		}
 	};
+	const lastRev = chat?.messages.at(-1)?.rev;
 	const onContentSizeChange = () => {
 		// 初めて読んだとき・自分が送った直後・一番下に居るときだけ一番下へ送る。上を読んでいるときは位置を保つ
 		if (followNext.current || atBottom.current) {
 			followNext.current = false;
+			seenRev.current = lastRev;
 			scroll.current?.scrollToEnd({ animated: false });
-		} else {
+		} else if (botChatHasNewBelow(seenRev.current, lastRev)) {
+			// 印は発言が増えたときだけ（送った印が消えて縮んだ・道具の行が書き換わっただけでは出さない）
 			setNewBelow(true);
 		}
 	};
