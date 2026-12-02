@@ -14,7 +14,7 @@
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { hashAsync } from '../../../../base/common/hash.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
-import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { ParadisMobileOpResults } from '../../mobileRelay/common/paradisMobileOpResults.js';
 import { IParadisMobileRequest, IParadisMobileRequestContext, IParadisMobileRequestHandler, registerParadisMobileRequestHandler } from '../../mobileRelay/electron-browser/paradisMobileRequestHandlers.js';
 import { paradisBotChangeDetail } from '../browser/paradisBotChangeDetail.js';
@@ -22,10 +22,9 @@ import { paradisApplyBotChange, paradisBotChangeRequest } from '../common/paradi
 import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
 import { IParadisBotsService, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
 import { paradisStructuredQuestionAnswers } from '../common/paradisBotStructuredAnswers.js';
-import { PARADIS_MOBILE_BOT_FILES, PARADIS_MOBILE_BOT_KINDS, PARADIS_MOBILE_BOT_LIMITS, IParadisMobileBotChatCard, paradisMobileBotChatAnswerFor, paradisMobileBotChatCard, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotId, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotOpId, paradisMobileBotSuggestion, paradisParseMobileBotChatAnswer, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../common/paradisBotsMobileProtocol.js';
-import { paradisOpenBot } from './paradisBotsLaunch.contribution.js';
+import { PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, PARADIS_MOBILE_BOT_FILES, PARADIS_MOBILE_BOT_KINDS, PARADIS_MOBILE_BOT_LIMITS, IParadisMobileBotChatCard, paradisMobileBotChatAnswerFor, paradisMobileBotChatCard, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotId, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotOpId, paradisMobileBotSuggestion, paradisParseMobileBotChatAnswer, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../common/paradisBotsMobileProtocol.js';
 
-type Handle = (services: { readonly bots: IParadisBotsService; readonly commands: ICommandService; readonly instantiation: IInstantiationService }, request: IParadisMobileRequest, context: IParadisMobileRequestContext) => Promise<void>;
+type Handle = (services: { readonly bots: IParadisBotsService; readonly commands: ICommandService }, request: IParadisMobileRequest, context: IParadisMobileRequestContext) => Promise<void>;
 
 /** 起こせなかった理由（paradisOpenBot の error）を、アプリが文にできる code にする。 */
 function chatSendRefusal(error: string): string {
@@ -102,7 +101,7 @@ export function paradisCreateMobileBotHandler(kind: string, handle: Handle): IPa
 				refuse(context, 'disabled', 'bots are turned off on this PC');
 				return;
 			}
-			const services = { bots: accessor.get(IParadisBotsService), commands: accessor.get(ICommandService), instantiation: accessor.get(IInstantiationService) };
+			const services = { bots: accessor.get(IParadisBotsService), commands: accessor.get(ICommandService) };
 			return handle(services, request, context).catch(error => refuse(context, 'failed', `${kind} failed: ${String(error)}`));
 		},
 	};
@@ -291,7 +290,7 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 			context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatAnswer, state: 'answered' });
 		});
 	},
-	[PARADIS_MOBILE_BOT_KINDS.chatSend]: async ({ bots, instantiation }, request, context) => {
+	[PARADIS_MOBILE_BOT_KINDS.chatSend]: async ({ bots, commands }, request, context) => {
 		const parsed = paradisParseMobileBotChatSend(request);
 		if (parsed === undefined) {
 			return refuse(context, 'invalid', 'invalid botChatSend');
@@ -317,7 +316,10 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 			// このウィンドウの会話のペインへ送るか、眠っていれば続きとして起こす。PC の窓を前に出さず、スペースを切り替えず、
 			// 起動したペインは今のスペースのタブにもせず裏に回す（設計の D3。Bot はどのスペースにも属さないので、開いたときに
 			// 今のスペースへ出る）。生きているペインへは、今ある場所のまま送る
-			const result = await instantiation.invokeFunction(paradisOpenBot, parsed.botId, true, { prompt: parsed.text, hidden: true });
+			const result = await commands.executeCommand<{ readonly ok: true; readonly state: string } | { readonly ok: false; readonly error: string }>(PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND, parsed.botId, parsed.text);
+			if (result === undefined) {
+				return refuse(context, 'failed', 'the bot could not be woken in this window');
+			}
 			if (!result.ok) {
 				return refuse(context, chatSendRefusal(result.error), result.error);
 			}
