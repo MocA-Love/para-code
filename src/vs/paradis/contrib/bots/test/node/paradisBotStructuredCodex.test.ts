@@ -29,7 +29,8 @@ import { ParadisProcessTreeKiller, paradisDescendantsOf, paradisListProcesses, p
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisStructuredCodexSession, paradisCodexThreadOf, paradisStructuredCodexModelOptions, paradisStructuredCodexPolicy } from '../../node/paradisBotStructuredCodex.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
-import { paradisBotStructuredChatDefault, paradisBotStructuredChatOn } from '../../common/paradisBots.js';
+import { EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE, IParadisBotStructuredConsentState, paradisBotStructuredChatDefault, paradisBotStructuredChatOn } from '../../common/paradisBots.js';
+import { paradisBotStructuredConsentMissing } from '../../common/paradisBotStructuredConsent.js';
 import { createParadisBotItemsFile, createParadisBotsFile } from '../../node/paradisBotsStore.js';
 
 type Json = Record<string, unknown>;
@@ -143,11 +144,13 @@ suite('Paradis bot structured Codex chats', () => {
 		const published: IParadisStructuredAgentSession[] = [];
 		disposables.add(requests.onDidPublishSession(session => published.push(session)));
 		const humanAsk = disposables.add(new ParadisHumanAskService(new ParadisHumanAskLedger(() => clock.now)));
+		const consentFile = { state: EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE as IParadisBotStructuredConsentState, async read() { return { state: this.state }; }, async write(state: IParadisBotStructuredConsentState) { this.state = state; } };
 		const hooks = disposables.add(new Emitter<{ token: string; event: string; sessionId?: string }>());
 		let ids = 0;
 		const service = disposables.add(new ParadisBotsService(createParadisBotsFile(join(dir, 'data')), createParadisBotItemsFile(join(dir, 'data')), humanAsk, new NullLogService(), {
 			now: () => clock.now, uuid: () => `id${++ids}`, enabled: () => settings.enabled, structuredPanes: panes, hookEvents: hooks.event, homes: new ParadisBotHomes(join(dir, 'bots')),
 			structuredChatAvailable: () => true,
+			structuredConsentFile: consentFile,
 			...(options.structuredDefault !== undefined ? { structuredChatDefault: () => options.structuredDefault?.value } : {}),
 			agentTemplate: id => ({ id, label: id, command: 'codex {prompt}', models: [{ id: 'gpt', label: 'gpt', flag: '--model gpt-5.5', efforts: ['high'] }], efforts: [{ id: 'high', flag: '-c model_reasoning_effort=high' }], permissions: [{ id: 'default', label: 'default', flag: '' }, { id: 'full-auto', label: 'full-auto', flag: '--sandbox workspace-write --ask-for-approval on-request' }, { id: 'bypass', label: 'bypass', flag: '--dangerously-bypass-approvals-and-sandbox' }] }),
 		}));
@@ -157,7 +160,7 @@ suite('Paradis bot structured Codex chats', () => {
 		const botId = created.value.id;
 		if (options.structured !== false) {
 			// 利用者が Bot の設定のスイッチで確かめて入れたのと同じ（同意の記録と欄）
-			assert.ok(await service.grantStructuredChatConsent(['codex']));
+			assert.ok(await service.grantStructuredChatBotConsent(botId));
 			assert.ok((await service.updateBot(botId, { structuredChat: true })).ok);
 		}
 		const children: FakeAppServer[] = [];
@@ -193,7 +196,7 @@ suite('Paradis bot structured Codex chats', () => {
 			idleCheckMs: 60 * 60_000,
 			now: () => clock.now,
 		}, new NullLogService()));
-		return { clock, settings, panes, requests, published, service, botId, children, spawned, groupSignals, chats };
+		return { clock, settings, panes, requests, published, service, botId, children, spawned, groupSignals, chats, consentFile };
 	}
 
 	const flush = async () => {
@@ -470,6 +473,7 @@ suite('Paradis bot structured Codex chats', () => {
 		setting.value = 'off';
 		await h.service.tidyStructuredChatFields();
 		const tidied = view();
+		assert.ok(await h.service.grantStructuredChatBotConsent(h.botId));
 		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
 		const explicitOn = view();
 		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
@@ -494,11 +498,53 @@ suite('Paradis bot structured Codex chats', () => {
 		const h = await harness(disposables, { structured: false });
 		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
 		const withoutConsent = [h.chats.selected(h.botId), h.service.getSnapshot().bots[0].structuredChat === true, await h.chats.start(h.botId)];
+		// 全体の既定への同意では、Bot ごとの欄は効かない
 		assert.ok(await h.service.grantStructuredChatConsent(['codex']));
-		const withConsent = [h.chats.selected(h.botId), h.service.getSnapshot().bots[0].structuredChat === true];
+		const withDefaultConsent = h.chats.selected(h.botId);
+		assert.ok(await h.service.grantStructuredChatBotConsent(h.botId));
+		const withConsent = [withDefaultConsent, h.chats.selected(h.botId), h.service.getSnapshot().bots[0].structuredChat === true];
 		assert.deepStrictEqual({ withoutConsent, withConsent }, {
 			withoutConsent: [false, false, { ok: false, reason: 'not_selected' }],
-			withConsent: [true, true],
+			withConsent: [false, true, true],
+		});
+	});
+
+	test('同意は全体の既定と Bot ごとに分けて持ち、取り消せる: Bot を 1 つ承認しても既定には効かず確かめが残る。既定を狭めると全体の既定への同意が外れ、広げ直すと確かめが出る。Bot のスイッチを切る・Bot を消すとその Bot の同意が外れる', async () => {
+		const disposables = store.add(new DisposableStore());
+		const setting = { value: 'off' };
+		const h = await harness(disposables, { structured: false, structuredDefault: setting });
+		const other = await h.service.createBot({ name: '別の係', agent: 'codex' });
+		assert.ok(other.ok);
+		const otherId = other.value.id;
+		// 1 つの Bot だけスイッチで承認した後、外から既定が書かれた
+		assert.ok(await h.service.grantStructuredChatBotConsent(h.botId));
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		setting.value = 'codex';
+		const afterExternalDefault = { missing: paradisBotStructuredConsentMissing('codex', h.service.structuredChatConsent()), switched: h.chats.selected(h.botId), other: h.chats.selected(otherId) };
+		// 既定を承認した後に狭め、広げ直す
+		assert.ok(await h.service.grantStructuredChatConsent(['codex']));
+		const approved = h.chats.selected(otherId);
+		setting.value = 'off';
+		await h.service.reconcileStructuredChatConsent();
+		setting.value = 'codex';
+		const rewidened = { missing: paradisBotStructuredConsentMissing('codex', h.service.structuredChatConsent()), other: h.chats.selected(otherId) };
+		// スイッチを切ると、その Bot の同意が外れる（入れ直すにはまた確かめが要る）
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		await flush();
+		const switchedBackOn = h.chats.selected(h.botId);
+		// Bot を消すと、その Bot の同意が外れる
+		assert.ok(await h.service.grantStructuredChatBotConsent(otherId));
+		assert.ok((await h.service.updateBot(otherId, { structuredChat: true })).ok);
+		assert.ok((await h.service.removeBot(otherId)).ok);
+		await flush();
+		const consentFile = h.consentFile.state;
+		assert.deepStrictEqual({ afterExternalDefault, approved, rewidened, switchedBackOn, consentFile }, {
+			afterExternalDefault: { missing: ['codex'], switched: true, other: false },
+			approved: true,
+			rewidened: { missing: ['codex'], other: false },
+			switchedBackOn: false,
+			consentFile: { version: 1, defaultAgents: [], bots: [] },
 		});
 	});
 

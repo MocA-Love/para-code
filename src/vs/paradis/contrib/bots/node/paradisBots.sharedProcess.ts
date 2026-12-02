@@ -219,10 +219,17 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	}, accessor.get(ILogService)));
 	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service, structuredChats));
 	shared = service;
+	// 閉じている間に既定を狭めた・Bot を消したときも、起動したところで同意と欄を揃える（#1300 のレビュー LOW-B）
+	void service.ready.then(async () => {
+		await service.reconcileStructuredChatConsent();
+		await service.tidyStructuredChatFields();
+	});
 	store.add(configurationService.onDidChangeConfiguration(event => {
 		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING) || event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
 			service.refresh();
 			if (event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
+				// 狭めた範囲の全体の既定への同意を外し、要らなくなった `false` の欄を片付ける
+				void service.reconcileStructuredChatConsent();
 				void service.tidyStructuredChatFields();
 			}
 		}

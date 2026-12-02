@@ -88,7 +88,7 @@ suite('Paradis bots page overlay', () => {
 		instantiation.stub(IParadisBotsService, {
 			get snapshot() { return { revision: 1, readOnly: false, bots, ...(structuredAvailable.value ? { structuredChatAvailable: true } : {}) }; },
 			chatBusy: async () => chatBusy.value,
-			grantStructuredChatConsent: async (agents: readonly string[]) => { calls.push(`consent ${agents.join(',')}`); return true; },
+			grantStructuredChatBotConsent: async (botId: string) => { calls.push(`consent ${botId}`); return true; },
 			onDidChange: botsChanged.event,
 			onDidRequestStop: Event.None,
 			listItems: async () => items,
@@ -423,7 +423,7 @@ suite('Paradis bots page overlay', () => {
 		await settle();
 		assert.deepStrictEqual([labels.slice(0, 4), calls, confirms.map(confirmation => [confirmation.primaryButton, String(confirmation.detail).includes('規約'), String(confirmation.detail).includes('その会話の間だけ')])], [
 			['動かす', 'ピン留め', 'GitHub を見張る', '構造化した会話'],
-			['consent claude', 'update {"structuredChat":true}'],
+			['consent release', 'update {"structuredChat":true}'],
 			[['構造化して受け取る', true, true]],
 		]);
 	});

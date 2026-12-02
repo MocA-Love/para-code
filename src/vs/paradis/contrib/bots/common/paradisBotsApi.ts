@@ -325,10 +325,12 @@ export interface IParadisBotsService {
 	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined>;
 	/** 今結び付いている会話のほかに、前の会話が動いているかもしれないか（移す前に確かめ、そうなら今の会話を止めない）。 */
 	previousChatMayRun(botId: string): Promise<boolean>;
-	/** 構造化した会話を利用者が確かめの画面で承認したエージェント（読めなければ空）。 */
+	/** 構造化した会話の全体の既定へ、利用者が確かめの画面で承認したエージェント（読めなければ空）。 */
 	structuredChatConsent(): Promise<readonly ('claude' | 'codex')[]>;
-	/** 利用者が確かめの画面で承認したエージェントを記録する（確かめの画面で承認したときだけ呼ぶ）。記録できたら true。 */
+	/** 利用者が既定の確かめの画面で承認したエージェントを記録する（その画面で承認したときだけ呼ぶ）。記録できたら true。 */
 	grantStructuredChatConsent(agents: readonly ('claude' | 'codex')[]): Promise<boolean>;
+	/** 利用者が Bot の設定のスイッチを確かめて入れた Bot の同意を記録する（その確かめで承認したときだけ呼ぶ）。記録できたら true。 */
+	grantStructuredChatBotConsent(botId: string): Promise<boolean>;
 	/** その Bot の会話が作業中・許可や質問を待っている・起動中か（ターミナルの会話を移す前に確かめる）。 */
 	chatBusy(botId: string): Promise<boolean>;
 	/** 構造化した会話が待っている許可・質問の数と、作業中の回があるか（ターミナルへ移す前に確かめる）。 */

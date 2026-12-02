@@ -443,23 +443,30 @@ export function paradisBotStructuredChatOn(bot: { readonly agent: string; readon
 }
 
 
-/** 構造化した会話の既定の範囲のうち、利用者が確かめの画面で承認したエージェント（`claude`・`codex`）の記録。 */
+/**
+ * 構造化した会話への同意の記録。全体の既定への同意（確かめの画面で承認したエージェント）と、Bot ごとの同意（Bot の設定のスイッチを
+ * 確かめて入れた Bot の id）を分けて持つ。全体の既定は全体の既定への同意があるときだけ、Bot ごとの欄はその Bot の同意があるとき
+ * だけ効く。
+ */
 export interface IParadisBotStructuredConsentState {
 	readonly version: number;
-	readonly agents: readonly ('claude' | 'codex')[];
+	readonly defaultAgents: readonly ('claude' | 'codex')[];
+	readonly bots: readonly string[];
 }
 
 export const PARADIS_BOT_STRUCTURED_CONSENT_VERSION = 1;
-export const EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE: IParadisBotStructuredConsentState = { version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, agents: [] };
+export const EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE: IParadisBotStructuredConsentState = { version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, defaultAgents: [], bots: [] };
 
 /** 保存した同意の記録を読む（知らない値は捨てる）。 */
 export function paradisParseBotStructuredConsentState(value: unknown): IParadisBotStructuredConsentState | undefined {
 	if (typeof value !== 'object' || value === null || typeof (value as { version?: unknown }).version !== 'number') {
 		return undefined;
 	}
-	const raw = (value as { agents?: unknown }).agents;
-	const agents = Array.isArray(raw) ? [...new Set(raw.filter((agent): agent is 'claude' | 'codex' => agent === 'claude' || agent === 'codex'))] : [];
-	return { version: (value as { version: number }).version, agents };
+	const rawAgents = (value as { defaultAgents?: unknown }).defaultAgents;
+	const defaultAgents = Array.isArray(rawAgents) ? [...new Set(rawAgents.filter((agent): agent is 'claude' | 'codex' => agent === 'claude' || agent === 'codex'))] : [];
+	const rawBots = (value as { bots?: unknown }).bots;
+	const bots = Array.isArray(rawBots) ? [...new Set(rawBots.filter((bot): bot is string => typeof bot === 'string' && bot.length > 0 && bot.length <= 100))] : [];
+	return { version: (value as { version: number }).version, defaultAgents, bots };
 }
 
 /** 既定の値が含むエージェント。 */

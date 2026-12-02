@@ -65,6 +65,7 @@ export class ParadisBotsChannel implements IServerChannel<string> {
 			case 'chatBusy': return id !== undefined && service.chatBusy(id);
 			case 'structuredChatConsent': return service.structuredChatConsent();
 			case 'grantStructuredChatConsent': return service.grantStructuredChatConsent(args.strings(0));
+			case 'grantStructuredChatBotConsent': return id !== undefined && service.grantStructuredChatBotConsent(id);
 			case 'previousChatMayRun': return id === undefined || service.previousChatMayRun(id);
 			case 'structuredChatBusy': return id !== undefined ? (this.structuredChats?.busyOf(id) ?? { pending: 0, working: false }) : { pending: 0, working: false };
 			case 'takeStructuredChatFallback': return id !== undefined ? this.structuredChats?.takeFallback(id) : undefined;

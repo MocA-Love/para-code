@@ -294,8 +294,8 @@ export class ParadisBotSettingsPanel {
 				this.rerender();
 				return;
 			}
-			// 承認したことを記録する（記録の無いエージェントは、欄があっても構造化しない。#1300 のレビュー MEDIUM-1）
-			if ((bot.agent === 'claude' || bot.agent === 'codex') && !await this.services.botsService.grantStructuredChatConsent([bot.agent]).catch(() => false)) {
+			// この Bot への承認を記録する（記録の無い Bot は、欄があっても構造化しない。全体の既定への同意にはしない。#1300 のレビュー）
+			if (!await this.services.botsService.grantStructuredChatBotConsent(bot.id).catch(() => false)) {
 				this.rerender();
 				return;
 			}

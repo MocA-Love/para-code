@@ -163,6 +163,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.value('grantStructuredChatConsent', [[...agents]], false);
 	}
 
+	grantStructuredChatBotConsent(botId: string): Promise<boolean> {
+		return this.value('grantStructuredChatBotConsent', [botId], false);
+	}
+
 	chatBusy(botId: string): Promise<boolean> {
 		// 確かめられなければ作業中とみなす（確かめを出す側に倒す）
 		return this.value('chatBusy', [botId], true);
