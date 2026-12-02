@@ -40,7 +40,7 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
-		version: '0.12.34',
+		version: '0.12.35',
 		date: '2026-12-03',
 		items: [
 			{

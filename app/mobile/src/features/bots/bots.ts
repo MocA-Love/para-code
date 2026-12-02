@@ -758,3 +758,37 @@ export function botRefusalText(code: string | undefined): string {
 		default: return 'PC に届きませんでした';
 	}
 }
+
+/**
+ * 送信が通った後の入力欄。送っている間に書き足した分は残す（送った文で始まっていればその後ろだけ、書き換えていればそのまま）。
+ */
+export function botComposerAfterSend(current: string, sent: string): string {
+	if (current === sent) {
+		return '';
+	}
+	return current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, '') : current;
+}
+
+/** 一覧の一番下から、追いかける（新しい発言で一番下へ送る）とみなす距離（pt）。 */
+export const BOT_CHAT_FOLLOW_PT = 80;
+
+/** 一覧の今の位置が一番下の近くか（上を読んでいるときは追いかけない）。 */
+export function botChatNearBottom(metrics: { readonly offsetY: number; readonly viewHeight: number; readonly contentHeight: number }): boolean {
+	return metrics.contentHeight - (metrics.offsetY + metrics.viewHeight) <= BOT_CHAT_FOLLOW_PT;
+}
+
+/** 読み直した会話が前と同じか（同じなら置き換えず、吹き出しを描き直さない）。 */
+export function botChatSame(previous: BotChat | undefined, next: BotChat): boolean {
+	if (previous === undefined || previous.kind !== next.kind || previous.truncated !== next.truncated || previous.unreadable !== next.unreadable || previous.messages.length !== next.messages.length) {
+		return false;
+	}
+	const a = previous.messages.at(-1);
+	const b = next.messages.at(-1);
+	return a?.rev === b?.rev && a?.text === b?.text;
+}
+
+/** 送った文が記録に出たか（送る前の最後の `rev` より新しい自分の発言だけと比べる。前に同じ文を送っていても取り違えない）。 */
+export function botChatPendingSeen(messages: readonly BotChatMessage[], afterRev: number, text: string): boolean {
+	const wanted = text.trim();
+	return messages.some(message => message.rev > afterRev && message.role === 'user' && message.text.includes(wanted));
+}

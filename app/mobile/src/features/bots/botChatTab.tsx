@@ -1,9 +1,9 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { memo, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowUp, Monitor } from 'lucide-react-native';
+import { ArrowDown, ArrowUp, Monitor } from 'lucide-react-native';
 import { haptic } from '../../haptics.js';
 import { useKeyboardCoverage } from '../../hooks/useKeyboardVisible.js';
 import { useStableInsets } from '../../hooks/useStableInsets.js';
@@ -14,7 +14,7 @@ import { useParaToast } from '../../paraToast.js';
 import { colors, radius, space, type } from '../../theme.js';
 import { EmptyState, Icon, iconSize, useThemeColors } from '../../ui/index.js';
 import { useBotConversation } from './botConversation.js';
-import { botChatPlaceLine, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
+import { botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
 import { botKey, refreshBotChat, sendBotChat, useBotPages } from './botStore.js';
 
 /** 作業中・送った直後に会話を読み直す間隔。 */
@@ -23,6 +23,8 @@ const POLL_MS = 4_000;
 const AFTER_SEND_MS = 90_000;
 /** 送ったまま記録に出てこない文を、送った印として出しておく長さ。 */
 const PENDING_MS = 60_000;
+/** 送れる文の長さ（PC の `PARADIS_MOBILE_BOT_LIMITS.sendText`）。 */
+const SEND_MAX = 8_000;
 
 /**
  * Bot のページの「会話」タブ（`bots.chat.v1` の PC だけ）。その Bot の最後の会話を、起きていても眠っていても PC の
@@ -41,7 +43,11 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 	const [text, setText] = useState('');
 	const [sending, setSending] = useState(false);
 	const [focused, setFocused] = useState(false);
-	const [pending, setPending] = useState<{ readonly text: string; readonly at: number } | undefined>(undefined);
+	const [pending, setPending] = useState<{ readonly text: string; readonly at: number; readonly afterRev: number } | undefined>(undefined);
+	// 一番下に居る間だけ新しい発言を追いかける。上を読んでいる間に増えたら、下への印を出す
+	const atBottom = useRef(true);
+	const followNext = useRef(true);
+	const [newBelow, setNewBelow] = useState(false);
 	const [sentAt, setSentAt] = useState(0);
 	// 同じ文の押し直しは同じ opId で送る（PC が 2 回送らない）。文を変えたら新しくする
 	const opId = useRef<{ readonly text: string; readonly id: string } | undefined>(undefined);
@@ -83,7 +89,7 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 		if (pending === undefined) {
 			return undefined;
 		}
-		if (chat?.messages.some(message => message.role === 'user' && message.text.includes(pending.text.trim())) === true) {
+		if (chat !== undefined && botChatPendingSeen(chat.messages, pending.afterRev, pending.text)) {
 			setPending(undefined);
 			return undefined;
 		}
@@ -92,7 +98,9 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 	}, [chat, pending]);
 
 	const trimmed = text.trim();
-	const sendDisabled = sending || trimmed.length === 0 || bot.paused || !connected;
+	// 許可・質問の答えを待っている会話へは送らない（PC も needs_user で断る。答えはセッションの画面か PC で）
+	const waitsForAnswer = bot.halt?.kind === 'needsUser';
+	const sendDisabled = sending || trimmed.length === 0 || bot.paused || !connected || waitsForAnswer;
 	const submit = async () => {
 		if (sendDisabled) {
 			return;
@@ -107,8 +115,10 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 			if (result.ok) {
 				haptic('commit');
 				opId.current = undefined;
-				setText('');
-				setPending({ text: body, at: Date.now() });
+				// 送っている間に書き足した分は残す（送った文だけを外す）
+				setText(current => botComposerAfterSend(current, body));
+				setPending({ text: body, at: Date.now(), afterRev: chat?.messages.at(-1)?.rev ?? -1 });
+				followNext.current = true;
 				setSentAt(Date.now());
 				return;
 			}
@@ -132,7 +142,27 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 
 	const messages = chat?.messages ?? [];
 	const empty = messages.length === 0 && pending === undefined;
-	const place = chat !== undefined ? botChatPlaceLine(chat.kind) : undefined;
+	const place = waitsForAnswer ? '許可や質問の答えを待っています。セッションの画面か PC で答えてください' : chat !== undefined ? botChatPlaceLine(chat.kind) : undefined;
+	const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+		atBottom.current = botChatNearBottom({ offsetY: contentOffset.y, viewHeight: layoutMeasurement.height, contentHeight: contentSize.height });
+		if (atBottom.current) {
+			setNewBelow(false);
+		}
+	};
+	const onContentSizeChange = () => {
+		// 初めて読んだとき・自分が送った直後・一番下に居るときだけ一番下へ送る。上を読んでいるときは位置を保つ
+		if (followNext.current || atBottom.current) {
+			followNext.current = false;
+			scroll.current?.scrollToEnd({ animated: false });
+		} else {
+			setNewBelow(true);
+		}
+	};
+	const toBottom = () => {
+		setNewBelow(false);
+		scroll.current?.scrollToEnd({ animated: true });
+	};
 	return (
 		<View style={styles.fill}>
 			<View style={[styles.strip, column]}>
@@ -148,33 +178,45 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 					</Pressable>
 				) : null}
 			</View>
-			<ScrollView
-				ref={scroll}
-				style={styles.fill}
-				contentContainerStyle={[styles.list, column, empty && styles.listEmpty]}
-				keyboardShouldPersistTaps="handled"
-				onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
-			>
-				{empty ? (
-					<EmptyState
-						title={chat === undefined ? (failed ? '会話を読めませんでした' : '会話を読んでいます…') : chat.unreadable ? '前の会話を読めません' : 'まだ会話がありません'}
-						body={chat?.unreadable === true ? '話しかけると続きから起きます。' : failed ? 'PC との接続を確かめてください。' : undefined}
-					/>
-				) : (
-					<>
-						{chat?.truncated === true ? <Text style={styles.cut}>前の会話は省いています</Text> : null}
-						{messages.map(message => <ChatLine key={message.rev} message={message} bubble={theme.bubble} onBubble={theme.onBubble} />)}
-						{pending !== undefined ? (
-							<View style={styles.userRow}>
-								<View style={[styles.bubble, styles.pendingBubble, { backgroundColor: theme.bubble }]}>
-									<Text style={[styles.bubbleText, { color: theme.onBubble }]}>{pending.text}</Text>
+			<View style={styles.fill}>
+				<ScrollView
+					ref={scroll}
+					style={styles.fill}
+					contentContainerStyle={[styles.list, column, empty && styles.listEmpty]}
+					keyboardShouldPersistTaps="handled"
+					onScroll={onScroll}
+					scrollEventThrottle={100}
+					onContentSizeChange={onContentSizeChange}
+				>
+					{empty ? (
+						<EmptyState
+							title={chat === undefined ? (failed ? '会話を読めませんでした' : '会話を読んでいます…') : chat.unreadable ? '前の会話を読めません' : 'まだ会話がありません'}
+							body={chat?.unreadable === true ? '話しかけると続きから起きます。' : failed ? 'PC との接続を確かめてください。' : undefined}
+							{...(failed && chat === undefined ? { action: { label: '読み直す', onPress: () => void load() } } : {})}
+						/>
+					) : (
+						<>
+							{chat?.truncated === true ? <Text style={styles.cut}>前の会話は省いています</Text> : null}
+							{messages.map(message => <ChatLine key={message.rev} message={message} bubble={theme.bubble} onBubble={theme.onBubble} />)}
+							{pending !== undefined ? (
+								<View style={styles.userRow}>
+									<View style={[styles.bubble, styles.pendingBubble, { backgroundColor: theme.bubble }]}>
+										<Text style={[styles.bubbleText, { color: theme.onBubble }]}>{pending.text}</Text>
+									</View>
+									<Text style={styles.pendingNote}>送りました</Text>
 								</View>
-								<Text style={styles.pendingNote}>送りました</Text>
-							</View>
-						) : null}
-					</>
-				)}
-			</ScrollView>
+							) : null}
+						</>
+					)}
+				</ScrollView>
+				{/* 上を読んでいる間に新しい発言が増えた。押すと一番下へ */}
+				{newBelow ? (
+					<Pressable accessibilityRole="button" accessibilityLabel="新しい発言へ" onPress={toBottom} style={({ pressed }) => [styles.newBelow, pressed && styles.pressed]}>
+						<Icon icon={ArrowDown} size={iconSize.sm} color={colors.text} />
+						<Text style={styles.newBelowLabel}>新しい発言</Text>
+					</Pressable>
+				) : null}
+			</View>
 			<View style={[styles.composerWrap, { paddingBottom: keyboardCover > 0 ? keyboardCover + space.sm : insets.bottom + space.sm }]}>
 				<View style={[styles.composer, column]}>
 					<TextInput
@@ -186,6 +228,7 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 						placeholder={bot.paused ? '一時停止中です' : `${bot.name} に話しかける`}
 						placeholderTextColor={colors.textMuted}
 						editable={!bot.paused}
+						maxLength={SEND_MAX}
 						multiline
 						accessibilityLabel="Bot への文"
 					/>
@@ -197,7 +240,7 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 						hitSlop={6}
 						style={({ pressed }) => [styles.send, { backgroundColor: sendDisabled ? colors.raised : theme.bubble }, pressed && !sendDisabled && styles.pressed]}
 					>
-						<Icon icon={ArrowUp} size={iconSize.sm} color={sendDisabled ? colors.textMuted : theme.onBubble} />
+						{sending ? <ActivityIndicator size="small" color={colors.textDim} /> : <Icon icon={ArrowUp} size={iconSize.sm} color={sendDisabled ? colors.textMuted : theme.onBubble} />}
 					</Pressable>
 				</View>
 			</View>
@@ -206,7 +249,7 @@ export function BotChatTab({ pcId, bot, active, connected }: { pcId: string; bot
 }
 
 /** 吹き出し 1 つ。自分の発言は右の吹き出し、Bot の文は左の地の文、道具は 1〜2 行の小さな行。 */
-function ChatLine({ message, bubble, onBubble }: { message: BotChatMessage; bubble: string; onBubble: string }) {
+const ChatLine = memo(function ChatLine({ message, bubble, onBubble }: { message: BotChatMessage; bubble: string; onBubble: string }) {
 	if (message.role === 'user' && message.kind === 'text') {
 		return (
 			<View style={styles.userRow}>
@@ -232,7 +275,7 @@ function ChatLine({ message, bubble, onBubble }: { message: BotChatMessage; bubb
 			{message.cut === true ? <Text style={styles.cut}>長いので途中までです</Text> : null}
 		</View>
 	);
-}
+});
 
 const styles = StyleSheet.create({
 	fill: {
@@ -344,6 +387,24 @@ const styles = StyleSheet.create({
 		fontSize: type.caption,
 		color: colors.textMuted,
 		textAlign: 'center',
+	},
+	newBelow: {
+		position: 'absolute',
+		alignSelf: 'center',
+		bottom: space.sm,
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.xs,
+		paddingHorizontal: space.md,
+		paddingVertical: space.snug,
+		borderRadius: radius.pill,
+		borderWidth: StyleSheet.hairlineWidth,
+		borderColor: colors.borderStrong,
+		backgroundColor: colors.panel,
+	},
+	newBelowLabel: {
+		fontSize: type.meta,
+		color: colors.text,
 	},
 	composerWrap: {
 		borderTopWidth: StyleSheet.hairlineWidth,

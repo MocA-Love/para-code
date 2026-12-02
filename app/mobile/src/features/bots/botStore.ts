@@ -13,6 +13,7 @@ import { sendPcRequest } from '../../appState.js';
 import { PcReplyError } from '../../store.js';
 import {
 	botChatRequest,
+	botChatSame,
 	botChatSendRequest,
 	botFileReadRequest,
 	botFileWriteRequest,
@@ -194,7 +195,8 @@ export function openBotOnPc(pcId: string, botId: string, opId: string = newBotOp
 /** 会話を読み直す（`bots.chat.v1`）。取れなければ前の値のまま。 */
 export async function refreshBotChat(pcId: string, botId: string): Promise<BotResult<BotChat>> {
 	const result = await call(pcId, botChatRequest(botId), READ_TIMEOUT_MS, parseBotChatReply);
-	if (result.ok) {
+	// 中身が同じなら置き換えない（作業中の読み直しのたびに全部の吹き出しを描き直さない）
+	if (result.ok && !botChatSame(useBotPages.getState().chats[botKey(pcId, botId)], result.value)) {
 		put('chats', botKey(pcId, botId), result.value);
 	}
 	return result;
