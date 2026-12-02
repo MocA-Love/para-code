@@ -32,6 +32,7 @@ suite('Paradis bots mobile requests', () => {
 		const chat = { structuredToken: undefined as string | undefined, structuredSends: true, open: { ok: true, state: 'started' } as object };
 		const bots = {
 			structuredChatToken: async () => chat.structuredToken,
+			paneHashesOf: async () => ['hash'],
 			sendStructuredChat: async (_bot: string, text: string) => { calls.push(`structured ${text}`); return chat.structuredSends; },
 			noteOwnerSpokeToBot: async (bot: string) => { calls.push(`owner ${bot}`); },
 			chatHistory: async () => ({ agent: 'claude', messages: [{ rev: 1, role: 'assistant', kind: 'text', text: '前の返事' }, { rev: 2, role: 'assistant', kind: 'thinking', text: '考え' }], truncated: false }),
@@ -59,7 +60,7 @@ suite('Paradis bots mobile requests', () => {
 		const send = async (kind: string, body: Record<string, unknown>) => {
 			await paradisCreateMobileBotHandler(kind, PARADIS_MOBILE_BOT_HANDLERS[kind]).handle(accessor, { t: kind, id: 'r', ...body } as IParadisMobileRequest, context);
 		};
-		return { send, replies, calls, files, failUpdate, chat };
+		return { send, replies, calls, files, failUpdate, chat, bots: bots as unknown as { snapshot: { bots: IParadisBotSummary[] } } };
 	}
 
 	test('設定がオフならどの要求も断る', async () => {
@@ -138,7 +139,7 @@ suite('Paradis bots mobile requests', () => {
 	});
 
 	test('文を送る: 構造化した会話へはそのまま送り、そうでなければ前に出さない裏の起動（fromAgent）で起こし、どちらも持ち主の発言に数える。同じ opId は 2 回送らない。別の窓のペインは other_window で断る', async () => {
-		const { send, replies, calls, chat } = setup();
+		const { send, replies, calls, chat, bots } = setup();
 		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
 		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
 		chat.open = { ok: true, state: 'running', focused: false };
@@ -151,6 +152,11 @@ suite('Paradis bots mobile requests', () => {
 		chat.open = { ok: false, error: 'already_open' };
 		await send('botChatSend', { botId: 'bot-1', text: '別の窓', opId: 's4' });
 		await send('botChatSend', { botId: 'bot-1', text: '   ', opId: 's5' });
+		// 許可・質問の答えを待っているペインへは打たない
+		chat.open = { ok: true, state: 'running', focused: false };
+		bots.snapshot.bots[0] = { ...BOT, halt: { kind: 'needsUser' } };
+		await send('botChatSend', { botId: 'bot-1', text: '待ち', opId: 's6' });
+		bots.snapshot.bots[0] = BOT;
 		assert.deepStrictEqual([replies, calls], [
 			[
 				{ t: 'botChatSend', state: 'started' },
@@ -159,6 +165,7 @@ suite('Paradis bots mobile requests', () => {
 				{ t: 'botChatSend', state: 'sent' },
 				{ error: 'already_open', code: 'other_window' },
 				{ error: 'invalid botChatSend', code: 'invalid' },
+				{ error: 'the bot is waiting for an answer to a permission or a question', code: 'needs_user' },
 			],
 			[
 				'open bot-1 true {"prompt":"おはよう"}', 'owner bot-1',

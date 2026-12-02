@@ -162,14 +162,15 @@ export function paradisParseMobileBotUpdate(request: Record<string, unknown>): {
  */
 export type ParadisMobileBotChatKind = 'terminal' | 'structured' | 'sleeping' | 'none';
 
-export function paradisMobileBotChatKind(bot: Pick<IParadisBotSummary, 'activity' | 'sleeping'>, structuredOpen: boolean): ParadisMobileBotChatKind {
+export function paradisMobileBotChatKind(bot: Pick<IParadisBotSummary, 'sleeping'>, structuredOpen: boolean, chatPane: boolean): ParadisMobileBotChatKind {
 	if (structuredOpen) {
 		return 'structured';
 	}
-	if (bot.activity !== 'stopped') {
-		return 'terminal';
+	// 見回り・定期実行のペインが動いていても、会話のペインが無ければ会話は眠っている（PC の帯の「眠っています・見回り中」と同じ）
+	if (bot.sleeping === true) {
+		return 'sleeping';
 	}
-	return bot.sleeping === true ? 'sleeping' : 'none';
+	return chatPane ? 'terminal' : 'none';
 }
 
 /** 会話タブへ送る吹き出し 1 つ（本文のほかは表示に要る欄だけ。画像・質問の選択肢はカードの PR で足す）。 */

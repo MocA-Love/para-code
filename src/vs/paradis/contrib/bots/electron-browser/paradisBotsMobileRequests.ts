@@ -222,8 +222,8 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 			return refuse(context, 'not_found', 'no such bot');
 		}
 		// 起きていても眠っていても、構造化した会話でも、最後の会話の記録のファイルから読む（ターミナルの行が無い会話も読める）
-		const [token, chat] = await Promise.all([bots.structuredChatToken(botId), bots.chatHistory(botId)]);
-		context.reply(paradisMobileBotChatReply(paradisMobileBotChatKind(bot, token !== undefined), chat));
+		const [token, chatPanes, chat] = await Promise.all([bots.structuredChatToken(botId), bots.paneHashesOf(botId, 'chat'), bots.chatHistory(botId)]);
+		context.reply(paradisMobileBotChatReply(paradisMobileBotChatKind(bot, token !== undefined, chatPanes.length > 0), chat));
 	},
 	[PARADIS_MOBILE_BOT_KINDS.chatSend]: async ({ bots, instantiation }, request, context) => {
 		const parsed = paradisParseMobileBotChatSend(request);
@@ -243,6 +243,10 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 				await bots.noteOwnerSpokeToBot(parsed.botId);
 				context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatSend, state: 'sent' });
 				return;
+			}
+			// 会話のペインのエージェントが許可・質問の答えを待っている: 文を打つと答えの画面へ入ってしまうので送らない
+			if (bot.halt?.kind === 'needsUser') {
+				return refuse(context, 'needs_user', 'the bot is waiting for an answer to a permission or a question');
 			}
 			// このウィンドウの会話のペインへ送るか、眠っていれば続きとして起こす。エージェントの道具の start_bot と同じく、PC の窓を
 			// 前に出さず、ペインのスペースへ切り替えず、利用者の入力を奪わない裏のタブで起こす（設計の D3）
