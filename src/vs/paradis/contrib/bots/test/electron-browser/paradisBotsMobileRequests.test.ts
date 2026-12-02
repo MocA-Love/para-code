@@ -138,7 +138,7 @@ suite('Paradis bots mobile requests', () => {
 		]);
 	});
 
-	test('文を送る: 構造化した会話へはそのまま送り、そうでなければ前に出さない裏の起動（fromAgent）で起こし、どちらも持ち主の発言に数える。同じ opId は 2 回送らない。別の窓のペインは other_window で断る', async () => {
+	test('文を送る: 構造化した会話へはそのまま送り、そうでなければ前に出さず、起動したペインを今のスペースのタブにしない裏の起動（fromAgent・hidden）で起こし、どちらも持ち主の発言に数える。同じ opId は 2 回送らない。別の窓のペインは other_window で断る', async () => {
 		const { send, replies, calls, chat, bots } = setup();
 		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
 		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
@@ -168,10 +168,10 @@ suite('Paradis bots mobile requests', () => {
 				{ error: 'the bot is waiting for an answer to a permission or a question', code: 'needs_user' },
 			],
 			[
-				'open bot-1 true {"prompt":"おはよう"}', 'owner bot-1',
-				'open bot-1 true {"prompt":"続き"}', 'owner bot-1',
+				'open bot-1 true {"prompt":"おはよう","hidden":true}', 'owner bot-1',
+				'open bot-1 true {"prompt":"続き","hidden":true}', 'owner bot-1',
 				'structured 構造化へ', 'owner bot-1',
-				'open bot-1 true {"prompt":"別の窓"}',
+				'open bot-1 true {"prompt":"別の窓","hidden":true}',
 			],
 		]);
 	});
