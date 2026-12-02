@@ -34,6 +34,13 @@ export const PARADIS_MOBILE_BOT_KINDS = Object.freeze({
 	chatAnswer: 'botChatAnswer',
 });
 
+/**
+ * スマホから送った文で Bot を起こすコマンド（登録は electron-browser/paradisBotsLaunch.contribution.ts。引数は Bot の id と文、
+ * 返りは paradisOpenBot の結果）。スマホの要求の処理は Bot を開く処理を直に import せず、このコマンドで呼ぶ（import すると
+ * Bot の起動の contribution のコマンドが、それを読む側の全部で登録されてしまう）。
+ */
+export const PARADIS_BOTS_WAKE_FROM_PHONE_COMMAND = 'paradis.bots.wakeFromPhone';
+
 export const PARADIS_MOBILE_BOT_LIMITS = Object.freeze({
 	/** 一覧で返す項目の数（台帳の 1 Bot の開いている項目の上限と同じ）。 */
 	items: 200,

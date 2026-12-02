@@ -11,7 +11,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
-import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
+import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IParadisMobileRequest, IParadisMobileRequestContext } from '../../../mobileRelay/electron-browser/paradisMobileRequestHandlers.js';
 import { IParadisBotSummary, IParadisBotsService, PARADIS_BOTS_ENABLED_SETTING } from '../../common/paradisBotsApi.js';
 import { paradisCreateMobileBotHandler, PARADIS_MOBILE_BOT_HANDLERS } from '../../electron-browser/paradisBotsMobileRequests.js';
@@ -67,9 +67,17 @@ suite('Paradis bots mobile requests', () => {
 		const services = new Map<unknown, unknown>([
 			[IConfigurationService, new TestConfigurationService({ [PARADIS_BOTS_ENABLED_SETTING]: enabled })],
 			[IParadisBotsService, bots],
-			[ICommandService, { executeCommand: async (id: string, arg: string) => { calls.push(`command ${id} ${arg}`); } }],
-			// 起こす口（paradisOpenBot）は呼ばずに、渡された引数を控える
-			[IInstantiationService, { invokeFunction: async (_fn: unknown, bot: string, fromAgent: boolean, options: object) => { calls.push(`open ${bot} ${fromAgent} ${JSON.stringify(options)}`); return chat.open; } }],
+			// 起こすコマンド（登録は Bot の起動の contribution）は呼ばずに、渡された引数を控える
+			[ICommandService, {
+				executeCommand: async (id: string, ...args: unknown[]) => {
+					if (id === 'paradis.bots.wakeFromPhone') {
+						calls.push(`wake ${args.join(' ')}`);
+						return chat.open;
+					}
+					calls.push(`command ${id} ${args[0]}`);
+					return undefined;
+				},
+			}],
 		]);
 		const accessor = { get: (id: unknown) => services.get(id) } as unknown as ServicesAccessor;
 		const replies: object[] = [];
@@ -155,7 +163,7 @@ suite('Paradis bots mobile requests', () => {
 		]);
 	});
 
-	test('文を送る: 構造化した会話へはそのまま送り、そうでなければ前に出さず、起動したペインを今のスペースのタブにしない裏の起動（fromAgent・hidden）で起こし、どちらも持ち主の発言に数える。同じ opId は 2 回送らない。別の窓のペインは other_window で断る', async () => {
+	test('文を送る: 構造化した会話へはそのまま送り、そうでなければ前に出さず、起動したペインを今のスペースのタブにしない裏の起動（起こすコマンド）で起こし、どちらも持ち主の発言に数える。同じ opId は 2 回送らない。別の窓のペインは other_window で断る', async () => {
 		const { send, replies, calls, chat, bots } = setup();
 		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
 		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
@@ -185,10 +193,10 @@ suite('Paradis bots mobile requests', () => {
 				{ error: 'the bot is waiting for an answer to a permission or a question', code: 'needs_user' },
 			],
 			[
-				'open bot-1 true {"prompt":"おはよう","hidden":true}', 'owner bot-1',
-				'open bot-1 true {"prompt":"続き","hidden":true}', 'owner bot-1',
+				'wake bot-1 おはよう', 'owner bot-1',
+				'wake bot-1 続き', 'owner bot-1',
 				'structured 構造化へ', 'owner bot-1',
-				'open bot-1 true {"prompt":"別の窓","hidden":true}',
+				'wake bot-1 別の窓',
 			],
 		]);
 	});
