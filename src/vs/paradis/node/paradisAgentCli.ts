@@ -13,7 +13,7 @@
 //   Claude のアカウント追加・hook の信頼・モデル一覧がここを使う（候補の場所はここだけで決める）。
 // - Para Code のペイン用ランチャー（`resources/paradis/bin/codex`）は PATH から外して探す。
 //   あれはターミナルの中で使う入口で、裏で CLI を起こす用途に挟む意味が無い。
-// - 起動した子プロセスは、時間切れでも必ずツリーごと止める。
+// - 起動した子プロセスは、時間切れでも、このプロセスが終わるときでも、必ずツリーごと止める。
 
 import * as cp from 'child_process';
 import * as fs from 'fs';
@@ -132,6 +132,51 @@ export function paradisDetachedAgentCliEnv(env: NodeJS.ProcessEnv): NodeJS.Proce
 	return result;
 }
 
+/** {@link paradisSpawnAgentCli} で起こして（POSIX は自分のプロセスグループで）、まだ終わっていない子。 */
+const runningAgentClis = new Set<cp.ChildProcess>();
+let exitListenerInstalled = false;
+
+/**
+ * {@link paradisSpawnAgentCli} で起こして、まだ終わっていない子をグループ（Windows はツリー）ごと止める
+ * （{@link paradisRunAgentCli} の版・一覧の確認と、モデル一覧などの codex app-server）。
+ * このプロセス（shared process・REH サーバー）が終わるときに呼ぶ（fork の登録の後始末と、process の `exit`）。
+ * 子は親と一緒には終わらないので、呼ばないと時間切れを待っていた CLI とその子孫が launchd の子として残る。
+ * shared process は終わる合図で後始末をした後、Electron に止められて `exit` が来ないことがあるので、後始末からも呼ぶ。
+ *
+ * 終わる間際でタイマーは動かないので、POSIX は SIGTERM の後に猶予を置かず SIGKILL をグループへ送る
+ * （裏で版や一覧を読むだけの CLI なので、後始末の時間は要らない）。Windows は taskkill を同期で待つ。
+ */
+export function paradisKillRunningAgentClis(platform: NodeJS.Platform = process.platform): void {
+	for (const child of [...runningAgentClis]) {
+		runningAgentClis.delete(child);
+		const pid = child.pid;
+		if (typeof pid !== 'number' || child.exitCode !== null || child.signalCode !== null) {
+			continue;
+		}
+		try {
+			if (platform === 'win32') {
+				cp.execFileSync(join(process.env['WINDIR'] || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true, timeout: 5_000 });
+			} else {
+				process.kill(-pid, 'SIGTERM');
+				process.kill(-pid, 'SIGKILL');
+			}
+		} catch {
+			// もう終わっている
+		}
+	}
+}
+
+function trackRunningAgentCli(child: cp.ChildProcess): void {
+	runningAgentClis.add(child);
+	const untrack = () => runningAgentClis.delete(child);
+	child.once('exit', untrack);
+	child.once('error', untrack);
+	if (!exitListenerInstalled) {
+		exitListenerInstalled = true;
+		process.on('exit', () => paradisKillRunningAgentClis());
+	}
+}
+
 /**
  * 子プロセスを起こす。Windows の .cmd/.bat シムは cmd.exe で包む
  * （包まずに spawn すると CVE-2024-27980 対策後の Node では EINVAL になる）。
@@ -140,7 +185,7 @@ export function paradisDetachedAgentCliEnv(env: NodeJS.ProcessEnv): NodeJS.Proce
  */
 export function paradisSpawnAgentCli(command: string, args: readonly string[], options: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string; readonly processGroup?: boolean }): cp.ChildProcessWithoutNullStreams {
 	const shim = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, args) : undefined;
-	return cp.spawn(shim?.file ?? command, shim?.args ?? [...args], {
+	const child = cp.spawn(shim?.file ?? command, shim?.args ?? [...args], {
 		env: options.env,
 		cwd: options.cwd,
 		// POSIX で自分のプロセスグループを持たせる（止めるときにグループごと止めるため。
@@ -150,6 +195,11 @@ export function paradisSpawnAgentCli(command: string, args: readonly string[], o
 		windowsHide: true,
 		windowsVerbatimArguments: shim !== undefined,
 	});
+	// このプロセスが終わるときに止められるよう覚える（POSIX はグループで止めるので、グループの先頭にしたものだけ）
+	if (options.processGroup === true || process.platform === 'win32') {
+		trackRunningAgentCli(child);
+	}
+	return child;
 }
 
 export interface IParadisRunAgentCliResult {
@@ -176,6 +226,14 @@ export interface IParadisRunAgentCliOptions {
 }
 
 const DEFAULT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+/** {@link paradisRunAgentCli} が時間切れで止めたときの例外。 */
+export class ParadisAgentCliTimeoutError extends Error {
+	constructor(command: string, timeoutMs: number) {
+		super(`${command} timed out after ${timeoutMs}ms`);
+		this.name = 'ParadisAgentCliTimeoutError';
+	}
+}
 
 /**
  * CLI を1回だけ動かして出力を集める。起動できない・時間切れのときは例外にする。
@@ -211,7 +269,7 @@ export function paradisRunAgentCli(command: string, args: readonly string[], opt
 		};
 		const timer = setTimeout(() => {
 			paradisKillChildProcessTree(child, undefined, { processGroup: true });
-			finish(new Error(`${command} timed out after ${options.timeoutMs}ms`), null);
+			finish(new ParadisAgentCliTimeoutError(command, options.timeoutMs), null);
 		}, options.timeoutMs);
 		const checkStop = () => {
 			if (settled || options.stopWhen === undefined) {

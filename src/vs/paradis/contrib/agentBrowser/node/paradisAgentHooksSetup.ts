@@ -16,14 +16,13 @@
 //    POSIX では、許可を待つ名前付きの hook `para-code-approval` とそのスクリプト（paradisAntigravityApproval.ts）も置く。
 // 既存ファイルのJSONパースに失敗した場合は何も書かない (ユーザーファイルを壊すくらいなら諦める)。
 
-import { execFile } from 'child_process';
 import { promises as fs, readFileSync, watch } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, join } from '../../../../base/common/path.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { findExecutable } from '../../../../base/node/processes.js';
-import { paradisWrapWindowsScriptShim } from '../../../common/paradisWindowsScriptShim.js';
+import { IParadisRunAgentCliResult, ParadisAgentCliTimeoutError, paradisRunAgentCli } from '../../../node/paradisAgentCli.js';
 import { paradisWriteFileAtomicSync } from '../../../node/paradisWriteFileAtomic.js';
 import { paradisWriteRollingBackupSync } from '../../../node/paradisRollingFileBackup.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -1248,7 +1247,7 @@ type ClaudeVersionProbeResult =
 	| { readonly outcome: 'success'; readonly versionOutput: string }
 	| { readonly outcome: 'failure'; readonly stage: ClaudeVersionProbeFailureStage; readonly detail?: string };
 
-function claudeVersionProbeErrorDetail(error: Error & { readonly code?: string | number; readonly killed?: boolean; readonly signal?: string }, executable: string, stderr: string): string {
+function claudeVersionProbeErrorDetail(error: { readonly code?: string | number; readonly signal?: string }, executable: string, stderr: string): string {
 	const parts = [`executable=${executable}`];
 	if (error.code !== undefined) {
 		parts.push(`code=${error.code}`);
@@ -1279,25 +1278,23 @@ async function probeClaudeVersion(shellEnvResolver: () => Promise<NodeJS.Process
 	if (executable === undefined) {
 		return { outcome: 'failure', stage: 'not-found' };
 	}
-	// Windows で解決先が npm 由来の .cmd/.bat シムのときは cmd.exe 経由にラップする。
-	// ラップしないと CVE-2024-27980 対策後の Node では EINVAL になり、activity/message
-	// 表示 hook の能力検出が常に失敗する。
-	const shimInvocation = process.platform === 'win32' ? paradisWrapWindowsScriptShim(executable, ['--version']) : undefined;
-	return new Promise(resolve => {
-		execFile(shimInvocation?.file ?? executable, shimInvocation?.args ?? ['--version'], { encoding: 'utf8', timeout: PARADIS_CLAUDE_VERSION_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, env }, (error, stdout, stderr) => {
-			if (error) {
-				const typedError = error as Error & { readonly code?: string | number; readonly killed?: boolean; readonly signal?: string };
-				const stage: ClaudeVersionProbeFailureStage = typedError.killed ? 'timeout' : typeof typedError.code === 'number' ? 'exit' : 'spawn';
-				resolve({ outcome: 'failure', stage, detail: claudeVersionProbeErrorDetail(typedError, executable, stderr) });
-				return;
-			}
-			if (!/(\d+)\.(\d+)\.(\d+)/.test(stdout)) {
-				resolve({ outcome: 'failure', stage: 'unparseable', detail: `executable=${executable}, stdout=${JSON.stringify(stdout.trim().slice(0, 200))}` });
-				return;
-			}
-			resolve({ outcome: 'success', versionOutput: stdout });
-		});
-	});
+	// 自分のプロセスグループ（Windows はツリー）で起こし、時間切れ・終了時・Para Code の終了時はグループごと止める
+	// （paradisRunAgentCli）。execFile の timeout は claude だけを止め、claude が起こした子（MCP・hook など）が
+	// launchd の子として残っていた。Windows の .cmd/.bat シムの cmd.exe ラップも paradisRunAgentCli が行う。
+	let result: IParadisRunAgentCliResult;
+	try {
+		result = await paradisRunAgentCli(executable, ['--version'], { env, timeoutMs: PARADIS_CLAUDE_VERSION_TIMEOUT_MS });
+	} catch (error) {
+		const code = (error as { readonly code?: string | number } | undefined)?.code;
+		return { outcome: 'failure', stage: error instanceof ParadisAgentCliTimeoutError ? 'timeout' : 'spawn', detail: claudeVersionProbeErrorDetail({ code }, executable, '') };
+	}
+	if (result.exitCode !== 0) {
+		return { outcome: 'failure', stage: 'exit', detail: claudeVersionProbeErrorDetail({ code: result.exitCode ?? undefined }, executable, result.stderr) };
+	}
+	if (!/(\d+)\.(\d+)\.(\d+)/.test(result.stdout)) {
+		return { outcome: 'failure', stage: 'unparseable', detail: `executable=${executable}, stdout=${JSON.stringify(result.stdout.trim().slice(0, 200))}` };
+	}
+	return { outcome: 'success', versionOutput: result.stdout };
 }
 
 /** `claude --version` の出力（確かめられなければ undefined）。hook の設置とは別に版だけを知りたいとき（入力欄の mod）に使う。 */

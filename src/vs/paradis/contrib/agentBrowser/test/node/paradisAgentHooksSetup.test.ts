@@ -19,7 +19,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { PARADIS_MCP_PORT_FILE_ENV_VAR, PARADIS_PANE_TOKEN_ENV_VAR } from '../../common/paradisAgentBrowser.js';
 import { PARADIS_AGENT_HOOK_SCHEMA_VERSION, PARADIS_CLAUDE_ACTIVITY_HOOK_EVENTS, PARADIS_CODEX_HOOK_EVENTS, paradisManagedAgentHookCommand, paradisManagedHookDefinition } from '../../common/paradisAgentHooks.js';
 import { paradisAntigravityApprovalHookDefinition } from '../../common/paradisAntigravityApproval.js';
-import { ParadisAgentHooksReconciler, paradisClaudeManagedHookEvents, paradisGetAntigravityApprovalScriptContent, paradisGetNotifyScriptContent, paradisGetNotifyScriptContentPs1, paradisMergeAgentHooksFile, paradisMergeAgentHooksJson, paradisMergeAntigravityApprovalHookJson, paradisMergeAntigravityHooksFile, paradisMergeAntigravityHooksJson, paradisRemoveAgentHooks, paradisRemoveAntigravityHooksJson, paradisRemoveAgentHooksFile, paradisRemoveAgentHooksJson, paradisSupportsClaudeActivityHooks, paradisSupportsClaudeMessageDisplay } from '../../node/paradisAgentHooksSetup.js';
+import { ParadisAgentHooksReconciler, paradisClaudeManagedHookEvents, paradisGetAntigravityApprovalScriptContent, paradisGetNotifyScriptContent, paradisGetNotifyScriptContentPs1, paradisMergeAgentHooksFile, paradisMergeAgentHooksJson, paradisMergeAntigravityApprovalHookJson, paradisMergeAntigravityHooksFile, paradisMergeAntigravityHooksJson, paradisProbeClaudeVersionOutput, paradisRemoveAgentHooks, paradisRemoveAntigravityHooksJson, paradisRemoveAgentHooksFile, paradisRemoveAgentHooksJson, paradisSupportsClaudeActivityHooks, paradisSupportsClaudeMessageDisplay } from '../../node/paradisAgentHooksSetup.js';
 import { paradisWriteFileAtomicSync } from '../../../../node/paradisWriteFileAtomic.js';
 
 const execFileAsync = promisify(execFile);
@@ -1100,6 +1100,29 @@ suite('ParadisAgentHooksSetup', () => {
 			const parsed = JSON.parse(await fs.readFile(claudeSettingsPath, 'utf8')) as { hooks: Record<string, unknown> };
 			assert.ok(parsed.hooks.Stop);
 			assert.strictEqual(parsed.hooks.SubagentStart, undefined);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
+
+	// 起動時の `claude --version` が、claude の起こした子（MCP・hook など）を launchd の子として残さない
+	(process.platform === 'win32' ? test.skip : test)('does not leave what claude --version started running', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'paradis-claude-version-'));
+		try {
+			const pidFile = join(root, 'grandchild.pid');
+			const claude = join(root, 'claude');
+			await fs.writeFile(claude, `#!/bin/sh\n/bin/sleep 30 > /dev/null 2>&1 &\necho $! > '${pidFile}'\necho '2.1.999 (Claude Code)'\n`);
+			await fs.chmod(claude, 0o755);
+			const version = await paradisProbeClaudeVersionOutput(async () => ({ ...process.env, PATH: root }));
+			const grandchild = Number((await fs.readFile(pidFile, 'utf8')).trim());
+			await new Promise(resolve => setTimeout(resolve, 300));
+			let alive = true;
+			try {
+				process.kill(grandchild, 0);
+			} catch {
+				alive = false;
+			}
+			assert.deepStrictEqual({ version, alive }, { version: '2.1.999 (Claude Code)\n', alive: false });
 		} finally {
 			await fs.rm(root, { recursive: true, force: true });
 		}
