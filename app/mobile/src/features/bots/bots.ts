@@ -529,6 +529,10 @@ export const BOT_REQUEST_KINDS = Object.freeze({
 	file: 'botFile',
 	update: 'botUpdate',
 	open: 'botOpen',
+	/** 会話を読む（`bots.chat.v1`）。 */
+	chat: 'botChat',
+	/** 会話へ文を送る。眠っていれば PC の窓を前に出さずに裏で起こす（`bots.chat.v1`）。 */
+	chatSend: 'botChatSend',
 });
 
 /** スマホで読めるファイル（書けるのは MEMORY.md だけ）。 */
@@ -574,6 +578,95 @@ export function botUpdateRequest(opId: string, botId: string, changes: BotChange
 
 export function botOpenRequest(opId: string, botId: string) {
 	return { t: BOT_REQUEST_KINDS.open, opId, botId };
+}
+
+export function botChatRequest(botId: string) {
+	return { t: BOT_REQUEST_KINDS.chat, botId };
+}
+
+export function botChatSendRequest(opId: string, botId: string, text: string) {
+	return { t: BOT_REQUEST_KINDS.chatSend, opId, botId, text };
+}
+
+/**
+ * 会話がどこで動いているか（PC の `ParadisMobileBotChatKind`）。`terminal` は PC のターミナルのペイン、`structured` は PC の
+ * 吹き出しで受け取る会話（ペインの行は無い）、`sleeping` は眠っている、`none` はまだ会話が無い・止めている。
+ */
+export type BotChatKind = 'terminal' | 'structured' | 'sleeping' | 'none';
+
+/** 会話タブの吹き出し 1 つ（PC の `IParadisMobileBotChatMessage`）。 */
+export interface BotChatMessage {
+	readonly rev: number;
+	readonly role: 'user' | 'assistant' | 'tool';
+	readonly kind: string;
+	readonly text: string;
+	readonly tool?: string;
+	readonly ts?: number;
+	readonly isError?: true;
+	/** 本文が長くて PC が切った。 */
+	readonly cut?: true;
+}
+
+/** 会話タブに出すもの（botChat の返事）。 */
+export interface BotChat {
+	readonly kind: BotChatKind;
+	readonly messages: readonly BotChatMessage[];
+	/** 前の会話を省いた。 */
+	readonly truncated: boolean;
+	/** 会話の記録を読めなかった（話しかければ続きから起きる）。 */
+	readonly unreadable: boolean;
+}
+
+const MAX_CHAT_MESSAGES = 200;
+const BOT_CHAT_KINDS: readonly BotChatKind[] = ['terminal', 'structured', 'sleeping', 'none'];
+
+function parseChatMessage(value: unknown): BotChatMessage | undefined {
+	const input = record(value);
+	const rev = num(input?.rev);
+	const role = input?.role;
+	const kind = str(input?.kind, 40);
+	if (input === undefined || rev === undefined || (role !== 'user' && role !== 'assistant' && role !== 'tool') || kind === undefined || typeof input.text !== 'string' || input.text.length > MAX_TEXT) {
+		return undefined;
+	}
+	const tool = str(input.tool, 200);
+	const ts = num(input.ts);
+	return {
+		rev, role, kind, text: input.text,
+		...(tool !== undefined ? { tool } : {}),
+		...(ts !== undefined ? { ts } : {}),
+		...(input.isError === true ? { isError: true as const } : {}),
+		...(input.cut === true ? { cut: true as const } : {}),
+	};
+}
+
+/** botChat の返事。読めない行は捨てる（知らない種類の吹き出しは本文だけで出す）。 */
+export function parseBotChatReply(value: unknown): BotChat | undefined {
+	const input = record(value);
+	const kind = BOT_CHAT_KINDS.find(candidate => candidate === input?.kind);
+	if (input === undefined || kind === undefined || !Array.isArray(input.messages)) {
+		return undefined;
+	}
+	const messages = input.messages.slice(-MAX_CHAT_MESSAGES).map(parseChatMessage).filter((message): message is BotChatMessage => message !== undefined);
+	return { kind, messages, truncated: input.truncated === true, unreadable: input.unreadable === true };
+}
+
+/** botChatSend の返事。`sent` は動いている会話へ送った、`started` は起こした（眠っていた・止まっていた）。 */
+export function parseBotChatSendReply(value: unknown): 'sent' | 'started' | undefined {
+	const input = record(value);
+	return input?.state === 'sent' || input?.state === 'started' ? input.state : undefined;
+}
+
+/**
+ * 会話タブの上に出す一文（いまの会話の様子。作業中・待ち・眠りは PC の帯の文と同じ `botStatusLine` に任せ、ここは会話が
+ * どこにあるかを足す）。
+ */
+export function botChatPlaceLine(kind: BotChatKind): string {
+	switch (kind) {
+		case 'terminal': return 'PC のターミナルで動いています';
+		case 'structured': return 'PC の吹き出しで動いています';
+		case 'sleeping': return '送ると、PC の画面を前に出さずに続きから起こします';
+		case 'none': return '送ると、PC の画面を前に出さずに起こします';
+	}
 }
 
 /** 書き込みの opId（押し直しで同じ操作を 2 回当てない）。 */
@@ -655,6 +748,12 @@ export function botRefusalText(code: string | undefined): string {
 		case 'read_only': return 'この項目は PC の新しい Para Code で書かれたため、ここでは変えられません';
 		case 'item_changed': return 'ほかの場所で書き換わりました。開き直してください';
 		case 'invalid': case 'invalid_argument': return '送れない内容でした';
+		case 'paused': return '一時停止中です。設定のタブで動かしてください';
+		case 'other_window': return 'PC の別のウィンドウでこの Bot のペインが開いています';
+		case 'launching': return 'PC でこの Bot が起動しているところです。少し待ってください';
+		case 'detached_alive': return '前の会話のエージェントがまだ動いているかもしれません。PC で確かめてください';
+		case 'previous_may_appear': return 'PC を起動し直した直後です。少し待ってから送ってください';
+		case 'remote': return 'PC の SSH のウィンドウからは起こせません';
 		default: return 'PC に届きませんでした';
 	}
 }

@@ -21,6 +21,7 @@ import { Segments } from '../code/codeParts.js';
 import { HumanAskCard } from '../humanAsks/humanAskCard.js';
 import { useHumanAsks, useHumanAskSync } from '../humanAsks/humanAskStore.js';
 import { SettingsSwitch } from '../settings/settingsScaffold.js';
+import { BotChatTab } from './botChatTab.js';
 import { useBotConversation } from './botConversation.js';
 import { BotFace } from './botFace.js';
 import {
@@ -80,6 +81,8 @@ export function BotScreen() {
 	const active = status === 'active';
 	const supported = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsPage));
 	const statusKnown = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsStatus));
+	// 会話タブの中で読む・送る（bots.chat.v1）。広告しない古い PC は今までの「PC で起動して開く」のカードのまま
+	const chatInTab = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsChat));
 	const bot = useAppStore(s => (active && botId !== undefined ? s.workspace?.bots?.find(candidate => candidate.id === botId) : undefined));
 	const connected = pc?.connection === 'online';
 	const [tab, setTabState] = useState<Tab>(() => (botId !== undefined ? lastTabs.get(botId) : undefined) ?? 'items');
@@ -113,7 +116,7 @@ export function BotScreen() {
 		}
 		switch (tab) {
 			case 'items': return <ItemsTab pcId={pcId} bot={bot} />;
-			case 'chat': return <ChatTab pcId={pcId} bot={bot} active={active} />;
+			case 'chat': return chatInTab ? <BotChatTab pcId={pcId} bot={bot} active={active} connected={connected} /> : <ChatTab pcId={pcId} bot={bot} active={active} />;
 			case 'files': return <FilesTab pcId={pcId} bot={bot} connected={connected} />;
 			case 'settings': return <SettingsTab pcId={pcId} bot={bot} />;
 		}

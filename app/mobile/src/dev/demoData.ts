@@ -58,8 +58,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
 		],
-		// Bot の節（bots.page.v1）と様子（bots.status.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
-		capabilities: ['bots.page.v1', 'bots.status.v1', 'human-ask.v1'],
+		// Bot の節（bots.page.v1）と様子（bots.status.v1）、会話タブ（bots.chat.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
+		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.chat.v1', 'human-ask.v1'],
 		bots: DEMO_BOTS,
 		battery: { level: 82, charging: true },
 		pcName: 'MacBook Pro',
@@ -170,6 +170,26 @@ export function installDemoData(): void {
 					{ id: 1, kind: 'made', actor: 'owner', at: now - 3 * 3_600_000 },
 					{ id: 4, kind: 'commented', actor: 'bot', at: now - 20 * 60_000, text: '原因は Cookie の SameSite=None が Safari で落ちることでした。' },
 					{ id: 7, kind: 'status', actor: 'bot', at: now - 2 * 60_000, from: 'working', to: 'needs_you' },
+				],
+			},
+		},
+		// 会話タブ（bots.chat.v1）。リリース係はターミナルで待機中、整理係は眠っている会話
+		chats: {
+			[release]: {
+				kind: 'terminal', truncated: true, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'paracode-184 の変更履歴をまとめておいて。ベータで試した分も入れてね', ts: now - 40 * 60_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '了解です。未リリースの節と、ベータのプレリリースの本文を読んでまとめます。', ts: now - 39 * 60_000 },
+					{ rev: 3, role: 'assistant', kind: 'tool_use', tool: 'Read', text: 'src/vs/paradis/contrib/releaseNotes/electron-browser/media/paradisChangelog.md', ts: now - 39 * 60_000 },
+					{ rev: 4, role: 'tool', kind: 'tool_result', text: '## 未リリース\n\n### 改善\n\n- 試験中の機能で…', ts: now - 39 * 60_000 },
+					{ rev: 5, role: 'assistant', kind: 'text', text: '下書きを項目 #43 に置きました。「新機能」が 3 件、「改善」が 9 件、「修正」が 4 件です。ベータで直した 2 件は「修正」に入れています。\n\nタグを打つ前に、Safari のログインの件（#42）を確かめてもらえますか。', ts: now - 4 * 60_000 },
+				],
+			},
+			[botKey(MBP, 'bot-sleep')]: {
+				kind: 'sleeping', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'メモの重なりを整理して', ts: now - 5 * 3_600_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '重なっていた 6 行を 2 行にまとめました。消した行はありません。', ts: now - 5 * 3_600_000 },
 				],
 			},
 		},

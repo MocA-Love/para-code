@@ -12,6 +12,8 @@ import { create } from 'zustand';
 import { sendPcRequest } from '../../appState.js';
 import { PcReplyError } from '../../store.js';
 import {
+	botChatRequest,
+	botChatSendRequest,
 	botFileReadRequest,
 	botFileWriteRequest,
 	botItemActRequest,
@@ -23,6 +25,8 @@ import {
 	botSuggestionsRequest,
 	botUpdateRequest,
 	newBotOpId,
+	parseBotChatReply,
+	parseBotChatSendReply,
 	parseBotFileReply,
 	parseBotItemActReply,
 	parseBotItemReply,
@@ -31,6 +35,7 @@ import {
 	parseBotSuggestionsReply,
 	parseBotUpdateReply,
 	type BotChanges,
+	type BotChat,
 	type BotFile,
 	type BotItemAction,
 	type BotItemPage,
@@ -56,9 +61,11 @@ interface BotPageState {
 	readonly files: Readonly<Record<string, string>>;
 	/** `pcId\0botId` ごとの、項目の一覧を最後に取りに行って取れなかった印（取れたら外す）。 */
 	readonly failed: Readonly<Record<string, true>>;
+	/** `pcId\0botId` ごとの会話（`bots.chat.v1`）。 */
+	readonly chats: Readonly<Record<string, BotChat>>;
 }
 
-export const useBotPages = create<BotPageState>(() => ({ items: {}, suggestions: {}, pages: {}, files: {}, failed: {} }));
+export const useBotPages = create<BotPageState>(() => ({ items: {}, suggestions: {}, pages: {}, files: {}, failed: {}, chats: {} }));
 
 export function botKey(pcId: string, botId: string): string {
 	return `${pcId}\u0000${botId}`;
@@ -180,6 +187,27 @@ export function openBotOnPc(pcId: string, botId: string, opId: string = newBotOp
 		const input = reply as { ok?: unknown; duplicate?: unknown } | undefined;
 		return input?.ok === true || input?.duplicate === true ? true : undefined;
 	});
+}
+
+/** 会話を読み直す（`bots.chat.v1`）。取れなければ前の値のまま。 */
+export async function refreshBotChat(pcId: string, botId: string): Promise<BotResult<BotChat>> {
+	const result = await call(pcId, botChatRequest(botId), READ_TIMEOUT_MS, parseBotChatReply);
+	if (result.ok) {
+		put('chats', botKey(pcId, botId), result.value);
+	}
+	return result;
+}
+
+/**
+ * 会話へ文を送る（眠っていれば PC の窓を前に出さずに裏で起こす）。押し直しで 2 回送らないよう、呼ぶ側は同じ文の再送に
+ * 同じ `opId` を使う。当たったら会話を読み直す。
+ */
+export async function sendBotChat(pcId: string, botId: string, text: string, opId: string): Promise<BotResult<'sent' | 'started'>> {
+	const result = await call(pcId, botChatSendRequest(opId, botId, text), WRITE_TIMEOUT_MS, parseBotChatSendReply);
+	if (result.ok) {
+		void refreshBotChat(pcId, botId);
+	}
+	return result;
 }
 
 /**
