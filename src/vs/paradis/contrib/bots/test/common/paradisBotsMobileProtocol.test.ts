@@ -78,7 +78,7 @@ suite('Paradis bots mobile protocol', () => {
 		]);
 	});
 
-	test('会話タブの返事: 考え中は送らず、新しい方から上限まで、長い本文は切って印を付ける。会話の種類は構造化 > ペイン > 眠り', () => {
+	test('会話タブの返事: 考え中は送らず、新しい方から上限まで、長い本文は切って印を付ける。会話の種類は構造化 > 眠り > 会話のペイン', () => {
 		const long = 'あ'.repeat(PARADIS_MOBILE_BOT_LIMITS.chatText + 5);
 		const messages = [
 			{ rev: 1, role: 'user' as const, kind: 'text' as const, text: '古い依頼', ts: 1 },
@@ -97,10 +97,11 @@ suite('Paradis bots mobile protocol', () => {
 			empty: paradisMobileBotChatReply('none', undefined),
 			unreadable: paradisMobileBotChatReply('sleeping', { agent: 'codex', messages: [], truncated: false, unreadable: true }).unreadable,
 			kinds: [
-				paradisMobileBotChatKind({ activity: 'idle' }, true),
-				paradisMobileBotChatKind({ activity: 'working' }, false),
-				paradisMobileBotChatKind({ activity: 'stopped', sleeping: true }, false),
-				paradisMobileBotChatKind({ activity: 'stopped' }, false),
+				paradisMobileBotChatKind({}, true, false),
+				paradisMobileBotChatKind({}, false, true),
+				// 見回りのペインだけが動いていて会話は眠っている
+				paradisMobileBotChatKind({ sleeping: true }, false, false),
+				paradisMobileBotChatKind({}, false, false),
 			],
 		}, {
 			count: PARADIS_MOBILE_BOT_LIMITS.chatMessages,
