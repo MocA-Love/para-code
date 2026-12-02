@@ -322,6 +322,7 @@ export const ParadisMobileCapability = {
 	 * 広告している PC でだけ節を出す。
 	 */
 	BotsRuns: 'bots.runs.v1',
+	/**
 	 * Bot のページの会話タブ（設計の Q693-8 の PR 1）。fs の `botChat`（最後の会話を、起きていても眠っていても構造化した会話でも
 	 * 会話の記録のファイルから読む。返事の `kind` で会話がどこで動いているかを知らせる）と `botChatSend`（文を送る。眠っていれば
 	 * PC の窓を前に出さずに裏で起こす。持ち主の発言として起こし合いの深さを外す）。PC だけが広告し、`bots.page.v1` と一緒に
