@@ -129,7 +129,7 @@ import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRu
 			const grandchild = Number(readFileSync(pidFile, 'utf8').trim());
 			const started = Date.now();
 			paradisKillRunningAgentClis();
-			const result = await run;
+			const failure = await run.then(() => undefined, (error: Error) => error.message);
 			await timeout(300);
 			let alive = true;
 			try {
@@ -137,7 +137,7 @@ import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRu
 			} catch {
 				alive = false;
 			}
-			assert.deepStrictEqual({ exitCode: result.exitCode, alive, quick: Date.now() - started < 5_000 }, { exitCode: null, alive: false, quick: true });
+			assert.deepStrictEqual({ failed: failure?.includes('shutting down'), alive, quick: Date.now() - started < 5_000 }, { failed: true, alive: false, quick: true });
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
