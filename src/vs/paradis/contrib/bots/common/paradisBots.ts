@@ -78,10 +78,12 @@ export interface IParadisBot {
 	 */
 	readonly watchGithub?: true;
 	/**
-	 * 会話を構造化して受け取る（Claude Code を Agent SDK で起こし、許可・質問を制御の通り道から受ける。試験中で既定はオフ。
-	 * paradisBotStructuredClaude.ts）。オフのときは欄を書かない（古い版がこの Bot を読み取り専用にしないように）。
+	 * 会話を構造化して受け取る（Claude Code は Agent SDK、Codex は app-server で起こし、許可・質問を制御の通り道から受ける。試験中）。
+	 * 欄が無ければ全体の既定（`paradis.bots.structuredChat.default`。既定はオフ）に従う（{@link paradisBotStructuredChatOn}）。
+	 * `false` は、既定がこの Bot を構造化するときに利用者が切ったときだけ書く（古い版がこの Bot を読み取り専用にしないように、
+	 * 要らない欄は書かない）。
 	 */
-	readonly structuredChat?: true;
+	readonly structuredChat?: boolean;
 	readonly createdAt: number;
 	readonly updatedAt: number;
 	/**
@@ -306,13 +308,14 @@ export function paradisBotUpdate(state: IParadisBotsState, id: string, patch: IP
 	const agent = patch.agent === undefined ? current.agent : agentKind(patch.agent);
 	const next = withOptionalIds(current, patch);
 	if (name === undefined || agent === undefined || next === undefined || (patch.paused !== undefined && typeof patch.paused !== 'boolean') || (patch.pinned !== undefined && typeof patch.pinned !== 'boolean')
-		|| (patch.watchGithub !== undefined && typeof patch.watchGithub !== 'boolean') || (patch.structuredChat !== undefined && typeof patch.structuredChat !== 'boolean')
+		|| (patch.watchGithub !== undefined && typeof patch.watchGithub !== 'boolean') || (patch.structuredChat !== undefined && patch.structuredChat !== null && typeof patch.structuredChat !== 'boolean')
 		|| (patch.faceColor !== undefined && faceColor(patch.faceColor) === undefined) || (patch.faceShape !== undefined && faceShape(patch.faceShape) === undefined)) {
 		return refuse('invalid_argument', 'The change to the bot is not valid.');
 	}
 	const { watchGithub: _watch, structuredChat: _structured, ...rest } = next;
 	const watchGithub = typeof patch.watchGithub === 'boolean' ? patch.watchGithub : current.watchGithub === true;
-	const structuredChat = typeof patch.structuredChat === 'boolean' ? patch.structuredChat : current.structuredChat === true;
+	// `null` は欄を消す（全体の既定に従う）
+	const structuredChat = patch.structuredChat === null ? undefined : typeof patch.structuredChat === 'boolean' ? patch.structuredChat : current.structuredChat;
 	const bot: IParadisBot = {
 		...rest,
 		name,
@@ -322,7 +325,7 @@ export function paradisBotUpdate(state: IParadisBotsState, id: string, patch: IP
 		faceColor: faceColor(patch.faceColor) ?? current.faceColor,
 		faceShape: faceShape(patch.faceShape) ?? current.faceShape,
 		...(watchGithub ? { watchGithub: true } : {}),
-		...(structuredChat ? { structuredChat: true } : {}),
+		...(structuredChat !== undefined ? { structuredChat } : {}),
 		updatedAt: now,
 	};
 	return { ok: true, state: { ...state, bots: state.bots.map(existing => existing.id === id ? bot : existing) }, bot };
@@ -372,7 +375,7 @@ function storedBot(value: unknown): { readonly kind: 'bot'; readonly bot: IParad
 		faceColor: faceColor(value.faceColor) ?? face.faceColor,
 		faceShape: faceShape(value.faceShape) ?? face.faceShape,
 		...(value.watchGithub === true ? { watchGithub: true as const } : {}),
-		...(value.structuredChat === true ? { structuredChat: true as const } : {}),
+		...(typeof value.structuredChat === 'boolean' ? { structuredChat: value.structuredChat } : {}),
 		createdAt,
 		updatedAt,
 	}, {
@@ -419,4 +422,60 @@ export function paradisParseBotsState(value: unknown): IParadisBotsState | undef
 		}
 	}
 	return { version: value.version, bots, ...(unknown.length > 0 ? { unknown } : {}) };
+}
+
+/** 欄（`structuredChat`）が無い Bot の構造化した会話の既定（設定 `paradis.bots.structuredChat.default`）。 */
+export type ParadisBotStructuredChatDefault = 'off' | 'claude' | 'codex' | 'both';
+
+/** 設定の値を読む（知らない値はオフ）。 */
+export function paradisBotStructuredChatDefault(value: unknown): ParadisBotStructuredChatDefault {
+	return value === 'claude' || value === 'codex' || value === 'both' ? value : 'off';
+}
+
+/** 全体の既定が、そのエージェントの Bot を構造化するか。 */
+export function paradisBotStructuredDefaultCovers(agent: string, defaultValue: ParadisBotStructuredChatDefault): boolean {
+	return (agent === 'claude' || agent === 'codex') && (defaultValue === 'both' || defaultValue === agent);
+}
+
+/** その Bot の会話を構造化するか。Bot ごとの欄があればそれを、無ければ全体の既定を使う。 */
+export function paradisBotStructuredChatOn(bot: { readonly agent: string; readonly structuredChat?: boolean }, defaultValue: ParadisBotStructuredChatDefault): boolean {
+	return (bot.agent === 'claude' || bot.agent === 'codex') && (bot.structuredChat ?? paradisBotStructuredDefaultCovers(bot.agent, defaultValue));
+}
+
+
+/**
+ * 構造化した会話への同意の記録。全体の既定への同意（確かめの画面で承認したエージェント）と、Bot ごとの同意（Bot の設定のスイッチを
+ * 確かめて入れた Bot の id）を分けて持つ。全体の既定は全体の既定への同意があるときだけ、Bot ごとの欄はその Bot の同意があるとき
+ * だけ効く。
+ */
+export interface IParadisBotStructuredConsentState {
+	readonly version: number;
+	readonly defaultAgents: readonly ('claude' | 'codex')[];
+	readonly bots: readonly string[];
+}
+
+export const PARADIS_BOT_STRUCTURED_CONSENT_VERSION = 1;
+export const EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE: IParadisBotStructuredConsentState = { version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, defaultAgents: [], bots: [] };
+
+/** 保存した同意の記録を読む（知らない値は捨てる）。 */
+export function paradisParseBotStructuredConsentState(value: unknown): IParadisBotStructuredConsentState | undefined {
+	if (typeof value !== 'object' || value === null || typeof (value as { version?: unknown }).version !== 'number') {
+		return undefined;
+	}
+	const rawAgents = (value as { defaultAgents?: unknown }).defaultAgents;
+	const defaultAgents = Array.isArray(rawAgents) ? [...new Set(rawAgents.filter((agent): agent is 'claude' | 'codex' => agent === 'claude' || agent === 'codex'))] : [];
+	const rawBots = (value as { bots?: unknown }).bots;
+	const bots = Array.isArray(rawBots) ? [...new Set(rawBots.filter((bot): bot is string => typeof bot === 'string' && bot.length > 0 && bot.length <= 100))] : [];
+	return { version: (value as { version: number }).version, defaultAgents, bots };
+}
+
+/** 既定の値が含むエージェント。 */
+export function paradisBotStructuredDefaultAgents(value: ParadisBotStructuredChatDefault): ('claude' | 'codex')[] {
+	return value === 'both' ? ['claude', 'codex'] : value === 'off' ? [] : [value];
+}
+
+/** エージェントの集合を既定の値にする（`claude` と `codex` の両方なら `both`）。 */
+export function paradisBotStructuredDefaultOf(agents: ReadonlySet<string>): ParadisBotStructuredChatDefault {
+	const claude = agents.has('claude'), codex = agents.has('codex');
+	return claude && codex ? 'both' : claude ? 'claude' : codex ? 'codex' : 'off';
 }

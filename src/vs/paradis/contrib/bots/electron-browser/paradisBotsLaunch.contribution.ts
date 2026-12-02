@@ -66,6 +66,8 @@ import { paradisBotOwnerSpokeInput, paradisBotTypeByParaCode } from '../browser/
 import { PARADIS_BOT_MESSAGE_WAKE_PROMPT, paradisBotMessageWakeBlocker } from '../common/paradisBotMessages.js';
 import { IParadisBotWakeRequest, ParadisBotWakeOutcome } from '../common/paradisBotWake.js';
 import { IParadisBotRevealRequest, IParadisBotsService, paradisBotCommandStateOnAttach, paradisIsLeftoverBotTerminal, IParadisBotStopRequest, PARADIS_BOT_IDLE_STOP_MS, PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_WINDOW_CHANNEL, ParadisBotsWindowResult } from '../common/paradisBotsApi.js';
+// 構造化した会話の既定をオンにしたときの確かめ（Q693 の 6 本目）
+import './paradisBotsStructuredDefault.contribution.js';
 
 const findInstance = paradisFindBotTerminalInstance;
 

@@ -155,6 +155,18 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		return this.value('previousChatMayRun', [botId], true);
 	}
 
+	structuredChatConsent(): Promise<readonly ('claude' | 'codex')[]> {
+		return this.value('structuredChatConsent', [], []);
+	}
+
+	grantStructuredChatConsent(agents: readonly ('claude' | 'codex')[]): Promise<boolean> {
+		return this.value('grantStructuredChatConsent', [[...agents]], false);
+	}
+
+	grantStructuredChatBotConsent(botId: string): Promise<boolean> {
+		return this.value('grantStructuredChatBotConsent', [botId], false);
+	}
+
 	chatBusy(botId: string): Promise<boolean> {
 		// 確かめられなければ作業中とみなす（確かめを出す側に倒す）
 		return this.value('chatBusy', [botId], true);

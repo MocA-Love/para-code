@@ -18,7 +18,7 @@ import { promises as fs } from 'fs';
 import { dirname, join } from '../../../../base/common/path.js';
 import { ParadisJsonStateWriter } from '../../../node/paradisJsonStateWriter.js';
 import { EMPTY_PARADIS_BOT_ITEMS_STATE, IParadisBotItemsState, PARADIS_BOT_ITEMS_VERSION, paradisBotItemsToStored, paradisParseBotItemsState } from '../common/paradisBotItems.js';
-import { EMPTY_PARADIS_BOTS_STATE, IParadisBotsState, PARADIS_BOTS_VERSION, paradisBotsToStored, paradisParseBotsState } from '../common/paradisBots.js';
+import { EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE, EMPTY_PARADIS_BOTS_STATE, IParadisBotsState, IParadisBotStructuredConsentState, PARADIS_BOT_STRUCTURED_CONSENT_VERSION, PARADIS_BOTS_VERSION, paradisBotsToStored, paradisParseBotsState, paradisParseBotStructuredConsentState } from '../common/paradisBots.js';
 import { EMPTY_PARADIS_BOT_SUGGESTIONS_STATE, IParadisBotSuggestionsState, PARADIS_BOT_SUGGESTIONS_VERSION, paradisParseBotSuggestionsState } from '../common/paradisBotSuggestions.js';
 import { EMPTY_PARADIS_BOT_PANES_STATE, IParadisBotPanesState, PARADIS_BOT_PANES_VERSION, paradisParseBotPanesState } from './paradisBotPanes.js';
 
@@ -105,4 +105,12 @@ export function createParadisBotPanesFile(userDataPath: string, now: () => numbe
 /** 提案（見回りで見つけた「やってもよいこと」）と、見送った題。 */
 export function createParadisBotSuggestionsFile(userDataPath: string, now: () => number = Date.now): IParadisBotsJsonFile<IParadisBotSuggestionsState> {
 	return jsonFile(join(paradisBotsDataFolder(userDataPath), 'suggestions.json'), { empty: EMPTY_PARADIS_BOT_SUGGESTIONS_STATE, version: PARADIS_BOT_SUGGESTIONS_VERSION, parse: paradisParseBotSuggestionsState, stored: state => state }, now);
+}
+
+/**
+ * 構造化した会話の既定への同意の記録（利用者が確かめの画面で承認した範囲）。設定（settings.json）ではなく Para Code の台帳に
+ * 置き、設定の値と記録の両方が含む範囲だけを既定として使う。
+ */
+export function createParadisBotStructuredConsentFile(userDataPath: string, now: () => number = Date.now): IParadisBotsJsonFile<IParadisBotStructuredConsentState> {
+	return jsonFile(join(paradisBotsDataFolder(userDataPath), 'structured-consent.json'), { empty: EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE, version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, parse: paradisParseBotStructuredConsentState, stored: state => state }, now);
 }

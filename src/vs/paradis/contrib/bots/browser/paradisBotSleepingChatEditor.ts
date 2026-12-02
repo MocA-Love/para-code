@@ -299,7 +299,7 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 	 */
 	private async attachStructured(botId: string): Promise<boolean> {
 		const bot = this.botsService.snapshot.bots.find(candidate => candidate.id === botId);
-		const structuredToken = bot?.structuredChat === true ? await this.botsService.structuredChatToken(botId).catch(() => undefined) : undefined;
+		const structuredToken = bot?.structuredChat === true && this.botsService.snapshot.structuredChatAvailable === true ? await this.botsService.structuredChatToken(botId).catch(() => undefined) : undefined;
 		if (structuredToken === undefined || this.botId !== botId) {
 			return false;
 		}
@@ -448,7 +448,7 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 		// 閉じない（書きかけを消さない）
 		// 構造化した会話はこのエディタで見せ続ける。開き終えた・終わったら、写しをつなぎ替える。構造化した会話が開いていなければ
 		// （配布版でスイッチがオンのまま残っている・起こせずにターミナルの経路で起きた）、眠った会話のタブとして扱う
-		if (bot.structuredChat === true && !this.waking && this.botId !== undefined) {
+		if (bot.structuredChat === true && this.botsService.snapshot.structuredChatAvailable === true && !this.waking && this.botId !== undefined) {
 			const botId = this.botId;
 			void this.botsService.structuredChatToken(botId).then(current => {
 				if (this.botId !== botId) {
@@ -514,7 +514,7 @@ export class ParadisBotSleepingChatEditor extends EditorPane implements IParadis
 			return localize('paradis.botSleeping.failed', "起こせませんでした。もう一度送ってください");
 		}
 		// 構造化した会話はこのエディタのまま、生きた会話の写しへつなぎ替える
-		if (this.botsService.snapshot.bots.find(candidate => candidate.id === botId)?.structuredChat === true && await this.attachStructured(botId)) {
+		if (this.botsService.snapshot.bots.find(candidate => candidate.id === botId)?.structuredChat === true && this.botsService.snapshot.structuredChatAvailable === true && await this.attachStructured(botId)) {
 			this.setWaking(false);
 			return undefined;
 		}

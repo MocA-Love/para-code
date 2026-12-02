@@ -36,7 +36,7 @@ import { paradisSharedHumanAskService } from '../../humanAsk/node/paradisHumanAs
 import { paradisSharedScheduledRunsService } from '../../scheduledRuns/node/paradisScheduledRunsChannel.js';
 import { IParadisTaskBoardBotHost, PARADIS_TASK_BOARD_BOT_HOST_CHANNEL } from '../../taskBoard/common/paradisTaskBoardHost.js';
 import { onParadisTaskBoardStepCompleted, onParadisTaskBoardTerminalTask } from '../../taskBoard/node/paradisTaskBoardStepEvents.js';
-import { PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING } from '../common/paradisBotsApi.js';
+import { PARADIS_BOTS_CHANNEL, PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../common/paradisBotsApi.js';
 import { ParadisBotBoardToolProvider } from './paradisBotBoardToolProvider.js';
 import { createParadisBotGhRunner, ParadisBotGithubWatcher } from './paradisBotGithubWatcher.js';
 import { ParadisBotGithubToolProvider } from './paradisBotGithubToolProvider.js';
@@ -58,7 +58,7 @@ import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../.
 import { ParadisBotMemorySnapshots } from './paradisBotMemorySnapshots.js';
 import { paradisForgetBotPatrol, paradisPrepareBotPatrolLaunch, paradisTrustBotPatrolFolder, paradisReadCodexBrowserRegistration } from './paradisBotPatrolLaunch.js';
 import { paradisClaudeTrustKeysFor, paradisIsTooBroadToTrust, paradisResolveClaudeGlobalConfigFile } from '../../workspaceSwitch/node/paradisClaudeFolderTrust.js';
-import { createParadisBotItemsFile, createParadisBotPanesFile, createParadisBotsFile, createParadisBotSuggestionsFile, paradisBotsDataFolder } from './paradisBotsStore.js';
+import { createParadisBotItemsFile, createParadisBotPanesFile, createParadisBotsFile, createParadisBotStructuredConsentFile, createParadisBotSuggestionsFile, paradisBotsDataFolder } from './paradisBotsStore.js';
 import { ParadisBotsMobileFeed } from './paradisBotsMobileFeed.js';
 
 let shared: ParadisBotsService | undefined;
@@ -126,6 +126,9 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 		// 構造化した会話を使えるか（Agent SDK を読めるか）。配布版は SDK を持たないので使えない（Q695 の答えまで）。読み込まずに
 		// 場所だけを確かめ、起動の間は覚えておく
 		structuredChatAvailable: () => structuredChatAvailable ??= paradisStructuredChatSdkResolvable(),
+		structuredChatDefault: () => configurationService.getValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING),
+		// 確かめの画面で承認した範囲の記録（設定ではなく Para Code の台帳）。設定の値と記録の両方が含む範囲だけを使う
+		structuredConsentFile: createParadisBotStructuredConsentFile(userDataPath),
 		hookEvents: onParadisAgentHookEvent,
 		paneAlive: paradisAgentPaneAlive,
 		enabled,
@@ -188,9 +191,19 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	}, accessor.get(ILogService)));
 	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service, structuredChats));
 	shared = service;
+	// 閉じている間に既定を狭めた・Bot を消したときも、起動したところで同意と欄を揃える（#1300 のレビュー LOW-B）
+	void service.ready.then(async () => {
+		await service.reconcileStructuredChatConsent();
+		await service.tidyStructuredChatFields();
+	});
 	store.add(configurationService.onDidChangeConfiguration(event => {
-		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING)) {
+		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING) || event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
 			service.refresh();
+			if (event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
+				// 狭めた範囲の全体の既定への同意を外し、要らなくなった `false` の欄を片付ける
+				void service.reconcileStructuredChatConsent();
+				void service.tidyStructuredChatFields();
+			}
 		}
 	}));
 	// 見回りは定期実行の台帳に載せる。走らせる前の門（機能のオン・一時停止など）をこちらが答え、Bot を消したら定義も消す

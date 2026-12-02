@@ -190,7 +190,7 @@ suite('Paradis bots', () => {
 		}, { created: false, on: true, keptOnRename: true, off: false, bad: 'invalid_argument', reread: [true, undefined] });
 	});
 
-	test('会話を構造化して受け取る設定は Bot ごとで既定はオフ。オフのときは欄を書かない（古い版で読み取り専用にしない）', () => {
+	test('会話を構造化して受け取る設定は Bot ごと。欄が無ければ全体の既定に従い、false は既定を打ち消すときに書き、null で欄を消す（要らない欄は書かず、古い版で読み取り専用にしない）', () => {
 		const created = paradisBotCreate(EMPTY_PARADIS_BOTS_STATE, { id: 'b1', name: 'リリース係', agent: 'claude' }, 10);
 		assert.ok(created.ok);
 		const on = paradisBotUpdate(created.state, 'b1', { structuredChat: true }, 20);
@@ -199,16 +199,21 @@ suite('Paradis bots', () => {
 		assert.ok(renamed.ok);
 		const off = paradisBotUpdate(renamed.state, 'b1', { structuredChat: false }, 40);
 		assert.ok(off.ok);
+		const cleared = paradisBotUpdate(off.state, 'b1', { structuredChat: null }, 45);
+		assert.ok(cleared.ok);
 		const bad = paradisBotUpdate(off.state, 'b1', { structuredChat: 'yes' }, 50);
+		const rereadOff = paradisParseBotsState(JSON.parse(JSON.stringify(paradisBotsToStored(off.state))))!;
 		const reread = paradisParseBotsState(JSON.parse(JSON.stringify(paradisBotsToStored(renamed.state))))!;
 		assert.deepStrictEqual({
 			created: Object.keys(created.bot).includes('structuredChat'),
 			on: on.bot.structuredChat,
 			keptOnRename: renamed.bot.structuredChat,
-			off: Object.keys(off.bot).includes('structuredChat'),
+			off: off.bot.structuredChat,
+			cleared: Object.keys(cleared.bot).includes('structuredChat'),
+			rereadOff: [rereadOff.bots[0].structuredChat, rereadOff.bots[0].preserved],
 			bad: bad.ok ? 'ok' : bad.code,
 			reread: [reread.bots[0].structuredChat, reread.bots[0].preserved],
-		}, { created: false, on: true, keptOnRename: true, off: false, bad: 'invalid_argument', reread: [true, undefined] });
+		}, { created: false, on: true, keptOnRename: true, off: false, cleared: false, rereadOff: [false, undefined], bad: 'invalid_argument', reread: [true, undefined] });
 	});
 
 	test('知っている欄の一覧が Bot の型の欄と一致する（足し忘れると自分の Bot が読み取り専用になる）', () => {

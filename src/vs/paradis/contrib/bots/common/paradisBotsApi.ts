@@ -33,6 +33,8 @@ import { IParadisBot, IParadisBotPatch, ParadisBotFaceColor, ParadisBotFaceShape
  * 持つ（帯・Bot の道具・管理の道具が同じ id を読む）。
  */
 export const PARADIS_BOTS_ENABLED_SETTING = 'paradis.bots.enabled';
+/** Bot ごとに決めていない Bot の会話を構造化して受け取るか（`off`・`claude`・`codex`・`both`。既定は `off`。試験中）。 */
+export const PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING = 'paradis.bots.structuredChat.default';
 
 /**
  * 会話のペインのエージェントが、何もしないままこの時間が過ぎたら止める（Orca と同じ 30 分。待機中の CPU とメモリを返す）。
@@ -70,6 +72,8 @@ export interface IParadisBotPaneState {
 
 /** 一覧の 1 行に要る値。最後の発言の本文は会話の記録の側（agentChat）から取るので、ここには持たない。 */
 export interface IParadisBotSummary extends Omit<IParadisBot, 'preserved'> {
+	/** Bot ごとの欄が無く、構造化した会話の全体の既定に従っている（`structuredChat` は既定から決めた値）。 */
+	readonly structuredChatFollowsDefault?: true;
 	/** 新しい Para Code が足した欄を持っていて、この版からは変えられない。 */
 	readonly readOnly?: true;
 	/** 「あなたの番」の件数（Needs you の項目。後回し中と、一時停止中の Bot の分は数えない）。 */
@@ -321,6 +325,12 @@ export interface IParadisBotsService {
 	takeStructuredChatFallback(botId: string): Promise<'crashed' | 'signIn' | undefined>;
 	/** 今結び付いている会話のほかに、前の会話が動いているかもしれないか（移す前に確かめ、そうなら今の会話を止めない）。 */
 	previousChatMayRun(botId: string): Promise<boolean>;
+	/** 構造化した会話の全体の既定へ、利用者が確かめの画面で承認したエージェント（読めなければ空）。 */
+	structuredChatConsent(): Promise<readonly ('claude' | 'codex')[]>;
+	/** 利用者が既定の確かめの画面で承認したエージェントを記録する（その画面で承認したときだけ呼ぶ）。記録できたら true。 */
+	grantStructuredChatConsent(agents: readonly ('claude' | 'codex')[]): Promise<boolean>;
+	/** 利用者が Bot の設定のスイッチを確かめて入れた Bot の同意を記録する（その確かめで承認したときだけ呼ぶ）。記録できたら true。 */
+	grantStructuredChatBotConsent(botId: string): Promise<boolean>;
 	/** その Bot の会話が作業中・許可や質問を待っている・起動中か（ターミナルの会話を移す前に確かめる）。 */
 	chatBusy(botId: string): Promise<boolean>;
 	/** 構造化した会話が待っている許可・質問の数と、作業中の回があるか（ターミナルへ移す前に確かめる）。 */
