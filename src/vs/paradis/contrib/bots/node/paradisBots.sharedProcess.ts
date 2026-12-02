@@ -57,7 +57,7 @@ import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../.
 import { ParadisBotMemorySnapshots } from './paradisBotMemorySnapshots.js';
 import { paradisForgetBotPatrol, paradisPrepareBotPatrolLaunch, paradisTrustBotPatrolFolder, paradisReadCodexBrowserRegistration } from './paradisBotPatrolLaunch.js';
 import { paradisClaudeTrustKeysFor, paradisIsTooBroadToTrust, paradisResolveClaudeGlobalConfigFile } from '../../workspaceSwitch/node/paradisClaudeFolderTrust.js';
-import { createParadisBotItemsFile, createParadisBotPanesFile, createParadisBotsFile, createParadisBotSuggestionsFile, paradisBotsDataFolder } from './paradisBotsStore.js';
+import { createParadisBotItemsFile, createParadisBotPanesFile, createParadisBotsFile, createParadisBotStructuredConsentFile, createParadisBotSuggestionsFile, paradisBotsDataFolder } from './paradisBotsStore.js';
 import { ParadisBotsMobileFeed } from './paradisBotsMobileFeed.js';
 
 let shared: ParadisBotsService | undefined;
@@ -157,6 +157,8 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 		// 場所だけを確かめ、起動の間は覚えておく
 		structuredChatAvailable: () => structuredChatAvailable ??= paradisStructuredChatSdkResolvable(),
 		structuredChatDefault: () => configurationService.getValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING),
+		// 確かめの画面で承認した範囲の記録（設定ではなく Para Code の台帳）。設定の値と記録の両方が含む範囲だけを使う
+		structuredConsentFile: createParadisBotStructuredConsentFile(userDataPath),
 		hookEvents: onParadisAgentHookEvent,
 		paneAlive: paradisAgentPaneAlive,
 		enabled,
@@ -220,6 +222,9 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	store.add(configurationService.onDidChangeConfiguration(event => {
 		if (event.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING) || event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
 			service.refresh();
+			if (event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
+				void service.tidyStructuredChatFields();
+			}
 		}
 	}));
 	// 見回りは定期実行の台帳に載せる。走らせる前の門（機能のオン・一時停止など）をこちらが答え、Bot を消したら定義も消す

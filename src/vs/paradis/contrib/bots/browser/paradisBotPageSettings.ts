@@ -294,6 +294,11 @@ export class ParadisBotSettingsPanel {
 				this.rerender();
 				return;
 			}
+			// 承認したことを記録する（記録の無いエージェントは、欄があっても構造化しない。#1300 のレビュー MEDIUM-1）
+			if ((bot.agent === 'claude' || bot.agent === 'codex') && !await this.services.botsService.grantStructuredChatConsent([bot.agent]).catch(() => false)) {
+				this.rerender();
+				return;
+			}
 		}
 		await this.quick({ structuredChat: on }, false);
 	}

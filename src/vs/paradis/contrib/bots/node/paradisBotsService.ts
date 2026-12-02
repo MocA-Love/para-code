@@ -53,7 +53,7 @@ import {
 	paradisBotItemWaitsForOwner,
 	paradisIsBotItemSnoozed,
 } from '../common/paradisBotItems.js';
-import { EMPTY_PARADIS_BOTS_STATE, IParadisBot, IParadisBotCreateInput, IParadisBotPatch, IParadisBotsState, PARADIS_BOTS_VERSION, paradisBotCreate, paradisBotRemove, paradisBotUpdate, ParadisBotStructuredChatDefault, paradisBotStructuredChatDefault, paradisBotStructuredChatOn, paradisBotStructuredDefaultCovers } from '../common/paradisBots.js';
+import { EMPTY_PARADIS_BOTS_STATE, IParadisBot, IParadisBotCreateInput, IParadisBotPatch, IParadisBotsState, PARADIS_BOTS_VERSION, paradisBotCreate, paradisBotRemove, paradisBotUpdate, IParadisBotStructuredConsentState, PARADIS_BOT_STRUCTURED_CONSENT_VERSION, ParadisBotStructuredChatDefault, paradisBotStructuredChatDefault, paradisBotStructuredChatOn, paradisBotStructuredDefaultCovers } from '../common/paradisBots.js';
 import { IParadisBotGithubView, PARADIS_BOT_GITHUB_OFF_VIEW } from '../common/paradisBotGithub.js';
 import { IParadisBotLaunch, IParadisBotLaunchOptions, IParadisBotRevealRequest, IParadisBotSleepingChat, IParadisBotsSnapshot, IParadisBotStopRequest, ParadisBotPanePurpose, ParadisBotsServiceResult, paradisBotSummary } from '../common/paradisBotsApi.js';
 import { IParadisAgentCommandTemplate, paradisResolveAgentLaunchFlags } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
@@ -155,6 +155,11 @@ export interface IParadisBotsServiceOptions {
 	readonly structuredChatAvailable?: () => boolean;
 	/** 欄の無い Bot の構造化した会話の既定（設定 `paradis.bots.structuredChat.default` の生の値）。渡さなければオフ。 */
 	readonly structuredChatDefault?: () => unknown;
+	/**
+	 * 構造化した会話への同意の記録（利用者が確かめの画面で承認したエージェント）。設定の値・Bot ごとの欄があっても、記録に無い
+	 * エージェントは構造化しない。渡さなければ誰も承認していない（テストは {@link ParadisBotsService.grantStructuredChatConsent} で足す）。
+	 */
+	readonly structuredConsentFile?: IParadisBotsJsonFile<IParadisBotStructuredConsentState>;
 }
 
 /**
@@ -227,6 +232,9 @@ export class ParadisBotsService extends Disposable {
 	private readonly structuredPanes: ParadisStructuredAgentPanes;
 	private readonly structuredChatAvailableProbe: (() => boolean) | undefined;
 	private readonly structuredChatDefaultProbe: (() => unknown) | undefined;
+	private readonly structuredConsentFile: IParadisBotsJsonFile<IParadisBotStructuredConsentState> | undefined;
+	/** 構造化した会話への同意の記録（{@link IParadisBotsServiceOptions.structuredConsentFile}）。 */
+	private structuredConsent = new Set<'claude' | 'codex'>();
 	/** このサービスを作った時刻（起動し直した直後の、保存した会話のペインの復元を待つのに使う）。 */
 	private readonly startedAt: number;
 	/**
@@ -307,6 +315,7 @@ export class ParadisBotsService extends Disposable {
 		this.structuredPanes = options.structuredPanes ?? paradisStructuredAgentPanes;
 		this.structuredChatAvailableProbe = options.structuredChatAvailable;
 		this.structuredChatDefaultProbe = options.structuredChatDefault;
+		this.structuredConsentFile = options.structuredConsentFile;
 		this.wakeQueue = this._register(new ParadisBotWakeQueue({
 			now: this.now,
 			uuid: this.uuid,
@@ -397,6 +406,9 @@ export class ParadisBotsService extends Disposable {
 		let staleTurns = false;
 		try {
 			const [bots, items, panes, suggestions] = await Promise.all([this.botsFile.read(), this.itemsFile.read(), this.readPanes(), this.readSuggestions()]);
+			// 同意の記録は読めなければ空（誰も承認していない側に倒す）
+			const consent = await this.structuredConsentFile?.read().catch(() => undefined);
+			this.structuredConsent = new Set(consent?.state.version === PARADIS_BOT_STRUCTURED_CONSENT_VERSION ? consent.state.agents : []);
 			for (const quarantined of [bots.quarantined, items.quarantined, panes?.quarantined, suggestions?.quarantined]) {
 				if (quarantined !== undefined) {
 					this.logService.error(`[ParadisBots] a saved file could not be read; it was moved to ${quarantined} and the list starts empty`);
@@ -1311,9 +1323,57 @@ export class ParadisBotsService extends Disposable {
 		return paradisBotStructuredChatDefault(this.structuredChatDefaultProbe?.());
 	}
 
-	/** その Bot の会話を構造化するか（Bot ごとの欄、無ければ全体の既定）。 */
+	/**
+	 * その Bot の会話を構造化するか。Bot ごとの欄（無ければ全体の既定）が構造化し、かつそのエージェントを利用者が確かめの画面で
+	 * 承認した記録があるときだけ（設定や台帳を直に書いただけでは使わない）。
+	 */
 	structuredChatOn(bot: IParadisBot): boolean {
-		return paradisBotStructuredChatOn(bot, this.structuredChatDefault());
+		return (bot.agent === 'claude' || bot.agent === 'codex') && this.structuredConsent.has(bot.agent) && paradisBotStructuredChatOn(bot, this.structuredChatDefault());
+	}
+
+	/** 構造化した会話を承認したエージェント。 */
+	structuredChatConsent(): ('claude' | 'codex')[] {
+		return [...this.structuredConsent];
+	}
+
+	/**
+	 * 利用者が確かめの画面で承認したエージェントを記録する（窓の確かめ・Bot の設定のスイッチの確かめからだけ呼ぶ）。保存できなければ
+	 * 記録しない（false）。
+	 */
+	async grantStructuredChatConsent(agents: readonly unknown[]): Promise<boolean> {
+		await this.ready;
+		const next = new Set(this.structuredConsent);
+		for (const agent of agents) {
+			if (agent === 'claude' || agent === 'codex') {
+				next.add(agent);
+			}
+		}
+		if (next.size === this.structuredConsent.size) {
+			return true;
+		}
+		try {
+			await this.structuredConsentFile?.write({ version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, agents: [...next] });
+		} catch (error) {
+			this.logService.warn('[ParadisBots] could not save the consent to the structured chat', error);
+			return false;
+		}
+		this.structuredConsent = next;
+		this.changed();
+		return true;
+	}
+
+	/**
+	 * 全体の既定がもう含まない Bot に残った `structuredChat: false` を消す（既定を打ち消す欄は要らなくなった。古い版がこの Bot を
+	 * 読み取り専用にしないように。#1300 のレビュー LOW-1）。
+	 */
+	async tidyStructuredChatFields(): Promise<void> {
+		await this.ready;
+		const defaultValue = this.structuredChatDefault();
+		for (const bot of this.bots.bots) {
+			if (bot.structuredChat === false && bot.preserved === undefined && !paradisBotStructuredDefaultCovers(bot.agent, defaultValue)) {
+				await this.updateBot(bot.id, { structuredChat: null });
+			}
+		}
 	}
 
 	/** この版で構造化した会話を使えるか（{@link IParadisBotsServiceOptions.structuredChatAvailable}）。 */

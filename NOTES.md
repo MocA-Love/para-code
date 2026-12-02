@@ -3285,8 +3285,11 @@ Bot の台帳の欄 `structuredChat`（既定はオフ。設定の画面のス�
 ### 既定の切り替え（6 本目、2026-12-02）
 
 - 設定 `paradis.bots.structuredChat.default`（`off`・`claude`・`codex`・`both`、既定 `off`、試験中）で、Bot ごとの欄（`structuredChat`）が無い Bot の既定を決める。新しく作る Bot は欄を持たないので既定に従う。決めるのは `paradisBotStructuredChatOn`（`common/paradisBots.ts`）だけで、shared process の `selected` と画面へ送る一覧（`structuredChat` は決めた値、欄が無ければ `structuredChatFollowsDefault`）が同じ値を使う
+- 既定を変えて要らなくなった `false` は shared process が片付ける（`tidyStructuredChatFields`。出荷済みの paracode-187〜189 は `structuredChat` を知らず、欄があると Bot を読み取り専用にするため。#1300 のレビュー LOW-1）。#1295 系の `=== true` だけを読む未出荷の版を通ると `false` が落ちる（LOW-2）。その版は出荷しないので割り切った
 - 欄は 3 通り。無い（既定に従う）・`true`・`false`。`false` は既定がその Bot を含むときに利用者が切ったときだけ書く（`updateBot` が、既定が含まない Bot を切る変更を `structuredChat: null`＝欄を消す、に読み替える）。古い版がこの Bot を読み取り専用にしないよう、要らない欄は書かない
-- 使う範囲を広げる変更（`off` → `claude` など）は、前面のウィンドウが 1 回だけ確かめ、やめたら前の値に戻す（`electron-browser/paradisBotsStructuredDefault.contribution.ts`。設定の画面・設定 (Para Code) のダイアログ・settings.json のどこで変えても同じ）
+- 同意は「確かめの画面の出し方」に頼らず、shared process の記録 `structured-consent.json`（Bot の台帳の隣。設定ではない）で持つ（#1300 のレビュー MEDIUM-1）。`structuredChatOn` は「欄（無ければ設定の既定）が構造化する」かつ「そのエージェントの承認の記録がある」ときだけ true。記録に足すのは、窓の確かめで承認したとき（`grantStructuredChatConsent`）と、Bot の設定のスイッチを確かめて入れたときだけ
+- 窓は、起動したとき・前面に出たとき・設定が変わったときに、設定が記録を超えていれば聞く（`common/paradisBotStructuredConsent.ts`、`electron-browser/paradisBotsStructuredDefault.contribution.ts`）。承認したら記録し、やめたら設定を記録の範囲へ絞る。確かめの間に設定が広がったら聞き直す。前面の窓が無いときに変わった・起動する前に書かれた・確かめの途中で窓を閉じた・確かめの途中で上書きされた・確かめの間に Bot が起きた、のどれも、記録が無い間は使わない
+- Bot ごとの欄（`structuredChat: true`）だけがあって記録が無い（台帳を直に書いた・記録の前の開発版で入れた）Bot も構造化しない。スイッチを入れ直せば確かめて記録する
 - この版で使えない（`structuredChatAvailable` が false。Q695 待ち）ときは、既定がオンでも今のターミナルの経路のまま（`paradisBotUsesStructuredChat` が `available` を見る）
 - 既定をオンにするのは、D1（Claude の Agent SDK と利用者のログイン）・D3（Codex の app-server の認証）の規約を利用者が確かめた後
 

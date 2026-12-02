@@ -88,6 +88,7 @@ suite('Paradis bots page overlay', () => {
 		instantiation.stub(IParadisBotsService, {
 			get snapshot() { return { revision: 1, readOnly: false, bots, ...(structuredAvailable.value ? { structuredChatAvailable: true } : {}) }; },
 			chatBusy: async () => chatBusy.value,
+			grantStructuredChatConsent: async (agents: readonly string[]) => { calls.push(`consent ${agents.join(',')}`); return true; },
 			onDidChange: botsChanged.event,
 			onDidRequestStop: Event.None,
 			listItems: async () => items,
@@ -409,7 +410,7 @@ suite('Paradis bots page overlay', () => {
 		]);
 	});
 
-	test('設定: 構造化した会話は Claude Code の Bot だけに出し、オンにするときだけ「試験中・規約の確認が済むまで」を確かめてから当てる', async () => {
+	test('設定: 構造化した会話は Claude Code の Bot だけに出し、オンにするときだけ「試験中・規約の確認が済むまで」を確かめ、承認を記録してから当てる', async () => {
 		const { container, page, calls, confirms } = setup();
 		page.setInstance(1);
 		await settle();
@@ -422,7 +423,7 @@ suite('Paradis bots page overlay', () => {
 		await settle();
 		assert.deepStrictEqual([labels.slice(0, 4), calls, confirms.map(confirmation => [confirmation.primaryButton, String(confirmation.detail).includes('規約'), String(confirmation.detail).includes('その会話の間だけ')])], [
 			['動かす', 'ピン留め', 'GitHub を見張る', '構造化した会話'],
-			['update {"structuredChat":true}'],
+			['consent claude', 'update {"structuredChat":true}'],
 			[['構造化して受け取る', true, true]],
 		]);
 	});

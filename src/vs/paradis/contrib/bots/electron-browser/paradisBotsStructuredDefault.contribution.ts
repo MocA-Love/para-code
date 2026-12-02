@@ -6,9 +6,9 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-// 構造化した会話の既定（`paradis.bots.structuredChat.default`）をオンにしたときに確かめる（Q693 の 6 本目）。設定の画面・
-// 設定 (Para Code) のダイアログ・settings.json のどこで変えても、使う側（`off` 以外）へ変わったら、前面のウィンドウが 1 回だけ
-// 規約の確認が済んでいないことを確かめ、やめたら `off` に戻す。
+// 構造化した会話の既定（`paradis.bots.structuredChat.default`）への同意を聞く（Q693 の 6 本目、#1300 のレビュー MEDIUM-1）。
+// 同意は shared process の記録で持ち、設定の値と記録の両方が含む範囲だけが使われる。この窓は、起動したとき・前面に出たとき・
+// 設定が変わったときに、設定が記録を超えていれば聞く（paradisBotStructuredConsent.ts）。
 
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { localize } from '../../../../nls.js';
@@ -16,55 +16,49 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
-import { PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../common/paradisBotsApi.js';
-import { paradisBotStructuredChatDefault, ParadisBotStructuredChatDefault, paradisBotStructuredDefaultNeedsConfirm } from '../common/paradisBots.js';
+import { IParadisBotsService, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../common/paradisBotsApi.js';
+import { paradisBotStructuredChatDefault } from '../common/paradisBots.js';
+import { ParadisBotStructuredConsentPrompter } from '../common/paradisBotStructuredConsent.js';
 
 class ParadisBotsStructuredDefaultContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'workbench.contrib.paradisBotsStructuredDefault';
 
-	private current: ParadisBotStructuredChatDefault;
-	private asking = false;
-
 	constructor(
-		@IConfigurationService private readonly configurationService: IConfigurationService,
-		@IHostService private readonly hostService: IHostService,
-		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
+		@IConfigurationService configurationService: IConfigurationService,
+		@IHostService hostService: IHostService,
+		@IParadisDialogService paradisDialogService: IParadisDialogService,
+		@IParadisBotsService botsService: IParadisBotsService,
 	) {
 		super();
-		this.current = this.read();
+		const prompter = new ParadisBotStructuredConsentPrompter({
+			setting: () => paradisBotStructuredChatDefault(configurationService.getValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)),
+			writeSetting: value => configurationService.updateValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING, value === 'off' ? undefined : value, ConfigurationTarget.USER),
+			consent: () => botsService.structuredChatConsent().catch(() => []),
+			grant: agents => botsService.grantStructuredChatConsent(agents).catch(() => false),
+			confirm: async agents => {
+				const names = agents.map(agent => agent === 'claude' ? 'Claude Code' : 'Codex').join(localize('paradis.bots.structuredDefaultConfirmAnd', "・"));
+				const { confirmed } = await paradisDialogService.confirm({
+					message: localize('paradis.bots.structuredDefaultConfirm', "{0} の Bot の会話を吹き出しで受け取るのを既定にしますか?", names),
+					detail: localize('paradis.bots.structuredDefaultConfirmDetail', "試験中の機能です。Bot ごとに決めていない Bot（新しく作る Bot も）の会話を、Para Code が利用者の Claude Code（Agent SDK）・Codex（app-server）で起こし、許可・質問を吹き出しのカードで受け取ります。それぞれの規約でこの使い方が認められるかの確認が済むまでは試験としてお使いください。承認するまでは今までどおりターミナルで動きます。"),
+					primaryButton: localize('paradis.bots.structuredDefaultConfirmAction', "既定にする"),
+				});
+				return confirmed;
+			},
+			hasFocus: () => hostService.hasFocus,
+		});
 		this._register(configurationService.onDidChangeConfiguration(event => {
 			if (event.affectsConfiguration(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING)) {
-				void this.onChange();
+				void prompter.check();
 			}
 		}));
-	}
-
-	private read(): ParadisBotStructuredChatDefault {
-		return paradisBotStructuredChatDefault(this.configurationService.getValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING));
-	}
-
-	private async onChange(): Promise<void> {
-		const previous = this.current;
-		const next = this.read();
-		this.current = next;
-		// 確かめるのは前面のウィンドウだけ（ウィンドウの数だけ確かめを出さない）
-		if (this.asking || !paradisBotStructuredDefaultNeedsConfirm(previous, next) || !this.hostService.hasFocus) {
-			return;
-		}
-		this.asking = true;
-		try {
-			const { confirmed } = await this.paradisDialogService.confirm({
-				message: localize('paradis.bots.structuredDefaultConfirm', "Bot の会話を吹き出しで受け取るのを既定にしますか?"),
-				detail: localize('paradis.bots.structuredDefaultConfirmDetail', "試験中の機能です。Bot ごとに決めていない Bot（新しく作る Bot も）の会話を、Para Code が利用者の Claude Code（Agent SDK）・Codex（app-server）で起こし、許可・質問を吹き出しのカードで受け取ります。それぞれの規約でこの使い方が認められるかの確認が済むまでは試験としてお使いください。この版で使えないときは、今までどおりターミナルで動きます。"),
-				primaryButton: localize('paradis.bots.structuredDefaultConfirmAction', "既定にする"),
-			});
-			if (!confirmed && this.read() === next) {
-				await this.configurationService.updateValue(PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING, previous === 'off' ? undefined : previous, ConfigurationTarget.USER);
+		// 前面の窓が無いときに変わった・起動する前に書かれた・確かめの途中で窓を閉じた値も、次に前面に出た窓が聞く
+		this._register(hostService.onDidChangeFocus(focused => {
+			if (focused) {
+				void prompter.check();
 			}
-		} finally {
-			this.asking = false;
-		}
+		}));
+		void prompter.check();
 	}
 }
 

@@ -442,9 +442,33 @@ export function paradisBotStructuredChatOn(bot: { readonly agent: string; readon
 	return (bot.agent === 'claude' || bot.agent === 'codex') && (bot.structuredChat ?? paradisBotStructuredDefaultCovers(bot.agent, defaultValue));
 }
 
-/** 既定を `previous` から `next` へ変えたとき、確かめるか（使わない → 使うへ、または使う範囲を広げたとき）。 */
-export function paradisBotStructuredDefaultNeedsConfirm(previous: ParadisBotStructuredChatDefault, next: ParadisBotStructuredChatDefault): boolean {
-	const covers = (value: ParadisBotStructuredChatDefault) => new Set(value === 'both' ? ['claude', 'codex'] : value === 'off' ? [] : [value]);
-	const before = covers(previous);
-	return [...covers(next)].some(agent => !before.has(agent));
+
+/** 構造化した会話の既定の範囲のうち、利用者が確かめの画面で承認したエージェント（`claude`・`codex`）の記録。 */
+export interface IParadisBotStructuredConsentState {
+	readonly version: number;
+	readonly agents: readonly ('claude' | 'codex')[];
+}
+
+export const PARADIS_BOT_STRUCTURED_CONSENT_VERSION = 1;
+export const EMPTY_PARADIS_BOT_STRUCTURED_CONSENT_STATE: IParadisBotStructuredConsentState = { version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, agents: [] };
+
+/** 保存した同意の記録を読む（知らない値は捨てる）。 */
+export function paradisParseBotStructuredConsentState(value: unknown): IParadisBotStructuredConsentState | undefined {
+	if (typeof value !== 'object' || value === null || typeof (value as { version?: unknown }).version !== 'number') {
+		return undefined;
+	}
+	const raw = (value as { agents?: unknown }).agents;
+	const agents = Array.isArray(raw) ? [...new Set(raw.filter((agent): agent is 'claude' | 'codex' => agent === 'claude' || agent === 'codex'))] : [];
+	return { version: (value as { version: number }).version, agents };
+}
+
+/** 既定の値が含むエージェント。 */
+export function paradisBotStructuredDefaultAgents(value: ParadisBotStructuredChatDefault): ('claude' | 'codex')[] {
+	return value === 'both' ? ['claude', 'codex'] : value === 'off' ? [] : [value];
+}
+
+/** エージェントの集合を既定の値にする（`claude` と `codex` の両方なら `both`）。 */
+export function paradisBotStructuredDefaultOf(agents: ReadonlySet<string>): ParadisBotStructuredChatDefault {
+	const claude = agents.has('claude'), codex = agents.has('codex');
+	return claude && codex ? 'both' : claude ? 'claude' : codex ? 'codex' : 'off';
 }
