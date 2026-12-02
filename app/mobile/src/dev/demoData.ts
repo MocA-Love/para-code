@@ -1,6 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { botFileKey, botKey, useBotPages } from '../features/bots/botStore.js';
+import { useBotRuns } from '../features/bots/botRunsStore.js';
 import type { MobileBot } from '../features/bots/bots.js';
 import { useHumanAsks } from '../features/humanAsks/humanAskStore.js';
 import type { HumanAsk } from '../features/humanAsks/humanAsks.js';
@@ -58,8 +59,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
 		],
-		// Bot の節（bots.page.v1）と様子（bots.status.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
-		capabilities: ['bots.page.v1', 'bots.status.v1', 'human-ask.v1'],
+		// Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
+		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'human-ask.v1'],
 		bots: DEMO_BOTS,
 		battery: { level: 82, charging: true },
 		pcName: 'MacBook Pro',
@@ -177,6 +178,34 @@ export function installDemoData(): void {
 			[botFileKey(MBP, 'bot-release', 'SOUL.md')]: '# リリース係\n\nリリースの手前の確認と、変更履歴をまとめる係です。\nタグを打つ前に必ず確かめます。\n',
 			[botFileKey(MBP, 'bot-release', 'MEMORY.md')]: '# Memory\n\n- paracode-183 は 2026-11-26 に出した\n- ベータは macOS だけ\n',
 		},
+	});
+	// Bot の定期実行（bots.runs.v1）。PC が無いので取り直しは失敗し、この値のまま残る
+	const day = new Date(now);
+	const at = (dayOffset: number, hour: number, minute: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + dayOffset, hour, minute).getTime();
+	useBotRuns.setState({
+		runs: {
+			[release]: [
+				{
+					id: 'run-morning', name: '毎朝のまとめ', enabled: true, kind: 'repeat', scheduleLabel: '毎日 9:00', done: false, missed: false, tools: 'web', prompt: '昨日マージされた PR を読み、変更履歴に入れるものを 5 行以内でまとめて',
+					createdByAgent: false, agentReviewPending: false, nextRunAt: at(1, 9, 0), running: false,
+					lastRun: { status: 'completed', label: '完了', finishedAt: at(0, 9, 1), lastMessage: '昨日マージされた PR は 4 本です。\n#1298 は Codex の構造化した会話で、変更履歴に 1 行入れます。\n#1300 は既定の選び方で、試験中の機能として書きます。' },
+				},
+				{
+					id: 'run-ci', name: 'CI を見る', enabled: true, kind: 'once', at: at(0, 23, 30), done: false, missed: false, tools: 'web', prompt: 'PR #1303 の CI が通ったか見て知らせて',
+					createdByAgent: true, agentReviewPending: false, nextRunAt: at(0, 23, 30), running: false,
+				},
+				{
+					id: 'run-deps', name: '依存の更新の確認', enabled: false, kind: 'repeat', scheduleLabel: '毎週月曜 10:00', done: false, missed: false, tools: 'readWeb', prompt: 'package.json の依存に新しい版が出ていないか調べて',
+					createdByAgent: true, agentReviewPending: true, running: false,
+				},
+				{
+					id: 'run-tag', name: 'タグの前の確認', enabled: false, kind: 'once', at: at(-1, 18, 0), done: true, missed: false, tools: 'web', prompt: 'リリースノートの書き漏れを確かめて',
+					createdByAgent: true, agentReviewPending: false, running: false,
+					lastRun: { status: 'completed', label: '完了', finishedAt: at(-1, 18, 2), lastMessage: '書き漏れはありませんでした。' },
+				},
+			],
+		},
+		failed: {},
 	});
 }
 
