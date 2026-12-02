@@ -49,11 +49,13 @@ export async function refreshBotRuns(pcId: string, botId: string): Promise<void>
 
 /**
  * 止める・再開する・取りやめる。PC が確かめる本文を返したら `confirm`（当てていない）。確かめたら同じ opId で
- * `confirmed: true` を送り直す。当たったら（再送の duplicate でも）一覧を読み直して今の値で確かめる。
+ * `confirmed: true` を送り直す。
  */
 export async function actOnBotRun(pcId: string, botId: string, runId: string, action: BotRunAction, confirmed: boolean, opId: string): Promise<BotRunResult<BotRunActOutcome>> {
 	const result = await call(pcId, botRunActRequest(opId, botId, runId, action, confirmed), WRITE_TIMEOUT_MS, parseBotRunActReply);
-	if (result.ok && result.value.kind === 'applied') {
+	// 当たった（再送の duplicate でも）・断られた（ほかで変わった・消えた）ときは、一覧を読み直して今の値で確かめる。
+	// 確かめる本文が返ったときは何も当てていないので読み直さない
+	if (!result.ok || result.value.kind === 'applied') {
 		void refreshBotRuns(pcId, botId);
 	}
 	return result;
