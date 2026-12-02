@@ -243,6 +243,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 		await this.value('noteOwnerSpoke', [paneToken], undefined);
 	}
 
+	async noteOwnerSpokeToBot(botId: string): Promise<void> {
+		await this.value('noteOwnerSpokeToBot', [botId], undefined);
+	}
+
 	async reclaimPane(paneToken: string): Promise<void> {
 		await this.value('reclaimPane', [paneToken], undefined);
 	}
@@ -269,6 +273,10 @@ export class ParadisBotsClient extends Disposable implements IParadisBotsService
 
 	sleepingChat(botId: string): Promise<IParadisBotSleepingChat | undefined> {
 		return this.value<IParadisBotSleepingChat | undefined>('sleepingChat', [botId], undefined);
+	}
+
+	chatHistory(botId: string): Promise<IParadisBotSleepingChat | undefined> {
+		return this.value<IParadisBotSleepingChat | undefined>('chatHistory', [botId], undefined);
 	}
 
 	paneHashesOf(botId: string, purpose?: ParadisBotPanePurpose): Promise<readonly string[]> {

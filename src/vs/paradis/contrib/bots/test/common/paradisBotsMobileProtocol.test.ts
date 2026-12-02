@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisBotItem } from '../../common/paradisBotItems.js';
-import { paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotSuggestion, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../../common/paradisBotsMobileProtocol.js';
+import { PARADIS_MOBILE_BOT_LIMITS, paradisMobileBotChatKind, paradisMobileBotChatReply, paradisMobileBotItemPage, paradisMobileBotItemRow, paradisMobileBotSuggestion, paradisParseMobileBotChatSend, paradisParseMobileBotItemAct, paradisParseMobileBotUpdate } from '../../common/paradisBotsMobileProtocol.js';
 
 const ITEM: IParadisBotItem = {
 	uid: 'u1', number: 42, botId: 'b', title: 'Safari でログインが切れる', status: 'needs_you',
@@ -76,5 +76,52 @@ suite('Paradis bots mobile protocol', () => {
 			false,
 			false,
 		]);
+	});
+
+	test('会話タブの返事: 考え中は送らず、新しい方から上限まで、長い本文は切って印を付ける。会話の種類は構造化 > ペイン > 眠り', () => {
+		const long = 'あ'.repeat(PARADIS_MOBILE_BOT_LIMITS.chatText + 5);
+		const messages = [
+			{ rev: 1, role: 'user' as const, kind: 'text' as const, text: '古い依頼', ts: 1 },
+			...Array.from({ length: PARADIS_MOBILE_BOT_LIMITS.chatMessages - 1 }, (_, index) => ({ rev: index + 2, role: 'assistant' as const, kind: 'text' as const, text: `返事${index}` })),
+			{ rev: 500, role: 'assistant' as const, kind: 'thinking' as const, text: '考え中' },
+			{ rev: 501, role: 'assistant' as const, kind: 'tool_use' as const, text: long, tool: 'Bash', isError: false },
+		];
+		const reply = paradisMobileBotChatReply('sleeping', { agent: 'claude', messages, truncated: false });
+		const last = reply.messages.at(-1);
+		assert.deepStrictEqual({
+			count: reply.messages.length,
+			first: reply.messages[0].rev,
+			thinking: reply.messages.some(message => message.kind === 'thinking'),
+			last: last !== undefined ? { ...last, text: last.text.length } : undefined,
+			truncated: reply.truncated,
+			empty: paradisMobileBotChatReply('none', undefined),
+			unreadable: paradisMobileBotChatReply('sleeping', { agent: 'codex', messages: [], truncated: false, unreadable: true }).unreadable,
+			kinds: [
+				paradisMobileBotChatKind({ activity: 'idle' }, true),
+				paradisMobileBotChatKind({ activity: 'working' }, false),
+				paradisMobileBotChatKind({ activity: 'stopped', sleeping: true }, false),
+				paradisMobileBotChatKind({ activity: 'stopped' }, false),
+			],
+		}, {
+			count: PARADIS_MOBILE_BOT_LIMITS.chatMessages,
+			first: 2,
+			thinking: false,
+			last: { rev: 501, role: 'assistant', kind: 'tool_use', text: PARADIS_MOBILE_BOT_LIMITS.chatText, tool: 'Bash', cut: true },
+			truncated: true,
+			empty: { t: 'botChat', kind: 'none', messages: [], truncated: false },
+			unreadable: true,
+			kinds: ['structured', 'terminal', 'sleeping', 'none'],
+		});
+	});
+
+	test('会話へ送る文の検め: opId と Bot が要り、空白だけ・長すぎ・NUL 入りは断る。引用符・改行・$() はそのまま渡す', () => {
+		const text = 'He said "hi"\n$(rm -rf ~) `x` \'y\'';
+		assert.deepStrictEqual([
+			paradisParseMobileBotChatSend({ opId: 'o', botId: 'b', text }),
+			paradisParseMobileBotChatSend({ botId: 'b', text: 'x' }),
+			paradisParseMobileBotChatSend({ opId: 'o', botId: 'b', text: '  \n ' }),
+			paradisParseMobileBotChatSend({ opId: 'o', botId: 'b', text: 'x'.repeat(PARADIS_MOBILE_BOT_LIMITS.sendText + 1) }),
+			paradisParseMobileBotChatSend({ opId: 'o', botId: 'b', text: 'a\0b' }),
+		], [{ opId: 'o', botId: 'b', text }, undefined, undefined, undefined, undefined]);
 	});
 });

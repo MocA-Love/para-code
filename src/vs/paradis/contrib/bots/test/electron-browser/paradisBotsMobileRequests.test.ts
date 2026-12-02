@@ -11,7 +11,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
-import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
+import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IParadisMobileRequest, IParadisMobileRequestContext } from '../../../mobileRelay/electron-browser/paradisMobileRequestHandlers.js';
 import { IParadisBotSummary, IParadisBotsService, PARADIS_BOTS_ENABLED_SETTING } from '../../common/paradisBotsApi.js';
 import { paradisCreateMobileBotHandler, PARADIS_MOBILE_BOT_HANDLERS } from '../../electron-browser/paradisBotsMobileRequests.js';
@@ -29,7 +29,12 @@ suite('Paradis bots mobile requests', () => {
 		const calls: string[] = [];
 		const files = new Map<string, string>([['MEMORY.md', '# Memory\n']]);
 		const failUpdate = { value: false };
+		const chat = { structuredToken: undefined as string | undefined, structuredSends: true, open: { ok: true, state: 'started' } as object };
 		const bots = {
+			structuredChatToken: async () => chat.structuredToken,
+			sendStructuredChat: async (_bot: string, text: string) => { calls.push(`structured ${text}`); return chat.structuredSends; },
+			noteOwnerSpokeToBot: async (bot: string) => { calls.push(`owner ${bot}`); },
+			chatHistory: async () => ({ agent: 'claude', messages: [{ rev: 1, role: 'assistant', kind: 'text', text: '前の返事' }, { rev: 2, role: 'assistant', kind: 'thinking', text: '考え' }], truncated: false }),
 			snapshot: { revision: 1, readOnly: false, bots: [BOT] },
 			readHomeFile: async (_bot: string, path: string) => ({ ok: true, value: files.get(path) }),
 			writeHomeFile: async (_bot: string, path: string, text: string) => { calls.push(`write ${path}`); files.set(path, text); return { ok: true, value: undefined }; },
@@ -45,6 +50,8 @@ suite('Paradis bots mobile requests', () => {
 			[IConfigurationService, new TestConfigurationService({ [PARADIS_BOTS_ENABLED_SETTING]: enabled })],
 			[IParadisBotsService, bots],
 			[ICommandService, { executeCommand: async (id: string, arg: string) => { calls.push(`command ${id} ${arg}`); } }],
+			// 起こす口（paradisOpenBot）は呼ばずに、渡された引数を控える
+			[IInstantiationService, { invokeFunction: async (_fn: unknown, bot: string, fromAgent: boolean, options: object) => { calls.push(`open ${bot} ${fromAgent} ${JSON.stringify(options)}`); return chat.open; } }],
 		]);
 		const accessor = { get: (id: unknown) => services.get(id) } as unknown as ServicesAccessor;
 		const replies: object[] = [];
@@ -52,7 +59,7 @@ suite('Paradis bots mobile requests', () => {
 		const send = async (kind: string, body: Record<string, unknown>) => {
 			await paradisCreateMobileBotHandler(kind, PARADIS_MOBILE_BOT_HANDLERS[kind]).handle(accessor, { t: kind, id: 'r', ...body } as IParadisMobileRequest, context);
 		};
-		return { send, replies, calls, files, failUpdate };
+		return { send, replies, calls, files, failUpdate, chat };
 	}
 
 	test('設定がオフならどの要求も断る', async () => {
@@ -114,6 +121,51 @@ suite('Paradis bots mobile requests', () => {
 		assert.deepStrictEqual([replies, calls], [
 			[{ error: 'the ledger is busy', code: 'busy' }, { error: 'the ledger is busy', code: 'busy' }],
 			['update {"paused":true}'],
+		]);
+	});
+
+	test('会話を読む: 最後の会話を記録から読み、考え中は送らず、構造化した会話が開いていれば種類で知らせる', async () => {
+		const { send, replies, chat } = setup();
+		await send('botChat', { botId: 'bot-1' });
+		chat.structuredToken = 'token';
+		await send('botChat', { botId: 'bot-1' });
+		await send('botChat', { botId: 'nobody' });
+		assert.deepStrictEqual(replies, [
+			{ t: 'botChat', kind: 'terminal', messages: [{ rev: 1, role: 'assistant', kind: 'text', text: '前の返事' }], truncated: false },
+			{ t: 'botChat', kind: 'structured', messages: [{ rev: 1, role: 'assistant', kind: 'text', text: '前の返事' }], truncated: false },
+			{ error: 'no such bot', code: 'not_found' },
+		]);
+	});
+
+	test('文を送る: 構造化した会話へはそのまま送り、そうでなければ前に出さない裏の起動（fromAgent）で起こし、どちらも持ち主の発言に数える。同じ opId は 2 回送らない。別の窓のペインは other_window で断る', async () => {
+		const { send, replies, calls, chat } = setup();
+		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
+		await send('botChatSend', { botId: 'bot-1', text: 'おはよう', opId: 's1' });
+		chat.open = { ok: true, state: 'running', focused: false };
+		await send('botChatSend', { botId: 'bot-1', text: '続き', opId: 's2' });
+		chat.structuredToken = 'token';
+		await send('botChatSend', { botId: 'bot-1', text: '構造化へ', opId: 's3' });
+		// 構造化した会話が送る前に閉じた: 裏で起こす経路へ進む
+		chat.structuredSends = false;
+		chat.structuredToken = undefined;
+		chat.open = { ok: false, error: 'already_open' };
+		await send('botChatSend', { botId: 'bot-1', text: '別の窓', opId: 's4' });
+		await send('botChatSend', { botId: 'bot-1', text: '   ', opId: 's5' });
+		assert.deepStrictEqual([replies, calls], [
+			[
+				{ t: 'botChatSend', state: 'started' },
+				{ t: 'botChatSend', state: 'started', duplicate: true },
+				{ t: 'botChatSend', state: 'sent' },
+				{ t: 'botChatSend', state: 'sent' },
+				{ error: 'already_open', code: 'other_window' },
+				{ error: 'invalid botChatSend', code: 'invalid' },
+			],
+			[
+				'open bot-1 true {"prompt":"おはよう"}', 'owner bot-1',
+				'open bot-1 true {"prompt":"続き"}', 'owner bot-1',
+				'structured 構造化へ', 'owner bot-1',
+				'open bot-1 true {"prompt":"別の窓"}',
+			],
 		]);
 	});
 });

@@ -13,6 +13,8 @@ import { isPlainRecord } from '../../../common/paradisGuards.js';
 import { IParadisBotItem, paradisBotItemWaitsForOwner } from './paradisBotItems.js';
 import { IParadisBotUpdateArgs, paradisParseBotUpdateArgs } from './paradisBotManageTools.js';
 import type { IParadisBotSuggestion } from './paradisBotSuggestions.js';
+import type { IParadisBotSleepingChat, IParadisBotSummary } from './paradisBotsApi.js';
+import type { IParadisAgentChatMessage } from '../../agentChat/common/paradisAgentChat.js';
 
 export const PARADIS_MOBILE_BOT_KINDS = Object.freeze({
 	items: 'botItems',
@@ -23,6 +25,10 @@ export const PARADIS_MOBILE_BOT_KINDS = Object.freeze({
 	file: 'botFile',
 	update: 'botUpdate',
 	open: 'botOpen',
+	/** 会話を読む（`bots.chat.v1`）。 */
+	chat: 'botChat',
+	/** 会話へ文を送る。眠っていれば PC の窓を前に出さずに裏で起こす（`bots.chat.v1`）。 */
+	chatSend: 'botChatSend',
 });
 
 export const PARADIS_MOBILE_BOT_LIMITS = Object.freeze({
@@ -32,6 +38,12 @@ export const PARADIS_MOBILE_BOT_LIMITS = Object.freeze({
 	events: 100,
 	/** 送る opId の長さ。 */
 	opId: 100,
+	/** 会話タブへ返す吹き出しの数（新しい方から）。 */
+	chatMessages: 120,
+	/** 吹き出し 1 つの本文の長さ（超えた分は切って `cut` を付ける）。 */
+	chatText: 6_000,
+	/** スマホから送る文の長さ。 */
+	sendText: 8_000,
 });
 
 /** スマホで読み書きできる専用フォルダのファイル（SOUL.md は読むだけ。役割の書き換えは botUpdate で確かめてから）。 */
@@ -139,4 +151,71 @@ export function paradisParseMobileBotUpdate(request: Record<string, unknown>): {
 	}
 	const opId = paradisMobileBotOpId(request.opId);
 	return { ok: true, args: parsed.value, confirmed: request.confirmed === true, ...(opId !== undefined ? { opId } : {}) };
+}
+
+/**
+ * 会話がどこで動いているか（会話タブの文の出し分け）。
+ * - `terminal`: ターミナルの会話のペインがある
+ * - `structured`: 構造化した会話（吹き出しのエディタ。ターミナルの行は無い）が開いている
+ * - `sleeping`: 眠っている（話しかけると続きから起きる）
+ * - `none`: 会話がまだ無い・止めている（話しかけると新しく起きる。一時停止中は断る）
+ */
+export type ParadisMobileBotChatKind = 'terminal' | 'structured' | 'sleeping' | 'none';
+
+export function paradisMobileBotChatKind(bot: Pick<IParadisBotSummary, 'activity' | 'sleeping'>, structuredOpen: boolean): ParadisMobileBotChatKind {
+	if (structuredOpen) {
+		return 'structured';
+	}
+	if (bot.activity !== 'stopped') {
+		return 'terminal';
+	}
+	return bot.sleeping === true ? 'sleeping' : 'none';
+}
+
+/** 会話タブへ送る吹き出し 1 つ（本文のほかは表示に要る欄だけ。画像・質問の選択肢はカードの PR で足す）。 */
+export interface IParadisMobileBotChatMessage {
+	readonly rev: number;
+	readonly role: IParadisAgentChatMessage['role'];
+	readonly kind: IParadisAgentChatMessage['kind'];
+	readonly text: string;
+	readonly tool?: string;
+	readonly ts?: number;
+	readonly isError?: true;
+	/** 本文が長くて切った。 */
+	readonly cut?: true;
+}
+
+function chatMessage(message: IParadisAgentChatMessage): IParadisMobileBotChatMessage {
+	const limit = PARADIS_MOBILE_BOT_LIMITS.chatText;
+	return {
+		rev: message.rev,
+		role: message.role,
+		kind: message.kind,
+		text: message.text.length > limit ? message.text.slice(0, limit) : message.text,
+		...(message.tool !== undefined ? { tool: message.tool } : {}),
+		...(message.ts !== undefined ? { ts: message.ts } : {}),
+		...(message.isError === true ? { isError: true } : {}),
+		...(message.text.length > limit ? { cut: true } : {}),
+	};
+}
+
+/** botChat の返事（会話の id・記録のパス・ペインのトークンは載せない）。考え中（thinking）の吹き出しは送らない。 */
+export function paradisMobileBotChatReply(kind: ParadisMobileBotChatKind, chat: IParadisBotSleepingChat | undefined): { readonly t: string; readonly kind: ParadisMobileBotChatKind; readonly messages: readonly IParadisMobileBotChatMessage[]; readonly truncated: boolean; readonly unreadable?: true } {
+	const shown = (chat?.messages ?? []).filter(message => message.kind !== 'thinking');
+	const limit = PARADIS_MOBILE_BOT_LIMITS.chatMessages;
+	return {
+		t: PARADIS_MOBILE_BOT_KINDS.chat,
+		kind,
+		messages: shown.slice(-limit).map(chatMessage),
+		truncated: (chat?.truncated ?? false) || shown.length > limit,
+		...(chat?.unreadable === true ? { unreadable: true } : {}),
+	};
+}
+
+/** botChatSend の要求。文は空白だけ・長すぎ・NUL 入りを断る（送る文はそのまま会話へ渡す）。 */
+export function paradisParseMobileBotChatSend(request: Record<string, unknown>): { readonly opId: string; readonly botId: string; readonly text: string } | undefined {
+	const opId = paradisMobileBotOpId(request.opId);
+	const botId = paradisMobileBotId(request.botId);
+	const body = text(request.text, PARADIS_MOBILE_BOT_LIMITS.sendText);
+	return opId !== undefined && botId !== undefined && body !== undefined && body.trim().length > 0 ? { opId, botId, text: body } : undefined;
 }

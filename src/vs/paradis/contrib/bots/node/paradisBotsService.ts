@@ -480,6 +480,17 @@ export class ParadisBotsService extends Disposable {
 		}
 	}
 
+	/**
+	 * 持ち主がペインの外（スマホの Bot のページ）からその Bot に話しかけた。ペインのトークンを持たない経路（構造化した会話・
+	 * 眠った会話を起こす）でも、{@link noteOwnerSpoke} と同じく持ち主が起点の新しい番として、起こし合いの深さを外す。
+	 */
+	noteOwnerSpokeToBot(botId: string): void {
+		if (this.getBot(botId) !== undefined && this.wakeQueue.wokenDepth(botId) !== undefined) {
+			this.wakeQueue.turnEnded(botId);
+			this.changed();
+		}
+	}
+
 	/** ほかの Bot の起こす伝言で起こした（伝言の道具が {@link spendWake} の後に呼ぶ）。帯に印を出す。 */
 	noteWokenByMessage(botId: string): void {
 		this.wokenByMessage.add(botId);
@@ -1150,6 +1161,20 @@ export class ParadisBotsService extends Disposable {
 		const bot = this.getBot(botId);
 		const record = this.panes.chatSessionOf(botId);
 		if (bot === undefined || record === undefined || record.agent !== bot.agent || this.panes.tokensOf(botId, { purpose: 'chat' }).length > 0) {
+			return undefined;
+		}
+		return paradisReadBotSleepingChat(record, this.transcriptRoots());
+	}
+
+	/**
+	 * その Bot の最後の会話を、起きていても眠っていても会話の記録のファイルから読む（スマホの Bot のページの会話タブ、`bots.chat.v1`）。
+	 * ターミナルの会話は 1 ターン動いたところで、構造化した会話は SDK の `system/init` で最後の会話として控えるので、どちらも
+	 * 同じ口で読める。続けられる会話がまだ無ければ undefined。
+	 */
+	async chatHistory(botId: string): Promise<IParadisBotSleepingChat | undefined> {
+		const bot = this.getBot(botId);
+		const record = this.panes.chatSessionOf(botId);
+		if (bot === undefined || record === undefined || record.agent !== bot.agent) {
 			return undefined;
 		}
 		return paradisReadBotSleepingChat(record, this.transcriptRoots());
