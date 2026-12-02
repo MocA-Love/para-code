@@ -73,7 +73,7 @@ import { IParadisBotPanesState, IParadisBotTurnRecord, PARADIS_BOT_PANES_VERSION
 import { IParadisBotWakeClaim, IParadisBotWakeRequest, PARADIS_BOT_WAKE_LIMITS, ParadisBotWakeOutcome, paradisBotWakeDepthAfter } from '../common/paradisBotWake.js';
 import { IParadisBotWakeSpent, ParadisBotWakeGate, ParadisBotWakeQueue } from './paradisBotWakeQueue.js';
 import { IParadisBotsJsonFile, IParadisBotsLoaded } from './paradisBotsStore.js';
-import { IParadisBotTranscriptRoots, paradisBotTurnWasCutOff, paradisReadBotSleepingChat } from './paradisBotSleepingChat.js';
+import { IParadisBotTranscriptRoots, ParadisBotChatHistoryReader, paradisBotTurnWasCutOff, paradisReadBotSleepingChat } from './paradisBotSleepingChat.js';
 import { paradisClaudeConfigDir, paradisCodexHomes } from '../../agentBrowser/node/paradisAgentHome.js';
 
 /** 連続した変更をまとめてから知らせる間隔。 */
@@ -1177,8 +1177,11 @@ export class ParadisBotsService extends Disposable {
 		if (bot === undefined || record === undefined || record.agent !== bot.agent) {
 			return undefined;
 		}
-		return paradisReadBotSleepingChat(record, this.transcriptRoots());
+		return this.chatHistoryReader.read(record, this.transcriptRoots());
 	}
+
+	/** スマホの会話タブの読み直し（記録のパスと、変わっていない記録の結果を覚える）。 */
+	private readonly chatHistoryReader = new ParadisBotChatHistoryReader();
 
 	/** 会話の記録の置き場（テストで差し替える）。 */
 	protected transcriptRoots(): IParadisBotTranscriptRoots {
