@@ -21,7 +21,8 @@
 // （常駐 pty の有効化・ターミナルの猶予時間・サーバーの寿命）は upstream の式の途中に入るもので、
 // ここへは移せない。
 
-import { DisposableStore, IDisposable } from '../base/common/lifecycle.js';
+import { DisposableStore, IDisposable, toDisposable } from '../base/common/lifecycle.js';
+import { paradisKillRunningAgentClis } from './node/paradisAgentCli.js';
 import { IPCServer } from '../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../platform/configuration/common/configuration.js';
 import { ServicesAccessor } from '../platform/instantiation/common/instantiation.js';
@@ -122,6 +123,10 @@ export function registerParadisServerContributions(
 	// client's status bar has to ask this side. Asking its own main process instead showed the
 	// client PC's daemon in a window whose terminals all run here — and offered to stop it.
 	store.add(registerParadisPtyDaemonStatusForServer(server, ptyHostService, configurationService, userDataPath, logService));
+
+	// REH サーバーが終わるとき、裏で起こしたまま終わっていない CLI（claude・codex の版やモデル一覧の確認など）を
+	// グループごと止める。子は親と一緒には終わらないので、止めないと CLI とその子孫が残る
+	store.add(toDisposable(() => paradisKillRunningAgentClis()));
 
 	return store;
 }
