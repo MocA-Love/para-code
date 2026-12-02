@@ -10,6 +10,7 @@ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '..
 import { Emitter, Event } from '../../../base/common/event.js';
 import { VSBuffer } from '../../../base/common/buffer.js';
 import { Schemas } from '../../../base/common/network.js';
+import { BrowserViewCaptureGate } from '../common/browserViewCaptureGate.js';
 import { BrowserViewDevToolsDockSide, composeDevToolsScreenshot } from '../common/browserViewCompositor.js';
 import { IBrowserViewAudience, IBrowserViewBounds, IBrowserViewDevToolsStateEvent, IBrowserViewFocusEvent, IBrowserViewKeyDownEvent, IBrowserViewState, IBrowserViewNavigationEvent, IBrowserViewLoadingEvent, IBrowserViewLoadError, IBrowserViewTitleChangeEvent, IBrowserViewFaviconChangeEvent, IBrowserViewCaptureScreenshotOptions, IBrowserViewFindInPageOptions, IBrowserViewFindInPageResult, IBrowserViewVisibilityEvent, browserViewIsolatedWorldId, browserZoomFactors, browserZoomDefaultIndex, IBrowserViewOwner, IBrowserViewEditorOpenOptions, IBrowserViewPermissionRequestEvent, equalsBrowserViewAudience, isBrowserViewAssociatedResourceNavigation, remoteUrlToFileUrl, matchesBrowserViewAudience, IBrowserViewHost, BrowserViewPresentation, getBrowserViewPopupAction, BROWSER_REMOTE_FILE_SCHEMES, getBrowserViewPathComparer, getBrowserViewAuthenticationOrigin } from '../common/browserView.js';
 import { BrowserViewEmulator } from './browserViewEmulator.js';
@@ -101,6 +102,7 @@ export class BrowserView extends Disposable {
 	// PARA-PATCH: at most one deferred focus hand-back per view (setVisible is called repeatedly; registering a disposable per call would pile them up on the view)
 	private readonly _paradisPendingFocusHandBack = this._register(new MutableDisposable());
 	private _hasBeenLaidOut = false;
+	private readonly _captureGate = this._register(new BrowserViewCaptureGate());
 
 	private static readonly MAX_CONSOLE_LOG_ENTRIES = 1000;
 	private readonly _consoleLogs: string[] = [];
@@ -919,6 +921,10 @@ export class BrowserView extends Disposable {
 	 * Update the layout bounds of this view
 	 */
 	layout(bounds: IBrowserViewBounds): void {
+		this._captureGate.applyChange(() => this._layout(bounds));
+	}
+
+	private _layout(bounds: IBrowserViewBounds): void {
 		if (this._currentWindow?.win?.id !== bounds.windowId) {
 			const newWindow = this._windowById(bounds.windowId);
 			if (newWindow) {
@@ -963,6 +969,11 @@ export class BrowserView extends Disposable {
 	 * Set the visibility of this view
 	 */
 	setVisible(visible: boolean): void {
+		// Hiding can't wait for a full-page screenshot: the page would cover what the workbench hides it for, like a menu.
+		this._captureGate.applyChange(() => this._setVisible(visible), visible);
+	}
+
+	private _setVisible(visible: boolean): void {
 		if (this._wantsVisibility === visible) {
 			return;
 		}
@@ -1116,7 +1127,9 @@ export class BrowserView extends Disposable {
 				isVisible: () => this._view.getVisible(),
 				setPrivateVisible: visible => this._view.setVisible(visible),
 				waitForNextPaint: () => this._waitForNextPaint(),
-				capture: (currentRoute, signal) => this._captureScreenshot(options, currentRoute, signal),
+				// PARA-PATCH: upstream 1.149's capture gate holds layout and visibility changes during a full-page capture. It runs
+				// inside the fork's coordinator, which serializes and merges the captures, so its 5 s timer counts from the capture itself
+				capture: (currentRoute, signal) => this._captureGate.capture(currentRoute === 'full-page', () => this._captureScreenshot(options, currentRoute, signal)),
 			});
 			this.logService.trace(`[BrowserView] screenshot complete route=${route} durationMs=${Date.now() - startedAt}`);
 			return result;
