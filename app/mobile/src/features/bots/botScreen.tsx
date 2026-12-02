@@ -24,6 +24,7 @@ import { SettingsSwitch } from '../settings/settingsScaffold.js';
 import { BotChatTab } from './botChatTab.js';
 import { useBotConversation } from './botConversation.js';
 import { BotFace } from './botFace.js';
+import { BotRunsSection } from './botRunsSection.js';
 import {
 	BotHeldChoice,
 	botAgentLabel,
@@ -445,6 +446,7 @@ function SettingsTab({ pcId, bot }: { pcId: string; bot: MobileBot }) {
 				<ListRow label="動かす" hint={bot.paused ? '一時停止中（見回り・依頼を受けません）' : '見回りと依頼を受けます'} trailing={<SettingsSwitch value={!bot.paused} disabled={sending} onValueChange={value => change({ paused: !value })} accessibilityLabel="動かす" />} />
 				<ListRow label="ピン留め" hint="PC の一覧で上に置きます" trailing={<SettingsSwitch value={bot.pinned} disabled={sending} onValueChange={value => change({ pinned: value })} accessibilityLabel="ピン留め" />} />
 			</ListGroup>
+			<BotRunsSection pcId={pcId} botId={bot.id} botName={bot.name} />
 			<ListGroup style={styles.group}>
 				<ListRow label="名前" value={bot.name} trailing="chevron" disabled={sending} onPress={() => setSheet('name')} />
 				<ListRow label="エージェント" value={botAgentLabel(bot.agent)} trailing="chevron" disabled={sending} onPress={() => setSheet('agent')} />
