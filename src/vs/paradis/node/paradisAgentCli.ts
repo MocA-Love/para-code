@@ -212,7 +212,8 @@ export function paradisSpawnAgentCli(command: string, args: readonly string[], o
 	// このプロセスが終了の合図も `exit` も出さずに終わったとき（main を SIGTERM で止めた・落ちた）は上の後始末が動かないので、
 	// 別のプロセス（sh）の見張りがグループごと止める。Windows には見張りが無い
 	if (options.processGroup === true) {
-		paradisWatchChildOwner(child.pid, 'paradis-agent-cli-watch');
+		// 版・一覧を読むだけの CLI 以外（設定を書きうる `codex app-server`）には SIGTERM だけを送り、自分で後始末させる
+		paradisWatchChildOwner(child.pid, 'paradis-agent-cli-watch', { termOnly: options.forceStopOnShutdown !== true });
 	}
 	return child;
 }
