@@ -16,7 +16,7 @@ import { timeout } from '../../../base/common/async.js';
 import { join } from '../../../base/common/path.js';
 import { isWindows } from '../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
-import { paradisAgentCliFallbackDirs, paradisResolveAgentCli, paradisRunAgentCli } from '../../node/paradisAgentCli.js';
+import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRunningAgentClis, paradisResolveAgentCli, paradisRunAgentCli } from '../../node/paradisAgentCli.js';
 
 (isWindows ? suite.skip : suite)('Paradis agent CLI resolution', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -70,7 +70,7 @@ import { paradisAgentCliFallbackDirs, paradisResolveAgentCli, paradisRunAgentCli
 			const script = join(root, 'slow-cli');
 			writeFileSync(script, `#!/bin/sh\nsleep 30 &\necho $! > '${pidFile}'\nwait\n`);
 			chmodSync(script, 0o755);
-			const failure = await paradisRunAgentCli(script, [], { env: process.env, timeoutMs: 500 }).then(() => undefined, (error: Error) => error.message);
+			const failure = await paradisRunAgentCli(script, [], { env: process.env, timeoutMs: 500 }).then(() => undefined, (error: Error) => error);
 			const grandchild = Number(readFileSync(pidFile, 'utf8').trim());
 			await timeout(300);
 			let alive = true;
@@ -79,7 +79,7 @@ import { paradisAgentCliFallbackDirs, paradisResolveAgentCli, paradisRunAgentCli
 			} catch {
 				alive = false;
 			}
-			assert.deepStrictEqual({ timedOut: failure?.includes('timed out'), alive }, { timedOut: true, alive: false });
+			assert.deepStrictEqual({ timedOut: failure instanceof ParadisAgentCliTimeoutError, alive }, { timedOut: true, alive: false });
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -102,6 +102,42 @@ import { paradisAgentCliFallbackDirs, paradisResolveAgentCli, paradisRunAgentCli
 				alive = false;
 			}
 			assert.deepStrictEqual({ stdout: result.stdout, exitCode: result.exitCode, alive }, { stdout: 'done\n', exitCode: 0, alive: false });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	// Para Code（shared process・REH サーバー）が終わるとき、時間切れを待っている CLI とその子を残さない
+	test('stops a CLI that is still running, and what it started, when this process exits', async () => {
+		const root = mkdtempSync(join(tmpdir(), 'paradis-agent-cli-'));
+		try {
+			const pidFile = join(root, 'grandchild.pid');
+			const script = join(root, 'hanging-cli');
+			writeFileSync(script, `#!/bin/sh\nsleep 30 > /dev/null 2>&1 &\necho $! > '${pidFile}'\nsleep 30\n`);
+			chmodSync(script, 0o755);
+			const run = paradisRunAgentCli(script, [], { env: process.env, timeoutMs: 20_000 });
+			for (let i = 0; i < 50; i++) {
+				try {
+					if (readFileSync(pidFile, 'utf8').trim().length > 0) {
+						break;
+					}
+				} catch {
+					// not written yet
+				}
+				await timeout(100);
+			}
+			const grandchild = Number(readFileSync(pidFile, 'utf8').trim());
+			const started = Date.now();
+			paradisKillRunningAgentClis();
+			const failure = await run.then(() => undefined, (error: Error) => error.message);
+			await timeout(300);
+			let alive = true;
+			try {
+				process.kill(grandchild, 0);
+			} catch {
+				alive = false;
+			}
+			assert.deepStrictEqual({ failed: failure?.includes('shutting down'), alive, quick: Date.now() - started < 5_000 }, { failed: true, alive: false, quick: true });
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
