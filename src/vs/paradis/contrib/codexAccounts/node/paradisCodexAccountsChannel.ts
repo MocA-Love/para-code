@@ -81,6 +81,16 @@ export class ParadisCodexAccountsChannel<TContext = string> implements IServerCh
 	}
 }
 
+let sharedCodexAccounts: ParadisCodexAccountsService | undefined;
+
+/**
+ * shared process に 1 つの Codex のアカウントの選択（登録の前は undefined）。ターミナルを持たない子（Bot の構造化した会話の
+ * `codex app-server`）が、ターミナルと同じ選んだアカウントのホームで起きるのに使う。
+ */
+export function paradisSharedCodexAccountsService(): ParadisCodexAccountsService | undefined {
+	return sharedCodexAccounts;
+}
+
 ParadisSharedProcessContributions.register('codexAccounts', ({ server, accessor }) => {
 	const logService = accessor.get(ILogService);
 	const configurationService = accessor.get(IConfigurationService);
@@ -115,5 +125,7 @@ ParadisSharedProcessContributions.register('codexAccounts', ({ server, accessor 
 		}
 	}));
 	server.registerChannel(PARADIS_CODEX_ACCOUNTS_CHANNEL, new ParadisCodexAccountsChannel(service));
+	sharedCodexAccounts = service;
+	store.add({ dispose: () => { if (sharedCodexAccounts === service) { sharedCodexAccounts = undefined; } } });
 	return store;
 });

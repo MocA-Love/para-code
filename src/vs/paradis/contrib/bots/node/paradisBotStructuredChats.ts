@@ -43,6 +43,11 @@ export interface IParadisBotStructuredChatsOptions {
 	readonly findClaude?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
 	/** 利用者の `codex` を探す（既定は PATH から）。 */
 	readonly findCodex?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+	/**
+	 * Para Code で選んだ Codex のアカウントのホーム（既定のアカウントなら undefined）。ターミナルの経路（paradisPaneTokenService の
+	 * paradisApplyCodexLaunchHome）と同じく、決まっていれば子の `CODEX_HOME` にする。
+	 */
+	readonly codexLaunchHome?: () => Promise<string | undefined>;
 	/** Codex の会話に `-c` で渡す設定（para-browser の登録と Bot の道具の前もっての許可。ターミナルの経路と同じ値）。 */
 	readonly codexConfigValues?: () => Promise<readonly string[]>;
 	readonly requests?: ParadisStructuredAgentRequests;
@@ -259,8 +264,11 @@ export class ParadisBotStructuredChats extends Disposable {
 				if (codex) {
 					// 指示文は専用フォルダの AGENTS.md（cwd）から Codex が読む（ターミナルの経路と同じ）
 					const modelOptions = paradisStructuredCodexModelOptions(flags);
+					// 選んだアカウントのホームで起こす（ターミナルの経路と同じ。既定のアカウントならシェルの環境のまま）
+					const launchHome = await this.options.codexLaunchHome?.().catch(() => undefined);
 					session = await ParadisStructuredCodexSession.open({
-						executable, cwd, env,
+						executable, cwd,
+						env: launchHome !== undefined && launchHome.length > 0 ? { ...env, CODEX_HOME: launchHome } : env,
 						...(resume !== undefined ? { resume } : {}),
 						configValues: await this.options.codexConfigValues?.() ?? [],
 						...(bot.permissionId !== undefined ? { permissionId: bot.permissionId } : {}),

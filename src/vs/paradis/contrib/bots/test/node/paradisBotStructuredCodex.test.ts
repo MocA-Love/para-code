@@ -25,6 +25,7 @@ import { ParadisHumanAskService } from '../../../humanAsk/node/paradisHumanAskCh
 import { paradisBotIdeActionRefusal } from '../../node/paradisBotManageToolProvider.js';
 import { ParadisBotHomes } from '../../node/paradisBotHomes.js';
 import { IParadisStructuredClaudeChild } from '../../node/paradisBotStructuredClaude.js';
+import { ParadisProcessTreeKiller, paradisDescendantsOf, paradisListProcesses, paradisParseProcessRows } from '../../node/paradisBotProcessTree.js';
 import { ParadisBotStructuredChats } from '../../node/paradisBotStructuredChats.js';
 import { ParadisStructuredCodexSession, paradisCodexThreadOf, paradisStructuredCodexModelOptions, paradisStructuredCodexPolicy } from '../../node/paradisBotStructuredCodex.js';
 import { ParadisBotsService } from '../../node/paradisBotsService.js';
@@ -132,7 +133,7 @@ suite('Paradis bot structured Codex chats', () => {
 	});
 
 	let harnesses = 0;
-	async function harness(disposables: DisposableStore, options: { readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly permissionId?: string; readonly failResume?: boolean; readonly exitAtStart?: string } = {}) {
+	async function harness(disposables: DisposableStore, options: { readonly ignoreTerm?: boolean; readonly structured?: boolean; readonly permissionId?: string; readonly failResume?: boolean; readonly exitAtStart?: string; readonly launchHome?: string } = {}) {
 		const clock = { now: 1_000 };
 		const settings = { enabled: true };
 		const dir = join(root, `h${++harnesses}`);
@@ -180,6 +181,7 @@ suite('Paradis bot structured Codex chats', () => {
 			findCodex: async () => '/opt/example/bin/codex',
 			findClaude: async () => '/opt/example/bin/claude',
 			codexConfigValues: async () => ['mcp_servers.para-browser.tools.bot_item_list.approval_mode=approve'],
+			codexLaunchHome: async () => options.launchHome,
 			requests,
 			idleMs: 30 * 60_000,
 			startupGraceMs: 20,
@@ -212,10 +214,14 @@ suite('Paradis bot structured Codex chats', () => {
 		const threadStart = h.children[0].received.find(message => message.method === 'thread/start')?.params;
 		const bypass = await harness(disposables, { permissionId: 'bypass' });
 		await bypass.chats.start(bypass.botId);
+		// Para Code で選んだ Codex のアカウントのホームで起こす（ターミナルの経路と同じ）
+		const account = await harness(disposables, { launchHome: '/home/example/.codex-2' });
+		await account.chats.start(account.botId);
 		assert.deepStrictEqual({
 			refused,
 			started,
 			spawned: { command: h.spawned[0].command, args: h.spawned[0].args, cwd: String(h.spawned[0].cwd).endsWith('/bots/bot') },
+			accountHome: account.spawned[0].env.CODEX_HOME,
 			env: { token: /^structured-/.test(token), dropped: ['PARA_CODE_VOICE_TOKEN', 'ELECTRON_RUN_AS_NODE', 'VSCODE_PID', 'PARADIS_PTY_DAEMON_SOCKET', 'CODEX_THREAD_ID'].filter(key => env[key] !== undefined), codexHome: env.CODEX_HOME, other: env.OTHER },
 			methods: methods(h.children[0]),
 			threadStart: { model: threadStart?.model, config: threadStart?.config, approvalPolicy: threadStart?.approvalPolicy, sandbox: threadStart?.sandbox, approvalsReviewer: threadStart?.approvalsReviewer },
@@ -229,6 +235,7 @@ suite('Paradis bot structured Codex chats', () => {
 			refused: { ok: false, reason: 'not_selected' },
 			started: { ok: true },
 			spawned: { command: '/opt/example/bin/codex', args: ['-c', 'mcp_servers.para-browser.tools.bot_item_list.approval_mode=approve', 'app-server'], cwd: true },
+			accountHome: '/home/example/.codex-2',
 			env: { token: true, dropped: [], codexHome: '/home/example/.codex', other: 'kept' },
 			methods: ['initialize', 'initialized', 'thread/start', 'turn/start'],
 			threadStart: { model: 'gpt-5.5', config: { model_reasoning_effort: 'high' }, approvalPolicy: undefined, sandbox: undefined, approvalsReviewer: 'user' },
@@ -241,6 +248,7 @@ suite('Paradis bot structured Codex chats', () => {
 		});
 		await h.chats.stop(h.botId);
 		await bypass.chats.stop(bypass.botId);
+		await account.chats.stop(account.botId);
 	});
 
 	test('許可の往復: コマンド・ファイルの変更・質問・MCP の道具の承認はカードの帳簿へ載り、答えの口から返る。権限の追加・入力フォーム・知らない要求は勝手に許可せずその場で断る', async () => {
@@ -257,6 +265,8 @@ suite('Paradis bot structured Codex chats', () => {
 		const permissions = server.request(14, 'item/permissions/requestApproval', { threadId: 'thread-1', itemId: 'item-perm', permissions: { network: true } });
 		const form = server.request(15, 'mcpServer/elicitation/request', { threadId: 'thread-1', serverName: 'github', message: 'your token?', requestedSchema: {} });
 		const unknown = server.request(16, 'account/chatgptAuthTokens/refresh', {});
+		const secret = server.request(17, 'item/tool/requestUserInput', { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-secret', questions: [{ id: 'key', header: 'キー', question: 'API キーは?', isSecret: true, options: null }] });
+		const root = server.request(18, 'item/fileChange/requestApproval', { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-root', reason: '外へ書く', grantRoot: '/etc' });
 		await flush();
 		const cards = h.requests.pending(token).map(request => ({ kind: request.kind, toolName: request.toolName, input: request.input, toolUseId: request.toolUseId, canAllowForSession: request.canAllowForSession }));
 		const ids = h.chats.requestsOf(h.botId).map(request => request.id);
@@ -269,10 +279,12 @@ suite('Paradis bot structured Codex chats', () => {
 		// MCP の道具の承認は itemId を持たないので、要求の番号から引いた道具の id で答える
 		const mcpCard = h.requests.pending(token).find(request => request.toolName === 'mcp__github__create_issue');
 		answered.push(mcpCard !== undefined && h.requests.answer(token, mcpCard.toolUseId, 'always'));
+		// 書き込める根を足す求めには「この会話の間は許可」を出さない
+		answered.push(h.requests.answer(token, 'item-root', 'always'), h.requests.answer(token, 'item-root', 'no'));
 		assert.deepStrictEqual({
 			cards,
 			answered,
-			replies: await Promise.all([command, file, question, mcp, permissions, form, unknown]),
+			replies: await Promise.all([command, file, question, mcp, permissions, form, unknown, secret, root]),
 			left: h.requests.pending(token).length,
 		}, {
 			cards: [
@@ -280,8 +292,9 @@ suite('Paradis bot structured Codex chats', () => {
 				{ kind: 'approval', toolName: 'apply_patch', input: { description: '設定を直す' }, toolUseId: 'item-file', canAllowForSession: true },
 				{ kind: 'question', toolName: 'AskUserQuestion', input: { questions: [{ question: 'どこまで直しますか?', header: '範囲', options: [{ label: 'この不具合だけ', description: '' }, { label: 'まとめて', description: '' }], multiSelect: false }] }, toolUseId: 'item-q', canAllowForSession: false },
 				{ kind: 'approval', toolName: 'mcp__github__create_issue', input: { title: 'x' }, toolUseId: 'mcpServer/elicitation/request:13', canAllowForSession: true },
+				{ kind: 'approval', toolName: 'apply_patch', input: { description: '外へ書く', grantRoot: '/etc' }, toolUseId: 'item-root', canAllowForSession: false },
 			],
-			answered: [true, true, true, false, true],
+			answered: [true, true, true, false, true, false, true],
 			replies: [
 				{ decision: 'acceptForSession' },
 				{ decision: 'decline' },
@@ -290,6 +303,8 @@ suite('Paradis bot structured Codex chats', () => {
 				{ permissions: {}, scope: 'turn', strictAutoReview: true },
 				{ action: 'decline', content: null, _meta: null },
 				{ error: { code: -32001, message: 'Para Code does not handle account/chatgptAuthTokens/refresh.' } },
+				{ error: { code: -32001, message: 'Para Code cannot take a secret answer in the chat. Ask the user to answer in the terminal.' } },
+				{ decision: 'decline' },
 			],
 			left: 0,
 		});
@@ -421,5 +436,67 @@ suite('Paradis bot structured Codex chats', () => {
 		await session.close();
 		await new Promise(resolve => setTimeout(resolve, 200));
 		assert.deepStrictEqual({ started: grandchild > 0, before, after: alive(grandchild) }, { started: true, before: true, after: false });
+	});
+	test('止める役は、別のプロセスグループに入った子孫も起動時刻ごと覚えて止める。子が終わった後も、同じプロセスのままのものだけへ送る（#1298 のレビュー M3）', () => {
+		const rows = (lines: string) => paradisParseProcessRows(lines);
+		let table = rows([
+			'  100     1 Tue Dec  1 07:00:00 2026',
+			'  200   100 Tue Dec  1 07:00:01 2026',
+			'  300   200 Tue Dec  1 07:00:02 2026',
+			'  400     1 Tue Dec  1 07:00:03 2026',
+		].join('\n'));
+		const sent: string[] = [];
+		const killer = new ParadisProcessTreeKiller({ list: () => table, signal: (pid, signal) => { sent.push(`${pid}:${signal}`); } });
+		killer.kill(100, 'SIGTERM');
+		const whileAlive = [...sent];
+		// 子（100）が終わり、孫（300）は init の子になった。200 は終わって、別のプロセスが同じ番号で起きた
+		table = rows([
+			'  300     1 Tue Dec  1 07:00:02 2026',
+			'  200     1 Tue Dec  1 07:05:00 2026',
+			'  400     1 Tue Dec  1 07:00:03 2026',
+		].join('\n'));
+		sent.length = 0;
+		killer.kill(100, 'SIGKILL');
+		assert.deepStrictEqual({ descendants: paradisDescendantsOf(rows('1 0 a\n2 1 b\n3 2 c\n4 9 d'), 1).map(row => row.pid), whileAlive, afterExit: sent }, {
+			descendants: [2, 3],
+			whileAlive: ['-100:SIGTERM', '200:SIGTERM', '300:SIGTERM'],
+			afterExit: ['-100:SIGKILL', '300:SIGKILL'],
+		});
+	});
+
+	test('止めると、app-server が別のプロセスグループで起こしたコマンドも残らない（実物のプロセス・実物の ps）', async function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const marker = join(root, 'detached-grandchild.pid');
+		const script = join(root, 'fake-app-server-detached.js');
+		// 偽の app-server: 孫を別のプロセスグループ（detached）で起こし、初期化と thread/start に答える
+		await fs.writeFile(script, [
+			`const { spawn } = require('child_process'); const fs = require('fs');`,
+			`const grandchild = spawn('/bin/sleep', ['300'], { stdio: 'ignore', detached: true }); fs.writeFileSync(${JSON.stringify(marker)}, String(grandchild.pid));`,
+			`let buffer = ''; process.stdin.on('data', chunk => { buffer += chunk; let i; while ((i = buffer.indexOf('\\n')) >= 0) { const m = JSON.parse(buffer.slice(0, i)); buffer = buffer.slice(i + 1);`,
+			`  if (m.id === undefined) { continue; } const result = m.method === 'thread/start' ? { thread: { id: 'real-thread' } } : {}; process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n'); } });`,
+		].join('\n'));
+		const killer = new ParadisProcessTreeKiller({ list: paradisListProcesses, signal: (pid, signal) => process.kill(pid, signal) });
+		const identity = { env: () => ({ PARA_CODE_TERMINAL_PANE_ID: 'structured-codex-tree-test' }), attach: () => true, recordStart: () => { }, dispose: () => { } };
+		const session = await ParadisStructuredCodexSession.open({ executable: process.execPath, cwd: root, env: { PATH: '/usr/bin:/bin' } }, identity, {
+			spawn: () => spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'], detached: true, env: { ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin:/bin' } }) as unknown as IParadisStructuredClaudeChild,
+			readStartKey: async () => undefined,
+			killGroup: (pid, signal) => killer.kill(pid, signal),
+		}, {}, undefined, 50);
+		let grandchild = 0;
+		for (let i = 0; i < 100 && grandchild === 0; i++) {
+			await new Promise(resolve => setTimeout(resolve, 20));
+			grandchild = Number(await fs.readFile(marker, 'utf8').catch(() => '0'));
+		}
+		const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+		const before = alive(grandchild);
+		await session.close();
+		await new Promise(resolve => setTimeout(resolve, 300));
+		const after = alive(grandchild);
+		if (after) {
+			process.kill(grandchild, 'SIGKILL');
+		}
+		assert.deepStrictEqual({ started: grandchild > 0, before, after }, { started: true, before: true, after: false });
 	});
 });

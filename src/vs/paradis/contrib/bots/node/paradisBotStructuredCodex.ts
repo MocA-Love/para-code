@@ -339,10 +339,17 @@ export class ParadisStructuredCodexSession {
 			request = { id, kind: 'approval', toolName: 'Bash', input: { command, ...(nonEmpty(params.cwd) ? { cwd: params.cwd } : {}), ...(nonEmpty(params.reason) ? { description: params.reason } : {}) }, toolUseId, canAllowForSession: true };
 			reply = { kind: 'decision' };
 		} else if (method === PARADIS_STRUCTURED_CODEX_FILE_CHANGE_APPROVAL) {
-			request = { id, kind: 'approval', toolName: 'apply_patch', input: { ...(nonEmpty(params.reason) ? { description: params.reason } : {}), ...(nonEmpty(params.grantRoot) ? { grantRoot: params.grantRoot } : {}) }, toolUseId, canAllowForSession: true };
+			// 書き込める根（`grantRoot`）を足す求めは、「この会話の間は許可」を出さない（その根への書き込みを会話の間ずっと許すため）
+			const grantRoot = nonEmpty(params.grantRoot);
+			request = { id, kind: 'approval', toolName: 'apply_patch', input: { ...(nonEmpty(params.reason) ? { description: params.reason } : {}), ...(grantRoot !== undefined ? { grantRoot } : {}) }, toolUseId, canAllowForSession: grantRoot === undefined };
 			reply = { kind: 'decision' };
 		} else if (method === PARADIS_STRUCTURED_CODEX_USER_INPUT) {
 			const questions = Array.isArray(params.questions) ? params.questions.map(asRecord).filter((question): question is JsonRecord => question !== undefined) : [];
+			// 伏せて答える質問（`isSecret`）はカードにしない（答えがカード・写し・モバイルに平文で残るため）。断る
+			if (questions.some(question => question.isSecret === true)) {
+				this.respondError(rpcId, 'Para Code cannot take a secret answer in the chat. Ask the user to answer in the terminal.');
+				return;
+			}
 			const ids = new Map<string, string>();
 			const cards = questions.flatMap(question => {
 				const questionId = nonEmpty(question.id);

@@ -48,6 +48,9 @@ import { ParadisBotMessageToolProvider } from './paradisBotMessageToolProvider.j
 import { ParadisBotsChannel } from './paradisBotsChannel.js';
 import { ParadisBotsService } from './paradisBotsService.js';
 import { IParadisStructuredClaudeChild, IParadisStructuredClaudeSdk } from './paradisBotStructuredClaude.js';
+import { paradisSharedCodexAccountsService } from '../../codexAccounts/node/paradisCodexAccountsChannel.js';
+import { paradisCodexLaunchHomeFor } from '../../codexAccounts/common/paradisCodexAccounts.js';
+import { ParadisProcessTreeKiller, paradisListProcesses } from './paradisBotProcessTree.js';
 import { ParadisBotStructuredChats } from './paradisBotStructuredChats.js';
 import { paradisReadProcessStartKey } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../../platform/shell/node/paradisCachedShellEnv.js';
@@ -180,6 +183,7 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	}));
 	// 会話を構造化して受け取る Bot（試験中。Bot の設定で選んだ Claude Code の Bot だけ。paradisBotStructuredChats.ts）
 	const structuredShellEnv = new ParadisCachedShellEnv(accessor.get(ILogService), 'ParadisBotStructuredChats', createParadisShellEnvResolver(accessor.get(ILogService), configurationService, accessor.get(INativeEnvironmentService).args));
+	const structuredTreeKiller = new ParadisProcessTreeKiller({ list: paradisListProcesses, signal: (pid, signal) => process.kill(pid, signal) });
 	const structuredChats = store.add(new ParadisBotStructuredChats(service, {
 		sessionDeps: {
 			// SDK は使うときにだけ読む（読めない配布版・環境では、起こせないとして今のターミナルの経路へ戻す）。この代入が型の
@@ -199,11 +203,16 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 				paradisWatchStructuredChildOwner(child.pid);
 				return child as unknown as IParadisStructuredClaudeChild;
 			},
-			...(process.platform !== 'win32' ? { killGroup: (pid: number, signal: NodeJS.Signals) => process.kill(-pid, signal) } : {}),
+			// プロセスグループと、別のグループに入った子孫（エージェントが起こしたコマンド）も止める（#1298 のレビュー M3）
+			...(process.platform !== 'win32' ? { killGroup: (pid: number, signal: NodeJS.Signals) => structuredTreeKiller.kill(pid, signal) } : {}),
 			readStartKey: paradisReadProcessStartKey,
 		},
 		shellEnv: async () => ({ ...process.env, ...await structuredShellEnv.getEnv() }),
 		codexConfigValues: () => service.codexChatConfigValues(),
+		codexLaunchHome: async () => {
+			const accounts = paradisSharedCodexAccountsService();
+			return accounts !== undefined ? paradisCodexLaunchHomeFor(await accounts.getState()) : undefined;
+		},
 	}, accessor.get(ILogService)));
 	server.registerChannel(PARADIS_BOTS_CHANNEL, new ParadisBotsChannel(service, structuredChats));
 	shared = service;
