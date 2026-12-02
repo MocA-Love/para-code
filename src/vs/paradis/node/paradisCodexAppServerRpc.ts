@@ -101,6 +101,8 @@ export type ParadisCodexAppServerRpcFactory = (command: string, env: NodeJS.Proc
 
 const INITIALIZE_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+/** stdin の書き込みが失敗してから、`exit`（終了コード付きの失敗）を待つ時間。 */
+const STDIN_FAILURE_GRACE_MS = 1_000;
 /**
  * 同じホームのロックを待つ上限。セッションは要求の時間切れで必ず閉じるので普通は届かないが、閉じ忘れが
  * あっても取得が止まり続けないよう、これを過ぎたら待たずに進む。
@@ -185,6 +187,8 @@ class ParadisCodexAppServerRpcSession extends Disposable implements IParadisCode
 	/** パイプの塊の境目が多バイト文字の途中に来ても化けないよう、残りを次の塊とつないで読む。 */
 	private readonly stdoutDecoder = new StringDecoder('utf8');
 	private nextId = 1;
+	/** stdin の書き込みの失敗で待っている要求を断るまでのタイマー（`exit` が先に来れば取り消す）。 */
+	private stdinFailureTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly pending = new Map<number, { readonly method: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
 	constructor(command: string, env: NodeJS.ProcessEnv, cwd: string | undefined, private readonly logService: ILogService, shortLivedProbe: boolean, releaseHomeLock: () => void) {
@@ -201,6 +205,7 @@ class ParadisCodexAppServerRpcSession extends Disposable implements IParadisCode
 			this.logService.trace(`[ParadisCodexAppServer] codex app-server stderr: ${chunk.toString('utf8').trim()}`);
 		});
 		this.child.on('exit', (code, signal) => {
+			this.clearStdinFailureTimer();
 			// app-server が先に終わっても、起こしたプラグインや MCP がグループに残らないようにする。
 			paradisKillExitedProcessGroup(this.child);
 			// 終了コードとシグナルは Sentry へ載せる（limitsMonitor）。文言には含めたまま。
@@ -214,16 +219,31 @@ class ParadisCodexAppServerRpcSession extends Disposable implements IParadisCode
 			this.closedError ??= launchError;
 			this.failAll(launchError);
 		});
-		// stdin が閉じた後の書き込みで EPIPE が未処理例外にならないようにする。
-		this.child.stdin?.on('error', error => this.failAll(new Error(`codex app-server stdin failed: ${error.message}`)));
+		// stdin が閉じた後の書き込みで EPIPE が未処理例外にならないようにする。app-server が起動の途中で終わると、
+		// initialize の書き込みの EPIPE が終了（`exit`）より先に届くことがある（Linux の CI で見た）。そのまま断ると終了コードが
+		// 失われる（limitsMonitor の Sentry の分類が 'exited' にならない）ので、少し待って `exit` が先に断るのに任せる
+		this.child.stdin?.on('error', error => {
+			if (this.stdinFailureTimer !== undefined) {
+				return;
+			}
+			const stdinError = new Error(`codex app-server stdin failed: ${error.message}`);
+			this.stdinFailureTimer = setTimeout(() => this.failAll(stdinError), STDIN_FAILURE_GRACE_MS);
+		});
 		this._register({
 			dispose: () => {
 				// 待っている要求は時間切れを待たせずにその場で断る
+				this.clearStdinFailureTimer();
 				this.closedError ??= new Error('codex app-server session disposed');
 				this.failAll(this.closedError);
 				this.terminate();
 			},
 		});
+	}
+
+	private clearStdinFailureTimer(): void {
+		if (this.stdinFailureTimer !== undefined) {
+			clearTimeout(this.stdinFailureTimer);
+		}
 	}
 
 	private onStdout(chunk: Buffer): void {
