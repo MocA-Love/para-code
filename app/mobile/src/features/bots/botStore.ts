@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import { sendPcRequest } from '../../appState.js';
 import { PcReplyError } from '../../store.js';
 import {
+	botChatAnswerRequest,
 	botChatRequest,
 	botChatSame,
 	botChatSendRequest,
@@ -26,6 +27,7 @@ import {
 	botSuggestionsRequest,
 	botUpdateRequest,
 	newBotOpId,
+	parseBotChatAnswerReply,
 	parseBotChatReply,
 	parseBotChatSendReply,
 	parseBotFileReply,
@@ -37,6 +39,8 @@ import {
 	parseBotUpdateReply,
 	type BotChanges,
 	type BotChat,
+	type BotChatCard,
+	type BotChatCardAnswer,
 	type BotFile,
 	type BotItemAction,
 	type BotItemPage,
@@ -209,6 +213,19 @@ export async function refreshBotChat(pcId: string, botId: string): Promise<BotRe
 export async function sendBotChat(pcId: string, botId: string, text: string, opId: string): Promise<BotResult<'sent' | 'started'>> {
 	const result = await call(pcId, botChatSendRequest(opId, botId, text), CHAT_SEND_TIMEOUT_MS, parseBotChatSendReply);
 	if (result.ok) {
+		void refreshBotChat(pcId, botId);
+	}
+	return result;
+}
+
+/**
+ * 構造化した会話のカードに答える（`bots.chat.cards.v1`）。PC の窓で答えるのと同じ口へ渡る。押し直しで 2 回当てないよう、呼ぶ側は
+ * 同じ答えの再送に同じ `opId` を使う。当たっても断られても（`gone` はほかで答えた・会話が終わった）会話を読み直し、カードを
+ * 今の様子にする。
+ */
+export async function answerBotChatCard(pcId: string, botId: string, card: Pick<BotChatCard, 'chat' | 'id'>, answer: BotChatCardAnswer, opId: string): Promise<BotResult<'answered'>> {
+	const result = await call(pcId, botChatAnswerRequest(opId, botId, card, answer), WRITE_TIMEOUT_MS, parseBotChatAnswerReply);
+	if (result.ok || result.code !== undefined) {
 		void refreshBotChat(pcId, botId);
 	}
 	return result;
