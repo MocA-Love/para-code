@@ -581,6 +581,23 @@ suite('Paradis bot structured Codex chats', () => {
 		});
 	});
 
+	test('承認を書いている最中にスイッチを切っても、書き終わった承認が残らない', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables, { structured: false });
+		const write = h.consentFile.write;
+		let release!: () => void;
+		const held = new Promise<void>(resolve => { release = resolve; });
+		h.consentFile.write = async function (this: typeof h.consentFile, state: IParadisBotStructuredConsentState) { await held; return write.call(this, state); };
+		const granting = h.service.grantStructuredChatBotConsent(h.botId);
+		await flush();
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		release();
+		await granting;
+		await flush();
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		assert.deepStrictEqual({ selected: h.chats.selected(h.botId), file: h.consentFile.state.bots }, { selected: false, file: [] });
+	});
+
 	test('既定の値の読み方と、Bot ごとの欄・既定から決める値', () => {
 		const claude = { agent: 'claude' }, codex = { agent: 'codex' }, other = { agent: 'opencode' };
 		assert.deepStrictEqual({

@@ -1450,7 +1450,8 @@ export class ParadisBotsService extends Disposable {
 			this.consentFileBehind = true;
 			this.changed();
 		}
-		return this.changeConsent(() => { });
+		// 列にも同じ取り消しを積む（書いている最中の承認が後から手元へ入っても、その後で外す）
+		return this.changeConsent(change);
 	}
 
 	private changeConsent(change: (consent: { defaultAgents: Set<'claude' | 'codex'>; bots: Set<string> }) => void): Promise<boolean> {
