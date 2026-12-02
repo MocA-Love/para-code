@@ -94,11 +94,18 @@ export function paradisStructuredCodexModelOptions(flags: { readonly model: stri
 	return { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
 }
 
-/** Bot の権限の設定を thread の承認の方針へ写す（ターミナルの経路の雛形と同じ意味。Para Code が許可を足さない）。 */
-export function paradisStructuredCodexPolicy(permissionId: string | undefined): { readonly approvalPolicy?: string; readonly sandbox?: string } {
+/**
+ * Bot の権限の設定を thread の承認の方針へ写す（ターミナルの経路の雛形と同じ意味。Para Code が許可を足さない）。
+ *
+ * 承認の行き先（`approvalsReviewer`）は利用者（`user`）に固定する。codex の 0.175 の alpha（#65236）から、未設定だと条件を
+ * 満たすセッションは自動の審査（`auto_review`）が既定になり、承認の要求が app-server へ来ずにカードが出なくなるため（0.173.0 の
+ * スキーマでも thread/start・thread/resume の `approvalsReviewer` を受ける）。承認しない `bypass` では渡さない（Orca と同じ。
+ * 管理された設定が審査役を求めるときに、明示した値が起動を断らせるため）。
+ */
+export function paradisStructuredCodexPolicy(permissionId: string | undefined): { readonly approvalPolicy?: string; readonly sandbox?: string; readonly approvalsReviewer?: string } {
 	return permissionId === 'bypass' ? { approvalPolicy: 'never', sandbox: 'danger-full-access' }
-		: permissionId === 'full-auto' ? { approvalPolicy: 'on-request', sandbox: 'workspace-write' }
-			: {};
+		: permissionId === 'full-auto' ? { approvalPolicy: 'on-request', sandbox: 'workspace-write', approvalsReviewer: 'user' }
+			: { approvalsReviewer: 'user' };
 }
 
 /** 答えの返し方（要求ごと）。 */

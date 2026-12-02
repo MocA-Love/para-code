@@ -218,8 +218,8 @@ suite('Paradis bot structured Codex chats', () => {
 			spawned: { command: h.spawned[0].command, args: h.spawned[0].args, cwd: String(h.spawned[0].cwd).endsWith('/bots/bot') },
 			env: { token: /^structured-/.test(token), dropped: ['PARA_CODE_VOICE_TOKEN', 'ELECTRON_RUN_AS_NODE', 'VSCODE_PID', 'PARADIS_PTY_DAEMON_SOCKET', 'CODEX_THREAD_ID'].filter(key => env[key] !== undefined), codexHome: env.CODEX_HOME, other: env.OTHER },
 			methods: methods(h.children[0]),
-			threadStart: { model: threadStart?.model, config: threadStart?.config, approvalPolicy: threadStart?.approvalPolicy, sandbox: threadStart?.sandbox },
-			bypass: (({ approvalPolicy, sandbox }) => ({ approvalPolicy, sandbox }))(bypass.children[0].received.find(message => message.method === 'thread/start')?.params ?? {}),
+			threadStart: { model: threadStart?.model, config: threadStart?.config, approvalPolicy: threadStart?.approvalPolicy, sandbox: threadStart?.sandbox, approvalsReviewer: threadStart?.approvalsReviewer },
+			bypass: (({ approvalPolicy, sandbox, approvalsReviewer }) => ({ approvalPolicy, sandbox, approvalsReviewer }))(bypass.children[0].received.find(message => message.method === 'thread/start')?.params ?? {}),
 			turn: h.children[0].received.find(message => message.method === 'turn/start')?.params,
 			identity: { bot: h.service.restrictedBotIdOfPane(token), shells: h.panes.shells(), verified: (await h.panes.verifiedShellOf(token))?.shellPid },
 			published: h.published.map(session => ({ agent: session.agent, sessionId: session.sessionId, transcriptPath: session.transcriptPath })),
@@ -231,8 +231,8 @@ suite('Paradis bot structured Codex chats', () => {
 			spawned: { command: '/opt/example/bin/codex', args: ['-c', 'mcp_servers.para-browser.tools.bot_item_list.approval_mode=approve', 'app-server'], cwd: true },
 			env: { token: true, dropped: [], codexHome: '/home/example/.codex', other: 'kept' },
 			methods: ['initialize', 'initialized', 'thread/start', 'turn/start'],
-			threadStart: { model: 'gpt-5.5', config: { model_reasoning_effort: 'high' }, approvalPolicy: undefined, sandbox: undefined },
-			bypass: { approvalPolicy: 'never', sandbox: 'danger-full-access' },
+			threadStart: { model: 'gpt-5.5', config: { model_reasoning_effort: 'high' }, approvalPolicy: undefined, sandbox: undefined, approvalsReviewer: 'user' },
+			bypass: { approvalPolicy: 'never', sandbox: 'danger-full-access', approvalsReviewer: undefined },
 			turn: { threadId: 'thread-1', input: [{ type: 'text', text: 'こんにちは', text_elements: [] }] },
 			identity: { bot: h.botId, shells: [{ token, shellPid: 600 }], verified: 600 },
 			published: [{ agent: 'codex', sessionId: 'thread-1', transcriptPath: '/home/example/.codex/sessions/rollout-thread-1.jsonl' }],
@@ -323,7 +323,7 @@ suite('Paradis bot structured Codex chats', () => {
 			open: [h.chats.isOpen(fresh.botId), fresh.chats.isOpen(fresh.botId)],
 			remembered: remembered(h.service, h.botId),
 			resumed,
-			resumeParams: { threadId: resumeParams?.threadId, model: resumeParams?.model },
+			resumeParams: { threadId: resumeParams?.threadId, model: resumeParams?.model, approvalsReviewer: resumeParams?.approvalsReviewer },
 			freshMethods: methods(fresh.children[0]),
 			freshRemembered: remembered(fresh.service, fresh.botId),
 		}, {
@@ -335,7 +335,7 @@ suite('Paradis bot structured Codex chats', () => {
 			open: [false, true],
 			remembered: { agent: 'codex', sessionId: 'thread-1' },
 			resumed: { ok: true },
-			resumeParams: { threadId: 'thread-1', model: undefined },
+			resumeParams: { threadId: 'thread-1', model: undefined, approvalsReviewer: 'user' },
 			freshMethods: ['initialize', 'initialized', 'thread/resume', 'thread/start'],
 			freshRemembered: { agent: 'codex', sessionId: 'thread-1' },
 		});
@@ -386,7 +386,7 @@ suite('Paradis bot structured Codex chats', () => {
 			],
 			threads: [paradisCodexThreadOf({ thread: { id: 't', path: '/p' } }), paradisCodexThreadOf({ threadId: 't2' }), paradisCodexThreadOf({})],
 		}, {
-			policies: [{ approvalPolicy: 'never', sandbox: 'danger-full-access' }, { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, {}, {}, {}],
+			policies: [{ approvalPolicy: 'never', sandbox: 'danger-full-access' }, { approvalPolicy: 'on-request', sandbox: 'workspace-write', approvalsReviewer: 'user' }, { approvalsReviewer: 'user' }, { approvalsReviewer: 'user' }, { approvalsReviewer: 'user' }],
 			flags: [{ model: 'gpt-5.5', effort: 'xhigh' }, { model: 'o3' }, {}],
 			threads: [{ id: 't', path: '/p' }, { id: 't2', path: undefined }, undefined],
 		});
