@@ -335,7 +335,14 @@ export function paradisMobileBotChatAnswerFor(card: IParadisMobileBotChatCard | 
 	if (answer.kind === 'approval') {
 		return card.kind === 'approval' && card.choices.some(choice => choice.id === answer.choice) ? { ok: true } : { ok: false, code: 'invalid' };
 	}
-	return card.kind === 'question' && card.questions.length === answer.answers.length ? { ok: true } : { ok: false, code: 'invalid' };
+	// 複数選択の答えは複数選択の質問だけ（単一選択に「, 」でつないだ答えを渡さない）。選んだ番号はカードに出した選択肢の中
+	const fits = card.kind === 'question' && card.questions.length === answer.answers.length && answer.answers.every((reply, index) => {
+		const question = card.questions[index];
+		return reply.kind === 'multi' ? question.multiSelect === true && reply.indices.every(choice => choice < question.options.length)
+			: reply.kind === 'option' ? reply.index < question.options.length
+				: true;
+	});
+	return fits ? { ok: true } : { ok: false, code: 'invalid' };
 }
 
 /** botChat の返事（会話の id・記録のパス・ペインのトークンは載せない）。考え中（thinking）の吹き出しは送らない。 */

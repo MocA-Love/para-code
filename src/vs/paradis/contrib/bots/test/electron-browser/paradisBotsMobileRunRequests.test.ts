@@ -49,7 +49,11 @@ suite('Paradis bots mobile scheduled runs', () => {
 				tasks.set('bot-1', tasks.get('bot-1')!.map(view => view.id === id ? { ...view, enabled: on, agentReviewPending: undefined } : view));
 				return { ok: true };
 			},
-			deleteBotTask: async (botId: string, id: string) => { calls.push(`delete ${botId} ${id}`); return { ok: true }; },
+			deleteBotTask: async (botId: string, id: string) => {
+				calls.push(`delete ${botId} ${id}`);
+				tasks.set(botId, (tasks.get(botId) ?? []).filter(view => view.id !== id));
+				return { ok: true };
+			},
 			runNow: async (id: string) => { calls.push(`runNow ${id}`); return { ok: true }; },
 			runBotPatrolNow: async (id: string) => { calls.push(`runBotPatrolNow ${id}`); return { ok: true }; },
 		} as unknown as IParadisScheduledRunsClient;
@@ -63,7 +67,7 @@ suite('Paradis bots mobile scheduled runs', () => {
 		const send = async (kind: string, body: Record<string, unknown>) => {
 			await paradisCreateMobileBotRunHandler(kind, PARADIS_MOBILE_BOT_RUN_HANDLERS[kind]).handle(accessor, { t: kind, id: 'r', ...body } as IParadisMobileRequest, context);
 		};
-		return { send, replies, calls, refuseNext };
+		return { send, replies, calls, refuseNext, tasks };
 	}
 
 	test('設定がオフならどの要求も断る', async () => {
@@ -122,17 +126,45 @@ suite('Paradis bots mobile scheduled runs', () => {
 		refuseNext.value = '1 つの Bot の定期実行は、合わせて 1 日 24 回までです。';
 		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t4-1', confirmed: true });
 		refuseNext.value = undefined;
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t4-2' });
 		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t4-2', confirmed: true });
 		assert.deepStrictEqual({
 			first: [replies[0].needsConfirmation, typeof replies[0].detail === 'string' && (replies[0].detail as string).includes('依存の確認')],
 			refused: replies[1],
-			applied: replies[2].applied,
+			applied: [replies[2].needsConfirmation, replies[3].applied],
 			calls,
 		}, {
 			first: [true, true],
 			refused: { error: '1 つの Bot の定期実行は、合わせて 1 日 24 回までです。', code: 'refused' },
-			applied: true,
+			applied: [true, true],
 			calls: ['setEnabled task-review true', 'setEnabled task-review true'],
+		});
+	});
+
+	test('確かめの本文を見ている間に PC で段を変えたら、確かめ直させる。本文を出していない opId の confirmed も当てない', async () => {
+		const { send, replies, calls, tasks } = setup();
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t5-0', confirmed: true });
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t5-1' });
+		tasks.set('bot-1', tasks.get('bot-1')!.map(view => view.id === 'task-review' ? { ...view, tools: 'bot' } : view));
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t5-1', confirmed: true });
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-review', action: 'enable', opId: 'runs-t5-1', confirmed: true });
+		assert.deepStrictEqual({
+			replies: replies.map(reply => reply.needsConfirmation === true ? `confirm ${(reply.detail as string).includes('会話と同じ権限') ? 'bot' : 'readWeb'}` : reply.applied === true ? 'applied' : reply.code),
+			calls,
+		}, {
+			replies: ['confirm readWeb', 'confirm readWeb', 'confirm bot', 'applied'],
+			calls: ['setEnabled task-review true'],
+		});
+	});
+
+	test('取りやめを当てた後の送り直しには、当てた返事を返す（行はもう無いが not_found にしない）', async () => {
+		const { send, replies, calls } = setup();
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-once', action: 'cancel', opId: 'runs-t6-1' });
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-once', action: 'cancel', opId: 'runs-t6-1' });
+		await send('botRunAct', { botId: 'bot-1', runId: 'task-once', action: 'cancel', opId: 'runs-t6-2' });
+		assert.deepStrictEqual({ replies: replies.map(reply => [reply.applied, reply.duplicate, reply.code]), calls }, {
+			replies: [[true, undefined, undefined], [true, true, undefined], [undefined, undefined, 'not_found']],
+			calls: ['delete bot-1 task-once'],
 		});
 	});
 });

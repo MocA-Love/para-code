@@ -47,6 +47,21 @@ export function paradisCreateMobileBotRunHandler(kind: string, handle: Handle): 
 	};
 }
 
+/**
+ * 確かめる本文を返したときの段（端末と opId の組ごと）。`confirmed: true` の送り直しは、確かめた本文の段が今の段と同じときだけ
+ * 当てる（本文を見ている間に PC で段を変えたら、新しい段の本文でもう一度確かめさせる）。送り直しは数分以内なので数で区切る。
+ */
+const shownTools = new Map<string, string>();
+const SHOWN_TOOLS_LIMIT = 64;
+
+function rememberShownTools(key: string, tools: string): void {
+	shownTools.delete(key);
+	if (shownTools.size >= SHOWN_TOOLS_LIMIT) {
+		shownTools.delete(shownTools.keys().next().value!);
+	}
+	shownTools.set(key, tools);
+}
+
 export const PARADIS_MOBILE_BOT_RUN_HANDLERS: Readonly<Record<string, Handle>> = {
 	[PARADIS_MOBILE_BOT_RUN_KINDS.runs]: async (runs, request, context) => {
 		const botId = paradisMobileBotId(request.botId);
@@ -65,14 +80,19 @@ export const PARADIS_MOBILE_BOT_RUN_HANDLERS: Readonly<Record<string, Handle>> =
 		// ここで Bot に縛らないと、スマホからほかの定期実行まで切り替えられてしまう
 		const view = (await runs.getBotTasks(parsed.botId)).find(candidate => candidate.id === parsed.id);
 		if (view === undefined) {
-			return refuse(context, 'not_found', 'no such scheduled task');
+			// 取りやめを当てた後の送り直し（返事が届く前に切れた）では行がもう無い。同じ opId の 1 回目の返事があればそれを返し、
+			// 初めての opId なら not_found を返す（どちらも writeOnce が端末と opId の組で覚える）
+			return writeOnce(context, parsed.opId, async context => refuse(context, 'not_found', 'no such scheduled task'));
 		}
 		const problem = paradisMobileBotRunActProblem(view, parsed.action);
 		if (problem !== undefined) {
 			return refuse(context, problem, problem === 'running' ? 'the timer is running now' : 'only a one-time timer that has not run can be cancelled from the phone');
 		}
-		if (paradisMobileBotRunNeedsConfirmation(view, parsed.action) && !parsed.confirmed) {
-			// 確かめる本文は PC の確認と同じ中身。アプリが自分のシートに出し、確かめたら同じ opId で confirmed: true を送る
+		const shownKey = `${context.mobileId ?? ''}\u0000${parsed.opId}`;
+		if (paradisMobileBotRunNeedsConfirmation(view, parsed.action) && (!parsed.confirmed || shownTools.get(shownKey) !== view.tools)) {
+			// 確かめる本文は PC の確認と同じ中身。アプリが自分のシートに出し、確かめたら同じ opId で confirmed: true を送る。
+			// 確かめた段と今の段が違う（本文を見ている間に PC で変えた）か、この opId で本文を出していなければ、出し直す
+			rememberShownTools(shownKey, view.tools);
 			context.reply({ t: PARADIS_MOBILE_BOT_RUN_KINDS.runAct, needsConfirmation: true, detail: paradisMobileBotRunConfirmDetail(view) });
 			return;
 		}

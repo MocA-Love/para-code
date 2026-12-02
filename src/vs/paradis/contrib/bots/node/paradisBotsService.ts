@@ -190,6 +190,12 @@ type Result<T> = ParadisBotsServiceResult<T>;
 /** Bot の機能（`paradis.bots.enabled`）がオフの間に、フォルダを作る・書く・起動する口を断る結果。道具と画面にそのまま出せる。 */
 const BOTS_DISABLED = { ok: false, code: 'disabled', message: 'Para Code bots are turned off. Turn on the bot setting (paradis.bots.enabled) first.' } as const;
 
+/** 2 つの同意の記録が同じ中身か。 */
+function sameConsent(a: { readonly defaultAgents: ReadonlySet<string>; readonly bots: ReadonlySet<string> }, b: { readonly defaultAgents: ReadonlySet<string>; readonly bots: ReadonlySet<string> }): boolean {
+	return a.defaultAgents.size === b.defaultAgents.size && [...a.defaultAgents].every(agent => b.defaultAgents.has(agent))
+		&& a.bots.size === b.bots.size && [...a.bots].every(botId => b.bots.has(botId));
+}
+
 export class ParadisBotsService extends Disposable {
 
 	private bots: IParadisBotsState = EMPTY_PARADIS_BOTS_STATE;
@@ -236,6 +242,8 @@ export class ParadisBotsService extends Disposable {
 	/** 構造化した会話への同意の記録（{@link IParadisBotsServiceOptions.structuredConsentFile}）。 */
 	private structuredConsent = { defaultAgents: new Set<'claude' | 'codex'>(), bots: new Set<string>() };
 	private consentQueue: Promise<void> = Promise.resolve();
+	/** 手元の同意の記録を外したのにファイルへまだ書けていない（次の書き込みで、変わりが無くても書く）。 */
+	private consentFileBehind = false;
 	/** このサービスを作った時刻（起動し直した直後の、保存した会話のペインの復元を待つのに使う）。 */
 	private readonly startedAt: number;
 	/**
@@ -728,6 +736,12 @@ export class ParadisBotsService extends Disposable {
 	updateBot(botId: string, patch: IParadisBotPatch): Promise<Result<IParadisBot>> {
 		return this.write(async () => {
 			const before = this.getBot(botId);
+			// スイッチを入れていた Bot のエージェントを変えたら、スイッチも切る（前のエージェントへの承認を引き継がず、次に入れるときに
+			// また確かめる）。同意の記録を書けずに再起動しても、起動時の付け合わせが「欄が true でない Bot の同意」として外せるよう、
+			// 台帳の側にも残す（#1300 のレビュー LOW-1）
+			if (before?.structuredChat === true && typeof patch.agent === 'string' && patch.agent !== before.agent && patch.structuredChat === undefined) {
+				patch = { ...patch, structuredChat: false };
+			}
 			// 構造化した会話を切ったとき、全体の既定がこの Bot を構造化しないなら欄を消す（`false` を書くのは既定を打ち消すときだけ）
 			const agent = typeof patch.agent === 'string' ? patch.agent : before?.agent;
 			if (patch.structuredChat === false && agent !== undefined && !paradisBotStructuredDefaultCovers(agent, this.structuredChatDefault())) {
@@ -736,7 +750,7 @@ export class ParadisBotsService extends Disposable {
 			const result = paradisBotUpdate(this.bots, botId, patch, this.now());
 			// スイッチを切った・エージェントを変えたら、その Bot の同意を外す（次に入れるときはまた確かめる）
 			if (result.ok && (result.bot.structuredChat !== true || (before !== undefined && before.agent !== result.bot.agent))) {
-				void this.changeConsent(consent => { consent.bots.delete(botId); });
+				void this.revokeConsent(consent => { consent.bots.delete(botId); });
 			}
 			// エージェントを変えたら、前のエージェントの会話は続けない（眠った会話も忘れる）
 			if (result.ok && before !== undefined && before.agent !== result.bot.agent && this.panes.forgetChatSession(botId)) {
@@ -756,7 +770,7 @@ export class ParadisBotsService extends Disposable {
 			// Bot を先に消す（項目を先に消すと、Bot の保存に失敗したときに項目だけが消える）。項目の保存に失敗しても、
 			// 持ち主のいない項目は一覧にも「あなたの番」にも出ない
 			// 消した Bot の同意を外す
-			void this.changeConsent(consent => { consent.bots.delete(botId); });
+			void this.revokeConsent(consent => { consent.bots.delete(botId); });
 			const removed = await this.saveBots(result.state, result.bot);
 			this._onDidRemoveBot.fire(botId);
 			this._onDidRequestStop.fire({ botId, paneHashes: this.paneHashesOf(botId) });
@@ -1400,41 +1414,74 @@ export class ParadisBotsService extends Disposable {
 
 	/**
 	 * 同意を取り消す。全体の既定への同意からは、設定がもう含まないエージェントを外す（狭める向きなので、だれが書いた設定でも外して
-	 * よい）。Bot ごとの同意からは、もう無い Bot を外す。
+	 * よい）。Bot ごとの同意からは、もう無い Bot を外す。`startup`（起動時の付け合わせ）では、欄が `true` でない Bot の同意も外す
+	 * （前の起動で取り消しを書けなかった分を揃え直す。動いている間は、スイッチの承認が欄より先に記録されるので外さない）。
 	 */
-	reconcileStructuredChatConsent(): Promise<boolean> {
+	async reconcileStructuredChatConsent(options?: { readonly startup?: boolean }): Promise<boolean> {
+		await this.ready;
 		const defaultValue = this.structuredChatDefault();
-		return this.changeConsent(consent => {
+		return this.revokeConsent(consent => {
 			for (const agent of [...consent.defaultAgents]) {
 				if (!paradisBotStructuredDefaultCovers(agent, defaultValue)) {
 					consent.defaultAgents.delete(agent);
 				}
 			}
 			for (const botId of [...consent.bots]) {
-				if (this.getBot(botId) === undefined) {
+				const bot = this.getBot(botId);
+				if (bot === undefined || (options?.startup === true && bot.structuredChat !== true)) {
 					consent.bots.delete(botId);
 				}
 			}
 		});
 	}
 
+	/**
+	 * 同意を外す。手元の記録からはその場で外し（ファイルへ書けなくても外したまま。構造化を使わない側に倒す）、ファイルへは列で書く。
+	 * 書けなければ、次の同意の書き込みか、次の起動の付け合わせで揃え直す。読み込みの前なら読み込みを待ってから外す。
+	 */
+	private async revokeConsent(change: (consent: { defaultAgents: Set<'claude' | 'codex'>; bots: Set<string> }) => void): Promise<boolean> {
+		if (!this.loaded) {
+			await this.ready;
+		}
+		const next = { defaultAgents: new Set(this.structuredConsent.defaultAgents), bots: new Set(this.structuredConsent.bots) };
+		change(next);
+		if (!sameConsent(next, this.structuredConsent)) {
+			this.structuredConsent = next;
+			this.consentFileBehind = true;
+			this.changed();
+		}
+		return this.changeConsent(() => { });
+	}
+
 	private changeConsent(change: (consent: { defaultAgents: Set<'claude' | 'codex'>; bots: Set<string> }) => void): Promise<boolean> {
 		// 台帳の書き込みの列（write）とは別の列で順に書く（Bot の変更・削除の書き込みの中から取り消すため）
 		const run = async (): Promise<boolean> => {
 			await this.ready;
-			const next = { defaultAgents: new Set(this.structuredConsent.defaultAgents), bots: new Set(this.structuredConsent.bots) };
+			const base = this.structuredConsent;
+			const next = { defaultAgents: new Set(base.defaultAgents), bots: new Set(base.bots) };
 			change(next);
-			if (next.defaultAgents.size === this.structuredConsent.defaultAgents.size && [...next.defaultAgents].every(agent => this.structuredConsent.defaultAgents.has(agent))
-				&& next.bots.size === this.structuredConsent.bots.size && [...next.bots].every(botId => this.structuredConsent.bots.has(botId))) {
+			if (sameConsent(next, base) && !this.consentFileBehind) {
 				return true;
 			}
+			const behind = this.consentFileBehind;
+			this.consentFileBehind = false;
 			try {
 				await this.structuredConsentFile?.write({ version: PARADIS_BOT_STRUCTURED_CONSENT_VERSION, defaultAgents: [...next.defaultAgents], bots: [...next.bots] });
 			} catch (error) {
+				this.consentFileBehind ||= behind;
 				this.logService.warn('[ParadisBots] could not save the consent to the structured chat', error);
 				return false;
 			}
-			this.structuredConsent = next;
+			if (this.structuredConsent !== base) {
+				// 書いている間に取り消しが手元に入った: 手元（取り消し済み）に同じ変更を当て直し、ファイルは次の書き込みで揃える
+				const merged = { defaultAgents: new Set(this.structuredConsent.defaultAgents), bots: new Set(this.structuredConsent.bots) };
+				change(merged);
+				this.structuredConsent = merged;
+				this.consentFileBehind = true;
+				void this.changeConsent(() => { });
+			} else {
+				this.structuredConsent = next;
+			}
 			this.changed();
 			return true;
 		};
