@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.35',
+		date: '2026-12-03',
+		items: [
+			{
+				icon: 'chatbubbles-outline',
+				title: '試験中の機能で、Bot のページの「会話」タブで会話を読み、そのまま話しかけられるようになりました',
+				body: '眠っている Bot にも送れます。送ると PC の画面を前に出さずに裏で起こします。PC の Para Code の更新が要ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.34',
 		date: '2026-12-03',
 		items: [

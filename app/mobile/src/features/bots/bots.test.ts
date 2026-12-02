@@ -10,6 +10,16 @@ import {
 	botFaceState,
 	botSendConfirmedChange,
 	botAskFor,
+	botChatHasNewBelow,
+	botChatNearBottom,
+	botChatPendingSeen,
+	botChatPlaceLine,
+	botChatSame,
+	botComposerAfterSend,
+	botChatSendRequest,
+	botRefusalText,
+	parseBotChatReply,
+	parseBotChatSendReply,
 	botItemActRequest,
 	botItemGroups,
 	botPaneOf,
@@ -238,5 +248,61 @@ describe('Bot の会話', () => {
 			{ t: 'botSuggestionAct', opId: 'o1', id: 's1', action: 'start' },
 			{ t: 'botSuggestionAct', opId: 'o2', id: 's1', action: 'started' },
 		]);
+	});
+
+	test('会話タブ（bots.chat.v1）: 返事を読み、読めない行と知らない種類の会話は捨て、送る要求と断りの文を作る', () => {
+		const reply = parseBotChatReply({
+			t: 'botChat', kind: 'sleeping', truncated: true,
+			messages: [
+				{ rev: 1, role: 'user', kind: 'text', text: 'おはよう', ts: 5 },
+				{ rev: 2, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'ls', isError: true, cut: true },
+				{ rev: 3, role: 'system', kind: 'text', text: 'x' },
+				{ rev: 'x', role: 'assistant', kind: 'text', text: 'y' },
+			],
+		});
+		expect({
+			reply,
+			unknownKind: parseBotChatReply({ kind: 'elsewhere', messages: [] }),
+			send: botChatSendRequest('o1', 'b1', '起きて'),
+			sent: [parseBotChatSendReply({ state: 'sent' }), parseBotChatSendReply({ state: 'started', duplicate: true }), parseBotChatSendReply({ ok: true })],
+			place: botChatPlaceLine('structured'),
+			refusal: botRefusalText('other_window'),
+		}).toEqual({
+			reply: {
+				kind: 'sleeping', truncated: true, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'おはよう', ts: 5 },
+					{ rev: 2, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'ls', isError: true, cut: true },
+				],
+			},
+			unknownKind: undefined,
+			send: { t: 'botChatSend', opId: 'o1', botId: 'b1', text: '起きて' },
+			sent: ['sent', 'started', undefined],
+			place: 'PC の吹き出しで動いています',
+			refusal: 'PC の別のウィンドウでこの Bot のペインが開いています',
+		});
+	});
+
+	test('会話タブ: 送っている間に書き足した分は残し、一番下の近くに居るときだけ追いかけ、送った印は送った後の自分の発言で外す', () => {
+		const chat = { kind: 'terminal' as const, truncated: false, unreadable: false, messages: [{ rev: 4, role: 'user' as const, kind: 'text', text: '続けて' }] };
+		expect({
+			composer: [botComposerAfterSend('続けて', '続けて'), botComposerAfterSend('続けて\nそれと', '続けて'), botComposerAfterSend('書き直した', '続けて')],
+			follow: [
+				botChatNearBottom({ offsetY: 920, viewHeight: 500, contentHeight: 1500 }),
+				botChatNearBottom({ offsetY: 200, viewHeight: 500, contentHeight: 1500 }),
+			],
+			same: [botChatSame(chat, { ...chat, messages: [...chat.messages] }), botChatSame(chat, { ...chat, messages: [...chat.messages, { rev: 5, role: 'assistant', kind: 'text', text: 'はい' }] }), botChatSame(undefined, chat)],
+			// 前に同じ文を送っていても、送る前の rev 4 より後の発言でだけ外す
+			seen: [botChatPendingSeen(chat.messages, 4, '続けて'), botChatPendingSeen([...chat.messages, { rev: 6, role: 'user', kind: 'text', text: '続けて' }], 4, '続けて')],
+		}).toEqual({
+			composer: ['', 'それと', '書き直した'],
+			follow: [true, false],
+			same: [true, false, false],
+			seen: [false, true],
+		});
+	});
+
+	test('会話タブの「新しい発言」の印は、一番下で見た発言より新しい発言が増えたときだけ', () => {
+		expect([botChatHasNewBelow(10, 10), botChatHasNewBelow(10, 9), botChatHasNewBelow(10, 12), botChatHasNewBelow(undefined, undefined), botChatHasNewBelow(undefined, 3)]).toEqual([false, false, true, false, true]);
 	});
 });
