@@ -101,7 +101,7 @@ export class ParadisAndroidEditor extends EditorPane {
 		this._back = button(localize('paradis.android.back', "戻る"), 'back');
 		button(localize('paradis.android.home', "ホーム"), 'home');
 		button(localize('paradis.android.recents', "アプリの一覧"), 'app_switcher');
-		const inputSwitch = this._register(new ParadisButton(actions, { kind: 'secondary', small: true, label: localize('paradis.android.inputSwitch', "入力切替"), title: localize('paradis.android.inputSwitchTitle', "端末のキーボードの入力（日本語・英字など）を切り替えます（Control+Space を送ります）") }));
+		const inputSwitch = this._register(new ParadisButton(actions, { kind: 'secondary', small: true, label: localize('paradis.android.inputSwitch', "入力の切り替え"), title: localize('paradis.android.inputSwitchTitle', "端末のキーボードの入力（日本語・英字など）を切り替えます（Control+Space を送ります）") }));
 		this._register(inputSwitch.onDidClick(() => {
 			const session = this._session.value;
 			if (session) {

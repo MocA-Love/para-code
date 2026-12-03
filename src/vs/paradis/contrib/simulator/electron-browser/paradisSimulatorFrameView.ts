@@ -442,7 +442,7 @@ export class ParadisSimulatorFrameView extends Disposable {
 	}
 
 	/**
-	 * 端末の入力の切り替え（Control+Space）を送る。見出しの「入力切替」ボタンと、ページに届いた Control+Space が使う。
+	 * 端末の入力の切り替え（Control+Space）を送る。見出しの「入力の切り替え」ボタンと、ページに届いた Control+Space が使う。
 	 */
 	sendInputSwitch(): Promise<void> {
 		return this._sendKeys(PARADIS_SIMULATOR_INPUT_SWITCH_KEYS);

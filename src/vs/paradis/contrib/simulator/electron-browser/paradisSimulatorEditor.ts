@@ -200,7 +200,7 @@ export class ParadisSimulatorEditor extends EditorPane {
 		};
 		this._buttons.rotate = button(localize('paradis.simulator.rotate', "回転"), () => this._rotate());
 		this._buttons.home = button(localize('paradis.simulator.home', "ホーム"), () => this._press('home'));
-		this._buttons.inputSwitch = button(localize('paradis.simulator.inputSwitch', "入力切替"), () => this._switchInput(), localize('paradis.simulator.inputSwitchTitle', "端末のキーボードの入力（日本語・英字など）を切り替えます（Control+Space を送ります）"));
+		this._buttons.inputSwitch = button(localize('paradis.simulator.inputSwitch', "入力の切り替え"), () => this._switchInput(), localize('paradis.simulator.inputSwitchTitle', "端末のキーボードの入力（日本語・英字など）を切り替えます（Control+Space を送ります）"));
 		this._buttons.save = button(localize('paradis.simulator.save', "保存"), () => this._saveScreenshot());
 		this._buttons.power = button(localize('paradis.simulator.shutdown', "停止"), () => this._togglePower());
 

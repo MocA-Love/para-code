@@ -381,7 +381,7 @@ export class ParadisAndroidVideoView extends Disposable {
 		this._register(dom.addDisposableListener(this.element, dom.EventType.BLUR, () => this._releaseKeys()));
 	}
 
-	/** 端末の入力の切り替え（Control+Space）を送る。見出しの「入力切替」ボタンと、ページに届いた Control+Space が使う。 */
+	/** 端末の入力の切り替え（Control+Space）を送る。見出しの「入力の切り替え」ボタンと、ページに届いた Control+Space が使う。 */
 	sendInputSwitch(): void {
 		this._send({ kind: 'inputSwitch' });
 	}
