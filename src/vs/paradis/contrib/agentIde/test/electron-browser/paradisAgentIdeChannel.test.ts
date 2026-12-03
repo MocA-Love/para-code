@@ -56,6 +56,8 @@ interface IFakeTerminal {
 	/** 前面で動いているコマンド（エージェントなら 'claude'）。 */
 	executing: string | undefined;
 	bracketedPaste: boolean;
+	/** Terminal title (default `Terminal <n>`). Programs in the terminal can set it. */
+	title?: string;
 	/** Text shown on the second screen line (default `line <n>`). */
 	screenText?: string;
 	/** Whether shell integration (command detection) is present. */
@@ -75,7 +77,7 @@ suite('ParadisAgentIdeChannel', () => {
 			terminals.push(fake);
 			const instance = upcastPartial<ITerminalInstance>({
 				instanceId,
-				title: `Terminal ${instanceId}`,
+				get title() { return fake.title ?? `Terminal ${instanceId}`; },
 				get isDisposed() { return fake.disposed; },
 				capabilities: upcastPartial<ITerminalInstance['capabilities']>({
 					get: ((capability: TerminalCapability) => capability === TerminalCapability.CommandDetection && fake.shellIntegration ? { executingCommand: fake.executing } : undefined) as ITerminalInstance['capabilities']['get'],
@@ -401,5 +403,26 @@ suite('ParadisAgentIdeChannel', () => {
 			(await channel.run(caller.token, { op: 'removeSpace', space: WORKTREE_KEY })).ok,
 			commands.length,
 		], [false, NEW_WORKTREE_KEY, 'ok', false, false, 0]);
+	});
+
+	test('notifications do not turn titles or names into command links', async () => {
+		const { channel, caller, sameSpace, notifications } = setup({ shellCommands: true });
+		const link = '[Open](command:workbench.action.terminal.sendSequence)';
+		caller.title = link;
+		sameSpace.title = link;
+		sameSpace.status = 'review';
+		const results = [
+			outcome(await channel.run(caller.token, { op: 'sendInput', terminal: id(sameSpace), text: 'status?' })),
+			outcome(await channel.run(caller.token, { op: 'sendKey', terminal: id(sameSpace), key: 'ctrl_c' })),
+			outcome(await channel.run(caller.token, { op: 'launchAgent', agent: 'claude' })),
+			outcome(await channel.run(caller.token, { op: 'createSpace', prompt: 'x', name: link, runSetup: false })),
+		];
+		const messages = notifications.map(notification => String(notification.message));
+		assert.deepStrictEqual({
+			results,
+			count: messages.length,
+			links: messages.filter(message => message.includes('[') || message.includes(']')),
+			kept: messages.every(message => message.includes('\uff3bOpen\uff3d(command:')),
+		}, { results: ['ok', 'ok', 'ok', 'ok'], count: 4, links: [], kept: true });
 	});
 });

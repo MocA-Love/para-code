@@ -83,6 +83,7 @@ import {
 	paradisAgentIdeUntrustedTitle,
 } from '../common/paradisAgentIde.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
+import { paradisAgentIdeNotificationText } from '../common/paradisAgentIdeNotificationText.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
@@ -759,12 +760,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const agent = this._runsAgent(target);
 		const body = agent ? `${paradisAgentIdeMessagePrefix(this._id(callerToken))}${text}` : text;
 		await target.instance.sendText(body, false, true);
-		this.notificationService.notify({
-			severity: Severity.Info,
-			priority: NotificationPriority.SILENT,
-			// allow-any-unicode-next-line
-			message: localize('paradis.agentIde.notify.sent', "エージェント「{0}」がターミナル「{1}」へ入力しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)),
-		});
+		// allow-any-unicode-next-line
+		this._notify(localize('paradis.agentIde.notify.sent', "エージェント「{0}」がターミナル「{1}」へ入力しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)), NotificationPriority.SILENT);
 		return { ok: true, data: { terminal: id, typed: true, pressed_enter: false, ...(agent ? { marked_as_agent_message: true } : {}) } };
 	}
 
@@ -811,14 +808,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		await target.instance.sendText(paradisAgentIdeKeySequence(key, applicationMode), false);
 		// Enter（指示の送信・コマンドの実行）と中断は、利用者の目に見える形で知らせる
 		if (key === 'enter' || key === 'ctrl_c') {
-			this.notificationService.notify({
-				severity: Severity.Info,
-				message: key === 'enter'
-					// allow-any-unicode-next-line
-					? localize('paradis.agentIde.notify.enter', "エージェント「{0}」がターミナル「{1}」で Enter を押しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title))
-					// allow-any-unicode-next-line
-					: localize('paradis.agentIde.notify.interrupt', "エージェント「{0}」がターミナル「{1}」を中断しました（Ctrl+C）。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)),
-			});
+			this._notify(key === 'enter'
+				// allow-any-unicode-next-line
+				? localize('paradis.agentIde.notify.enter', "エージェント「{0}」がターミナル「{1}」で Enter を押しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title))
+				// allow-any-unicode-next-line
+				: localize('paradis.agentIde.notify.interrupt', "エージェント「{0}」がターミナル「{1}」を中断しました（Ctrl+C）。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)));
 		}
 		return { ok: true, data: { terminal: id, key } };
 	}
@@ -841,7 +835,16 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	}
 
 	private _notifyCreated(message: string): void {
-		this.notificationService.notify({ severity: Severity.Info, message });
+		this._notify(message);
+	}
+
+	/**
+	 * 利用者へ知らせる。文には呼び出し元とターミナルのタイトル（中のプログラムが書ける）やエージェントが決めた
+	 * スペースの名前が入り、通知の文の `[文字](command:...)` はクリックでコマンドを走らせるリンクになるので、
+	 * 文全体からリンクの記法を外してから出す（決まった文言の側に角括弧は無い）。
+	 */
+	private _notify(message: string, priority?: NotificationPriority): void {
+		this.notificationService.notify({ severity: Severity.Info, message: paradisAgentIdeNotificationText(message), ...(priority !== undefined ? { priority } : {}) });
 	}
 
 	private async _launchAgent(callerToken: string, request: Extract<ParadisAgentIdeRequest, { op: 'launchAgent' }>): Promise<ParadisAgentIdeResult> {

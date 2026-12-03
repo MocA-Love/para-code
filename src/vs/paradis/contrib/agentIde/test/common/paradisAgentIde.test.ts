@@ -25,6 +25,7 @@ import {
 	paradisParseAgentIdeCall,
 } from '../../common/paradisAgentIde.js';
 import { PARADIS_AGENT_IDE_SKILL_CONTENT, paradisAgentIdeGuide } from '../../common/paradisAgentIdeGuide.js';
+import { paradisAgentIdeNotificationText } from '../../common/paradisAgentIdeNotificationText.js';
 import { paradisAgentChoiceMenu } from '../../common/paradisAgentChoiceMenu.js';
 import { paradisAgentStartupScreenState, paradisTrustDialogCursor } from '../../common/paradisAgentStartupScreen.js';
 
@@ -450,5 +451,12 @@ suite('paradisAgentIde (common)', () => {
 			message: PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE.includes('paradis.agentIde.allowActions'),
 			skill: PARADIS_AGENT_IDE_SKILL_CONTENT.startsWith('---\nname: para-code\n') && PARADIS_AGENT_IDE_SKILL_CONTENT.includes('read_para_code_guide'),
 		}, { off: true, on: true, message: true, skill: true });
+	});
+
+	test('notification text: brackets that would form a command link are replaced, the rest stays readable', () => {
+		assert.deepStrictEqual(
+			[paradisAgentIdeNotificationText('[OK](command:workbench.action.reloadWindow)'), paradisAgentIdeNotificationText('plain (t_1) title')],
+			['\uff3bOK\uff3d(command:workbench.action.reloadWindow)', 'plain (t_1) title'],
+		);
 	});
 });
