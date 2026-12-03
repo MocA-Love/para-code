@@ -18,13 +18,13 @@ import { PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE, PARADIS_AGENT_IDE_MAX_CREAT
  * MCP の `initialize` の `instructions` に足す短い説明。CLI は接続のたびに読むので短く保つ。
  * ブラウザ共有の説明はサーバー（ParadisAgentBrowserService）自身が先頭に置く。
  */
-export const PARADIS_AGENT_IDE_SERVER_INSTRUCTIONS = `IDE tools let you list spaces (repositories and git worktrees) and terminals, read another terminal's screen, wait for another agent, send it input, launch Claude Code / Codex, and create worktree spaces. Call ${PARADIS_AGENT_IDE_TOOL_GUIDE} once before using them. If a terminal waits for a person (a permission, a question, or a menu such as Codex's "Implement this plan?"), tell the user instead of answering it. In an SSH window, list_port_forwards and the other port forwarding tools manage that window's port forwards; every change asks the user first. A pasted line "${PARADIS_TAB_ID_PREFIX} <kind>:<value>" names a Para Code editor tab; the guide says which tool takes it.`;
+export const PARADIS_AGENT_IDE_SERVER_INSTRUCTIONS = `IDE tools let you list spaces (repositories and git worktrees) and terminals, read another terminal's screen, wait for another agent, send it input, launch Claude Code / Codex, create worktree spaces, and register folders as repository spaces. Call ${PARADIS_AGENT_IDE_TOOL_GUIDE} once before using them. If a terminal waits for a person (a permission, a question, or a menu such as Codex's "Implement this plan?"), tell the user instead of answering it. In an SSH window, list_port_forwards and the other port forwarding tools manage that window's port forwards; every change asks the user first. A pasted line "${PARADIS_TAB_ID_PREFIX} <kind>:<value>" names a Para Code editor tab; the guide says which tool takes it.`;
 
 /** 「ガイドを読む」ツールが返す本文（Markdown）。 */
 export function paradisAgentIdeGuide(state: { readonly actionsEnabled: boolean; readonly actionScope: 'space' | 'window'; readonly readOtherSpaces: boolean; readonly shellCommands: boolean }): string {
 	const actions = state.actionsEnabled
 		? `Actions are ON (scope: ${state.actionScope === 'window' ? 'every terminal in this window' : 'terminals in your own space'}). Shell commands (Enter in a plain shell) are ${state.shellCommands ? 'ON' : 'OFF'}.`
-		: `Actions are OFF right now: send_terminal_input, send_terminal_key, launch_agent, create_terminal, create_space, close_terminal, remove_space and the section tools (create_space_section, update_space_section, remove_space_section, move_space_to_section) will be refused. ${PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE}`;
+		: `Actions are OFF right now: send_terminal_input, send_terminal_key, launch_agent, create_terminal, create_space, add_repository_space, close_terminal, remove_space and the section tools (create_space_section, update_space_section, remove_space_section, move_space_to_section) will be refused. ${PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE}`;
 	const reading = state.readOtherSpaces ? 'You may also read terminals in other spaces of this window (the user allowed it).' : 'You can only read terminals in your own space and terminals you created.';
 	return `# Para Code IDE tools
 
@@ -50,6 +50,7 @@ ${actions}
 
 - Terminals are addressed by the "id" from list_terminals (like "t_1a2b3c4d5e6f"). Never guess ids or use titles.
 - Spaces are addressed by the "space" key from list_spaces. Omitting "space" means your own space.
+- Every space in list_spaces has "path": the absolute path of its folder (in an SSH window, a vscode-remote:// URI). "name" is only a display name and can differ from the folder name.
 - Your own pane has "self": true. You cannot send input to yourself.
 
 ## Tab ids the user pastes
@@ -68,6 +69,13 @@ The user can copy a line like "${PARADIS_TAB_ID_PREFIX} terminal:t_1a2b3c4d5e6f"
 3. wait_for_terminal on the returned terminal id with until="agent_stopped". For a terminal you just launched it waits up to 90 seconds for the agent to start. It returns "met": false with "timed_out": true after timeout_seconds; call it again to keep waiting. "reason": "no_agent_status" means the agent never reported that it started working - read_terminal to see what is on screen, it did not necessarily finish. An agent launched without a prompt returns "reason": "ready" once its input box shows. "blocked_by": "trust_dialog" means it stopped at its startup folder-trust dialog: tell the user, only they can answer it.
 4. read_terminal to see what the agent did. If "status" is waiting_for_permission, asking_question or waiting_for_choice, tell the user.
 5. Follow up with send_terminal_input (press_enter=true) and wait again.
+
+## Find or register a folder
+
+- To find the space of a folder the user names, compare the folder with "path" in list_spaces. Do not guess from "name": the user may have renamed it.
+- To register a folder that is not listed, call add_repository_space with its absolute path (optionally "name" and "section", the id of a section of repositories). It goes through the same steps as the user's "Add Repository" with a local folder and does not clone or create anything. If the folder is already a space (even written differently, or through a symlink), it returns that space with "already_registered": true instead of adding it twice, so it is safe to call for every folder of a list. With "section" it also moves an already registered repository into that section.
+- It refuses a path that does not exist, a file, a relative path and a path on another machine. Registering a new folder only works when the user set the action scope to the whole window, because it changes the list of the whole window and makes the folder trusted. If it is refused, give the user the list of folders to add.
+- "git_repository": false means the folder has no .git, so create_space cannot make worktrees of it.
 
 ## Sections of the sidebar list
 

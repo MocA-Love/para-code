@@ -24,7 +24,13 @@
 // - 「スペース」の一覧のセクション（見出し）の作成・変更・並べ替えは、利用者が作ったセクションも変えられる。範囲の設定が
 //   「同じスペースだけ」なら、create_space と同じく呼び出し元のスペースのリポジトリに関わるものだけ（空のプロジェクトの
 //   セクションの作成は除く）。消えるのは見出しだけだが、中身のあるセクションの削除は利用者の確認を通す
+// - フォルダをリポジトリのスペースとして一覧へ足す（add_repository_space）のは、範囲の設定がウィンドウ全体のときだけ。
+//   足したフォルダは信頼済みになり、ウィンドウ全体の一覧が変わるため。既に一覧にあるフォルダなら、足さずにそのスペースを返す
 
+import { Schemas } from '../../../../base/common/network.js';
+import { posix, win32 } from '../../../../base/common/path.js';
+import { removeTrailingPathSeparator } from '../../../../base/common/resources.js';
+import { URI } from '../../../../base/common/uri.js';
 import { paradisStripTerminalControlCharacters } from '../../../common/paradisTerminalControlCharacters.js';
 import { PARADIS_WORKSPACE_COLORS } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenu } from './paradisAgentChoiceMenu.js';
@@ -149,6 +155,8 @@ export type ParadisAgentIdeRequest =
 	| { readonly op: 'createSpace'; readonly repository?: string; readonly name?: string; readonly branch?: string; readonly baseBranch?: string; readonly existingBranch?: string; readonly prompt?: string; readonly agent?: string; readonly model?: string; readonly effort?: string; readonly runSetup?: boolean }
 	| { readonly op: 'closeTerminal'; readonly terminal: string }
 	| { readonly op: 'removeSpace'; readonly space: string }
+	/** `path` は絶対パスか URI。`section` はプロジェクトのセクションの id。 */
+	| { readonly op: 'addRepositorySpace'; readonly path: string; readonly name?: string; readonly section?: string }
 	/** `repository` があれば、そのリポジトリの中のスペースをまとめるセクション（色は持たない）。 */
 	| { readonly op: 'createSection'; readonly name: string; readonly color?: string; readonly repository?: string }
 	/** `color` は色の id か {@link PARADIS_AGENT_IDE_SECTION_NONE}。`before` / `after` は同じ並びの別のセクションの id。 */
@@ -383,6 +391,46 @@ export function paradisAgentIdeTailLines(allLines: readonly string[], lines: num
 	return allLines.slice(Math.max(0, end - lines), end).map(line => line.replace(/\s+$/, '')).join('\n');
 }
 
+// --- フォルダのパス -------------------------------------------------------------------------
+
+/** スペースのフォルダを、エージェントへ見せる形にする。手元のフォルダはファイルパス、それ以外（SSH の接続先など）は URI。 */
+export function paradisAgentIdeSpacePath(uri: URI): string {
+	return uri.scheme === Schemas.file ? uri.fsPath : uri.toString();
+}
+
+/**
+ * `add_repository_space` に渡されたフォルダを、このウィンドウのマシンの URI にする。`..` と末尾の区切りを落とす。
+ * 絶対パスはこのウィンドウのマシン（SSH のウィンドウなら接続先）のパスとして読む。URI（`list_spaces` の `path`）は、
+ * scheme と authority がこのウィンドウのマシンと同じものだけ受ける（別のマシンのフォルダを足すと、一覧に出た後で
+ * 保存のときに落とされる）。
+ * @param home このウィンドウが扱うマシンのホーム。scheme と authority でマシンを決める
+ * @param windowsPaths そのマシンのパスが Windows の書き方か
+ */
+export function paradisAgentIdeFolderUri(input: string, home: URI, windowsPaths: boolean): URI | Error {
+	let uri: URI;
+	// scheme は 2 文字以上（`C://` のようなドライブ文字と取り違えない）
+	if (/^[a-z][a-z0-9+.-]+:\/\//i.test(input)) {
+		const parsed = URI.parse(input);
+		if (parsed.scheme !== home.scheme || parsed.authority.toLowerCase() !== home.authority.toLowerCase()) {
+			return new Error(`"${input}" is not on the machine of this Para Code window (${home.scheme === Schemas.file ? 'this computer' : home.authority}). Pass a path on that machine.`);
+		}
+		uri = parsed.with({ path: posix.normalize(parsed.path) });
+	} else {
+		const pathLibrary = windowsPaths ? win32 : posix;
+		if (!pathLibrary.isAbsolute(input)) {
+			return new Error(`"${input}" is not an absolute path. Pass the absolute path of the folder (no "~" or relative paths).`);
+		}
+		const normalized = pathLibrary.normalize(input);
+		if (home.scheme === Schemas.file) {
+			uri = URI.file(normalized);
+		} else {
+			const slashed = normalized.replace(/\\/g, '/');
+			uri = home.with({ path: slashed.startsWith('/') ? slashed : `/${slashed}`, query: '', fragment: '' });
+		}
+	}
+	return removeTrailingPathSeparator(uri);
+}
+
 // --- ツールの定義 ---------------------------------------------------------------------------
 
 export const PARADIS_AGENT_IDE_TOOL_GUIDE = 'read_para_code_guide';
@@ -394,6 +442,7 @@ export const PARADIS_AGENT_IDE_ACTION_TOOLS: ReadonlySet<string> = new Set([
 	'launch_agent',
 	'create_terminal',
 	'create_space',
+	'add_repository_space',
 	'close_terminal',
 	'remove_space',
 	'create_space_section',
@@ -440,7 +489,7 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 	},
 	{
 		name: 'list_spaces',
-		description: 'List the spaces (repositories and their git worktrees) in the Para Code window that owns this terminal pane, the agents you can launch (with model/effort ids), and which actions are enabled. The space of this pane has "current": true; the one on screen has "on_screen": true. "sections" lists the sidebar sections in display order with the space keys they hold: sections of repositories (with a color), and sections inside one repository that hold its worktree spaces (those have "repository").',
+		description: 'List the spaces (repositories and their git worktrees) in the Para Code window that owns this terminal pane, the agents you can launch (with model/effort ids), and which actions are enabled. The space of this pane has "current": true; the one on screen has "on_screen": true. "sections" lists the sidebar sections in display order with the space keys they hold: sections of repositories (with a color), and sections inside one repository that hold its worktree spaces (those have "repository"). Every space has "path": the absolute path of its folder (in an SSH window, a vscode-remote:// URI). To find the space of a folder, compare the folder with "path", not with "name" (names are display names the user chose). A folder that is not listed can be registered with add_repository_space.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 		annotations: READ_ONLY_ANNOTATIONS,
 	},
@@ -553,6 +602,21 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 				effort: { type: 'string' },
 				run_setup: { type: 'boolean', description: 'Run the repository\'s setup script and auto-run commands (default false; needs the user\'s permission for shell commands).' },
 			},
+			additionalProperties: false,
+		},
+		annotations: ACTION_ANNOTATIONS,
+	},
+	{
+		name: 'add_repository_space',
+		description: `Register an existing folder (usually a git repository) as a repository space in the Para Code sidebar, the same as the user's "Add Repository" with a local folder. Nothing is cloned or created on disk, the folder becomes trusted, the user's screen does not switch, and the user is notified. If the folder is already a space (compared after resolving "..", a trailing slash and symlinks), nothing is added and that space is returned with "already_registered": true; its name is not changed. Optionally puts the space into a section of repositories (a section without "repository" in list_spaces "sections"; create one with create_space_section first). Only works when the user set the action scope to the whole window. Returns the space key, "path" and "git_repository" (false means the folder has no .git, so create_space cannot make worktrees of it). ${ACTIONS_OFF_NOTE}`,
+		inputSchema: {
+			type: 'object',
+			properties: {
+				path: { type: 'string', maxLength: 4096, description: 'Absolute path of the folder on the machine of this Para Code window (in an SSH window, the path on the SSH host). A "path" from list_spaces works too.' },
+				name: { type: 'string', maxLength: 100, description: 'Display name in the sidebar. Omit to use the folder name. Ignored when the folder is already a space.' },
+				section: { type: 'string', description: 'Id of a section of repositories from list_spaces "sections" to put the space into. Omit to leave it outside any section.' },
+			},
+			required: ['path'],
 			additionalProperties: false,
 		},
 		annotations: ACTION_ANNOTATIONS,
@@ -843,6 +907,26 @@ export function paradisParseAgentIdeCall(name: string, rawArgs: unknown, options
 					...pick('effort', effort),
 					// エージェントからの作成では、既定で setup スクリプトと自動実行を走らせない
 					runSetup: args.run_setup === true,
+				},
+			};
+		}
+		case 'add_repository_space': {
+			const path = requiredString(args, 'path', 4096);
+			if (path instanceof Error) { return fail(path); }
+			const spaceName = optionalString(args, 'name', 100);
+			if (spaceName instanceof Error) { return fail(spaceName); }
+			const section = optionalString(args, 'section', MAX_SECTION_ID_LENGTH);
+			if (section instanceof Error) { return fail(section); }
+			if (section === PARADIS_AGENT_IDE_SECTION_NONE) {
+				return { kind: 'error', error: '"section" must be the id of a section of repositories. Omit it to leave the space outside any section.' };
+			}
+			// 表示名は一覧にそのまま出るので、制御文字を落とす
+			const cleanName = spaceName !== undefined ? spaceName.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim() : undefined;
+			return {
+				kind: 'window', action: true, request: {
+					op: 'addRepositorySpace', path,
+					...(cleanName ? { name: cleanName } : {}),
+					...(section !== undefined ? { section } : {}),
 				},
 			};
 		}
