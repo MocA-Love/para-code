@@ -14,6 +14,7 @@ import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { Emitter, Event as BaseEvent } from '../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisSimulatorDevice, IParadisSimulatorScreenConfig, IParadisSimulatorStatus, ParadisSimulatorInput, ParadisSimulatorStreamEvent } from '../../common/paradisSimulator.js';
+import { PARADIS_SIMULATOR_KEY_SEND_DEADLINE_MS } from '../../common/paradisSimulatorInput.js';
 import { IParadisSimulatorClient } from '../../electron-browser/paradisSimulatorClient.js';
 import { IParadisSimulatorObjectUrls, IParadisSimulatorStall, PARADIS_SIMULATOR_STALL_MS, ParadisSimulatorFrameView } from '../../electron-browser/paradisSimulatorFrameView.js';
 import { ParadisSimulatorEditorInput, ParadisSimulatorEditorInputSerializer, paradisSimulatorAssignedTerminals } from '../../electron-browser/paradisSimulatorEditorInput.js';
@@ -48,8 +49,11 @@ class FakeClient implements IParadisSimulatorClient {
 	async ackFrame(): Promise<void> {
 		this.acks++;
 	}
+	/** 送りの返り方を替える（遅らせる・失敗させる・返さない）。無ければすぐ返す。 */
+	sendHook: ((input: ParadisSimulatorInput) => Promise<void>) | undefined;
 	async sendInput(_udid: string, input: ParadisSimulatorInput): Promise<void> {
 		this.inputs.push(input);
+		await this.sendHook?.(input);
 	}
 	getStatus(): Promise<IParadisSimulatorStatus> { throw new Error('not used'); }
 	listDevices(): Promise<IParadisSimulatorDevice[]> { throw new Error('not used'); }
@@ -261,6 +265,64 @@ suite('Paradis simulator: frame view', () => {
 			{ kind: 'key', type: 'down', usage: 0x91 }, { kind: 'key', type: 'up', usage: 0x91 },
 			{ kind: 'key', type: 'down', usage: 0xe0 }, { kind: 'key', type: 'down', usage: 0x2c }, { kind: 'key', type: 'up', usage: 0x2c }, { kind: 'key', type: 'up', usage: 0xe0 },
 		]);
+	});
+
+	// キーは 1 本の列: 遅い送りの後ろに打った文字は入力の切り替えより後に届き（Control 付きにならない）、
+	// 途中で失敗しても Control は離し、後のキーは送り続ける
+	test('keeps keys in order behind a slow send and releases Control when the input switch fails', async () => {
+		const { client, view } = setup();
+		const keys = () => client.inputs.map(input => input.kind === 'key' ? `${input.type} ${input.usage.toString(16)}` : input.kind);
+		const press = (code: string, ctrlKey = false) => view.element.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey, bubbles: true, cancelable: true }));
+		let releaseSlow!: () => void;
+		client.sendHook = input => input.kind === 'key' && input.usage === 0xe0 && input.type === 'down' ? new Promise<void>(resolve => releaseSlow = resolve) : Promise.resolve();
+		press('Space', true);
+		press('KeyA');
+		await new Promise(resolve => setTimeout(resolve, 0));
+		const whileSlow = keys();
+		releaseSlow();
+		await new Promise(resolve => setTimeout(resolve, 0));
+		const afterSlow = keys();
+		client.inputs.length = 0;
+		const failures: string[] = [];
+		store.add(view.onDidFail(error => failures.push(error.message)));
+		client.sendHook = input => input.kind === 'key' && input.usage === 0x2c && input.type === 'down' ? Promise.reject(new Error('socket closed')) : Promise.resolve();
+		press('Space', true);
+		press('KeyB');
+		await new Promise(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ whileSlow, afterSlow, afterFailure: keys(), failures }, {
+			whileSlow: ['down e0'],
+			afterSlow: ['down e0', 'down 2c', 'up 2c', 'up e0', 'down 4'],
+			afterFailure: ['down e0', 'down 2c', 'up 2c', 'up e0', 'down 5'],
+			failures: ['socket closed'],
+		});
+	});
+
+	// 1 つの送りが返らなくても、期限を過ぎたら後のキーへ進む。タブを閉じたら押したままのキーを離す
+	test('moves on after a send that never returns and releases held keys when the view is disposed', async () => {
+		const clock = sinon.useFakeTimers();
+		try {
+			const client = new FakeClient();
+			const view = new ParadisSimulatorFrameView(document.createElement('div'), UDID, client, new FakeUrls());
+			const keys = () => client.inputs.map(input => input.kind === 'key' ? `${input.type} ${input.usage.toString(16)}` : input.kind);
+			client.sendHook = input => input.kind === 'key' && input.usage === 0x04 ? new Promise<void>(() => { }) : Promise.resolve();
+			view.element.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true, cancelable: true }));
+			view.element.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', bubbles: true, cancelable: true }));
+			await clock.tickAsync(PARADIS_SIMULATOR_KEY_SEND_DEADLINE_MS - 1);
+			const beforeDeadline = keys();
+			await clock.tickAsync(1);
+			const afterDeadline = keys();
+			client.sendHook = undefined;
+			view.dispose();
+			await clock.tickAsync(0);
+			client.dispose();
+			assert.deepStrictEqual({ beforeDeadline, afterDeadline, afterDispose: keys() }, {
+				beforeDeadline: ['down 4'],
+				afterDeadline: ['down 4', 'down 5'],
+				afterDispose: ['down 4', 'down 5', 'up 4', 'up 5'],
+			});
+		} finally {
+			clock.restore();
+		}
 	});
 
 	test('serializes only the udid and the name, and refuses other data', () => {

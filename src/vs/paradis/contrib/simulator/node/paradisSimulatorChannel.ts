@@ -29,7 +29,7 @@ import { ParadisSimulatorDeviceHub } from './paradisSimulatorDeviceHub.js';
 import { ParadisAdbDeviceHost } from './android/paradisAdbDeviceHost.js';
 import { ParadisScrcpySessions } from './android/paradisScrcpySessions.js';
 import { IParadisAndroidDeviceSummary, PARADIS_ANDROID_SERIAL_PREFIX, paradisAndroidKeycode, paradisAndroidSerialOf } from '../common/paradisAndroid.js';
-import { ParadisAndroidVideoWire, paradisAndroidInputMessages, paradisAndroidVideoToTransport } from '../common/paradisScrcpy.js';
+import { ParadisAndroidVideoWire, paradisAndroidInputMessages, paradisAndroidVideoToTransport, paradisScrcpyIsKeyUp } from '../common/paradisScrcpy.js';
 
 const MIN_FRAME_INTERVAL_MS = 1000 / 30;
 
@@ -292,8 +292,17 @@ export class ParadisSimulatorService extends Disposable {
 			if (!size) {
 				throw new Error('The Android device has not sent its screen size yet');
 			}
-			for (const message of paradisAndroidInputMessages(input, size, paradisAndroidKeycode)) {
-				await session.send(message);
+			const messages = paradisAndroidInputMessages(input, size, paradisAndroidKeycode);
+			for (let i = 0; i < messages.length; i++) {
+				try {
+					await session.send(messages[i]);
+				} catch (error) {
+					// 入力の切り替え・ボタンの途中で失敗したら、残りの「離す」だけは送ってみる（端末で押したままにしない）
+					for (const rest of messages.slice(i + 1).filter(paradisScrcpyIsKeyUp)) {
+						await session.send(rest).catch(() => undefined);
+					}
+					throw error;
+				}
 			}
 		});
 	}

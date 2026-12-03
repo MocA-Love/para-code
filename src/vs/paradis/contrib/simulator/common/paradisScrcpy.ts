@@ -206,6 +206,11 @@ export function paradisScrcpyKeycode(down: boolean, keycode: number, metaState =
 	return bytes;
 }
 
+/** {@link paradisScrcpyKeycode} で作った「離す」のメッセージか。 */
+export function paradisScrcpyIsKeyUp(message: Uint8Array): boolean {
+	return message.length === 14 && message[0] === ParadisScrcpyControlType.InjectKeycode && message[1] === 1;
+}
+
 const MAX_TEXT_BYTES = 300;
 
 /** 文字を打つ（scrcpy の INJECT_TEXT。300 バイトまで。それより長ければ呼ぶ側で分ける）。 */

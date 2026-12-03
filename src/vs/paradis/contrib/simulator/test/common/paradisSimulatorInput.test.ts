@@ -53,10 +53,10 @@ suite('Paradis simulator: human input', () => {
 
 	// Control+Space だけを端末の入力の切り替えにし、Command・Option を足したものは Para Code に残す
 	test('treats only Control+Space as the input switch of the device', () => {
-		const chord = (code: string, extra: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean }> = {}) => paradisSimulatorIsInputSwitchChord({ code, metaKey: false, ctrlKey: true, altKey: false, ...extra });
+		const chord = (code: string, extra: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => paradisSimulatorIsInputSwitchChord({ code, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, ...extra });
 		assert.deepStrictEqual(
-			[chord('Space'), chord('Space', { ctrlKey: false }), chord('Space', { metaKey: true }), chord('Space', { altKey: true }), chord('KeyA'), paradisSimulatorIsTapOnlyKey('Lang1'), paradisSimulatorIsTapOnlyKey('Space')],
-			[true, false, false, false, false, true, false],
+			[chord('Space'), chord('Space', { ctrlKey: false }), chord('Space', { metaKey: true }), chord('Space', { altKey: true }), chord('Space', { shiftKey: true }), chord('KeyA'), paradisSimulatorIsTapOnlyKey('Lang1'), paradisSimulatorIsTapOnlyKey('Space')],
+			[true, false, false, false, false, false, true, false],
 		);
 	});
 

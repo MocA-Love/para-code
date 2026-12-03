@@ -56,7 +56,9 @@ suite('Paradis simulator: Android video view', () => {
 		};
 		const resets: string[] = [];
 		const inputs: ParadisAndroidInput[] = [];
-		const client = { onAndroidVideo: () => event, androidResetVideo: async () => { resets.push('reset'); }, androidInput: async (_serial: string, input: ParadisAndroidInput) => { inputs.push(input); } } as unknown as IParadisSimulatorClient;
+		/** 送りの返り方を替える（遅らせる・失敗させる）。無ければすぐ返す。 */
+		const hooks: { send?: (input: ParadisAndroidInput) => Promise<void> } = {};
+		const client = { onAndroidVideo: () => event, androidResetVideo: async () => { resets.push('reset'); }, androidInput: async (_serial: string, input: ParadisAndroidInput) => { inputs.push(input); await hooks.send?.(input); } } as unknown as IParadisSimulatorClient;
 		const log: string[] = [];
 		const decoders: FakeDecoder[] = [];
 		const factory: IParadisVideoDecoders = {
@@ -70,7 +72,7 @@ suite('Paradis simulator: Android video view', () => {
 		const view = store.add(new ParadisAndroidVideoView(document.createElement('div'), SERIAL, client, factory));
 		const send = (message: { readonly kind: ParadisAndroidVideoWire['kind'];[field: string]: unknown }) => video.fire({ serial: SERIAL, ...message } as unknown as ParadisAndroidVideoWire);
 		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-		return { view, send, settle, log, decoders, resets, inputs, listeners: () => listeners };
+		return { view, send, settle, log, decoders, resets, inputs, hooks, listeners: () => listeners };
 	}
 
 	test('waits for a key frame, puts the config in front of it, and releases everything when closed', async () => {
@@ -154,6 +156,34 @@ suite('Paradis simulator: Android video view', () => {
 		view.element.dispatchEvent(new FocusEvent('blur'));
 		await settleKeys();
 		assert.deepStrictEqual(inputs, [{ kind: 'key', down: true, code: 'Lang1', key: 'KanaMode' }, { kind: 'inputSwitch' }]);
+	});
+
+	// キーは 1 本の列: 入力の切り替えが遅くても、後に打った文字はその後に届く。失敗しても後のキーは送る
+	test('keeps keys in order behind a slow input switch and goes on after a failure', async () => {
+		const { view, inputs, hooks } = setup();
+		const failures: string[] = [];
+		store.add(view.onDidFail(error => failures.push(error.message)));
+		const key = (code: string, keyValue: string, ctrlKey = false) => view.element.dispatchEvent(new KeyboardEvent('keydown', { code, key: keyValue, ctrlKey, bubbles: true }));
+		const sent = () => inputs.map(input => input.kind === 'key' ? input.code : input.kind);
+		let releaseSlow!: () => void;
+		hooks.send = input => input.kind === 'inputSwitch' ? new Promise<void>(resolve => releaseSlow = resolve) : Promise.resolve();
+		key('Space', ' ', true);
+		key('KeyA', 'a');
+		await settleKeys();
+		const whileSlow = sent();
+		releaseSlow();
+		await settleKeys();
+		const afterSlow = sent();
+		hooks.send = input => input.kind === 'key' && input.code === 'KeyB' ? Promise.reject(new Error('socket closed')) : Promise.resolve();
+		key('KeyB', 'b');
+		key('KeyC', 'c');
+		await settleKeys();
+		assert.deepStrictEqual({ whileSlow, afterSlow, afterFailure: sent(), failures }, {
+			whileSlow: ['inputSwitch'],
+			afterSlow: ['inputSwitch', 'KeyA'],
+			afterFailure: ['inputSwitch', 'KeyA', 'KeyB', 'KeyC'],
+			failures: ['socket closed'],
+		});
 	});
 
 	// 復号できない codec なら、繰り返し key frame を求めずに 1 回だけ知らせて止める

@@ -114,8 +114,24 @@ export function paradisSimulatorIsTapOnlyKey(code: string): boolean {
  * 端末の入力の切り替え（Control+Space）か。macOS の「前の入力ソースを選択」が先に取ることが多いので、
  * ページまで届いたときだけ端末へ送る。Command・Option を足した組み合わせは Para Code に残す。
  */
-export function paradisSimulatorIsInputSwitchChord(event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean; readonly code: string }): boolean {
-	return event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Space';
+export function paradisSimulatorIsInputSwitchChord(event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean; readonly shiftKey: boolean; readonly code: string }): boolean {
+	return event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.code === 'Space';
+}
+
+/** キーを 1 つ送るのを待つ長さ。これを過ぎたら失敗として次のキーへ進む（1 つが返らないだけで後のキーが全部止まらないように）。 */
+export const PARADIS_SIMULATOR_KEY_SEND_DEADLINE_MS = 5000;
+
+/** `promise` を `ms` まで待つ。過ぎたら投げる（元の送りは取り消せないので、届くかもしれない）。 */
+export async function paradisSimulatorWithinDeadline<T>(promise: Promise<T>, ms = PARADIS_SIMULATOR_KEY_SEND_DEADLINE_MS): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Sending a key took longer than ${ms} ms`)), ms); }),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** 端末の入力の切り替え（Control+Space）を送るときの HID のキーの並び（左の Control を押したまま Space を押して離す）。 */
