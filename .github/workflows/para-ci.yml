@@ -138,7 +138,7 @@ jobs:
       # --continue-on-error lets every check finish and report; the step still fails if any of them failed.
       - name: Other checks
         if: success() || failure()
-        run: pnpm exec npm-run-all2 -l --continue-on-error valid-layers-check define-class-fields-check vscode-dts-compile-check tsec-compile-check test-build-scripts
+        run: pnpm exec npm-run-all2 -l --continue-on-error valid-layers-check define-class-fields-check vscode-dts-compile-check tsec-compile-check test-build-scripts typecheck-test-unit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

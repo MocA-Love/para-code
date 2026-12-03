@@ -1,6 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { botFileKey, botKey, useBotPages } from '../features/bots/botStore.js';
+import { useBotRuns } from '../features/bots/botRunsStore.js';
 import type { MobileBot } from '../features/bots/bots.js';
 import { useHumanAsks } from '../features/humanAsks/humanAskStore.js';
 import type { HumanAsk } from '../features/humanAsks/humanAsks.js';
@@ -58,8 +59,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
 		],
-		// Bot の節（bots.page.v1）と様子（bots.status.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
-		capabilities: ['bots.page.v1', 'bots.status.v1', 'human-ask.v1'],
+		// Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
+		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1'],
 		bots: DEMO_BOTS,
 		battery: { level: 82, charging: true },
 		pcName: 'MacBook Pro',
@@ -173,10 +174,96 @@ export function installDemoData(): void {
 				],
 			},
 		},
+		// 会話タブ（bots.chat.v1）。リリース係はターミナルで待機中、整理係は眠っている会話
+		chats: {
+			[release]: {
+				kind: 'terminal', truncated: true, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'paracode-184 の変更履歴をまとめておいて。ベータで試した分も入れてね', ts: now - 40 * 60_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '了解です。未リリースの節と、ベータのプレリリースの本文を読んでまとめます。', ts: now - 39 * 60_000 },
+					{ rev: 3, role: 'assistant', kind: 'tool_use', tool: 'Read', text: 'src/vs/paradis/contrib/releaseNotes/electron-browser/media/paradisChangelog.md', ts: now - 39 * 60_000 },
+					{ rev: 4, role: 'tool', kind: 'tool_result', text: '## 未リリース\n\n### 改善\n\n- 試験中の機能で…', ts: now - 39 * 60_000 },
+					{ rev: 5, role: 'assistant', kind: 'text', text: '下書きを項目 #43 に置きました。「新機能」が 3 件、「改善」が 9 件、「修正」が 4 件です。ベータで直した 2 件は「修正」に入れています。\n\nタグを打つ前に、Safari のログインの件（#42）を確かめてもらえますか。', ts: now - 4 * 60_000 },
+				],
+			},
+			// 吹き出しで受け取る会話（構造化した会話）のカード（bots.chat.cards.v1）。レビュー係は「この会話の間は許可」のある許可、
+			// 集計係は 2 問の質問、計測係は書き込める場所を足す求め（「この会話の間は許可」が無い許可）
+			[botKey(MBP, 'bot-review')]: {
+				kind: 'structured', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'PR #1301 の指摘を直しておいて', ts: now - 12 * 60_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '指摘は 3 件です。型の抜けを直してからテストを流します。', ts: now - 11 * 60_000 },
+					{ rev: 3, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'pnpm vitest run src/features/bots', ts: now - 2 * 60_000 },
+				],
+				card: {
+					kind: 'approval', chat: 'demo-chat-review', id: 'toolu_demo_1', title: 'Bash', detail: 'Bash: pnpm vitest run src/features/bots --reporter=dot',
+					choices: [{ id: 'yes', label: '今回だけ許可', tone: 'approve' }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }],
+				},
+			},
+			[botKey(MBP, 'bot-off')]: {
+				kind: 'structured', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: '先週の使用量をまとめて、共有用の表にして', ts: now - 8 * 60_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '集計できました。まとめ方を 2 つだけ確かめさせてください。', ts: now - 60_000 },
+				],
+				card: {
+					kind: 'question', chat: 'demo-chat-off', id: 'structured:2',
+					questions: [
+						{ header: '単位', text: '金額は円とドルのどちらで出しますか?', options: [{ label: '円', description: '今日のレートで換算します' }, { label: 'ドル' }] },
+						{ header: '列', text: '表に入れる列を選んでください', options: [{ label: 'モデルごと' }, { label: '日ごと' }, { label: 'Bot ごと' }], multiSelect: true },
+					],
+				},
+			},
+			[botKey(MBP, 'bot-exited')]: {
+				kind: 'structured', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: '計測の結果を ~/reports に書き出して', ts: now - 3 * 60_000 },
+				],
+				card: {
+					kind: 'approval', chat: 'demo-chat-exited', id: 'structured:1', title: 'apply_patch', detail: '書き込める場所を足します: ~/reports',
+					choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }],
+				},
+			},
+			[botKey(MBP, 'bot-sleep')]: {
+				kind: 'sleeping', truncated: false, unreadable: false,
+				messages: [
+					{ rev: 1, role: 'user', kind: 'text', text: 'メモの重なりを整理して', ts: now - 5 * 3_600_000 },
+					{ rev: 2, role: 'assistant', kind: 'text', text: '重なっていた 6 行を 2 行にまとめました。消した行はありません。', ts: now - 5 * 3_600_000 },
+				],
+			},
+		},
 		files: {
 			[botFileKey(MBP, 'bot-release', 'SOUL.md')]: '# リリース係\n\nリリースの手前の確認と、変更履歴をまとめる係です。\nタグを打つ前に必ず確かめます。\n',
 			[botFileKey(MBP, 'bot-release', 'MEMORY.md')]: '# Memory\n\n- paracode-183 は 2026-11-26 に出した\n- ベータは macOS だけ\n',
 		},
+	});
+	// Bot の定期実行（bots.runs.v1）。PC が無いので取り直しは失敗し、この値のまま残る
+	const day = new Date(now);
+	const at = (dayOffset: number, hour: number, minute: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + dayOffset, hour, minute).getTime();
+	useBotRuns.setState({
+		runs: {
+			[release]: [
+				{
+					id: 'run-morning', name: '毎朝のまとめ', enabled: true, kind: 'repeat', scheduleLabel: '毎日 9:00', done: false, missed: false, tools: 'web', prompt: '昨日マージされた PR を読み、変更履歴に入れるものを 5 行以内でまとめて',
+					createdByAgent: false, agentReviewPending: false, nextRunAt: at(1, 9, 0), running: false,
+					lastRun: { status: 'completed', label: '完了', finishedAt: at(0, 9, 1), lastMessage: '昨日マージされた PR は 4 本です。\n#1298 は Codex の構造化した会話で、変更履歴に 1 行入れます。\n#1300 は既定の選び方で、試験中の機能として書きます。' },
+				},
+				{
+					id: 'run-ci', name: 'CI を見る', enabled: true, kind: 'once', at: at(0, 23, 30), done: false, missed: false, tools: 'web', prompt: 'PR #1303 の CI が通ったか見て知らせて',
+					createdByAgent: true, agentReviewPending: false, nextRunAt: at(0, 23, 30), running: false,
+				},
+				{
+					id: 'run-deps', name: '依存の更新の確認', enabled: false, kind: 'repeat', scheduleLabel: '毎週月曜 10:00', done: false, missed: false, tools: 'readWeb', prompt: 'package.json の依存に新しい版が出ていないか調べて',
+					createdByAgent: true, agentReviewPending: true, running: false,
+				},
+				{
+					id: 'run-tag', name: 'タグの前の確認', enabled: false, kind: 'once', at: at(-1, 18, 0), done: true, missed: false, tools: 'web', prompt: 'リリースノートの書き漏れを確かめて',
+					createdByAgent: true, agentReviewPending: false, running: false,
+					lastRun: { status: 'completed', label: '完了', finishedAt: at(-1, 18, 2), lastMessage: '書き漏れはありませんでした。' },
+				},
+			],
+		},
+		failed: {},
 	});
 }
 

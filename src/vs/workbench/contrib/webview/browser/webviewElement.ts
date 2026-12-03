@@ -99,6 +99,8 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
 
 	private _encodedWebviewOrigin: string | undefined;
 	private readonly _mountDisposables = this._register(new DisposableStore());
+	/** The element passed to the latest `mountTo`, which holds the iframe once its pending mount attaches it. */
+	private _mountContainer: HTMLElement | undefined;
 
 	protected get platform(): string { return 'browser'; }
 
@@ -370,6 +372,7 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
 
 		this.element?.remove();
 		this._element = undefined;
+		this._mountContainer = undefined;
 
 		this.resetHostChannel();
 		this._mountId = undefined;
@@ -515,6 +518,7 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
 
 		this._mountDisposables.clear();
 		this.element.remove();
+		this._mountContainer = element;
 		this._windowId = targetWindow.vscodeWindowId;
 		this._mountId = generateUuid();
 		const mountId = this._mountId;
@@ -692,10 +696,16 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
 	}
 
 	public reinitializeAfterDismount(): void {
+		// The iframe has no parent until a pending mount attaches it, so remount into the mount's container instead.
+		const container = this._mountContainer;
+		if (!container) {
+			return;
+		}
+
 		this._state = new WebviewState.Initializing([]);
 		this.resetHostChannel();
 
-		this.mountTo(this.element!.parentElement!, getWindow(this.element));
+		this.mountTo(container, getWindow(container));
 		this.style();
 		this.reload();
 	}

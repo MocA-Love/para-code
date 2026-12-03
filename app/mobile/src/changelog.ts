@@ -40,6 +40,39 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.36',
+		date: '2026-12-03',
+		items: [
+			{
+				icon: 'shield-checkmark-outline',
+				title: '試験中の機能で、Bot の「会話」タブから許可・選択・質問に答えられるようになりました',
+				body: 'PC の吹き出しで受け取っている会話が答えを待つと、会話の下にカードが出ます。「この会話の間は許可」も選べます。PC の Para Code の更新が要ります。',
+			},
+		],
+	},
+	{
+		version: '0.12.35',
+		date: '2026-12-03',
+		items: [
+			{
+				icon: 'chatbubbles-outline',
+				title: '試験中の機能で、Bot のページの「会話」タブで会話を読み、そのまま話しかけられるようになりました',
+				body: '眠っている Bot にも送れます。送ると PC の画面を前に出さずに裏で起こします。PC の Para Code の更新が要ります。',
+			},
+		],
+	},
+	{
+		version: '0.12.34',
+		date: '2026-12-03',
+		items: [
+			{
+				icon: 'alarm-outline',
+				title: '試験中の機能で、Bot の定期実行と一回きりのタイマーをスマホで確かめ、止められるようになりました',
+				body: 'Bot のページの設定のタブに一覧が出て、次の時刻と前の結果を読めます。止める・再開する・まだ走っていないタイマーを取りやめることができ、作るのと中身を変えるのは PC です。PC の Para Code の更新が要ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.33',
 		date: '2026-11-28',
 		items: [

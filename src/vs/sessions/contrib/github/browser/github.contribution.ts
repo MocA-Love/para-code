@@ -17,22 +17,24 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { ISession } from '../../../../workbench/services/sessions/common/session.js';
 import { ISessionsChangeEvent, ISessionsManagementService } from '../../../../workbench/contrib/sessions/common/sessionsManagement.js';
-import { IFocusedSessionHostService, ISessionHostService } from '../../../../workbench/services/sessions/browser/sessionHost.js';
+import { ISessionHostService } from '../../../../workbench/services/sessions/browser/sessionHost.js';
 import { GitHubPullRequestState } from '../../../../workbench/contrib/sessions/common/github/types.js';
 import { getSessionGitHubReferences } from '../../../../workbench/contrib/sessions/common/github/sessionGitHubReferences.js';
 import { getPullRequestKey } from '../../../../workbench/contrib/sessions/common/github/utils.js';
 import { AUTO_DELETE_MARKED_AS_DONE_MERGED_SESSIONS_AFTER_DAYS_SETTING, AUTO_MARK_AS_DONE_MERGED_SESSIONS_AFTER_DAYS_SETTING } from '../../../../workbench/contrib/sessions/common/github/sessionLifecycleSettings.js';
+import { mainWindow } from '../../../../base/browser/window.js';
+import { IChangesViewService } from '../../../../workbench/contrib/sessions/common/changesViewService.js';
 import { GitHubService, IGitHubService, isGitHubReferenceSupported } from '../../../../workbench/contrib/sessions/browser/github/githubService.js';
 import { IPullRequestIconCache, PullRequestIconCache } from '../../../../workbench/contrib/sessions/browser/github/pullRequestIconCache.js';
 import { PullRequestChangesMultiDiffSourceResolver } from './pullRequestChangesMultiDiffSourceResolver.js';
 
+import '../../../../workbench/contrib/sessions/browser/github/gitHubReferenceActions.js';
 import './pullRequestActions.js';
 import './createSessionFromPullRequestAction.js';
 import './issueActions.js';
 
 // PARA-PATCH: tiered PR polling (GitHub rate-limit work)
 import { SessionGithubBackgroundRefreshScheduler } from './sessionGithubBackgroundPolling.js';
-import { startChangeDrivenReviewThreadsRefresh } from './sessionGithubReviewThreadsRefresh.js';
 import { paradisPublishGithubWindowActivity, SessionGithubWindowActivity } from '../../../../paradis/contrib/githubPolling/browser/sessionGithubWindowActivity.js';
 
 const TRACE_PREFIX = '[PR-ICON-TRACE]';
@@ -88,11 +90,11 @@ export class GitHubPullRequestPollingContribution extends Disposable implements 
 	constructor(
 		@IGitHubService private readonly _gitHubService: IGitHubService,
 		@ISessionsManagementService private readonly _sessionsManagementService: ISessionsManagementService,
-		@IFocusedSessionHostService private readonly _focusedSessionHostService: IFocusedSessionHostService,
 		@ISessionHostService private readonly _sessionHostService: ISessionHostService,
 		@ILogService private readonly _logService: ILogService,
 		// PARA-PATCH: host service feeds SessionGithubWindowActivity (window-focus gating)
 		@IHostService hostService: IHostService,
+		@IChangesViewService changesViewService: IChangesViewService,
 	) {
 		super();
 
@@ -101,71 +103,22 @@ export class GitHubPullRequestPollingContribution extends Disposable implements 
 		this._register(paradisPublishGithubWindowActivity(this._windowActivity.isActive)); // PARA-PATCH: other pollers in this window stop in the background too
 		this._backgroundRefreshScheduler = this._register(new SessionGithubBackgroundRefreshScheduler(this._logService, undefined, this._windowActivity.isActive));
 
-		const activeSessionResourceObs = derivedOpts<URI | undefined>({ equalsFn: isEqual }, reader => {
-			const activeSession = this._focusedSessionHostService.focusedHost.read(reader).session.read(reader);
-			if (!activeSession || !activeSession.resource || activeSession.isArchived.read(reader)) {
-				return undefined;
-			}
+		// The pull request of the repository the main window's Changes show, whose checks they show and act on: a
+		// repository's pull request can be known only from its metadata, so its details, and with them its head commit
+		// and checks, load only as it is refreshed here.
+		const mainWindowSessionObs = derived(reader => this._sessionHostService.getHostOfWindow(mainWindow.vscodeWindowId, reader)?.session.read(reader));
+		const selectedPullRequest = this._gitHubService.getSessionPullRequest(mainWindowSessionObs, changesViewService.activeSessionRepositoryObs);
 
-			return activeSession.resource;
+		// Kept current while that session, the same one, is not archived
+		const mainWindowSessionResourceObs = derivedOpts<URI | undefined>({ equalsFn: isEqual }, reader => {
+			const session = mainWindowSessionObs.read(reader);
+			return session?.resource && !session.isArchived.read(reader) ? session.resource : undefined;
 		});
 
-		// Pull request model
 		this._register(autorun(reader => {
-			const activeSessionResource = activeSessionResourceObs.read(reader);
-			// PARA-PATCH: also re-runs when the window becomes active again, so a
-			// suspended window catches up immediately instead of at the next tick.
-			if (!activeSessionResource || !this._windowActivity.isActive.read(reader)) {
-				return;
+			if (mainWindowSessionResourceObs.read(reader)) {
+				reader.store.add(this._gitHubService.keepSessionPullRequestCurrent(selectedPullRequest));
 			}
-
-			const model = this._gitHubService.activeSessionPullRequestObs.read(reader);
-			model?.refresh({ priority: 'visible' });
-		}));
-
-		// Pull request CI model
-		this._register(autorun(reader => {
-			const activeSessionResource = activeSessionResourceObs.read(reader);
-			// PARA-PATCH: see above
-			if (!activeSessionResource || !this._windowActivity.isActive.read(reader)) {
-				return;
-			}
-
-			const model = this._gitHubService.activeSessionPullRequestCIObs.read(reader);
-			if (!model) {
-				return;
-			}
-
-			model.refresh(false, { priority: 'visible' });
-			reader.store.add(model.startPolling());
-		}));
-
-		// PARA-PATCH: change token for the active session's review threads. Kept
-		// separate from the model reference above so a pull-request update moves
-		// this value without re-creating (and therefore re-fetching) any model.
-		const activePullRequestUpdatedAtObs = derived(this, reader =>
-			this._gitHubService.activeSessionPullRequestObs.read(reader)?.pullRequest.read(reader)?.updatedAt);
-
-		// Pull request review threads model
-		this._register(autorun(reader => {
-			const activeSessionResource = activeSessionResourceObs.read(reader);
-			// PARA-PATCH: see above
-			if (!activeSessionResource || !this._windowActivity.isActive.read(reader)) {
-				return;
-			}
-
-			const model = this._gitHubService.activeSessionPullRequestReviewThreadsObs.read(reader);
-			if (!model) {
-				return;
-			}
-
-			// PARA-PATCH: review threads used to run their own 60s poll. They are
-			// fetched over GraphQL, which bills by query size (~2 points here) against
-			// a separate 5,000 points/hour budget and cannot use ETags, so polling
-			// them burned quota continuously for data that only moves when a human
-			// comments. They now ride along with the pull-request model's (free,
-			// conditional) REST polling — see sessionGithubReviewThreadsRefresh.ts.
-			reader.store.add(startChangeDrivenReviewThreadsRefresh(model, activePullRequestUpdatedAtObs, this._logService));
 		}));
 
 		this._sessionsManagementService.onDidChangeSessions(this._onDidChangeSessions, this, this._store);
@@ -310,8 +263,8 @@ export class GitHubPullRequestPollingContribution extends Disposable implements 
 		// PARA-PATCH: upstream refreshed the model immediately here ("fetch once so
 		// we learn the PR state") — with hundreds of sessions resolving their PR
 		// identity around startup that is a request flood. The initial fetch is now
-		// owned by the tiers below: the active session is refreshed by the
-		// active-session autoruns in the constructor, and every other session's
+		// owned by the tiers below: the main window's session is refreshed by
+		// IGitHubService.keepSessionPullRequestCurrent (since 1.149), and every other session's
 		// cold model is served first by the background round-robin scheduler.
 
 		// Gate the repeating poll loop on a stable boolean so poll results (which

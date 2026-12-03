@@ -75,6 +75,11 @@ export function paradisPublishGithubWindowActivity(isActive: IObservable<boolean
 	});
 }
 
+/** Whether this window is active, as published by {@link paradisPublishGithubWindowActivity} (`true` until then). */
+export function paradisGithubWindowActive(): IObservable<boolean> {
+	return paradisWindowActive;
+}
+
 /** Polls `model` while this window is active, and stops while it sits in the background. */
 export function paradisStartPollingWhileWindowActive(model: { startPolling(): IDisposable }): IDisposable {
 	return autorun(reader => {

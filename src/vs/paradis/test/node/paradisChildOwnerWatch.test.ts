@@ -27,12 +27,18 @@ function isAlive(pid: number): boolean {
 	}
 }
 
-/** 子（自分のグループの頭）を起こす。stdout が閉じるのは、子と、子が起こした孫の両方が終わったとき。 */
+/**
+ * 子（自分のグループの頭）を起こす。`stopped` は、子の stdout が閉じ（子と、stdout を受け継いだ孫の両方が終わった）、
+ * かつ Node が子の終わりを受け取った（`exit`）ときに、子を終わらせたシグナルで解決する。stdout が閉じた時点ではまだ
+ * `exit` が届いておらず `exitCode`・`signalCode` が空のことがある（Linux の CI で見た）ので、両方を待つ。
+ */
 async function startChild(script: string) {
 	const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
 	const closed = new Promise<void>(resolve => child.stdout.once('close', () => resolve()));
+	const exited = new Promise<NodeJS.Signals | null>(resolve => child.once('exit', (_code, signal) => resolve(signal)));
+	const stopped = Promise.all([closed, exited]).then(([, signal]) => signal);
 	await new Promise<void>(resolve => child.stdout.once('data', () => resolve()));
-	return { child, closed };
+	return { child, stopped };
 }
 
 /** 持ち主の PID を聞かれたときだけ、目印のファイルがある間は失敗する `ps`。 */
@@ -53,18 +59,14 @@ function fakePs(root: string, ownerPid: number): { env: NodeJS.ProcessEnv; fail:
 	test('stops the child and what it started when the owner goes away without notice', async function () {
 		this.timeout(20_000);
 		const owner = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
-		// 子は自分のグループの頭（detached）。孫は子と同じグループに入り、子の stdout を受け継ぐ。stdout が閉じるのは子と孫の両方が
-		// 終わったとき
-		const child = spawn('/bin/sh', ['-c', '/bin/sleep 30 &\necho ready\n/bin/sleep 30\n'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-		const closed = new Promise<void>(resolve => child.stdout.once('close', () => resolve()));
+		// 孫は子と同じグループに入り、子の stdout を受け継ぐ
+		const { child, stopped } = await startChild('/bin/sleep 30 &\necho ready\n/bin/sleep 30\n');
 		try {
-			await new Promise<void>(resolve => child.stdout.once('data', () => resolve()));
 			paradisWatchChildOwner(child.pid, 'paradis-owner-watch-test', { ownerPid: owner.pid });
 			// 見張りが起動時刻を控えるのを待ってから、持ち主を知らせ無しに止める
 			await timeout(500);
 			owner.kill('SIGKILL');
-			await closed;
-			assert.deepStrictEqual({ childAlive: isAlive(child.pid!) && child.exitCode === null && child.signalCode === null }, { childAlive: false });
+			assert.deepStrictEqual({ signal: await stopped }, { signal: 'SIGTERM' });
 		} finally {
 			try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }
 			owner.kill('SIGKILL');
@@ -110,14 +112,13 @@ function fakePs(root: string, ownerPid: number): { env: NodeJS.ProcessEnv; fail:
 		this.timeout(20_000);
 		const root = mkdtempSync(join(tmpdir(), 'paradis-owner-watch-'));
 		const owner = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
-		const { child, closed } = await startChild('echo ready\n/bin/sleep 30\n');
+		const { child, stopped } = await startChild('echo ready\n/bin/sleep 30\n');
 		try {
 			const ps = fakePs(root, owner.pid!);
 			paradisWatchChildOwner(child.pid, 'paradis-owner-watch-test', { ownerPid: owner.pid, env: ps.env });
 			await timeout(500);
 			ps.fail(true);
-			await closed;
-			assert.deepStrictEqual({ stopped: child.exitCode !== null || child.signalCode !== null || !isAlive(child.pid!) }, { stopped: true });
+			assert.deepStrictEqual({ signal: await stopped }, { signal: 'SIGTERM' });
 		} finally {
 			try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }
 			owner.kill('SIGKILL');
@@ -136,8 +137,8 @@ function fakePs(root: string, ownerPid: number): { env: NodeJS.ProcessEnv; fail:
 			paradisWatchChildOwner(termOnly.child.pid, 'paradis-owner-watch-test', { ownerPid: owner.pid, termOnly: true });
 			await timeout(500);
 			owner.kill('SIGKILL');
-			await forced.closed;
-			assert.deepStrictEqual({ termOnlyAlive: isAlive(termOnly.child.pid!) && termOnly.child.exitCode === null }, { termOnlyAlive: true });
+			const forcedSignal = await forced.stopped;
+			assert.deepStrictEqual({ forcedSignal, termOnlyAlive: isAlive(termOnly.child.pid!) && termOnly.child.exitCode === null }, { forcedSignal: 'SIGKILL', termOnlyAlive: true });
 		} finally {
 			for (const { child } of [forced, termOnly]) {
 				try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }

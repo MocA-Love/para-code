@@ -11,7 +11,7 @@ import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisReadBotSleepingChat } from '../../node/paradisBotSleepingChat.js';
+import { ParadisBotChatHistoryReader, paradisReadBotSleepingChat } from '../../node/paradisBotSleepingChat.js';
 
 const CLAUDE_ID = '6adce79d-6bb2-4b6b-9123-baba73a26c49';
 const CODEX_ID = '019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b';
@@ -60,5 +60,51 @@ suite('Paradis bot sleeping chat', () => {
 			badId: { agent: 'claude', unreadable: true, messages: [] },
 			other: undefined,
 		});
+	});
+
+	test('スマホの会話タブの読み直し: 番号は行の位置から作るので、行が増えても読む範囲が滑っても同じ発言は同じ番号。記録が変わっていなければ読み直さない', async () => {
+		const roots = { claudeConfigDir: join(root, 'claude'), codexHomes: [] };
+		const folder = join(root, 'claude', 'projects', '-bots-bot-3');
+		await fs.mkdir(folder, { recursive: true });
+		const file = join(folder, `${CLAUDE_ID}.jsonl`);
+		const lines = Array.from({ length: 6 }, (_, index) => claudeLine(index % 2 === 0 ? 'user' : 'assistant', `発言${index}`));
+		await fs.writeFile(file, lines.join('\n') + '\n');
+		// 読む範囲は末尾の 4 行ぶん程度（滑らせるため小さくする）
+		const reader = new ParadisBotChatHistoryReader(Buffer.byteLength(lines.slice(2).join('\n') + '\n') + 10);
+		const record = { agent: 'claude', sessionId: CLAUDE_ID };
+		const revs = (chat: Awaited<ReturnType<ParadisBotChatHistoryReader['read']>>) => new Map((chat?.messages ?? []).map(message => [message.text, message.rev]));
+		const first = await reader.read(record, roots);
+		const again = await reader.read(record, roots);
+		await fs.appendFile(file, [claudeLine('user', '発言6'), claudeLine('assistant', '発言7')].join('\n') + '\n');
+		const grown = await reader.read(record, roots);
+		const before = revs(first);
+		const after = revs(grown);
+		const shared = [...before.keys()].filter(text => after.has(text));
+		assert.deepStrictEqual({
+			cached: again === first,
+			cut: [first?.truncated, grown?.truncated],
+			slid: [...before.keys()].some(text => !after.has(text)),
+			sameRevs: shared.every(text => before.get(text) === after.get(text)) && shared.length > 0,
+			newest: (grown?.messages ?? []).at(-1)?.text,
+			ascending: (grown?.messages ?? []).every((message, index, all) => index === 0 || all[index - 1].rev < message.rev),
+		}, { cached: true, cut: [true, true], slid: true, sameRevs: true, newest: '発言7', ascending: true });
+	});
+
+	test('読み始めが日本語の文字の途中に落ちても、番号は記録全体を読んだときと同じ', async () => {
+		const roots = { claudeConfigDir: join(root, 'claude'), codexHomes: [] };
+		const folder = join(root, 'claude', 'projects', '-bots-bot-4');
+		await fs.mkdir(folder, { recursive: true });
+		const file = join(folder, `${CLAUDE_ID}.jsonl`);
+		const lines = Array.from({ length: 6 }, (_, index) => claudeLine(index % 2 === 0 ? 'user' : 'assistant', `日本語の発言${index}`));
+		const text = lines.join('\n') + '\n';
+		await fs.writeFile(file, text);
+		// 2 行目の「本」（3 バイト）の 2 バイト目から読み始める
+		const secondLine = Buffer.byteLength(lines[0] + '\n');
+		const cutAt = secondLine + Buffer.from(lines[1]).indexOf(Buffer.from('本')) + 1;
+		const record = { agent: 'claude', sessionId: CLAUDE_ID };
+		const revs = (chat: Awaited<ReturnType<ParadisBotChatHistoryReader['read']>>) => (chat?.messages ?? []).map(message => `${message.rev} ${message.text}`);
+		const whole = revs(await new ParadisBotChatHistoryReader(Buffer.byteLength(text) + 10).read(record, roots));
+		const cut = revs(await new ParadisBotChatHistoryReader(Buffer.byteLength(text) - cutAt).read(record, roots));
+		assert.deepStrictEqual(cut, whole.slice(2));
 	});
 });

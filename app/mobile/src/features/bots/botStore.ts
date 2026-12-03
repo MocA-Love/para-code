@@ -12,6 +12,10 @@ import { create } from 'zustand';
 import { sendPcRequest } from '../../appState.js';
 import { PcReplyError } from '../../store.js';
 import {
+	botChatAnswerRequest,
+	botChatRequest,
+	botChatSame,
+	botChatSendRequest,
 	botFileReadRequest,
 	botFileWriteRequest,
 	botItemActRequest,
@@ -23,6 +27,9 @@ import {
 	botSuggestionsRequest,
 	botUpdateRequest,
 	newBotOpId,
+	parseBotChatAnswerReply,
+	parseBotChatReply,
+	parseBotChatSendReply,
 	parseBotFileReply,
 	parseBotItemActReply,
 	parseBotItemReply,
@@ -31,6 +38,9 @@ import {
 	parseBotSuggestionsReply,
 	parseBotUpdateReply,
 	type BotChanges,
+	type BotChat,
+	type BotChatCard,
+	type BotChatCardAnswer,
 	type BotFile,
 	type BotItemAction,
 	type BotItemPage,
@@ -42,6 +52,8 @@ import {
 
 const READ_TIMEOUT_MS = 10_000;
 const WRITE_TIMEOUT_MS = 15_000;
+/** 会話へ送る待ち時間（眠っていれば PC がシェルのプロンプトとエージェントの起動を待ってから返す）。 */
+const CHAT_SEND_TIMEOUT_MS = 60_000;
 
 /** 送った結果。断られたら `code`（PC の要求の断り）。 */
 export type BotResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string | undefined };
@@ -56,9 +68,11 @@ interface BotPageState {
 	readonly files: Readonly<Record<string, string>>;
 	/** `pcId\0botId` ごとの、項目の一覧を最後に取りに行って取れなかった印（取れたら外す）。 */
 	readonly failed: Readonly<Record<string, true>>;
+	/** `pcId\0botId` ごとの会話（`bots.chat.v1`）。 */
+	readonly chats: Readonly<Record<string, BotChat>>;
 }
 
-export const useBotPages = create<BotPageState>(() => ({ items: {}, suggestions: {}, pages: {}, files: {}, failed: {} }));
+export const useBotPages = create<BotPageState>(() => ({ items: {}, suggestions: {}, pages: {}, files: {}, failed: {}, chats: {} }));
 
 export function botKey(pcId: string, botId: string): string {
 	return `${pcId}\u0000${botId}`;
@@ -180,6 +194,41 @@ export function openBotOnPc(pcId: string, botId: string, opId: string = newBotOp
 		const input = reply as { ok?: unknown; duplicate?: unknown } | undefined;
 		return input?.ok === true || input?.duplicate === true ? true : undefined;
 	});
+}
+
+/** 会話を読み直す（`bots.chat.v1`）。取れなければ前の値のまま。 */
+export async function refreshBotChat(pcId: string, botId: string): Promise<BotResult<BotChat>> {
+	const result = await call(pcId, botChatRequest(botId), READ_TIMEOUT_MS, parseBotChatReply);
+	// 中身が同じなら置き換えない（作業中の読み直しのたびに全部の吹き出しを描き直さない）
+	if (result.ok && !botChatSame(useBotPages.getState().chats[botKey(pcId, botId)], result.value)) {
+		put('chats', botKey(pcId, botId), result.value);
+	}
+	return result;
+}
+
+/**
+ * 会話へ文を送る（眠っていれば PC の窓を前に出さずに裏で起こす）。押し直しで 2 回送らないよう、呼ぶ側は同じ文の再送に
+ * 同じ `opId` を使う。当たったら会話を読み直す。
+ */
+export async function sendBotChat(pcId: string, botId: string, text: string, opId: string): Promise<BotResult<'sent' | 'started'>> {
+	const result = await call(pcId, botChatSendRequest(opId, botId, text), CHAT_SEND_TIMEOUT_MS, parseBotChatSendReply);
+	if (result.ok) {
+		void refreshBotChat(pcId, botId);
+	}
+	return result;
+}
+
+/**
+ * 構造化した会話のカードに答える（`bots.chat.cards.v1`）。PC の窓で答えるのと同じ口へ渡る。押し直しで 2 回当てないよう、呼ぶ側は
+ * 同じ答えの再送に同じ `opId` を使う。当たっても断られても（`gone` はほかで答えた・会話が終わった）会話を読み直し、カードを
+ * 今の様子にする。
+ */
+export async function answerBotChatCard(pcId: string, botId: string, card: Pick<BotChatCard, 'chat' | 'id'>, answer: BotChatCardAnswer, opId: string): Promise<BotResult<'answered'>> {
+	const result = await call(pcId, botChatAnswerRequest(opId, botId, card, answer), WRITE_TIMEOUT_MS, parseBotChatAnswerReply);
+	if (result.ok || result.code !== undefined) {
+		void refreshBotChat(pcId, botId);
+	}
+	return result;
 }
 
 /**

@@ -8,14 +8,14 @@
 
 import { URI } from '../../../../base/common/uri.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
 import { autorun, IObservable, observableSignalFromEvent } from '../../../../base/common/observable.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { SCMViewService } from '../../../../workbench/contrib/scm/browser/scmViewService.js';
-import { ISCMMenus, ISCMRepository, ISCMRepositorySelectionMode, ISCMRepositorySortKey, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent } from '../../../../workbench/contrib/scm/common/scm.js';
+import { ISCMMenus, ISCMRepository, ISCMRepositoryNotice, ISCMRepositorySelectionMode, ISCMRepositorySortKey, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent } from '../../../../workbench/contrib/scm/common/scm.js';
 import { PARADIS_SCM_SCOPE_SETTING_ID, paradisIsScmRootInScope } from '../common/paradisScmScope.js';
 
 /**
@@ -252,6 +252,12 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 	get selectionModeConfig(): IObservable<ISCMRepositorySelectionMode> { return this._inner.selectionModeConfig; }
 	get explorerEnabledConfig(): IObservable<boolean> { return this._inner.explorerEnabledConfig; }
 	get graphShowIncomingChangesConfig(): IObservable<boolean> { return this._inner.graphShowIncomingChangesConfig; }
+
+	// Added to ISCMViewService in 1.149; passed through like the other members
+	getRepositoryNotice(repository: ISCMRepository): IObservable<ISCMRepositoryNotice | undefined> { return this._inner.getRepositoryNotice(repository); }
+	setRepositoryNotice(repository: ISCMRepository, notice: ISCMRepositoryNotice): IDisposable { return this._inner.setRepositoryNotice(repository, notice); }
+	get showStructuralDiff(): IObservable<boolean> { return this._inner.showStructuralDiff; }
+	setShowStructuralDiff(show: boolean): void { this._inner.setShowStructuralDiff(show); }
 	get graphShowOutgoingChangesConfig(): IObservable<boolean> { return this._inner.graphShowOutgoingChangesConfig; }
 	get didFinishLoadingRepositories(): IObservable<boolean> { return this._inner.didFinishLoadingRepositories; }
 	get activeRepository(): IObservable<{ repository: ISCMRepository; pinned: boolean } | undefined> { return this._inner.activeRepository; }

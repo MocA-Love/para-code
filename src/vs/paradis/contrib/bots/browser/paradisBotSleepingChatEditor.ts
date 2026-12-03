@@ -30,7 +30,7 @@ import { EditorPane } from '../../../../workbench/browser/parts/editor/editorPan
 import { IEditorOpenContext, IUntypedEditorInput } from '../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../workbench/common/editor/editorInput.js';
 import { IEditorGroup } from '../../../../workbench/services/editor/common/editorGroupsService.js';
-import { IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentChatSource, IParadisAgentChatView } from '../../agentChat/common/paradisAgentChat.js';
+import { IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatSource, IParadisAgentChatView } from '../../agentChat/common/paradisAgentChat.js';
 import type { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
 import { ParadisAgentChatSendKey } from '../../agentChat/browser/paradisAgentChatComposer.js';
 import { IParadisAgentChatPersona } from '../../agentChat/browser/paradisAgentChatService.js';
@@ -39,6 +39,7 @@ import { IParadisAgentChatCardStates, IParadisAgentChatViewHost, ParadisAgentCha
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisBotSleepingChat, IParadisBotsService } from '../common/paradisBotsApi.js';
 import { PARADIS_BOTS_OPEN_COMMAND } from '../common/paradisBotsBandModel.js';
+import { paradisStructuredQuestionAnswers } from '../common/paradisBotStructuredAnswers.js';
 import { IParadisBotPageSleepingHost, ParadisBotPage, paradisBotPageFactoryGeneration, paradisCreateBotPage } from './paradisBotPage.js';
 import { PARADIS_BOT_TAB_FACE_ICON, paradisBotTabFaceClasses } from './paradisBotTabLabel.js';
 import { IParadisBotChatPersona, paradisBotChatPersona } from './paradisBotChatPersona.js';
@@ -61,36 +62,7 @@ export function paradisSleepingChatView(token: string, chat: IParadisBotSleeping
 	return { token, agent: chat.agent, epoch: 'sleeping', rev: chat.messages.length, reset: true, messages: chat.messages, ...(chat.truncated ? { truncated: true } : {}), live: null, interaction: null, busy: false };
 }
 
-/**
- * 構造化した会話の質問への答え（吹き出しの部品の形）を、質問の文 → 答えの文にする（AskUserQuestion の `answers`）。選択肢は
- * その文言、複数選択は「, 」でつなぎ、自分で書いた答えはその文。質問と答えの数が合わない・選択肢の番号が範囲の外なら
- * undefined（送らない）。
- */
-export function paradisStructuredQuestionAnswers(questions: readonly Pick<IParadisAgentChatMessage, 'text' | 'options'>[], answers: readonly ParadisAgentQuestionAnswer[]): Record<string, string> | undefined {
-	if (questions.length === 0 || questions.length !== answers.length) {
-		return undefined;
-	}
-	const result: Record<string, string> = {};
-	for (let index = 0; index < questions.length; index++) {
-		const question = questions[index];
-		const answer = answers[index];
-		const labels = question.options?.map(option => option.label) ?? [];
-		let value: string | undefined;
-		if (answer.kind === 'option') {
-			value = labels[answer.index];
-		} else if (answer.kind === 'multi') {
-			const picked = answer.indices.map(choice => labels[choice]);
-			value = picked.length > 0 && picked.every(label => label !== undefined) ? picked.join(', ') : undefined;
-		} else {
-			value = answer.text.trim().length > 0 ? answer.text : undefined;
-		}
-		if (value === undefined) {
-			return undefined;
-		}
-		result[question.text] = value;
-	}
-	return result;
-}
+export { paradisStructuredQuestionAnswers } from '../common/paradisBotStructuredAnswers.js';
 
 /** 眠った会話の案内（読めないときだけ。話しかければ起きるので、入力欄は止めない）。 */
 export function paradisSleepingChatGuide(chat: IParadisBotSleepingChat | undefined): IParadisAgentChatGuide | undefined {

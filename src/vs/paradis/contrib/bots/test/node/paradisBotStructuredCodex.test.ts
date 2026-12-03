@@ -196,7 +196,7 @@ suite('Paradis bot structured Codex chats', () => {
 			idleCheckMs: 60 * 60_000,
 			now: () => clock.now,
 		}, new NullLogService()));
-		return { clock, settings, panes, requests, published, service, botId, children, spawned, groupSignals, chats, consentFile };
+		return { clock, settings, panes, requests, published, service, botId, children, spawned, groupSignals, chats, consentFile, dir, humanAsk };
 	}
 
 	const flush = async () => {
@@ -546,6 +546,56 @@ suite('Paradis bot structured Codex chats', () => {
 			switchedBackOn: false,
 			consentFile: { version: 1, defaultAgents: [], bots: [] },
 		});
+	});
+
+	test('同意を外す記録を書けなくても手元では外したまま使わない。古い記録のまま起動し直しても、付け合わせで記録を揃える（#1300 のレビュー LOW-1）', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables);
+		const before = h.chats.selected(h.botId);
+		const write = h.consentFile.write;
+		h.consentFile.write = async () => { throw new Error('disk full'); };
+		// スイッチを入れていた Bot のエージェントを変えた（同意の取り消しを書けない）
+		assert.ok((await h.service.updateBot(h.botId, { agent: 'claude' })).ok);
+		await flush();
+		const afterChange = { selected: h.chats.selected(h.botId), field: h.service.getBot(h.botId)?.structuredChat, file: h.consentFile.state.bots };
+		// 欄だけを外から true に戻しても、手元の同意は外れたまま
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		await flush();
+		const fieldBackOn = h.chats.selected(h.botId);
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: null })).ok);
+		await flush();
+		// 書けないまま閉じ、古い記録（この Bot の同意が残っている）で起動し直す
+		h.consentFile.write = write;
+		const restarted = disposables.add(new ParadisBotsService(createParadisBotsFile(join(h.dir, 'data')), createParadisBotItemsFile(join(h.dir, 'data')), h.humanAsk, new NullLogService(), {
+			now: () => h.clock.now, enabled: () => true, homes: new ParadisBotHomes(join(h.dir, 'bots')), structuredChatAvailable: () => true, structuredConsentFile: h.consentFile,
+		}));
+		await restarted.ready;
+		const staleOnDisk = [...h.consentFile.state.bots];
+		await restarted.reconcileStructuredChatConsent({ startup: true });
+		assert.deepStrictEqual({ before, afterChange, fieldBackOn, staleOnDisk, reconciled: h.consentFile.state.bots }, {
+			before: true,
+			afterChange: { selected: false, field: undefined, file: [h.botId] },
+			fieldBackOn: false,
+			staleOnDisk: [h.botId],
+			reconciled: [],
+		});
+	});
+
+	test('承認を書いている最中にスイッチを切っても、書き終わった承認が残らない', async () => {
+		const disposables = store.add(new DisposableStore());
+		const h = await harness(disposables, { structured: false });
+		const write = h.consentFile.write;
+		let release!: () => void;
+		const held = new Promise<void>(resolve => { release = resolve; });
+		h.consentFile.write = async function (this: typeof h.consentFile, state: IParadisBotStructuredConsentState) { await held; return write.call(this, state); };
+		const granting = h.service.grantStructuredChatBotConsent(h.botId);
+		await flush();
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: false })).ok);
+		release();
+		await granting;
+		await flush();
+		assert.ok((await h.service.updateBot(h.botId, { structuredChat: true })).ok);
+		assert.deepStrictEqual({ selected: h.chats.selected(h.botId), file: h.consentFile.state.bots }, { selected: false, file: [] });
 	});
 
 	test('既定の値の読み方と、Bot ごとの欄・既定から決める値', () => {
