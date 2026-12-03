@@ -28,7 +28,6 @@ import {
 	paradisParseAgentIdeCall,
 } from '../../common/paradisAgentIde.js';
 import { PARADIS_AGENT_IDE_SKILL_CONTENT, paradisAgentIdeGuide } from '../../common/paradisAgentIdeGuide.js';
-import { paradisAgentIdeNotificationText } from '../../common/paradisAgentIdeNotificationText.js';
 import { paradisAgentChoiceMenu } from '../../common/paradisAgentChoiceMenu.js';
 import { paradisAgentStartupScreenState, paradisTrustDialogCursor } from '../../common/paradisAgentStartupScreen.js';
 
@@ -169,7 +168,6 @@ suite('paradisAgentIde (common)', () => {
 			authorityFromHome: show(paradisAgentIdeFolderUri('vscode-remote://SSH-REMOTE+box/srv/repo', remote, false)),
 			root: show(paradisAgentIdeFolderUri('/', local, false)),
 			homeFolder: show(paradisAgentIdeFolderUri('/Users/example/', local, false)),
-			notification: paradisAgentIdeNotificationText('[OK](command:workbench.action.reloadWindow)'),
 		}, {
 			local: 'file:///work/tools',
 			localPath: '/work/tools',
@@ -185,7 +183,6 @@ suite('paradisAgentIde (common)', () => {
 			authorityFromHome: 'vscode-remote://ssh-remote%2Bbox/srv/repo',
 			root: 'error: "/" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.',
 			homeFolder: 'error: "/Users/example/" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.',
-			notification: '\uff3bOK\uff3d(command:workbench.action.reloadWindow)',
 		});
 	});
 
