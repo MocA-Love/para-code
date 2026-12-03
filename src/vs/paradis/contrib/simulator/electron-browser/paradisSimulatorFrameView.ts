@@ -28,7 +28,7 @@ import { Emitter } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { localize } from '../../../../nls.js';
 import { IParadisSimulatorScreenConfig, ParadisSimulatorInput, ParadisSimulatorStreamEvent } from '../common/paradisSimulator.js';
-import { IParadisSimulatorDisplayGeometry, IParadisSimulatorSize, ParadisSimulatorTouchEdge, paradisSimulatorDisplayGeometry, paradisSimulatorFitSize, paradisSimulatorHidUsage, paradisSimulatorPointFromClient, paradisSimulatorRawPoint, paradisSimulatorShouldSendKey, paradisSimulatorTouchEdge } from '../common/paradisSimulatorInput.js';
+import { IParadisSimulatorDisplayGeometry, IParadisSimulatorSize, ParadisSimulatorTouchEdge, paradisSimulatorDisplayGeometry, paradisSimulatorFitSize, PARADIS_SIMULATOR_INPUT_SWITCH_KEYS, paradisSimulatorHidUsage, paradisSimulatorIsInputSwitchChord, paradisSimulatorIsTapOnlyKey, paradisSimulatorPointFromClient, paradisSimulatorRawPoint, paradisSimulatorShouldSendKey, paradisSimulatorTouchEdge, paradisSimulatorWithinDeadline } from '../common/paradisSimulatorInput.js';
 import { IParadisSimulatorClient } from './paradisSimulatorClient.js';
 
 const $ = dom.$;
@@ -128,6 +128,8 @@ export class ParadisSimulatorFrameView extends Disposable {
 	readonly onDidFail = this._onDidFail.event;
 
 	private readonly _pressedKeys = new Map<string, number>();
+	/** キーを送る列（{@link _sendKeys}）。 */
+	private _keyQueue: Promise<void> = Promise.resolve();
 	private _pointerId: number | undefined;
 	private _pendingMove: { readonly x: number; readonly y: number } | undefined;
 	private _moveScheduled = false;
@@ -151,6 +153,8 @@ export class ParadisSimulatorFrameView extends Disposable {
 		this._registerPointer();
 		this._registerKeys();
 		this._register(toDisposable(() => {
+			// タブを閉じる・別の端末へ替えるときに押したままのキーを端末で離す（列の後ろに並ぶので、先の押す操作より後に届く）
+			this._releaseKeys();
 			this._releaseUrls();
 			// 同じエディタのペインで別のタブを映すときに、前の画面の場所が残らないように
 			this.element.remove();
@@ -400,16 +404,31 @@ export class ParadisSimulatorFrameView extends Disposable {
 				}
 				this._lastEscapeAt = now;
 			}
+			if (paradisSimulatorIsInputSwitchChord(event)) {
+				event.preventDefault();
+				event.stopPropagation();
+				if (!event.repeat) {
+					void this.sendInputSwitch();
+				}
+				return;
+			}
 			if (!paradisSimulatorShouldSendKey(event)) {
 				return;
 			}
 			event.preventDefault();
 			event.stopPropagation();
 			const usage = paradisSimulatorHidUsage(event.code)!;
-			if (!event.repeat) {
+			if (paradisSimulatorIsTapOnlyKey(event.code)) {
+				if (!event.repeat) {
+					void this._sendKeys([{ type: 'down', usage }, { type: 'up', usage }]);
+				}
+				return;
+			}
+			// 繰り返しでも記録が無ければ記録する（Control を先に離した Space の繰り返しなど。記録が無いと keyup で離せない）
+			if (!event.repeat || !this._pressedKeys.has(event.code)) {
 				this._pressedKeys.set(event.code, usage);
 			}
-			this._send({ kind: 'key', type: 'down', usage });
+			void this._sendKeys([{ type: 'down', usage }]);
 		}));
 		this._register(dom.addDisposableListener(this.element, dom.EventType.KEY_UP, (event: KeyboardEvent) => {
 			const usage = this._pressedKeys.get(event.code);
@@ -419,15 +438,53 @@ export class ParadisSimulatorFrameView extends Disposable {
 			event.preventDefault();
 			event.stopPropagation();
 			this._pressedKeys.delete(event.code);
-			this._send({ kind: 'key', type: 'up', usage });
+			void this._sendKeys([{ type: 'up', usage }]);
 		}));
 		// フォーカスが外れたら押したままのキーを離す（Command+Tab などで keyup が来ないため）
 		this._register(dom.addDisposableListener(this.element, dom.EventType.BLUR, () => this._releaseKeys()));
 	}
 
+	/**
+	 * 端末の入力の切り替え（Control+Space）を送る。見出しの「入力の切り替え」ボタンと、ページに届いた Control+Space が使う。
+	 */
+	sendInputSwitch(): Promise<void> {
+		return this._sendKeys(PARADIS_SIMULATOR_INPUT_SWITCH_KEYS);
+	}
+
+	/**
+	 * キーを 1 本の列に並べて、前のキーが届いてから次を送る。順番が入れ替わると、Control+Space の直後に打った
+	 * 文字が Control 付きで届いたり、押して離すが逆になって端末で押したままになったりするため。
+	 */
+	private _sendKeys(keys: readonly { readonly type: 'down' | 'up'; readonly usage: number }[]): Promise<void> {
+		this._keyQueue = this._keyQueue.then(async () => {
+			const send = (type: 'down' | 'up', usage: number) => paradisSimulatorWithinDeadline(this._client.sendInput(this._udid, { kind: 'key', type, usage }));
+			// 同じ並びの中で離すキー（入力の切り替えの Control、かな・英数）。途中で失敗したら離すだけは送り、押したままにしない
+			const releasedHere = new Set(keys.filter(key => key.type === 'up').map(key => key.usage));
+			const held: number[] = [];
+			try {
+				for (const key of keys) {
+					if (key.type === 'down' && releasedHere.has(key.usage)) {
+						held.push(key.usage);
+					}
+					await send(key.type, key.usage);
+					const index = key.type === 'up' ? held.indexOf(key.usage) : -1;
+					if (index >= 0) {
+						held.splice(index, 1);
+					}
+				}
+			} catch (error) {
+				for (const usage of held.reverse()) {
+					await send('up', usage).catch(() => undefined);
+				}
+				this._onDidFail.fire(error instanceof Error ? error : new Error(String(error)));
+			}
+		});
+		return this._keyQueue;
+	}
+
 	private _releaseKeys(): void {
 		for (const usage of this._pressedKeys.values()) {
-			this._send({ kind: 'key', type: 'up', usage });
+			void this._sendKeys([{ type: 'up', usage }]);
 		}
 		this._pressedKeys.clear();
 	}

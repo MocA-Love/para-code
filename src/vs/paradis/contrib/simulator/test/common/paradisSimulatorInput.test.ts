@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisPickSimctlDisplay, paradisSimulatorTextPlan, paradisSimulatorDuoPanel, paradisSimulatorIsFoldable, paradisSimulatorDisplayGeometry, paradisSimulatorKeystrokes, paradisSimulatorStallReason, paradisSimulatorStallRetryDelay, paradisSimulatorFitSize, paradisSimulatorHidUsage, paradisSimulatorNextOrientation, paradisSimulatorPointFromClient, paradisSimulatorRawPoint, paradisSimulatorShouldSendKey, paradisSimulatorTouchEdge } from '../../common/paradisSimulatorInput.js';
+import { paradisPickSimctlDisplay, paradisSimulatorTextPlan, paradisSimulatorDuoPanel, paradisSimulatorIsFoldable, paradisSimulatorDisplayGeometry, paradisSimulatorKeystrokes, paradisSimulatorStallReason, paradisSimulatorStallRetryDelay, paradisSimulatorFitSize, paradisSimulatorHidUsage, paradisSimulatorIsInputSwitchChord, paradisSimulatorIsTapOnlyKey, paradisSimulatorNextOrientation, paradisSimulatorPointFromClient, paradisSimulatorRawPoint, paradisSimulatorShouldSendKey, paradisSimulatorTouchEdge } from '../../common/paradisSimulatorInput.js';
 
 suite('Paradis simulator: human input', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -43,12 +43,21 @@ suite('Paradis simulator: human input', () => {
 	test('maps keys to HID usages and keeps shortcuts for Para Code', () => {
 		const key = (code: string, extra: Partial<{ metaKey: boolean; ctrlKey: boolean; isComposing: boolean }> = {}) => paradisSimulatorShouldSendKey({ code, metaKey: false, ctrlKey: false, isComposing: false, ...extra });
 		assert.deepStrictEqual({
-			usages: ['KeyA', 'KeyZ', 'Digit1', 'Digit0', 'Enter', 'Backspace', 'Space', 'ArrowUp', 'ShiftLeft', 'F13'].map(paradisSimulatorHidUsage),
+			usages: ['KeyA', 'KeyZ', 'Digit1', 'Digit0', 'Enter', 'Backspace', 'Space', 'ArrowUp', 'ShiftLeft', 'Lang1', 'Lang2', 'F13'].map(paradisSimulatorHidUsage),
 			send: [key('KeyA'), key('KeyW', { metaKey: true }), key('KeyC', { ctrlKey: true }), key('KeyA', { isComposing: true }), key('F13')],
 		}, {
-			usages: [0x04, 0x1d, 0x1e, 0x27, 0x28, 0x2a, 0x2c, 0x52, 0xe1, undefined],
+			usages: [0x04, 0x1d, 0x1e, 0x27, 0x28, 0x2a, 0x2c, 0x52, 0xe1, 0x90, 0x91, undefined],
 			send: [true, false, false, false, false],
 		});
+	});
+
+	// Control+Space だけを端末の入力の切り替えにし、Command・Option を足したものは Para Code に残す
+	test('treats only Control+Space as the input switch of the device', () => {
+		const chord = (code: string, extra: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => paradisSimulatorIsInputSwitchChord({ code, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, ...extra });
+		assert.deepStrictEqual(
+			[chord('Space'), chord('Space', { ctrlKey: false }), chord('Space', { metaKey: true }), chord('Space', { altKey: true }), chord('Space', { shiftKey: true }), chord('KeyA'), paradisSimulatorIsTapOnlyKey('Lang1'), paradisSimulatorIsTapOnlyKey('Space')],
+			[true, false, false, false, false, false, true, false],
+		);
 	});
 
 	// serve-sim の参照のクライアント（src/client/simulator/orientation.ts）と同じ: 生の映像が縦のまま横に回したときと 180° だけ CSS で回し、

@@ -154,7 +154,7 @@ export class ParadisSimulatorEditor extends EditorPane {
 	private _deviceHub: HTMLElement | undefined;
 	private _stage: HTMLElement | undefined;
 	private _bar: HTMLElement | undefined;
-	private readonly _buttons: { rotate?: ParadisButton; home?: ParadisButton; save?: ParadisButton; power?: ParadisButton } = {};
+	private readonly _buttons: { rotate?: ParadisButton; home?: ParadisButton; inputSwitch?: ParadisButton; save?: ParadisButton; power?: ParadisButton } = {};
 	/** 見出しの「ペインに渡す」ボタン（内蔵ブラウザの共有のボタンと同じ形。q.html Q688）。 */
 	private _share: ParadisSimulatorShareButton | undefined;
 
@@ -193,13 +193,14 @@ export class ParadisSimulatorEditor extends EditorPane {
 		this._keyHint.id = `paradis-simulator-key-hint-${generateUuid()}`;
 		const actions = dom.append(this._bar, $('.paradis-simulator-actions'));
 		this._share = this._register(this._instantiationService.createInstance(ParadisSimulatorShareButton, actions));
-		const button = (label: string, run: () => Promise<void>) => {
-			const created = this._register(new ParadisButton(actions, { kind: 'secondary', small: true, label, title: label }));
+		const button = (label: string, run: () => Promise<void>, title = label) => {
+			const created = this._register(new ParadisButton(actions, { kind: 'secondary', small: true, label, title }));
 			this._register(created.onDidClick(() => void run().catch(error => this._notificationService.error(localize('paradis.simulator.actionFailed', "シミュレータの操作に失敗しました: {0}", errorMessage(error))))));
 			return created;
 		};
 		this._buttons.rotate = button(localize('paradis.simulator.rotate', "回転"), () => this._rotate());
 		this._buttons.home = button(localize('paradis.simulator.home', "ホーム"), () => this._press('home'));
+		this._buttons.inputSwitch = button(localize('paradis.simulator.inputSwitch', "入力の切り替え"), () => this._switchInput(), localize('paradis.simulator.inputSwitchTitle', "端末のキーボードの入力（日本語・英字など）を切り替えます（Control+Space を送ります）"));
 		this._buttons.save = button(localize('paradis.simulator.save', "保存"), () => this._saveScreenshot());
 		this._buttons.power = button(localize('paradis.simulator.shutdown', "停止"), () => this._togglePower());
 
@@ -562,7 +563,7 @@ export class ParadisSimulatorEditor extends EditorPane {
 		}
 		this._subtitle.textContent = session?.device?.runtime ?? '';
 		const booted = !!session?.booted;
-		for (const key of ['rotate', 'home', 'save'] as const) {
+		for (const key of ['rotate', 'home', 'inputSwitch', 'save'] as const) {
 			this._buttons[key]!.enabled = booted;
 		}
 		const power = this._buttons.power!;
@@ -598,6 +599,13 @@ export class ParadisSimulatorEditor extends EditorPane {
 	private async _press(button: string): Promise<void> {
 		const session = this._requireBooted();
 		await this._client.sendInput(session.input.udid, { kind: 'button', button });
+	}
+
+	/** 端末の入力の切り替えを送り、続けて打てるよう映像の枠へフォーカスを戻す。 */
+	private async _switchInput(): Promise<void> {
+		const session = this._requireBooted();
+		await session.frameView.sendInputSwitch();
+		session.frameView.focus();
 	}
 
 	private async _saveScreenshot(): Promise<void> {

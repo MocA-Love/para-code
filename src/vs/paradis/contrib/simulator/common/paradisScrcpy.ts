@@ -15,6 +15,7 @@
 //  - 操作のソケット: 先頭の 1 バイトが種類（app/src/control_msg.c の sc_control_msg_serialize と同じ並び）
 
 import { VSBuffer } from '../../../../base/common/buffer.js';
+import { paradisSimulatorIsTapOnlyKey } from './paradisSimulatorInput.js';
 
 /** 同梱する scrcpy-server の版（`build/paradis/simulator/vendorScrcpy.ts` と合わせる）。 */
 export const PARADIS_SCRCPY_VERSION = '5.0.1';
@@ -205,6 +206,11 @@ export function paradisScrcpyKeycode(down: boolean, keycode: number, metaState =
 	return bytes;
 }
 
+/** {@link paradisScrcpyKeycode} で作った「離す」のメッセージか。 */
+export function paradisScrcpyIsKeyUp(message: Uint8Array): boolean {
+	return message.length === 14 && message[0] === ParadisScrcpyControlType.InjectKeycode && message[1] === 1;
+}
+
 const MAX_TEXT_BYTES = 300;
 
 /** 文字を打つ（scrcpy の INJECT_TEXT。300 バイトまで。それより長ければ呼ぶ側で分ける）。 */
@@ -341,7 +347,14 @@ export function paradisH264CodecString(annexB: Uint8Array): string | undefined {
 const ANDROID_KEYCODE_BY_CODE: { readonly [code: string]: number } = {
 	Enter: 66, NumpadEnter: 66, Backspace: 67, Delete: 112, Tab: 61, Escape: 111,
 	ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Home: 122, End: 123, PageUp: 92, PageDown: 93,
+	// JIS のかな（KEYCODE_KANA）と英数（KEYCODE_EISU）。端末側の IME が入力のモードを切り替える
+	Lang1: 218, Lang2: 212,
 };
+
+/** Control+Space（端末の入力の切り替え）で送る keycode と metaState（KEYCODE_CTRL_LEFT・KEYCODE_SPACE、META_CTRL_ON | META_CTRL_LEFT_ON）。 */
+const ANDROID_KEYCODE_CTRL_LEFT = 113;
+const ANDROID_KEYCODE_SPACE = 62;
+const ANDROID_META_CTRL = 0x1000 | 0x2000;
 
 export function paradisAndroidKeycodeForCode(code: string): number | undefined {
 	return Object.prototype.hasOwnProperty.call(ANDROID_KEYCODE_BY_CODE, code) ? ANDROID_KEYCODE_BY_CODE[code] : undefined;
@@ -351,7 +364,9 @@ export function paradisAndroidKeycodeForCode(code: string): number | undefined {
 export type ParadisAndroidInput =
 	| { readonly kind: 'touch'; readonly phase: 'begin' | 'move' | 'end'; readonly x: number; readonly y: number }
 	| { readonly kind: 'key'; readonly down: boolean; readonly code: string; readonly key: string }
-	| { readonly kind: 'button'; readonly button: string };
+	| { readonly kind: 'button'; readonly button: string }
+	/** 端末の入力の切り替え（Control+Space を押して離す）。 */
+	| { readonly kind: 'inputSwitch' };
 
 /**
  * ペインの入力を確かめて scrcpy の操作のメッセージにする。`size` は今の映像の大きさ。送るものが無ければ空。
@@ -374,12 +389,23 @@ export function paradisAndroidInputMessages(input: unknown, size: { readonly wid
 				break;
 			}
 			const keycode = paradisAndroidKeycodeForCode(record.code);
+			if (keycode !== undefined && paradisSimulatorIsTapOnlyKey(record.code)) {
+				// かな・英数は押したときに押して離すをまとめて送る（macOS では keyup が来ないことがある）
+				return record.down ? [paradisScrcpyKeycode(true, keycode), paradisScrcpyKeycode(false, keycode)] : [];
+			}
 			if (keycode !== undefined) {
 				return [paradisScrcpyKeycode(record.down, keycode)];
 			}
 			// 文字のキーは押したときに文字として送る（配列や IME の違いを端末側に任せない）
 			return record.down && [...record.key].length === 1 ? [paradisScrcpyText(record.key)] : [];
 		}
+		case 'inputSwitch':
+			return [
+				paradisScrcpyKeycode(true, ANDROID_KEYCODE_CTRL_LEFT, ANDROID_META_CTRL),
+				paradisScrcpyKeycode(true, ANDROID_KEYCODE_SPACE, ANDROID_META_CTRL),
+				paradisScrcpyKeycode(false, ANDROID_KEYCODE_SPACE, ANDROID_META_CTRL),
+				paradisScrcpyKeycode(false, ANDROID_KEYCODE_CTRL_LEFT),
+			];
 		case 'button': {
 			const keycode = typeof record.button === 'string' ? keycodeOfButton(record.button) : undefined;
 			if (keycode === undefined) {

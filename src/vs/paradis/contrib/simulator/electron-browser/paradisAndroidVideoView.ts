@@ -22,7 +22,7 @@ import { Emitter } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { localize } from '../../../../nls.js';
 import { ParadisAndroidInput, ParadisAndroidVideoWire, paradisH264CodecString } from '../common/paradisScrcpy.js';
-import { IParadisSimulatorSize, paradisSimulatorFitSize, paradisSimulatorPointFromClient } from '../common/paradisSimulatorInput.js';
+import { IParadisSimulatorSize, paradisSimulatorFitSize, paradisSimulatorIsInputSwitchChord, paradisSimulatorIsTapOnlyKey, paradisSimulatorPointFromClient, paradisSimulatorWithinDeadline } from '../common/paradisSimulatorInput.js';
 import { IParadisSimulatorClient } from './paradisSimulatorClient.js';
 import { PARADIS_SIMULATOR_DOUBLE_ESCAPE_MS, PARADIS_SIMULATOR_STALL_MS } from './paradisSimulatorFrameView.js';
 
@@ -61,6 +61,8 @@ export class ParadisAndroidVideoView extends Disposable {
 	private _pointerId: number | undefined;
 	/** 押したまま離していないキー（code → key）。フォーカスが外れたときなどに離す。 */
 	private readonly _pressedKeys = new Map<string, string>();
+	/** キーを送る列（{@link _send}）。 */
+	private _keyQueue: Promise<void> = Promise.resolve();
 	private _lastEscapeAt = 0;
 	private readonly _stall: RunOnceScheduler;
 
@@ -101,6 +103,8 @@ export class ParadisAndroidVideoView extends Disposable {
 		this._registerPointer();
 		this._registerKeys();
 		this._register(toDisposable(() => {
+			// タブを閉じる・別の端末へ替えるときに押したままのキーを端末で離す
+			this._releaseKeys();
 			this._closeDecoder();
 			this.element.remove();
 		}));
@@ -293,7 +297,14 @@ export class ParadisAndroidVideoView extends Disposable {
 	}
 
 	private _send(input: ParadisAndroidInput): void {
-		this._client.androidInput(this._serial, input).catch(error => this._onDidFail.fire(error instanceof Error ? error : new Error(String(error))));
+		const send = () => this._client.androidInput(this._serial, input).catch(error => this._onDidFail.fire(error instanceof Error ? error : new Error(String(error))));
+		if (input.kind === 'touch') {
+			void send();
+			return;
+		}
+		// キーは前のキーが届いてから送る（入力の切り替えの直後に打った文字が Control 付きで届かないように）。
+		// 1 つが返らないだけで後のキーが全部止まらないよう、期限を過ぎたら失敗として次へ進む
+		this._keyQueue = this._keyQueue.then(() => paradisSimulatorWithinDeadline(send()).then(() => undefined, error => this._onDidFail.fire(error instanceof Error ? error : new Error(String(error)))));
 	}
 
 	private _registerPointer(): void {
@@ -328,6 +339,14 @@ export class ParadisAndroidVideoView extends Disposable {
 
 	private _registerKeys(): void {
 		const onKey = (event: KeyboardEvent, down: boolean) => {
+			if (paradisSimulatorIsInputSwitchChord(event)) {
+				event.preventDefault();
+				event.stopPropagation();
+				if (down && !event.repeat) {
+					this.sendInputSwitch();
+				}
+				return;
+			}
 			if (event.metaKey || event.ctrlKey || event.isComposing) {
 				return;
 			}
@@ -345,6 +364,13 @@ export class ParadisAndroidVideoView extends Disposable {
 			}
 			event.preventDefault();
 			event.stopPropagation();
+			if (paradisSimulatorIsTapOnlyKey(event.code)) {
+				// かな・英数は keyup が来ないことがあるので、押したときだけ送る（押して離すは送る側でまとめる）
+				if (down && !event.repeat) {
+					this._send({ kind: 'key', down: true, code: event.code, key: event.key });
+				}
+				return;
+			}
 			if (down) {
 				this._pressedKeys.set(event.code, event.key);
 			} else {
@@ -356,6 +382,11 @@ export class ParadisAndroidVideoView extends Disposable {
 		this._register(dom.addDisposableListener(this.element, dom.EventType.KEY_UP, (event: KeyboardEvent) => onKey(event, false)));
 		// フォーカスが外れたら押したままのキーを離す（Command+Tab などで keyup が来ないため。iOS の枠と同じ）
 		this._register(dom.addDisposableListener(this.element, dom.EventType.BLUR, () => this._releaseKeys()));
+	}
+
+	/** 端末の入力の切り替え（Control+Space）を送る。見出しの「入力の切り替え」ボタンと、ページに届いた Control+Space が使う。 */
+	sendInputSwitch(): void {
+		this._send({ kind: 'inputSwitch' });
 	}
 
 	private _releaseKeys(): void {
