@@ -115,3 +115,41 @@ export class ParaBrowserViewCaptureNudge {
 		return true;
 	}
 }
+
+/**
+ * Runs the nudge of a view through upstream's capture gate (`BrowserViewCaptureGate.applyChange`), like the other changes
+ * to the view: while a capture enlarges the page beyond the view, toggling the view or a 1x1 capture would cut it short,
+ * so the nudge waits until that capture is done. At most one nudge waits. A nudge that never runs (the gate is disposed,
+ * or a change queued before it throws) stops blocking the next one after `maxWaitMs`, and a nudge that throws is dropped
+ * so it does not take the capture or the changes queued after it down with it.
+ */
+export class ParaBrowserViewGatedNudge {
+	private waitingSince: number | undefined;
+
+	constructor(
+		private readonly applyChange: (change: () => void) => void,
+		private readonly maxWaitMs: number,
+		private readonly now: () => number = Date.now,
+	) { }
+
+	/** @returns whether the nudge ran right away and drew the view. */
+	nudge(run: () => boolean): boolean {
+		const startedAt = this.now();
+		if (this.waitingSince !== undefined && startedAt - this.waitingSince < this.maxWaitMs) {
+			return false;
+		}
+		this.waitingSince = startedAt;
+		let nudged = false;
+		this.applyChange(() => {
+			if (this.waitingSince === startedAt) {
+				this.waitingSince = undefined;
+			}
+			try {
+				nudged = run();
+			} catch {
+				// best-effort keepalive: the next nudge tries again
+			}
+		});
+		return nudged;
+	}
+}

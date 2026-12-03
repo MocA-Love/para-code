@@ -643,7 +643,7 @@ export class ParadisBrowserProfilesService extends Disposable implements IParadi
 	 */
 	private _reserveDuplicateView(sourceViewId: string): string | undefined {
 		const profileId = this.getProfileForView(sourceViewId);
-		if (profileId === undefined || this._isWorkspaceUntrusted() || !this._profiles.some(profile => profile.id === profileId) || !this.canUseProfiles()) {
+		if (profileId === undefined || !this._profiles.some(profile => profile.id === profileId) || !this.canUseProfiles()) {
 			return undefined;
 		}
 		const options = paradisSessionOptionsFor(BrowserViewStorageScope.Profile, profileId);

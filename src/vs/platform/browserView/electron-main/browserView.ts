@@ -39,7 +39,7 @@ import { ParaBrowserViewScreenshotCapture } from './paraBrowserViewScreenshotCap
 // PARA-PATCH: import the fork's load watchdog, which fails loads that stall before the response ever begins instead of spinning forever (Para Code)
 import { paraInstallBrowserViewLoadWatchdog } from './paraBrowserViewLoadWatchdog.js';
 // PARA-PATCH: import the fork's capture nudge for shown views in undrawn windows (Para Browser MCP frame keepalive)
-import { ParaBrowserViewCaptureNudge } from './paraBrowserViewFrameNudge.js';
+import { ParaBrowserViewCaptureNudge, ParaBrowserViewGatedNudge } from './paraBrowserViewFrameNudge.js';
 import { paraNoteBrowserViewCapture } from './paraBrowserViewCaptureWatch.js'; // PARA-PATCH: capture notice for the fork's tab freezer (paraBrowserViewCaptureWatch.ts)
 // PARA-PATCH: import the fork's focus-request marker, so focus diagnostics can tell a Para Code focus from one the page took (Para Code browser focus diagnostics)
 import { paraNoteBrowserViewFocusRequest } from './paraBrowserViewFocusRequest.js';
@@ -706,22 +706,13 @@ export class BrowserView extends Disposable {
 	}
 
 	// PARA-PATCH: let a hidden agent-bound view (or a shown one in a minimized / background window) be drawn once so viz does not stall its BeginFrames; see ParaBrowserViewCaptureNudge.nudgeView in paraBrowserViewFrameNudge.ts (Para Browser MCP hidden-view frame keepalive)
-	// It goes through upstream's capture gate like the other changes to the view: while a full-page or document-rect capture
-	// enlarges the page, toggling the view or a 1x1 capture would cut it short, so the nudge waits for it (at most one waits)
+	// It goes through upstream's capture gate like the other changes to the view (ParaBrowserViewGatedNudge)
 	nudgeHiddenFrame(): boolean {
-		if (this._paraNudgeWaiting) {
-			return false;
-		}
-		let nudged = false;
-		this._paraNudgeWaiting = true;
-		this._captureGate.applyChange(() => {
-			this._paraNudgeWaiting = false;
-			nudged = this._paraCaptureNudge.nudgeView(this._view, !this._isDisposed && this._hasBeenLaidOut, this._currentWindow?.win ?? undefined);
-		});
-		return nudged;
+		return this._paraGatedNudge.nudge(() => this._paraCaptureNudge.nudgeView(this._view, !this._isDisposed && this._hasBeenLaidOut, this._currentWindow?.win ?? undefined));
 	}
 
-	private _paraNudgeWaiting = false;
+	// PARA-PATCH: the nudge waits for a capture that enlarges the page, at most one at a time (paraBrowserViewFrameNudge.ts)
+	private readonly _paraGatedNudge = new ParaBrowserViewGatedNudge(change => this._captureGate.applyChange(change), BrowserViewCaptureGate.MAX_WAIT_MS * 2);
 
 	// PARA-PATCH: per-view capture nudge state for nudgeHiddenFrame() above (Para Browser MCP frame keepalive)
 	private readonly _paraCaptureNudge = new ParaBrowserViewCaptureNudge();

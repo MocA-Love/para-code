@@ -228,6 +228,16 @@ suite('ParadisBrowserProfilesService', () => {
 		});
 	});
 
+	test('a tab whose profile was removed is duplicated in the default session', async () => {
+		const { service, openedViewIds } = createService();
+		const created = service.create('TEST', '#3fb950');
+		assert.ok(created.ok);
+		await service.openInProfile(created.profile.id, 'https://example.com/');
+		await service.remove(created.profile.id);
+
+		assert.strictEqual(paradisReserveBrowserViewDuplicate(openedViewIds[0]), undefined);
+	});
+
 	test('removing a profile drops its view mappings and clears its stored data in main', async () => {
 		const { service, storage, cleared, openedViewIds } = createService();
 		const created = service.create('TEST', '#3fb950');

@@ -7,7 +7,9 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
-import { PARA_BROWSER_VIEW_CAPTURE_NUDGE_DEADLINE_MS, ParaBrowserViewCaptureNudge, type IParaBrowserViewNudgeWindow } from '../../electron-main/paraBrowserViewFrameNudge.js';
+import { DeferredPromise } from '../../../../base/common/async.js';
+import { BrowserViewCaptureGate } from '../../common/browserViewCaptureGate.js';
+import { PARA_BROWSER_VIEW_CAPTURE_NUDGE_DEADLINE_MS, ParaBrowserViewCaptureNudge, ParaBrowserViewGatedNudge, type IParaBrowserViewNudgeWindow } from '../../electron-main/paraBrowserViewFrameNudge.js';
 
 function window(state: { focused: boolean; visible?: boolean; minimized?: boolean }): IParaBrowserViewNudgeWindow {
 	return { isDestroyed: () => false, isFocused: () => state.focused, isVisible: () => state.visible ?? true, isMinimized: () => state.minimized ?? false };
@@ -49,5 +51,48 @@ suite('ParaBrowserViewCaptureNudge', () => {
 			await Promise.resolve();
 		}
 		assert.deepStrictEqual(results, [true, true, true, true, true, true]);
+	});
+
+	test('a nudge waits for a capture that enlarges the page, at most one at a time, and runs once it is done', async () => {
+		const gate = new BrowserViewCaptureGate();
+		try {
+			const now = 0;
+			let runs = 0;
+			const gated = new ParaBrowserViewGatedNudge(change => gate.applyChange(change), 10_000, () => now);
+			const run = () => { runs++; return true; };
+			const capture = new DeferredPromise<void>();
+			const captured = gate.capture(true, () => capture.p);
+			await Promise.resolve();
+
+			const whileCapturing = [gated.nudge(run), gated.nudge(run)];
+			const runsWhileCapturing = runs;
+			capture.complete();
+			await captured;
+			const afterCapture = gated.nudge(run);
+
+			assert.deepStrictEqual({ whileCapturing, runsWhileCapturing, runsAfterCapture: runs, afterCapture }, {
+				whileCapturing: [false, false], runsWhileCapturing: 0, runsAfterCapture: 2, afterCapture: true,
+			});
+		} finally {
+			gate.dispose();
+		}
+	});
+
+	test('a nudge that never runs stops blocking after the wait, and a nudge that throws is dropped', () => {
+		let now = 0;
+		const dropped: (() => void)[] = [];
+		const neverRuns = new ParaBrowserViewGatedNudge(change => dropped.push(change), 100, () => now);
+		const blocked = neverRuns.nudge(() => true);
+		const stillBlocked = neverRuns.nudge(() => true);
+		now = 100;
+		const freed = neverRuns.nudge(() => true);
+
+		const throwing = new ParaBrowserViewGatedNudge(change => change(), 100, () => now);
+		const threw = throwing.nudge(() => { throw new Error('nudge failed'); });
+		const next = throwing.nudge(() => true);
+
+		assert.deepStrictEqual({ blocked, stillBlocked, freed, queued: dropped.length, threw, next }, {
+			blocked: false, stillBlocked: false, freed: false, queued: 2, threw: false, next: true,
+		});
 	});
 });
