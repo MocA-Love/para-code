@@ -123,6 +123,11 @@ export class HistoryService extends Disposable implements IHistoryService {
 
 		this.recentlyClosedEditorsLocation = this.getCurrentLocationKey();
 
+		// PARA-PATCH: 1.148 まで単一フォルダのウィンドウでスペース別のキーへ書いた履歴を、何かが履歴を読み書きする前に移す
+		if (this.contextService.getWorkbenchState() === WorkbenchState.FOLDER) {
+			paradisAdoptLegacyFolderHistory(this.storageService, HistoryService.HISTORY_STORAGE_KEY, HistoryService.PUT_AWAY_HISTORY_STORAGE_KEY, this.contextService.getWorkspace().folders, folder => this.uriIdentityService.extUri.getComparisonKey(folder), HistoryService.MAX_PUT_AWAY_FOLDERS);
+		}
+
 		this.registerListeners();
 
 		// if the service is created late enough that an editor is already opened
@@ -1766,9 +1771,6 @@ export class HistoryService extends Disposable implements IHistoryService {
 		// PARA-PATCH: スペース別のキーから読む。まだそのスペースで保存したことがなければ、スペースを
 		// 分ける前の履歴 (全スペース混在) を一度だけ引き継ぐ。取り込むのはそのスペースに属する分だけ
 		const storageKey = this.paradisHistoryStorageKey;
-		if (storageKey === HistoryService.HISTORY_STORAGE_KEY && this.contextService.getWorkbenchState() === WorkbenchState.FOLDER) {
-			paradisAdoptLegacyFolderHistory(this.storageService, storageKey, this.contextService.getWorkspace().folders); // PARA-PATCH: 1.148 まで単一フォルダのウィンドウで書いたスペース別の履歴を移す
-		}
 		let entriesRaw = this.storageService.get(storageKey, StorageScope.WORKSPACE);
 		const paradisMigrating = entriesRaw === undefined && storageKey !== HistoryService.HISTORY_STORAGE_KEY;
 		if (paradisMigrating) {

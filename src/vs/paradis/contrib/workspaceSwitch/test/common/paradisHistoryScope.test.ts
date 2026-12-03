@@ -7,6 +7,7 @@
 
 import assert from 'assert';
 import { isLinux } from '../../../../../base/common/platform.js';
+import { extUriBiasedIgnorePathCase } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
@@ -129,27 +130,45 @@ suite('paradisHistoryScope', () => {
 		});
 	});
 
-	test('moves the history a single-folder window wrote under the per-space key to the upstream key, once', () => {
+	test('moves the per-space history of a single-folder window: the current location to the upstream key, other locations to the put away lists', () => {
 		const storage = new InMemoryStorageService();
 		try {
 			const backend = folder('/develop/paradis/sample-app/backend');
-			const legacyKey = paradisHistoryStorageKey(BASE_KEY, [backend]);
-			const movedKey = paradisHistoryStorageKey(BASE_KEY, [folder('/develop/paradis/sample-app-moved/backend')]);
+			const worktree = folder('/develop/paradis/sample-app-worktrees/feature-branch/backend');
+			const kept = folder('/develop/paradis/kept');
+			const currentKey = paradisHistoryStorageKey(BASE_KEY, [backend]);
+			const worktreeKey = paradisHistoryStorageKey(BASE_KEY, [worktree]);
+			const keptKey = paradisHistoryStorageKey(BASE_KEY, [kept]);
+			const unknownKey = `${BASE_KEY}.abc123`;
 			const write = (key: string, value: string) => storage.store(key, value, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			const entries = (...paths: string[]) => JSON.stringify(paths.map(path => ({ editor: { resource: URI.file(path).toString() } })));
 			write(BASE_KEY, 'stale');
-			write(legacyKey, 'current');
-			write(movedKey, 'moved');
+			write(currentKey, entries('/develop/paradis/sample-app/backend/.env'));
+			write(worktreeKey, entries('/Downloads/notes.md', '/develop/paradis/sample-app-worktrees/feature-branch/backend/src/a.ts'));
+			write(keptKey, entries('/develop/paradis/kept/b.ts'));
+			write(unknownKey, entries('/Downloads/notes.md'));
 			write(`${BASE_KEY}.folders`, 'upstream');
-			write(paradisHistorySpacesKey(BASE_KEY), JSON.stringify([legacyKey, movedKey, `${BASE_KEY}.folders`]));
+			write(PUT_AWAY_KEY, JSON.stringify({ version: 1, folders: [{ folder: folderKey(kept.uri), entries: [] }] }));
+			// 一覧は壊れていても、キーはストレージから探す
+			write(paradisHistorySpacesKey(BASE_KEY), '{');
 
-			paradisAdoptLegacyFolderHistory(storage, BASE_KEY, [backend]);
-			const afterFirst = snapshot(storage, [BASE_KEY, legacyKey, movedKey, `${BASE_KEY}.folders`, paradisHistorySpacesKey(BASE_KEY)]);
+			adopt(storage, [backend]);
+			const afterFirst = snapshot(storage, [BASE_KEY, currentKey, worktreeKey, keptKey, unknownKey, `${BASE_KEY}.folders`, paradisHistorySpacesKey(BASE_KEY)]);
+			const putAway = JSON.parse(storage.get(PUT_AWAY_KEY, StorageScope.WORKSPACE) ?? 'null');
 
+			// 移した後に 1.149 が書いた履歴を、二度目の起動で上書きしない
 			write(BASE_KEY, 'written by 1.149');
-			paradisAdoptLegacyFolderHistory(storage, BASE_KEY, [backend]);
+			adopt(storage, [backend]);
 
-			assert.deepStrictEqual({ afterFirst, afterSecond: storage.get(BASE_KEY, StorageScope.WORKSPACE) }, {
-				afterFirst: [['history.entries', 'current'], ['history.entries.folders', 'upstream']],
+			assert.deepStrictEqual({ afterFirst, putAway, afterSecond: storage.get(BASE_KEY, StorageScope.WORKSPACE) }, {
+				afterFirst: [['history.entries', entries('/develop/paradis/sample-app/backend/.env')], ['history.entries.folders', 'upstream']],
+				putAway: {
+					version: 1, folders: [
+						// upstream の一覧に既にある場所は上書きしない
+						{ folder: folderKey(kept.uri), entries: [] },
+						{ folder: folderKey(worktree.uri), entries: JSON.parse(entries('/Downloads/notes.md', '/develop/paradis/sample-app-worktrees/feature-branch/backend/src/a.ts')) },
+					]
+				},
 				afterSecond: 'written by 1.149',
 			});
 		} finally {
@@ -157,17 +176,35 @@ suite('paradisHistoryScope', () => {
 		}
 	});
 
-	test('keeps the upstream key when the folder has no per-space history', () => {
+	test('keeps the upstream history when the per-space history of the current location cannot be read, or there is none', () => {
 		const storage = new InMemoryStorageService();
 		try {
+			const backend = folder('/develop/paradis/sample-app/backend');
 			storage.store(BASE_KEY, 'kept', StorageScope.WORKSPACE, StorageTarget.MACHINE);
-			paradisAdoptLegacyFolderHistory(storage, BASE_KEY, [folder('/develop/paradis/sample-app/backend')]);
+			adopt(storage, [backend]);
+			const withoutLegacy = snapshot(storage, [BASE_KEY]);
 
-			assert.deepStrictEqual(snapshot(storage, [BASE_KEY]), [['history.entries', 'kept']]);
+			storage.store(paradisHistoryStorageKey(BASE_KEY, [backend]), '[', StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			adopt(storage, [backend]);
+
+			assert.deepStrictEqual({ withoutLegacy, broken: snapshot(storage, [BASE_KEY, paradisHistoryStorageKey(BASE_KEY, [backend])]) }, {
+				withoutLegacy: [['history.entries', 'kept']],
+				broken: [['history.entries', 'kept']],
+			});
 		} finally {
 			storage.dispose();
 		}
 	});
+
+	const PUT_AWAY_KEY = 'history.entries.putAway';
+
+	function folderKey(uri: URI): string {
+		return extUriBiasedIgnorePathCase.getComparisonKey(uri);
+	}
+
+	function adopt(storage: InMemoryStorageService, folders: readonly IWorkspaceFolder[]): void {
+		paradisAdoptLegacyFolderHistory(storage, BASE_KEY, PUT_AWAY_KEY, folders, folderKey, 20);
+	}
 
 	function snapshot(storage: InMemoryStorageService, keys: readonly string[]): [string, string][] {
 		return keys.flatMap((key): [string, string][] => {
