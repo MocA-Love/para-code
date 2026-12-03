@@ -10,10 +10,10 @@
 // `paradis.sharedProcess.contribution.ts` から副作用 import される（MCP の説明の段は登録の順に並ぶので、並びの最後に置く）。
 
 import { spawn } from 'child_process';
-import { paradisWatchChildOwner } from '../../../node/paradisChildOwnerWatch.js';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { pathToFileURL } from 'url';
+import { paradisWatchChildOwner } from '../../../node/paradisChildOwnerWatch.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { join } from '../../../../base/common/path.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -193,7 +193,7 @@ ParadisSharedProcessContributions.register('bots', ({ server, accessor }) => {
 	shared = service;
 	// 閉じている間に既定を狭めた・Bot を消したときも、起動したところで同意と欄を揃える（#1300 のレビュー LOW-B）
 	void service.ready.then(async () => {
-		await service.reconcileStructuredChatConsent();
+		await service.reconcileStructuredChatConsent({ startup: true });
 		await service.tidyStructuredChatFields();
 	});
 	store.add(configurationService.onDidChangeConfiguration(event => {

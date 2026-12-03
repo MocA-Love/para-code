@@ -182,6 +182,10 @@ suite('Paradis bots mobile requests', () => {
 		bots.snapshot.bots[0] = { ...BOT, halt: { kind: 'needsUser' } };
 		await send('botChatSend', { botId: 'bot-1', text: '待ち', opId: 's6' });
 		bots.snapshot.bots[0] = BOT;
+		// 構造化した会話が開いたままなのに送れなかった: 起こしに回らず（other_window にせず）、送れなかったと返す
+		chat.structuredToken = 'token';
+		await send('botChatSend', { botId: 'bot-1', text: '届かない', opId: 's7' });
+		chat.structuredToken = undefined;
 		assert.deepStrictEqual([replies, calls], [
 			[
 				{ t: 'botChatSend', state: 'started' },
@@ -191,12 +195,14 @@ suite('Paradis bots mobile requests', () => {
 				{ error: 'already_open', code: 'other_window' },
 				{ error: 'invalid botChatSend', code: 'invalid' },
 				{ error: 'the bot is waiting for an answer to a permission or a question', code: 'needs_user' },
+				{ error: 'the structured chat did not take the message', code: 'failed' },
 			],
 			[
 				'wake bot-1 おはよう', 'owner bot-1',
 				'wake bot-1 続き', 'owner bot-1',
 				'structured 構造化へ', 'owner bot-1',
 				'wake bot-1 別の窓',
+				'structured 届かない',
 			],
 		]);
 	});

@@ -160,9 +160,10 @@ suite('Paradis bots mobile protocol', () => {
 		});
 	});
 
-	test('カードへの答え: 形を検め、前の会話のカード・替わったカード・出していない選択肢・質問の数の違いは断る', () => {
+	test('カードへの答え: 形を検め、前の会話のカード・替わったカード・出していない選択肢・質問の数の違い・単一選択への複数選択の答えは断る', () => {
 		const card = paradisMobileBotChatCard({ interaction: { kind: 'approval', id: 'toolu_1', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] } }, 'ref');
 		const question = paradisMobileBotChatCard({ interaction: { kind: 'question', id: 'structured:2' }, pendingQuestions: [{ rev: 1, role: 'assistant', kind: 'question', text: 'q', options: [{ label: 'A' }] }] }, 'ref');
+		const multi = paradisMobileBotChatCard({ interaction: { kind: 'question', id: 'structured:2' }, pendingQuestions: [{ rev: 1, role: 'assistant', kind: 'question', text: 'q', options: [{ label: 'A' }, { label: 'B' }], multiSelect: true }] }, 'ref');
 		const answer = (body: Record<string, unknown>) => paradisParseMobileBotChatAnswer({ opId: 'o', botId: 'b', chat: 'ref', id: 'toolu_1', kind: 'approval', choice: 'yes', ...body });
 		const check = (target: typeof card, body: Record<string, unknown>) => {
 			const parsed = answer(body);
@@ -179,6 +180,10 @@ suite('Paradis bots mobile protocol', () => {
 			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'text', text: 'a\0b' }] }),
 			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'multi', indices: [] }] }),
 			check(card, { opId: undefined }),
+			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'multi', indices: [0] }] }),
+			check(question, { kind: 'question', id: 'structured:2', answers: [{ kind: 'option', index: 1 }] }),
+			check(multi, { kind: 'question', id: 'structured:2', answers: [{ kind: 'multi', indices: [0, 1] }] }),
+			check(multi, { kind: 'question', id: 'structured:2', answers: [{ kind: 'multi', indices: [2] }] }),
 		], [
 			{ ok: true },
 			{ ok: false, code: 'gone' },
@@ -190,6 +195,10 @@ suite('Paradis bots mobile protocol', () => {
 			'malformed',
 			'malformed',
 			'malformed',
+			{ ok: false, code: 'invalid' },
+			{ ok: false, code: 'invalid' },
+			{ ok: true },
+			{ ok: false, code: 'invalid' },
 		]);
 	});
 });

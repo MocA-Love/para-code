@@ -66,6 +66,14 @@ async function pendingCard(bots: IParadisBotsService, token: string): Promise<{ 
 	return { card: paradisMobileBotChatCard(view, await chatRef(token)), questions: view?.pendingQuestions ?? [] };
 }
 
+/**
+ * 持ち主の発言として数える。送った後なので、数えられなくても送ったことにする（例外で終えると opId の返事が覚えられず、
+ * 同じ opId の送り直しで同じ文を二重に送る）。
+ */
+async function noteOwnerSpoke(bots: IParadisBotsService, botId: string): Promise<void> {
+	await bots.noteOwnerSpokeToBot(botId).catch(() => undefined);
+}
+
 /** 書き込みの opId ごとの返事（端末と opId の組ごとに 1 回目の返事を覚え、再送には同じ返事を返す）。 */
 const opResults = new ParadisMobileOpResults();
 
@@ -304,10 +312,17 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 		}
 		return writeOnce(context, parsed.opId, async context => {
 			// 構造化した会話が開いていれば、そこへ話しかける（吹き出しのエディタは開かない）
-			if (await bots.structuredChatToken(parsed.botId) !== undefined && await bots.sendStructuredChat(parsed.botId, parsed.text)) {
-				await bots.noteOwnerSpokeToBot(parsed.botId);
-				context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatSend, state: 'sent' });
-				return;
+			if (await bots.structuredChatToken(parsed.botId) !== undefined) {
+				if (await bots.sendStructuredChat(parsed.botId, parsed.text)) {
+					await noteOwnerSpoke(bots, parsed.botId);
+					context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatSend, state: 'sent' });
+					return;
+				}
+				// 開いたままなのに送れなかった: 起こしに回ると already_open → other_window（「セッションの画面から送って」）に
+				// なるが、構造化した会話にはセッションの画面が無いので、送れなかったとだけ返す。送る前に閉じたなら起こしに進む
+				if (await bots.structuredChatToken(parsed.botId) !== undefined) {
+					return refuse(context, 'failed', 'the structured chat did not take the message');
+				}
 			}
 			// 会話のペインのエージェントが許可・質問の答えを待っている: 文を打つと答えの画面へ入ってしまうので送らない
 			if (bot.halt?.kind === 'needsUser') {
@@ -325,7 +340,7 @@ export const PARADIS_MOBILE_BOT_HANDLERS: Readonly<Record<string, Handle>> = {
 			}
 			// 持ち主の発言として数える（起こし合いの深さを外す。PC のペインで打ったときの noteOwnerSpoke と同じ扱い）。
 			// 裏の起動は Para Code が打つ文として数えない印の中で打つので、ここで知らせる
-			await bots.noteOwnerSpokeToBot(parsed.botId);
+			await noteOwnerSpoke(bots, parsed.botId);
 			context.reply({ t: PARADIS_MOBILE_BOT_KINDS.chatSend, state: result.state === 'running' ? 'sent' : 'started' });
 		});
 	},

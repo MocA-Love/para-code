@@ -96,14 +96,28 @@ async function readTailLines(path: string, tailBytes = TAIL_BYTES): Promise<{ re
 		const start = Math.max(0, size - tailBytes);
 		const buffer = Buffer.alloc(size - start);
 		await handle.read(buffer, 0, buffer.length, start);
-		const lines = buffer.toString('utf8').split('\n');
-		const offsets: number[] = [];
-		let at = start;
-		for (const line of lines) {
-			offsets.push(at);
-			at += Buffer.byteLength(line, 'utf8') + 1;
+		// 行の区切りと位置は、デコードする前のバイトで決める。読み始めが多バイト文字（日本語）の途中に落ちたとき、デコードした
+		// 文字列から位置を積み上げると、壊れた文字が U+FFFD（3 バイト）に化けた分だけ後ろの行の位置がずれる
+		let at = 0;
+		if (start > 0) {
+			const newline = buffer.indexOf(0x0a);
+			if (newline < 0) {
+				return { lines: [], offsets: [], cut: true };
+			}
+			at = newline + 1;
 		}
-		return start > 0 ? { lines: lines.slice(1), offsets: offsets.slice(1), cut: true } : { lines, offsets, cut: false };
+		const lines: string[] = [];
+		const offsets: number[] = [];
+		for (; ;) {
+			const end = buffer.indexOf(0x0a, at);
+			lines.push(buffer.toString('utf8', at, end < 0 ? buffer.length : end));
+			offsets.push(start + at);
+			if (end < 0) {
+				break;
+			}
+			at = end + 1;
+		}
+		return { lines, offsets, cut: start > 0 };
 	} finally {
 		await handle.close();
 	}
