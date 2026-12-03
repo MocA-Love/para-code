@@ -19,6 +19,7 @@ import {
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeKeySequence,
 	paradisAgentIdeMessagePrefix,
+	paradisAgentIdeNotificationText,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSanitizeInput,
 	paradisAgentIdeSpacePath,
@@ -164,6 +165,11 @@ suite('paradisAgentIde (common)', () => {
 			relative: show(paradisAgentIdeFolderUri('work/tools', local, false)),
 			home: show(paradisAgentIdeFolderUri('~/tools', local, false)),
 			otherMachine: show(paradisAgentIdeFolderUri('file:///work/tools', remote, false)),
+			queryDropped: show(paradisAgentIdeFolderUri('file:///work/tools/?x=1#y', local, false)),
+			authorityFromHome: show(paradisAgentIdeFolderUri('vscode-remote://SSH-REMOTE+box/srv/repo', remote, false)),
+			root: show(paradisAgentIdeFolderUri('/', local, false)),
+			homeFolder: show(paradisAgentIdeFolderUri('/Users/example/', local, false)),
+			notification: paradisAgentIdeNotificationText('[OK](command:workbench.action.reloadWindow)'),
 		}, {
 			local: 'file:///work/tools',
 			localPath: '/work/tools',
@@ -175,6 +181,11 @@ suite('paradisAgentIde (common)', () => {
 			relative: 'error: "work/tools" is not an absolute path. Pass the absolute path of the folder (no "~" or relative paths).',
 			home: 'error: "~/tools" is not an absolute path. Pass the absolute path of the folder (no "~" or relative paths).',
 			otherMachine: 'error: "file:///work/tools" is not on the machine of this Para Code window (ssh-remote+box). Pass a path on that machine.',
+			queryDropped: 'file:///work/tools',
+			authorityFromHome: 'vscode-remote://ssh-remote%2Bbox/srv/repo',
+			root: 'error: "/" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.',
+			homeFolder: 'error: "/Users/example/" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.',
+			notification: '\uff3bOK\uff3d(command:workbench.action.reloadWindow)',
 		});
 	});
 

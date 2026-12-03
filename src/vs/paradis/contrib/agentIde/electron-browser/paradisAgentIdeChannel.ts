@@ -83,6 +83,7 @@ import {
 	paradisAgentIdeChoiceMenuOf,
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeNeedsHuman,
+	paradisAgentIdeNotificationText,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSpacePath,
 	paradisAgentIdeStatusLabel,
@@ -1077,7 +1078,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 			const repository = await this.workspaceSwitchService.addRepository(uri, request.name);
 			// allow-any-unicode-next-line
-			this._notifyCreated(localize('paradis.agentIde.notify.repository', "エージェント「{0}」がフォルダ「{1}」をスペースの一覧に追加しました（{2}）。", this._describeCaller(callerToken), repository.name, paradisAgentIdeSpacePath(repository.uri)));
+			this._notifyCreated(localize('paradis.agentIde.notify.repository', "エージェント「{0}」がフォルダ「{1}」をスペースの一覧に追加しました（{2}）。", paradisAgentIdeNotificationText(this._describeCaller(callerToken)), paradisAgentIdeNotificationText(repository.name), paradisAgentIdeNotificationText(paradisAgentIdeSpacePath(repository.uri))));
 			const placed = request.section !== undefined ? this._placeInSection(callerToken, caller, repository.id, request.section) : undefined;
 			return {
 				ok: true,

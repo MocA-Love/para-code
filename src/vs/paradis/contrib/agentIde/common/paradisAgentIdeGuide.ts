@@ -74,7 +74,7 @@ The user can copy a line like "${PARADIS_TAB_ID_PREFIX} terminal:t_1a2b3c4d5e6f"
 
 - To find the space of a folder the user names, compare the folder with "path" in list_spaces. Do not guess from "name": the user may have renamed it.
 - To register a folder that is not listed, call add_repository_space with its absolute path (optionally "name" and "section", the id of a section of repositories). It goes through the same steps as the user's "Add Repository" with a local folder and does not clone or create anything. If the folder is already a space (even written differently, or through a symlink), it returns that space with "already_registered": true instead of adding it twice, so it is safe to call for every folder of a list. With "section" it also moves an already registered repository into that section.
-- It refuses a path that does not exist, a file, a relative path and a path on another machine. Registering a new folder only works when the user set the action scope to the whole window, because it changes the list of the whole window and makes the folder trusted. If it is refused, give the user the list of folders to add.
+- It refuses a path that does not exist, a file, a relative path, a path on another machine, and the file-system root or home folder (everything under a registered folder becomes trusted). Registering a new folder only works when the user set the action scope to the whole window, because it changes the list of the whole window and makes the folder trusted. If it is refused, give the user the list of folders to add.
 - "git_repository": false means the folder has no .git, so create_space cannot make worktrees of it.
 
 ## Sections of the sidebar list

@@ -414,7 +414,9 @@ export function paradisAgentIdeFolderUri(input: string, home: URI, windowsPaths:
 		if (parsed.scheme !== home.scheme || parsed.authority.toLowerCase() !== home.authority.toLowerCase()) {
 			return new Error(`"${input}" is not on the machine of this Para Code window (${home.scheme === Schemas.file ? 'this computer' : home.authority}). Pass a path on that machine.`);
 		}
-		uri = parsed.with({ path: posix.normalize(parsed.path) });
+		// authority は home の綴りを使う（保存のときの「このマシンのものか」は綴りまで比べる）。query と fragment は落とす
+		// （残すと同じフォルダが別のものとして比べられ、二重に登録される）
+		uri = home.with({ path: posix.normalize(parsed.path), query: '', fragment: '' });
 	} else {
 		const pathLibrary = windowsPaths ? win32 : posix;
 		if (!pathLibrary.isAbsolute(input)) {
@@ -428,7 +430,17 @@ export function paradisAgentIdeFolderUri(input: string, home: URI, windowsPaths:
 			uri = home.with({ path: slashed.startsWith('/') ? slashed : `/${slashed}`, query: '', fragment: '' });
 		}
 	}
-	return removeTrailingPathSeparator(uri);
+	uri = removeTrailingPathSeparator(uri);
+	// 登録したフォルダは配下ごと信頼済みになるので、ファイルシステムのルートとホームそのものは受けない
+	if (uri.path === '/' || /^\/[a-z]:\/?$/i.test(uri.path) || (uri.scheme === home.scheme && uri.authority.toLowerCase() === home.authority.toLowerCase() && removeTrailingPathSeparator(home).path === uri.path)) {
+		return new Error(`"${input}" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.`);
+	}
+	return uri;
+}
+
+/** 通知に入れる文字列から、リンクの記法（`[文字](command:...)`）になる角括弧を外す。通知の文はリンクを開けるため。 */
+export function paradisAgentIdeNotificationText(text: string): string {
+	return text.replace(/\[/g, '\uff3b').replace(/\]/g, '\uff3d');
 }
 
 // --- ツールの定義 ---------------------------------------------------------------------------
@@ -608,7 +620,7 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 	},
 	{
 		name: 'add_repository_space',
-		description: `Register an existing folder (usually a git repository) as a repository space in the Para Code sidebar, the same as the user's "Add Repository" with a local folder. Nothing is cloned or created on disk, the folder becomes trusted, the user's screen does not switch, and the user is notified. If the folder is already a space (compared after resolving "..", a trailing slash and symlinks), nothing is added and that space is returned with "already_registered": true; its name is not changed. Optionally puts the space into a section of repositories (a section without "repository" in list_spaces "sections"; create one with create_space_section first). Only works when the user set the action scope to the whole window. Returns the space key, "path" and "git_repository" (false means the folder has no .git, so create_space cannot make worktrees of it). ${ACTIONS_OFF_NOTE}`,
+		description: `Register an existing folder (usually a git repository) as a repository space in the Para Code sidebar, the same as the user's "Add Repository" with a local folder. Nothing is cloned or created on disk, the folder (and everything under it) becomes trusted, so the file-system root and the home folder are refused, the user's screen does not switch, and the user is notified. If the folder is already a space (compared after resolving "..", a trailing slash and symlinks), nothing is added and that space is returned with "already_registered": true; its name is not changed. Optionally puts the space into a section of repositories (a section without "repository" in list_spaces "sections"; create one with create_space_section first). Only works when the user set the action scope to the whole window. Returns the space key, "path" and "git_repository" (false means the folder has no .git, so create_space cannot make worktrees of it). ${ACTIONS_OFF_NOTE}`,
 		inputSchema: {
 			type: 'object',
 			properties: {
