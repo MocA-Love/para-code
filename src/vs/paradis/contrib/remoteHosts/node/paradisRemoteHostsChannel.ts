@@ -21,7 +21,7 @@ import { promises as fsp } from 'fs';
 import * as os from 'os';
 import { join } from '../../../../base/common/path.js';
 import { paradisReadSshConfigFile, paradisResolveSshIncludePath, paradisSshIncludeFiles, PARADIS_SSH_INCLUDE_MAX_DEPTH } from '../../../node/paradisSshIncludeFiles.js';
-import { parseSSHConfigHostEntries, stripSSHComment } from '../../../../platform/agentHost/common/sshConfigParsing.js';
+import { parseSSHConfigHostEntries, parseSSHConfigIncludePaths } from '../../../../platform/agentHost/common/sshConfigParsing.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { Event } from '../../../../base/common/event.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -114,7 +114,8 @@ export class ParadisRemoteHostsSshService {
 			if (!includeMatch) {
 				continue;
 			}
-			for (const rawPattern of stripSSHComment(includeMatch[1]).split(/\s+/).filter(Boolean)) {
+			// upstream 1.149 removed stripSSHComment; its Include parser handles OpenSSH quoting and comments
+			for (const rawPattern of parseSSHConfigIncludePaths(includeMatch[1]) ?? []) {
 				// 相対パスは OpenSSH と同じく ~/.ssh から解き、`*`・`?` を含む Include（`~/.ssh/conf.d/*.conf` など）は
 				// 合うファイルを全部読む（SFTP の接続と同じ解き方）
 				for (const file of await paradisSshIncludeFiles(paradisResolveSshIncludePath(rawPattern, home))) {

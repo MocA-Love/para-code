@@ -125,6 +125,8 @@ const desktopEntryPoints = [
 	'vs/paradis/contrib/ptyDaemon/node/paradisPtyHostDaemonEntry',
 	'vs/platform/agentHost/node/agentHostMain',
 	'vs/platform/agentHost/node/diffWorkerMain',
+	'vs/platform/agentHost/node/copilot/extensionHost/agentHostExtensionBootstrap',
+	'vs/platform/agentHost/node/copilot/extensionHost/agentHostExtensionApi',
 	'vs/workbench/api/node/extensionHostProcess',
 	// PARA-PATCH: ship the Para Code agent-browser MCP stdio shim. Agent CLIs (Claude Code / Codex)
 	// run it directly via `node out/vs/paradis/contrib/agentBrowser/node/paradisBrowserMcpShim.js`

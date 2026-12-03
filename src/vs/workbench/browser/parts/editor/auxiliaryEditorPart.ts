@@ -24,6 +24,7 @@ import { IAuxiliaryWindowOpenOptions, IAuxiliaryWindowService } from '../../../s
 import { GroupsOrder, IAuxiliaryEditorPart, GroupActivationReason } from '../../../services/editor/common/editorGroupsService.js';
 // PARA-PATCH: pin auxiliary windows to spaces — import close validator that vetoes closing pinned aux windows
 import { paradisValidateAuxiliaryWindowClose } from '../../../services/editor/common/paradisAuxiliaryWindowRestore.js';
+import { EditorCloseContext } from '../../../common/editor.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IHostService } from '../../../services/host/browser/host.js';
 import { IWorkbenchLayoutService, Parts, shouldShowCustomTitleBar } from '../../../services/layout/browser/layoutService.js';
@@ -460,11 +461,11 @@ export class AuxiliaryEditorPartImpl extends EditorPart implements IAuxiliaryEdi
 		return; // disabled, auxiliary editor part state is tracked outside
 	}
 
-	close(options?: { preserveFocus?: boolean }): boolean {
+	close(options?: { preserveFocus?: boolean; closeContext?: EditorCloseContext }): boolean {
 		return this.doClose(true /* merge all confirming editors to main part */, options);
 	}
 
-	private doClose(mergeConfirmingEditorsToMainPart: boolean, options?: { preserveFocus?: boolean }): boolean {
+	private doClose(mergeConfirmingEditorsToMainPart: boolean, options?: { preserveFocus?: boolean; closeContext?: EditorCloseContext }): boolean {
 		// PARA-PATCH: pin auxiliary windows to spaces — block programmatic close when an editor is pinned to a space
 		if (paradisValidateAuxiliaryWindowClose(this)) {
 			return false;
@@ -474,7 +475,7 @@ export class AuxiliaryEditorPartImpl extends EditorPart implements IAuxiliaryEdi
 
 			// First close all editors that are non-confirming
 			for (const group of this.groups) {
-				group.closeAllEditors({ excludeConfirming: true, force: true });
+				group.closeAllEditors({ excludeConfirming: true, force: true, context: options?.closeContext });
 			}
 
 			// Then merge remaining to main part
