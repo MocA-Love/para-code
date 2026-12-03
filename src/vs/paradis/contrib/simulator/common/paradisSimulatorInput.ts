@@ -78,6 +78,8 @@ const HID_USAGE_BY_CODE: { readonly [code: string]: number } = (() => {
 		CapsLock: 0x39, Delete: 0x4c, Home: 0x4a, End: 0x4d, PageUp: 0x4b, PageDown: 0x4e,
 		ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52,
 		IntlBackslash: 0x64, IntlRo: 0x87, IntlYen: 0x89,
+		// JIS のかな（Lang1）と英数（Lang2）。端末側の日本語の IME が入力のモードを切り替える
+		Lang1: 0x90, Lang2: 0x91,
 		ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
 		ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
 	});
@@ -99,6 +101,30 @@ export function paradisSimulatorShouldSendKey(event: { readonly metaKey: boolean
 	}
 	return paradisSimulatorHidUsage(event.code) !== undefined;
 }
+
+/**
+ * 押したときに「押して離す」をまとめて送るキー（かな・英数）。macOS ではこのキーの keyup が来ないことが
+ * あり、離したことを待つと端末側では押したままになるため。
+ */
+export function paradisSimulatorIsTapOnlyKey(code: string): boolean {
+	return code === 'Lang1' || code === 'Lang2';
+}
+
+/**
+ * 端末の入力の切り替え（Control+Space）か。macOS の「前の入力ソースを選択」が先に取ることが多いので、
+ * ページまで届いたときだけ端末へ送る。Command・Option を足した組み合わせは Para Code に残す。
+ */
+export function paradisSimulatorIsInputSwitchChord(event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean; readonly code: string }): boolean {
+	return event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Space';
+}
+
+/** 端末の入力の切り替え（Control+Space）を送るときの HID のキーの並び（左の Control を押したまま Space を押して離す）。 */
+export const PARADIS_SIMULATOR_INPUT_SWITCH_KEYS: readonly { readonly type: 'down' | 'up'; readonly usage: number }[] = [
+	{ type: 'down', usage: 0xe0 },
+	{ type: 'down', usage: 0x2c },
+	{ type: 'up', usage: 0x2c },
+	{ type: 'up', usage: 0xe0 },
+];
 
 /** 映している画面の大きさと向き（serve-sim の config）。 */
 export interface IParadisSimulatorOrientedSize extends IParadisSimulatorSize {

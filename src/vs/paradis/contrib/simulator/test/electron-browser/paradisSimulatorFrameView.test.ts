@@ -230,7 +230,7 @@ suite('Paradis simulator: frame view', () => {
 	});
 
 	// Tab・Escape も端末へ送るので、Escape を続けて 2 回でフォーカスを外へ出す（1 回目は端末へ届く）
-	test('sends the first Escape and leaves on the second', () => {
+	test('sends the first Escape and leaves on the second', async () => {
 		const { client, view } = setup();
 		let exits = 0;
 		store.add(view.onDidRequestExit(() => exits++));
@@ -239,10 +239,28 @@ suite('Paradis simulator: frame view', () => {
 		press('keyup', 'Escape');
 		press('keydown', 'Escape');
 		press('keydown', 'Tab');
+		await new Promise(resolve => setTimeout(resolve, 0));
 		assert.deepStrictEqual({ exits, inputs: client.inputs }, {
 			exits: 1,
 			inputs: [{ kind: 'key', type: 'down', usage: 0x29 }, { kind: 'key', type: 'up', usage: 0x29 }, { kind: 'key', type: 'down', usage: 0x2b }],
 		});
+	});
+
+	// かな・英数は押したときに押して離すをまとめて送る（keyup は来なくてよい）。Control+Space は端末の入力の切り替え
+	test('sends Kana and Eisu as a tap and Control+Space as the input switch of the device', async () => {
+		const { client, view } = setup();
+		const press = (type: 'keydown' | 'keyup', code: string, ctrlKey = false) => view.element.dispatchEvent(new KeyboardEvent(type, { code, ctrlKey, bubbles: true, cancelable: true }));
+		press('keydown', 'Lang1');
+		press('keyup', 'Lang1');
+		press('keydown', 'Lang2');
+		press('keydown', 'Space', true);
+		press('keyup', 'Space', true);
+		await new Promise(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual(client.inputs, [
+			{ kind: 'key', type: 'down', usage: 0x90 }, { kind: 'key', type: 'up', usage: 0x90 },
+			{ kind: 'key', type: 'down', usage: 0x91 }, { kind: 'key', type: 'up', usage: 0x91 },
+			{ kind: 'key', type: 'down', usage: 0xe0 }, { kind: 'key', type: 'down', usage: 0x2c }, { kind: 'key', type: 'up', usage: 0x2c }, { kind: 'key', type: 'up', usage: 0xe0 },
+		]);
 	});
 
 	test('serializes only the udid and the name, and refuses other data', () => {

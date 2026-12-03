@@ -166,12 +166,20 @@ suite('Paradis simulator: scrcpy protocol', () => {
 			letterUp: paradisAndroidInputMessages({ kind: 'key', down: false, code: 'KeyA', key: 'a' }, size, keycode),
 			enter: paradisAndroidInputMessages({ kind: 'key', down: true, code: 'Enter', key: 'Enter' }, size, keycode).map(hex),
 			home: paradisAndroidInputMessages({ kind: 'button', button: 'home' }, size, keycode).map(hex),
+			kana: paradisAndroidInputMessages({ kind: 'key', down: true, code: 'Lang1', key: 'KanaMode' }, size, keycode).map(hex),
+			kanaUp: paradisAndroidInputMessages({ kind: 'key', down: false, code: 'Lang1', key: 'KanaMode' }, size, keycode),
+			eisu: paradisAndroidInputMessages({ kind: 'key', down: true, code: 'Lang2', key: 'Eisu' }, size, keycode).map(hex),
+			inputSwitch: paradisAndroidInputMessages({ kind: 'inputSwitch' }, size, keycode).map(hex),
 		}, {
 			touch: [hex(paradisScrcpyTouch(ParadisScrcpyTouchAction.Down, 0, 540, 600, 1080, 2400))],
 			letter: [hex(paradisScrcpyText('a'))],
 			letterUp: [],
 			enter: [hex(paradisScrcpyKeycode(true, 66))],
 			home: [hex(paradisScrcpyKeycode(true, 3)), hex(paradisScrcpyKeycode(false, 3))],
+			kana: [hex(paradisScrcpyKeycode(true, 218)), hex(paradisScrcpyKeycode(false, 218))],
+			kanaUp: [],
+			eisu: [hex(paradisScrcpyKeycode(true, 212)), hex(paradisScrcpyKeycode(false, 212))],
+			inputSwitch: [hex(paradisScrcpyKeycode(true, 113, 0x3000)), hex(paradisScrcpyKeycode(true, 62, 0x3000)), hex(paradisScrcpyKeycode(false, 62, 0x3000)), hex(paradisScrcpyKeycode(false, 113))],
 		});
 		assert.throws(() => paradisAndroidInputMessages({ kind: 'shell', command: 'ls' }, size, keycode));
 		assert.throws(() => paradisAndroidInputMessages({ kind: 'button', button: 'nope' }, size, keycode));

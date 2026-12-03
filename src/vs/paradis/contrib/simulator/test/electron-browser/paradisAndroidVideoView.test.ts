@@ -43,6 +43,9 @@ class FakeDecoder {
 suite('Paradis simulator: Android video view', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
+	/** キーは列で順に送るので、届くまで待つ。 */
+	const settleKeys = () => new Promise(resolve => setTimeout(resolve, 0));
+
 	function setup(supported = true) {
 		const video = store.add(new Emitter<ParadisAndroidVideoWire>());
 		let listeners = 0;
@@ -111,7 +114,7 @@ suite('Paradis simulator: Android video view', () => {
 	});
 
 	// keyup が来ないまま外へ出た（Command+Tab・Esc 2 回・タブを隠した）ときに、押したままのキーを端末で離す
-	test('releases the keys still held when the focus leaves, the view stops, or Escape is pressed twice', () => {
+	test('releases the keys still held when the focus leaves, the view stops, or Escape is pressed twice', async () => {
 		const { view, inputs } = setup();
 		const key = (type: 'keydown' | 'keyup', code: string, keyValue: string) => view.element.dispatchEvent(new KeyboardEvent(type, { code, key: keyValue, bubbles: true }));
 		const keys = () => inputs.flatMap(input => input.kind === 'key' ? [`${input.down ? 'down' : 'up'} ${input.code}`] : []);
@@ -119,21 +122,38 @@ suite('Paradis simulator: Android video view', () => {
 		key('keydown', 'KeyA', 'a');
 		key('keyup', 'KeyA', 'a');
 		view.element.dispatchEvent(new FocusEvent('blur'));
+		await settleKeys();
 		const afterBlur = keys();
 		inputs.length = 0;
 		key('keydown', 'ArrowLeft', 'ArrowLeft');
 		view.stop();
+		await settleKeys();
 		const afterStop = keys();
 		inputs.length = 0;
 		key('keydown', 'ArrowUp', 'ArrowUp');
 		key('keydown', 'Escape', 'Escape');
 		key('keyup', 'Escape', 'Escape');
 		key('keydown', 'Escape', 'Escape');
+		await settleKeys();
 		assert.deepStrictEqual({ afterBlur, afterStop, afterDoubleEscape: keys() }, {
 			afterBlur: ['down Enter', 'down KeyA', 'up KeyA', 'up Enter'],
 			afterStop: ['down ArrowLeft', 'up ArrowLeft'],
 			afterDoubleEscape: ['down ArrowUp', 'down Escape', 'up Escape', 'up ArrowUp'],
 		});
+	});
+
+	// かな・英数は押したときだけ送り（押して離すは送る側でまとめる）、Control+Space は端末の入力の切り替えにする
+	test('sends Kana and Eisu only on keydown and Control+Space as the input switch', async () => {
+		const { view, inputs } = setup();
+		const key = (type: 'keydown' | 'keyup', code: string, keyValue: string, ctrlKey = false) => view.element.dispatchEvent(new KeyboardEvent(type, { code, key: keyValue, ctrlKey, bubbles: true }));
+		key('keydown', 'Lang1', 'KanaMode');
+		key('keyup', 'Lang1', 'KanaMode');
+		key('keydown', 'Space', ' ', true);
+		key('keyup', 'Space', ' ', true);
+		key('keydown', 'KeyC', 'c', true);
+		view.element.dispatchEvent(new FocusEvent('blur'));
+		await settleKeys();
+		assert.deepStrictEqual(inputs, [{ kind: 'key', down: true, code: 'Lang1', key: 'KanaMode' }, { kind: 'inputSwitch' }]);
 	});
 
 	// 復号できない codec なら、繰り返し key frame を求めずに 1 回だけ知らせて止める
