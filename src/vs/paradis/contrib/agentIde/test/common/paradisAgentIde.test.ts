@@ -19,7 +19,6 @@ import {
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeKeySequence,
 	paradisAgentIdeMessagePrefix,
-	paradisAgentIdeNotificationText,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSanitizeInput,
 	paradisAgentIdeSpacePath,
@@ -29,6 +28,7 @@ import {
 	paradisParseAgentIdeCall,
 } from '../../common/paradisAgentIde.js';
 import { PARADIS_AGENT_IDE_SKILL_CONTENT, paradisAgentIdeGuide } from '../../common/paradisAgentIdeGuide.js';
+import { paradisAgentIdeNotificationText } from '../../common/paradisAgentIdeNotificationText.js';
 import { paradisAgentChoiceMenu } from '../../common/paradisAgentChoiceMenu.js';
 import { paradisAgentStartupScreenState, paradisTrustDialogCursor } from '../../common/paradisAgentStartupScreen.js';
 

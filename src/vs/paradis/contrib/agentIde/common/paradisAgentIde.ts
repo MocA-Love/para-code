@@ -438,11 +438,6 @@ export function paradisAgentIdeFolderUri(input: string, home: URI, windowsPaths:
 	return uri;
 }
 
-/** 通知に入れる文字列から、リンクの記法（`[文字](command:...)`）になる角括弧を外す。通知の文はリンクを開けるため。 */
-export function paradisAgentIdeNotificationText(text: string): string {
-	return text.replace(/\[/g, '\uff3b').replace(/\]/g, '\uff3d');
-}
-
 // --- ツールの定義 ---------------------------------------------------------------------------
 
 export const PARADIS_AGENT_IDE_TOOL_GUIDE = 'read_para_code_guide';

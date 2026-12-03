@@ -83,7 +83,6 @@ import {
 	paradisAgentIdeChoiceMenuOf,
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeNeedsHuman,
-	paradisAgentIdeNotificationText,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSpacePath,
 	paradisAgentIdeStatusLabel,
@@ -91,6 +90,7 @@ import {
 	paradisAgentIdeUntrustedTitle,
 } from '../common/paradisAgentIde.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
+import { paradisAgentIdeNotificationText } from '../common/paradisAgentIdeNotificationText.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
