@@ -228,6 +228,7 @@ export class ParadisBrowserProfilesService extends Disposable implements IParadi
 		// 復元中のビューへ fallback（グローバル等）を返してしまい、ログイン状態が消えたように見える。
 		this._register(toDisposable(paradisRegisterBrowserProfileRouter({
 			resolveSessionOptions: (viewId, fallback) => this._resolveSessionOptions(viewId, fallback),
+			reserveDuplicateView: sourceViewId => this._reserveDuplicateView(sourceViewId),
 		})));
 
 		// 台帳は APPLICATION スコープ = 全ウィンドウで1つ。他のウィンドウが書いた分を読み直さないと、
@@ -632,6 +633,25 @@ export class ParadisBrowserProfilesService extends Disposable implements IParadi
 		this._pending.set(viewId, options);
 		this._viewOverrides.set(viewId, options);
 		this._persistViewOverrides();
+		return viewId;
+	}
+
+	/**
+	 * 「タブの複製」の複製先に、複製元の名前付きプロファイルを予約する。予約しないと複製先はスペースの既定か
+	 * upstream の既定で開き、プロファイルのログイン状態が引き継がれない。
+	 * 信頼していないワークスペースでは `_resolveSessionOptions` が予約を使わないので、ここでも予約しない。
+	 */
+	private _reserveDuplicateView(sourceViewId: string): string | undefined {
+		const profileId = this.getProfileForView(sourceViewId);
+		if (profileId === undefined || !this._profiles.some(profile => profile.id === profileId) || !this.canUseProfiles()) {
+			return undefined;
+		}
+		const options = paradisSessionOptionsFor(BrowserViewStorageScope.Profile, profileId);
+		if (!options) {
+			return undefined;
+		}
+		const viewId = this._reserveView(options);
+		this.touch(profileId);
 		return viewId;
 	}
 

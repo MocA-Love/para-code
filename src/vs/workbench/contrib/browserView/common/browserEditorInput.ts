@@ -23,6 +23,8 @@ import { IntegratedBrowserOpenSource, logBrowserOpen } from '../../../../platfor
 import { LRUCachedFunction } from '../../../../base/common/cache.js';
 import { Disposable, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
+// PARA-PATCH: carry the named browser profile over to a duplicated tab
+import { paradisReserveBrowserViewDuplicate } from '../../../../paradis/contrib/browserProfiles/common/paradisBrowserProfileRouting.js';
 import { BrowserViewStorageScope, getBrowserViewPathComparer, IBrowserViewNetwork, isBrowserViewAssociatedResourceNavigation, remoteUrlToFileUrl, splitUrlSuffix, toBrowserViewSessionOptions } from '../../../../platform/browserView/common/browserView.js';
 
 const LOADING_SPINNER_SVG = (color: string | undefined) => `
@@ -389,7 +391,7 @@ export class BrowserEditorInput extends EditorInput {
 		logBrowserOpen(this.telemetryService, source);
 
 		return this.browserViewWorkbenchService.getOrCreateLazy({
-			id: generateUuid(),
+			id: (source === 'duplicateTab' ? paradisReserveBrowserViewDuplicate(this._id) : undefined) ?? generateUuid(), // PARA-PATCH: a duplicated tab keeps the source's named browser profile (vs/paradis/contrib/browserProfiles)
 			url: this.url,
 			title: this.title,
 			favicon: this.favicon,

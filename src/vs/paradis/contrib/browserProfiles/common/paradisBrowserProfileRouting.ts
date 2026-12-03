@@ -29,6 +29,12 @@ export interface IParadisBrowserProfileRouter {
 	 * @returns 名前付きプロファイルを使うならそのオプション、使わないなら `fallback` そのもの
 	 */
 	resolveSessionOptions(viewId: string, fallback: IBrowserViewSessionOptions): IBrowserViewSessionOptions;
+
+	/**
+	 * 「タブの複製」で作るビューのIDを取り、複製元と同じ名前付きプロファイルを予約する。
+	 * @returns 予約したビューID。複製元が名前付きプロファイルでなければ `undefined`（upstream の既定で開く）
+	 */
+	reserveDuplicateView?(sourceViewId: string): string | undefined;
 }
 
 let router: IParadisBrowserProfileRouter | undefined;
@@ -61,6 +67,19 @@ export function paradisResolveBrowserSessionOptions(viewId: string, fallbackScop
 		return router.resolveSessionOptions(viewId, fallback) ?? fallback;
 	} catch {
 		return fallback;
+	}
+}
+
+/**
+ * upstream の `BrowserEditorInput.copy()` が「タブの複製」でビューIDを作るときの差し替え点（PARA-PATCH 点）。
+ * upstream の複製は保存してあるセッションの要求だけを引き継ぐので、fork がビューIDごとに持つ名前付きプロファイルは
+ * 引き継がれない。ここで同じセッションを予約したIDを返す。ルーターが未登録か失敗したら `undefined`。
+ */
+export function paradisReserveBrowserViewDuplicate(sourceViewId: string): string | undefined {
+	try {
+		return router?.reserveDuplicateView?.(sourceViewId);
+	} catch {
+		return undefined;
 	}
 }
 
