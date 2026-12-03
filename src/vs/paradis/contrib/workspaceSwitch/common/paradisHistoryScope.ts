@@ -157,3 +157,121 @@ export function paradisTrackHistorySpace(storageService: IStorageService, baseKe
 
 	storageService.store(spacesKey, JSON.stringify(keys), StorageScope.WORKSPACE, StorageTarget.MACHINE);
 }
+
+/**
+ * 単一フォルダのウィンドウ (FOLDER 状態) で 1.148 までに書いたスペース別の履歴を、1.149 の upstream の形へ移す。
+ *
+ * 1.149 から、スペース別のキーは WORKSPACE 状態だけで使う (FOLDER 状態の folder location の切り替えは
+ * upstream の仕組みが担い、両方が同じ切り替えで履歴を入れ替えると壊れるため)。1.148 は FOLDER 状態でも
+ * フォルダの場所 (folder location。worktree など) ごとに `<baseKey>.<16進>` へ書いていた。
+ * - 今の場所のキーは upstream の履歴のキー (`baseKey`) へ移す。`baseKey` に残っているのはスペースを
+ *   分ける前の古い履歴なので、読める履歴があればこちらを優先する
+ * - ほかの場所のキーは、upstream が場所ごとに持つ「しまった履歴」(`putAwayKey`) へ、その場所の分として移す。
+ *   キーはハッシュで場所へ戻せないので、履歴のファイルの親を上りながらキーが一致するフォルダを探す。
+ *   upstream の一覧に既にある場所は上書きしない
+ * - 移した後に `<baseKey>.<16進>` のキーと一覧を消す。キーは一覧ではなくストレージから探す (一覧が壊れていても残さない)
+ *
+ * 書き込みと消去はストレージの同じ書き込みにまとまるので、途中で終了しても次の起動でやり直すだけになる。
+ * 一度移せばキーが無くなるので、次からはストレージのキーを見るだけで何もしない。
+ *
+ * @param toFolderKey upstream が「しまった履歴」をフォルダごとに引くキー (`extUri.getComparisonKey(folder)`)
+ */
+export function paradisAdoptLegacyFolderHistory(storageService: IStorageService, baseKey: string, putAwayKey: string, folders: readonly IWorkspaceFolder[], toFolderKey: (folder: URI) => string, maxPutAwayFolders: number): void {
+	const spacesKey = paradisHistorySpacesKey(baseKey);
+	const legacyKeys = storageService.keys(StorageScope.WORKSPACE, StorageTarget.MACHINE).filter(key => paradisIsLegacyHistoryKey(baseKey, key));
+	if (legacyKeys.length === 0 && storageService.get(spacesKey, StorageScope.WORKSPACE) === undefined) {
+		return;
+	}
+
+	const currentKey = paradisHistoryStorageKey(baseKey, folders);
+	const putAway = paradisReadPutAway(storageService, putAwayKey);
+	let putAwayChanged = false;
+	for (const key of legacyKeys) {
+		const entries = paradisParseHistoryEntries(storageService.get(key, StorageScope.WORKSPACE));
+		if (key === currentKey) {
+			if (entries) {
+				storageService.store(baseKey, JSON.stringify(entries), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			}
+			continue; // 読めない履歴は 1.148 でも読めなかったので、upstream のキーをそのまま残す
+		}
+
+		const folder = entries?.length ? paradisFindLegacyHistoryFolder(baseKey, key, entries) : undefined;
+		if (folder && putAway && entries && putAway.length < maxPutAwayFolders) {
+			const folderKey = toFolderKey(folder);
+			if (!putAway.some(item => item.folder === folderKey)) {
+				putAway.push({ folder: folderKey, entries });
+				putAwayChanged = true;
+			}
+		}
+	}
+
+	if (putAway && putAwayChanged) {
+		storageService.store(putAwayKey, JSON.stringify({ version: 1, folders: putAway }), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+	}
+
+	for (const key of legacyKeys) {
+		storageService.remove(key, StorageScope.WORKSPACE);
+	}
+	storageService.remove(spacesKey, StorageScope.WORKSPACE);
+}
+
+/** スペース別の履歴のキーの形 (`<baseKey>.<16進>`) か。upstream の `history.entries.folders` などは当たらない。 */
+function paradisIsLegacyHistoryKey(baseKey: string, key: string): boolean {
+	return key.startsWith(`${baseKey}.`) && /^[0-9a-f]{1,8}$/.test(key.slice(baseKey.length + 1));
+}
+
+interface IParadisSerializedHistoryEntry {
+	readonly editor?: { readonly resource?: unknown };
+}
+
+/** 保存された履歴の配列。読めなければ `undefined`。 */
+function paradisParseHistoryEntries(raw: string | undefined): IParadisSerializedHistoryEntry[] | undefined {
+	if (raw === undefined) {
+		return undefined;
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed : undefined;
+	} catch {
+		return undefined; // 壊れた履歴は読めないものとして扱う (1.148 でも読めなかった)
+	}
+}
+
+/** upstream の「しまった履歴」の一覧。壊れていれば `undefined` (書き換えない)。 */
+function paradisReadPutAway(storageService: IStorageService, putAwayKey: string): { folder: unknown; entries: unknown }[] | undefined {
+	const raw = storageService.get(putAwayKey, StorageScope.WORKSPACE);
+	if (raw === undefined) {
+		return [];
+	}
+	try {
+		const parsed = JSON.parse(raw) as { version?: unknown; folders?: unknown } | null;
+		return parsed?.version === 1 && Array.isArray(parsed.folders) ? parsed.folders : undefined;
+	} catch {
+		return undefined; // 壊れていれば書き換えない (upstream が読んで扱う)
+	}
+}
+
+/** そのキーに書いた場所 (folder location) を、履歴のファイルの親を上りながら探す。 */
+function paradisFindLegacyHistoryFolder(baseKey: string, key: string, entries: readonly IParadisSerializedHistoryEntry[]): URI | undefined {
+	for (const entry of entries) {
+		const raw = entry?.editor?.resource;
+		if (typeof raw !== 'string') {
+			continue;
+		}
+		let resource: URI;
+		try {
+			resource = URI.parse(raw);
+		} catch {
+			continue;
+		}
+		for (let folder = extUriBiasedIgnorePathCase.dirname(resource); ; folder = extUriBiasedIgnorePathCase.dirname(folder)) {
+			if (paradisHistoryStorageKey(baseKey, [{ uri: folder, name: '', index: 0, toResource: path => extUriBiasedIgnorePathCase.joinPath(folder, path) }]) === key) {
+				return folder;
+			}
+			if (extUriBiasedIgnorePathCase.isEqual(extUriBiasedIgnorePathCase.dirname(folder), folder)) {
+				break;
+			}
+		}
+	}
+	return undefined;
+}

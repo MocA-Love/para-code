@@ -15,7 +15,7 @@ import { FileChangesEvent, IFileService, FileChangeType, FILES_EXCLUDE_CONFIG, F
 import { IWorkspaceContextService, IWorkspaceFoldersChangeEvent, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
 import { withoutTrailingSeparator } from '../../../../platform/workspace/common/folderLocations.js';
 // PARA-PATCH: エディタ履歴をスペース (folders) ごとに分けるための判定。ロジック本体は fork 所有
-import { paradisForeignHistoryEntries, paradisHistoryStorageKey, paradisMigratedHistoryEntries, paradisTrackHistorySpace } from '../../../../paradis/contrib/workspaceSwitch/common/paradisHistoryScope.js';
+import { paradisAdoptLegacyFolderHistory, paradisForeignHistoryEntries, paradisHistoryStorageKey, paradisMigratedHistoryEntries, paradisTrackHistorySpace } from '../../../../paradis/contrib/workspaceSwitch/common/paradisHistoryScope.js';
 import { Disposable, DisposableStore, IDisposable, DisposableMap } from '../../../../base/common/lifecycle.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
@@ -122,6 +122,11 @@ export class HistoryService extends Disposable implements IHistoryService {
 		this.canReopenClosedEditorContextKey = (new RawContextKey<boolean>('canReopenClosedEditor', false, localize('canReopenClosedEditor', "Whether it is possible to reopen the last closed editor"))).bindTo(this.contextKeyService);
 
 		this.recentlyClosedEditorsLocation = this.getCurrentLocationKey();
+
+		// PARA-PATCH: 1.148 まで単一フォルダのウィンドウでスペース別のキーへ書いた履歴を、何かが履歴を読み書きする前に移す
+		if (this.contextService.getWorkbenchState() === WorkbenchState.FOLDER) {
+			paradisAdoptLegacyFolderHistory(this.storageService, HistoryService.HISTORY_STORAGE_KEY, HistoryService.PUT_AWAY_HISTORY_STORAGE_KEY, this.contextService.getWorkspace().folders, folder => this.uriIdentityService.extUri.getComparisonKey(folder), HistoryService.MAX_PUT_AWAY_FOLDERS);
+		}
 
 		this.registerListeners();
 
