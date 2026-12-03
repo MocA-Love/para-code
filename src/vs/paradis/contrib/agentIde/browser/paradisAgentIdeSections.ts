@@ -317,6 +317,18 @@ export class ParadisAgentIdeSections {
 		return { ok: true, data: { space: entry.space, section: destination ?? null } };
 	}
 
+	/** リポジトリを入れられるセクション（プロジェクトのセクション）の id か。違えば断る文を返す。 */
+	checkRepositorySection(id: string): string | undefined {
+		const rows = this.list();
+		const row = rows.find(candidate => candidate.id === id);
+		if (!row) {
+			return this._unknownSection(id, rows);
+		}
+		return row.repository !== undefined
+			? `Section "${row.id}" is a section inside repository "${row.repository}" and only holds its worktree spaces. A repository goes into a section without "repository" in list_spaces "sections".`
+			: undefined;
+	}
+
 	/** 無い id を断る文。今ある id を添える。 */
 	private _unknownSection(id: string, rows: readonly IParadisAgentIdeSectionRow[]): string {
 		const known = rows.map(row => `${row.id} (${JSON.stringify(row.name)}${row.repository !== undefined ? `, in repository ${row.repository}` : ''})`);

@@ -25,15 +25,20 @@ import { disposableTimeout, Sequencer } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
 import { StringSHA1 } from '../../../../base/common/hash.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { joinPath } from '../../../../base/common/resources.js';
+import { URI } from '../../../../base/common/uri.js';
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { localize } from '../../../../nls.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IFileService } from '../../../../platform/files/common/files.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INotificationService, NotificationPriority, Severity } from '../../../../platform/notification/common/notification.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { TerminalExitReason } from '../../../../platform/terminal/common/terminal.js';
+import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
+import { IPathService } from '../../../../workbench/services/path/common/pathService.js';
 import { ILifecycleService } from '../../../../workbench/services/lifecycle/common/lifecycle.js';
 import { ITerminalEditorService, ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
@@ -76,8 +81,10 @@ import {
 	paradisAgentIdeKeySequence,
 	paradisAgentIdeMessagePrefix,
 	paradisAgentIdeChoiceMenuOf,
+	paradisAgentIdeFolderUri,
 	paradisAgentIdeNeedsHuman,
 	paradisAgentIdeScreenShowsPrompt,
+	paradisAgentIdeSpacePath,
 	paradisAgentIdeStatusLabel,
 	paradisAgentIdeTailLines,
 	paradisAgentIdeUntrustedTitle,
@@ -140,6 +147,7 @@ const OUT_OF_SCOPE = 'That terminal is in a different space from yours. Agents c
 const CALLER_NO_SPACE = 'Para Code cannot tell which space your terminal belongs to (it may be the shared panel terminal or still restoring), so it only lets you reach terminals and spaces you created yourself.';
 const NEEDS_HUMAN = 'That terminal is waiting for the user to answer a permission request or a question, so Para Code does not send anything to it. Tell the user instead.';
 const CHILD_CANNOT_CREATE = 'You were started by another agent through Para Code, so you cannot launch agents, open terminals or create spaces yourself. Report back to the agent or the user instead.';
+const ADD_REPOSITORY_OUT_OF_SCOPE = 'Registering a folder as a new repository space changes the space list of the whole window and makes the folder trusted, so Para Code only allows it when the user widened the action scope to the whole window in Para Code settings. Tell the user which folders you wanted to add; they can add them with "Add Repository" in the sidebar.';
 
 export class ParadisAgentIdeChannel extends Disposable implements IServerChannel {
 
@@ -157,6 +165,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	private readonly _instanceIds = new Map<number, string>();
 	/** worktree の作成は同じリポジトリで重なると名前の重複回避がずれるので、1本ずつ流す。 */
 	private readonly _createSequencer = new Sequencer();
+	/** フォルダの登録は「一覧に無いか」を見てから足すので、重なると同じフォルダを二度足す。1本ずつ流す。 */
+	private readonly _addRepositorySequencer = new Sequencer();
 	/** 利用者に確認を出している削除の依頼（同時に1件まで）。 */
 	private _pendingRemoval = false;
 	/** 「スペース」の一覧のセクションの道具。 */
@@ -183,6 +193,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		@IParadisSpaceSectionsService spaceSectionsService: IParadisSpaceSectionsService,
 		@IParadisDialogService dialogService: IParadisDialogService,
 		@IHostService hostService: IHostService,
+		@IFileService private readonly fileService: IFileService,
+		@IPathService private readonly pathService: IPathService,
+		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
 	) {
 		super();
 		this._sections = new ParadisAgentIdeSections(workspaceSwitchService, worktreeService, sectionsService, spaceSectionsService, dialogService, hostService, logService);
@@ -269,6 +282,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			case 'createSpace': return this._createSpace(callerToken, request);
 			case 'closeTerminal': return this._closeTerminal(callerToken, request.terminal);
 			case 'removeSpace': return this._removeSpace(callerToken, request.space);
+			case 'addRepositorySpace': return this._addRepositorySpace(callerToken, request);
 			case 'createSection':
 			case 'updateSection':
 			case 'removeSection':
@@ -287,15 +301,20 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!caller) {
 			return fail(CALLER_UNKNOWN);
 		}
-		const scope: ParadisAgentIdeSectionScope = this._windowScope()
-			? 'window'
-			: { repository: this._callerRepository(caller), createdSpaces: this._createdBy(callerToken)?.spaces ?? new Set() };
+		const scope = this._sectionScope(callerToken, caller);
 		switch (request.op) {
 			case 'createSection': return this._sections.create(request, scope);
 			case 'updateSection': return this._sections.update(request, scope);
 			case 'removeSection': return this._sections.remove(request, this._describeCaller(callerToken), scope);
 			case 'moveSpaceToSection': return this._sections.move(request, scope);
 		}
+	}
+
+	/** セクションの道具が触れてよい範囲。 */
+	private _sectionScope(callerToken: string, caller: IResolvedTerminal): ParadisAgentIdeSectionScope {
+		return this._windowScope()
+			? 'window'
+			: { repository: this._callerRepository(caller), createdSpaces: this._createdBy(callerToken)?.spaces ?? new Set() };
 	}
 
 	/** 呼び出し元のスペースのリポジトリ。スペースが分からなければ undefined。 */
@@ -603,6 +622,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			space: entry.space,
 			name: entry.name,
 			kind: entry.kind,
+			path: paradisAgentIdeSpacePath(entry.uri),
 			...(entry.kind === 'worktree' ? { repository: entry.repositoryId, branch: entry.worktree?.branch } : {}),
 			...(entry.space === caller?.space ? { current: true } : {}),
 			...(entry.space === active ? { on_screen: true } : {}),
@@ -989,11 +1009,118 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			data: {
 				space,
 				name: result.name,
+				path: paradisAgentIdeSpacePath(result.worktree.uri),
 				branch: result.branch,
 				...(agentTerminal !== undefined ? { agent_terminal: agentTerminal } : {}),
 				...(result.warning !== undefined ? { warning: `The worktree was created, but a later step failed: ${result.warning}` } : {}),
 			},
 		};
+	}
+
+	// --- フォルダの登録 -----------------------------------------------------------------------
+
+	/**
+	 * フォルダをリポジトリのスペースとして一覧へ足す。画面の「リポジトリを追加」でローカルのフォルダを選んだときと同じ
+	 * `addRepository` を通す（空のワークスペースで最初の登録先へ切り替える動きは、利用者の画面を動かすので真似ない）。
+	 * 既に一覧にあるフォルダなら足さずにそのスペースを返す。足すのは範囲の設定がウィンドウ全体のときだけ。
+	 * 足したリポジトリは台帳の「作ったスペース」に入れない（create_space の上限と、範囲外でも届く扱いに混ぜない）。
+	 */
+	private async _addRepositorySpace(callerToken: string, request: Extract<ParadisAgentIdeRequest, { op: 'addRepositorySpace' }>): Promise<ParadisAgentIdeResult> {
+		const caller = this._caller(callerToken);
+		if (!caller) {
+			return fail(CALLER_UNKNOWN);
+		}
+		const [home, pathLibrary] = await Promise.all([this.pathService.userHome(), this.pathService.path]);
+		const uri = paradisAgentIdeFolderUri(request.path, home, pathLibrary.sep === '\\');
+		if (uri instanceof Error) {
+			return fail(uri.message);
+		}
+		const stat = await this.fileService.stat(uri).catch(() => undefined);
+		if (!stat) {
+			return fail(`"${request.path}" does not exist, or Para Code cannot read it. Pass the absolute path of an existing folder.`);
+		}
+		if (!stat.isDirectory) {
+			return fail(`"${request.path}" is a file, not a folder. Pass the folder of the repository.`);
+		}
+		return this._addRepositorySequencer.queue(async () => {
+			const existing = await this._findSpaceOfFolder(uri);
+			const gitRepository = await this.fileService.exists(joinPath(existing?.uri ?? uri, '.git')).catch(() => false);
+			if (existing) {
+				const placed = request.section !== undefined ? this._placeInSection(callerToken, caller, existing.space, request.section) : undefined;
+				return {
+					ok: true,
+					data: {
+						space: existing.space,
+						name: existing.name,
+						kind: existing.kind,
+						...(existing.kind === 'worktree' ? { repository: existing.repositoryId } : {}),
+						path: paradisAgentIdeSpacePath(existing.uri),
+						already_registered: true,
+						git_repository: gitRepository,
+						...placed,
+						...(request.name !== undefined && request.name !== existing.name ? { note: `The folder was already a space named "${existing.name}"; its name was not changed.` } : {}),
+					},
+				};
+			}
+			if (this._children.has(this._id(callerToken))) {
+				return fail(CHILD_CANNOT_CREATE);
+			}
+			if (!this._windowScope()) {
+				return fail(ADD_REPOSITORY_OUT_OF_SCOPE);
+			}
+			// セクションは足す前に確かめる（足した後で断ると、セクションの外に足しただけになる）
+			if (request.section !== undefined) {
+				const sectionError = this._sections.checkRepositorySection(request.section);
+				if (sectionError !== undefined) {
+					return fail(sectionError);
+				}
+			}
+			const repository = await this.workspaceSwitchService.addRepository(uri, request.name);
+			// allow-any-unicode-next-line
+			this._notifyCreated(localize('paradis.agentIde.notify.repository', "エージェント「{0}」がフォルダ「{1}」をスペースの一覧に追加しました（{2}）。", this._describeCaller(callerToken), repository.name, paradisAgentIdeSpacePath(repository.uri)));
+			const placed = request.section !== undefined ? this._placeInSection(callerToken, caller, repository.id, request.section) : undefined;
+			return {
+				ok: true,
+				data: {
+					space: repository.id,
+					name: repository.name,
+					kind: 'repository',
+					path: paradisAgentIdeSpacePath(repository.uri),
+					already_registered: false,
+					git_repository: gitRepository,
+					...placed,
+				},
+			};
+		});
+	}
+
+	/**
+	 * 一覧にあるスペースのうち、同じフォルダのもの。まず書き方を揃えて比べ（大文字小文字はファイルシステムに従う）、
+	 * 見つからなければシンボリックリンクを解いて比べる。リポジトリ本体を worktree より先に見る。
+	 */
+	private async _findSpaceOfFolder(uri: URI): Promise<IParadisSpaceEntry | undefined> {
+		const spaces = this._spaces();
+		const extUri = this.uriIdentityService.extUri;
+		const direct = spaces.find(entry => extUri.isEqual(entry.uri, uri));
+		if (direct) {
+			return direct;
+		}
+		const realpath = (resource: URI) => this.fileService.realpath(resource).catch(() => undefined);
+		const target = await realpath(uri);
+		if (!target) {
+			return undefined;
+		}
+		const resolved = await Promise.all(spaces.map(entry => realpath(entry.uri)));
+		const index = resolved.findIndex(candidate => candidate !== undefined && extUri.isEqual(candidate, target));
+		return index >= 0 ? spaces[index] : undefined;
+	}
+
+	/** 登録したスペースをセクションへ入れる。入れられなかったら理由を `warning` で返す（登録は済んでいる）。 */
+	private _placeInSection(callerToken: string, caller: IResolvedTerminal, space: string, section: string): { readonly section: string | null } | { readonly warning: string } {
+		const moved = this._sections.move({ op: 'moveSpaceToSection', space, section }, this._sectionScope(callerToken, caller));
+		return moved.ok
+			? { section: (moved.data as { section: string | null }).section }
+			: { warning: `The space is in the list, but it was not put into the section: ${moved.error}` };
 	}
 
 	// --- 閉じる・削除 -------------------------------------------------------------------------

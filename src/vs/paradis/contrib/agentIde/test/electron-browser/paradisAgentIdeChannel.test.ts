@@ -7,16 +7,21 @@
 
 import assert from 'assert';
 import { Emitter, Event } from '../../../../../base/common/event.js';
+import { posix } from '../../../../../base/common/path.js';
+import { basename, extUri } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
+import { IFileService, IFileStatWithMetadata } from '../../../../../platform/files/common/files.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { INotification, INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
 import { TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
+import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
+import { IPathService } from '../../../../../workbench/services/path/common/pathService.js';
 import { IHostService } from '../../../../../workbench/services/host/browser/host.js';
 import { ILifecycleService } from '../../../../../workbench/services/lifecycle/common/lifecycle.js';
 import { ITerminalEditorService, ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
@@ -26,7 +31,7 @@ import { IParadisAgentModelCatalogService } from '../../../agentModelCatalog/com
 import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisSpaceSectionsService } from '../../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../../workspaceSwitch/common/paradisWorkspaceSections.js';
-import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { PARADIS_DEFAULT_AGENT_COMMANDS } from '../../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
@@ -46,6 +51,15 @@ const OTHER_WORKTREE = { repositoryId: 'repo-2', name: 'review', uri: URI.file('
 const OTHER_WORKTREE_KEY = `worktree:${OTHER_WORKTREE.uri.toString()}`;
 const NEW_WORKTREE_URI = URI.file('/repo-worktrees/child');
 const NEW_WORKTREE_KEY = `worktree:${NEW_WORKTREE_URI.toString()}`;
+
+/** 試験のファイルシステム: パス → フォルダかファイル。`.git` はフォルダとして置く。 */
+const FILES: ReadonlyMap<string, 'folder' | 'file'> = new Map([
+	['/repo', 'folder'], ['/repo/.git', 'folder'], ['/repo-worktrees/feature', 'folder'], ['/other', 'folder'],
+	['/work/tools', 'folder'], ['/work/tools/.git', 'folder'], ['/work/notes', 'folder'], ['/work/readme.txt', 'file'],
+	['/work/link-to-repo', 'folder'],
+]);
+/** シンボリックリンク（リンク → 実体）。 */
+const LINKS: ReadonlyMap<string, string> = new Map([['/work/link-to-repo', '/repo']]);
 
 interface IFakeTerminal {
 	readonly instanceId: number;
@@ -103,7 +117,8 @@ suite('ParadisAgentIdeChannel', () => {
 		const commands: unknown[][] = [];
 		const notifications: INotification[] = [];
 		// もう 1 つのリポジトリと、その中身だけを持つセクション（範囲の外の相手）
-		const repositories = options.otherRepository ? [REPOSITORY, OTHER_REPOSITORY] : [REPOSITORY];
+		const repositories: IParadisWorkspaceRepository[] = options.otherRepository ? [REPOSITORY, OTHER_REPOSITORY] : [REPOSITORY];
+		const added: string[] = [];
 		const worktreesOf = (repositoryId: string) => repositoryId === REPOSITORY.id ? [WORKTREE] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE] : [];
 		let projectSections = options.otherRepository ? [{ id: 'project-2', name: 'Other' }] : [];
 		let spaceSections = options.otherRepository ? [{ id: 'inside-2', name: 'Review', repositoryId: OTHER_REPOSITORY.id }] : [];
@@ -137,7 +152,17 @@ suite('ParadisAgentIdeChannel', () => {
 				// 記録の無いものを今のスペースと答える本物の挙動（strict では使わない）
 				resolveScope: () => ({ kind: 'managed', stateKey: REPOSITORY.id }),
 			}),
-			upcastPartial<IParadisWorkspaceSwitchService>({ repositories, activeStateKey: REPOSITORY.id, onDidRetireScope: Event.None }),
+			upcastPartial<IParadisWorkspaceSwitchService>({
+				repositories, activeStateKey: REPOSITORY.id, onDidRetireScope: Event.None,
+				addRepository: async (uri: URI, name?: string) => {
+					// 本物と同じく、登録の途中で待ちが入る（重なった呼び出しが確認と追加の間に割り込める）
+					await Promise.resolve();
+					const repository = { id: `added-${added.length + 1}`, name: name ?? basename(uri), uri };
+					added.push(uri.path);
+					repositories.push(repository);
+					return repository;
+				},
+			}),
 			upcastPartial<IParadisWorktreeService>({ getWorktrees: worktreesOf }),
 			upcastPartial<IParadisAgentStatusStore>({
 				getInstanceStatus: (instanceId: number) => terminals.find(terminal => terminal.instanceId === instanceId)?.status,
@@ -182,11 +207,24 @@ suite('ParadisAgentIdeChannel', () => {
 			}),
 			upcastPartial<IParadisDialogService>({}),
 			upcastPartial<IHostService>({}),
+			upcastPartial<IFileService>({
+				stat: async (resource: URI) => {
+					const kind = FILES.get(resource.path);
+					if (kind === undefined) {
+						throw new Error('not found');
+					}
+					return upcastPartial<IFileStatWithMetadata>({ resource, isDirectory: kind === 'folder', isFile: kind === 'file' });
+				},
+				exists: async (resource: URI) => FILES.has(resource.path),
+				realpath: async (resource: URI) => FILES.has(resource.path) ? resource.with({ path: LINKS.get(resource.path) ?? resource.path }) : undefined,
+			}),
+			upcastPartial<IPathService>({ userHome: (async () => URI.file('/Users/example')) as IPathService['userHome'], path: Promise.resolve(posix) }),
+			upcastPartial<IUriIdentityService>({ extUri }),
 		));
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -401,5 +439,84 @@ suite('ParadisAgentIdeChannel', () => {
 			(await channel.run(caller.token, { op: 'removeSpace', space: WORKTREE_KEY })).ok,
 			commands.length,
 		], [false, NEW_WORKTREE_KEY, 'ok', false, false, 0]);
+	});
+
+	test('list_spaces gives every space the path of its folder', async () => {
+		const { channel, caller } = setup();
+		const listed = await channel.run(caller.token, { op: 'listSpaces' });
+		assert.ok(listed.ok);
+		const spaces = (listed.data as { spaces: { space: string; kind: string; path: string }[] }).spaces;
+		assert.deepStrictEqual(spaces.map(({ space, kind, path }) => ({ space, kind, path })), [
+			{ space: REPOSITORY.id, kind: 'repository', path: REPOSITORY.uri.fsPath },
+			{ space: WORKTREE_KEY, kind: 'worktree', path: WORKTREE.uri.fsPath },
+		]);
+	});
+
+	test('add_repository_space: registers a new folder once, into a section; a listed folder (however written) is returned as it is', async () => {
+		const { channel, caller, notifications, added } = setup({ scope: 'window', otherRepository: true });
+		const add = async (path: string, extra: { name?: string; section?: string } = {}) => {
+			const result = await channel.run(caller.token, { op: 'addRepositorySpace', path, ...extra });
+			return result.ok ? result.data : result.error;
+		};
+		const first = await add('/work/tools/', { name: 'Tools', section: 'project-2' });
+		const again = await add('/work/../work/tools');
+		// 重なった呼び出しでも二度は足さない
+		const [notGit, concurrent] = await Promise.all([add('/work/notes'), add('/work/notes/')]);
+		const listed = await channel.run(caller.token, { op: 'listSpaces' });
+		assert.deepStrictEqual({
+			first,
+			again,
+			notGit,
+			concurrent,
+			registeredRepository: await add('/repo/'),
+			symlink: await add('/work/link-to-repo', { name: 'Renamed' }),
+			worktree: await add('/repo-worktrees/feature'),
+			added,
+			notifications: notifications.length,
+			listed: listed.ok && (listed.data as { spaces: { space: string; path: string }[] }).spaces.some(space => space.space === 'added-1' && space.path === '/work/tools'),
+			sections: listed.ok && (listed.data as { sections: { id: string; spaces: string[] }[] }).sections.find(section => section.id === 'project-2')?.spaces,
+		}, {
+			first: { space: 'added-1', name: 'Tools', kind: 'repository', path: '/work/tools', already_registered: false, git_repository: true, section: 'project-2' },
+			again: { space: 'added-1', name: 'Tools', kind: 'repository', path: '/work/tools', already_registered: true, git_repository: true },
+			notGit: { space: 'added-2', name: 'notes', kind: 'repository', path: '/work/notes', already_registered: false, git_repository: false },
+			concurrent: { space: 'added-2', name: 'notes', kind: 'repository', path: '/work/notes', already_registered: true, git_repository: false },
+			registeredRepository: { space: REPOSITORY.id, name: REPOSITORY.name, kind: 'repository', path: '/repo', already_registered: true, git_repository: true },
+			symlink: { space: REPOSITORY.id, name: REPOSITORY.name, kind: 'repository', path: '/repo', already_registered: true, git_repository: true, note: 'The folder was already a space named "para-code"; its name was not changed.' },
+			worktree: { space: WORKTREE_KEY, name: `${REPOSITORY.name} \u2726 ${WORKTREE.name}`, kind: 'worktree', repository: REPOSITORY.id, path: '/repo-worktrees/feature', already_registered: true, git_repository: false },
+			added: ['/work/tools', '/work/notes'],
+			notifications: 2,
+			listed: true,
+			sections: [OTHER_REPOSITORY.id, 'added-1'],
+		});
+	});
+
+	test('add_repository_space: refuses missing paths, files, relative paths and sections inside a repository, and needs the settings', async () => {
+		const window = setup({ scope: 'window', otherRepository: true });
+		const space = setup({ scope: 'space' });
+		const off = setup({ actionsEnabled: false, scope: 'window' });
+		const run = async (on: ReturnType<typeof setup>, path: string, section?: string) => outcome(await on.channel.run(on.caller.token, { op: 'addRepositorySpace', path, ...(section !== undefined ? { section } : {}) }));
+		assert.deepStrictEqual({
+			missing: await run(window, '/work/missing'),
+			file: await run(window, '/work/readme.txt'),
+			relative: await run(window, 'work/tools'),
+			insideRepositorySection: await run(window, '/work/tools', 'inside-2'),
+			unknownSection: (await run(window, '/work/tools', 'nope')).startsWith('Unknown section "nope".'),
+			spaceScopeNew: await run(space, '/work/tools'),
+			spaceScopeRegistered: await run(space, '/repo'),
+			actionsOff: await run(off, '/work/tools'),
+			unknownCaller: outcome(await window.channel.run('token-of-nobody', { op: 'addRepositorySpace', path: '/work/tools' })),
+			added: [...window.added, ...space.added, ...off.added],
+		}, {
+			missing: '"/work/missing" does not exist, or Para Code cannot read it. Pass the absolute path of an existing folder.',
+			file: '"/work/readme.txt" is a file, not a folder. Pass the folder of the repository.',
+			relative: '"work/tools" is not an absolute path. Pass the absolute path of the folder (no "~" or relative paths).',
+			insideRepositorySection: 'Section "inside-2" is a section inside repository "repo-2" and only holds its worktree spaces. A repository goes into a section without "repository" in list_spaces "sections".',
+			unknownSection: true,
+			spaceScopeNew: 'Registering a folder as a new repository space changes the space list of the whole window and makes the folder trusted, so Para Code only allows it when the user widened the action scope to the whole window in Para Code settings. Tell the user which folders you wanted to add; they can add them with "Add Repository" in the sidebar.',
+			spaceScopeRegistered: 'ok',
+			actionsOff: 'Agent actions are turned off in Para Code settings.',
+			unknownCaller: 'Para Code cannot find your own terminal in this window yet (it may still be restoring). Retry in a few seconds.',
+			added: [],
+		});
 	});
 });

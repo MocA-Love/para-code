@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
 	PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE,
@@ -15,10 +16,12 @@ import {
 	ParadisAgentStopWatcher,
 	paradisAgentIdeActionScope,
 	paradisAgentIdeActionsAllowed,
+	paradisAgentIdeFolderUri,
 	paradisAgentIdeKeySequence,
 	paradisAgentIdeMessagePrefix,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSanitizeInput,
+	paradisAgentIdeSpacePath,
 	paradisAgentIdeStatusLabel,
 	paradisAgentIdeTailLines,
 	paradisAgentIdeUntrustedTitle,
@@ -126,7 +129,61 @@ suite('paradisAgentIde (common)', () => {
 			count: annotations.length,
 			actionsDestructive: annotations.filter(tool => PARADIS_AGENT_IDE_ACTION_TOOLS.has(tool.name)).every(tool => tool.destructive && !tool.readOnly),
 			othersReadOnly: annotations.filter(tool => !PARADIS_AGENT_IDE_ACTION_TOOLS.has(tool.name)).every(tool => tool.readOnly && !tool.destructive),
-		}, { count: 16, actionsDestructive: true, othersReadOnly: true });
+		}, { count: 17, actionsDestructive: true, othersReadOnly: true });
+	});
+
+	test('add_repository_space: arguments become a window request, and the name loses control characters', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('add_repository_space', { path: ' /work/tools ', name: 'Tools\u001b[31m', section: 'sec-1' }),
+			paradisParseAgentIdeCall('add_repository_space', { path: '/work/tools' }),
+			paradisParseAgentIdeCall('add_repository_space', {}),
+			paradisParseAgentIdeCall('add_repository_space', { path: '/work/tools', section: 'none' }),
+			paradisParseAgentIdeCall('add_repository_space', { path: 42 }),
+		], [
+			{ kind: 'window', action: true, request: { op: 'addRepositorySpace', path: '/work/tools', name: 'Tools [31m', section: 'sec-1' } },
+			{ kind: 'window', action: true, request: { op: 'addRepositorySpace', path: '/work/tools' } },
+			{ kind: 'error', error: '"path" is required.' },
+			{ kind: 'error', error: '"section" must be the id of a section of repositories. Omit it to leave the space outside any section.' },
+			{ kind: 'error', error: '"path" must be a string.' },
+		]);
+	});
+
+	test('folder paths: absolute paths are normalized for the machine of the window, and list_spaces paths round-trip', () => {
+		const local = URI.file('/Users/example');
+		const remote = URI.from({ scheme: 'vscode-remote', authority: 'ssh-remote+box', path: '/home/example' });
+		const show = (value: URI | Error) => value instanceof Error ? `error: ${value.message}` : value.toString();
+		const remoteFolder = URI.from({ scheme: 'vscode-remote', authority: 'ssh-remote+box', path: '/srv/repo' });
+		assert.deepStrictEqual({
+			local: show(paradisAgentIdeFolderUri('/work/tools/../tools/', local, false)),
+			localPath: paradisAgentIdeSpacePath(URI.file('/work/tools')),
+			localRoundTrip: show(paradisAgentIdeFolderUri(paradisAgentIdeSpacePath(URI.file('/work/tools')), local, false)),
+			remote: show(paradisAgentIdeFolderUri('/srv/repo/', remote, false)),
+			remotePath: paradisAgentIdeSpacePath(remoteFolder),
+			remoteRoundTrip: show(paradisAgentIdeFolderUri(paradisAgentIdeSpacePath(remoteFolder), remote, false)),
+			remoteWindowsHost: show(paradisAgentIdeFolderUri('C:\\work\\repo', remote, true)),
+			relative: show(paradisAgentIdeFolderUri('work/tools', local, false)),
+			home: show(paradisAgentIdeFolderUri('~/tools', local, false)),
+			otherMachine: show(paradisAgentIdeFolderUri('file:///work/tools', remote, false)),
+			queryDropped: show(paradisAgentIdeFolderUri('file:///work/tools/?x=1#y', local, false)),
+			authorityFromHome: show(paradisAgentIdeFolderUri('vscode-remote://SSH-REMOTE+box/srv/repo', remote, false)),
+			root: show(paradisAgentIdeFolderUri('/', local, false)),
+			homeFolder: show(paradisAgentIdeFolderUri('/Users/example/', local, false)),
+		}, {
+			local: 'file:///work/tools',
+			localPath: '/work/tools',
+			localRoundTrip: 'file:///work/tools',
+			remote: 'vscode-remote://ssh-remote%2Bbox/srv/repo',
+			remotePath: 'vscode-remote://ssh-remote%2Bbox/srv/repo',
+			remoteRoundTrip: 'vscode-remote://ssh-remote%2Bbox/srv/repo',
+			remoteWindowsHost: 'vscode-remote://ssh-remote%2Bbox/c%3A/work/repo',
+			relative: 'error: "work/tools" is not an absolute path. Pass the absolute path of the folder (no "~" or relative paths).',
+			home: 'error: "~/tools" is not an absolute path. Pass the absolute path of the folder (no "~" or relative paths).',
+			otherMachine: 'error: "file:///work/tools" is not on the machine of this Para Code window (ssh-remote+box). Pass a path on that machine.',
+			queryDropped: 'file:///work/tools',
+			authorityFromHome: 'vscode-remote://ssh-remote%2Bbox/srv/repo',
+			root: 'error: "/" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.',
+			homeFolder: 'error: "/Users/example/" is the root of the file system or the home folder. Registering it would trust every folder under it; pass the folder of one repository.',
+		});
 	});
 
 	test('section tools: arguments become window requests, and only the menu colors are accepted', () => {
@@ -445,10 +502,11 @@ suite('paradisAgentIde (common)', () => {
 	test('guide and messages point at the real settings, and the skill points at the guide tool', () => {
 		const guide = paradisAgentIdeGuide({ actionsEnabled: false, actionScope: 'space', readOtherSpaces: false, shellCommands: false });
 		assert.deepStrictEqual({
-			off: guide.includes('Actions are OFF') && guide.includes('paradis.agentIde.allowActions'),
+			off: guide.includes('Actions are OFF') && guide.includes('paradis.agentIde.allowActions') && guide.includes('add_repository_space,'),
+			findFolder: guide.includes('compare the folder with "path" in list_spaces') && guide.includes('call add_repository_space with its absolute path'),
 			on: paradisAgentIdeGuide({ actionsEnabled: true, actionScope: 'window', readOtherSpaces: true, shellCommands: false }).includes('every terminal in this window'),
 			message: PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE.includes('paradis.agentIde.allowActions'),
 			skill: PARADIS_AGENT_IDE_SKILL_CONTENT.startsWith('---\nname: para-code\n') && PARADIS_AGENT_IDE_SKILL_CONTENT.includes('read_para_code_guide'),
-		}, { off: true, on: true, message: true, skill: true });
+		}, { off: true, findFolder: true, on: true, message: true, skill: true });
 	});
 });

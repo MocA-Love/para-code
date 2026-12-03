@@ -158,8 +158,11 @@ suite('ParadisAgentIdeToolProvider', () => {
 			text(await off.provider.callTool(CALLER, 'send_terminal_input', { terminal: 't_1', text: 'go', press_enter: true }, undefined, off.context)).isError,
 			text(await unverified.provider.callTool(CALLER, 'launch_agent', { agent: 'claude' }, undefined, unverified.context)).isError,
 			text(await tunnel.provider.callTool(CALLER, 'send_terminal_key', { terminal: 't_1', key: 'enter' }, undefined, tunnel.context)).isError,
+			// フォルダの登録も同じ門を通る（読みだけの設定・SSH の戻り経路では書けない）
+			text(await off.provider.callTool(CALLER, 'add_repository_space', { path: '/work/tools' }, undefined, off.context)).isError,
+			text(await tunnel.provider.callTool(CALLER, 'add_repository_space', { path: '/work/tools' }, undefined, tunnel.context)).isError,
 		];
-		assert.deepStrictEqual({ results, calls: [off.calls.length, unverified.calls.length, tunnel.calls.length] }, { results: [true, true, true], calls: [0, 0, 0] });
+		assert.deepStrictEqual({ results, calls: [off.calls.length, unverified.calls.length, tunnel.calls.length] }, { results: [true, true, true, true, true], calls: [0, 0, 0] });
 	});
 
 	test('a registered refusal stops actions from that pane, but not reading', async () => {

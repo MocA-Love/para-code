@@ -35,7 +35,7 @@ const TOOLS_BY_PROVIDER_GROUP: Readonly<Record<string, readonly string[]>> = {
 		'list_bookmarks', 'edit_bookmarks',
 	],
 	ide: [
-		'read_para_code_guide', 'list_spaces', 'create_space', 'remove_space', 'launch_agent', 'create_scheduled_run',
+		'read_para_code_guide', 'list_spaces', 'create_space', 'add_repository_space', 'remove_space', 'launch_agent', 'create_scheduled_run',
 		'create_space_section', 'update_space_section', 'remove_space_section', 'move_space_to_section',
 		'list_terminals', 'read_terminal', 'wait_for_terminal', 'send_terminal_input', 'send_terminal_key', 'create_terminal', 'close_terminal',
 		'ask_human',
@@ -114,7 +114,7 @@ suite('paradisCliCatalog', () => {
 			note: ['list-space-notes (list)', 'read-space-note (read)', 'write-space-note (write)', 'add-space-note-task', 'check-space-note-task', 'delete-space-note-task'],
 			port: ['list-port-forwards (list)', 'forward-port', 'stop-port-forward', 'reforward-port', 'clean-up-port-forwards'],
 			ide: [
-				'preview-file', 'read-para-code-guide', 'list-spaces', 'create-space', 'remove-space', 'launch-agent', 'create-scheduled-run',
+				'preview-file', 'read-para-code-guide', 'list-spaces', 'create-space', 'add-repository-space', 'remove-space', 'launch-agent', 'create-scheduled-run',
 				'create-space-section', 'update-space-section', 'remove-space-section', 'move-space-to-section', 'ask-human',
 				'bot-item-list', 'bot-item-show', 'bot-item-add', 'bot-item-update', 'bot-suggest', 'list-bots', 'create-bot', 'update-bot', 'start-bot', 'stop-bot', 'remove-bot', 'schedule-bot-task',
 			],
