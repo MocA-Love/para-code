@@ -268,6 +268,8 @@ suite('Paradis bot wake and sleep', () => {
 		hooks.fire({ token: 'pane-1', event: 'UserPromptSubmit', sessionId: SESSION });
 		hooks.fire({ token: 'pane-1', event: 'Stop', sessionId: SESSION });
 		const whileBound = await service.sleepingChat(botId);
+		// スマホの会話タブは、起きている（ペインが結び付いている）間も同じ記録を読む
+		const historyWhileBound = (await service.chatHistory(botId))?.messages.map(message => message.text);
 		// どのウィンドウも前に出す依頼に応えない（ペインのあったウィンドウが応えないまま終わった）
 		const answered = await service.requestReveal(botId);
 		const look = async () => {
@@ -289,8 +291,9 @@ suite('Paradis bot wake and sleep', () => {
 		// 本物の終了が届いた後も同じ（終了の知らせが来なくても上のとおり行き止まりにならない）
 		hooks.fire({ token: 'pane-1', event: 'TerminalExit', observedExit: true });
 		const exited = await look();
-		assert.deepStrictEqual({ whileBound, answered, detached, exited }, {
+		assert.deepStrictEqual({ whileBound, historyWhileBound, answered, detached, exited }, {
 			whileBound: undefined,
+			historyWhileBound: ['前の返事'],
 			answered: false,
 			detached: { status: ['stopped', true, '眠っています'], read: ['前の返事'], wake: `--resume ${SESSION}`, stopsIt: true },
 			exited: { status: ['stopped', true, '眠っています'], read: ['前の返事'], wake: `--resume ${SESSION}`, stopsIt: false },

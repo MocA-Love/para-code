@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisBotTaskPrompt } from '../../../scheduledRuns/common/paradisScheduledRunBotTask.js';
-import { paradisBotLaunchWaitsForPrompt } from '../../electron-browser/paradisBotTerminalLaunch.js';
+import { paradisBotLaunchPreservesFocus, paradisBotLaunchWaitsForPrompt } from '../../electron-browser/paradisBotTerminalLaunch.js';
 
 suite('Paradis bot terminal launch', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -25,5 +25,14 @@ suite('Paradis bot terminal launch', () => {
 			chatWithFirstMessage: paradisBotLaunchWaitsForPrompt({ purpose: 'chat' }, 'hello'),
 			chat: paradisBotLaunchWaitsForPrompt({ purpose: 'chat' }, undefined),
 		}, { longPrompt: true, taskBot: true, taskWeb: true, patrol: true, chatWithFirstMessage: true, chat: false });
+	});
+
+	test('スマホから起こした起動は、スペースを使っていないウィンドウでもフォーカスを奪わない。利用者が開いた起動は奪う', () => {
+		assert.deepStrictEqual([
+			paradisBotLaunchPreservesFocus({ background: true, stateKey: undefined, keepFocus: true }),
+			paradisBotLaunchPreservesFocus({ background: true, stateKey: 'repo' }),
+			paradisBotLaunchPreservesFocus({ background: true, stateKey: undefined }),
+			paradisBotLaunchPreservesFocus({ background: false, stateKey: 'repo' }),
+		], [true, true, false, false]);
 	});
 });

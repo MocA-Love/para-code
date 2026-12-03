@@ -10,6 +10,8 @@
  * 形は PC の型と同じ。PC のモジュールは型でも読まない（VS Code の土台まで型検査に入ってしまうため。humanAsks.ts と同じ）。
  */
 
+import type { AgentChatMessage, AgentQuestionAnswer } from '../../store.js';
+
 /** State に載る Bot 1 つ（PC の `IParadisMobileBot`）。 */
 export interface MobileBot {
 	readonly id: string;
@@ -529,6 +531,12 @@ export const BOT_REQUEST_KINDS = Object.freeze({
 	file: 'botFile',
 	update: 'botUpdate',
 	open: 'botOpen',
+	/** 会話を読む（`bots.chat.v1`）。 */
+	chat: 'botChat',
+	/** 会話へ文を送る。眠っていれば PC の窓を前に出さずに裏で起こす（`bots.chat.v1`）。 */
+	chatSend: 'botChatSend',
+	/** 構造化した会話の許可・計画の確認・質問のカードに答える（`bots.chat.cards.v1`）。 */
+	chatAnswer: 'botChatAnswer',
 });
 
 /** スマホで読めるファイル（書けるのは MEMORY.md だけ）。 */
@@ -574,6 +582,241 @@ export function botUpdateRequest(opId: string, botId: string, changes: BotChange
 
 export function botOpenRequest(opId: string, botId: string) {
 	return { t: BOT_REQUEST_KINDS.open, opId, botId };
+}
+
+export function botChatRequest(botId: string) {
+	return { t: BOT_REQUEST_KINDS.chat, botId };
+}
+
+export function botChatSendRequest(opId: string, botId: string, text: string) {
+	return { t: BOT_REQUEST_KINDS.chatSend, opId, botId, text };
+}
+
+/**
+ * 会話がどこで動いているか（PC の `ParadisMobileBotChatKind`）。`terminal` は PC のターミナルのペイン、`structured` は PC の
+ * 吹き出しで受け取る会話（ペインの行は無い）、`sleeping` は眠っている、`none` はまだ会話が無い・止めている。
+ */
+export type BotChatKind = 'terminal' | 'structured' | 'sleeping' | 'none';
+
+/** 会話タブの吹き出し 1 つ（PC の `IParadisMobileBotChatMessage`）。 */
+export interface BotChatMessage {
+	readonly rev: number;
+	readonly role: 'user' | 'assistant' | 'tool';
+	readonly kind: string;
+	readonly text: string;
+	readonly tool?: string;
+	readonly ts?: number;
+	readonly isError?: true;
+	/** 本文が長くて PC が切った。 */
+	readonly cut?: true;
+}
+
+/** 許可のカードの選択肢（PC が出したものそのまま。「この会話の間は許可」は出せる要求にだけ付く）。 */
+export interface BotChatCardChoice {
+	readonly id: string;
+	readonly label: string;
+	readonly tone: 'approve' | 'neutral' | 'deny';
+}
+
+/** 質問のカードの 1 問。 */
+export interface BotChatCardQuestion {
+	readonly header?: string;
+	readonly text: string;
+	readonly options: readonly { readonly label: string; readonly description?: string }[];
+	readonly multiSelect?: true;
+}
+
+/**
+ * 構造化した会話（PC の吹き出しで受け取る会話）が答えを待っているカード（PC の `IParadisMobileBotChatCard`。1 度に 1 枚）。
+ * `chat` は会話の印で、答えるときにそのまま返す（PC が今の会話と違えば断る）。
+ */
+export type BotChatCard =
+	| { readonly kind: 'approval'; readonly chat: string; readonly id: string; readonly title?: string; readonly detail?: string; readonly choices: readonly BotChatCardChoice[] }
+	| { readonly kind: 'question'; readonly chat: string; readonly id: string; readonly questions: readonly BotChatCardQuestion[] };
+
+/** 会話タブに出すもの（botChat の返事）。 */
+export interface BotChat {
+	readonly kind: BotChatKind;
+	readonly messages: readonly BotChatMessage[];
+	/** 前の会話を省いた。 */
+	readonly truncated: boolean;
+	/** 会話の記録を読めなかった（話しかければ続きから起きる）。 */
+	readonly unreadable: boolean;
+	/** 答えを待っているカード（`bots.chat.cards.v1` の PC だけが送る）。 */
+	readonly card?: BotChatCard;
+}
+
+const MAX_CHAT_MESSAGES = 200;
+const BOT_CHAT_KINDS: readonly BotChatKind[] = ['terminal', 'structured', 'sleeping', 'none'];
+
+function parseChatMessage(value: unknown): BotChatMessage | undefined {
+	const input = record(value);
+	const rev = num(input?.rev);
+	const role = input?.role;
+	const kind = str(input?.kind, 40);
+	if (input === undefined || rev === undefined || (role !== 'user' && role !== 'assistant' && role !== 'tool') || kind === undefined || typeof input.text !== 'string' || input.text.length > MAX_TEXT) {
+		return undefined;
+	}
+	const tool = str(input.tool, 200);
+	const ts = num(input.ts);
+	return {
+		rev, role, kind, text: input.text,
+		...(tool !== undefined ? { tool } : {}),
+		...(ts !== undefined ? { ts } : {}),
+		...(input.isError === true ? { isError: true as const } : {}),
+		...(input.cut === true ? { cut: true as const } : {}),
+	};
+}
+
+const MAX_CARD_TEXT = 4_000;
+const MAX_CARD_QUESTIONS = 10;
+const MAX_CARD_OPTIONS = 20;
+
+function parseCardChoice(value: unknown): BotChatCardChoice | undefined {
+	const input = record(value);
+	const id = str(input?.id, 200);
+	const label = str(input?.label, MAX_CARD_TEXT);
+	const tone = input?.tone;
+	return id !== undefined && label !== undefined && (tone === 'approve' || tone === 'neutral' || tone === 'deny') ? { id, label, tone } : undefined;
+}
+
+function parseCardQuestion(value: unknown): BotChatCardQuestion | undefined {
+	const input = record(value);
+	const text = str(input?.text, MAX_CARD_TEXT);
+	if (input === undefined || text === undefined || !Array.isArray(input.options) || input.options.length > MAX_CARD_OPTIONS) {
+		return undefined;
+	}
+	const options: { label: string; description?: string }[] = [];
+	for (const option of input.options) {
+		const label = str(record(option)?.label, MAX_CARD_TEXT);
+		if (label === undefined) {
+			return undefined;
+		}
+		const description = str(record(option)?.description, MAX_CARD_TEXT);
+		options.push({ label, ...(description !== undefined ? { description } : {}) });
+	}
+	const header = str(input.header, MAX_CARD_TEXT);
+	return { ...(header !== undefined ? { header } : {}), text, options, ...(input.multiSelect === true ? { multiSelect: true as const } : {}) };
+}
+
+/** 答えを待っているカード。形が崩れていれば出さない（答えられないカードを出さない）。 */
+export function parseBotChatCard(value: unknown): BotChatCard | undefined {
+	const input = record(value);
+	const chat = str(input?.chat, 200);
+	const id = str(input?.id, 200);
+	if (input === undefined || chat === undefined || id === undefined) {
+		return undefined;
+	}
+	if (input.kind === 'approval' && Array.isArray(input.choices) && input.choices.length > 0 && input.choices.length <= MAX_CARD_OPTIONS) {
+		const choices = input.choices.map(parseCardChoice);
+		if (!choices.every(choice => choice !== undefined)) {
+			return undefined;
+		}
+		const title = str(input.title, MAX_CARD_TEXT);
+		const detail = str(input.detail, MAX_CARD_TEXT);
+		return { kind: 'approval', chat, id, ...(title !== undefined ? { title } : {}), ...(detail !== undefined ? { detail } : {}), choices: choices as BotChatCardChoice[] };
+	}
+	if (input.kind === 'question' && Array.isArray(input.questions) && input.questions.length > 0 && input.questions.length <= MAX_CARD_QUESTIONS) {
+		const questions = input.questions.map(parseCardQuestion);
+		return questions.every(question => question !== undefined) ? { kind: 'question', chat, id, questions: questions as BotChatCardQuestion[] } : undefined;
+	}
+	return undefined;
+}
+
+/** botChat の返事。読めない行は捨てる（知らない種類の吹き出しは本文だけで出す）。 */
+export function parseBotChatReply(value: unknown): BotChat | undefined {
+	const input = record(value);
+	const kind = BOT_CHAT_KINDS.find(candidate => candidate === input?.kind);
+	if (input === undefined || kind === undefined || !Array.isArray(input.messages)) {
+		return undefined;
+	}
+	const messages = input.messages.slice(-MAX_CHAT_MESSAGES).map(parseChatMessage).filter((message): message is BotChatMessage => message !== undefined);
+	const card = parseBotChatCard(input.card);
+	return { kind, messages, truncated: input.truncated === true, unreadable: input.unreadable === true, ...(card !== undefined ? { card } : {}) };
+}
+
+/** カードの身元（会話の印とカードの id）。答えた印・送り直しの opId の鍵にする。 */
+export function botChatCardKey(card: Pick<BotChatCard, 'chat' | 'id'>): string {
+	return `${card.chat}\u0000${card.id}`;
+}
+
+/** カードへの答え（PC の `botChatAnswer`）。 */
+export type BotChatCardAnswer =
+	| { readonly kind: 'approval'; readonly choice: string }
+	| { readonly kind: 'question'; readonly answers: readonly ({ readonly kind: 'option'; readonly index: number } | { readonly kind: 'multi'; readonly indices: readonly number[] } | { readonly kind: 'text'; readonly text: string })[] };
+
+export function botChatAnswerRequest(opId: string, botId: string, card: Pick<BotChatCard, 'chat' | 'id'>, answer: BotChatCardAnswer) {
+	return { t: BOT_REQUEST_KINDS.chatAnswer, opId, botId, chat: card.chat, id: card.id, ...answer };
+}
+
+/** botChatAnswer の返事（当たったら `answered`）。 */
+export function parseBotChatAnswerReply(value: unknown): 'answered' | undefined {
+	return record(value)?.state === 'answered' ? 'answered' : undefined;
+}
+
+/**
+ * 質問のカードの答え（今の質問カードの形）を PC へ送る形にする。メモ（notes）は構造化した会話へ渡せないので送らない
+ * （undefined）。PC は自分の写しの質問の文で答えを組み直すので、送るのは番号と書いた文だけ。
+ */
+export function botChatQuestionAnswer(answer: AgentQuestionAnswer): Extract<BotChatCardAnswer, { kind: 'question' }>['answers'][number] | undefined {
+	if (answer.notes !== undefined && answer.kind !== 'notes') {
+		return undefined;
+	}
+	switch (answer.kind) {
+		case 'option': return { kind: 'option', index: answer.index };
+		case 'multi': return answer.indices.length > 0 ? { kind: 'multi', indices: answer.indices } : undefined;
+		case 'text': return answer.text.trim().length > 0 ? { kind: 'text', text: answer.text } : undefined;
+		case 'notes': return undefined;
+	}
+}
+
+/** 許可のカードの部品へ渡す「この会話の間は許可」の id（部品は `always` を候補の無い mod の選択肢として隠すため、別の id で渡す）。 */
+const SESSION_ALLOW_ID = '__bot:session-allow';
+
+/** 許可のカードの部品へ渡す選択肢（「この会話の間は許可」を隠させない）。 */
+export function botChatPermissionChoices(choices: readonly BotChatCardChoice[]): BotChatCardChoice[] {
+	return choices.map(choice => (choice.id === 'always' ? { ...choice, id: SESSION_ALLOW_ID } : choice));
+}
+
+/** 部品で押された選択肢の id を、PC へ送る id に戻す。 */
+export function botChatPermissionChoiceId(id: string): string {
+	return id === SESSION_ALLOW_ID ? 'always' : id;
+}
+
+/** 質問のカードを、今の質問カード（セッションの画面・要対応と同じ部品）が読む形にする。 */
+export function botChatQuestionMessages(card: Extract<BotChatCard, { kind: 'question' }>): AgentChatMessage[] {
+	return card.questions.map((question, index) => ({
+		rev: 0,
+		role: 'assistant',
+		kind: 'question',
+		text: question.text,
+		...(question.header !== undefined ? { header: question.header } : {}),
+		options: question.options.map(option => ({ label: option.label, ...(option.description !== undefined ? { description: option.description } : {}) })),
+		...(question.multiSelect === true ? { multiSelect: true } : {}),
+		toolUseId: `${botChatCardKey(card)}\u0000${index}`,
+		questionGroup: botChatCardKey(card),
+		questionIndex: index,
+		questionCount: card.questions.length,
+	}));
+}
+
+/** botChatSend の返事。`sent` は動いている会話へ送った、`started` は起こした（眠っていた・止まっていた）。 */
+export function parseBotChatSendReply(value: unknown): 'sent' | 'started' | undefined {
+	const input = record(value);
+	return input?.state === 'sent' || input?.state === 'started' ? input.state : undefined;
+}
+
+/**
+ * 会話タブの上に出す一文（いまの会話の様子。作業中・待ち・眠りは PC の帯の文と同じ `botStatusLine` に任せ、ここは会話が
+ * どこにあるかを足す）。
+ */
+export function botChatPlaceLine(kind: BotChatKind): string {
+	switch (kind) {
+		case 'terminal': return 'PC のターミナルで動いています';
+		case 'structured': return 'PC の吹き出しで動いています';
+		case 'sleeping': return '送ると、PC の画面を前に出さずに続きから起こします';
+		case 'none': return '送ると、PC の画面を前に出さずに起こします';
+	}
 }
 
 /** 書き込みの opId（押し直しで同じ操作を 2 回当てない）。 */
@@ -655,6 +898,56 @@ export function botRefusalText(code: string | undefined): string {
 		case 'read_only': return 'この項目は PC の新しい Para Code で書かれたため、ここでは変えられません';
 		case 'item_changed': return 'ほかの場所で書き換わりました。開き直してください';
 		case 'invalid': case 'invalid_argument': return '送れない内容でした';
+		case 'paused': return '一時停止中です。設定のタブで動かしてください';
+		case 'needs_user': return '許可や質問の答えを待っています。セッションの画面か PC で答えてください';
+		case 'other_window': return 'PC の別のウィンドウでこの Bot のペインが開いています';
+		case 'launching': return 'PC でこの Bot が起動しているところです。少し待ってください';
+		case 'detached_alive': return '前の会話のエージェントがまだ動いているかもしれません。PC で確かめてください';
+		case 'previous_may_appear': return 'PC を起動し直した直後です。少し待ってから送ってください';
+		case 'remote': return 'PC の SSH のウィンドウからは起こせません';
+		case 'gone': return 'もう答えを待っていません。PC かほかの場所で答えたか、会話が終わりました';
 		default: return 'PC に届きませんでした';
 	}
+}
+
+/**
+ * 送信が通った後の入力欄。送っている間に書き足した分は残す（送った文で始まっていればその後ろだけ、書き換えていればそのまま）。
+ */
+export function botComposerAfterSend(current: string, sent: string): string {
+	if (current === sent) {
+		return '';
+	}
+	return current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, '') : current;
+}
+
+/** 一覧の一番下から、追いかける（新しい発言で一番下へ送る）とみなす距離（pt）。 */
+export const BOT_CHAT_FOLLOW_PT = 80;
+
+/** 一覧の今の位置が一番下の近くか（上を読んでいるときは追いかけない）。 */
+export function botChatNearBottom(metrics: { readonly offsetY: number; readonly viewHeight: number; readonly contentHeight: number }): boolean {
+	return metrics.contentHeight - (metrics.offsetY + metrics.viewHeight) <= BOT_CHAT_FOLLOW_PT;
+}
+
+/** 読み直した会話が前と同じか（同じなら置き換えず、吹き出しを描き直さない）。 */
+export function botChatSame(previous: BotChat | undefined, next: BotChat): boolean {
+	if (previous === undefined || previous.kind !== next.kind || previous.truncated !== next.truncated || previous.unreadable !== next.unreadable || previous.messages.length !== next.messages.length) {
+		return false;
+	}
+	if ((previous.card === undefined ? '' : botChatCardKey(previous.card)) !== (next.card === undefined ? '' : botChatCardKey(next.card))) {
+		return false;
+	}
+	const a = previous.messages.at(-1);
+	const b = next.messages.at(-1);
+	return a?.rev === b?.rev && a?.text === b?.text;
+}
+
+/** 送った文が記録に出たか（送る前の最後の `rev` より新しい自分の発言だけと比べる。前に同じ文を送っていても取り違えない）。 */
+export function botChatPendingSeen(messages: readonly BotChatMessage[], afterRev: number, text: string): boolean {
+	const wanted = text.trim();
+	return messages.some(message => message.rev > afterRev && message.role === 'user' && message.text.includes(wanted));
+}
+
+/** 上を読んでいる間に、一番下で最後に見た発言より新しい発言が増えたか（「新しい発言」の印を出すか）。 */
+export function botChatHasNewBelow(seenRev: number | undefined, lastRev: number | undefined): boolean {
+	return lastRev !== undefined && (seenRev === undefined || lastRev > seenRev);
 }

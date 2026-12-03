@@ -365,6 +365,11 @@ export interface IParadisBotsService {
 	 */
 	noteOwnerSpoke(paneToken: string): Promise<void>;
 	/**
+	 * 持ち主がペインの外（スマホの Bot のページ）からその Bot に話しかけた。構造化した会話・眠った会話を起こすときのように
+	 * ペインのトークンが無くても、{@link noteOwnerSpoke} と同じく起こし合いの深さを外す。
+	 */
+	noteOwnerSpokeToBot(botId: string): Promise<void>;
+	/**
 	 * Bot のペインを閉じた（ウィンドウを再読み込みする前に、隠したペインを閉じる）。シェルの終わりの知らせ（TerminalExit）は
 	 * 再読み込みの間に届かないことがあるので、ウィンドウから先に結び付けを外す。会話の控えは残るので「眠っています」になる。
 	 */
@@ -395,6 +400,11 @@ export interface IParadisBotsService {
 	 * 続けられる会話が無ければ undefined。
 	 */
 	sleepingChat(botId: string): Promise<IParadisBotSleepingChat | undefined>;
+	/**
+	 * その Bot の最後の会話を、起きていても眠っていても会話の記録のファイルから読む（スマホの会話タブ）。続けられる会話がまだ
+	 * 無ければ undefined。
+	 */
+	chatHistory(botId: string): Promise<IParadisBotSleepingChat | undefined>;
 
 	/** その Bot のまだ決めていない提案（新しい順）。Bot のホームの節にだけ出す。 */
 	listSuggestions(botId: string): Promise<readonly IParadisBotSuggestion[]>;
