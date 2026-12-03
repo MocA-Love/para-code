@@ -706,9 +706,22 @@ export class BrowserView extends Disposable {
 	}
 
 	// PARA-PATCH: let a hidden agent-bound view (or a shown one in a minimized / background window) be drawn once so viz does not stall its BeginFrames; see ParaBrowserViewCaptureNudge.nudgeView in paraBrowserViewFrameNudge.ts (Para Browser MCP hidden-view frame keepalive)
+	// It goes through upstream's capture gate like the other changes to the view: while a full-page or document-rect capture
+	// enlarges the page, toggling the view or a 1x1 capture would cut it short, so the nudge waits for it (at most one waits)
 	nudgeHiddenFrame(): boolean {
-		return this._paraCaptureNudge.nudgeView(this._view, !this._isDisposed && this._hasBeenLaidOut, this._currentWindow?.win ?? undefined);
+		if (this._paraNudgeWaiting) {
+			return false;
+		}
+		let nudged = false;
+		this._paraNudgeWaiting = true;
+		this._captureGate.applyChange(() => {
+			this._paraNudgeWaiting = false;
+			nudged = this._paraCaptureNudge.nudgeView(this._view, !this._isDisposed && this._hasBeenLaidOut, this._currentWindow?.win ?? undefined);
+		});
+		return nudged;
 	}
+
+	private _paraNudgeWaiting = false;
 
 	// PARA-PATCH: per-view capture nudge state for nudgeHiddenFrame() above (Para Browser MCP frame keepalive)
 	private readonly _paraCaptureNudge = new ParaBrowserViewCaptureNudge();
@@ -1128,8 +1141,9 @@ export class BrowserView extends Disposable {
 				setPrivateVisible: visible => this._view.setVisible(visible),
 				waitForNextPaint: () => this._waitForNextPaint(),
 				// PARA-PATCH: upstream 1.149's capture gate holds layout and visibility changes during a full-page capture. It runs
-				// inside the fork's coordinator, which serializes and merges the captures, so its 5 s timer counts from the capture itself
-				capture: (currentRoute, signal) => this._captureGate.capture(currentRoute === 'full-page', () => this._captureScreenshot(options, currentRoute, signal)),
+				// inside the fork's coordinator, which serializes and merges the captures, so its 5 s timer counts from the capture itself.
+				// The fork's document-rect capture also enlarges the page beyond the view (captureBeyondViewport), so it holds the changes too
+				capture: (currentRoute, signal) => this._captureGate.capture(currentRoute === 'full-page' || currentRoute === 'document-rect', () => this._captureScreenshot(options, currentRoute, signal)),
 			});
 			this.logService.trace(`[BrowserView] screenshot complete route=${route} durationMs=${Date.now() - startedAt}`);
 			return result;

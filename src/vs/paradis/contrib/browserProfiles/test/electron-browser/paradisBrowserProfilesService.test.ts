@@ -21,7 +21,7 @@ import { IBrowserViewWorkbenchService } from '../../../../../workbench/contrib/b
 import { IEditorGroupsService } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ILifecycleService } from '../../../../../workbench/services/lifecycle/common/lifecycle.js';
-import { paradisResolveBrowserSessionOptions } from '../../common/paradisBrowserProfileRouting.js';
+import { paradisReserveBrowserViewDuplicate, paradisResolveBrowserSessionOptions } from '../../common/paradisBrowserProfileRouting.js';
 import { ParadisBrowserProfilesService } from '../../electron-browser/paradisBrowserProfilesService.js';
 import { ParadisBrowserSpaceDefaultsService } from '../../electron-browser/paradisBrowserSpaceDefaultsService.js';
 import { IParadisBrowserScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService, ParadisBindingScope, paradisWorktreeStateKey } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -207,6 +207,25 @@ suite('ParadisBrowserProfilesService', () => {
 		);
 		// 別のビューIDには一切影響しない（既定のまま）。
 		assert.deepStrictEqual(paradisResolveBrowserSessionOptions('some-other-view', FALLBACK_SCOPE), FALLBACK);
+	});
+
+	test('duplicating a profile tab reserves the copy in the same profile, and leaves other tabs to upstream', async () => {
+		const { service, openedViewIds } = createService();
+		const created = service.create('TEST', '#3fb950');
+		assert.ok(created.ok);
+		await service.openInProfile(created.profile.id, 'https://example.com/');
+
+		const duplicate = paradisReserveBrowserViewDuplicate(openedViewIds[0]);
+
+		assert.deepStrictEqual({
+			isNewView: duplicate !== undefined && duplicate !== openedViewIds[0],
+			routed: duplicate && paradisResolveBrowserSessionOptions(duplicate, FALLBACK_SCOPE),
+			plainTab: paradisReserveBrowserViewDuplicate('some-other-view'),
+		}, {
+			isNewView: true,
+			routed: { scope: BrowserViewStorageScope.Profile, profileId: created.profile.id },
+			plainTab: undefined,
+		});
 	});
 
 	test('removing a profile drops its view mappings and clears its stored data in main', async () => {
