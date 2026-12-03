@@ -15,7 +15,7 @@ import { FileChangesEvent, IFileService, FileChangeType, FILES_EXCLUDE_CONFIG, F
 import { IWorkspaceContextService, IWorkspaceFoldersChangeEvent, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
 import { withoutTrailingSeparator } from '../../../../platform/workspace/common/folderLocations.js';
 // PARA-PATCH: エディタ履歴をスペース (folders) ごとに分けるための判定。ロジック本体は fork 所有
-import { paradisForeignHistoryEntries, paradisHistoryStorageKey, paradisMigratedHistoryEntries, paradisTrackHistorySpace } from '../../../../paradis/contrib/workspaceSwitch/common/paradisHistoryScope.js';
+import { paradisAdoptLegacyFolderHistory, paradisForeignHistoryEntries, paradisHistoryStorageKey, paradisMigratedHistoryEntries, paradisTrackHistorySpace } from '../../../../paradis/contrib/workspaceSwitch/common/paradisHistoryScope.js';
 import { Disposable, DisposableStore, IDisposable, DisposableMap } from '../../../../base/common/lifecycle.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
@@ -1766,6 +1766,9 @@ export class HistoryService extends Disposable implements IHistoryService {
 		// PARA-PATCH: スペース別のキーから読む。まだそのスペースで保存したことがなければ、スペースを
 		// 分ける前の履歴 (全スペース混在) を一度だけ引き継ぐ。取り込むのはそのスペースに属する分だけ
 		const storageKey = this.paradisHistoryStorageKey;
+		if (storageKey === HistoryService.HISTORY_STORAGE_KEY && this.contextService.getWorkbenchState() === WorkbenchState.FOLDER) {
+			paradisAdoptLegacyFolderHistory(this.storageService, storageKey, this.contextService.getWorkspace().folders); // PARA-PATCH: 1.148 まで単一フォルダのウィンドウで書いたスペース別の履歴を移す
+		}
 		let entriesRaw = this.storageService.get(storageKey, StorageScope.WORKSPACE);
 		const paradisMigrating = entriesRaw === undefined && storageKey !== HistoryService.HISTORY_STORAGE_KEY;
 		if (paradisMigrating) {

@@ -157,3 +157,53 @@ export function paradisTrackHistorySpace(storageService: IStorageService, baseKe
 
 	storageService.store(spacesKey, JSON.stringify(keys), StorageScope.WORKSPACE, StorageTarget.MACHINE);
 }
+
+/**
+ * 単一フォルダのウィンドウ (FOLDER 状態) で 1.148 までに書いたスペース別の履歴を、upstream と同じキーへ移す。
+ *
+ * 1.149 から、スペース別のキーは WORKSPACE 状態だけで使う (FOLDER 状態の folder location の切り替えは
+ * upstream の仕組みが担い、両方が同じ切り替えで履歴を入れ替えると壊れるため)。FOLDER 状態の
+ * ストレージはフォルダのウィンドウごとに分かれているので、今のフォルダのキーの履歴をそのまま
+ * upstream のキーへ移せばよい。upstream のキーに残っているのはスペースを分ける前の古い履歴なので、
+ * 今のフォルダのキーがあればそちらを優先する。
+ *
+ * 移した後は、記録してあるスペース別のキーとその一覧を消す。一度移せば一覧が無くなるので、
+ * 次からは一覧を読むだけで何もしない。
+ */
+export function paradisAdoptLegacyFolderHistory(storageService: IStorageService, baseKey: string, folders: readonly IWorkspaceFolder[]): void {
+	const spacesKey = paradisHistorySpacesKey(baseKey);
+	const legacyKey = paradisHistoryStorageKey(baseKey, folders);
+	const spacesRaw = storageService.get(spacesKey, StorageScope.WORKSPACE);
+	const legacyRaw = legacyKey !== baseKey ? storageService.get(legacyKey, StorageScope.WORKSPACE) : undefined;
+	if (spacesRaw === undefined && legacyRaw === undefined) {
+		return;
+	}
+
+	if (legacyRaw !== undefined) {
+		storageService.store(baseKey, legacyRaw, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+	}
+
+	const keys = new Set<string>();
+	if (legacyKey !== baseKey) {
+		keys.add(legacyKey);
+	}
+
+	try {
+		const parsed = JSON.parse(spacesRaw ?? '[]');
+		if (Array.isArray(parsed)) {
+			for (const entry of parsed) {
+				// スペース別のキーの形 (`<baseKey>.<16進>`) だけを消す。upstream の `history.entries.folders` などは触らない
+				if (typeof entry === 'string' && entry.startsWith(`${baseKey}.`) && /^[0-9a-f]{1,8}$/.test(entry.slice(baseKey.length + 1))) {
+					keys.add(entry);
+				}
+			}
+		}
+	} catch (error) {
+		onUnexpectedError(error); // 壊れていても、今のフォルダの分は移してある
+	}
+
+	for (const key of keys) {
+		storageService.remove(key, StorageScope.WORKSPACE);
+	}
+	storageService.remove(spacesKey, StorageScope.WORKSPACE);
+}
