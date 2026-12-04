@@ -131,6 +131,9 @@ export const DEFAULT_PC_LIST_GROUP: PcListGroup = 'space';
 /** 「未分類」の見出し（PC の一覧と同じ呼び名）。 */
 export const UNSECTIONED_TITLE = '未分類';
 
+/** 「未分類」の見出しの段の鍵（セクションの見出しの鍵 `psec:<名前>` と重ならない）。 */
+const UNSECTIONED_KEY = 'psec-none';
+
 /** PC がセクションを1つでも使っているか（リポジトリかワークツリーのどれかに所属が付いている）。 */
 export function spacesHaveSections(spaces: readonly PcListSpace[]): boolean {
 	return spaces.some(space => space.section !== undefined || space.spaceSection !== undefined);
@@ -365,7 +368,8 @@ function sectionGroups<T extends PcListTerminal>(spaces: readonly PcListSpace[],
 	const ordered = [...groups.entries()].sort(([a], [b]) => (a === undefined ? 1 : 0) - (b === undefined ? 1 : 0));
 	const out: PcListSection<T>[] = [];
 	for (const [name, group] of ordered) {
-		const headerKey = headed ? `psec:${name ?? ''}` : undefined;
+		// 未分類の鍵はセクションの名前と重ならない形にする（名前が空・「未分類」のセクションと開閉を共有しない）
+		const headerKey = headed ? (name === undefined ? UNSECTIONED_KEY : `psec:${name}`) : undefined;
 		const spaceSections: PcListSection<T>[] = [];
 		for (const space of group.spaces) {
 			const rows = restRows.filter(row => row.space?.id === space.id);

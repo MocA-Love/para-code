@@ -200,7 +200,7 @@ describe('グループ「セクション」（state.sections.v1）', () => {
 				['section', '趣味', null, null, 1],
 				['space', 'docs', null, 'psec:趣味', 1],
 				['section', '未分類', null, null, 1],
-				['space', 'dotfiles', null, 'psec:', 1],
+				['space', 'dotfiles', null, 'psec-none', 1],
 			],
 			color: '#3b82f6',
 		});
@@ -210,7 +210,7 @@ describe('グループ「セクション」（state.sections.v1）', () => {
 		const sections = buildPcList(input({ group: 'section', spaces: sectioned, activeWs: 'r1', terminals: [term('a', 'r1', 'working'), term('c', 'r2', undefined)] }));
 		const collapsed = new Set(['psec:仕事']);
 		// 空のスペース（docs）は絞り込んでいなければ空の段として残る
-		expect(sections.filter(section => !isHiddenBySection(section, collapsed)).map(section => section.key)).toEqual(['psec:仕事', 'psec:趣味', 'space:r3', 'psec:', 'space:r2']);
+		expect(sections.filter(section => !isHiddenBySection(section, collapsed)).map(section => section.key)).toEqual(['psec:仕事', 'psec:趣味', 'space:r3', 'psec-none', 'space:r2']);
 	});
 
 	test('セクションを使っていない PC では見出しを出さず、スペースの段だけを並べる', () => {
@@ -237,6 +237,41 @@ describe('グループ「セクション」（state.sections.v1）', () => {
 			chosenSectionOldPc: 'space',
 			options: ['none', 'state', 'space', 'section'],
 			optionsOldPc: ['none', 'state', 'space'],
+		});
+	});
+});
+
+describe('グループ「セクション」と絞り込み・ピン留めの組み合わせ', () => {
+	test('絞り込み中は空のスペースとスペースの無い見出しを出さず、ピン留めは見出しの件数に入れない。親の届かないワークツリーは未分類、色は後の窓からでも採る', () => {
+		const spacesWithOrphan = [
+			{ id: 'a', name: 'alpha', section: { id: 's1', name: '仕事' } },
+			{ id: 'b', name: 'beta', section: { id: 's2', name: '仕事', color: '#22c55e' } },
+			{ id: 'c', name: 'gamma', section: { id: 's3', name: '趣味' } },
+			{ id: 'wt', name: '✦ lost', parent: 'missing' },
+		];
+		const terminals = [term('p', 'a', 'working'), term('q', 'b', 'working'), term('r', 'wt', 'working')];
+		const build = (overrides: Partial<BuildPcListInput<PcListTerminal>>) => buildPcList(input({ group: 'section', spaces: spacesWithOrphan, activeWs: 'a', terminals, ...overrides }));
+		const shape = (sections: ReturnType<typeof buildPcList>) => sections.map(section => [section.key, section.title, section.count ?? keys(section.rows).length, section.color ?? null]);
+		expect({
+			pinned: shape(build({ pinnedKeys: new Set(['p']) })),
+			filtered: shape(build({ filter: { ...EMPTY_PC_LIST_FILTER, kind: 'agent' } })),
+		}).toEqual({
+			pinned: [
+				['pinned', 'ピン留め', 1, null],
+				['psec:仕事', '仕事', 1, '#22c55e'],
+				['space:b', 'beta', 1, null],
+				['psec:趣味', '趣味', 0, null],
+				['space:c', 'gamma', 0, null],
+				['psec-none', '未分類', 1, null],
+				['space:wt', 'lost', 1, null],
+			],
+			filtered: [
+				['psec:仕事', '仕事', 2, '#22c55e'],
+				['space:a', 'alpha', 1, null],
+				['space:b', 'beta', 1, null],
+				['psec-none', '未分類', 1, null],
+				['space:wt', 'lost', 1, null],
+			],
 		});
 	});
 });

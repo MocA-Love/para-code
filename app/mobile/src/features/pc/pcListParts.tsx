@@ -51,7 +51,8 @@ export function SectionToggle({ title, count, collapsed, onToggle, icon, iconCol
 			{icon === 'folder' ? <Icon icon={Folder} size={iconSize.sm} color={iconColor ?? colors.textMuted} /> : null}
 			{bucket !== undefined ? <View style={[styles.sectionDot, { backgroundColor: bucketDotColor(bucket) }]} /> : null}
 			{dotColor !== undefined ? <View style={[styles.sectionDot, { backgroundColor: dotColor }]} /> : null}
-			<Text style={[styles.sectionTitle, top ? styles.sectionTitleTop : undefined]} numberOfLines={1}>{title}</Text>
+			{/* スペースの見出し（「リポジトリ / ワークツリー」）は狭い列で末尾が切れると同じリポジトリのワークツリーを見分けられないので、中を省く */}
+			<Text style={[styles.sectionTitle, top ? styles.sectionTitleTop : undefined]} numberOfLines={1} ellipsizeMode={top ? 'tail' : 'middle'}>{title}</Text>
 			{tag !== undefined ? <Text style={styles.sectionTag} numberOfLines={1}>{tag}</Text> : null}
 			<Text style={styles.sectionCount}>{count}</Text>
 		</Pressable>

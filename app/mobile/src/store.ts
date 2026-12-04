@@ -55,7 +55,6 @@ export interface WorkspaceNoteSummary {
 	done: number;
 }
 
-/** PCから届くワークスペース状態（stateチャネルのJSON）。 */
 /** リポジトリが入っている PC のプロジェクトのセクション（`state.sections.v1`。色は `#rrggbb`）。 */
 export interface WorkspaceProjectSection {
 	readonly id: string;
@@ -69,6 +68,7 @@ export interface WorkspaceSpaceSection {
 	readonly name: string;
 }
 
+/** PCから届くワークスペース状態（stateチャネルのJSON）。 */
 export interface WorkspaceState {
 	/** PCが話す公開ワイヤの版。アプリの版と窓が合うかは pcCompat.ts（PCと同じ判定）で決める。 */
 	protocolVersion: number;
