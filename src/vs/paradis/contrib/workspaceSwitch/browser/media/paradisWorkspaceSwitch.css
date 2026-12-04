@@ -1308,9 +1308,8 @@
 /* 上に貼り付いた見出し（本家の sticky scroll）の器だけは、透明にせず貼り付きの段の地の色（親の .monaco-tree-sticky-container の塗り）で
  * 不透明に塗る。本家は中のプロジェクトが終わりに近づくと、そのプロジェクトの貼り付いた行を見出しの下へ押し上げて潜らせるので、見出しの
  * 器が透明だと潜ったプロジェクトの名前が見出しに透けて重なる（paracode-202 で報告）。ポインタを乗せたときの本家の塗り（半透明のことが
- * ある）も器には付けず、上の規則と同じく内側の箱の帯に付ける */
-.paradis-workspaces-list .monaco-list .monaco-scrollable-element .monaco-tree-sticky-container .monaco-list-row.monaco-tree-sticky-row.paradis-section-band,
-.paradis-workspaces-list .monaco-list .monaco-scrollable-element .monaco-tree-sticky-container .monaco-list-row.monaco-tree-sticky-row.paradis-section-band:hover {
+ * ある）にもクラスの数で勝つので器には付かず、上の規則と同じく内側の箱の帯にだけ付く */
+.paradis-workspaces-list .monaco-list .monaco-scrollable-element .monaco-tree-sticky-container .monaco-list-row.monaco-tree-sticky-row.paradis-section-band {
 	background-color: inherit !important;
 }
 

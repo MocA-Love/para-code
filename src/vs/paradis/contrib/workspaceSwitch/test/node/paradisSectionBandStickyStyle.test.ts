@@ -12,6 +12,9 @@ import { AppResourcePath, FileAccess } from '../../../../../base/common/network.
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 
 const WORKSPACES_CSS: AppResourcePath = 'vs/paradis/contrib/workspaceSwitch/browser/media/paradisWorkspaceSwitch.css';
+const FOCUS_RING_CSS: AppResourcePath = 'vs/paradis/contrib/focusRing/browser/media/paradisFocusRing.css';
+const SPACE_SECTIONS_CSS: AppResourcePath = 'vs/paradis/contrib/workspaceSwitch/browser/media/paradisSpaceSections.css';
+const TREE_CSS: AppResourcePath = 'vs/base/browser/ui/tree/media/tree.css';
 
 /** CSS の規則を（セレクタの一覧, 宣言の本文）の組で読む。コメントと @ 規則の入れ子は使っていない前提。 */
 function rules(path: AppResourcePath): { selectors: string[]; body: string }[] {
@@ -25,24 +28,39 @@ function rules(path: AppResourcePath): { selectors: string[]; body: string }[] {
 	return result;
 }
 
+/** セレクタの詳細度のうち、クラス・属性・疑似クラスの数（このファイルの比較では id と要素名を使わない）。:not() は中身を数える。 */
+function specificity(selector: string): number {
+	const withoutNot = selector.replace(/:not\(/g, '(');
+	return (withoutNot.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g) ?? []).length;
+}
+
 suite('ParadisWorkspaces section band and sticky scroll', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	// 本家の sticky scroll は、最後に貼り付いた行を前の段の下へ押し上げて潜らせる。セクションの見出しの器を透明にすると、
-	// 潜ったプロジェクトの名前が見出しに透けて重なる（paracode-202）。貼り付いた見出しの器は、ポインタを乗せても段の地の色のまま
+	// 潜ったプロジェクトの名前が見出しに透けて重なる（paracode-202）。貼り付いた見出しの器は、段の地の色を継ぐ規則が
+	// 帯の器を透明にする fork の規則と、本家のポインタの塗り（どちらも !important）よりクラスの数で勝っていなければならない
 	test('a sticky section header keeps the opaque background of the sticky container', () => {
-		const sticky = '.paradis-workspaces-list .monaco-list .monaco-scrollable-element .monaco-tree-sticky-container .monaco-list-row.monaco-tree-sticky-row.paradis-section-band';
-		const all = rules(WORKSPACES_CSS);
-		const backgroundOf = (selector: string) => all.filter(rule => rule.selectors.includes(selector)).map(rule => /background-color:\s*(?<value>[^;]+)/.exec(rule.body)?.groups?.value.trim());
+		const backgroundRules = (path: AppResourcePath, value: RegExp) => rules(path)
+			.filter(rule => value.test(rule.body))
+			.flatMap(rule => rule.selectors);
+		const sticky = backgroundRules(WORKSPACES_CSS, /background-color:\s*inherit\s*!important/)
+			.filter(selector => selector.includes('.monaco-tree-sticky-row') && selector.includes('.paradis-section-band'));
+		// 帯の器を透明にする規則（fork のどのファイルでも）と、本家の貼り付いた行のポインタの塗り
+		const competing = [
+			...[WORKSPACES_CSS, FOCUS_RING_CSS, SPACE_SECTIONS_CSS].flatMap(path => backgroundRules(path, /background-color:\s*transparent\s*!important/))
+				.filter(selector => /\.paradis-section-band/.test(selector) && !selector.includes('.monaco-tl-row')),
+			...backgroundRules(TREE_CSS, /background-color:[^;]*!important/).filter(selector => selector.includes('.monaco-tree-sticky-row:hover')),
+		];
+		const weakest = Math.min(...sticky.map(specificity));
 		assert.deepStrictEqual({
-			resting: backgroundOf(sticky),
-			hover: backgroundOf(`${sticky}:hover`),
-			// 一覧の中の帯の器を透明にする規則は、貼り付いた行より弱い（クラスの数が少ない）ままにする
-			clearing: backgroundOf('.paradis-workspaces-list .monaco-list .monaco-list-row.paradis-section-band'),
+			stickyRules: sticky.length,
+			competingRules: competing.length > 1,
+			beaten: competing.filter(selector => specificity(selector) >= weakest),
 		}, {
-			resting: ['inherit !important'],
-			hover: ['inherit !important'],
-			clearing: ['transparent !important'],
+			stickyRules: 1,
+			competingRules: true,
+			beaten: [],
 		});
 	});
 });
