@@ -1285,7 +1285,7 @@
  * PARADIS_SECTION_HEADER_HEIGHT）にし、その内側の箱（.monaco-tl-row）を上下 2px ずつ縮めた 28px の帯として描く。器を縮めると、
  * 帯と帯の間の 4px がどの行にも属さなくなり、そこでクリック・右クリックが当たらず、ドラッグ中は落とす先の印が消える。
  * 帯と帯の間は見た目で 4px 空き、閉じた見出しが続いても 1 つの塊にならない。上に貼り付いた見出し（本家の sticky scroll）の行も
- * 同じ内側の箱なので同じ帯になる（貼り付いた行の器は本家が一覧の地の色で不透明に塗るので、後ろの行は透けない） */
+ * 同じ内側の箱なので同じ帯になる（貼り付いた行の器の塗りは下の規則で消さずに残す） */
 .paradis-workspaces-list .paradis-section-band > .monaco-tl-row {
 	box-sizing: border-box;
 	height: calc(100% - 4px);
@@ -1302,6 +1302,16 @@
 .paradis-workspaces-list .monaco-list .monaco-list-row.paradis-section-band.drop-target {
 	background-color: transparent !important;
 	outline: none !important;
+}
+
+/* allow-any-unicode-next-line */
+/* 上に貼り付いた見出し（本家の sticky scroll）の器だけは、透明にせず貼り付きの段の地の色（親の .monaco-tree-sticky-container の塗り）で
+ * 不透明に塗る。本家は中のプロジェクトが終わりに近づくと、そのプロジェクトの貼り付いた行を見出しの下へ押し上げて潜らせるので、見出しの
+ * 器が透明だと潜ったプロジェクトの名前が見出しに透けて重なる（paracode-202 で報告）。ポインタを乗せたときの本家の塗り（半透明のことが
+ * ある）も器には付けず、上の規則と同じく内側の箱の帯に付ける */
+.paradis-workspaces-list .monaco-list .monaco-scrollable-element .monaco-tree-sticky-container .monaco-list-row.monaco-tree-sticky-row.paradis-section-band,
+.paradis-workspaces-list .monaco-list .monaco-scrollable-element .monaco-tree-sticky-container .monaco-list-row.monaco-tree-sticky-row.paradis-section-band:hover {
+	background-color: inherit !important;
 }
 
 .paradis-workspaces-list .monaco-list:not(.drop-target):not(.dragging) .monaco-list-row.paradis-section-band:hover:not(.selected):not(.focused) > .monaco-tl-row {
