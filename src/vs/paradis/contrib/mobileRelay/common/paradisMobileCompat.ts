@@ -335,6 +335,13 @@ export const ParadisMobileCapability = {
 	 * 広告し、`bots.page.v1` と一緒に出し入れする。広告しない古い PC では、アプリは今までどおり「セッションの画面か PC で答える」。
 	 */
 	BotsChatCards: 'bots.chat.cards.v1',
+	/**
+	 * PC の「スペース」の一覧のセクション（Q700。`paradisMobileSections.ts`）。Desktop State のリポジトリの項目に任意項目 `section`
+	 * （プロジェクトのセクションの id・名前・`#rrggbb` の色）、ワークツリーの項目に `spaceSection`（スペースのセクションの id・名前）を
+	 * 載せる。並びは今までどおり項目の順（PC がセクション順に揃えている）。開閉は送らない。PC だけが広告し、アプリは広告している PC で
+	 * だけ一覧のグループに「セクション」を出す。同じ版から、項目の `color` もパレット id ではなく `#rrggbb` で送る（広告の有無に関わらず。古いアプリも hex なら正しく描く）。
+	 */
+	StateSections: 'state.sections.v1',
 } as const;
 
 /** この PC のビルドが実装している capability。State の `capabilities` で広告する。 */
@@ -407,6 +414,7 @@ export const PARADIS_MOBILE_PC_CAPABILITIES: readonly string[] = [
 	ParadisMobileCapability.BotsChat,
 	ParadisMobileCapability.BotsChatCards,
 	ParadisMobileCapability.HumanAsk,
+	ParadisMobileCapability.StateSections,
 ];
 
 /**

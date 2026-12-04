@@ -40,7 +40,10 @@ import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browse
 import { IParadisTerminalIdentityService } from '../browser/paradisTerminalIdentityService.js';
 import { IParadisSpaceNotesService } from '../../workspaceSwitch/common/paradisSpaceNotes.js';
 import { paradisResolveHostPath } from '../../../common/paradisHostPath.js';
-import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisSpaceSection, IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
+import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
+import { IParadisMobileSpaceSection, paradisMobileProjectSectionOf, paradisMobileSpaceSectionOf, paradisMobileWorkspaceColor } from '../common/paradisMobileSections.js';
 import { IParadisPrStatus, paradisMobileAgentRefusal } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { renderSpreadsheetDiffMobileHtml, renderSpreadsheetMobileSheet } from './paradisMobileSpreadsheetHtml.js';
 import { loadParadisMobileWordDiffBundle, renderParadisMobileWordDiffHtml } from './paradisMobileWordDiffHtml.js';
@@ -849,6 +852,8 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		// 登録表（paradisMobileRequestHandlers.ts）で受ける新しい種類に、サービスとモバイルの capability を渡す口。
 		// 未指定（テスト等）なら登録表は引かない。
 		private readonly requestHandlerServices?: Pick<IParadisMobileRequestHost, 'invokeFunction' | 'getMobileCapabilities' | 'getMobileWireVersion'>,
+		// 「スペース」の一覧のセクション（Q601・Q683）。State の項目に所属を埋める（state.sections.v1）。未指定（テスト等）なら載せない
+		private readonly sectionServices?: { readonly workspaceSections: IParadisWorkspaceSectionsService; readonly spaceSections: IParadisSpaceSectionsService },
 	) {
 		super();
 		this.modelSwitchGuard = this._register(new ParadisAgentModelSwitchGuard(this.logService));
@@ -888,6 +893,12 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		this._register(this.worktreeService.onDidChangeWorktrees(() => { this.kickPrStatusRefresh(); this.pushStateSoon(); }));
 		// メモの未完了件数はワークスペース一覧に載るため、PC側で編集されたらモバイルへも反映する
 		this._register(this.spaceNotesService.onDidChangeNotes(() => this.pushStateSoon()));
+		// セクションの名前・色・割り当てだけを変えたときは並び（onDidChangeRepositories / onDidChangeWorktrees）が動かないので、
+		// ここで送り直す。開閉だけの変更でも通知は来るが、State は変わらないので pushStateNow が送らずに済ませる
+		if (this.sectionServices !== undefined) {
+			this._register(this.sectionServices.workspaceSections.onDidChange(() => this.pushStateSoon()));
+			this._register(this.sectionServices.spaceSections.onDidChange(() => this.pushStateSoon()));
+		}
 		// agentチャネル用: terminalId ⇔ ペイントークンの対応を shared process へ同期する
 		// （チャットミラーが attach(id) を transcript へ解決するのに使う）。
 		this._register(this.paneTokenService.onDidChange(() => { this.pushStateSoon(); this.pushAgentPanesSoon(); }));
@@ -1491,16 +1502,22 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		// リポジトリの直後にそのworktree（スペース）を並べる。idはターミナルスコープ等と
 		// 同じ状態キー（worktree:<uri>）なので、モバイル側のフィルタがそのまま効く。
 		const workspaces: IParadisMobileWindowWorkspaceV2[] = [];
+		const projectSections = this.sectionServices?.workspaceSections.state;
 		for (const r of this.workspaceSwitchService.repositories) {
+			// 色はパレット id のままだとアプリが色名として描いて外れる（slate は色が出ない）ので hex にする
+			const repositoryColor = paradisMobileWorkspaceColor(r.color);
+			const projectSection = projectSections !== undefined ? paradisMobileProjectSectionOf(projectSections, r.id) : undefined;
 			workspaces.push({
 				id: r.id,
 				name: r.name,
-				...(r.color ? { color: r.color } : {}),
+				...(repositoryColor !== undefined ? { color: repositoryColor } : {}),
 				...(this.branchCache.has(r.id) ? { branch: this.branchCache.get(r.id) } : {}),
 				...this.prForWs(r.id),
 				...this.noteForWs(r.id),
 				...(this.worktreeService.isPinned(r.id) ? { pinned: true } : {}),
+				...(projectSection !== undefined ? { section: projectSection } : {}),
 			});
+			const spaceSections = this.sectionServices?.spaceSections.sectionsOf(r.id) ?? [];
 			for (const worktree of this.worktreeService.getWorktrees(r.id)) {
 				if (worktree.missing) {
 					continue;
@@ -1510,12 +1527,13 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					// 「✦ 」接頭辞は旧アプリ（フラット表示）互換のため残す。新アプリはparentで
 					// グルーピングし、表示時に接頭辞を取り除く
 					name: `✦ ${worktree.name}`,
-					...(r.color ? { color: r.color } : {}),
+					...(repositoryColor !== undefined ? { color: repositoryColor } : {}),
 					...(worktree.branch ? { branch: worktree.branch } : {}),
 					parent: r.id,
 					...this.prForWs(paradisWorktreeStateKey(worktree.uri)),
 					...this.noteForWs(paradisWorktreeStateKey(worktree.uri)),
 					...(this.worktreeService.isPinned(paradisWorktreeStateKey(worktree.uri)) ? { pinned: true } : {}),
+					...this.spaceSectionField(spaceSections, worktree),
 				});
 			}
 		}
@@ -1555,6 +1573,14 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 			...(this.battery !== undefined ? { battery: this.battery } : {}),
 			...(this.resolveWindowHost !== undefined ? { host: this.resolveWindowHost() } : {}),
 		};
+	}
+
+	private spaceSectionField(sections: readonly IParadisSpaceSection[], worktree: IParadisWorktree): { spaceSection?: IParadisMobileSpaceSection } {
+		if (sections.length === 0 || this.sectionServices === undefined) {
+			return {};
+		}
+		const spaceSection = paradisMobileSpaceSectionOf(sections, this.sectionServices.spaceSections.sectionOf(worktree));
+		return spaceSection !== undefined ? { spaceSection } : {};
 	}
 
 	/** shared processがhookまたは検証済みtranscriptから確定したエージェント端末を反映する。 */
