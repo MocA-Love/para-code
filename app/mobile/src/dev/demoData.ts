@@ -44,14 +44,16 @@ function demoWorkspace(): WorkspaceState {
 		renderers: [{ windowId: 1, rendererGeneration: 1, ready: true }],
 		activeWs: 'ws-para',
 		workspaces: [
-			{ id: 'ws-para', sourceId: 'src-para', windowId: 1, name: 'para-code', color: '#a78bfa', branch: 'feat/auth', note: { open: 3, done: 2 } },
-			{ id: 'ws-web', sourceId: 'src-web', windowId: 1, name: 'web-app', color: '#22c55e', branch: 'fix/types' },
-			{ id: 'ws-docs', sourceId: 'src-docs', windowId: 1, name: 'docs', color: '#eab308', branch: 'main' },
+			// PC の「スペース」の一覧のセクション（state.sections.v1）: 仕事（para-code・web-app）と趣味（docs）、para-code の中に「進行中」
+			{ id: 'ws-para', sourceId: 'src-para', windowId: 1, name: 'para-code', color: '#a78bfa', branch: 'feat/auth', note: { open: 3, done: 2 }, section: { id: 'sec-work', name: '仕事', color: '#3b82f6' } },
+			{ id: 'ws-para-diff', sourceId: 'src-para-diff', windowId: 1, name: '✦ diff-colors', color: '#a78bfa', branch: 'feat/diff-colors', parent: 'ws-para', spaceSection: { id: 'ssec-doing', name: '進行中' } },
+			{ id: 'ws-web', sourceId: 'src-web', windowId: 1, name: 'web-app', color: '#22c55e', branch: 'fix/types', section: { id: 'sec-work', name: '仕事', color: '#3b82f6' } },
+			{ id: 'ws-docs', sourceId: 'src-docs', windowId: 1, name: 'docs', color: '#eab308', branch: 'main', section: { id: 'sec-hobby', name: '趣味', color: '#22c55e' } },
 		],
 		terminals: [
 			terminal(1, 'demo-auth', '認証フローの整理', 'ws-para', 'permission'),
 			terminal(2, 'demo-relay', 'リレー再接続のテスト', 'ws-para', 'question'),
-			terminal(3, 'demo-diff', 'Diff ビューの配色', 'ws-para', 'working'),
+			terminal(3, 'demo-diff', 'Diff ビューの配色', 'ws-para-diff', 'working'),
 			terminal(4, 'demo-zsh', 'zsh', 'ws-para', undefined, false),
 			terminal(5, 'demo-types', '型エラーの修正', 'ws-web', 'working'),
 			terminal(6, 'demo-build', 'ビルド設定の整理', 'ws-web'),
@@ -59,8 +61,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
 		],
-		// Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
-		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1'],
+		// セクションのグループ（state.sections.v1）、Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
+		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1', 'state.sections.v1'],
 		bots: DEMO_BOTS,
 		battery: { level: 82, charging: true },
 		pcName: 'MacBook Pro',
@@ -130,7 +132,7 @@ export function installDemoData(): void {
 		paired: true,
 		initializing: false,
 		pcs: [
-			{ id: MBP, name: 'MacBook Pro', hue: 210, connection: 'online', pcOnline: true, pairingRejected: false, workspaces: 3, terminals: 8, waiting: 2 + DEMO_HUMAN_ASKS.length, running: countRunningAgents(workspace.terminals, []), lastOnlineAt: now, battery: { level: 82, charging: true }, humanAskSupported: true, humanAsks: { count: DEMO_HUMAN_ASKS.length, signature: 'demo' } },
+			{ id: MBP, name: 'MacBook Pro', hue: 210, connection: 'online', pcOnline: true, pairingRejected: false, workspaces: 4, terminals: 8, waiting: 2 + DEMO_HUMAN_ASKS.length, running: countRunningAgents(workspace.terminals, []), lastOnlineAt: now, battery: { level: 82, charging: true }, humanAskSupported: true, humanAsks: { count: DEMO_HUMAN_ASKS.length, signature: 'demo' } },
 			{ id: MINI, name: 'Mac mini', hue: 30, connection: 'offline', pcOnline: false, pairingRejected: false, workspaces: 0, terminals: 0, waiting: 0, running: 0, lastOnlineAt: now - 2 * 3_600_000, battery: undefined },
 		],
 		activePcId: MBP,

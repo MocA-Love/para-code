@@ -21,20 +21,22 @@ import { usePcRouteId } from './pcRouteContext.js';
 import { FilterChip, ModeButton, PcHeader, PcSearchBar, ToolbarRight } from './pcHeader.js';
 import {
 	EMPTY_PC_LIST_FILTER,
-	PC_LIST_GROUP_OPTIONS,
 	PC_LIST_SORT_OPTIONS,
 	archivedTerminals,
 	buildPcList,
+	effectivePcListGroup,
 	filterCount,
 	groupShortLabel,
+	isHiddenBySection,
 	kindLabel,
+	pcListGroupOptions,
 	resolveTerminalSpace,
 	sortShortLabel,
 	withSort,
 	type PcListFilter,
 	type PcListGroup,
 } from './pcList.js';
-import { EMPTY_PC_LIST_VIEW_OF_PC, effectivePcListFilter, pcListViewOf } from './pcListView.js';
+import { EMPTY_PC_LIST_VIEW_OF_PC, chosenPcListGroup, effectivePcListFilter, pcListViewOf } from './pcListView.js';
 import { EMPTY_PC_LIST_TRANSIENT, ensurePcListViewLoaded, usePcListView } from './pcListViewStore.js';
 import { FAB_SIZE, LaunchFab, PcOfflineState, PcUpdateRequiredState, SectionToggle } from './pcListParts.js';
 import { RowActions, type RowActionTarget } from './rowActions.js';
@@ -120,7 +122,11 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 
 	// 一覧の表示条件は画面の外（`pcListViewStore.ts`）に置く。アプリを終了しても残し、iPad の2列 ⇄ 1列で
 	// この画面が作り直されても消さないため。
-	const group = usePcListView(s => s.saved.group);
+	// PC の「スペース」の一覧のセクション（state.sections.v1）。広告の無い古い PC には「セクション」の選択肢を出さない。
+	// グループを選んでいなければ、セクションを使っている PC では「セクション」で出す（Q700）
+	const sectionsSupported = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.StateSections));
+	const chosenGroup = usePcListView(s => chosenPcListGroup(s.saved));
+	const group = effectivePcListGroup(chosenGroup, sectionsSupported, spaces);
 	const view = usePcListView(s => (pcId !== undefined ? pcListViewOf(s.saved, pcId) : EMPTY_PC_LIST_VIEW_OF_PC));
 	const { query, searching } = usePcListView(s => (pcId !== undefined ? s.transient[pcId] : undefined) ?? EMPTY_PC_LIST_TRANSIENT);
 	const { setGroup, setListFilter, setListQuery, setListSearching, toggleListSection } = usePcListView(useShallow(s => ({
@@ -221,7 +227,7 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const launchPreset: LaunchPreset | undefined = onlySpace !== undefined ? { kind: 'space', spaceId: onlySpace } : undefined;
 
 	// 外付けキーボード: ⌥⌘↑↓ で一覧の前後のエージェントを開く、⌘N で起動のシート。
-	const orderedKeys = sections.flatMap(section => (collapsed.has(section.key) ? [] : section.rows.map(row => row.terminal.terminalKey)));
+	const orderedKeys = sections.flatMap(section => (collapsed.has(section.key) || isHiddenBySection(section, collapsed) ? [] : section.rows.map(row => row.terminal.terminalKey)));
 	const canLaunch = showList && kind === 'connected';
 	useShortcutSlot('list', focused && showList ? {
 		stepAgent: delta => {
@@ -311,6 +317,10 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 			>
 				{botBlock}
 				{sections.map(section => {
+					// 畳んだ PC のセクションの中のスペースは、見出しごと隠す（段の形は変えず、描かないだけ）
+					if (isHiddenBySection(section, collapsed)) {
+						return null;
+					}
 					const isCollapsed = collapsed.has(section.key);
 					const hideSpace = section.kind === 'space';
 					return (
@@ -318,9 +328,11 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 							{section.title !== undefined ? (
 								<SectionToggle
 									title={section.title}
-									count={section.rows.length}
+									count={section.count ?? section.rows.length}
 									collapsed={isCollapsed}
 									onToggle={() => toggleSection(section.key)}
+									{...(section.kind === 'section' ? { top: true, ...(section.color !== undefined ? { dotColor: section.color } : {}) } : {})}
+									{...(section.tag !== undefined ? { tag: section.tag } : {})}
 									{...(section.kind === 'pinned' ? { icon: 'pin' as const } : {})}
 									{...(section.space !== undefined ? { icon: 'folder' as const, iconColor: spaceColor(section.space) } : {})}
 									{...(section.bucket !== undefined ? { bucket: section.bucket } : {})}
@@ -412,7 +424,7 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 			<PickerDrawer<PcListGroup>
 				visible={sheet === 'group'}
 				title="グループ"
-				options={PC_LIST_GROUP_OPTIONS.map(option => ({ value: option.value, label: option.label, icon: Layers }))}
+				options={pcListGroupOptions(sectionsSupported).map(option => ({ value: option.value, label: option.label, icon: Layers }))}
 				selected={group}
 				onSelect={setGroup}
 				onClose={() => setSheet(undefined)}

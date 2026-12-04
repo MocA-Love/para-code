@@ -108,6 +108,28 @@ describe('reuseWorkspaceState', () => {
 		}).toEqual({ workspaces: false, terminals: true, state: 'merged' });
 	});
 
+	test('セクション（state.sections.v1）の名前・色・割り当てだけの変化も拾う', () => {
+		const previous = makeState({
+			workspaces: [
+				{ id: 'ws-1', sourceId: 'src-1', windowId: 1, name: 'Repo', section: { id: 's1', name: '仕事', color: '#3b82f6' } },
+				{ id: 'ws-2', sourceId: 'src-2', windowId: 1, name: '✦ wt', parent: 'ws-1', spaceSection: { id: 'ss1', name: '進行中' } },
+			],
+		});
+		const changed = (edit: (workspace: ReturnType<typeof makeState>['workspaces'][number]) => ReturnType<typeof makeState>['workspaces'][number]) => {
+			const next = clone(previous);
+			next.workspaces = next.workspaces.map(edit);
+			return reuseWorkspaceState(previous, next).workspaces === previous.workspaces;
+		};
+		expect({
+			same: changed(workspace => workspace),
+			rename: changed(workspace => (workspace.section !== undefined ? { ...workspace, section: { ...workspace.section, name: '本業' } } : workspace)),
+			color: changed(workspace => (workspace.section !== undefined ? { ...workspace, section: { id: 's1', name: '仕事' } } : workspace)),
+			moved: changed(workspace => (workspace.section !== undefined ? { ...workspace, section: { id: 's2', name: '仕事' } } : workspace)),
+			spaceRename: changed(workspace => (workspace.spaceSection !== undefined ? { ...workspace, spaceSection: { id: 'ss1', name: 'レビュー待ち' } } : workspace)),
+			unassigned: changed(({ spaceSection: _spaceSection, ...workspace }) => workspace),
+		}).toEqual({ same: true, rename: false, color: false, moved: false, spaceRename: false, unassigned: false });
+	});
+
 	test('部分state（complete:false）でも、変わっていない配列は据え置かれる', () => {
 		const previous = makeState();
 		const incoming = clone(makeState({ complete: false, revision: 2 }));

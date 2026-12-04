@@ -113,10 +113,10 @@ export const usePcListView = create<PcListViewStore>()((set, get) => {
 		loaded: false,
 		transient: {},
 		setGroup(group) {
-			if (get().saved.group === group) {
+			if (get().saved.group === group && get().saved.groupPicked === true) {
 				return;
 			}
-			apply(saved => ({ ...saved, group }));
+			apply(saved => ({ ...saved, group, groupPicked: true }));
 		},
 		setFilter(pcId, filter) {
 			const view = pcListViewOf(get().saved, pcId);

@@ -64,6 +64,22 @@ describe('PC の画面の表示条件のストア', () => {
 		});
 	});
 
+	test('既定のまま（印なし）の「スペース」を選び直すと、選んだ印を保存する（次の起動でセクションに戻らない）', async () => {
+		storage.set('pcListView', JSON.stringify({ group: 'space', byPc: {} }));
+		const first = await loadStore();
+		first.ensurePcListViewLoaded();
+		await flush();
+		release();
+		await flush();
+		const before = first.usePcListView.getState().saved;
+		first.usePcListView.getState().setGroup('space');
+		await flush();
+		expect({ before, saved: JSON.parse(storage.get('pcListView') ?? 'null') }).toEqual({
+			before: { group: 'space', byPc: {} },
+			saved: { group: 'space', groupPicked: true, byPc: {} },
+		});
+	});
+
 	test('保存した条件を次の起動で読み戻し、検索語は残さない', async () => {
 		const first = await loadStore();
 		first.ensurePcListViewLoaded();
@@ -84,7 +100,7 @@ describe('PC の画面の表示条件のストア', () => {
 		await flush();
 		const { saved, transient, loaded } = second.usePcListView.getState();
 		expect({ saved, transient, loaded }).toEqual({
-			saved: { group: 'state', byPc: { pc1: { kind: 'all', states: ['waiting'], spaces: ['w1'], collapsed: ['space:w2'] } } },
+			saved: { group: 'state', groupPicked: true, byPc: { pc1: { kind: 'all', states: ['waiting'], spaces: ['w1'], collapsed: ['space:w2'] } } },
 			transient: {},
 			loaded: true,
 		});

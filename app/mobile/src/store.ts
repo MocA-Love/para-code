@@ -55,6 +55,19 @@ export interface WorkspaceNoteSummary {
 	done: number;
 }
 
+/** リポジトリが入っている PC のプロジェクトのセクション（`state.sections.v1`。色は `#rrggbb`）。 */
+export interface WorkspaceProjectSection {
+	readonly id: string;
+	readonly name: string;
+	readonly color?: string;
+}
+
+/** ワークツリーが入っている PC のスペースのセクション（`state.sections.v1`）。 */
+export interface WorkspaceSpaceSection {
+	readonly id: string;
+	readonly name: string;
+}
+
 /** PCから届くワークスペース状態（stateチャネルのJSON）。 */
 export interface WorkspaceState {
 	/** PCが話す公開ワイヤの版。アプリの版と窓が合うかは pcCompat.ts（PCと同じ判定）で決める。 */
@@ -83,7 +96,7 @@ export interface WorkspaceState {
 	// note: スペースのメモ（PC版 Workspaces ビュー下部のメモ欄）のチェックリスト集計。
 	// 本文は含まず、必要になった時点で scmNoteGet で取りに行く。旧PCでは未配信。
 	// pinned: PC側でピン留めされたスペース。親リポジトリを折りたたんでもドロワーに残す。旧PCでは未配信。
-	workspaces: { id: string; sourceId: string; windowId: number; name: string; color?: string; branch?: string; parent?: string; pr?: WorkspacePrStatus; note?: WorkspaceNoteSummary; pinned?: boolean }[];
+	workspaces: { id: string; sourceId: string; windowId: number; name: string; color?: string; branch?: string; parent?: string; pr?: WorkspacePrStatus; note?: WorkspaceNoteSummary; pinned?: boolean; section?: WorkspaceProjectSection; spaceSection?: WorkspaceSpaceSection }[];
 	// agent: そのターミナルでエージェントCLI（claude/codex）が動いた実績があるか（PC側のhook発火実績）。
 	// ホーム一覧・Live Activity はこのフラグで「エージェントのターミナル」だけに絞る。
 	// botId: そのペインが Bot のペインなら Bot の id（`bots.page.v1` の PC で、PC の設定で Bot がオンの間だけ）。

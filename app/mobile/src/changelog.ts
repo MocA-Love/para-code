@@ -40,6 +40,22 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.37',
+		date: '2026-12-04',
+		items: [
+			{
+				icon: 'layers-outline',
+				title: 'PC の一覧を、PC と同じセクションごとに分けて見られるようになりました',
+				body: 'PC のスペースの一覧で作ったセクションの見出しの下にスペースが並び、リポジトリの中のセクションはスペースの名前の右に出ます。グループの「セクション」で切り替えられます。PC の Para Code の更新が要ります。',
+			},
+			{
+				icon: 'color-palette-outline',
+				title: 'スペースの色が PC で選んだ色と同じになりました',
+				body: '色によっては違う色で出たり、色が付かなかったりしていました。PC の Para Code の更新が要ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.36',
 		date: '2026-12-03',
 		items: [

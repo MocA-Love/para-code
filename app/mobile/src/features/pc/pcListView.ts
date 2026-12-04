@@ -32,6 +32,11 @@ export interface PcListViewOfPc {
 /** 保存する形。 */
 export interface PcListViewSaved {
 	readonly group: PcListGroup;
+	/**
+	 * 利用者がグループを選んだか（`setGroup` で立てる）。立っていない `space` は既定のままとみなし、PC がセクションを使っていれば
+	 * `section` で出す（`chosenPcListGroup`）。この印より前の版で選んだ `none` / `state` は既定と違うので、選んだものとして扱う。
+	 */
+	readonly groupPicked?: true;
 	readonly byPc: Readonly<Record<string, PcListViewOfPc>>;
 }
 
@@ -68,7 +73,7 @@ export function parsePcListView(raw: unknown): PcListViewSaved {
 	if (typeof raw !== 'object' || raw === null) {
 		return DEFAULT_PC_LIST_VIEW;
 	}
-	const record = raw as { group?: unknown; byPc?: unknown };
+	const record = raw as { group?: unknown; groupPicked?: unknown; byPc?: unknown };
 	const group = typeof record.group === 'string' && GROUPS.has(record.group) ? record.group as PcListGroup : DEFAULT_PC_LIST_GROUP;
 	const byPc: Record<string, PcListViewOfPc> = {};
 	if (typeof record.byPc === 'object' && record.byPc !== null && !Array.isArray(record.byPc)) {
@@ -88,7 +93,12 @@ export function parsePcListView(raw: unknown): PcListViewSaved {
 			}
 		}
 	}
-	return { group, byPc };
+	return record.groupPicked === true ? { group, groupPicked: true, byPc } : { group, byPc };
+}
+
+/** 利用者が選んだグループ。選んでいなければ undefined（`effectivePcListGroup` が PC に合わせて決める）。 */
+export function chosenPcListGroup(saved: Pick<PcListViewSaved, 'group' | 'groupPicked'>): PcListGroup | undefined {
+	return saved.groupPicked === true || saved.group !== DEFAULT_PC_LIST_GROUP ? saved.group : undefined;
 }
 
 /** PC の表示条件（無ければ空）。 */
