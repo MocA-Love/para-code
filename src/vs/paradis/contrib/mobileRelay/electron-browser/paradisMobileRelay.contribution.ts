@@ -37,6 +37,8 @@ import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPane
 import { IParadisTerminalIdentityService } from '../browser/paradisTerminalIdentityService.js';
 import { encodeQrCode, qrToSvg } from '../common/paradisQrCode.js';
 import { IParadisSpaceNotesService } from '../../workspaceSwitch/common/paradisSpaceNotes.js';
+import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
+import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
 import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisConfirmedAgentPanes, IParadisGitResult, IParadisMobileRelayService, IParadisMobileStatus, PARADIS_MOBILE_ENABLED_KEY, PARADIS_MOBILE_PC_NAME_KEY, PARADIS_MOBILE_RELAY_CHANNEL, PARADIS_MOBILE_RELAY_URL_KEY, paradisMobileWindowRoute } from '../common/paradisMobileRelay.js';
 import { ParadisMobilePairingDialog, ParadisPairingCloseGuard } from './paradisMobilePairingDialog.js';
@@ -162,6 +164,8 @@ class ParadisMobileRelayContribution extends Disposable implements IWorkbenchCon
 		@IChatService chatService: IChatService,
 		@IStorageService storageService: IStorageService,
 		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
+		@IParadisWorkspaceSectionsService workspaceSectionsService: IParadisWorkspaceSectionsService,
+		@IParadisSpaceSectionsService spaceSectionsService: IParadisSpaceSectionsService,
 	) {
 		super();
 		// モバイルがオンラインの間は、隠れたウィンドウでもモバイルの要求の処理を間引かせない
@@ -376,6 +380,8 @@ class ParadisMobileRelayContribution extends Disposable implements IWorkbenchCon
 				getMobileCapabilities: mobileId => this.service.getMobileCapabilities(mobileId),
 				getMobileWireVersion: mobileId => this.service.getMobileWireVersion(mobileId),
 			},
+			// 「スペース」の一覧のセクション（state.sections.v1）
+			{ workspaceSections: workspaceSectionsService, spaceSections: spaceSectionsService },
 		));
 		const rendererLifecycle = new ParadisMobileRelayRendererLifecycle(
 			focusHeartbeat,

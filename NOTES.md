@@ -1823,6 +1823,22 @@ fork の後始末を `sentry/common/paradisTeardownTiming.ts` で名前付きで
 - **版を上げるときに一緒に直す場所**: 2 進アップロードの枠（`app/protocol/src/fileUpload.ts` と PC の `paradisMobileFileUpload.ts`）は `protocolVersion` を固定で検査している（版 4 で 4 に直した）。`IParadisMobileDesktopStateV3` の名前は版 3 のまま（型の `protocolVersion` は定数を見る）
 - **版 4（2026-10-05）で古い相手を切った。** PC・アプリとも `MIN_COMPATIBLE_*` を 4 にしたので、版 3 のアプリ・PC とはつながらない。詳細は「モバイルの音声通知のストリーミングと mux の版 4」
 
+### スペースの一覧のセクションをスマホへ（`state.sections.v1`、2026-12-04、Q700）
+
+PC の「スペース」の一覧のセクション（Q601 のプロジェクトのセクション、Q683 のスペースのセクション）を、Desktop State の項目に埋めて送る。台帳はまるごと送らない。組み立ては `paradisMobileWorkspaceProvider.ts` の `buildSnapshot`、所属の引き方と色の変換は `common/paradisMobileSections.ts`。
+
+| 項目 | 付く項目 | 中身 |
+|---|---|---|
+| `section` | リポジトリの項目 | プロジェクトのセクションの `id`・`name`・`color`（`#rrggbb`。色なしなら無い）。未分類なら無い |
+| `spaceSection` | ワークツリーの項目 | スペースのセクションの `id`・`name`。セクションなしなら無い（local はセクションに入らない） |
+| `color` | すべての項目 | 以前はパレット id（`slate` など）のまま送っていた。今は `#rrggbb`（アプリは色名として描いていたので、`slate` は色が出ず、`indigo` などは PC と違う色だった） |
+
+- **並びは送らない。** 項目の順がセクション順になっている。送るときに PC の一覧と同じ `orderedRepositories()` / `orderedWorktrees()` で組み直す（台帳は普段セクション順に揃っているが、別の窓がセクションを変えた直後などは揃っていないことがあるため）。中身の無いセクションは届かない
+- **開閉は送らない。** スマホの開閉はアプリだけで持つ（Q700 の決定）
+- **再送**: 名前・色・割り当てだけの変更は並びが動かないので、2 つのサービスの `onDidChange` で `pushStateSoon` する
+- **項目の中に置く理由**: 共有プロセスの `desktopState()` は項目を広げて写すので手を入れずに通り、アプリの部分 State の合流（窓ごとに前の項目を残す）もそのまま効く。最上位に台帳を置くと、窓の id の前置・合流・比較の 3 か所が増える
+- **窓が 2 つ以上**: セクションは窓のワークスペースごとに保存されるので、窓ごとに別の id で届く。アプリは名前で 1 つにまとめる（Q700 の決定）
+
 ### 使用量を全 PC で合計するための PC 側（`usage.machine-id.v1`、2026-10-03）
 
 モバイルの使用量を「全 PC の合計」にするため、PC が束ねる鍵と鮮度を返す。調査は `mobile-usage-multipc-mock.html`（リポジトリ外）。

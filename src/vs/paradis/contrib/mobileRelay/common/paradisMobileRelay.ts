@@ -29,6 +29,7 @@ import type { IParadisMobileLinkMetricsRaw, IParadisMobileLinkMetricsSnapshot } 
 import type { ParadisBindingScope } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import type { IParadisRemoteShellOutputRequest } from './paradisRemoteShellOutput.js';
 import type { ParadisCodexAutoContinuePhase } from './paradisCodexOverloadContinue.js';
+import type { IParadisMobileProjectSection, IParadisMobileSpaceSection } from './paradisMobileSections.js';
 
 // ---- 設定キー ----
 
@@ -126,6 +127,13 @@ export interface IParadisMobileWindowWorkspaceV2 {
 	 * 親リポジトリを折りたたんでもドロワーに表示され続ける。
 	 */
 	readonly pinned?: boolean;
+	/**
+	 * リポジトリの項目だけ: 入っているプロジェクトのセクション（Q601。色は `#rrggbb`）。未分類なら無い。
+	 * `state.sections.v1`（`paradisMobileSections.ts`）。
+	 */
+	readonly section?: IParadisMobileProjectSection;
+	/** ワークツリーの項目だけ: 入っているスペースのセクション（Q683）。セクションなしなら無い。`state.sections.v1`。 */
+	readonly spaceSection?: IParadisMobileSpaceSection;
 }
 
 /** PC本体のバッテリー状態（Live Activity等の表示用）。level は 0〜100 の整数。 */
