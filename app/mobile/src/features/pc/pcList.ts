@@ -13,12 +13,14 @@ import { status } from '../../theme.js';
  *
  * モック（concept-orca.html の `hostSections`）との対応:
  *  - ピン留めは並びやグループに関係なく先頭の「ピン留め」の段に集める
- *  - グループは「なし」「状態」「スペース」の3つ。「スペース」では行からスペース名を省く（見出しが言う）
+ *  - グループは「なし」「状態」「スペース」「セクション」の4つ。「スペース」では行からスペース名を省く（見出しが言う）
+ *  - 「セクション」は PC の「スペース」の一覧のセクション（`state.sections.v1` の PC だけ）。見出しは「セクション → スペース」の2段で、
+ *    スペースのセクションはスペースの見出しの右に札で出す（Q700 案 B）
  *  - 1行はエージェントかターミナル1つ（Orca の行はワークツリーだが、Para Code の単位はターミナル）
  */
 
 /** グループの仕方。 */
-export type PcListGroup = 'none' | 'state' | 'space';
+export type PcListGroup = 'none' | 'state' | 'space' | 'section';
 
 /** 行の種類の絞り込み。エージェントかどうかで 1 つだけ選ぶ（`all` は絞らない）。 */
 export type PcListKind = 'all' | 'agent' | 'terminal';
@@ -51,6 +53,12 @@ export interface PcListSpace {
 	readonly name: string;
 	readonly branch?: string;
 	readonly color?: string;
+	/** ワークツリーなら親のリポジトリの id。 */
+	readonly parent?: string;
+	/** リポジトリなら、入っているプロジェクトのセクション（`state.sections.v1`）。 */
+	readonly section?: { readonly id: string; readonly name: string; readonly color?: string };
+	/** ワークツリーなら、入っているスペースのセクション（`state.sections.v1`）。 */
+	readonly spaceSection?: { readonly id: string; readonly name: string };
 }
 
 /** 一覧に載せるターミナルの形（実体は `workspace.terminals`）。 */
@@ -68,7 +76,8 @@ export interface PcListRow<T extends PcListTerminal> {
 
 export interface PcListSection<T extends PcListTerminal> {
 	readonly key: string;
-	readonly kind: 'pinned' | 'state' | 'space' | 'all';
+	/** `section` は PC のセクションの見出しだけの段（行を持たない。畳むと `parentKey` が同じ段を隠す）。 */
+	readonly kind: 'pinned' | 'state' | 'space' | 'section' | 'all';
 	/** 見出し。undefined なら見出しを出さない（グループなしでピン留めも無いとき）。 */
 	readonly title: string | undefined;
 	/** 状態の段なら、そのまとまり（見出しの点の色に使う）。 */
@@ -82,6 +91,14 @@ export interface PcListSection<T extends PcListTerminal> {
 	 * （旧ドロワーのスペース一覧の代わりに、空のスペースにもここから入れるようにする）。
 	 */
 	readonly emptySpace?: boolean;
+	/** セクションの見出しの段なら、中のスペースの行の数（見出しの件数）。 */
+	readonly count?: number;
+	/** セクションの見出しの段の点の色（PC で色を付けていなければ無い）。 */
+	readonly color?: string;
+	/** セクションの中のスペースの段なら、そのセクションの見出しの段の鍵。見出しを畳むとこの段も隠す。 */
+	readonly parentKey?: string;
+	/** スペースの段の右に出す札（スペースのセクションの名前）。 */
+	readonly tag?: string;
 }
 
 /** 状態の段の並びと呼び名（呼び名は theme.status に揃える）。 */
@@ -105,10 +122,46 @@ export const PC_LIST_GROUP_OPTIONS: readonly { readonly value: PcListGroup; read
 	{ value: 'none', label: 'グループなし', short: 'グループ' },
 	{ value: 'state', label: '状態', short: '状態' },
 	{ value: 'space', label: 'スペース', short: 'スペース' },
+	{ value: 'section', label: 'セクション', short: 'セクション' },
 ];
 
-/** 既定のグループ。スペースごとの段で出す（空のスペースにも入れるように）。 */
+/** 既定のグループ。スペースごとの段で出す（空のスペースにも入れるように）。PC がセクションを持てば `section`（`effectivePcListGroup`）。 */
 export const DEFAULT_PC_LIST_GROUP: PcListGroup = 'space';
+
+/** 「未分類」の見出し（PC の一覧と同じ呼び名）。 */
+export const UNSECTIONED_TITLE = '未分類';
+
+/** PC がセクションを1つでも使っているか（リポジトリかワークツリーのどれかに所属が付いている）。 */
+export function spacesHaveSections(spaces: readonly PcListSpace[]): boolean {
+	return spaces.some(space => space.section !== undefined || space.spaceSection !== undefined);
+}
+
+/**
+ * 画面で使うグループ。`chosen` は利用者が選んだもの（選んでいなければ undefined）。
+ * - 選んでいなければ、セクションを使っている PC では `section`、ほかは既定の `space`
+ * - `section` を選んでいても、PC が `state.sections.v1` を広告していなければ `space`（古い PC には選択肢も出さない）
+ */
+export function effectivePcListGroup(chosen: PcListGroup | undefined, sectionsSupported: boolean, spaces: readonly PcListSpace[]): PcListGroup {
+	if (chosen === undefined) {
+		return sectionsSupported && spacesHaveSections(spaces) ? 'section' : DEFAULT_PC_LIST_GROUP;
+	}
+	return chosen === 'section' && !sectionsSupported ? DEFAULT_PC_LIST_GROUP : chosen;
+}
+
+/** グループの選択肢（古い PC には「セクション」を出さない）。 */
+export function pcListGroupOptions(sectionsSupported: boolean): typeof PC_LIST_GROUP_OPTIONS {
+	return sectionsSupported ? PC_LIST_GROUP_OPTIONS : PC_LIST_GROUP_OPTIONS.filter(option => option.value !== 'section');
+}
+
+/** PC が旧アプリ互換のためにワークツリーの名前へ付ける「✦ 」を外す。 */
+function plainSpaceName(space: PcListSpace): string {
+	return space.parent !== undefined ? space.name.replace(/^✦ /, '') : space.name;
+}
+
+/** その段が、畳んだセクションの見出しの中にあって隠れているか。 */
+export function isHiddenBySection(section: Pick<PcListSection<PcListTerminal>, 'parentKey'>, collapsed: ReadonlySet<string>): boolean {
+	return section.parentKey !== undefined && collapsed.has(section.parentKey);
+}
 
 export function sortShortLabel(sort: HomeSortKey): string {
 	return PC_LIST_SORT_OPTIONS.find(option => option.value === sort)?.short ?? '';
@@ -248,6 +301,9 @@ export function buildPcList<T extends PcListTerminal>(input: BuildPcListInput<T>
 		}
 		return sections;
 	}
+	if (group === 'section') {
+		return [...sections, ...sectionGroups(spaces, restRows, live, filter, activeWs)];
+	}
 	if (group === 'space') {
 		const unfiltered = filter.kind === 'all' && filter.states.length === 0 && filter.query.trim().length === 0;
 		const occupied = new Set(live.map(terminal => resolveTerminalSpace(terminal, spaces, activeWs)?.id));
@@ -272,6 +328,76 @@ export function buildPcList<T extends PcListTerminal>(input: BuildPcListInput<T>
 		sections.push({ key: 'all', kind: 'all', title: pinnedRows.length > 0 ? 'エージェント' : undefined, rows: restRows });
 	}
 	return sections;
+}
+
+/**
+ * グループ「セクション」の段。PC の一覧と同じく「セクション → スペース」の順に並べる。
+ *
+ * - セクションの順は、届いたスペースの順で最初に出てきた順（PC がセクション順に揃えて送る）。未分類は最後
+ * - PC の窓が2つ以上あると同じ名前のセクションが窓ごとに別の id で届くので、名前で1つにまとめる（Q700）
+ * - ワークツリーは親のリポジトリのセクションに入れ、見出しは「リポジトリ / ワークツリー」にする
+ * - セクションを1つも使っていない PC では見出しを出さず、スペースの段だけを並べる
+ * - 空のスペース・どこにも属さない行の扱いはグループ「スペース」と同じ
+ */
+function sectionGroups<T extends PcListTerminal>(spaces: readonly PcListSpace[], restRows: readonly PcListRow<T>[], live: readonly T[], filter: PcListFilter, activeWs: string | undefined): PcListSection<T>[] {
+	const unfiltered = filter.kind === 'all' && filter.states.length === 0 && filter.query.trim().length === 0;
+	const occupied = new Set(live.map(terminal => resolveTerminalSpace(terminal, spaces, activeWs)?.id));
+	const byId = new Map(spaces.map(space => [space.id, space]));
+	const projectOf = (space: PcListSpace) => (space.parent !== undefined ? byId.get(space.parent)?.section : space.section);
+	const headed = spaces.some(space => projectOf(space) !== undefined);
+	const groups = new Map<string | undefined, { title: string; color?: string; spaces: PcListSpace[] }>();
+	for (const space of spaces) {
+		if (filter.spaces.length > 0 && !filter.spaces.includes(space.id)) {
+			continue;
+		}
+		const project = projectOf(space);
+		const name = project?.name;
+		let group = groups.get(name);
+		if (group === undefined) {
+			group = { title: name ?? UNSECTIONED_TITLE, ...(project?.color !== undefined ? { color: project.color } : {}), spaces: [] };
+			groups.set(name, group);
+		} else if (group.color === undefined && project?.color !== undefined) {
+			group.color = project.color;
+		}
+		group.spaces.push(space);
+	}
+	// 未分類は最後（Map は入れた順なので、未分類だけ後ろへ回す）
+	const ordered = [...groups.entries()].sort(([a], [b]) => (a === undefined ? 1 : 0) - (b === undefined ? 1 : 0));
+	const out: PcListSection<T>[] = [];
+	for (const [name, group] of ordered) {
+		const headerKey = headed ? `psec:${name ?? ''}` : undefined;
+		const spaceSections: PcListSection<T>[] = [];
+		for (const space of group.spaces) {
+			const rows = restRows.filter(row => row.space?.id === space.id);
+			const emptySpace = !occupied.has(space.id);
+			if (rows.length > 0 || (emptySpace && unfiltered)) {
+				const parent = space.parent !== undefined ? byId.get(space.parent) : undefined;
+				const title = parent !== undefined ? `${plainSpaceName(parent)} / ${plainSpaceName(space)}` : plainSpaceName(space);
+				spaceSections.push({
+					key: `space:${space.id}`, kind: 'space', title, space, rows,
+					...(emptySpace ? { emptySpace: true } : {}),
+					...(headerKey !== undefined ? { parentKey: headerKey } : {}),
+					...(space.spaceSection !== undefined ? { tag: space.spaceSection.name } : {}),
+				});
+			}
+		}
+		if (spaceSections.length === 0) {
+			continue;
+		}
+		if (headerKey !== undefined) {
+			out.push({
+				key: headerKey, kind: 'section', title: group.title, rows: [],
+				count: spaceSections.reduce((total, section) => total + section.rows.length, 0),
+				...(group.color !== undefined ? { color: group.color } : {}),
+			});
+		}
+		out.push(...spaceSections);
+	}
+	const orphans = restRows.filter(row => row.space === undefined);
+	if (orphans.length > 0) {
+		out.push({ key: 'all', kind: 'all', title: 'その他', rows: orphans });
+	}
+	return out;
 }
 
 /** アーカイブした行（新しくしまったものほど下。PC から届いた順のまま）。 */

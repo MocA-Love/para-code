@@ -6,7 +6,10 @@ import {
 	EMPTY_PC_LIST_FILTER,
 	archivedTerminals,
 	buildPcList,
+	effectivePcListGroup,
 	filterCount,
+	isHiddenBySection,
+	pcListGroupOptions,
 	resolveTerminalSpace,
 	toggleValue,
 	withSort,
@@ -168,5 +171,72 @@ describe('絞り込み・検索・アーカイブ', () => {
 		expect(filterCount({ kind: 'all', states: ['working'], spaces: ['w1', 'w2'] })).toBe(3);
 		expect(toggleValue(['a', 'b'], 'a')).toEqual(['b']);
 		expect(toggleValue(['a'], 'b')).toEqual(['a', 'b']);
+	});
+});
+
+describe('グループ「セクション」（state.sections.v1）', () => {
+	const work = { id: 'sec-work', name: '仕事', color: '#3b82f6' };
+	const sectioned = [
+		{ id: 'r1', name: 'para-code', section: work },
+		{ id: 'r1-wt', name: '✦ feat-auth', parent: 'r1', spaceSection: { id: 'ss1', name: '進行中' } },
+		{ id: 'r2', name: 'dotfiles' },
+		{ id: 'r3', name: 'docs', section: { id: 'sec-hobby', name: '趣味' } },
+		// 別の窓の同じ名前のセクション（id が違う）は名前で1つにまとめる
+		{ id: 'r4', name: 'web-app', section: { id: 'other-window-work', name: '仕事' } },
+	];
+	const shape = (sections: ReturnType<typeof buildPcList>) => sections.map(section => [section.kind, section.title, section.tag ?? null, section.parentKey ?? null, section.count ?? keys(section.rows).length]);
+
+	test('「セクション → スペース」の2段で、未分類は最後、ワークツリーは「リポジトリ / 名前」と札', () => {
+		const sections = buildPcList(input({
+			group: 'section', spaces: sectioned, activeWs: 'r1',
+			terminals: [term('a', 'r1', 'working'), term('b', 'r1-wt', 'waiting'), term('c', 'r2', undefined), term('d', 'r3', 'review'), term('e', 'r4', undefined)],
+		}));
+		expect({ shape: shape(sections), color: sections[0]?.color }).toEqual({
+			shape: [
+				['section', '仕事', null, null, 3],
+				['space', 'para-code', null, 'psec:仕事', 1],
+				['space', 'para-code / feat-auth', '進行中', 'psec:仕事', 1],
+				['space', 'web-app', null, 'psec:仕事', 1],
+				['section', '趣味', null, null, 1],
+				['space', 'docs', null, 'psec:趣味', 1],
+				['section', '未分類', null, null, 1],
+				['space', 'dotfiles', null, 'psec:', 1],
+			],
+			color: '#3b82f6',
+		});
+	});
+
+	test('畳んだセクションの中のスペースの段は隠す', () => {
+		const sections = buildPcList(input({ group: 'section', spaces: sectioned, activeWs: 'r1', terminals: [term('a', 'r1', 'working'), term('c', 'r2', undefined)] }));
+		const collapsed = new Set(['psec:仕事']);
+		// 空のスペース（docs）は絞り込んでいなければ空の段として残る
+		expect(sections.filter(section => !isHiddenBySection(section, collapsed)).map(section => section.key)).toEqual(['psec:仕事', 'psec:趣味', 'space:r3', 'psec:', 'space:r2']);
+	});
+
+	test('セクションを使っていない PC では見出しを出さず、スペースの段だけを並べる', () => {
+		const sections = buildPcList(input({ group: 'section', terminals: [term('a', 'w1', undefined), term('b', 'w2', undefined)] }));
+		expect(shape(sections)).toEqual([['space', 'alpha', null, null, 1], ['space', 'beta', null, null, 1], ['space', 'gamma', null, null, 0]]);
+	});
+
+	test('選んでいなければ、セクションを使っている PC では「セクション」。古い PC では選んでいても「スペース」で、選択肢も出さない', () => {
+		expect({
+			auto: effectivePcListGroup(undefined, true, sectioned),
+			autoWithoutSections: effectivePcListGroup(undefined, true, spaces),
+			autoOldPc: effectivePcListGroup(undefined, false, sectioned),
+			chosenState: effectivePcListGroup('state', true, sectioned),
+			chosenSpace: effectivePcListGroup('space', true, sectioned),
+			chosenSectionOldPc: effectivePcListGroup('section', false, sectioned),
+			options: pcListGroupOptions(true).map(option => option.value),
+			optionsOldPc: pcListGroupOptions(false).map(option => option.value),
+		}).toEqual({
+			auto: 'section',
+			autoWithoutSections: 'space',
+			autoOldPc: 'space',
+			chosenState: 'state',
+			chosenSpace: 'space',
+			chosenSectionOldPc: 'space',
+			options: ['none', 'state', 'space', 'section'],
+			optionsOldPc: ['none', 'state', 'space'],
+		});
 	});
 });

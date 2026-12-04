@@ -130,6 +130,11 @@ function reuseWorkspace(previous: Workspace, next: Workspace): Workspace {
 		&& previous.branch === next.branch
 		&& previous.parent === next.parent
 		&& previous.pinned === next.pinned
+		&& previous.section?.id === next.section?.id
+		&& previous.section?.name === next.section?.name
+		&& previous.section?.color === next.section?.color
+		&& previous.spaceSection?.id === next.spaceSection?.id
+		&& previous.spaceSection?.name === next.spaceSection?.name
 		? previous
 		: next;
 }

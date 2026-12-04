@@ -84,7 +84,7 @@ describe('PC の画面の表示条件のストア', () => {
 		await flush();
 		const { saved, transient, loaded } = second.usePcListView.getState();
 		expect({ saved, transient, loaded }).toEqual({
-			saved: { group: 'state', byPc: { pc1: { kind: 'all', states: ['waiting'], spaces: ['w1'], collapsed: ['space:w2'] } } },
+			saved: { group: 'state', groupPicked: true, byPc: { pc1: { kind: 'all', states: ['waiting'], spaces: ['w1'], collapsed: ['space:w2'] } } },
 			transient: {},
 			loaded: true,
 		});

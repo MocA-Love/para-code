@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import {
 	DEFAULT_PC_LIST_VIEW,
 	EMPTY_PC_LIST_VIEW_OF_PC,
+	chosenPcListGroup,
 	MAX_PC_LIST_VIEW_KEYS,
 	effectivePcListFilter,
 	parsePcListView,
@@ -37,6 +38,16 @@ describe('PC の画面の表示条件の保存値', () => {
 			pc1: { kind: 'terminal', states: [], spaces: [], collapsed: [] },
 			pc2: { kind: 'all', states: ['idle'], spaces: [], collapsed: [] },
 		});
+	});
+
+	test('グループを選んだかは印で覚え、印の無い「スペース」は選んでいないとみなす（以前の版で選んだ「なし」「状態」は選んだもの）', () => {
+		expect([
+			{ group: 'space' },
+			{ group: 'space', groupPicked: true },
+			{ group: 'state' },
+			{ group: 'section', groupPicked: true },
+			{ group: 'section', groupPicked: 'yes' },
+		].map(raw => chosenPcListGroup(parsePcListView({ ...raw, byPc: {} })))).toEqual([undefined, 'space', 'state', 'section', 'section']);
 	});
 
 	test('保存して読み直すと同じ値に戻る', () => {

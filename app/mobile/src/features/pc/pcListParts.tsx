@@ -19,8 +19,10 @@ export function bucketDotColor(bucket: HomeStatusBucket): string {
 /**
  * 段の見出し（モックの `.secthdr`）。押すと段を畳む／開く。
  * 頭の印はピン留めならピン、スペースならスペースの色のフォルダ、状態なら状態の点。
+ * `top` は PC のセクションの見出し（一段大きな文字。`dotColor` があれば名前の前に色の点）。
+ * `tag` はスペースのセクションの名前（名前の右の小さな札）。
  */
-export function SectionToggle({ title, count, collapsed, onToggle, icon, iconColor, bucket }: {
+export function SectionToggle({ title, count, collapsed, onToggle, icon, iconColor, bucket, top = false, dotColor, tag }: {
 	title: string;
 	count: number;
 	collapsed: boolean;
@@ -28,10 +30,13 @@ export function SectionToggle({ title, count, collapsed, onToggle, icon, iconCol
 	icon?: 'pin' | 'folder';
 	iconColor?: string;
 	bucket?: HomeStatusBucket;
+	top?: boolean;
+	dotColor?: string;
+	tag?: string;
 }) {
 	return (
 		<Pressable
-			style={styles.section}
+			style={[styles.section, top ? styles.sectionTop : undefined]}
 			hitSlop={hitSlopToMinimum(SECTION_HEIGHT)}
 			onPress={() => {
 				haptic('move');
@@ -39,13 +44,15 @@ export function SectionToggle({ title, count, collapsed, onToggle, icon, iconCol
 			}}
 			accessibilityRole="button"
 			accessibilityState={{ expanded: !collapsed }}
-			accessibilityLabel={`${title} ${count}件`}
+			accessibilityLabel={tag !== undefined ? `${title}、${tag} ${count}件` : `${title} ${count}件`}
 		>
 			<Icon icon={collapsed ? ChevronRight : ChevronDown} size={iconSize.xs} color={colors.textMuted} />
 			{icon === 'pin' ? <Icon icon={Pin} size={iconSize.xs} color={colors.textMuted} /> : null}
 			{icon === 'folder' ? <Icon icon={Folder} size={iconSize.sm} color={iconColor ?? colors.textMuted} /> : null}
 			{bucket !== undefined ? <View style={[styles.sectionDot, { backgroundColor: bucketDotColor(bucket) }]} /> : null}
-			<Text style={styles.sectionTitle} numberOfLines={1}>{title}</Text>
+			{dotColor !== undefined ? <View style={[styles.sectionDot, { backgroundColor: dotColor }]} /> : null}
+			<Text style={[styles.sectionTitle, top ? styles.sectionTitleTop : undefined]} numberOfLines={1}>{title}</Text>
+			{tag !== undefined ? <Text style={styles.sectionTag} numberOfLines={1}>{tag}</Text> : null}
 			<Text style={styles.sectionCount}>{count}</Text>
 		</Pressable>
 	);
@@ -145,6 +152,8 @@ export function PcUpdateRequiredState({ name, target, onRecheck }: {
 const SECTION_HEIGHT = 30;
 const FAB_ICON = 24;
 const SECTION_DOT = 8;
+/** スペースのセクションの札の幅の上限（長い名前でスペースの名前を押し出さない）。 */
+const SECTION_TAG_MAX_WIDTH = 120;
 
 const styles = StyleSheet.create({
 	section: {
@@ -170,6 +179,26 @@ const styles = StyleSheet.create({
 	sectionCount: {
 		fontSize: type.caption,
 		color: colors.textMuted,
+	},
+	sectionTop: {
+		paddingTop: space.lg,
+	},
+	sectionTitleTop: {
+		fontSize: type.label,
+		letterSpacing: 0,
+		color: colors.text,
+	},
+	sectionTag: {
+		flexShrink: 2,
+		maxWidth: SECTION_TAG_MAX_WIDTH,
+		fontSize: type.badge,
+		color: colors.textDim,
+		paddingHorizontal: space.snug,
+		paddingVertical: 1,
+		borderRadius: radius.pill,
+		borderWidth: StyleSheet.hairlineWidth,
+		borderColor: colors.borderStrong,
+		overflow: 'hidden',
 	},
 	fab: {
 		position: 'absolute',
