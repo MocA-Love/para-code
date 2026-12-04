@@ -112,6 +112,7 @@ suite('ParadisMobileWireGolden', () => {
 				id: 'repo', name: 'para-code', color: '#0969da', branch: 'main', parent: 'parent',
 				pr: { number: 135, state: 'open', url: 'https://github.com/example/para-code/pull/135' },
 				note: { open: 2, done: 1 }, pinned: true,
+				// section はリポジトリの項目だけ、spaceSection はワークツリーの項目だけに付くが、形の代表として 1 項目に両方を載せる
 				section: { id: 'section-work', name: '仕事', color: '#3b82f6' },
 				spaceSection: { id: 'space-section-review', name: 'レビュー待ち' },
 			}],

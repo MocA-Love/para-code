@@ -11,9 +11,11 @@
 // 台帳をまるごと送らず、State の項目ごとに所属するセクションの名前を埋める。
 // - リポジトリの項目: プロジェクトのセクション（Q601）の id・名前・色（hex）
 // - ワークツリーの項目: スペースのセクション（Q683）の id・名前
-// 並びは今も PC の台帳の順（セクション順に揃え直されている）で届くので、順は送らない。開閉はスマホだけで持つ。
+// 順は送らない（項目を PC の一覧と同じ順に並べて送るので、届いた順がセクション順になる）。開閉はスマホだけで持つ。
 // 項目の中に置くので、共有プロセスの合流（窓ごとに項目を広げる）にもアプリの部分 State の合流にも手を入れずに済む。
 
+import { Event } from '../../../../base/common/event.js';
+import { DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { IParadisSpaceSection } from '../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSections, paradisSectionOf } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
 import { paradisWorkspaceColorHex } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -43,7 +45,7 @@ export function paradisMobileWorkspaceColor(color: string | undefined): string |
 	if (color === undefined || color.length === 0) {
 		return undefined;
 	}
-	return paradisWorkspaceColorHex(color) ?? (HEX_COLOR.test(color) ? color : undefined);
+	return paradisWorkspaceColorHex(color) ?? (HEX_COLOR.test(color) ? color.toLowerCase() : undefined);
 }
 
 /** リポジトリが入っているプロジェクトのセクション。未分類なら undefined。 */
@@ -61,4 +63,16 @@ export function paradisMobileProjectSectionOf(state: IParadisWorkspaceSections, 
 export function paradisMobileSpaceSectionOf(sections: readonly IParadisSpaceSection[], sectionId: string | undefined): IParadisMobileSpaceSection | undefined {
 	const section = sectionId === undefined ? undefined : sections.find(candidate => candidate.id === sectionId);
 	return section === undefined ? undefined : { id: section.id, name: section.name };
+}
+
+/**
+ * 2 つのセクションのサービスのどちらかが変わったら知らせる。名前・色・割り当てだけの変更は並び（リポジトリ・ワークツリーの
+ * 一覧の変化）を伴わないので、State を送り直すにはこれが要る。開閉だけの変更でも呼ばれるが、State は変わらないので
+ * 送る側が同じ中身を送らずに済ませる。
+ */
+export function paradisOnDidChangeMobileSections(services: { readonly workspaceSections: { readonly onDidChange: Event<void> }; readonly spaceSections: { readonly onDidChange: Event<void> } }, listener: () => void): IDisposable {
+	const store = new DisposableStore();
+	store.add(services.workspaceSections.onDidChange(listener));
+	store.add(services.spaceSections.onDidChange(listener));
+	return store;
 }

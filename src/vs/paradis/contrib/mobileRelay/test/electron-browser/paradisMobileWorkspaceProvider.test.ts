@@ -883,21 +883,24 @@ suite('ParadisMobileWorkspaceProvider', () => {
 			]);
 		});
 	});
+
 	test('State の項目にセクションの所属を埋め、色をパレット id から hex にする（state.sections.v1）', () => {
 		const repoA: IParadisWorkspaceRepository = { id: 'a', name: 'para-code', uri: URI.file('/repositories/a'), color: 'slate' };
 		const repoB: IParadisWorkspaceRepository = { id: 'b', name: 'dotfiles', uri: URI.file('/repositories/b') };
 		const feature: IParadisWorktree = { repositoryId: 'a', name: 'feat-auth', uri: URI.file('/worktrees/a-auth') };
 		const hotfix: IParadisWorktree = { repositoryId: 'a', name: 'hotfix', uri: URI.file('/worktrees/a-hotfix') };
 		const fixture = Object.assign(Object.create(ParadisMobileWorkspaceProvider.prototype) as object, {
-			workspaceSwitchService: { repositories: [repoA, repoB], activeStateKey: 'a' },
-			worktreeService: { getWorktrees: (id: string) => id === 'a' ? [feature, hotfix] : [], isPinned: () => false },
+			workspaceSwitchService: { repositories: [repoB, repoA], activeStateKey: 'a' },
+			worktreeService: { getWorktrees: () => { throw new Error('reads the section order'); }, isPinned: () => false },
 			branchCache: new Map<string, string>(),
 			prForWs: () => ({}),
 			noteForWs: () => ({}),
 			allInstances: () => [],
 			sectionServices: {
-				workspaceSections: { state: { sections: [{ id: 'work', name: '仕事', color: 'blue' }], assignments: new Map([['a', 'work']]) } },
+				// 台帳（repositories）がセクション順に揃っていなくても、PC の一覧と同じ順（orderedRepositories）で送る
+				workspaceSections: { state: { sections: [{ id: 'work', name: '仕事', color: 'blue' }], assignments: new Map([['a', 'work']]) }, orderedRepositories: () => [repoA, repoB] },
 				spaceSections: {
+					orderedWorktrees: (id: string) => id === 'a' ? [feature, hotfix] : [],
 					sectionsOf: (id: string) => id === 'a' ? [{ id: 'doing', name: '進行中' }] : [],
 					sectionOf: (worktree: IParadisWorktree) => worktree === feature ? 'doing' : undefined,
 				},

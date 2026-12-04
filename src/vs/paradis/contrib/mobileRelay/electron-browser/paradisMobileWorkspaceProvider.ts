@@ -43,7 +43,7 @@ import { paradisResolveHostPath } from '../../../common/paradisHostPath.js';
 import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisSpaceSection, IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
-import { IParadisMobileSpaceSection, paradisMobileProjectSectionOf, paradisMobileSpaceSectionOf, paradisMobileWorkspaceColor } from '../common/paradisMobileSections.js';
+import { IParadisMobileSpaceSection, paradisMobileProjectSectionOf, paradisOnDidChangeMobileSections, paradisMobileSpaceSectionOf, paradisMobileWorkspaceColor } from '../common/paradisMobileSections.js';
 import { IParadisPrStatus, paradisMobileAgentRefusal } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { renderSpreadsheetDiffMobileHtml, renderSpreadsheetMobileSheet } from './paradisMobileSpreadsheetHtml.js';
 import { loadParadisMobileWordDiffBundle, renderParadisMobileWordDiffHtml } from './paradisMobileWordDiffHtml.js';
@@ -896,8 +896,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		// セクションの名前・色・割り当てだけを変えたときは並び（onDidChangeRepositories / onDidChangeWorktrees）が動かないので、
 		// ここで送り直す。開閉だけの変更でも通知は来るが、State は変わらないので pushStateNow が送らずに済ませる
 		if (this.sectionServices !== undefined) {
-			this._register(this.sectionServices.workspaceSections.onDidChange(() => this.pushStateSoon()));
-			this._register(this.sectionServices.spaceSections.onDidChange(() => this.pushStateSoon()));
+			this._register(paradisOnDidChangeMobileSections(this.sectionServices, () => this.pushStateSoon()));
 		}
 		// agentチャネル用: terminalId ⇔ ペイントークンの対応を shared process へ同期する
 		// （チャットミラーが attach(id) を transcript へ解決するのに使う）。
@@ -1503,7 +1502,10 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		// 同じ状態キー（worktree:<uri>）なので、モバイル側のフィルタがそのまま効く。
 		const workspaces: IParadisMobileWindowWorkspaceV2[] = [];
 		const projectSections = this.sectionServices?.workspaceSections.state;
-		for (const r of this.workspaceSwitchService.repositories) {
+		// 並びは PC の一覧と同じ組み方で送る。台帳は普段セクション順に揃っているが、別の窓がセクションを変えた直後などは
+		// 揃っていないことがある（アプリは届いた順でセクションの見出しを作る）
+		const repositories = this.sectionServices?.workspaceSections.orderedRepositories() ?? this.workspaceSwitchService.repositories;
+		for (const r of repositories) {
 			// 色はパレット id のままだとアプリが色名として描いて外れる（slate は色が出ない）ので hex にする
 			const repositoryColor = paradisMobileWorkspaceColor(r.color);
 			const projectSection = projectSections !== undefined ? paradisMobileProjectSectionOf(projectSections, r.id) : undefined;
@@ -1518,7 +1520,8 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				...(projectSection !== undefined ? { section: projectSection } : {}),
 			});
 			const spaceSections = this.sectionServices?.spaceSections.sectionsOf(r.id) ?? [];
-			for (const worktree of this.worktreeService.getWorktrees(r.id)) {
+			const worktrees = this.sectionServices?.spaceSections.orderedWorktrees(r.id) ?? this.worktreeService.getWorktrees(r.id);
+			for (const worktree of worktrees) {
 				if (worktree.missing) {
 					continue;
 				}

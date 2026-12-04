@@ -7,17 +7,32 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { Emitter } from '../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisParseWorkspaceSections } from '../../../workspaceSwitch/common/paradisWorkspaceSections.js';
-import { paradisMobileProjectSectionOf, paradisMobileSpaceSectionOf, paradisMobileWorkspaceColor } from '../../common/paradisMobileSections.js';
+import { paradisMobileProjectSectionOf, paradisMobileSpaceSectionOf, paradisMobileWorkspaceColor, paradisOnDidChangeMobileSections } from '../../common/paradisMobileSections.js';
 
 suite('paradisMobileSections (state.sections.v1)', () => {
-	ensureNoDisposablesAreLeakedInTestSuite();
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('どちらのセクションのサービスが変わっても知らせ、外したら知らせない', () => {
+		const workspaceSections = store.add(new Emitter<void>());
+		const spaceSections = store.add(new Emitter<void>());
+		let calls = 0;
+		const subscription = paradisOnDidChangeMobileSections({ workspaceSections: { onDidChange: workspaceSections.event }, spaceSections: { onDidChange: spaceSections.event } }, () => calls++);
+		workspaceSections.fire();
+		spaceSections.fire();
+		const whileSubscribed = calls;
+		subscription.dispose();
+		workspaceSections.fire();
+		spaceSections.fire();
+		assert.deepStrictEqual({ whileSubscribed, afterDispose: calls }, { whileSubscribed: 2, afterDispose: 2 });
+	});
 
 	test('色はパレット id を hex にし、hex はそのまま、知らない値と空は送らない', () => {
 		assert.deepStrictEqual(
 			['slate', 'indigo', 'blue', '#0969DA', 'chartreuse', '', undefined].map(paradisMobileWorkspaceColor),
-			['#64748b', '#6366f1', '#3b82f6', '#0969DA', undefined, undefined, undefined],
+			['#64748b', '#6366f1', '#3b82f6', '#0969da', undefined, undefined, undefined],
 		);
 	});
 
