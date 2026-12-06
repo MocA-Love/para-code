@@ -38,7 +38,7 @@ import { BrowserEditor } from '../../../../workbench/contrib/browserView/electro
 import { BrowserNavigationFeatures } from '../../../../workbench/contrib/browserView/electron-browser/features/browserNavigationFeatures.js';
 import { IEditorGroup, IEditorGroupsService } from '../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
-import { ILifecycleService } from '../../../../workbench/services/lifecycle/common/lifecycle.js';
+import { ILifecycleService, LifecyclePhase } from '../../../../workbench/services/lifecycle/common/lifecycle.js';
 import { IWorkspaceContextService, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import {
@@ -254,7 +254,14 @@ export class ParadisBrowserProfilesService extends Disposable implements IParadi
 
 		this._register(this.lifecycleService.onWillShutdown(() => this._shutdownStarted = true));
 		this._register(this.browserViewWorkbenchService.onDidChangeBrowserViews(() => this._hookKnownViews()));
-		this._hookKnownViews();
+		// このサービスはエディタの復元より前（BlockRestore）に作られる（paradisBrowserProfilesStarter.ts）。
+		// ここで getKnownBrowserViews() を呼ぶと、ブラウザタブの無いウィンドウでも upstream のサービスを描画前に
+		// 作ってしまう。作られた後のビューは上の購読で拾えるので、初回の走査は復元の後に回す。
+		void this.lifecycleService.when(LifecyclePhase.Restored).then(() => {
+			if (!this._store.isDisposed) {
+				this._hookKnownViews();
+			}
+		});
 	}
 
 	// #region 台帳

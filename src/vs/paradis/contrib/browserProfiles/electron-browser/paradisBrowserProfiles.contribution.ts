@@ -17,13 +17,13 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { localize, localize2 } from '../../../../nls.js';
-import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
+import { registerWorkbenchContribution2 } from '../../../../workbench/common/contributions.js';
 import { BrowserActionCategory } from '../../../../workbench/contrib/browserView/electron-browser/browserEditor.js';
 import { paradisShowCreateProfileDialog, paradisShowManageProfilesDialog } from './paradisBrowserProfileDialogs.js';
-import { IParadisBrowserProfilesService, ParadisBrowserProfilesService } from './paradisBrowserProfilesService.js';
+import { IParadisBrowserProfilesService } from './paradisBrowserProfilesService.js';
+import { PARADIS_BROWSER_PROFILES_STARTER_PHASE, ParadisBrowserProfilesStarter } from './paradisBrowserProfilesStarter.js';
 import { IParadisBrowserSpaceDefaultsService, ParadisBrowserSpaceDefaultsService } from './paradisBrowserSpaceDefaultsService.js';
 
-registerSingleton(IParadisBrowserProfilesService, ParadisBrowserProfilesService, InstantiationType.Delayed);
 registerSingleton(IParadisBrowserSpaceDefaultsService, ParadisBrowserSpaceDefaultsService, InstantiationType.Delayed);
 
 /**
@@ -108,17 +108,4 @@ registerAction2(ParadisOpenBrowserProfileAction);
 registerAction2(ParadisManageBrowserProfilesAction);
 registerAction2(ParadisCreateBrowserProfileAction);
 
-/**
- * AfterRestored の起動役。
- *
- * Delayed のままだと、誰かがサービスを引くまでインスタンス化されない = ルーターが未登録の
- * 状態でブラウザタブの復元が走り得る。その瞬間に開かれたビューは既定のスコープになり、
- * ユーザーから見ると「ログイン状態が消えた」になる。ここで必ず起こしておく。
- */
-class ParadisBrowserProfilesStarter implements IWorkbenchContribution {
-	static readonly ID = 'workbench.contrib.paradisBrowserProfiles';
-
-	constructor(@IParadisBrowserProfilesService _profilesService: IParadisBrowserProfilesService) { }
-}
-
-registerWorkbenchContribution2(ParadisBrowserProfilesStarter.ID, ParadisBrowserProfilesStarter, WorkbenchPhase.AfterRestored);
+registerWorkbenchContribution2(ParadisBrowserProfilesStarter.ID, ParadisBrowserProfilesStarter, PARADIS_BROWSER_PROFILES_STARTER_PHASE);
