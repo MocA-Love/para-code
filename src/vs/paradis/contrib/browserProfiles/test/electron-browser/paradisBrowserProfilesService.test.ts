@@ -95,7 +95,7 @@ suite('ParadisBrowserProfilesService', () => {
 
 		const editorService = { openEditor: async () => undefined } as unknown as IEditorService;
 		const editorGroupsService = { groups: [] } as unknown as IEditorGroupsService;
-		const lifecycleService = { willShutdown: false, onWillShutdown: Event.None } as unknown as ILifecycleService;
+		const lifecycleService = { willShutdown: false, onWillShutdown: Event.None, when: async () => undefined } as unknown as ILifecycleService;
 		const workspaceContextService = { getWorkbenchState: () => WorkbenchState.FOLDER } as unknown as IWorkspaceContextService;
 		const workspaceTrustManagementService = {
 			isWorkspaceTrusted: () => options?.trusted !== false,
@@ -374,7 +374,7 @@ suite('ParadisBrowserProfilesService', () => {
 			} as unknown as IBrowserViewWorkbenchService,
 			{ openEditor: async () => undefined } as unknown as IEditorService,
 			{ groups: [] } as unknown as IEditorGroupsService,
-			{ willShutdown: false, onWillShutdown: Event.None } as unknown as ILifecycleService,
+			{ willShutdown: false, onWillShutdown: Event.None, when: async () => undefined } as unknown as ILifecycleService,
 			{ getWorkbenchState: () => WorkbenchState.FOLDER } as unknown as IWorkspaceContextService,
 			{ isWorkspaceTrusted: () => true } as unknown as IWorkspaceTrustManagementService,
 			new NullLogService(),
@@ -427,13 +427,16 @@ suite('ParadisBrowserProfilesService', () => {
 			[IBrowserViewWorkbenchService, browserViewWorkbenchService],
 			[IEditorService, { openEditor: async () => undefined }],
 			[IEditorGroupsService, { groups: [] }],
-			[ILifecycleService, { willShutdown: false, onWillShutdown: Event.None }],
+			[ILifecycleService, { willShutdown: false, onWillShutdown: Event.None, when: async () => undefined }],
 			[IWorkspaceContextService, { getWorkbenchState: () => WorkbenchState.FOLDER }],
 			[IWorkspaceTrustManagementService, { isWorkspaceTrusted: () => true }],
 			[ILogService, new NullLogService()],
 			[IParadisBrowserSpaceDefaultsService, createSpaces(storage).spaceDefaults],
 		), true));
 
+		// 実際の起動では起動役（BlockRestore）がエディタの読み込みより先に作られる（workbench.ts の startRegistries →
+		// renderWorkbench → restore）。ここでは、ルーターが引かれるのはビューを作るときだけで、読み込みの順には
+		// 依らないことも合わせて確かめるため、読み込みを先に置く。
 		// 1. エディタの復元（直列化からの読み込み）
 		const serializer = new BrowserEditorSerializer();
 		for (const saved of savedEditors) {
