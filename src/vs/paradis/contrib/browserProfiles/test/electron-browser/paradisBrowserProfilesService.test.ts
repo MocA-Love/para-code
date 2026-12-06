@@ -10,20 +10,25 @@ import assert from 'assert';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { BrowserViewStorageScope, IBrowserViewSessionOptions } from '../../../../../platform/browserView/common/browserView.js';
 import { IMainProcessService } from '../../../../../platform/ipc/common/mainProcessService.js';
-import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
+import { getSingletonServiceDescriptors } from '../../../../../platform/instantiation/common/extensions.js';
+import { InstantiationService } from '../../../../../platform/instantiation/common/instantiationService.js';
+import { ServiceCollection } from '../../../../../platform/instantiation/common/serviceCollection.js';
+import { ILogService, NullLogService } from '../../../../../platform/log/common/log.js';
+import { IStorageService, InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { IWorkspaceContextService, WorkbenchState } from '../../../../../platform/workspace/common/workspace.js';
 import { IWorkspaceTrustManagementService } from '../../../../../platform/workspace/common/workspaceTrust.js';
-import { BrowserEditorInput } from '../../../../../workbench/contrib/browserView/common/browserEditorInput.js';
+import { WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
+import { BrowserEditorInput, BrowserEditorSerializer, IBrowserEditorInputData } from '../../../../../workbench/contrib/browserView/common/browserEditorInput.js';
 import { IBrowserViewWorkbenchService } from '../../../../../workbench/contrib/browserView/common/browserView.js';
 import { IEditorGroupsService } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ILifecycleService } from '../../../../../workbench/services/lifecycle/common/lifecycle.js';
-import { paradisReserveBrowserViewDuplicate, paradisResolveBrowserSessionOptions } from '../../common/paradisBrowserProfileRouting.js';
-import { ParadisBrowserProfilesService } from '../../electron-browser/paradisBrowserProfilesService.js';
-import { ParadisBrowserSpaceDefaultsService } from '../../electron-browser/paradisBrowserSpaceDefaultsService.js';
+import { paradisReserveBrowserViewDuplicate, paradisResolveBrowserSessionOptions, paradisResolveBrowserSessionSelector } from '../../common/paradisBrowserProfileRouting.js';
+import { IParadisBrowserProfilesService, ParadisBrowserProfilesService } from '../../electron-browser/paradisBrowserProfilesService.js';
+import { PARADIS_BROWSER_PROFILES_STARTER_PHASE, ParadisBrowserProfilesStarter } from '../../electron-browser/paradisBrowserProfilesStarter.js';
+import { IParadisBrowserSpaceDefaultsService, ParadisBrowserSpaceDefaultsService } from '../../electron-browser/paradisBrowserSpaceDefaultsService.js';
 import { IParadisBrowserScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService, ParadisBindingScope, paradisWorktreeStateKey } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 
 const PROFILES_STORAGE_KEY = 'paradis.browser.profiles';
@@ -385,6 +390,76 @@ suite('ParadisBrowserProfilesService', () => {
 			[{ scope: BrowserViewStorageScope.Profile, profileId: created.profile.id }, FALLBACK],
 		);
 		assert.strictEqual(service.list().length, 1);
+	});
+
+	test('the starter registers the router before restore, so tabs saved by paracode-199 reopen in their profile', () => {
+		// paracode-199 が保存した形: タブ（エディタの直列化）は upstream のセッションだけを持ち、プロファイルは
+		// viewId の対応表にある。直列化に scope: profile が残っていても upstream は読まずに既定へ戻す。
+		const first = createService();
+		const created = first.service.create('TEST', '#3fb950');
+		assert.ok(created.ok);
+		const profileId = created.profile.id;
+		const storage = store.add(new InMemoryStorageService());
+		storage.store(PROFILES_STORAGE_KEY, first.storage.get(PROFILES_STORAGE_KEY, StorageScope.APPLICATION)!, StorageScope.APPLICATION, StorageTarget.MACHINE);
+		first.service.dispose(); // 前回の起動のルーターを外す
+		storage.store(PROFILE_VIEWS_STORAGE_KEY, JSON.stringify({ 'saved-global': { scope: 'profile', profileId }, 'saved-profile': { scope: 'profile', profileId } }), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		const savedEditors = [
+			JSON.stringify({ id: 'saved-global', url: 'https://example.com/a', session: { scope: 'global' } }),
+			JSON.stringify({ id: 'saved-profile', url: 'https://example.com/b', session: { scope: 'profile', profileId } }),
+			JSON.stringify({ id: 'saved-plain', url: 'https://example.com/c', session: { scope: 'global' } }),
+		];
+
+		const restored: IBrowserEditorInputData[] = [];
+		const browserViewWorkbenchService = {
+			onDidChangeBrowserViews: Event.None,
+			getKnownBrowserViews: () => new Map<string, BrowserEditorInput>(),
+			getOrCreateLazy: (data: IBrowserEditorInputData) => {
+				restored.push(data);
+				return {} as BrowserEditorInput;
+			},
+		} as unknown as IBrowserViewWorkbenchService;
+		const descriptor = getSingletonServiceDescriptors().find(([id]) => id === IParadisBrowserProfilesService)?.[1];
+		assert.ok(descriptor);
+		const instantiationService = store.add(new InstantiationService(new ServiceCollection(
+			[IParadisBrowserProfilesService, descriptor],
+			[IStorageService, storage],
+			[IMainProcessService, { getChannel: () => ({ call: async () => undefined, listen: () => Event.None }) }],
+			[IBrowserViewWorkbenchService, browserViewWorkbenchService],
+			[IEditorService, { openEditor: async () => undefined }],
+			[IEditorGroupsService, { groups: [] }],
+			[ILifecycleService, { willShutdown: false, onWillShutdown: Event.None }],
+			[IWorkspaceContextService, { getWorkbenchState: () => WorkbenchState.FOLDER }],
+			[IWorkspaceTrustManagementService, { isWorkspaceTrusted: () => true }],
+			[ILogService, new NullLogService()],
+			[IParadisBrowserSpaceDefaultsService, createSpaces(storage).spaceDefaults],
+		), true));
+
+		// 1. エディタの復元（直列化からの読み込み）
+		const serializer = new BrowserEditorSerializer();
+		for (const saved of savedEditors) {
+			serializer.deserialize(instantiationService, saved);
+		}
+		// 2. 起動役（復元より前の段階）がサービスを起こす
+		instantiationService.createInstance(ParadisBrowserProfilesStarter);
+		// 3. 見えているタブの作り直し。upstream が解決したセッションにルーターを当てる
+		const resolved = restored.map(data => paradisResolveBrowserSessionSelector(data.id, { scope: BrowserViewStorageScope.Global }));
+
+		assert.deepStrictEqual(
+			{
+				phaseBeforeRestore: PARADIS_BROWSER_PROFILES_STARTER_PHASE < WorkbenchPhase.AfterRestored,
+				revivedSessions: restored.map(data => data.session),
+				resolved,
+			},
+			{
+				phaseBeforeRestore: true,
+				revivedSessions: [{ scope: BrowserViewStorageScope.Global }, undefined, { scope: BrowserViewStorageScope.Global }],
+				resolved: [
+					{ scope: BrowserViewStorageScope.Profile, profileId },
+					{ scope: BrowserViewStorageScope.Profile, profileId },
+					{ scope: BrowserViewStorageScope.Global },
+				],
+			},
+		);
 	});
 
 	test('a new tab takes its space\'s default, a worktree inherits the main tree\'s, and restored or unplaced tabs do not', () => {
