@@ -39,6 +39,11 @@ export interface IParadisBuiltInExtensionPatch {
 	 * 既に同じキーがあればビルドを落とす（拡張が自前で持つようになったら、パッチを外す）。
 	 */
 	readonly configuration?: { readonly [key: string]: object };
+	/**
+	 * package.json の既存の設定の既定値を直す（キー → 直す前と後）。直す前の値が違えばビルドを落とす
+	 * （拡張の側で直ったら、パッチを外す）。
+	 */
+	readonly defaults?: { readonly [key: string]: { readonly from: unknown; readonly to: unknown } };
 }
 
 export interface IParadisBuiltInExtensionFilePatch {
@@ -142,11 +147,11 @@ const OPEN_REMOTE_SSH_CHECK_PORT_NATIVE: IParadisReplacement = {
 	count: 1,
 };
 
-/** package.json に足す設定。説明は公式の Remote-SSH と同じ文。 */
+/** package.json に足す設定。名前と値の書式は公式の Remote-SSH と同じ。説明は公式の文を写さず自前で書く（公式は MIT ではない）。 */
 const OPEN_REMOTE_SSH_PORT_RANGE_SETTING = {
 	'remote.SSH.serverPickPortsFromRange': {
 		type: 'object',
-		markdownDescription: 'A map of the remote hostname to a range of ports you\'d prefer the server to connect to on launch on the **remote** machine. If no free port is found in range, an error will be thrown. Valid ranges of the form `number-number` such as `4000-5000`; it\'s expected the first number will be lower than the next.',
+		markdownDescription: 'Ports the server on the **remote** host may listen on, per SSH host. Each key is a host name as written in your SSH config (`Host`), and each value is a range such as `"28100-28109"`. Use this when the host only allows forwarding to some ports. The server takes the first free port in the range and fails to start when none is free. An invalid range is ignored and the server picks a random port.',
 		scope: 'application',
 		additionalProperties: {
 			type: 'string',
@@ -155,11 +160,22 @@ const OPEN_REMOTE_SSH_PORT_RANGE_SETTING = {
 	},
 };
 
+/**
+ * 0.6.2 の package.json は `remote.SSH.localServerDownload` の既定が綴り誤りの `"autor"` で、script の
+ * `auto` に当たらず、手元でダウンロードする代替が既定で働かない。本家の意図は `auto`: 同じ PR
+ * （jeanp413/open-remote-ssh#411）のコードは `get('localServerDownload', 'auto')` で読み、型は
+ * `'auto' | 'always' | 'off'`、enum と説明も `auto` だけを挙げる。なお ssh2 の経路は `"off"` を固定で
+ * 渡すので、この既定が効くのは native の経路だけ。
+ */
+const OPEN_REMOTE_SSH_DEFAULTS = {
+	'remote.SSH.localServerDownload': { from: 'autor', to: 'auto' },
+};
+
 export const PARADIS_BUILT_IN_EXTENSION_PATCHES: readonly IParadisBuiltInExtensionPatch[] = [
 	{
 		name: 'jeanp413.open-remote-ssh',
 		version: '0.6.2',
-		marker: '/* PARA-CODE: open-remote-ssh patch v3 (build/lib/paradisBuiltInExtensionPatches.ts) */',
+		marker: '/* PARA-CODE: open-remote-ssh patch v4 (build/lib/paradisBuiltInExtensionPatches.ts) */',
 		files: [
 			{
 				path: 'lib/extension.js',
@@ -168,6 +184,7 @@ export const PARADIS_BUILT_IN_EXTENSION_PATCHES: readonly IParadisBuiltInExtensi
 			},
 		],
 		configuration: OPEN_REMOTE_SSH_PORT_RANGE_SETTING,
+		defaults: OPEN_REMOTE_SSH_DEFAULTS,
 	},
 ];
 
@@ -233,6 +250,13 @@ export function paradisPatchBuiltInExtensionManifest(patch: IParadisBuiltInExten
 		}
 		target.properties[key] = schema;
 	}
+	for (const [key, { from, to }] of Object.entries(patch.defaults ?? {})) {
+		const schema = sections.map(section => section.properties?.[key]).find(value => value !== undefined) as { default?: unknown } | undefined;
+		if (!schema || schema.default !== from) {
+			throw new Error(`Para Code patch for ${patch.name}@${patch.version}: ${MANIFEST} has default ${JSON.stringify(schema?.default)} for ${key}, expected ${JSON.stringify(from)}. Remove it from build/lib/paradisBuiltInExtensionPatches.ts if the extension fixed it.`);
+		}
+		schema.default = to;
+	}
 	return Buffer.from(JSON.stringify(manifest, null, '\t') + '\n', 'utf8');
 }
 
@@ -265,7 +289,7 @@ function normalize(relativePath: string): string {
 export function paradisPatchBuiltInExtensionStream(extension: { name: string; version: string }, patches: readonly IParadisBuiltInExtensionPatch[] = PARADIS_BUILT_IN_EXTENSION_PATCHES): Transform {
 	const patch = paradisBuiltInExtensionPatchFor(extension, patches);
 	const pending = new Map<string, IParadisBuiltInExtensionFilePatch | undefined>((patch?.files ?? []).map(filePatch => [filePatch.path, filePatch]));
-	if (patch?.configuration) {
+	if (patch?.configuration || patch?.defaults) {
 		pending.set(MANIFEST, undefined);
 	}
 	return new Transform({
@@ -304,7 +328,9 @@ export function paradisIsBuiltInExtensionPatched(extension: { name: string; vers
 	}
 	try {
 		const manifest: IManifest = JSON.parse(fs.readFileSync(path.join(extensionPath, MANIFEST), 'utf8'));
-		const contributed = Object.keys(patch.configuration ?? {}).every(key => configurationSections(manifest).some(section => section.properties && Object.prototype.hasOwnProperty.call(section.properties, key)));
+		const properties = (key: string) => configurationSections(manifest).map(section => section.properties?.[key]).find(value => value !== undefined) as { default?: unknown } | undefined;
+		const contributed = Object.keys(patch.configuration ?? {}).every(key => properties(key) !== undefined)
+			&& Object.entries(patch.defaults ?? {}).every(([key, { to }]) => properties(key)?.default === to);
 		return contributed && patch.files.every(filePatch => fs.readFileSync(path.join(extensionPath, filePatch.path), 'utf8').startsWith(`${patch.marker}\n`));
 	} catch {
 		return false;

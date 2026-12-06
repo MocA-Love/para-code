@@ -120,14 +120,16 @@ suite('Para Code built-in extension patches', () => {
 	});
 
 	test('adds settings to the manifest and refuses a manifest that already has them', () => {
-		const patch: IParadisBuiltInExtensionPatch = { ...fakePatch(), configuration: { 'x.range': { type: 'object' } } };
-		const manifest = { name: 'ext', contributes: { configuration: { title: 'X', properties: { 'x.other': { type: 'string' } } } } };
+		const patch: IParadisBuiltInExtensionPatch = { ...fakePatch(), configuration: { 'x.range': { type: 'object' } }, defaults: { 'x.other': { from: 'autor', to: 'auto' } } };
+		const manifest = { name: 'ext', contributes: { configuration: { title: 'X', properties: { 'x.other': { type: 'string', default: 'autor' } } } } };
 		assert.deepStrictEqual({
 			added: JSON.parse(String(paradisPatchBuiltInExtensionManifest(patch, Buffer.from(JSON.stringify(manifest))))).contributes.configuration.properties,
+			otherDefault: errorMessage(() => paradisPatchBuiltInExtensionManifest({ ...patch, configuration: undefined }, Buffer.from(JSON.stringify({ contributes: { configuration: { properties: { 'x.other': { default: 'auto' } } } } })))),
 			already: errorMessage(() => paradisPatchBuiltInExtensionManifest(patch, Buffer.from(JSON.stringify({ contributes: { configuration: [{ properties: {} }, { properties: { 'x.range': {} } }] } })))),
 			noConfiguration: errorMessage(() => paradisPatchBuiltInExtensionManifest(patch, Buffer.from('{}'))),
 		}, {
-			added: { 'x.other': { type: 'string' }, 'x.range': { type: 'object' } },
+			added: { 'x.other': { type: 'string', default: 'auto' }, 'x.range': { type: 'object' } },
+			otherDefault: 'Para Code patch for pub.ext@1.0.0: package.json has default "auto" for x.other, expected "autor". Remove it from build/lib/paradisBuiltInExtensionPatches.ts if the extension fixed it.',
 			already: 'Para Code patch for pub.ext@1.0.0: package.json already contributes x.range. Remove it from build/lib/paradisBuiltInExtensionPatches.ts.',
 			noConfiguration: 'Para Code patch for pub.ext@1.0.0: package.json has no contributes.configuration properties.',
 		});
