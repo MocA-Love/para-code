@@ -96,7 +96,9 @@ suite('Para Code built-in extension patches', () => {
 			const unpatched = paradisIsBuiltInExtensionPatched(patch, dir, [patch]);
 			fs.writeFileSync(path.join(dir, 'lib', 'extension.js'), paradisPatchBuiltInExtensionFile(patch, patch.files[0], Buffer.from(ORIGINAL)));
 			const patched = paradisIsBuiltInExtensionPatched(patch, dir, [patch]);
-			assert.deepStrictEqual({ before, unpatched, patched, unrelated: paradisIsBuiltInExtensionPatched({ name: 'pub.other', version: '1.0.0' }, dir, [patch]) }, { before: false, unpatched: false, patched: true, unrelated: true });
+			const withSetting: IParadisBuiltInExtensionPatch = { ...patch, configuration: { 'x.range': {} } };
+			const settingMissing = paradisIsBuiltInExtensionPatched(withSetting, dir, [withSetting]);
+			assert.deepStrictEqual({ before, unpatched, patched, settingMissing, unrelated: paradisIsBuiltInExtensionPatched({ name: 'pub.other', version: '1.0.0' }, dir, [patch]) }, { before: false, unpatched: false, patched: true, settingMissing: false, unrelated: true });
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
@@ -109,10 +111,10 @@ suite('Para Code built-in extension patches', () => {
 		const source = 'return class r{constructor(e,t,n){this.hostname=e,this.user=t,this.port=n}toString(){let e=this.hostname;return this.user&&(e=`${this.user}@`+e),this.port&&(e+=`:${this.port}`),e}' + replacement.replace + '}';
 		const Destination = new Function(source)() as new (hostname: string, user?: string, port?: number) => { toEncodedString(): string };
 		assert.deepStrictEqual([
-			new Destination('kumo-god').toEncodedString(),
+			new Destination('my-server').toEncodedString(),
 			new Destination('Kumo', 'dev', 2222).toEncodedString(),
 		], [
-			'kumo-god',
+			'my-server',
 			'dev@\\x4bumo:2222',
 		]);
 	});
@@ -137,26 +139,28 @@ suite('Para Code built-in extension patches', () => {
 		const log: string[] = [];
 		const logger = { info: (m: string) => log.push(`info: ${m}`), error: (m: string) => log.push(`error: ${m}`) };
 		const window = { showWarningMessage: (m: string) => { log.push(`warning: ${m}`); return Promise.resolve(undefined); } };
-		const flag = (ranges: unknown, host = 'kumo-god', useSocket = false) => pick(ranges, host, useSocket, logger, window).flag;
+		const flag = (ranges: unknown, host = 'my-server', useSocket = false) => pick(ranges, host, useSocket, logger, window).flag;
 		const flags = {
 			unset: flag(undefined),
 			empty: flag({}),
-			otherHost: flag({ 'kumo-god': '28100-28109' }, 'Kumo-God'),
-			socket: flag({ 'kumo-god': '28100-28109' }, 'kumo-god', true),
-			range: flag({ 'kumo-god': '28100-28109' }),
-			single: flag({ 'kumo-god': '28100-28100' }),
-			reversed: flag({ 'kumo-god': '28109-28100' }),
-			zero: flag({ 'kumo-god': '0-10' }),
-			tooHigh: flag({ 'kumo-god': '28100-70000' }),
-			spaces: flag({ 'kumo-god': ' 28100-28109' }),
-			number: flag({ 'kumo-god': 28100 }),
-			inherited: flag(Object.create({ 'kumo-god': '28100-28109' })),
+			otherHost: flag({ 'my-server': '28100-28109' }, 'Kumo-God'),
+			socket: flag({ 'my-server': '28100-28109' }, 'my-server', true),
+			range: flag({ 'my-server': '28100-28109' }),
+			single: flag({ 'my-server': '28100-28100' }),
+			reversed: flag({ 'my-server': '28109-28100' }),
+			zero: flag({ 'my-server': '0-10' }),
+			tooHigh: flag({ 'my-server': '28100-70000' }),
+			spaces: flag({ 'my-server': ' 28100-28109' }),
+			number: flag({ 'my-server': 28100 }),
+			inherited: flag(Object.create({ 'my-server': '28100-28109' })),
 		};
-		const ports = pick({ 'kumo-god': '28100-28109' }, 'kumo-god', false, logger, window);
+		const ports = pick({ 'my-server': '28100-28109' }, 'my-server', false, logger, window);
 		log.length = 0;
 		ports.check(28105);
 		ports.check('28100');
 		ports.check(33601);
+		ports.check('');
+		ports.check('[x](command:foo)');
 		assert.deepStrictEqual({ flags, log }, {
 			flags: {
 				unset: undefined, empty: undefined, otherHost: undefined, socket: undefined,
@@ -164,10 +168,12 @@ suite('Para Code built-in extension patches', () => {
 				reversed: undefined, zero: undefined, tooHigh: undefined, spaces: undefined, number: undefined, inherited: undefined,
 			},
 			log: [
-				'info: remote.SSH.serverPickPortsFromRange: the server for "kumo-god" listens on 28105',
-				'info: remote.SSH.serverPickPortsFromRange: the server for "kumo-god" listens on 28100',
-				'error: The server on "kumo-god" is already running on port 33601, outside remote.SSH.serverPickPortsFromRange (28100-28109). Stop the running server on the host so that the next connection starts one inside the range.',
-				'warning: The server on "kumo-god" is already running on port 33601, outside remote.SSH.serverPickPortsFromRange (28100-28109). Stop the running server on the host so that the next connection starts one inside the range.',
+				'info: remote.SSH.serverPickPortsFromRange: the server for "my-server" listens on 28105',
+				'info: remote.SSH.serverPickPortsFromRange: the server for "my-server" listens on 28100',
+				'error: The server on "my-server" is already running on port 33601, outside remote.SSH.serverPickPortsFromRange (28100-28109). Stop the running server on the host so that the next connection starts one inside the range.',
+				'warning: The server on "my-server" is already running on port 33601, outside remote.SSH.serverPickPortsFromRange (28100-28109). Stop the running server on the host so that the next connection starts one inside the range.',
+				'error: remote.SSH.serverPickPortsFromRange: could not read the port of the server for "my-server". If no port in 28100-28109 is free, the server fails to start; see the server log on the host.',
+				'error: remote.SSH.serverPickPortsFromRange: could not read the port of the server for "my-server". If no port in 28100-28109 is free, the server fails to start; see the server log on the host.',
 			],
 		});
 	});
@@ -180,8 +186,8 @@ suite('Para Code built-in extension patches', () => {
 			const log = [];
 			const f = { window: { showWarningMessage: m => log.push('warning') } };
 			const self = { logger: { info: m => log.push('info'), error: m => log.push('error') } };
-			const n = { get: (key, fallback) => ({ remoteServerListenOnSocket: false, serverPickPortsFromRange: { 'kumo-god': '28100-28109' } })[key] ?? fallback };
-			const e = { hostname: 'kumo-god' };
+			const n = { get: (key, fallback) => ({ remoteServerListenOnSocket: false, serverPickPortsFromRange: { 'my-server': '28100-28109' } })[key] ?? fallback };
+			const e = { hostname: 'my-server' };
 			return (function () {
 				const ${replace('read remote.SSH.serverPickPortsFromRange for the host')}unused = 0;
 				const l = false, a = { randomUUID: () => 'id' };

@@ -98,13 +98,15 @@ export const PARADIS_SERVER_PORT_RANGE_HELPER = '(function(ranges,host,useSocket
 	'const match=typeof raw==="string"?/^(\\d+)-(\\d+)$/.exec(raw):null;' +
 	'const start=match?parseInt(match[1],10):NaN,end=match?parseInt(match[2],10):NaN;' +
 	'if(!(start>0&&start<=end&&end<=65535)){' +
-	'logger.error(`remote.SSH.serverPickPortsFromRange: ignoring ${JSON.stringify(raw)} for "${host}". Use "start-end" with 1 <= start <= end <= 65535. Starting the server on a random port.`);' +
+	'const invalid=`remote.SSH.serverPickPortsFromRange: ignoring ${JSON.stringify(raw)} for "${host}". Use "start-end" with 1 <= start <= end <= 65535. Starting the server on a random port.`;' +
+	'logger.error(invalid);void window.showWarningMessage(invalid);' +
 	'return none}' +
 	'logger.info(`remote.SSH.serverPickPortsFromRange: the server for "${host}" picks a port in ${start}-${end}`);' +
 	'return{flag:`--port=${start}-${end}`,check(listeningOn){' +
-	'const port=typeof listeningOn==="number"?listeningOn:parseInt(String(listeningOn),10);' +
+	'const port=typeof listeningOn==="number"?listeningOn:/^\\d+$/.test(String(listeningOn))?parseInt(String(listeningOn),10):NaN;' +
+	'if(!Number.isInteger(port)){logger.error(`remote.SSH.serverPickPortsFromRange: could not read the port of the server for "${host}". If no port in ${start}-${end} is free, the server fails to start; see the server log on the host.`);return}' +
 	'if(port>=start&&port<=end){logger.info(`remote.SSH.serverPickPortsFromRange: the server for "${host}" listens on ${port}`);return}' +
-	'const message=`The server on "${host}" is already running on port ${listeningOn}, outside remote.SSH.serverPickPortsFromRange (${start}-${end}). Stop the running server on the host so that the next connection starts one inside the range.`;' +
+	'const message=`The server on "${host}" is already running on port ${port}, outside remote.SSH.serverPickPortsFromRange (${start}-${end}). Stop the running server on the host so that the next connection starts one inside the range.`;' +
 	'logger.error(message);void window.showWarningMessage(message)}}' +
 	'})';
 
@@ -157,7 +159,7 @@ export const PARADIS_BUILT_IN_EXTENSION_PATCHES: readonly IParadisBuiltInExtensi
 	{
 		name: 'jeanp413.open-remote-ssh',
 		version: '0.6.2',
-		marker: '/* PARA-CODE: open-remote-ssh patch v2 (build/lib/paradisBuiltInExtensionPatches.ts) */',
+		marker: '/* PARA-CODE: open-remote-ssh patch v3 (build/lib/paradisBuiltInExtensionPatches.ts) */',
 		files: [
 			{
 				path: 'lib/extension.js',
