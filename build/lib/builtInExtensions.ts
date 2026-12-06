@@ -15,6 +15,8 @@ import { getCurrentExtensionTarget, getPlatformSpecificAssetName } from './exten
 import fancyLog from 'fancy-log';
 import ansiColors from 'ansi-colors';
 import { Readable, Stream } from 'stream';
+// PARA-PATCH: patch bundled extensions (open-remote-ssh) after download, see paradisBuiltInExtensionPatches.ts
+import { paradisIsBuiltInExtensionPatched, paradisPatchBuiltInExtensionStream } from './paradisBuiltInExtensionPatches.ts';
 
 export interface IExtensionDefinition {
 	name: string;
@@ -69,7 +71,8 @@ function isUpToDate(extension: IExtensionDefinition): boolean {
 
 	try {
 		const diskVersion = JSON.parse(packageContents).version;
-		return (diskVersion === extension.version);
+		// PARA-PATCH: a cached copy without the fork patch is not up to date, see paradisBuiltInExtensionPatches.ts
+		return (diskVersion === extension.version) && paradisIsBuiltInExtensionPatched(extension, getExtensionPath(extension));
 	} catch (err) {
 		return false;
 	}
@@ -99,7 +102,9 @@ function getExtensionDownloadStream(extension: IExtensionDefinition) {
 		input = ext.fromGithub(extension, { latest: isInsiders() });
 	}
 
-	return input.pipe(rename(p => p.dirname = `${extension.name}/${p.dirname}`));
+	// PARA-PATCH: apply the fork patch to the downloaded files and carry its error to the returned stream, see paradisBuiltInExtensionPatches.ts
+	const output = rename(p => p.dirname = `${extension.name}/${p.dirname}`);
+	return input.pipe(paradisPatchBuiltInExtensionStream(extension)).on('error', error => output.emit('error', error)).pipe(output);
 }
 
 function resolvePlatformSpecificAsset(extension: IExtensionDefinition): { assetName: string; sha256: string } | undefined {

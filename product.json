@@ -100,8 +100,8 @@
 		},
 		{
 			"name": "jeanp413.open-remote-ssh",
-			"version": "0.3.1",
-			"sha256": "c6f16b225ab86925f2bd9e8cc5ba31e614978ccfa120f1509bdf6e99e5bef13f",
+			"version": "0.6.2",
+			"sha256": "0ef955eb76d553663be16e27a1814fa4eca5f9760cbc7c95874e485c7f336248",
 			"repo": "https://github.com/jeanp413/open-remote-ssh",
 			"metadata": {
 				"id": "9fc16cea-08e2-4ae5-bf75-224004d722ff",
