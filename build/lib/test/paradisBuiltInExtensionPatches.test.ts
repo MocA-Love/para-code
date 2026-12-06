@@ -76,10 +76,12 @@ suite('Para Code built-in extension patches', () => {
 		const buffered = await runStream(patch, [vinyl('package.json', '{}'), vinyl('lib/extension.js', ORIGINAL)]);
 		const streamed = await runStream(patch, [vinyl('lib/extension.js', ORIGINAL, true)]);
 		const missing = await runStream(patch, [vinyl('package.json', '{}')]);
-		assert.deepStrictEqual({ buffered, streamed, missing }, {
+		const otherContents = await runStream(patch, [vinyl('lib/extension.js', 'other', true)]);
+		assert.deepStrictEqual({ buffered, streamed, missing, otherContents: otherContents.error?.replace(/[0-9a-f]{64}/g, '<sha>') }, {
 			buffered: { files: { 'package.json': '{}', 'lib/extension.js': '/* marker v1 */\na();REPLACED();b();' } },
 			streamed: { files: { 'lib/extension.js': '/* marker v1 */\na();REPLACED();b();' } },
 			missing: { files: { 'package.json': '{}' }, error: 'Para Code patch for pub.ext@1.0.0: lib/extension.js not found in the extension.' },
+			otherContents: 'Para Code patch for pub.ext@1.0.0: lib/extension.js has sha256 <sha>, expected <sha>.',
 		});
 	});
 

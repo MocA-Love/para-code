@@ -54,7 +54,7 @@ export interface IParadisReplacement {
 
 /**
  * open-remote-ssh 0.6.2 の `toEncodedString` は、接続先を `{hostName,user,port}` の JSON を
- * 16 進にした authority（`ssh-remote+7b22...`）にする（0.5.0 から）。0.3.1 は ssh の別名を
+ * 16 進にした authority（`ssh-remote+7b22...`）にする（0.3.1 の後のどこかの版から。changelog に記載なし）。0.3.1 は ssh の別名を
  * そのまま使い（`ssh-remote+<別名>`、大文字だけ `\x..` にする）、fork の機能（接続先のビュー・
  * スペース・ファイルの転送・ターミナルのプリセット・接続先の表示など）はこの形を前提にしている。
  * 拡張の「Connect to Host」と SSH のツリーから開いた窓だけ形が変わると、同じ接続先が 2 つに割れる
@@ -153,11 +153,11 @@ export function paradisPatchBuiltInExtensionStream(extension: { name: string; ve
 				done(undefined, file);
 				return;
 			}
+			// 置き換えで投げた例外も done へ渡す（`.then(ok, err)` だと ok の中の例外が漏れて止まったままになる）
 			readContents(file).then(contents => {
 				file.contents = paradisPatchBuiltInExtensionFile(patch, filePatch, contents);
 				pending.delete(filePatch.path);
-				done(undefined, file);
-			}, error => done(error));
+			}).then(() => done(undefined, file), error => done(error));
 		},
 		flush(done) {
 			if (patch && pending.size > 0) {

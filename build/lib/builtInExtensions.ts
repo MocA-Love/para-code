@@ -102,8 +102,9 @@ function getExtensionDownloadStream(extension: IExtensionDefinition) {
 		input = ext.fromGithub(extension, { latest: isInsiders() });
 	}
 
-	// PARA-PATCH: apply the fork patch to the downloaded files, see paradisBuiltInExtensionPatches.ts
-	return input.pipe(paradisPatchBuiltInExtensionStream(extension)).pipe(rename(p => p.dirname = `${extension.name}/${p.dirname}`));
+	// PARA-PATCH: apply the fork patch to the downloaded files and carry its error to the returned stream, see paradisBuiltInExtensionPatches.ts
+	const output = rename(p => p.dirname = `${extension.name}/${p.dirname}`);
+	return input.pipe(paradisPatchBuiltInExtensionStream(extension)).on('error', error => output.emit('error', error)).pipe(output);
 }
 
 function resolvePlatformSpecificAsset(extension: IExtensionDefinition): { assetName: string; sha256: string } | undefined {
