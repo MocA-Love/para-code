@@ -13,7 +13,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import { suite, test } from 'node:test';
 import File from 'vinyl';
-import { type IParadisBuiltInExtensionPatch, PARADIS_BUILT_IN_EXTENSION_PATCHES, paradisBuiltInExtensionPatchFor, paradisIsBuiltInExtensionPatched, paradisPatchBuiltInExtensionFile, paradisPatchBuiltInExtensionStream } from '../paradisBuiltInExtensionPatches.ts';
+import { type IParadisBuiltInExtensionPatch, PARADIS_BUILT_IN_EXTENSION_PATCHES, PARADIS_SERVER_PORT_RANGE_HELPER, paradisBuiltInExtensionPatchFor, paradisIsBuiltInExtensionPatched, paradisPatchBuiltInExtensionFile, paradisPatchBuiltInExtensionManifest, paradisPatchBuiltInExtensionStream } from '../paradisBuiltInExtensionPatches.ts';
 
 const ORIGINAL = 'a();FIND();b();';
 
@@ -90,6 +90,7 @@ suite('Para Code built-in extension patches', () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paradis-ext-patch-'));
 		try {
 			fs.mkdirSync(path.join(dir, 'lib'));
+			fs.writeFileSync(path.join(dir, 'package.json'), '{}');
 			const before = paradisIsBuiltInExtensionPatched(patch, dir, [patch]);
 			fs.writeFileSync(path.join(dir, 'lib', 'extension.js'), ORIGINAL);
 			const unpatched = paradisIsBuiltInExtensionPatched(patch, dir, [patch]);
@@ -114,5 +115,82 @@ suite('Para Code built-in extension patches', () => {
 			'kumo-god',
 			'dev@\\x4bumo:2222',
 		]);
+	});
+
+	test('adds settings to the manifest and refuses a manifest that already has them', () => {
+		const patch: IParadisBuiltInExtensionPatch = { ...fakePatch(), configuration: { 'x.range': { type: 'object' } } };
+		const manifest = { name: 'ext', contributes: { configuration: { title: 'X', properties: { 'x.other': { type: 'string' } } } } };
+		assert.deepStrictEqual({
+			added: JSON.parse(String(paradisPatchBuiltInExtensionManifest(patch, Buffer.from(JSON.stringify(manifest))))).contributes.configuration.properties,
+			already: errorMessage(() => paradisPatchBuiltInExtensionManifest(patch, Buffer.from(JSON.stringify({ contributes: { configuration: [{ properties: {} }, { properties: { 'x.range': {} } }] } })))),
+			noConfiguration: errorMessage(() => paradisPatchBuiltInExtensionManifest(patch, Buffer.from('{}'))),
+		}, {
+			added: { 'x.other': { type: 'string' }, 'x.range': { type: 'object' } },
+			already: 'Para Code patch for pub.ext@1.0.0: package.json already contributes x.range. Remove it from build/lib/paradisBuiltInExtensionPatches.ts.',
+			noConfiguration: 'Para Code patch for pub.ext@1.0.0: package.json has no contributes.configuration properties.',
+		});
+	});
+
+	test('serverPickPortsFromRange: matches the host exactly, validates the range and checks the port', () => {
+		type Ports = { flag: string | undefined; check(listeningOn: number | string): void };
+		const pick = new Function(`return ${PARADIS_SERVER_PORT_RANGE_HELPER}`)() as (ranges: unknown, host: string, useSocket: boolean, logger: object, window: object) => Ports;
+		const log: string[] = [];
+		const logger = { info: (m: string) => log.push(`info: ${m}`), error: (m: string) => log.push(`error: ${m}`) };
+		const window = { showWarningMessage: (m: string) => { log.push(`warning: ${m}`); return Promise.resolve(undefined); } };
+		const flag = (ranges: unknown, host = 'kumo-god', useSocket = false) => pick(ranges, host, useSocket, logger, window).flag;
+		const flags = {
+			unset: flag(undefined),
+			empty: flag({}),
+			otherHost: flag({ 'kumo-god': '28100-28109' }, 'Kumo-God'),
+			socket: flag({ 'kumo-god': '28100-28109' }, 'kumo-god', true),
+			range: flag({ 'kumo-god': '28100-28109' }),
+			single: flag({ 'kumo-god': '28100-28100' }),
+			reversed: flag({ 'kumo-god': '28109-28100' }),
+			zero: flag({ 'kumo-god': '0-10' }),
+			tooHigh: flag({ 'kumo-god': '28100-70000' }),
+			spaces: flag({ 'kumo-god': ' 28100-28109' }),
+			number: flag({ 'kumo-god': 28100 }),
+			inherited: flag(Object.create({ 'kumo-god': '28100-28109' })),
+		};
+		const ports = pick({ 'kumo-god': '28100-28109' }, 'kumo-god', false, logger, window);
+		log.length = 0;
+		ports.check(28105);
+		ports.check('28100');
+		ports.check(33601);
+		assert.deepStrictEqual({ flags, log }, {
+			flags: {
+				unset: undefined, empty: undefined, otherHost: undefined, socket: undefined,
+				range: '--port=28100-28109', single: '--port=28100-28100',
+				reversed: undefined, zero: undefined, tooHigh: undefined, spaces: undefined, number: undefined, inherited: undefined,
+			},
+			log: [
+				'info: remote.SSH.serverPickPortsFromRange: the server for "kumo-god" listens on 28105',
+				'info: remote.SSH.serverPickPortsFromRange: the server for "kumo-god" listens on 28100',
+				'error: The server on "kumo-god" is already running on port 33601, outside remote.SSH.serverPickPortsFromRange (28100-28109). Stop the running server on the host so that the next connection starts one inside the range.',
+				'warning: The server on "kumo-god" is already running on port 33601, outside remote.SSH.serverPickPortsFromRange (28100-28109). Stop the running server on the host so that the next connection starts one inside the range.',
+			],
+		});
+	});
+
+	test('open-remote-ssh port range replacements are valid JavaScript in their context', () => {
+		const patch = PARADIS_BUILT_IN_EXTENSION_PATCHES.find(p => p.name === 'jeanp413.open-remote-ssh')!;
+		const replace = (reason: string) => patch.files[0].replacements.find(r => r.reason === reason)!.replace;
+		// The pieces of `connect()` and the script generators of 0.6.2 that the replacements land in.
+		const source = `
+			const log = [];
+			const f = { window: { showWarningMessage: m => log.push('warning') } };
+			const self = { logger: { info: m => log.push('info'), error: m => log.push('error') } };
+			const n = { get: (key, fallback) => ({ remoteServerListenOnSocket: false, serverPickPortsFromRange: { 'kumo-god': '28100-28109' } })[key] ?? fallback };
+			const e = { hostname: 'kumo-god' };
+			return (function () {
+				const ${replace('read remote.SSH.serverPickPortsFromRange for the host')}unused = 0;
+				const l = false, a = { randomUUID: () => 'id' };
+				const v = l ? '--socket' ${replace('start the server with --port=<range>')};
+				${replace('check the server port (ssh2 backend)').replace('const ae=await this.openTunnel(0,oe.listeningOn);', '')}
+				return { v, log, y };
+			}).call(self);
+		`;
+		const result = new Function('oe', source)({ listeningOn: 28101 });
+		assert.deepStrictEqual(result, { v: '--port=28100-28109', log: ['info', 'info'], y: false });
 	});
 });
