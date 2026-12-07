@@ -36,7 +36,7 @@ export class ParadisAgentBrowserTabsChannel implements IServerChannel {
 		switch (command) {
 			case ParadisAgentTabMethod.Open: {
 				const affinity = args.at(3);
-				return this._tabs.openTab(token, args.string(1), args.at(2) === true, paradisIsPaneStorageAffinity(affinity) ? affinity : undefined) as Promise<T>;
+				return this._tabs.openTab(token, args.string(1), args.at(2) === true, paradisIsPaneStorageAffinity(affinity) ? affinity : undefined, args.string(4)) as Promise<T>;
 			}
 			case ParadisAgentTabMethod.List:
 				return this._tabs.listTabs(token) as T;

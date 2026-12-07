@@ -255,6 +255,19 @@ export const PARADIS_MCP_LOCAL_TOOLS = [
 		},
 	},
 	{
+		name: 'reattach_browser_tab',
+		description: 'After Para Code restarted, take back a tab this terminal pane opened before the restart (with open_browser_tab), with the same tab_id. Para Code usually gives such tabs back by itself when the pane and the tab come back; call this when list_browser_tabs does not show a tab you were using. Choose the tab by tab_id, by url (the start of its current URL) or by label (the label you gave open_browser_tab); with no arguments it takes the tab you used last. Only tabs this pane opened can be taken back: not tabs of other panes, not tabs the user shared or stopped sharing, and not tabs that were closed (tabs left in a space that was not on screen are closed by a restart). The tab becomes this pane\'s current tab.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				tab_id: { type: 'string', description: 'Optional. The tabId the tab had before the restart.' },
+				url: { type: 'string', description: 'Optional. The page URL, or its start (for example "https://example.com/app").' },
+				label: { type: 'string', description: 'Optional. The label you gave open_browser_tab (not case-sensitive).' },
+			},
+			additionalProperties: false,
+		},
+	},
+	{
 		name: 'set_viewport',
 		description: 'Show a browser tab at a fixed page size (viewport), for example to check a layout at a laptop or phone size. Pass the name of a saved size from list_viewports (phone sizes also apply touch input and a mobile user agent), "WIDTHxHEIGHT" in CSS pixels (100-9999), or "auto" to follow the editor size again. Para Code shrinks a size larger than the editor to fit, so the whole page stays visible; PNG/JPEG screenshots of the visible page are still returned at the page size in CSS pixels, so a point in the image is the same point for click_at. The change shows on the size chip in the address bar (the user is not asked to confirm) and stays until you or the user change it. Prefer this to the emulate tool for the viewport size: both change the same state, but a size set with emulate is undone when your connection closes.',
 		inputSchema: {

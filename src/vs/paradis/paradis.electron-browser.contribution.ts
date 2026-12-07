@@ -25,6 +25,7 @@ import './contrib/agentBrowser/electron-browser/paradisAgentPreview.contribution
 import './contrib/agentBrowser/electron-browser/paradisAgentBrowserTabs.contribution.js';
 import './contrib/agentBrowser/electron-browser/paradisAgentBrowserOpenedTabs.contribution.js';
 import './contrib/agentBrowser/electron-browser/paradisAgentBrowserBindingRestore.contribution.js';
+import './contrib/agentBrowser/electron-browser/paradisAgentTabRestore.contribution.js';
 import './contrib/agentBrowser/electron-browser/paradisAgentNotes.contribution.js';
 import './contrib/agentBrowser/electron-browser/paradisAgentBrowserCursorSettings.contribution.js';
 import './contrib/agentBrowser/electron-browser/paradisAgentPageScriptsBanner.contribution.js';
