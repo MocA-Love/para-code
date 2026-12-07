@@ -236,7 +236,7 @@ suite('paradisCliCore', () => {
 			unknownPane: ['3: Para Code is running but does not know this terminal (waited 20 s)', 20_000],
 			// 受け口ごしでも、処理した後の 404 では直結へ落として送り直さない
 			handled: ['3: Para Code did not confirm the request after it was sent (the terminal changed while the request was handled)', 1],
-			sandbox: ['4: Your sandbox blocked the connection to Para Code (Para Code is running; do not restart it)', 1],
+			sandbox: ['4: Your sandbox blocked the connection to Para Code (not a problem of Para Code; do not restart it)', 1],
 		});
 	});
 
@@ -641,7 +641,7 @@ suite('paradisCliCore', () => {
 		const savedDefault = /\[image saved: (.*)\]/.exec(shot.out)?.[1] ?? '';
 
 		assert.deepStrictEqual({
-			top: [top.code, top.out.includes('browser   The built-in browser'), top.out.includes('Exit code 3'), top.out.includes('para help <group> <command>')],
+			top: [top.code, top.out.includes('browser   The built-in browser'), top.out.includes('Exit code 3'), top.out.includes('para help <group> <command>'), top.out.includes('Start with: para browser open')],
 			group: [group.out.includes('Call set_cursor_label before your first click.'), group.out.includes('R text, get-text'), group.out.includes('A click-by')],
 			commandHelp: [commandHelp.out.split('\n')[0], commandHelp.out.includes('--role <string>  (required)'), commandHelp.out.includes('--settle-seconds <number|null>')],
 			byAlias: [byAlias.code, byAlias.out],
@@ -663,7 +663,7 @@ suite('paradisCliCore', () => {
 			conversation: [...new Set(requests.map(request => request.params._meta?.[PARADIS_CLI_META_KEY]?.conversation?.length))],
 			protocol: CATALOG.protocolVersion === PARADIS_CLI_PROTOCOL_VERSION,
 		}, {
-			top: [0, true, true, true],
+			top: [0, true, true, true, true],
 			group: [true, true, true],
 			commandHelp: ['para browser click-by [flags]   (acts; tool click_by)', true, true],
 			byAlias: [0, 'text of {"selector":"h1"}\n'],
