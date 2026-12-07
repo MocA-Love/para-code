@@ -57,6 +57,12 @@ const TABS: readonly { readonly key: Tab; readonly label: string }[] = [
 /** Bot ごとに最後に見ていたタブ（ページを開き直しても同じ所を見せる。アプリを閉じれば消える）。 */
 const lastTabs = new Map<string, Tab>();
 
+/**
+ * 見出しの顔の大きさ（PC の Bot のページの帯の顔と同じ 22。作業中の点・見回りの虫めがね・「z z」まで出る大きさ）。会話タブでは
+ * 帯の大きい顔が動くので、見出しの顔は止める（動く今の顔は 1 つだけ。PC の会話と同じ）。
+ */
+const HEADER_FACE = 22;
+
 const NO_ASKS: readonly never[] = [];
 const NO_ROWS: readonly BotItemRow[] = [];
 
@@ -99,7 +105,7 @@ export function BotScreen() {
 
 	const meta = bot !== undefined ? (
 		<View style={styles.meta}>
-			<BotFace color={bot.faceColor} shape={bot.faceShape} size={16} dim={bot.paused} state={botFaceState(bot, statusKnown)} />
+			<BotFace color={bot.faceColor} shape={bot.faceShape} size={HEADER_FACE} dim={bot.paused} state={botFaceState(bot, statusKnown)} animated={!(tab === 'chat' && chatInTab)} phaseKey={bot.id} />
 			<Text style={styles.metaText} numberOfLines={1}>{`${botAgentLabel(bot.agent)} · ${botStatusLine(bot)}`}</Text>
 		</View>
 	) : undefined;
@@ -119,7 +125,7 @@ export function BotScreen() {
 		}
 		switch (tab) {
 			case 'items': return <ItemsTab pcId={pcId} bot={bot} />;
-			case 'chat': return chatInTab ? <BotChatTab pcId={pcId} bot={bot} active={active} connected={connected} cards={chatCards} /> : <ChatTab pcId={pcId} bot={bot} active={active} />;
+			case 'chat': return chatInTab ? <BotChatTab pcId={pcId} bot={bot} active={active} connected={connected} cards={chatCards} statusKnown={statusKnown} /> : <ChatTab pcId={pcId} bot={bot} active={active} />;
 			case 'files': return <FilesTab pcId={pcId} bot={bot} connected={connected} />;
 			case 'settings': return <SettingsTab pcId={pcId} bot={bot} />;
 		}

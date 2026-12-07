@@ -186,6 +186,16 @@ export function installDemoData(): void {
 					{ rev: 3, role: 'assistant', kind: 'tool_use', tool: 'Read', text: 'src/vs/paradis/contrib/releaseNotes/electron-browser/media/paradisChangelog.md', ts: now - 39 * 60_000 },
 					{ rev: 4, role: 'tool', kind: 'tool_result', text: '## 未リリース\n\n### 改善\n\n- 試験中の機能で…', ts: now - 39 * 60_000 },
 					{ rev: 5, role: 'assistant', kind: 'text', text: '下書きを項目 #43 に置きました。「新機能」が 3 件、「改善」が 9 件、「修正」が 4 件です。ベータで直した 2 件は「修正」に入れています。\n\nタグを打つ前に、Safari のログインの件（#42）を確かめてもらえますか。', ts: now - 4 * 60_000 },
+					// ツールの呼び出しが続いた後の、表とリンクのある返事（Markdown の描画と、ツールの行を畳むのを確かめる見本）
+					{ rev: 6, role: 'user', kind: 'text', text: '下北沢の今夜と明日の天気も見ておいて', ts: now - 3 * 60_000 },
+					{ rev: 7, role: 'tool', kind: 'tool_result', text: '{ "number": 4, "status": "working", "last_event": 1 }', ts: now - 3 * 60_000 },
+					{ rev: 8, role: 'assistant', kind: 'tool_use', tool: 'mcp__para-browser__navigate_page', text: '{"url":"https://tenki.jp/forecast/3/16/4410/13112/"}', ts: now - 3 * 60_000 },
+					{ rev: 9, role: 'tool', kind: 'tool_result', text: '{ "ok": true }', ts: now - 3 * 60_000 },
+					{ rev: 10, role: 'assistant', kind: 'tool_use', tool: 'mcp__para-browser__bot_item_update', text: '{"number":4,"status":"done","note":"今日と明日の天気を項目に残しました"}', ts: now - 2 * 60_000 },
+					{ rev: 11, role: 'tool', kind: 'tool_result', text: '{ "number": 4, "status": "done", "last_event": 2 }', ts: now - 2 * 60_000 },
+					{ rev: 12, role: 'assistant', kind: 'tool_use', tool: 'mcp__para-browser__bot_inbox', text: '{}', ts: now - 2 * 60_000 },
+					{ rev: 13, role: 'tool', kind: 'tool_result', text: '{ "messages": [], "note": "Your inbox is empty." }', ts: now - 2 * 60_000 },
+					{ rev: 14, role: 'assistant', kind: 'text', text: '今夜と明日は雨なので、傘を持って出かけてください。\n\n| 日付 | 天気 | 最高／最低 | 降水確率 |\n|---|---|---|---|\n| 12/6(日) | 曇りのち雨 | 22°C／10°C | 18-24 時 70% |\n| 12/7(月) | 曇り時々雨 | 14°C／12°C | 0-6 時 70%、6-12 時 60%、12-18 時 40%、18-24 時 60% |\n\n- 今日の雨は、気象庁の予報では**夜遅く**から降り出します\n- 明日は一日を通して降る可能性があり、最高気温は今日より 8°C 下がります\n\n結果は項目 #4 に残して `done` にしました。\n\n出典: [tenki.jp 世田谷区](<https://tenki.jp/forecast/3/16/4410/13112/>)、[気象庁 東京地方](<https://www.jma.go.jp/bosai/forecast/#area_type=offices&area_code=130000>)（12/6 17:00 発表）', ts: now - 60_000 },
 				],
 			},
 			// 吹き出しで受け取る会話（構造化した会話）のカード（bots.chat.cards.v1）。レビュー係は「この会話の間は許可」のある許可、

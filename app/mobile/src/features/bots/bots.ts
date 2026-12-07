@@ -735,6 +735,52 @@ export function parseBotChatReply(value: unknown): BotChat | undefined {
 	return { kind, messages, truncated: input.truncated === true, unreadable: input.unreadable === true, ...(card !== undefined ? { card } : {}) };
 }
 
+// 質問（question）は本文として出す。Bot の会話は toolUseId を送らないので、質問の行にすると「回答済み」を判定できず、
+// 答えを待っている質問まで「PC で回答済み」と 2 行に切って出してしまう
+const AGENT_CHAT_KINDS: readonly AgentChatMessage['kind'][] = ['text', 'thinking', 'tool_use', 'tool_result', 'peer_message'];
+
+/**
+ * 会話タブの発言を、エージェントの会話の画面の行（`buildChatRows` と `ChatRowView`）が読む形にする。PC の
+ * `IParadisMobileBotChatMessage` はエージェントの会話の発言から作ったものなので、種類はそのまま写す（知らない種類は本文として出す）。
+ *
+ * - `cut` は `truncated` に写さない。全文の取り寄せはターミナルの会話の rev で引くので、Bot の会話では別の本文を取り寄せてしまう
+ *   （切れた印は会話タブが自分で出す）
+ * - Web 検索の呼び出しと、その直後の結果には同じ仮の toolUseId を付ける（Bot の会話は toolUseId を送らないので、付けないと
+ *   検索が「Web を検索中」のまま結果と結ばれない）
+ * - `previous`（前に作った写し）に同じ rev・同じ中身の写しがあれば、それを使い回す。行の部品は発言のオブジェクトが同じかで
+ *   描き直しを省くので、4 秒ごとの読み直しで全部の行を描き直さない
+ */
+export function botChatAgentMessages(messages: readonly BotChatMessage[], previous?: ReadonlyMap<number, AgentChatMessage>): AgentChatMessage[] {
+	let webSearch: string | undefined;
+	return messages.map(message => {
+		const kind = AGENT_CHAT_KINDS.find(candidate => candidate === message.kind) ?? 'text';
+		let toolUseId: string | undefined;
+		if (kind === 'tool_use' && message.tool === 'web_search') {
+			toolUseId = `bot-web:${message.rev}`;
+			webSearch = toolUseId;
+		} else if (kind === 'tool_result' && webSearch !== undefined) {
+			toolUseId = webSearch;
+			webSearch = undefined;
+		} else if (kind === 'tool_use') {
+			webSearch = undefined;
+		}
+		const old = previous?.get(message.rev);
+		if (old !== undefined && old.kind === kind && old.role === message.role && old.text === message.text && old.tool === message.tool && old.ts === message.ts && old.toolUseId === toolUseId && (old.isError === true) === (message.isError === true)) {
+			return old;
+		}
+		return {
+			rev: message.rev,
+			role: message.role,
+			kind,
+			text: message.text,
+			...(message.tool !== undefined ? { tool: message.tool } : {}),
+			...(toolUseId !== undefined ? { toolUseId } : {}),
+			...(message.ts !== undefined ? { ts: message.ts } : {}),
+			...(message.isError === true ? { isError: true } : {}),
+		};
+	});
+}
+
 /** カードの身元（会話の印とカードの id）。答えた印・送り直しの opId の鍵にする。 */
 export function botChatCardKey(card: Pick<BotChatCard, 'chat' | 'id'>): string {
 	return `${card.chat}\u0000${card.id}`;
@@ -926,6 +972,21 @@ export const BOT_CHAT_FOLLOW_PT = 80;
 /** 一覧の今の位置が一番下の近くか（上を読んでいるときは追いかけない）。 */
 export function botChatNearBottom(metrics: { readonly offsetY: number; readonly viewHeight: number; readonly contentHeight: number }): boolean {
 	return metrics.contentHeight - (metrics.offsetY + metrics.viewHeight) <= BOT_CHAT_FOLLOW_PT;
+}
+
+/** 追いかけた後、同じ中身のまま遅れて伸びる分（コードの色付け・カードの形の変化）も追う長さ。 */
+const BOT_CHAT_SETTLE_MS = 600;
+
+/**
+ * 内容の高さが変わったときに一番下へ送るか（会話タブ）。伸びる前に一番下に居たかで決める（伸びた後で測ると、新しい発言が
+ * 来たときも一番下に居ないことになる）。追うのは、初めて読んだ・自分が送った直後（`followNext`）か、一番下に居て発言・送った印・
+ * カードが増えた・替わった（`keyChanged`）か、追ってすぐ（遅れて伸びる分）のときだけ。ツールの行を開いて伸びただけなら追わない
+ * （開いた行が上へ逃げない）。`atBottom` は伸びた後の一番下かどうか（追うならそのまま一番下）。
+ */
+export function botChatFollow(input: { readonly followNext: boolean; readonly offsetY: number; readonly viewHeight: number; readonly previousContentHeight: number; readonly contentHeight: number; readonly keyChanged: boolean; readonly sinceFollowMs: number }): { readonly follow: boolean; readonly atBottom: boolean } {
+	const wasAtBottom = botChatNearBottom({ offsetY: input.offsetY, viewHeight: input.viewHeight, contentHeight: input.previousContentHeight });
+	const follow = input.followNext || (wasAtBottom && (input.keyChanged || input.sinceFollowMs < BOT_CHAT_SETTLE_MS));
+	return { follow, atBottom: follow || botChatNearBottom({ offsetY: input.offsetY, viewHeight: input.viewHeight, contentHeight: input.contentHeight }) };
 }
 
 /** 読み直した会話が前と同じか（同じなら置き換えず、吹き出しを描き直さない）。 */
