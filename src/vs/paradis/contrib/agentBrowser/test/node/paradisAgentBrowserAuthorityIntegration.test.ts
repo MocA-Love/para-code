@@ -8,7 +8,7 @@
 import assert from 'assert';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
-import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER } from '../../common/paradisAgentGateway.js';
+import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { IParadisExactBrowserViewDescriptor, PARADIS_PANE_TOKEN_ENV_VAR, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent } from '../../common/paradisAgentBrowser.js';
@@ -2065,6 +2065,39 @@ suite('ParadisAgentBrowser authority integration', () => {
 			},
 			{ gateway: 503, unsyncedMark: '1', heldBeforeSync: true, afterSync: 429, unknownLongAfterConnect: 404, unknownRightAfterDisconnect: 503 },
 		);
+	});
+
+	test('marks a direct 404 for a pane that may still be synced (the para command keeps waiting), and not one for a pane it no longer waits for', async () => {
+		const fixture = createFixture();
+		const handleRequest = Reflect.get(fixture.service, '_handleRequest').bind(fixture.service) as (request: TestRequest, response: TestResponse) => Promise<void>;
+		const capture = (response: TestResponse) => {
+			let headers: Record<string, string> = {};
+			response.writeHead = (statusCode: number, written?: Record<string, string>) => {
+				response.statusCode = statusCode;
+				response.headersSent = true;
+				headers = written ?? {};
+			};
+			return () => headers;
+		};
+		// 本体の待ち（25 秒）は飛ばす。待ちは捨て、入口と答える時に「同期前かも」と言わせる
+		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => true);
+		const stillSyncingRequest = mcpRequest('late');
+		// para は自分が待てる残りの秒数を添える。本体はそれより長く抱えない（ここでは 1 秒）
+		stillSyncingRequest.headers[PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER] = '1';
+		const startedAt = Date.now();
+		const stillSyncing = new TestResponse();
+		const stillSyncingHeaders = capture(stillSyncing);
+		await handleRequest(stillSyncingRequest, stillSyncing);
+		const heldMs = Date.now() - startedAt;
+		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => false);
+		const unknown = new TestResponse();
+		const unknownHeaders = capture(unknown);
+		await handleRequest(mcpRequest('stranger'), unknown);
+		assert.deepStrictEqual(
+			{ stillSyncing: [stillSyncing.statusCode, stillSyncingHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER], heldMs >= 900 && heldMs < 5_000], unknown: [unknown.statusCode, unknownHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]] },
+			{ stillSyncing: [404, '1', true], unknown: [404, undefined] },
+		);
+		fixture.service.dispose();
 	});
 
 	test('answers a voice ingress that arrives while shutting down with 503 so the remote side plays it, and other requests with 404', async () => {

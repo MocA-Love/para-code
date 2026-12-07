@@ -7,7 +7,7 @@ rem its terminals) runs the script as Node.js (ELECTRON_RUN_AS_NODE=1).
 setlocal
 set "PARA_CLI_SCRIPT=%~dp0..\..\..\out\vs\paradis\contrib\agentBrowser\node\paradisCli.js"
 if not exist "%PARA_CLI_SCRIPT%" (
-	echo para: the Para Code CLI script was not found next to this launcher. Open a new terminal in Para Code and try again. Nothing was done. 1>&2
+	echo para: the Para Code CLI script was not found next to this launcher ^(Para Code may be updating, or it was moved or removed^). Run the command again in a minute; if it keeps failing, ask the user to open a new terminal in Para Code. Nothing was done. 1>&2
 	endlocal & exit /b 3
 )
 set "PARA_CLI_NODE="
