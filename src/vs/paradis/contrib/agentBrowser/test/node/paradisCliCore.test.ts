@@ -236,7 +236,7 @@ suite('paradisCliCore', () => {
 			unknownPane: ['3: Para Code is running but does not know this terminal (waited 20 s)', 20_000],
 			// 受け口ごしでも、処理した後の 404 では直結へ落として送り直さない
 			handled: ['3: Para Code did not confirm the request after it was sent (the terminal changed while the request was handled)', 1],
-			sandbox: ['4: Your sandbox blocked the connection to Para Code (not a problem of Para Code; do not restart it)', 1],
+			sandbox: ['4: Your sandbox blocked the connection to Para Code (this is not a Para Code problem; do not restart it)', 1],
 		});
 	});
 

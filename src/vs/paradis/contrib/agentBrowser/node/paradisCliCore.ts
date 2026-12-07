@@ -333,7 +333,7 @@ export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string,
 				return parsed.result;
 			}
 			if (verdict.action === 'sandbox') {
-				throw new ParadisCliUnavailableError('Your sandbox blocked the connection to Para Code (not a problem of Para Code; do not restart it). Run this same command again outside the sandbox (ask for escalated permissions). In Codex, run para as a command of its own (not after cd or &&, not in a pipe) so the rule Para Code installs for para can apply. Nothing was done.', ParadisCliExit.Sandbox);
+				throw new ParadisCliUnavailableError('Your sandbox blocked the connection to Para Code (this is not a Para Code problem; do not restart it). Run this same command again outside the sandbox (ask for escalated permissions). In Codex, run para as a command of its own (not after cd or &&, not in a pipe) so the rule Para Code installs for para can apply. Nothing was done.', ParadisCliExit.Sandbox);
 			}
 			if (verdict.action === 'unknown-state') {
 				throw new ParadisCliUnavailableError(`Para Code did not confirm the request after it was sent (${verdict.reason}). The action may or may not have happened: check the state (for example read the page) before you repeat it.`);
@@ -735,8 +735,8 @@ export const PARADIS_CLI_RULES = [
 	'- A command that returns an image saves it to a file and prints the path; open that file with your image viewing tool (Read in Claude Code, view_image in Codex). --out <file> chooses the file: a new file inside the current folder or ~/.para-code/browser-files (not /tmp). Without --out the image goes to ~/.para-code/browser-files/para-cli.',
 	'- Exit code 0 = done, 1 = the tool reported a problem (read the text), 2 = wrong command or flags (read para help), 3 = Para Code is not reachable, 4 = your sandbox blocked the connection.',
 	'- Exit code 3: para already waited for Para Code (up to 75 s; PARA_CLI_WAIT_SECONDS changes it). If Para Code is restarting or updating, run the command again after it has started. Never start, quit or restart Para Code yourself. If the message says Para Code does not know this terminal, ask the user for a new terminal in Para Code. If it says the request may have been sent, check the state before you repeat an action.',
-	'- Exit code 4: your sandbox blocked the connection. Run the same command again outside the sandbox (ask for escalated permissions). In Codex, run para as a command of its own (not after cd or &&, not in a pipe) so the rule Para Code installs for para can apply. Do not restart Para Code.',
-	'- Run para in the shell of this terminal. Commands that act are refused from inside tmux, screen, a container or a process that is not a child of this terminal.',
+	'- Exit code 4: your sandbox blocked the connection. Run the same command again outside the sandbox (ask for escalated permissions). In Codex, run para as a command of its own (not after cd or &&, not in a pipe) so the rule Para Code installs for para can apply (it is there only when the user turned on the para command in Para Code; otherwise ask for escalated permissions). Do not restart Para Code.',
+	'- Run para in the shell of this terminal. From inside tmux, screen, a container or a process that is not a child of this terminal, Para Code cannot confirm the caller and refuses many commands, including some that only read.',
 	'- Never print the environment (env, printenv, set): it holds the access token of this terminal.',
 ].join('\n');
 
@@ -750,7 +750,7 @@ export function paradisCliHelpTop(catalog: IParadisCliCatalog): string {
 		'',
 		'Usage: para <group> <command> [--flag value ...]',
 		'',
-		'Start with: para browser open --url <url> --label <task>, then para browser snapshot, click-by, fill-by, text and screenshot (see para help browser).',
+		'Start with: para browser open --url <url> --label <task>, then para browser snapshot, click_by, fill_by, text and screenshot (see para help browser).',
 		'',
 		'Groups:',
 	];
