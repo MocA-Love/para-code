@@ -19,11 +19,11 @@ import { isWindows } from '../../../../../base/common/platform.js';
 import { FileAccess } from '../../../../../base/common/network.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { PARADIS_AGENT_IDE_TOOLS } from '../../../agentIde/common/paradisAgentIde.js';
-import { PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_FILE_NAME, PARADIS_AGENT_GATEWAY_TIMEOUT_CODE, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
+import { PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_FILE_NAME, PARADIS_AGENT_GATEWAY_TIMEOUT_CODE, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
 import { IParadisCliCatalog, PARADIS_CLI_CATALOG_METHOD, PARADIS_CLI_META_KEY, PARADIS_CLI_PROTOCOL_VERSION, paradisBuildCliCatalog } from '../../common/paradisCliCatalog.js';
 import { paradisArgumentAliasDescription } from '../../node/paradisToolArgumentAliasSchema.js';
 import { PARADIS_CLI_LAUNCHER_FOLDER_SEGMENTS, PARADIS_CLI_LAUNCHER_NAME, PARADIS_CLI_REMOTE_TARGET_NAME, paradisAddParaCliToPaneEnvironment, paradisCliRemoteTargetContent } from '../../common/paradisCliPaneEnvironment.js';
-import { IParadisCliEndpoint, IParadisCliRuntime, PARADIS_CLI_AFTER_DISPATCH_HEADER, PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_PORT_FILE_ENV, PARADIS_CLI_TOKEN_ENV, ParadisCliAttempt, ParadisCliUsageError, paradisCliCallMeta, paradisCliCheckOutputPath, paradisCliClaudePermissions, paradisCliEndpoints, paradisCliHelpCommand, paradisCliIgnoreClosedOutput, paradisCliParseFlags, paradisCliRpc, paradisCliVerdict, paradisRunCli } from '../../node/paradisCliCore.js';
+import { IParadisCliEndpoint, IParadisCliRuntime, PARADIS_CLI_AFTER_DISPATCH_HEADER, PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_UNSYNCED_HEADER, PARADIS_CLI_PORT_FILE_ENV, PARADIS_CLI_TOKEN_ENV, ParadisCliAttempt, ParadisCliUsageError, paradisCliCallMeta, paradisCliCheckOutputPath, paradisCliClaudePermissions, paradisCliEndpoints, paradisCliFindEndpoints, paradisCliHelpCommand, paradisCliProcessAlive, paradisCliIgnoreClosedOutput, paradisCliParseFlags, paradisCliRpc, paradisCliVerdict, paradisRunCli } from '../../node/paradisCliCore.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
@@ -230,7 +230,7 @@ suite('paradisCliCore', () => {
 			sandbox: [sandboxResult, sandbox.sent.length],
 		}, {
 			comesBack: ['{"done":true}', 3],
-			never: ['3: Para Code did not answer for 5 seconds (ECONNREFUSED)', 5000],
+			never: ['3: Para Code did not answer for 5 seconds (nothing answers on the port Para Code wrote', 5000],
 			// 届いたかもしれない操作は送り直さない。読むだけなら送り直す
 			brokenAction: ['3: Para Code did not confirm the request after it was sent (ECONNRESET)', 1],
 			brokenRead: ['{"done":true}', 2],
@@ -238,10 +238,62 @@ suite('paradisCliCore', () => {
 			// 受け口には残りの待ち時間を伝える（受け口の既定の 120 秒より先に答えてもらう）
 			disconnected: ['3: Para Code did not answer for 75 seconds (the Para Code window is not connected)', 75_000, { gateway: true, wait: '75' }],
 			gatewayDoesNotKnow: ['{"done":true}', [true, false]],
-			unknownPane: ['3: Para Code does not know this terminal (waited 20 s)', 20_000],
+			unknownPane: ['3: Para Code is running but does not know this terminal (waited 20 s)', 20_000],
 			// 受け口ごしでも、処理した後の 404 では直結へ落として送り直さない
 			handled: ['3: Para Code did not confirm the request after it was sent (the terminal changed while the request was handled)', 1],
 			sandbox: ['4: Your sandbox blocked the connection to Para Code (Para Code is running; do not restart it)', 1],
+		});
+	});
+
+	test('after a restart: a port file whose process ended is not used, and a 404 marked as not synced yet is waited out to the full budget', async () => {
+		const portFile = join(root, 'user-data', 'paradis-browser-mcp.json');
+		const env = { [PARADIS_CLI_TOKEN_ENV]: 'pane-token', [PARADIS_CLI_PORT_FILE_ENV]: portFile, PARA_CLI_WAIT_SECONDS: '60' };
+		const unsynced: ParadisCliAttempt = { kind: 'response', status: 404, text: '{}', unsynced: true };
+		const unknown: ParadisCliAttempt = { kind: 'response', status: 404, text: '{}' };
+
+		// 終わった Para Code が残したポートファイル（pid が居ない）。番号は試し（PID の名前空間が別なら生きていることもある）、
+		// つながらない間は「止まっているか再起動の途中」と言って待ち、新しいファイルが書かれたら送る
+		const base = runtime({ env });
+		write(portFile, JSON.stringify({ port: 41000, pid: 999_999 }));
+		const isAlive = (pid: number) => pid !== 999_999;
+		const ended = await paradisCliFindEndpoints(portFile, isAlive);
+		let rewritten = false;
+		const restarted = scripted([endpoint => endpoint.port === 41000 ? refused : ok]);
+		const restartedRuntime = {
+			...base, ...restarted.hooks, isProcessAlive: isAlive,
+			sleep: async (ms: number) => {
+				await restarted.hooks.sleep(ms);
+				if (!rewritten) {
+					rewritten = true;
+					write(portFile, JSON.stringify({ port: 41001, pid: 1234 }));
+				}
+			},
+		};
+		const restartedResult = await outcome(paradisCliRpc(restartedRuntime, 'tools/call', {}, false));
+		const alive = [paradisCliProcessAlive(process.pid), paradisCliProcessAlive(2 ** 22 + 12_345)];
+
+		// 窓がまだターミナルを戻している最中（印の付いた 404）は、ペインを知らない 404 の短い上限（20 秒）を越えて待つ
+		const restoring = scripted([unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, unsynced, ok]);
+		const restoringRuntime = { ...runtime({ env }), ...restoring.hooks };
+		const restoringResult = await outcome(paradisCliRpc(restoringRuntime, 'tools/call', {}, false));
+		// 印の無い 404 は、本体がもう待たない（猶予の外）ので、短い上限で諦めて新しいターミナルを頼むよう言う
+		const gone = scripted([unknown]);
+		const goneRuntime = { ...runtime({ env }), ...gone.hooks };
+		const goneMessage = await paradisCliRpc(goneRuntime, 'tools/call', {}, false).then(() => '', (error: Error) => error.message);
+
+		assert.deepStrictEqual({
+			restarted: [restartedResult, restarted.sent.length, restartedRuntime.err.join('')],
+			ended: ended,
+			// 自分は生きている。使われていない番号は居ない（ESRCH）
+			alive,
+			restoring: [restoringResult, restoring.elapsed() > 20_000, restoringRuntime.err[0]],
+			gone: [goneMessage.split(' (')[0], gone.elapsed(), goneMessage.includes('Ask the user to open a new terminal in Para Code')],
+		}, {
+			restarted: ['{"done":true}', 2, 'para: waiting for Para Code (Para Code is not running: it was closed, or it is restarting), up to 60 s...\npara: connected again.\n'],
+			ended: { endpoints: [{ port: 41000, gateway: false }], ended: true },
+			alive: [true, false],
+			restoring: ['{"done":true}', true, 'para: waiting for Para Code (Para Code is still restoring its terminals), up to 60 s...\n'],
+			gone: ['Para Code is running but does not know this terminal', 20_000, true],
 		});
 	});
 
@@ -717,6 +769,6 @@ suite('paradisCliCore', () => {
 	});
 
 	test('the names this file shares with the gateway are the same', () => {
-		assert.deepStrictEqual([PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_AFTER_DISPATCH_HEADER], [PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER]);
+		assert.deepStrictEqual([PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_AFTER_DISPATCH_HEADER, PARADIS_CLI_UNSYNCED_HEADER], [PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]);
 	});
 });

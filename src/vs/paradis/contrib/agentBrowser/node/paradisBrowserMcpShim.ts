@@ -49,10 +49,20 @@ const OUTSIDE_PANE_MESSAGE =
 	`the specific pane its agent CLI runs in. Re-launch your agent CLI from a terminal inside Para Code ` +
 	`to use this tool, or simply continue working without this MCP server.`;
 
+// このシムは呼び出しのたびにポートファイルを読み直すので、Para Code の再起動の後もエージェントの CLI を
+// 起動し直す必要はない（以前の文言は起動し直しを求めていた）。
 const NO_SERVER_MESSAGE =
-	`This tool is unavailable because Para Code does not appear to be running (its MCP port file could ` +
-	`not be read). Start Para Code and re-launch your agent CLI from a terminal pane inside it to use ` +
-	`this tool, or simply continue working without this MCP server.`;
+	`This tool is unavailable right now because Para Code is not running, or is restarting (its MCP port ` +
+	`file could not be read, or names a Para Code process that has ended). If the user is restarting or updating ` +
+	`Para Code, call the tool again after it has started; you do not need to re-launch your agent CLI. If ` +
+	`Para Code was closed, ask the user to start it. Do not start or restart Para Code yourself.`;
+
+/** 本体がこのペインを知らない（404）。再起動の後に戻らなかったターミナルなど。 */
+const UNKNOWN_PANE_MESSAGE =
+	`Para Code is running but does not know this terminal pane (HTTP 404). Right after Para Code restarts, ` +
+	`call the tool again in a few seconds. If it keeps failing, the terminal was open before Para Code ` +
+	`restarted and was not brought back, or it was closed in Para Code: ask the user to open a new terminal ` +
+	`in Para Code and run your agent CLI there.`;
 
 // オフライン時の tools/list 応答に使うツール定義。かつてはこのファイルとshared process側の
 // `paradisAgentBrowserService.ts` の `TOOLS` の両方へ手で複製しており、更新漏れが繰り返し
@@ -247,7 +257,7 @@ async function forwardLine(line: string): Promise<void> {
 	}
 	if (status >= 400 || !parsedBody || typeof parsedBody !== 'object' || (parsedBody as IJsonRpcMessage).jsonrpc !== '2.0') {
 		// 401/405等のJSON-RPC以外の応答はJSON-RPCエラーに変換してクライアントへ返す
-		const detail = `Para Code MCP server returned HTTP ${status} or an invalid JSON-RPC response`;
+		const detail = status === 404 ? UNKNOWN_PANE_MESSAGE : `Para Code MCP server returned HTTP ${status} or an invalid JSON-RPC response`;
 		await respondToUnreachableServer(id, isRequest, method, detail);
 		return;
 	}
