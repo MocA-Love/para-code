@@ -7315,7 +7315,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				...(scopedTab !== undefined && tabEntry !== undefined && this._port !== undefined
 					? { tab: { tabId: scopedTab, url: tabLive?.url ?? tabEntry.pageInfo.url, title: tabLive?.title ?? tabEntry.pageInfo.title }, tabWebSocketDebuggerUrl: `ws://127.0.0.1:${this._port}/cdp/devtools/browser/${EMBEDDED_DEVTOOLS_WS_ID}?tab=${encodeURIComponent(scopedTab)}` }
 					: {}),
-				...(boundEntry ? {} : { hint: NOT_BOUND_MESSAGE }),
+				// tab_id で自分のタブが解けたときは、使えるタブがあるので「タブが無い」とは言わない
+				...(boundEntry || tabEntry ? {} : { hint: NOT_BOUND_MESSAGE }),
 			}, null, 2));
 		}
 
