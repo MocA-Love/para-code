@@ -397,6 +397,8 @@ suite('paradisCliCore', () => {
 			spaces: parse('--text', 'Saved to disk'),
 			list: parse('--text', '["Saved","Done"]'),
 			brokenJson: parse('--text', '[Saved'),
+			quoted: parse('--text', '"Saved"'),
+			objectNotAccepted: parse('--text', '{"a":1}'),
 			viaJson: parse('--json', '{"text":["a"]}'),
 			help: paradisCliHelpCommand(waitFor).split('\n').find(line => line.startsWith('  --text')),
 		}, {
@@ -405,6 +407,10 @@ suite('paradisCliCore', () => {
 			list: { text: ['Saved', 'Done'] },
 			// [ で始まっても JSON でなければ、そのまま文字として渡す
 			brokenJson: { text: '[Saved' },
+			// 前の版で通った JSON の文字（--text '"Saved"'）は、引用符を外して渡す
+			quoted: { text: 'Saved' },
+			// この引数は {...} を受けないので、文字のまま渡す
+			objectNotAccepted: { text: '{"a":1}' },
 			viaJson: { text: ['a'] },
 			help: '  --text <string|JSON array>  (required)',
 		});

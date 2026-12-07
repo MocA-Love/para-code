@@ -442,10 +442,15 @@ function coerce(flag: string, raw: string, schema: ISchemaProperty): unknown {
 	if (types.includes('boolean') && (raw === 'true' || raw === 'false')) {
 		return raw === 'true';
 	}
-	// 文字か JSON の並び・オブジェクトを受ける引数（wait_for の text）は、[ か { で始まる値だけ JSON として読む
-	if (types.includes('string') && (types.includes('array') || types.includes('object')) && /^\s*[[{]/.test(raw)) {
+	// 文字か JSON の並び・オブジェクトを受ける引数（wait_for の text）は、[ { " で始まる値だけ JSON として読む。
+	// 読めても型が合わなければ（{...} を受けない引数など）、そのまま文字として渡す。前の版で覚えた --text '"Saved"' も通す
+	if (types.includes('string') && (types.includes('array') || types.includes('object')) && /^\s*[[{"]/.test(raw)) {
 		try {
-			return JSON.parse(raw);
+			const parsed: unknown = JSON.parse(raw);
+			const fits = typeof parsed === 'string'
+				|| (Array.isArray(parsed) && types.includes('array'))
+				|| (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && types.includes('object'));
+			return fits ? parsed : raw;
 		} catch {
 			return raw;
 		}
@@ -935,7 +940,9 @@ function unknownCommand(catalog: IParadisCliCatalog, groupName: string, name: st
 		return new ParadisCliUsageError(`"${name}" is in the group ${elsewhere.group}: para ${elsewhere.group} ${elsewhere.verb}.`);
 	}
 	// 打ち間違い（clik → click）も拾う。名前・短い名前・道具の名前のどれかと 2 文字以内の違いなら候補にする
-	const near = (command: IParadisCliCommand) => [command.verb, ...command.aliases, command.tool].some(candidate => editDistanceWithin(candidate, name, 2));
+	// 短い名前ほど許す違いを減らす（3 文字の名前で 2 文字違いを許すと、ほとんどの名前が候補になる）
+	const limit = Math.min(2, Math.floor(name.length / 3));
+	const near = (command: IParadisCliCommand) => limit > 0 && [command.verb, ...command.aliases].some(candidate => editDistanceWithin(candidate, name, limit)) || editDistanceWithin(command.tool, name.replace(/-/g, '_'), limit);
 	const close = catalog.commands.filter(command => command.group === groupName && (command.verb.includes(name) || name.includes(command.verb.split('-')[0]) || near(command))).slice(0, 6).map(command => command.verb);
 	return new ParadisCliUsageError(`Unknown command "para ${groupName} ${name}".${close.length > 0 ? ` Did you mean: ${close.join(', ')}?` : ''} Run para help ${groupName}.`);
 }

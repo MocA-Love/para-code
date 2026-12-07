@@ -44,14 +44,26 @@ function paraCodeWatchDialog(pptrPage) {
     });
     return { opened, dispose: () => pptrPage.off('dialog', listener) };
 }
-// PARA-PATCH (Para Code): forget a mouse button puppeteer still thinks is pressed (a release that timed out). Never
+// PARA-PATCH (Para Code): forget a mouse button puppeteer still thinks is pressed (a release that timed out or waits
+// behind a dialog). The click that left it pressed only marks the page; the next mouse tool (click, click_at, hover,
+// drag) awaits the reset before it sends anything, so the reset never lands in the middle of another action. Never
 // throws and gives up after 2 s, since the page may still be blocked.
+const paraCodeMouseNeedsReset = new WeakSet();
+function paraCodeMarkMouseForReset(pptrPage) {
+    paraCodeMouseNeedsReset.add(pptrPage);
+}
 async function paraCodeResetMouse(pptrPage) {
+    paraCodeMouseNeedsReset.delete(pptrPage);
     try {
         await Promise.race([pptrPage.mouse.reset(), new Promise(resolve => setTimeout(resolve, 2000))]);
     }
     catch {
         // The page is gone or still blocked; the next action reports it.
+    }
+}
+async function paraCodeResetMouseIfMarked(pptrPage) {
+    if (paraCodeMouseNeedsReset.has(pptrPage)) {
+        await paraCodeResetMouse(pptrPage);
     }
 }
 async function selectNativeSelectOption(handle) {
@@ -110,6 +122,7 @@ export const click = definePageTool({
     verifyFilesSchema: [],
     handler: async (request, response) => {
         const uid = request.params.uid;
+        await paraCodeResetMouseIfMarked(request.page.pptrPage); // PARA-PATCH (Para Code): see paraCodeResetMouse
         const handle = await request.page.getElementByUid(uid);
         const aXNode = request.page.getAXNodeByUid(uid);
         const shouldSelectNativeOption = !request.params.dblClick && aXNode?.role === 'option';
@@ -125,7 +138,7 @@ export const click = definePageTool({
                 });
                 if (await Promise.race([clicking.then(() => false), paraCodeDialog.opened])) {
                     // The release is acknowledged (or the click times out) only after the dialog is answered.
-                    clicking.catch(() => undefined);
+                    clicking.catch(() => paraCodeMarkMouseForReset(request.page.pptrPage));
                     throw new ParaCodeDialogOpened();
                 }
             });
@@ -171,16 +184,21 @@ export const clickAt = definePageTool({
         // PARA-PATCH (Para Code): like click, return at once when the click opens alert() / confirm() / prompt(). Before,
         // the release timed out after ~10 s and puppeteer kept the left button pressed, so every later drag on the page
         // failed with "'left' is already pressed" (even after a reload). See NOTES.md "vendored chrome-devtools-mcp への変更".
+        await paraCodeResetMouseIfMarked(page.pptrPage);
         const paraCodeDialog = paraCodeWatchDialog(page.pptrPage);
+        let clickFailed = false;
         let result;
         try {
             result = await page.waitForEventsAfterAction(async () => {
                 const clicking = page.pptrPage.mouse.click(request.params.x, request.params.y, {
                     count: request.params.dblClick ? 2 : 1,
+                }).catch(error => {
+                    clickFailed = true;
+                    throw error;
                 });
                 if (await Promise.race([clicking.then(() => false), paraCodeDialog.opened])) {
-                    // The release is acknowledged only after the dialog is answered; the mouse state settles then.
-                    clicking.catch(() => paraCodeResetMouse(page.pptrPage));
+                    // The release is acknowledged only after the dialog is answered; if it fails, reset before the next action.
+                    clicking.catch(() => paraCodeMarkMouseForReset(page.pptrPage));
                     throw new ParaCodeDialogOpened();
                 }
             });
@@ -191,7 +209,9 @@ export const clickAt = definePageTool({
                 return;
             }
             // A press whose release never went out must not stay pressed for the next drag or click.
-            await paraCodeResetMouse(page.pptrPage);
+            if (clickFailed) {
+                paraCodeMarkMouseForReset(page.pptrPage);
+            }
             throw error;
         }
         finally {
@@ -223,6 +243,7 @@ export const hover = definePageTool({
     verifyFilesSchema: [],
     handler: async (request, response) => {
         const uid = request.params.uid;
+        await paraCodeResetMouseIfMarked(request.page.pptrPage); // PARA-PATCH (Para Code): see paraCodeResetMouse
         const handle = await request.page.getElementByUid(uid);
         try {
             const result = await request.page.waitForEventsAfterAction(async () => {
@@ -389,6 +410,7 @@ export const drag = definePageTool({
     blockedByDialog: true,
     verifyFilesSchema: [],
     handler: async (request, response) => {
+        await paraCodeResetMouseIfMarked(request.page.pptrPage); // PARA-PATCH (Para Code): see paraCodeResetMouse
         const fromHandle = await request.page.getElementByUid(request.params.from_uid);
         const toHandle = await request.page.getElementByUid(request.params.to_uid);
         try {
