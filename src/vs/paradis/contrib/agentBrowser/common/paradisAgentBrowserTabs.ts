@@ -215,6 +215,40 @@ export type IParadisListAgentTabsResult = IParadisAgentTabResult<{
 	readonly closedWaitingPages?: number;
 }>;
 
+/**
+ * 再起動の前にそのペインが開いていたタブを付け直す（`reattach_browser_tab`）。shared process → renderer の
+ * チャネル。控えと付け直しは electron-browser/paradisAgentTabRestore.contribution.ts。
+ */
+export const PARADIS_AGENT_TAB_RESTORE_CHANNEL = 'paradisAgentTabRestore';
+
+export const ParadisAgentTabRestoreMethod = {
+	/** args: [token, tabId | null, url | null, label | null] */
+	Reattach: 'reattach',
+} as const;
+
+/** `reattach_browser_tab` の結果。 */
+export type IParadisReattachAgentTabResult =
+	| {
+		readonly ok: true;
+		readonly tab: { readonly tabId: string; readonly url: string; readonly title: string; readonly label?: string };
+		/** そのペインから使えるようにできたか（できなければ select_browser_tab で張り直せる）。 */
+		readonly bound: boolean;
+		/** もうそのペインのタブだった（自動で付け直されていた）。 */
+		readonly alreadyOwned: boolean;
+		/** 条件に合った控えの数（2 以上なら、最後に使ったものを選んだ）。 */
+		readonly matches: number;
+	}
+	| {
+		readonly ok: false;
+		/**
+		 * paneUnresolved: ペインが分からない。nothingToReattach: そのペインの控えにあるタブが今ウィンドウに無い。
+		 * noMatch: 条件に合う控えが無い。taken: ほかのペインか利用者が使っている。missing: タブがもう無い。
+		 * moved: 別のサイトへ移っていた。revoked: 利用者が共有を解いた。limit: そのペインのタブの上限に達している。
+		 */
+		readonly reason: 'paneUnresolved' | 'nothingToReattach' | 'noMatch' | 'taken' | 'missing' | 'moved' | 'revoked' | 'limit';
+		readonly remembered?: number;
+	};
+
 export type IParadisSelectAgentTabResult = IParadisAgentTabResult<{
 	readonly tab: IParadisAgentTabInfo;
 	readonly bound: boolean;

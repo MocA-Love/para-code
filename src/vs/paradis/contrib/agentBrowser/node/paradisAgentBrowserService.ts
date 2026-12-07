@@ -39,7 +39,7 @@ import { IParadisAgentNoteResult, PARADIS_AGENT_NOTES_CHANNEL, PARADIS_AGENT_NOT
 import { IParadisDeleteProfileResult, IParadisListProfilesResult, IParadisManageProfileResult, IParadisOpenProfileResult, IParadisSwitchProfileResult, PARADIS_AGENT_CREATED_PROFILE_LIMIT, PARADIS_AGENT_CREATED_PROFILE_TOTAL_LIMIT, PARADIS_BROWSER_PROFILE_MCP_CHANNEL, PARADIS_BROWSER_PROFILE_MCP_CREATE_METHOD, PARADIS_BROWSER_PROFILE_MCP_DELETE_METHOD, PARADIS_BROWSER_PROFILE_MCP_LIST_METHOD, PARADIS_BROWSER_PROFILE_MCP_PANE_OWNED_METHOD, PARADIS_BROWSER_PROFILE_MCP_METHOD, PARADIS_BROWSER_PROFILE_MCP_SWITCH_METHOD, ParadisOpenProfileFailure, ParadisProfileManageFailure, paradisDeletedProfileMessage } from '../../browserProfiles/common/paradisBrowserProfileMcp.js';
 import { IParadisListViewportsResult, IParadisSetViewportResult, IParadisViewportState, PARADIS_BROWSER_VIEWPORT_MCP_CHANNEL, ParadisViewportMcpMethod } from '../../browserViewport/common/paradisBrowserViewport.js';
 import { paradisFormatSetViewportResult, paradisFormatViewportList, paradisViewportForAgent } from '../../browserViewport/common/paradisBrowserViewportTools.js';
-import { IParadisAgentPageRequestResult, IParadisCloseAgentTabResult, IParadisListAgentTabsResult, IParadisOpenAgentTabResult, IParadisSelectAgentTabResult, PARADIS_AGENT_BROWSER_TABS_CHANNEL, PARADIS_AGENT_PAGE_REQUEST_TIMEOUT_MS, PARADIS_AGENT_TAB_LIMIT, PARADIS_MAX_WAITING_CHILDREN, PARADIS_MAX_WAITING_CHILDREN_PER_TAB, PARADIS_OPENED_TAB_BURST_LIMIT, PARADIS_OPENED_TAB_BURST_RETRIES, PARADIS_OPENED_TAB_BURST_WINDOW_MS, PARADIS_OPENED_TAB_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT_ERROR_MARK, ParadisAgentPageRequestFailure, ParadisOpenedTabBurstGuard, ParadisOpenedTabGrantResult, ParadisAgentTabFailure, ParadisAgentTabMethod } from '../common/paradisAgentBrowserTabs.js';
+import { IParadisAgentPageRequestResult, IParadisCloseAgentTabResult, IParadisReattachAgentTabResult, PARADIS_AGENT_TAB_RESTORE_CHANNEL, ParadisAgentTabRestoreMethod, IParadisListAgentTabsResult, IParadisOpenAgentTabResult, IParadisSelectAgentTabResult, PARADIS_AGENT_BROWSER_TABS_CHANNEL, PARADIS_AGENT_PAGE_REQUEST_TIMEOUT_MS, PARADIS_AGENT_TAB_LIMIT, PARADIS_MAX_WAITING_CHILDREN, PARADIS_MAX_WAITING_CHILDREN_PER_TAB, PARADIS_OPENED_TAB_BURST_LIMIT, PARADIS_OPENED_TAB_BURST_RETRIES, PARADIS_OPENED_TAB_BURST_WINDOW_MS, PARADIS_OPENED_TAB_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT_ERROR_MARK, ParadisAgentPageRequestFailure, ParadisOpenedTabBurstGuard, ParadisOpenedTabGrantResult, ParadisAgentTabFailure, ParadisAgentTabMethod } from '../common/paradisAgentBrowserTabs.js';
 import { IParadisExactViewEmulationResult, IParadisAbortBindResult, IParadisAgentPaneSession, IParadisAgentPaneStatus, IParadisAgentStatusSnapshot, IParadisBindingTicketRequest, IParadisCdpInputDispatchResult, IParadisCdpScreenshotOptions, IParadisCommitBindResult, IParadisExactBrowserViewDescriptor, IParadisGatewayEndpoint, IParadisAgentTabGrant, IParadisGrantAgentTabRequest, IParadisMcpConfigStatus, IParadisMcpFixRequest, IParadisMcpSetupRequest, IParadisMcpSetupResult, IParadisPaneBinding, IParadisPrepareBindRequest, IParadisPrepareBindResult, IParadisPreviewFileResult, IParadisSharedPageInfo, ParadisPreviewFileFailure, PARADIS_AGENT_BROWSER_CHANNEL, PARADIS_AGENT_PANE_ROOTS_METHOD, PARADIS_AGENT_PREVIEW_CHANNEL, PARADIS_CDP_TARGET_CHANNEL, PARADIS_MCP_DEFAULT_PORT, PARADIS_MCP_PORT_FILE_NAME, ParadisAgentStatus, paradisAgentHookEntersWait, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent, paradisPaneFingerprint, paradisParseCdpInputDispatchResult, paradisExactViewKey, paradisParseExactBrowserViewDescriptor, PARADIS_BROWSER_REPORT_STATE_SETTING, PARADIS_BROWSER_SETTLE_AFTER_ACTION_SETTING, PARADIS_BROWSER_SITE_NOTES_SETTING, PARADIS_BROWSER_SITE_RECIPES_SETTING } from '../common/paradisAgentBrowser.js';
 import { PARADIS_AGENT_HOOK_MAX_BODY_BYTES, PARADIS_AGENT_HOOK_REMOTE_HOST_PARAM, PARADIS_AGENT_HOOKS_ENABLED_SETTING, PARADIS_CODEX_HOOK_EVENTS, paradisAgentHookRemoteHostId, paradisAgentHooksEnabled, paradisIsAgentHookRemoteHostId } from '../common/paradisAgentHooks.js';
 import { PARADIS_ANTIGRAVITY_QUESTION_TOOL, paradisAntigravityHookEvent, paradisIsAntigravityHookPayload, paradisWithAntigravityHookAliases } from '../common/paradisAntigravityHooks.js';
@@ -465,7 +465,7 @@ const MAX_SKIPPED_OPENED_TABS = PARADIS_OPENED_TAB_LIMIT * 2;
  */
 const MAX_OPENED_TAB_SHARE_MARKS = MAX_EXTERNAL_BINDINGS;
 /** 使えるタブが無いまま（共有も open_browser_tab もせずに）ブラウザのツールを呼んだときの答え。次の一手だけを短く書く。 */
-const NOT_BOUND_MESSAGE = 'This terminal pane has no browser tab to use (or the tab_id you passed is not one of its tabs; see list_browser_tabs). Call open_browser_tab first (no approval needed), then call this tool again. To use one of the user\'s tabs (for example a logged-in page), call request_browser_page instead. After Para Code restarts, it asks the user whether to share the pages that were shared before; until they answer, call request_browser_page or open_browser_tab.';
+const NOT_BOUND_MESSAGE = 'This terminal pane has no browser tab to use (or the tab_id you passed is not one of its tabs; see list_browser_tabs). Call open_browser_tab first (no approval needed), then call this tool again. To use one of the user\'s tabs (for example a logged-in page), call request_browser_page instead. After Para Code restarts, it gives back the pages that were shared before and the tabs you opened (with the same tab_id) once they are restored; if a tab you opened is still missing, call reattach_browser_tab.';
 
 /**
  * para固有の静的ツール定義。以前はこのファイルと `paradisBrowserMcpShim.ts`
@@ -478,7 +478,7 @@ const NOT_BOUND_MESSAGE = 'This terminal pane has no browser tab to use (or the 
 export const TOOLS = PARADIS_MCP_LOCAL_TOOLS;
 
 /** エージェントのタブ操作と共有の要求のツール名（paradisAgentBrowserTabs.ts の契約で renderer へ委ねる）。 */
-const PARADIS_AGENT_TAB_TOOL_NAMES: ReadonlySet<string> = new Set(['open_browser_tab', 'list_browser_tabs', 'select_browser_tab', 'close_browser_tab', 'request_browser_page']);
+const PARADIS_AGENT_TAB_TOOL_NAMES: ReadonlySet<string> = new Set(['open_browser_tab', 'list_browser_tabs', 'select_browser_tab', 'close_browser_tab', 'request_browser_page', 'reattach_browser_tab']);
 
 /**
  * ページを操作する Para のツール（`tab_id` で対象のタブを選べるもの）。内蔵 chrome-devtools-mcp のツールは、
@@ -544,7 +544,7 @@ const PARADIS_AGENT_PROFILE_TOOL_NAMES: ReadonlySet<string> = new Set(['list_bro
  */
 const PARADIS_CALLER_VERIFIED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	'open_browser_profile', 'create_browser_profile', 'switch_browser_profile', 'delete_browser_profile',
-	'open_browser_tab', 'select_browser_tab', 'close_browser_tab', 'request_browser_page',
+	'open_browser_tab', 'select_browser_tab', 'close_browser_tab', 'request_browser_page', 'reattach_browser_tab',
 	// ユーザーが共有したタブの見た目も変えるので、接続元を確かめる（確認のダイアログは出さない: Q451）
 	'set_viewport',
 ]);
@@ -8187,7 +8187,8 @@ export class ParadisAgentBrowserService extends Disposable {
 					channelName: PARADIS_AGENT_BROWSER_TABS_CHANNEL,
 					method: ParadisAgentTabMethod.Open,
 					// `private` のタブは、そのペイン専用の保存領域（ペインのトークンから作る affinity）で開く。
-					args: [token, text('url'), toolArgs.background === true, ...(toolArgs.private === true ? [paradisPaneStorageAffinity(paradisPageOpsOwnerKey(token))] : [])],
+					// 5 番目は名札（再起動の後に reattach_browser_tab --label で探せるよう、ウィンドウが控える）
+					args: [token, text('url'), toolArgs.background === true, toolArgs.private === true ? paradisPaneStorageAffinity(paradisPageOpsOwnerKey(token)) : null, typeof toolArgs.label === 'string' ? toolArgs.label : null],
 					failureLabel: name,
 					failureMessage: 'Failed to open a browser tab in Para Code.',
 					// 読み込み待ち（最大20秒）の分だけ長く待つ。
@@ -8306,6 +8307,47 @@ export class ParadisAgentBrowserService extends Disposable {
 					return this._toolError(this._agentTabFailureMessage(call.value.reason));
 				}
 				return this._toolText(`Closed tab ${tabId}. You have ${call.value.openedCount} of ${PARADIS_AGENT_TAB_LIMIT} tabs of your own open.`);
+			}
+			case 'reattach_browser_tab': {
+				const call = await this._callOwningWindow<IParadisReattachAgentTabResult>(ingressLease, {
+					channelName: PARADIS_AGENT_TAB_RESTORE_CHANNEL,
+					method: ParadisAgentTabRestoreMethod.Reattach,
+					args: [token, text(PARADIS_TAB_ID_ARGUMENT) ?? null, text('url') ?? null, text('label') ?? null],
+					failureLabel: name,
+					failureMessage: 'Failed to reattach a browser tab in Para Code.',
+				}, signal);
+				if (!call.ok) {
+					return this._toolError(call.error);
+				}
+				const result = call.value;
+				if (!result.ok) {
+					switch (result.reason) {
+						case 'paneUnresolved':
+							return this._toolError(this._agentTabFailureMessage('paneUnresolved'));
+						case 'nothingToReattach':
+							return this._toolError('There is no tab to reattach: none of the tabs this terminal pane opened before Para Code restarted is still open (closed tabs, and tabs left in a space that was not on screen, do not come back). Call list_browser_tabs, and open_browser_tab to open a new one.');
+						case 'noMatch':
+							return this._toolError(`None of the ${result.remembered ?? 0} tab(s) this terminal pane opened before Para Code restarted matches. Call reattach_browser_tab with no arguments to take the one you used last, or pass tab_id, url (the start of the page URL) or label (the label you gave open_browser_tab).`);
+						case 'taken':
+							return this._toolError('That tab is now used by another terminal pane or shared by the user, so it cannot be reattached. Call list_browser_tabs, or open_browser_tab to open a new one.');
+						case 'missing':
+							return this._toolError('That tab is no longer open. Call open_browser_tab to open a new one.');
+						case 'moved':
+							return this._toolError('That tab now shows another site than when this terminal pane last used it, so Para Code does not reattach it (the user may be using it). Open a new tab with open_browser_tab.');
+						case 'revoked':
+							return this._toolError('The user stopped sharing that tab with this terminal pane, so it cannot be reattached. Ask the user to share it again if you need it.');
+						case 'limit':
+							return this._toolError(`This terminal pane already has ${PARADIS_AGENT_TAB_LIMIT} tabs of its own open. Close the ones you no longer need with close_browser_tab, then call reattach_browser_tab again.`);
+					}
+				}
+				const tabId = result.tab.tabId;
+				if (!result.bound || !this._selectTab(token, tabId)) {
+					return this._toolError(`PARA_BROWSER_RETRYABLE: Para Code reattached tab ${tabId} to this terminal pane but could not make it usable yet. Call select_browser_tab with tab_id "${tabId}".`);
+				}
+				const which = result.matches > 1 ? ` ${result.matches} tabs matched; this is the one you used last.` : '';
+				const described = `tab ${tabId} (${result.tab.url || 'about:blank'}${result.tab.label ? `, label "${result.tab.label}"` : ''})`;
+				const head = result.alreadyOwned ? `Para Code had already given ${described} back to this terminal pane after the restart.` : `Reattached ${described} to this terminal pane.`;
+				return this._toolText(`${head} It is now this pane's current tab: the browser tools act on it when you omit tab_id, and the same tab_id works as before.${which}`);
 			}
 			case 'request_browser_page': {
 				if (!text('reason')?.trim()) {
