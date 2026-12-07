@@ -11,6 +11,7 @@ import {
 	botSendConfirmedChange,
 	botAskFor,
 	botChatAgentMessages,
+	botChatFollow,
 	botChatAnswerRequest,
 	botChatCardKey,
 	botChatHasNewBelow,
@@ -253,24 +254,47 @@ describe('Bot の会話', () => {
 			{ rev: 11, role: 'tool' as const, kind: 'tool_result', text: '{ "messages": [] }' },
 			{ rev: 12, role: 'assistant' as const, kind: 'text', text: '| a | b |\n|---|---|\n| 1 | 2 |', cut: true as const },
 			{ rev: 13, role: 'assistant' as const, kind: 'mystery', text: '知らない種類' },
+			{ rev: 14, role: 'assistant' as const, kind: 'question', text: 'どちらにしますか?' },
+			{ rev: 15, role: 'assistant' as const, kind: 'tool_use', tool: 'web_search', text: '下北沢 天気' },
+			{ rev: 16, role: 'tool' as const, kind: 'tool_result', text: '検索結果' },
 		];
 		const converted = botChatAgentMessages(messages);
 		const rows = buildChatRows(converted);
 		// 読み直し: 中身の同じ発言は前の写しを使い回し、変わった発言だけ作り直す
-		const again = botChatAgentMessages([...messages.slice(0, 6), { ...messages[6]!, text: '書き換わった' }], new Map(converted.map(message => [message.rev, message])));
+		const again = botChatAgentMessages([...messages.slice(0, 6), { ...messages[6]!, text: '書き換わった' }, ...messages.slice(7)], new Map(converted.map(message => [message.rev, message])));
 		expect({
 			rows: rows.map(row => row.type === 'group' ? `group ${row.msgs.map(message => message.rev).join(',')}` : row.type === 'msg' ? `msg ${row.m.rev} ${row.m.kind}` : row.type),
+			web: rows.filter(row => row.type === 'web').map(row => row.type === 'web' ? row.msgs.map(message => message.rev) : []),
 			cut: converted[5]?.truncated,
 			error: converted[2]?.isError,
 			reused: again.slice(0, 6).every((message, index) => message === converted[index]),
 			rebuilt: again[6] !== converted[6] && again[6]?.text,
 		}).toEqual({
-			rows: ['group 7,8,9,10,11', 'msg 12 text', 'msg 13 text'],
+			rows: ['group 7,8,9,10,11', 'msg 12 text', 'msg 13 text', 'msg 14 text', 'web'],
 			cut: undefined,
 			error: true,
 			reused: true,
 			rebuilt: '書き換わった',
+			web: [[15, 16]],
 		});
+	});
+
+	test('会話タブは、伸びる前に一番下に居て新しいものが来たときだけ追い、ツールの行を開いて伸びただけなら追わない', () => {
+		// 一覧の高さ 500、一番下（offset 500 = 内容 1000 - 500）に居る
+		const base = { followNext: false, offsetY: 500, viewHeight: 500, previousContentHeight: 1000, contentHeight: 1400, keyChanged: false, sinceFollowMs: 10_000 };
+		expect([
+			botChatFollow({ ...base, keyChanged: true }),
+			botChatFollow(base),
+			botChatFollow({ ...base, sinceFollowMs: 100 }),
+			botChatFollow({ ...base, offsetY: 0, keyChanged: true }),
+			botChatFollow({ ...base, offsetY: 0, followNext: true }),
+		]).toEqual([
+			{ follow: true, atBottom: true },
+			{ follow: false, atBottom: false },
+			{ follow: true, atBottom: true },
+			{ follow: false, atBottom: false },
+			{ follow: true, atBottom: true },
+		]);
 	});
 
 	test('ペインは botId で探し、下書きは書きかけの後ろへ空行を挟んで足す', () => {

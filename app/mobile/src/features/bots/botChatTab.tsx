@@ -14,11 +14,11 @@ import { colors, radius, space, type } from '../../theme.js';
 import type { AgentChatMessage } from '../../store.js';
 import { EmptyState, Icon, iconSize, useThemeColors } from '../../ui/index.js';
 import { ChatRowView } from '../session/chatItems.js';
-import { buildChatRows, chatRowKey } from '../session/chatRows.js';
+import { buildChatRows, chatRowKey, type ChatRow } from '../session/chatRows.js';
 import { BotChatCardView } from './botChatCard.js';
 import { BotFace } from './botFace.js';
 import { useBotConversation } from './botConversation.js';
-import { botChatAgentMessages, botChatCardKey, botChatHasNewBelow, botFaceState, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type MobileBot } from './bots.js';
+import { botChatAgentMessages, botChatCardKey, botChatFollow, botChatHasNewBelow, botFaceState, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type MobileBot } from './bots.js';
 import { botKey, refreshBotChat, sendBotChat, useBotPages } from './botStore.js';
 
 /** 作業中・送った直後に会話を読み直す間隔。 */
@@ -176,23 +176,45 @@ export function BotChatTab({ pcId, bot, active, connected, cards, statusKnown }:
 	const place = cardWaiting ? '答えを待っています。下のカードで答えてください'
 		: waitsForAnswer ? '許可や質問の答えを待っています。セッションの画面か PC で答えてください'
 			: chat !== undefined ? botChatPlaceLine(chat.kind) : undefined;
+	const lastRev = chat?.messages.at(-1)?.rev;
+	// 一番下に居ても、追いかけるのは発言・送った印・カードが増えた・替わったときだけ（botChatFollow）。ツールの行を開いて
+	// 伸びただけなら位置を保つ（開いた行が上へ逃げない）
+	const followKey = `${lastRev}:${pending?.at}:${card !== undefined ? botChatCardKey(card) : ''}`;
+	const followedKey = useRef<string | undefined>(undefined);
+	const followedAt = useRef(0);
+	const viewHeight = useRef(0);
+	// 一番下かを、内容が伸びたときにも測り直すための最後の位置と高さ
+	const scrollY = useRef(0);
+	const contentHeight = useRef(0);
 	const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+		scrollY.current = contentOffset.y;
 		atBottom.current = botChatNearBottom({ offsetY: contentOffset.y, viewHeight: layoutMeasurement.height, contentHeight: contentSize.height });
 		if (atBottom.current) {
 			seenRev.current = chat?.messages.at(-1)?.rev;
+			followedKey.current = followKey;
 			setNewBelow(false);
 		}
 	};
-	const lastRev = chat?.messages.at(-1)?.rev;
-	// 一番下に居ても、追いかけるのは発言・送った印・カードが増えた・替わったときだけ。ツールの行を開いて伸びただけなら位置を保つ
-	// （開いた行が上へ逃げない）
-	const followKey = `${lastRev}:${pending?.at}:${card !== undefined ? botChatCardKey(card) : ''}`;
-	const followedKey = useRef<string | undefined>(undefined);
-	const onContentSizeChange = () => {
-		// 初めて読んだとき・自分が送った直後・一番下に居るときだけ一番下へ送る。上を読んでいるときは位置を保つ
-		if (followNext.current || (atBottom.current && followedKey.current !== followKey)) {
+	const onContentSizeChange = (_width: number, height: number) => {
+		const previousContentHeight = contentHeight.current;
+		contentHeight.current = height;
+		// 初めて読んだとき・自分が送った直後・一番下に居て新しいものが来たときだけ一番下へ送る。上を読んでいるときは位置を保つ
+		const decision = botChatFollow({
+			followNext: followNext.current,
+			offsetY: scrollY.current,
+			viewHeight: viewHeight.current,
+			previousContentHeight,
+			contentHeight: height,
+			keyChanged: followedKey.current !== followKey,
+			sinceFollowMs: Date.now() - followedAt.current,
+		});
+		atBottom.current = decision.atBottom;
+		if (decision.follow) {
 			followNext.current = false;
+			if (followedKey.current !== followKey) {
+				followedAt.current = Date.now();
+			}
 			followedKey.current = followKey;
 			seenRev.current = lastRev;
 			scroll.current?.scrollToEnd({ animated: false });
@@ -205,7 +227,6 @@ export function BotChatTab({ pcId, bot, active, connected, cards, statusKnown }:
 	// onContentSizeChange は走らない。縮んだときに、一番下に居た・カードの入力欄で書こうとしている（下の入力欄に
 	// フォーカスが無いのにキーボードが出た。会話タブで文を書けるのはこの 2 つだけ）なら一番下へ送り、書いている欄を
 	// キーボードと下の入力欄の上に出す
-	const viewHeight = useRef(0);
 	const onListLayout = (event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		const shrank = height < viewHeight.current;
@@ -215,6 +236,7 @@ export function BotChatTab({ pcId, bot, active, connected, cards, statusKnown }:
 		}
 	};
 	const toBottom = () => {
+		followedKey.current = followKey;
 		setNewBelow(false);
 		scroll.current?.scrollToEnd({ animated: true });
 	};
@@ -257,7 +279,7 @@ export function BotChatTab({ pcId, bot, active, connected, cards, statusKnown }:
 							{rows.map(row => (
 								<View key={chatRowKey(row, bot.id)}>
 									<ChatRowView row={row} terminalKey="" allToolsOpen={false} />
-									{row.type === 'msg' && cutRevs.has(row.m.rev) ? <Text style={[styles.cut, styles.inset]}>長いので途中までです</Text> : null}
+									{botChatRowRevs(row).some(rev => cutRevs.has(rev)) ? <Text style={[styles.cut, styles.inset]}>長いので途中までです</Text> : null}
 								</View>
 							))}
 							{pending !== undefined ? (
@@ -313,6 +335,18 @@ export function BotChatTab({ pcId, bot, active, connected, cards, statusKnown }:
 			</View>
 		</View>
 	);
+}
+
+/** 行に入っている発言の rev（切れた発言を含む行に「長いので途中までです」を出す）。 */
+function botChatRowRevs(row: ChatRow): readonly number[] {
+	switch (row.type) {
+		case 'msg':
+		case 'question': return [row.m.rev];
+		case 'group':
+		case 'web':
+		case 'questionGroup': return row.msgs.map(message => message.rev);
+		default: return [];
+	}
 }
 
 /** 上の帯の顔の大きさ（小道具まで出す大きさ。PC の Bot のページの帯の顔より、スマホでは一回り大きく）。 */

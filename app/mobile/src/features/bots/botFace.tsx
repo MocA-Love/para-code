@@ -186,7 +186,7 @@ function useFaceLoop(enabled: boolean, periodMs: number, delayMs: number, easing
 		if (!enabled) {
 			return undefined;
 		}
-		const loop = Animated.loop(Animated.timing(value, { toValue: 1, duration: periodMs, easing, useNativeDriver: true }));
+		const loop = Animated.loop(Animated.timing(value, { toValue: 1, duration: periodMs, easing, isInteraction: false, useNativeDriver: true }));
 		const timer = setTimeout(() => loop.start(), delayMs % periodMs);
 		return () => {
 			clearTimeout(timer);
@@ -198,6 +198,7 @@ function useFaceLoop(enabled: boolean, periodMs: number, delayMs: number, easing
 
 const SMOOTH = Easing.inOut(Easing.sin);
 const LINEAR = Easing.linear;
+const DRIP = Easing.in(Easing.quad);
 
 /**
  * 動く顔。体（目ごと）・目の向き・まばたき・小道具を別々の層（`Animated.View` の中の `Svg`）に描き、層ごとに動かす
@@ -217,7 +218,7 @@ function AnimatedBotFace({ fill, shape, size, state, phaseKey }: { fill: string;
 	const bodyLoop = useFaceLoop(motion.body !== undefined, motion.body?.periodMs ?? 1_000, phase, motion.body?.kind === 'hop' ? LINEAR : SMOOTH);
 	const eyesLoop = useFaceLoop(motion.eyes !== undefined, motion.eyes?.periodMs ?? 1_000, phase, SMOOTH);
 	const blinkLoop = useFaceLoop(motion.blinkMs !== undefined, motion.blinkMs ?? 1_000, phase, LINEAR);
-	const propLoop = useFaceLoop(motion.prop !== undefined && motion.prop.kind !== 'dots', motion.prop?.periodMs ?? 1_000, phase, motion.prop?.kind === 'drip' ? Easing.in(Easing.quad) : SMOOTH);
+	const propLoop = useFaceLoop(motion.prop !== undefined && motion.prop.kind !== 'dots', motion.prop?.periodMs ?? 1_000, phase, motion.prop?.kind === 'drip' ? DRIP : SMOOTH);
 	const dots = motion.prop?.kind === 'dots';
 	const dot0 = useFaceLoop(dots, 1_000, phase, SMOOTH);
 	const dot1 = useFaceLoop(dots, 1_000, phase + 200, SMOOTH);
