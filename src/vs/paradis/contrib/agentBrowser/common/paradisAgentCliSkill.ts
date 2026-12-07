@@ -111,6 +111,12 @@ export const PARADIS_AGENT_CLI_SKILL_CONTENT = [
 	'- `set_request_rules`・`set_extra_http_headers`・`set_http_credentials` は、`para browser open --private` で開いた自分だけのタブでしか使えません。',
 	'- 真偽値のフラグは、`--auto-stop false` か `--no-auto-stop` の形で切ります。',
 	'',
+	'## 繋がらないとき',
+	'',
+	'- 終了コード 3: `para` は Para Code を待ってから諦めています。再起動・更新の途中なら、終わってから同じコマンドを打ち直します。Para Code を自分で起動・終了・再起動しません。「does not know this terminal」と出たら、新しいターミナルを利用者に頼みます。「may or may not have happened」と出たら、打ち直す前にページなどの状態を確かめます。',
+	'- 終了コード 4: サンドボックスが接続を止めました。同じコマンドを、サンドボックスの外で（権限を上げて）打ち直します。Codex では `para` を単独のコマンドとして打ちます（`cd` や `&&`、パイプの後ろに置かない）。',
+	'- `para` は、このターミナルのシェルから直接打ちます。tmux・screen・コンテナの中からは、多くのコマンド（読むだけのものも含む）が断られます。',
+	'',
 	`<!-- ${PARADIS_AGENT_CLI_MANAGED_MARK}（設定 "${PARADIS_AGENT_CLI_ENABLED_SETTING}"）。Para Code がこのファイルを書き直し、設定をオフにすると消します。自分の版を残すには、この行を消してください。 -->`,
 	'',
 ].join('\n');
