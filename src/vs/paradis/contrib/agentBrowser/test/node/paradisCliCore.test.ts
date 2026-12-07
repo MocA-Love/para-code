@@ -56,6 +56,11 @@ const CHECKED_CATALOG: IParadisCliCatalog = paradisBuildCliCatalog([
 ], []);
 const checkedCommand = (tool: string) => CHECKED_CATALOG.commands.find(candidate => candidate.tool === tool)!;
 
+/** 型を選べる引数（wait_for の text: 文字 1 つか、文字の並び）。ほかのテストの品書きには足さない。 */
+const ANY_OF_CATALOG: IParadisCliCatalog = paradisBuildCliCatalog([
+	{ name: 'wait_for', description: 'Wait for text.', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { text: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'array', items: { type: 'string' }, minItems: 1 }] } }, required: ['text'] } },
+], []);
+
 suite('paradisCliCore', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
@@ -384,6 +389,27 @@ suite('paradisCliCore', () => {
 		});
 	});
 
+	test('an argument that takes one string or a list (wait_for text) takes a plain string, and JSON only when it looks like JSON', () => {
+		const waitFor = ANY_OF_CATALOG.commands.find(candidate => candidate.tool === 'wait_for')!;
+		const parse = (...argv: string[]) => paradisCliParseFlags(argv, waitFor).args;
+		assert.deepStrictEqual({
+			plain: parse('--text', 'Saved'),
+			spaces: parse('--text', 'Saved to disk'),
+			list: parse('--text', '["Saved","Done"]'),
+			brokenJson: parse('--text', '[Saved'),
+			viaJson: parse('--json', '{"text":["a"]}'),
+			help: paradisCliHelpCommand(waitFor).split('\n').find(line => line.startsWith('  --text')),
+		}, {
+			plain: { text: 'Saved' },
+			spaces: { text: 'Saved to disk' },
+			list: { text: ['Saved', 'Done'] },
+			// [ で始まっても JSON でなければ、そのまま文字として渡す
+			brokenJson: { text: '[Saved' },
+			viaJson: { text: ['a'] },
+			help: '  --text <string|JSON array>  (required)',
+		});
+	});
+
 	test('a reader that closes the output early (para ... | head -1) ends the command quietly', async () => {
 		const closed = new Writable({ write: (_chunk, _encoding, callback) => callback(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })) });
 		paradisCliIgnoreClosedOutput(closed);
@@ -585,6 +611,7 @@ suite('paradisCliCore', () => {
 		const usage = await run('browser', 'click-by');
 		const wrongGroup = await run('browser', 'list-terminals');
 		const unknownGroup = await run('nothing', 'here');
+		const typo = await run('browser', 'clik-by');
 		const status = await run('status');
 		const savedDefault = /\[image saved: (.*)\]/.exec(shot.out)?.[1] ?? '';
 
@@ -603,8 +630,9 @@ suite('paradisCliCore', () => {
 			usage: [usage.code, usage.err.split('. ')[0]],
 			wrongGroup: [wrongGroup.code, wrongGroup.err.trim()],
 			unknownGroup: [unknownGroup.code, unknownGroup.err.split('. ')[0]],
+			typo: [typo.code, typo.err.trim()],
 			status: [status.code, /^Para Code answers \(\d+ ms\)\.\n$/.test(status.out)],
-			// 品書きはホームに控える。聞き直すのは、控えに無いコマンド・分野を探したとき（2 回）だけ。トークンは Bearer で送り、控えには入れない
+			// 品書きはホームに控える。聞き直すのは、控えに無いコマンド・分野を探したとき（3 回）だけ。トークンは Bearer で送り、控えには入れない
 			catalogRequests: requests.filter(request => request.method === PARADIS_CLI_CATALOG_METHOD).length,
 			tokens: [...new Set(requests.map(request => request.token))],
 			cacheHasToken: fs.readdirSync(join(root, 'home', '.para-code', 'cli-cache')).some(name => fs.readFileSync(join(root, 'home', '.para-code', 'cli-cache', name), 'utf8').includes('pane-token')),
@@ -624,8 +652,10 @@ suite('paradisCliCore', () => {
 			usage: [2, 'para: Missing --role'],
 			wrongGroup: [2, 'para: "list-terminals" is in the group terminal: para terminal list-terminals.'],
 			unknownGroup: [2, 'para: Unknown group "nothing"'],
+			// 打ち間違いには、近い名前を候補に出す
+			typo: [2, 'para: Unknown command "para browser clik-by". Did you mean: click-by? Run para help browser.'],
 			status: [0, true],
-			catalogRequests: 3,
+			catalogRequests: 4,
 			tokens: ['Bearer pane-token'],
 			cacheHasToken: false,
 			conversation: [32],

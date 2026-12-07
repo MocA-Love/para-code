@@ -44,6 +44,16 @@ function paraCodeWatchDialog(pptrPage) {
     });
     return { opened, dispose: () => pptrPage.off('dialog', listener) };
 }
+// PARA-PATCH (Para Code): forget a mouse button puppeteer still thinks is pressed (a release that timed out). Never
+// throws and gives up after 2 s, since the page may still be blocked.
+async function paraCodeResetMouse(pptrPage) {
+    try {
+        await Promise.race([pptrPage.mouse.reset(), new Promise(resolve => setTimeout(resolve, 2000))]);
+    }
+    catch {
+        // The page is gone or still blocked; the next action reports it.
+    }
+}
 async function selectNativeSelectOption(handle) {
     const selectHandle = await handle.evaluateHandle(node => {
         if (!(node instanceof HTMLOptionElement)) {
@@ -158,11 +168,35 @@ export const clickAt = definePageTool({
     verifyFilesSchema: [],
     handler: async (request, response) => {
         const page = request.page;
-        const result = await page.waitForEventsAfterAction(async () => {
-            await page.pptrPage.mouse.click(request.params.x, request.params.y, {
-                count: request.params.dblClick ? 2 : 1,
+        // PARA-PATCH (Para Code): like click, return at once when the click opens alert() / confirm() / prompt(). Before,
+        // the release timed out after ~10 s and puppeteer kept the left button pressed, so every later drag on the page
+        // failed with "'left' is already pressed" (even after a reload). See NOTES.md "vendored chrome-devtools-mcp への変更".
+        const paraCodeDialog = paraCodeWatchDialog(page.pptrPage);
+        let result;
+        try {
+            result = await page.waitForEventsAfterAction(async () => {
+                const clicking = page.pptrPage.mouse.click(request.params.x, request.params.y, {
+                    count: request.params.dblClick ? 2 : 1,
+                });
+                if (await Promise.race([clicking.then(() => false), paraCodeDialog.opened])) {
+                    // The release is acknowledged only after the dialog is answered; the mouse state settles then.
+                    clicking.catch(() => paraCodeResetMouse(page.pptrPage));
+                    throw new ParaCodeDialogOpened();
+                }
             });
-        });
+        }
+        catch (error) {
+            if (error instanceof ParaCodeDialogOpened) {
+                response.appendResponseLine(`${request.params.dblClick ? 'Double clicked' : 'Clicked'} at the coordinates, and the click opened a JavaScript dialog, so the page waits for an answer. Answer it with handle_dialog before anything else on this page.`);
+                return;
+            }
+            // A press whose release never went out must not stay pressed for the next drag or click.
+            await paraCodeResetMouse(page.pptrPage);
+            throw error;
+        }
+        finally {
+            paraCodeDialog.dispose();
+        }
         response.appendResponseLine(request.params.dblClick
             ? `Successfully double clicked at the coordinates`
             : `Successfully clicked at the coordinates`);
@@ -358,11 +392,25 @@ export const drag = definePageTool({
         const fromHandle = await request.page.getElementByUid(request.params.from_uid);
         const toHandle = await request.page.getElementByUid(request.params.to_uid);
         try {
-            const result = await request.page.waitForEventsAfterAction(async () => {
+            const dragOnce = () => request.page.waitForEventsAfterAction(async () => {
                 await fromHandle.drag(toHandle);
                 await new Promise(resolve => setTimeout(resolve, 50));
                 await toHandle.drop(fromHandle);
             });
+            let result;
+            try {
+                result = await dragOnce();
+            }
+            catch (error) {
+                // PARA-PATCH (Para Code): an earlier action whose release timed out (a click that opened a dialog) can
+                // leave puppeteer's left button pressed. Release it once and drag again instead of failing every drag on
+                // the page with "'left' is already pressed". See NOTES.md "vendored chrome-devtools-mcp への変更".
+                if (!(error instanceof Error) || !/is already pressed/.test(error.message)) {
+                    throw error;
+                }
+                await paraCodeResetMouse(request.page.pptrPage);
+                result = await dragOnce();
+            }
             response.appendResponseLine(`Successfully dragged an element`);
             response.attachWaitForResult(result);
             if (request.params.includeSnapshot) {
