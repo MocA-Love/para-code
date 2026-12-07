@@ -74,8 +74,8 @@ import { ParadisRemoteAgentTunnels } from './paradisRemoteAgentTunnel.js';
 import { ParadisLocalVoicePlayer } from './paradisLocalVoicePlayer.js';
 import { paradisReceiveRemoteVoice, paradisSendVoiceIngressUnavailable, paradisSendVoiceTicketRejected } from './paradisRemoteVoiceIngress.js';
 import { paradisArmRequestBodyTimeout, paradisConfigureMcpHttpServer } from './paradisHttpRequestTimeouts.js';
-import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER } from '../common/paradisAgentGateway.js';
-import { paradisWaitForUnsyncedPane } from './paradisUnsyncedPaneWait.js';
+import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../common/paradisAgentGateway.js';
+import { PARADIS_UNSYNCED_PANE_WAIT_LIMIT_MS, paradisWaitForUnsyncedPane } from './paradisUnsyncedPaneWait.js';
 import { ParadisReturnTunnelLedger } from './paradisReturnTunnelLedger.js';
 import { IParadisLocalVoiceOutput } from '../../notifications/common/paradisVoiceIngest.js';
 import { PARADIS_MOBILE_VOICE_TICKET_RELEASE_PATH, PARADIS_REMOTE_VOICE_LOCAL_PLAYBACK_SETTING, PARADIS_REMOTE_VOICE_STREAM_INGRESS, paradisRemoteVoiceLocalPlaybackEnabled } from '../common/paradisRemoteVoice.js';
@@ -4412,11 +4412,14 @@ export class ParadisAgentBrowserService extends Disposable {
 				res.end(JSON.stringify({ error: 'Pane not synced yet.' }));
 				return;
 			}
-			// 待ちは受け口の枠（_reserveIngressRequest）を使わない。相手が切れたらやめる
+			// 待ちは受け口の枠（_reserveIngressRequest）を使わない。相手が切れたらやめる。`para` は自分が待てる残りの秒数を
+			// 添えるので、それより長くは抱えない（合計の待ちを、エージェントのシェルの制限より短く保つ）
+			const callerWaitSeconds = Number(req.headers[PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER]);
 			ingressLease = await paradisWaitForUnsyncedPane(
 				() => this.captureIngressLease(requestedToken),
 				() => this._isHookTokenPossiblyUnsynced(requestedToken),
 				() => res.destroyed || req.socket.destroyed,
+				Number.isFinite(callerWaitSeconds) && callerWaitSeconds > 0 ? Math.min(PARADIS_UNSYNCED_PANE_WAIT_LIMIT_MS, callerWaitSeconds * 1000) : PARADIS_UNSYNCED_PANE_WAIT_LIMIT_MS,
 			);
 		}
 		if (ingressLease === undefined) {

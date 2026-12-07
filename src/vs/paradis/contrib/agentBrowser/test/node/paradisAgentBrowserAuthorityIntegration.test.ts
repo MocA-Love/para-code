@@ -8,7 +8,7 @@
 import assert from 'assert';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
-import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER } from '../../common/paradisAgentGateway.js';
+import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { IParadisExactBrowserViewDescriptor, PARADIS_PANE_TOKEN_ENV_VAR, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent } from '../../common/paradisAgentBrowser.js';
@@ -2079,19 +2079,23 @@ suite('ParadisAgentBrowser authority integration', () => {
 			};
 			return () => headers;
 		};
-		// 本体の待ち（25 秒）は飛ばす: 入口では「同期前かも」、待つ間は「もう来ない」、答える時はまた「同期前かも」
-		let checks = 0;
-		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => ++checks !== 2);
+		// 本体の待ち（25 秒）は飛ばす。待ちは捨て、入口と答える時に「同期前かも」と言わせる
+		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => true);
+		const stillSyncingRequest = mcpRequest('late');
+		// para は自分が待てる残りの秒数を添える。本体はそれより長く抱えない（ここでは 1 秒）
+		stillSyncingRequest.headers[PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER] = '1';
+		const startedAt = Date.now();
 		const stillSyncing = new TestResponse();
 		const stillSyncingHeaders = capture(stillSyncing);
-		await handleRequest(mcpRequest('late'), stillSyncing);
+		await handleRequest(stillSyncingRequest, stillSyncing);
+		const heldMs = Date.now() - startedAt;
 		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => false);
 		const unknown = new TestResponse();
 		const unknownHeaders = capture(unknown);
 		await handleRequest(mcpRequest('stranger'), unknown);
 		assert.deepStrictEqual(
-			{ stillSyncing: [stillSyncing.statusCode, stillSyncingHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]], unknown: [unknown.statusCode, unknownHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]] },
-			{ stillSyncing: [404, '1'], unknown: [404, undefined] },
+			{ stillSyncing: [stillSyncing.statusCode, stillSyncingHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER], heldMs >= 900 && heldMs < 5_000], unknown: [unknown.statusCode, unknownHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]] },
+			{ stillSyncing: [404, '1', true], unknown: [404, undefined] },
 		);
 		fixture.service.dispose();
 	});

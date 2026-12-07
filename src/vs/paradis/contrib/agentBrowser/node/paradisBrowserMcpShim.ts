@@ -49,11 +49,11 @@ const OUTSIDE_PANE_MESSAGE =
 	`the specific pane its agent CLI runs in. Re-launch your agent CLI from a terminal inside Para Code ` +
 	`to use this tool, or simply continue working without this MCP server.`;
 
-// PARA-CODE: このシムは呼び出しのたびにポートファイルを読み直すので、Para Code の再起動の後もエージェントの CLI を
+// このシムは呼び出しのたびにポートファイルを読み直すので、Para Code の再起動の後もエージェントの CLI を
 // 起動し直す必要はない（以前の文言は起動し直しを求めていた）。
 const NO_SERVER_MESSAGE =
 	`This tool is unavailable right now because Para Code is not running, or is restarting (its MCP port ` +
-	`file could not be read, or the process that wrote it has ended). If the user is restarting or updating ` +
+	`file could not be read, or names a Para Code process that has ended). If the user is restarting or updating ` +
 	`Para Code, call the tool again after it has started; you do not need to re-launch your agent CLI. If ` +
 	`Para Code was closed, ask the user to start it. Do not start or restart Para Code yourself.`;
 

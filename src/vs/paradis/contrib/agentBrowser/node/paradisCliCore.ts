@@ -113,10 +113,7 @@ export function paradisCliProcessAlive(pid: number): boolean {
 
 export interface IParadisCliEndpointSearch {
 	readonly endpoints: IParadisCliEndpoint[];
-	/**
-	 * 直結のポートファイルはあるが、書いたプロセスがもう居ない（Para Code が終わった・再起動の途中）。その番号には
-	 * 送らない（別のプロセスがその番号を使っていても、ペインのトークンを渡さない）。
-	 */
+	/** 直結のポートファイルはあるが、書いたプロセスが見えない（Para Code が終わった・再起動の途中。案内の文に使う）。 */
 	readonly ended: boolean;
 }
 
@@ -145,10 +142,12 @@ export async function paradisCliFindEndpoints(portFile: string | undefined, isAl
 			endpoints.push({ port: gateway.port, gateway: true });
 		}
 	}
-	// Para Code は終わるときにポートファイルを消さない。書いたプロセスが居なければ、再起動の途中か終わっている
+	// Para Code は終わるときにポートファイルを消さない。書いたプロセスが居なければ、再起動の途中か終わっている。
+	// それでも番号は試す（PID の名前空間が別のサンドボックスでは、生きている shared process も居ないように見える）。
+	// 居ないことは、つながらなかったときの案内の文に使う
 	const direct = await readPort(portFile);
 	const ended = direct?.pid !== undefined && !isAlive(direct.pid);
-	if (direct !== undefined && !ended) {
+	if (direct !== undefined) {
 		endpoints.push({ port: direct.port, gateway: false });
 	}
 	return { endpoints, ended };
@@ -307,16 +306,16 @@ export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string,
 	let reason = '';
 	for (let attempt = 0; ; attempt++) {
 		const { endpoints, ended } = await paradisCliFindEndpoints(runtime.env[PARADIS_CLI_PORT_FILE_ENV], runtime.isProcessAlive);
+		const notRunning = 'Para Code is not running: it was closed, or it is restarting';
 		if (endpoints.length === 0) {
-			reason = !runtime.env[PARADIS_CLI_PORT_FILE_ENV]
-				? `${PARADIS_CLI_PORT_FILE_ENV} is not set`
-				: ended ? 'Para Code is not running: it was closed, or it is restarting' : 'the Para Code port file has no port yet';
+			reason = !runtime.env[PARADIS_CLI_PORT_FILE_ENV] ? `${PARADIS_CLI_PORT_FILE_ENV} is not set` : 'the Para Code port file has no port yet';
 		}
 		let short = false;
 		for (const endpoint of endpoints) {
 			// 受け口には、自分が待てる残りの時間を伝える（受け口の既定の 120 秒より先に答えてもらう）
 			const remainingSeconds = Math.max(1, Math.ceil((deadline - now()) / 1000));
-			const result = await post(endpoint, token, body, endpoint.gateway ? { [PARADIS_CLI_GATEWAY_WAIT_HEADER]: String(remainingSeconds) } : {});
+			// 直結にも添える（本体は、まだ戻っていないペインの要求をこの秒数より長く抱えない）
+			const result = await post(endpoint, token, body, { [PARADIS_CLI_GATEWAY_WAIT_HEADER]: String(remainingSeconds) });
 			const verdict = paradisCliVerdict(result, endpoint, readOnly);
 			if (verdict.action === 'done') {
 				let parsed: { readonly result?: unknown; readonly error?: { readonly message?: unknown; readonly code?: unknown } };
@@ -342,7 +341,8 @@ export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string,
 			if (verdict.action === 'fail') {
 				throw new ParadisCliUnavailableError(verdict.message);
 			}
-			reason = verdict.reason;
+			// 書いたプロセスが居ない番号につながらなかった: 再起動の途中か、終わっている
+			reason = ended && !endpoint.gateway && result.kind === 'not-sent' ? notRunning : verdict.reason;
 			if (verdict.action === 'retry') {
 				short = verdict.short === true;
 				break;
