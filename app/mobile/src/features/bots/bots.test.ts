@@ -10,6 +10,7 @@ import {
 	botFaceState,
 	botSendConfirmedChange,
 	botAskFor,
+	botChatAgentMessages,
 	botChatAnswerRequest,
 	botChatCardKey,
 	botChatHasNewBelow,
@@ -45,6 +46,7 @@ import {
 	type BotChanges,
 	type MobileBot,
 } from './bots.js';
+import { buildChatRows } from '../session/chatRows.js';
 
 const bot = (id: string, patch: Partial<MobileBot> = {}): MobileBot => ({
 	id, name: id, agent: 'claude', faceColor: 'blue', faceShape: 'circle', paused: false, pinned: false,
@@ -242,6 +244,35 @@ describe('確認のシート', () => {
 });
 
 describe('Bot の会話', () => {
+	test('会話タブの発言はエージェントの会話の行に写し、ツールはまとめて 1 行にする（切れた印は全文の取り寄せにしない）', () => {
+		const messages = [
+			{ rev: 7, role: 'tool' as const, kind: 'tool_result', text: '{ "status": "working" }' },
+			{ rev: 8, role: 'assistant' as const, kind: 'tool_use', tool: 'mcp__para-browser__bot_item_update', text: '{"number":4}' },
+			{ rev: 9, role: 'tool' as const, kind: 'tool_result', text: '{ "status": "done" }', isError: true as const },
+			{ rev: 10, role: 'assistant' as const, kind: 'tool_use', tool: 'mcp__para-browser__bot_inbox', text: '{}' },
+			{ rev: 11, role: 'tool' as const, kind: 'tool_result', text: '{ "messages": [] }' },
+			{ rev: 12, role: 'assistant' as const, kind: 'text', text: '| a | b |\n|---|---|\n| 1 | 2 |', cut: true as const },
+			{ rev: 13, role: 'assistant' as const, kind: 'mystery', text: '知らない種類' },
+		];
+		const converted = botChatAgentMessages(messages);
+		const rows = buildChatRows(converted);
+		// 読み直し: 中身の同じ発言は前の写しを使い回し、変わった発言だけ作り直す
+		const again = botChatAgentMessages([...messages.slice(0, 6), { ...messages[6]!, text: '書き換わった' }], new Map(converted.map(message => [message.rev, message])));
+		expect({
+			rows: rows.map(row => row.type === 'group' ? `group ${row.msgs.map(message => message.rev).join(',')}` : row.type === 'msg' ? `msg ${row.m.rev} ${row.m.kind}` : row.type),
+			cut: converted[5]?.truncated,
+			error: converted[2]?.isError,
+			reused: again.slice(0, 6).every((message, index) => message === converted[index]),
+			rebuilt: again[6] !== converted[6] && again[6]?.text,
+		}).toEqual({
+			rows: ['group 7,8,9,10,11', 'msg 12 text', 'msg 13 text'],
+			cut: undefined,
+			error: true,
+			reused: true,
+			rebuilt: '書き換わった',
+		});
+	});
+
 	test('ペインは botId で探し、下書きは書きかけの後ろへ空行を挟んで足す', () => {
 		const terminals = [{ terminalKey: 't1', id: 1, windowId: 1, rendererGeneration: 1, title: 'a' }, { terminalKey: 't2', id: 2, windowId: 1, rendererGeneration: 1, title: 'b', botId: 'b' }];
 		expect({

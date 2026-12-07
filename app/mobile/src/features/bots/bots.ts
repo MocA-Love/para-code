@@ -735,6 +735,36 @@ export function parseBotChatReply(value: unknown): BotChat | undefined {
 	return { kind, messages, truncated: input.truncated === true, unreadable: input.unreadable === true, ...(card !== undefined ? { card } : {}) };
 }
 
+const AGENT_CHAT_KINDS: readonly AgentChatMessage['kind'][] = ['text', 'thinking', 'tool_use', 'tool_result', 'question', 'peer_message'];
+
+/**
+ * 会話タブの発言を、エージェントの会話の画面の行（`buildChatRows` と `ChatRowView`）が読む形にする。PC の
+ * `IParadisMobileBotChatMessage` はエージェントの会話の発言から作ったものなので、種類はそのまま写す（知らない種類は本文として出す）。
+ *
+ * - `cut` は `truncated` に写さない。全文の取り寄せはターミナルの会話の rev で引くので、Bot の会話では別の本文を取り寄せてしまう
+ *   （切れた印は会話タブが自分で出す）
+ * - `previous`（前に作った写し）に同じ rev・同じ中身の写しがあれば、それを使い回す。行の部品は発言のオブジェクトが同じかで
+ *   描き直しを省くので、4 秒ごとの読み直しで全部の行を描き直さない
+ */
+export function botChatAgentMessages(messages: readonly BotChatMessage[], previous?: ReadonlyMap<number, AgentChatMessage>): AgentChatMessage[] {
+	return messages.map(message => {
+		const kind = AGENT_CHAT_KINDS.find(candidate => candidate === message.kind) ?? 'text';
+		const old = previous?.get(message.rev);
+		if (old !== undefined && old.kind === kind && old.role === message.role && old.text === message.text && old.tool === message.tool && old.ts === message.ts && (old.isError === true) === (message.isError === true)) {
+			return old;
+		}
+		return {
+			rev: message.rev,
+			role: message.role,
+			kind,
+			text: message.text,
+			...(message.tool !== undefined ? { tool: message.tool } : {}),
+			...(message.ts !== undefined ? { ts: message.ts } : {}),
+			...(message.isError === true ? { isError: true } : {}),
+		};
+	});
+}
+
 /** カードの身元（会話の印とカードの id）。答えた印・送り直しの opId の鍵にする。 */
 export function botChatCardKey(card: Pick<BotChatCard, 'chat' | 'id'>): string {
 	return `${card.chat}\u0000${card.id}`;

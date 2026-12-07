@@ -40,6 +40,22 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.38',
+		date: '2026-12-07',
+		items: [
+			{
+				icon: 'chatbubbles-outline',
+				title: 'Bot の「会話」タブが、エージェントの会話と同じ見やすさになりました',
+				body: '続いたツールの呼び出しと結果は「4× 名前」の 1 行にまとまり、押すと開きます。Bot の返事の表・リンク・コード・箇条書きもきちんと描かれ、リンクは押すと開きます。',
+			},
+			{
+				icon: 'happy-outline',
+				title: 'Bot の顔が、様子に合わせて動くようになりました',
+				body: '作業中は見回し、待っている間は息をし、眠っている間は「z z」が浮かびます。見出しと「会話」タブの上に出ます。「視差効果を減らす」がオンのときは止まります。',
+			},
+		],
+	},
+	{
 		version: '0.12.37',
 		date: '2026-12-04',
 		items: [

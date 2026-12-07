@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { memo, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ArrowDown, ArrowUp, Monitor } from 'lucide-react-native';
@@ -9,13 +9,16 @@ import { useKeyboardCoverage } from '../../hooks/useKeyboardVisible.js';
 import { useStableInsets } from '../../hooks/useStableInsets.js';
 import { useShortcutSlot } from '../../ipad/shortcutRegistry.js';
 import { useContentColumnStyle } from '../../ipad/useContentColumn.js';
-import { monoFamily } from '../../monoFont.js';
 import { useParaToast } from '../../paraToast.js';
 import { colors, radius, space, type } from '../../theme.js';
+import type { AgentChatMessage } from '../../store.js';
 import { EmptyState, Icon, iconSize, useThemeColors } from '../../ui/index.js';
+import { ChatRowView } from '../session/chatItems.js';
+import { buildChatRows, chatRowKey } from '../session/chatRows.js';
 import { BotChatCardView } from './botChatCard.js';
+import { BotFace } from './botFace.js';
 import { useBotConversation } from './botConversation.js';
-import { botChatCardKey, botChatHasNewBelow, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type BotChatMessage, type MobileBot } from './bots.js';
+import { botChatAgentMessages, botChatCardKey, botChatHasNewBelow, botFaceState, botChatNearBottom, botChatPendingSeen, botChatPlaceLine, botComposerAfterSend, botRefusalText, botStatusLine, newBotOpId, type MobileBot } from './bots.js';
 import { botKey, refreshBotChat, sendBotChat, useBotPages } from './botStore.js';
 
 /** 作業中・送った直後に会話を読み直す間隔。 */
@@ -32,8 +35,11 @@ const SEND_MAX = 8_000;
  * 吹き出しで受け取る会話でも、同じ場所で読む。入力欄から送ると、眠っていれば PC の画面を前に出さずに裏で起こす（PC が
  * 持ち主の発言として扱う）。吹き出しで受け取る会話（構造化した会話）が許可・計画の確認・質問の答えを待っていれば、そのカードを
  * 会話の下に出してここで答えられる（`cards`。`bots.chat.cards.v1` の PC だけ）。ターミナルの会話のカードはセッションの画面か PC で答える。
+ *
+ * 発言はエージェントの会話の画面と同じ行の部品（`ChatRowView`）で描く: Bot の返事は Markdown、続いたツールの呼び出しと結果は
+ * 「N× 名前」の 1 行に畳み、押すと開く。上の帯の左には、様子に合わせて動く Bot の顔を出す（PC の会話の今の顔に当たる）。
  */
-export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: string; bot: MobileBot; active: boolean; connected: boolean; cards: boolean }) {
+export function BotChatTab({ pcId, bot, active, connected, cards, statusKnown }: { pcId: string; bot: MobileBot; active: boolean; connected: boolean; cards: boolean; statusKnown: boolean }) {
 	const router = useRouter();
 	const theme = useThemeColors();
 	const insets = useStableInsets();
@@ -157,6 +163,14 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 	useShortcutSlot('send', focused ? { send: () => void submit() } : undefined);
 
 	const messages = chat?.messages ?? [];
+	// エージェントの会話の行へ写す。前の写しを使い回し、読み直しで中身の変わらない行を描き直さない
+	const converted = useRef(new Map<number, AgentChatMessage>());
+	const rows = useMemo(() => {
+		const next = botChatAgentMessages(messages, converted.current);
+		converted.current = new Map(next.map(message => [message.rev, message]));
+		return buildChatRows(next);
+	}, [messages]);
+	const cutRevs = useMemo(() => new Set(messages.filter(message => message.cut === true).map(message => message.rev)), [messages]);
 	const empty = messages.length === 0 && pending === undefined && card === undefined;
 	const cardWaiting = card !== undefined && answeredKey !== botChatCardKey(card);
 	const place = cardWaiting ? '答えを待っています。下のカードで答えてください'
@@ -171,10 +185,15 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 		}
 	};
 	const lastRev = chat?.messages.at(-1)?.rev;
+	// 一番下に居ても、追いかけるのは発言・送った印・カードが増えた・替わったときだけ。ツールの行を開いて伸びただけなら位置を保つ
+	// （開いた行が上へ逃げない）
+	const followKey = `${lastRev}:${pending?.at}:${card !== undefined ? botChatCardKey(card) : ''}`;
+	const followedKey = useRef<string | undefined>(undefined);
 	const onContentSizeChange = () => {
 		// 初めて読んだとき・自分が送った直後・一番下に居るときだけ一番下へ送る。上を読んでいるときは位置を保つ
-		if (followNext.current || atBottom.current) {
+		if (followNext.current || (atBottom.current && followedKey.current !== followKey)) {
 			followNext.current = false;
+			followedKey.current = followKey;
 			seenRev.current = lastRev;
 			scroll.current?.scrollToEnd({ animated: false });
 		} else if (botChatHasNewBelow(seenRev.current, lastRev)) {
@@ -202,6 +221,7 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 	return (
 		<View style={styles.fill}>
 			<View style={[styles.strip, column]}>
+				<BotFace color={bot.faceColor} shape={bot.faceShape} size={STRIP_FACE} dim={bot.paused} state={botFaceState(bot, statusKnown)} animated phaseKey={bot.id} />
 				<View style={styles.stripText}>
 					<Text style={styles.status} numberOfLines={1}>{botStatusLine(bot)}</Text>
 					{place !== undefined ? <Text style={styles.place} numberOfLines={2}>{place}</Text> : null}
@@ -233,10 +253,15 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 						/>
 					) : (
 						<>
-							{chat?.truncated === true ? <Text style={styles.cut}>前の会話は省いています</Text> : null}
-							{messages.map(message => <ChatLine key={message.rev} message={message} bubble={theme.bubble} onBubble={theme.onBubble} />)}
+							{chat?.truncated === true ? <Text style={[styles.cut, styles.inset]}>前の会話は省いています</Text> : null}
+							{rows.map(row => (
+								<View key={chatRowKey(row, bot.id)}>
+									<ChatRowView row={row} terminalKey="" allToolsOpen={false} />
+									{row.type === 'msg' && cutRevs.has(row.m.rev) ? <Text style={[styles.cut, styles.inset]}>長いので途中までです</Text> : null}
+								</View>
+							))}
 							{pending !== undefined ? (
-								<View style={styles.userRow}>
+								<View style={[styles.userRow, styles.inset]}>
 									<View style={[styles.bubble, styles.pendingBubble, { backgroundColor: theme.bubble }]}>
 										<Text style={[styles.bubbleText, { color: theme.onBubble }]}>{pending.text}</Text>
 									</View>
@@ -244,7 +269,9 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 								</View>
 							) : null}
 							{card !== undefined ? (
-								<BotChatCardView key={botChatCardKey(card)} pcId={pcId} botId={bot.id} card={card} answered={answeredKey === botChatCardKey(card)} onAnswered={setAnsweredKey} disabled={!connected} />
+								<View style={[styles.inset, styles.cardWrap]}>
+									<BotChatCardView key={botChatCardKey(card)} pcId={pcId} botId={bot.id} card={card} answered={answeredKey === botChatCardKey(card)} onAnswered={setAnsweredKey} disabled={!connected} />
+								</View>
 							) : null}
 						</>
 					)}
@@ -288,34 +315,8 @@ export function BotChatTab({ pcId, bot, active, connected, cards }: { pcId: stri
 	);
 }
 
-/** 吹き出し 1 つ。自分の発言は右の吹き出し、Bot の文は左の地の文、道具は 1〜2 行の小さな行。 */
-const ChatLine = memo(function ChatLine({ message, bubble, onBubble }: { message: BotChatMessage; bubble: string; onBubble: string }) {
-	if (message.role === 'user' && message.kind === 'text') {
-		return (
-			<View style={styles.userRow}>
-				<View style={[styles.bubble, { backgroundColor: bubble }]}>
-					<Text style={[styles.bubbleText, { color: onBubble }]} selectable>{message.text}</Text>
-				</View>
-			</View>
-		);
-	}
-	if (message.kind === 'tool_use' || message.kind === 'tool_result') {
-		const head = message.kind === 'tool_use' ? (message.tool ?? '道具') : '結果';
-		return (
-			<View style={styles.toolRow}>
-				<Text style={[styles.toolHead, message.isError === true && styles.toolError]}>{head}</Text>
-				<Text style={styles.toolText} numberOfLines={2}>{message.text.replace(/\s+/g, ' ').trim()}</Text>
-			</View>
-		);
-	}
-	return (
-		<View style={styles.botRow}>
-			{message.kind === 'question' ? <Text style={styles.toolHead}>質問</Text> : null}
-			<Text style={styles.botText} selectable>{message.text}</Text>
-			{message.cut === true ? <Text style={styles.cut}>長いので途中までです</Text> : null}
-		</View>
-	);
-});
+/** 上の帯の顔の大きさ（小道具まで出す大きさ。PC の Bot のページの帯の顔より、スマホでは一回り大きく）。 */
+const STRIP_FACE = 32;
 
 const styles = StyleSheet.create({
 	fill: {
@@ -361,11 +362,16 @@ const styles = StyleSheet.create({
 	pressed: {
 		backgroundColor: colors.raised,
 	},
+	// 行の部品が自分で左右と上下の余白を持つので、一覧は左右に余白を付けない（送った印・カードなどは inset で揃える）
 	list: {
-		paddingHorizontal: space.lg,
-		paddingTop: space.md,
+		paddingTop: space.sm,
 		paddingBottom: space.lg,
-		gap: space.md,
+	},
+	inset: {
+		paddingHorizontal: space.lg,
+	},
+	cardWrap: {
+		marginTop: space.sm,
 	},
 	listEmpty: {
 		flexGrow: 1,
@@ -393,35 +399,6 @@ const styles = StyleSheet.create({
 	pendingNote: {
 		fontSize: type.caption,
 		color: colors.textMuted,
-	},
-	botRow: {
-		gap: space.xs,
-	},
-	botText: {
-		fontSize: type.chat,
-		lineHeight: 23,
-		color: colors.text,
-	},
-	toolRow: {
-		flexDirection: 'row',
-		alignItems: 'flex-start',
-		gap: space.sm,
-	},
-	toolHead: {
-		fontSize: type.caption,
-		fontWeight: '600',
-		color: colors.textMuted,
-		fontFamily: monoFamily,
-	},
-	toolError: {
-		color: colors.red,
-	},
-	toolText: {
-		flex: 1,
-		minWidth: 0,
-		fontSize: type.caption,
-		color: colors.textMuted,
-		fontFamily: monoFamily,
 	},
 	cut: {
 		fontSize: type.caption,
