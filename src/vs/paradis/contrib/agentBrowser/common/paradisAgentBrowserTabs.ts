@@ -243,8 +243,9 @@ export type IParadisReattachAgentTabResult =
 		/**
 		 * paneUnresolved: ペインが分からない。nothingToReattach: そのペインの控えにあるタブが今ウィンドウに無い。
 		 * noMatch: 条件に合う控えが無い。taken: ほかのペインか利用者が使っている。missing: タブがもう無い。
+		 * moved: 別のサイトへ移っていた。revoked: 利用者が共有を解いた。limit: そのペインのタブの上限に達している。
 		 */
-		readonly reason: 'paneUnresolved' | 'nothingToReattach' | 'noMatch' | 'taken' | 'missing';
+		readonly reason: 'paneUnresolved' | 'nothingToReattach' | 'noMatch' | 'taken' | 'missing' | 'moved' | 'revoked' | 'limit';
 		readonly remembered?: number;
 	};
 

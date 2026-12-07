@@ -352,6 +352,12 @@ export interface IParadisAgentBrowserTabsService {
 	agentTabsForRestore(): IParadisLiveAgentTab[];
 
 	/**
+	 * 再起動の後にも付け直さないタブ（控えから消す）: 利用者がそのペインとの共有を解いた・共有ボタンで止めた自分のタブと、
+	 * 利用者がペインへ共有しているタブ（ほかのペインを含む）。
+	 */
+	agentTabsDroppedFromRestore(): Set<string>;
+
+	/**
 	 * 再起動の前にそのペインが開いていたタブ（控えから選んだもの）を、そのペインのタブとして付け直す（台帳に載せ、許可を張る）。
 	 * 別のペインのタブ・利用者が共有しているタブは付け直さない（`taken`）。タブがウィンドウに無ければ `missing`。
 	 * 載せたが許可を張れなかったら `unbound`（select_browser_tab で張り直せる）。
@@ -360,7 +366,7 @@ export interface IParadisAgentBrowserTabsService {
 }
 
 /** {@link IParadisAgentBrowserTabsService.restoreAgentTab} の結果。 */
-export type ParadisAgentTabRestoreResult = 'restored' | 'alreadyOwned' | 'unbound' | 'missing' | 'taken';
+export type ParadisAgentTabRestoreResult = 'restored' | 'alreadyOwned' | 'unbound' | 'missing' | 'taken' | 'revoked' | 'limit';
 
 export class ParadisAgentBrowserTabsService extends Disposable implements IParadisAgentBrowserTabsService {
 	declare readonly _serviceBrand: undefined;
@@ -379,6 +385,8 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 	private readonly _agentInputs = new Map<string, BrowserEditorInput>();
 	/** エージェントが開いたときに付けた名札（再起動の後に `reattach_browser_tab --label` で探す）。 */
 	private readonly _tabLabels = new Map<string, string>();
+	/** 利用者が共有ボタンで共有を止めた自分のタブ（同じセッションでは選び直せるが、再起動の後には付け直さない）。 */
+	private readonly _shareStoppedTabs = new Set<string>();
 	private readonly _onDidChangeAgentTabs = this._register(new Emitter<void>());
 	readonly onDidChangeAgentTabs = this._onDidChangeAgentTabs.event;
 	private readonly _agentTabListeners = this._register(new DisposableMap<string, IDisposable>());
@@ -470,6 +478,8 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 				modelListener.value = model.onDidChangeSharingState(state => {
 					if (paradisIsShareMarkRemoved(state) && !this._agentMoves.has(token) && this._ledger.isOpenedBy(token, input.id)) {
 						void this._bindingModel.revokeAgentTab(token, input.id);
+						this._shareStoppedTabs.add(input.id);
+						this._onDidChangeAgentTabs.fire();
 					}
 				});
 			};
@@ -533,6 +543,7 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 		this._ledger.forget(viewId);
 		this._agentInputs.delete(viewId);
 		this._tabLabels.delete(viewId);
+		this._shareStoppedTabs.delete(viewId);
 		this._markAgentTab(viewId, false);
 		this._agentTabListeners.deleteAndDispose(viewId);
 		this._onDidChangeAgentTabs.fire();
@@ -914,7 +925,7 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 				initialAudiences: [{ type: 'agent' }],
 			});
 			if (label !== undefined && label.trim().length > 0) {
-				this._tabLabels.set(input.id, label.trim());
+				this._tabLabels.set(input.id, label.trim().slice(0, 64));
 			}
 			this.registerAgentTab(token, input);
 			if (where.kind === 'visible') {
@@ -1602,14 +1613,28 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 
 	agentTabsForRestore(): IParadisLiveAgentTab[] {
 		const tabs: IParadisLiveAgentTab[] = [];
+		const dropped = this.agentTabsDroppedFromRestore();
 		for (const [viewId, input] of this._agentInputs) {
 			const token = this._ledger.ownerOf(viewId);
-			if (token === undefined || this._ledger.isApprovedProfileTab(viewId) || this._isRevokedByUser(token, viewId) || this._pendingTabs.has(viewId)) {
+			if (token === undefined || this._ledger.isApprovedProfileTab(viewId) || this._pendingTabs.has(viewId) || dropped.has(viewId)) {
 				continue;
 			}
 			tabs.push({ token, tabId: viewId, url: input.url, label: this._tabLabels.get(viewId) });
 		}
 		return tabs;
+	}
+
+	agentTabsDroppedFromRestore(): Set<string> {
+		const dropped = new Set<string>(this._shareStoppedTabs);
+		for (const [viewId, token] of this._userRevokedTabs) {
+			if (this._ledger.isOpenedBy(token, viewId)) {
+				dropped.add(viewId);
+			}
+		}
+		for (const binding of this._bindingModel.bindings) {
+			dropped.add(binding.pageId);
+		}
+		return dropped;
 	}
 
 	async restoreAgentTab(token: string, tabId: string): Promise<ParadisAgentTabRestoreResult> {
@@ -1628,11 +1653,24 @@ export class ParadisAgentBrowserTabsService extends Disposable implements IParad
 		if (owner === token && this._bindingModel.getAgentTabsForToken(token).includes(tabId)) {
 			return 'alreadyOwned';
 		}
+		if (owner === token && (this._isRevokedByUser(token, tabId) || this._shareStoppedTabs.has(tabId))) {
+			// 利用者が共有を解いた・止めたタブは、エージェントの求めでは付け直さない
+			return 'revoked';
+		}
+		if (this._workspaceSwitchService.isSwitching) {
+			// スペースの切り替えの最中は、タブとペインのスペースが決まらない（後でもう一度試す）
+			return 'unbound';
+		}
 		if (owner === undefined) {
-			this.registerAgentTab(token, input);
-			if (!this._ledger.isOpenedBy(token, tabId)) {
-				// そのペインのタブの上限に達している
-				return 'unbound';
+			// 開くときと同じく、上限の枠を取ってから載せる
+			const slot = this.reserveSlot(token);
+			if (!slot) {
+				return 'limit';
+			}
+			try {
+				this.registerAgentTab(token, input);
+			} finally {
+				slot.dispose();
 			}
 		}
 		return await this.bindTab(token, input) ? 'restored' : 'unbound';

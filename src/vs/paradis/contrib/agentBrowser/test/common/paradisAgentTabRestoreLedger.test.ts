@@ -33,7 +33,7 @@ suite('paradisAgentTabRestoreLedger', () => {
 				{ token: 'token-b', tabId: 'tab-3', url: 'http://127.0.0.1:8767/', label: undefined },
 			],
 			knownTabIds: new Set(['tab-1', 'tab-2', 'tab-3']),
-			restoring: false,
+			restoring: false, droppedTabIds: new Set(),
 			now,
 		});
 		const raw = paradisSerializeAgentTabRestoreLedger(ledger) ?? '';
@@ -59,23 +59,23 @@ suite('paradisAgentTabRestoreLedger', () => {
 				{ token: 'token-a', tabId: 'moved', url: 'https://a.example/', label: undefined },
 			],
 			knownTabIds: new Set(['kept', 'closed', 'moved']),
-			restoring: false,
+			restoring: false, droppedTabIds: new Set(),
 			now,
 		});
 		// 再起動の直後: 誰もまだ持ち主でない。タブもまだ戻っていない
-		const restarting = paradisRecordAgentTabs(before, { live: [], knownTabIds: new Set(), restoring: true, now: now + 1 });
+		const restarting = paradisRecordAgentTabs(before, { live: [], knownTabIds: new Set(), restoring: true, droppedTabIds: new Set(), now: now + 1 });
 		// 復元を待つ間を過ぎた: kept と moved は戻った（moved はペイン b が使い始めた）、closed は戻らなかった
 		const after = paradisRecordAgentTabs(restarting, {
 			live: [{ token: 'token-b', tabId: 'moved', url: 'https://b.example/', label: undefined }],
 			knownTabIds: new Set(['kept', 'moved']),
-			restoring: false,
+			restoring: false, droppedTabIds: new Set(),
 			now: now + 2,
 		});
 		// 付け直された kept は、名札を前のまま残す
 		const reattached = paradisRecordAgentTabs(after, {
 			live: [{ token: 'token-a', tabId: 'kept', url: 'https://a.example/next', label: undefined }],
 			knownTabIds: new Set(['kept', 'moved']),
-			restoring: false,
+			restoring: false, droppedTabIds: new Set(),
 			now: now + 3,
 		});
 		assert.deepStrictEqual({
@@ -90,6 +90,26 @@ suite('paradisAgentTabRestoreLedger', () => {
 			},
 			reattached: [{ tabId: 'kept', at: now + 3, origin: 'https://a.example', label: 'A' }],
 		});
+	});
+
+	test('a tab the user stopped sharing, or now shares with a pane, is dropped at once and never comes back after a restart', () => {
+		const before = paradisRecordAgentTabs(new Map(), {
+			live: [
+				{ token: 'token-a', tabId: 'revoked', url: 'https://a.example/', label: undefined },
+				{ token: 'token-a', tabId: 'kept', url: 'https://a.example/', label: undefined },
+			],
+			knownTabIds: new Set(['revoked', 'kept', 'shared']),
+			restoring: false, droppedTabIds: new Set(),
+			now,
+		});
+		// 利用者が共有を解いた（持ち主のままでも、控えからは消す）。shared は利用者がペインへ共有した
+		const after = paradisRecordAgentTabs(before, {
+			live: [{ token: 'token-a', tabId: 'kept', url: 'https://a.example/', label: undefined }],
+			knownTabIds: new Set(['revoked', 'kept', 'shared']),
+			restoring: true, droppedTabIds: new Set(['revoked', 'shared']),
+			now: now + 1,
+		});
+		assert.deepStrictEqual(after.get(keyA)?.map(entry => entry.tabId), ['kept']);
 	});
 
 	test('reads only well-formed, recent entries and keeps the newest panes', () => {

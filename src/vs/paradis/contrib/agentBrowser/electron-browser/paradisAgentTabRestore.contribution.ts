@@ -63,6 +63,8 @@ export class ParadisAgentTabRestoreContribution extends Disposable implements IW
 	private readonly _startedAt = Date.now();
 	private _ledger: ParadisAgentTabRestoreLedger;
 	private _shuttingDown = false;
+	/** 最後に storage へ書いた（読んだ）値。 */
+	private _written: string | undefined;
 	/** 自動で付け直そうとした回数（キーは「台帳のキー + タブの ID」）。 */
 	private readonly _attempts = new Map<string, number>();
 	private readonly _inFlight = new Set<string>();
@@ -79,7 +81,8 @@ export class ParadisAgentTabRestoreContribution extends Disposable implements IW
 		@ILogService private readonly logService: ILogService,
 	) {
 		super();
-		this._ledger = paradisParseAgentTabRestoreLedger(this.storageService.get(LEDGER_STORAGE_KEY, StorageScope.WORKSPACE), Date.now());
+		this._written = this.storageService.get(LEDGER_STORAGE_KEY, StorageScope.WORKSPACE);
+		this._ledger = paradisParseAgentTabRestoreLedger(this._written, Date.now());
 		sharedProcessService.registerChannel(PARADIS_AGENT_TAB_RESTORE_CHANNEL, new ParadisAgentTabRestoreChannel(this));
 
 		const changed = () => {
@@ -115,6 +118,7 @@ export class ParadisAgentTabRestoreContribution extends Disposable implements IW
 			live: this.tabsService.agentTabsForRestore(),
 			knownTabIds: new Set(this.browserViewWorkbenchService.getKnownBrowserViews().keys()),
 			restoring: this._restoring(),
+			droppedTabIds: this.tabsService.agentTabsDroppedFromRestore(),
 			now: Date.now(),
 		});
 		this._ledger = next;
@@ -123,6 +127,11 @@ export class ParadisAgentTabRestoreContribution extends Disposable implements IW
 
 	private _write(): void {
 		const value = paradisSerializeAgentTabRestoreLedger(this._ledger);
+		// 変わっていなければ書かない（タブの一覧が変わるたびに呼ばれる）
+		if (value === this._written) {
+			return;
+		}
+		this._written = value;
 		if (value === undefined) {
 			this.storageService.remove(LEDGER_STORAGE_KEY, StorageScope.WORKSPACE);
 		} else {
@@ -176,7 +185,7 @@ export class ParadisAgentTabRestoreContribution extends Disposable implements IW
 				try {
 					const result = await this.tabsService.restoreAgentTab(token, entry.tabId);
 					this.logService.info(`[ParadisAgentTabRestore] restoring an agent tab after a restart: ${result}`);
-					if (result === 'taken' || result === 'missing') {
+					if (result === 'taken' || result === 'missing' || result === 'revoked' || result === 'limit') {
 						this._attempts.set(attemptKey, MAX_AUTO_ATTEMPTS);
 					}
 				} catch (error) {
@@ -201,8 +210,12 @@ export class ParadisAgentTabRestoreContribution extends Disposable implements IW
 		if (picked === undefined) {
 			return { ok: false, reason: 'noMatch', remembered: candidates.length };
 		}
+		// 別のサイトへ移っていたタブは付け直さない（再起動の後に利用者が使い始めたかもしれない）
+		if (picked.entry.origin === undefined || paradisAgentTabRestoreOrigin(picked.url) !== picked.entry.origin) {
+			return { ok: false, reason: 'moved' };
+		}
 		const result = await this.tabsService.restoreAgentTab(token, picked.entry.tabId);
-		if (result === 'taken' || result === 'missing') {
+		if (result === 'taken' || result === 'missing' || result === 'revoked' || result === 'limit') {
 			return { ok: false, reason: result };
 		}
 		const input = this.browserViewWorkbenchService.getKnownBrowserViews().get(picked.entry.tabId);

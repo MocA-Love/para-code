@@ -8328,6 +8328,12 @@ export class ParadisAgentBrowserService extends Disposable {
 							return this._toolError('That tab is now used by another terminal pane or shared by the user, so it cannot be reattached. Call list_browser_tabs, or open_browser_tab to open a new one.');
 						case 'missing':
 							return this._toolError('That tab is no longer open. Call open_browser_tab to open a new one.');
+						case 'moved':
+							return this._toolError('That tab now shows another site than when this terminal pane last used it, so Para Code does not reattach it (the user may be using it). Open a new tab with open_browser_tab.');
+						case 'revoked':
+							return this._toolError('The user stopped sharing that tab with this terminal pane, so it cannot be reattached. Ask the user to share it again if you need it.');
+						case 'limit':
+							return this._toolError(`This terminal pane already has ${PARADIS_AGENT_TAB_LIMIT} tabs of its own open. Close the ones you no longer need with close_browser_tab, then call reattach_browser_tab again.`);
 					}
 				}
 				const tabId = result.tab.tabId;

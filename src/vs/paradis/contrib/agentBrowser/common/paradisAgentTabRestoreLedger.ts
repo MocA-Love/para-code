@@ -149,6 +149,11 @@ export interface IParadisAgentTabRecordInput {
 	 * （閉じた・もう無い）の控えを捨てる。
 	 */
 	readonly restoring: boolean;
+	/**
+	 * 控えから消すタブ: 利用者がそのペインとの共有を解いた・共有ボタンで止めた自分のタブと、利用者がペインへ共有している
+	 * タブ。再起動の後にも付け直さない。
+	 */
+	readonly droppedTabIds: ReadonlySet<string>;
 	readonly now: number;
 }
 
@@ -157,6 +162,7 @@ export interface IParadisAgentTabRecordInput {
  * - 今開いているタブは、持ち主のペインの控えにする（名札は今のものが無ければ前のものを残す）
  * - 別のペインのものになったタブは、前の持ち主の控えから外す
  * - 持ち主の居ないタブの控えは、そのタブがウィンドウにある間（付け直しを待つ間）と、復元を待つ間だけ残す
+ * - 利用者が共有を解いた・止めたタブと、利用者が共有しているタブ（{@link IParadisAgentTabRecordInput.droppedTabIds}）は消す
  */
 export function paradisRecordAgentTabs(previous: ParadisAgentTabRestoreLedger, input: IParadisAgentTabRecordInput): ParadisAgentTabRestoreLedger {
 	const ownerKeyOfTab = new Map<string, string>();
@@ -174,6 +180,9 @@ export function paradisRecordAgentTabs(previous: ParadisAgentTabRestoreLedger, i
 		const beforeById = new Map(before.map(entry => [entry.tabId, entry]));
 		const next: IParadisAgentTabRestoreEntry[] = [];
 		for (const entry of before) {
+			if (input.droppedTabIds.has(entry.tabId)) {
+				continue;
+			}
 			const owner = ownerKeyOfTab.get(entry.tabId);
 			if (owner !== undefined) {
 				// 今も誰かが開いている（このペインなら下で書き直す。別のペインなら外す）
@@ -184,6 +193,9 @@ export function paradisRecordAgentTabs(previous: ParadisAgentTabRestoreLedger, i
 			}
 		}
 		for (const tab of liveByKey.get(key) ?? []) {
+			if (input.droppedTabIds.has(tab.tabId)) {
+				continue;
+			}
 			const old = beforeById.get(tab.tabId);
 			next.push(makeEntry(tab.tabId, input.now, paradisAgentTabRestoreOrigin(tab.url) ?? old?.origin, normalizeLabel(tab.label) ?? old?.label));
 		}
