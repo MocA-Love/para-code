@@ -428,6 +428,9 @@ export async function paradisCliLoadCatalog(runtime: IParadisCliRuntime, refresh
 
 interface ISchemaProperty {
 	readonly type?: string | readonly string[];
+	/** 型を選べる引数（wait_for の text は「文字 1 つか、文字の並び」）。 */
+	readonly anyOf?: readonly ISchemaProperty[];
+	readonly oneOf?: readonly ISchemaProperty[];
 	readonly enum?: readonly unknown[];
 	readonly items?: { readonly type?: string; readonly enum?: readonly unknown[] };
 	readonly description?: string;
@@ -465,7 +468,15 @@ function schemaRequired(command: IParadisCliCommand): readonly string[] {
 const kebab = (name: string) => name.replace(/_/g, '-').replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
 
 function typesOf(schema: ISchemaProperty): readonly string[] {
-	return Array.isArray(schema.type) ? schema.type : typeof schema.type === 'string' ? [schema.type] : [];
+	if (Array.isArray(schema.type)) {
+		return schema.type;
+	}
+	if (typeof schema.type === 'string') {
+		return [schema.type];
+	}
+	// anyOf・oneOf の型を合わせる（型の無い引数として JSON だけを受けると、文字 1 つを素のまま渡せない）
+	const choices = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])];
+	return [...new Set(choices.flatMap(choice => typesOf(choice)))];
 }
 
 function typeLabel(schema: ISchemaProperty): string {
@@ -479,7 +490,7 @@ function typeLabel(schema: ISchemaProperty): string {
 	if (types.length === 1 && types[0] === 'boolean') {
 		return '';
 	}
-	return types.map(type => type === 'object' ? 'JSON object' : type === 'integer' ? 'number' : type).join('|') || 'JSON';
+	return types.map(type => type === 'object' ? 'JSON object' : type === 'array' ? 'JSON array' : type === 'integer' ? 'number' : type).join('|') || 'JSON';
 }
 
 function coerce(flag: string, raw: string, schema: ISchemaProperty): unknown {
@@ -495,6 +506,19 @@ function coerce(flag: string, raw: string, schema: ISchemaProperty): unknown {
 	}
 	if (types.includes('boolean') && (raw === 'true' || raw === 'false')) {
 		return raw === 'true';
+	}
+	// 文字か JSON の並び・オブジェクトを受ける引数（wait_for の text）は、[ { " で始まる値だけ JSON として読む。
+	// 読めても型が合わなければ（{...} を受けない引数など）、そのまま文字として渡す。前の版で覚えた --text '"Saved"' も通す
+	if (types.includes('string') && (types.includes('array') || types.includes('object')) && /^\s*[[{"]/.test(raw)) {
+		try {
+			const parsed: unknown = JSON.parse(raw);
+			const fits = typeof parsed === 'string'
+				|| (Array.isArray(parsed) && types.includes('array'))
+				|| (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && types.includes('object'));
+			return fits ? parsed : raw;
+		} catch {
+			return raw;
+		}
 	}
 	if (types.includes('string')) {
 		return raw;
@@ -961,13 +985,33 @@ function findCommand(catalog: IParadisCliCatalog, groupName: string, name: strin
 		?? commands.find(command => command.tool === name || command.tool === name.replace(/-/g, '_'));
 }
 
+/** 2 つの名前の編集距離が `limit` 以内か（候補を出すだけなので短い名前だけを見る）。 */
+function editDistanceWithin(a: string, b: string, limit: number): boolean {
+	if (Math.abs(a.length - b.length) > limit || a.length > 40 || b.length > 40) {
+		return false;
+	}
+	let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+	for (let i = 1; i <= a.length; i++) {
+		const current = [i];
+		for (let j = 1; j <= b.length; j++) {
+			current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+		}
+		previous = current;
+	}
+	return previous[b.length] <= limit;
+}
+
 function unknownCommand(catalog: IParadisCliCatalog, groupName: string, name: string): ParadisCliUsageError {
 	// 別の分野にある道具の名前で呼ばれたら、正しい分野を教える
 	const elsewhere = catalog.commands.find(command => command.tool === name.replace(/-/g, '_') || command.verb === name);
 	if (elsewhere !== undefined) {
 		return new ParadisCliUsageError(`"${name}" is in the group ${elsewhere.group}: para ${elsewhere.group} ${elsewhere.verb}.`);
 	}
-	const close = catalog.commands.filter(command => command.group === groupName && (command.verb.includes(name) || name.includes(command.verb.split('-')[0]))).slice(0, 6).map(command => command.verb);
+	// 打ち間違い（clik → click）も拾う。名前・短い名前・道具の名前のどれかと 2 文字以内の違いなら候補にする
+	// 短い名前ほど許す違いを減らす（3 文字の名前で 2 文字違いを許すと、ほとんどの名前が候補になる）
+	const limit = Math.min(2, Math.floor(name.length / 3));
+	const near = (command: IParadisCliCommand) => limit > 0 && [command.verb, ...command.aliases].some(candidate => editDistanceWithin(candidate, name, limit)) || editDistanceWithin(command.tool, name.replace(/-/g, '_'), limit);
+	const close = catalog.commands.filter(command => command.group === groupName && (command.verb.includes(name) || name.includes(command.verb.split('-')[0]) || near(command))).slice(0, 6).map(command => command.verb);
 	return new ParadisCliUsageError(`Unknown command "para ${groupName} ${name}".${close.length > 0 ? ` Did you mean: ${close.join(', ')}?` : ''} Run para help ${groupName}.`);
 }
 
