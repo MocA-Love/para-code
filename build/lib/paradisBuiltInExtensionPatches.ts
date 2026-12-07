@@ -33,6 +33,17 @@ export interface IParadisBuiltInExtensionPatch {
 	/** 書き換えたファイルの先頭に入れる印。中身を変えたら版の数字を上げる（古い印の取り置きを取り直させる）。 */
 	readonly marker: string;
 	readonly files: readonly IParadisBuiltInExtensionFilePatch[];
+	/**
+	 * package.json の `contributes.configuration` に足す設定（キー → スキーマ）。package.json は
+	 * ビルドが `__metadata` を書き足した後に流れてくるので、sha256 ではなく JSON として足す。
+	 * 既に同じキーがあればビルドを落とす（拡張が自前で持つようになったら、パッチを外す）。
+	 */
+	readonly configuration?: { readonly [key: string]: object };
+	/**
+	 * package.json の既存の設定の既定値を直す（キー → 直す前と後）。直す前の値が違えばビルドを落とす
+	 * （拡張の側で直ったら、パッチを外す）。
+	 */
+	readonly defaults?: { readonly [key: string]: { readonly from: unknown; readonly to: unknown } };
 }
 
 export interface IParadisBuiltInExtensionFilePatch {
@@ -68,18 +79,112 @@ const OPEN_REMOTE_SSH_ENCODED_AUTHORITY: IParadisReplacement = {
 	count: 1,
 };
 
+/**
+ * `remote.SSH.serverPickPortsFromRange`（VS Code 公式の Remote-SSH と同じ設定）の中身。
+ * 接続先の SSH が転送先のポートを絞っている（sshd の `PermitOpen` など）と、サーバーが `--port=0`
+ * で選んだポートへの転送が拒まれて WebSocket 1006 になる。ホスト（ssh config の Host 名。公式と同じく
+ * 完全一致）に範囲があれば、サーバーへ `--port=<開始>-<終了>` を渡し、サーバー（`src/server-main.ts`
+ * の `parsePort`）に範囲の中の空きポートを選ばせる。空きが無ければサーバーが起動に失敗し、接続は
+ * エラーになる（公式と同じ）。
+ *
+ * - 書式は公式の `^\d+-\d+$` に加え、サーバーと同じく `1 <= 開始 <= 終了 <= 65535` を確かめる。
+ *   違えば範囲を使わず（従来の `--port=0`）、拡張のログ（Remote - SSH）にエラーを残す
+ * - 同じ版のサーバーが既に動いていれば、拡張はそれを使い続ける（止めない。止めるとほかの窓の
+ *   ターミナルが落ちる）。そのサーバーのポートが範囲の外なら、ログと警告で知らせる
+ * - ソケットで待ち受ける設定（`remoteServerListenOnSocket`）のときは何もしない
+ *
+ * 引数: (設定の値, ホスト名, ソケットで待ち受けるか, 拡張のロガー, vscode.window)。
+ * 返り値の `flag` をサーバーの起動の引数に使い（無ければ `--port=0`）、`check` に実際のポートを渡す。
+ */
+export const PARADIS_SERVER_PORT_RANGE_HELPER = '(function(ranges,host,useSocket,logger,window){' +
+	'const none={flag:void 0,check(){}};' +
+	'if(useSocket||!ranges||typeof ranges!=="object"||!Object.prototype.hasOwnProperty.call(ranges,host)){return none}' +
+	'const raw=ranges[host];' +
+	'const match=typeof raw==="string"?/^(\\d+)-(\\d+)$/.exec(raw):null;' +
+	'const start=match?parseInt(match[1],10):NaN,end=match?parseInt(match[2],10):NaN;' +
+	'if(!(start>0&&start<=end&&end<=65535)){' +
+	'const invalid=`remote.SSH.serverPickPortsFromRange: ignoring ${JSON.stringify(raw)} for "${host}". Use "start-end" with 1 <= start <= end <= 65535. Starting the server on a random port.`;' +
+	'logger.error(invalid);void window.showWarningMessage(invalid);' +
+	'return none}' +
+	'logger.info(`remote.SSH.serverPickPortsFromRange: the server for "${host}" picks a port in ${start}-${end}`);' +
+	'return{flag:`--port=${start}-${end}`,check(listeningOn){' +
+	'const port=typeof listeningOn==="number"?listeningOn:/^\\d+$/.test(String(listeningOn))?parseInt(String(listeningOn),10):NaN;' +
+	'if(!Number.isInteger(port)){logger.error(`remote.SSH.serverPickPortsFromRange: could not read the port of the server for "${host}". If no port in ${start}-${end} is free, the server fails to start; see the server log on the host.`);return}' +
+	'if(port>=start&&port<=end){logger.info(`remote.SSH.serverPickPortsFromRange: the server for "${host}" listens on ${port}`);return}' +
+	'const message=`The server on "${host}" is already running on port ${port}, outside remote.SSH.serverPickPortsFromRange (${start}-${end}). Stop the running server on the host so that the next connection starts one inside the range.`;' +
+	'logger.error(message);void window.showWarningMessage(message)}}' +
+	'})';
+
+/** 接続を始めるとき、接続先のホストの範囲を読んで、サーバーを起動する script の生成側へ渡す。 */
+const OPEN_REMOTE_SSH_READ_PORT_RANGE: IParadisReplacement = {
+	reason: 'read remote.SSH.serverPickPortsFromRange for the host',
+	find: 'y=n.get("remoteServerListenOnSocket",!1),',
+	replace: `y=n.get("remoteServerListenOnSocket",!1),paradisServerPorts$=globalThis.__paradisSshServerPorts=${PARADIS_SERVER_PORT_RANGE_HELPER}(n.get("serverPickPortsFromRange",{}),e.hostname,y,this.logger,f.window),`,
+	count: 1,
+};
+
+/** サーバーを起動する script（bash と PowerShell）の `--port=0` を、範囲があれば `--port=<範囲>` にする。 */
+const OPEN_REMOTE_SSH_PORT_FLAG: IParadisReplacement = {
+	reason: 'start the server with --port=<range>',
+	find: ':"--port=0"',
+	replace: ':(globalThis.__paradisSshServerPorts?.flag||"--port=0")',
+	count: 2,
+};
+
+/** ssh2 の経路: サーバーの返したポートが範囲の中かを確かめてから転送を張る。 */
+const OPEN_REMOTE_SSH_CHECK_PORT_SSH2: IParadisReplacement = {
+	reason: 'check the server port (ssh2 backend)',
+	find: 'const ae=await this.openTunnel(0,oe.listeningOn);',
+	replace: 'paradisServerPorts$.check(oe.listeningOn);const ae=await this.openTunnel(0,oe.listeningOn);',
+	count: 1,
+};
+
+/** native の経路: 同じく確かめてから転送を張る。 */
+const OPEN_REMOTE_SSH_CHECK_PORT_NATIVE: IParadisReplacement = {
+	reason: 'check the server port (native backend)',
+	find: 'N=await this.openNativeTunnel(0,I.listeningOn,I.socksPort);',
+	replace: 'N=(paradisServerPorts$.check(I.listeningOn),await this.openNativeTunnel(0,I.listeningOn,I.socksPort));',
+	count: 1,
+};
+
+/** package.json に足す設定。名前と値の書式は公式の Remote-SSH と同じ。説明は公式の文を写さず自前で書く（公式は MIT ではない）。 */
+const OPEN_REMOTE_SSH_PORT_RANGE_SETTING = {
+	'remote.SSH.serverPickPortsFromRange': {
+		type: 'object',
+		markdownDescription: 'Ports the server on the **remote** host may listen on, per SSH host. Each key is a host name as written in your SSH config (`Host`), and each value is a range such as `"28100-28109"`. Use this when the host only allows forwarding to some ports. The server takes the first free port in the range and fails to start when none is free. An invalid range is ignored and the server picks a random port.',
+		scope: 'application',
+		additionalProperties: {
+			type: 'string',
+			pattern: '^\\d+-\\d+$',
+		},
+	},
+};
+
+/**
+ * 0.6.2 の package.json は `remote.SSH.localServerDownload` の既定が綴り誤りの `"autor"` で、script の
+ * `auto` に当たらず、手元でダウンロードする代替が既定で働かない。本家の意図は `auto`: 同じ PR
+ * （jeanp413/open-remote-ssh#411）のコードは `get('localServerDownload', 'auto')` で読み、型は
+ * `'auto' | 'always' | 'off'`、enum と説明も `auto` だけを挙げる。なお ssh2 の経路は `"off"` を固定で
+ * 渡すので、この既定が効くのは native の経路だけ。
+ */
+const OPEN_REMOTE_SSH_DEFAULTS = {
+	'remote.SSH.localServerDownload': { from: 'autor', to: 'auto' },
+};
+
 export const PARADIS_BUILT_IN_EXTENSION_PATCHES: readonly IParadisBuiltInExtensionPatch[] = [
 	{
 		name: 'jeanp413.open-remote-ssh',
 		version: '0.6.2',
-		marker: '/* PARA-CODE: open-remote-ssh patch v1 (build/lib/paradisBuiltInExtensionPatches.ts) */',
+		marker: '/* PARA-CODE: open-remote-ssh patch v4 (build/lib/paradisBuiltInExtensionPatches.ts) */',
 		files: [
 			{
 				path: 'lib/extension.js',
 				sha256: '81ce67f99730395e0977154ee63df5dbbbd32d41848c507dfc11a8c6d34c3328',
-				replacements: [OPEN_REMOTE_SSH_ENCODED_AUTHORITY],
+				replacements: [OPEN_REMOTE_SSH_ENCODED_AUTHORITY, OPEN_REMOTE_SSH_READ_PORT_RANGE, OPEN_REMOTE_SSH_PORT_FLAG, OPEN_REMOTE_SSH_CHECK_PORT_SSH2, OPEN_REMOTE_SSH_CHECK_PORT_NATIVE],
 			},
 		],
+		configuration: OPEN_REMOTE_SSH_PORT_RANGE_SETTING,
+		defaults: OPEN_REMOTE_SSH_DEFAULTS,
 	},
 ];
 
@@ -116,6 +221,45 @@ export function paradisPatchBuiltInExtensionFile(patch: IParadisBuiltInExtension
 	return Buffer.from(`${patch.marker}\n${text}`, 'utf8');
 }
 
+const MANIFEST = 'package.json';
+
+interface IManifest {
+	contributes?: { configuration?: IConfigurationSection | IConfigurationSection[] };
+}
+
+interface IConfigurationSection {
+	properties?: { [key: string]: object };
+}
+
+function configurationSections(manifest: IManifest): IConfigurationSection[] {
+	const configuration = manifest.contributes?.configuration;
+	return Array.isArray(configuration) ? configuration : configuration ? [configuration] : [];
+}
+
+/** package.json の `contributes.configuration` に設定を足す。足す先が無い・既にあるなら投げる。 */
+export function paradisPatchBuiltInExtensionManifest(patch: IParadisBuiltInExtensionPatch, contents: Buffer): Buffer {
+	const manifest: IManifest = JSON.parse(contents.toString('utf8'));
+	const sections = configurationSections(manifest);
+	const target = sections.find(section => section.properties);
+	if (!target?.properties) {
+		throw new Error(`Para Code patch for ${patch.name}@${patch.version}: ${MANIFEST} has no contributes.configuration properties.`);
+	}
+	for (const [key, schema] of Object.entries(patch.configuration ?? {})) {
+		if (sections.some(section => section.properties && Object.prototype.hasOwnProperty.call(section.properties, key))) {
+			throw new Error(`Para Code patch for ${patch.name}@${patch.version}: ${MANIFEST} already contributes ${key}. Remove it from build/lib/paradisBuiltInExtensionPatches.ts.`);
+		}
+		target.properties[key] = schema;
+	}
+	for (const [key, { from, to }] of Object.entries(patch.defaults ?? {})) {
+		const schema = sections.map(section => section.properties?.[key]).find(value => value !== undefined) as { default?: unknown } | undefined;
+		if (!schema || schema.default !== from) {
+			throw new Error(`Para Code patch for ${patch.name}@${patch.version}: ${MANIFEST} has default ${JSON.stringify(schema?.default)} for ${key}, expected ${JSON.stringify(from)}. Remove it from build/lib/paradisBuiltInExtensionPatches.ts if the extension fixed it.`);
+		}
+		schema.default = to;
+	}
+	return Buffer.from(JSON.stringify(manifest, null, '\t') + '\n', 'utf8');
+}
+
 /** 展開したファイルの中身を読む。zip から来るファイルは Buffer ではなくストリームのことがある。 */
 async function readContents(file: File): Promise<Buffer> {
 	if (file.isBuffer()) {
@@ -144,19 +288,23 @@ function normalize(relativePath: string): string {
  */
 export function paradisPatchBuiltInExtensionStream(extension: { name: string; version: string }, patches: readonly IParadisBuiltInExtensionPatch[] = PARADIS_BUILT_IN_EXTENSION_PATCHES): Transform {
 	const patch = paradisBuiltInExtensionPatchFor(extension, patches);
-	const pending = new Map((patch?.files ?? []).map(filePatch => [filePatch.path, filePatch]));
+	const pending = new Map<string, IParadisBuiltInExtensionFilePatch | undefined>((patch?.files ?? []).map(filePatch => [filePatch.path, filePatch]));
+	if (patch?.configuration || patch?.defaults) {
+		pending.set(MANIFEST, undefined);
+	}
 	return new Transform({
 		objectMode: true,
 		transform(file: File, _encoding, done) {
-			const filePatch = patch && !file.isDirectory() ? pending.get(normalize(file.relative)) : undefined;
-			if (!patch || !filePatch) {
+			const relative = normalize(file.relative);
+			if (!patch || file.isDirectory() || !pending.has(relative)) {
 				done(undefined, file);
 				return;
 			}
+			const filePatch = pending.get(relative);
 			// 置き換えで投げた例外も done へ渡す（`.then(ok, err)` だと ok の中の例外が漏れて止まったままになる）
 			readContents(file).then(contents => {
-				file.contents = paradisPatchBuiltInExtensionFile(patch, filePatch, contents);
-				pending.delete(filePatch.path);
+				file.contents = filePatch ? paradisPatchBuiltInExtensionFile(patch, filePatch, contents) : paradisPatchBuiltInExtensionManifest(patch, contents);
+				pending.delete(relative);
 			}).then(() => done(undefined, file), error => done(error));
 		},
 		flush(done) {
@@ -178,11 +326,13 @@ export function paradisIsBuiltInExtensionPatched(extension: { name: string; vers
 	if (!patch) {
 		return true;
 	}
-	return patch.files.every(filePatch => {
-		try {
-			return fs.readFileSync(path.join(extensionPath, filePatch.path), 'utf8').startsWith(`${patch.marker}\n`);
-		} catch {
-			return false;
-		}
-	});
+	try {
+		const manifest: IManifest = JSON.parse(fs.readFileSync(path.join(extensionPath, MANIFEST), 'utf8'));
+		const properties = (key: string) => configurationSections(manifest).map(section => section.properties?.[key]).find(value => value !== undefined) as { default?: unknown } | undefined;
+		const contributed = Object.keys(patch.configuration ?? {}).every(key => properties(key) !== undefined)
+			&& Object.entries(patch.defaults ?? {}).every(([key, { to }]) => properties(key)?.default === to);
+		return contributed && patch.files.every(filePatch => fs.readFileSync(path.join(extensionPath, filePatch.path), 'utf8').startsWith(`${patch.marker}\n`));
+	} catch {
+		return false;
+	}
 }
