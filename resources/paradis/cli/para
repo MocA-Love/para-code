@@ -30,7 +30,7 @@ else
 	script=$launcher_dir/../../../out/vs/paradis/contrib/agentBrowser/node/paradisCli.js
 	node=${PARA_CODE_CLI_NODE:-}
 	if [ ! -f "$script" ]; then
-		echo "para: the Para Code CLI script was not found next to this launcher. Open a new terminal in Para Code and try again. Nothing was done." >&2
+		echo "para: the Para Code CLI script was not found next to this launcher (Para Code may be updating, or it was moved or removed). Run the command again in a minute; if it keeps failing, ask the user to open a new terminal in Para Code. Nothing was done." >&2
 		exit 3
 	fi
 fi

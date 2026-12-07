@@ -2067,6 +2067,35 @@ suite('ParadisAgentBrowser authority integration', () => {
 		);
 	});
 
+	test('marks a direct 404 for a pane that may still be synced (the para command keeps waiting), and not one for a pane it no longer waits for', async () => {
+		const fixture = createFixture();
+		const handleRequest = Reflect.get(fixture.service, '_handleRequest').bind(fixture.service) as (request: TestRequest, response: TestResponse) => Promise<void>;
+		const capture = (response: TestResponse) => {
+			let headers: Record<string, string> = {};
+			response.writeHead = (statusCode: number, written?: Record<string, string>) => {
+				response.statusCode = statusCode;
+				response.headersSent = true;
+				headers = written ?? {};
+			};
+			return () => headers;
+		};
+		// 本体の待ち（25 秒）は飛ばす: 入口では「同期前かも」、待つ間は「もう来ない」、答える時はまた「同期前かも」
+		let checks = 0;
+		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => ++checks !== 2);
+		const stillSyncing = new TestResponse();
+		const stillSyncingHeaders = capture(stillSyncing);
+		await handleRequest(mcpRequest('late'), stillSyncing);
+		Reflect.set(fixture.service, '_isHookTokenPossiblyUnsynced', () => false);
+		const unknown = new TestResponse();
+		const unknownHeaders = capture(unknown);
+		await handleRequest(mcpRequest('stranger'), unknown);
+		assert.deepStrictEqual(
+			{ stillSyncing: [stillSyncing.statusCode, stillSyncingHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]], unknown: [unknown.statusCode, unknownHeaders()[PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]] },
+			{ stillSyncing: [404, '1'], unknown: [404, undefined] },
+		);
+		fixture.service.dispose();
+	});
+
 	test('answers a voice ingress that arrives while shutting down with 503 so the remote side plays it, and other requests with 404', async () => {
 		const fixture = createFixture();
 		const handleRequest = Reflect.get(fixture.service, '_handleRequest').bind(fixture.service) as (request: TestRequest, response: TestResponse) => Promise<void>;

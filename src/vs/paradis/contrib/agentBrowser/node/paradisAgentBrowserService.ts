@@ -4420,7 +4420,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			);
 		}
 		if (ingressLease === undefined) {
-			this._sendIngressRejected(res);
+			// 待っても同期されず、まだ猶予の中なら印を付ける。`para` はこの印の間は自分の待ちの上限まで待つ（再起動の直後）
+			this._sendIngressRejected(res, requestedToken !== undefined && this._isHookTokenPossiblyUnsynced(requestedToken));
 			return;
 		}
 		const token = ingressLease.token;
@@ -8989,12 +8990,12 @@ export class ParadisAgentBrowserService extends Disposable {
 		res.end(JSON.stringify(payload));
 	}
 
-	private _sendIngressRejected(res: http.ServerResponse): void {
+	private _sendIngressRejected(res: http.ServerResponse, unsynced = false): void {
 		if (res.writableEnded) {
 			return;
 		}
 		if (!res.headersSent) {
-			res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+			res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(unsynced ? { [PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]: '1' } : {}) });
 		}
 		res.end(JSON.stringify({ error: 'Para Browser endpoint unavailable.' }));
 	}

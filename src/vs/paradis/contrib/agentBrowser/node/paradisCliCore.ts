@@ -37,6 +37,11 @@ const GATEWAY_FILE_PROTOCOL_VERSION = 1;
 const GATEWAY_TIMEOUT_CODE = 'para-code-window-not-connected';
 /** 本体が、要求を処理した後の 404 に付ける印（`../common/paradisAgentGateway.ts` と同じ値）。 */
 export const PARADIS_CLI_AFTER_DISPATCH_HEADER = 'x-para-code-after-dispatch';
+/**
+ * 本体が、まだ窓から届いていないだけかもしれないペインの 404 に付ける印（`../common/paradisAgentGateway.ts` の
+ * PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER と同じ値）。再起動の直後で、窓がターミナルを戻している最中。
+ */
+export const PARADIS_CLI_UNSYNCED_HEADER = 'x-para-code-unsynced';
 /** 受け口へ、待たせる上限（秒）を伝えるヘッダー（`../common/paradisAgentGateway.ts` と同じ値）。 */
 export const PARADIS_CLI_GATEWAY_WAIT_HEADER = 'x-para-code-gateway-wait-seconds';
 /** Para Code の専用フォルダ（ホームからの相対）。`--out` に使える場所と、既定の画像の置き場所。 */
@@ -74,17 +79,45 @@ export interface IParadisCliEndpoint {
 	readonly gateway: boolean;
 }
 
-async function readPort(file: string, requireProtocol?: number): Promise<number | undefined> {
+interface IPortRecord {
+	readonly port: number;
+	/** ファイルを書いたプロセス（書いていないファイルもある）。 */
+	readonly pid: number | undefined;
+}
+
+async function readPort(file: string, requireProtocol?: number): Promise<IPortRecord | undefined> {
 	try {
-		const record = JSON.parse(await fs.readFile(file, 'utf8')) as { readonly port?: unknown; readonly protocolVersion?: unknown };
+		const record = JSON.parse(await fs.readFile(file, 'utf8')) as { readonly port?: unknown; readonly protocolVersion?: unknown; readonly pid?: unknown };
 		if (requireProtocol !== undefined && record.protocolVersion !== requireProtocol) {
 			return undefined;
 		}
-		return typeof record.port === 'number' && Number.isSafeInteger(record.port) && record.port > 0 && record.port <= 65_535 ? record.port : undefined;
+		if (typeof record.port !== 'number' || !Number.isSafeInteger(record.port) || record.port <= 0 || record.port > 65_535) {
+			return undefined;
+		}
+		return { port: record.port, pid: typeof record.pid === 'number' && Number.isSafeInteger(record.pid) && record.pid > 0 ? record.pid : undefined };
 	} catch {
 		// 無い・書きかけ。呼ぶ側が待って読み直す
 		return undefined;
 	}
+}
+
+/** プロセスが生きているか。確かめられない（EPERM。サンドボックスや別の利用者）ときは生きているとみなす。 */
+export function paradisCliProcessAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+	}
+}
+
+export interface IParadisCliEndpointSearch {
+	readonly endpoints: IParadisCliEndpoint[];
+	/**
+	 * 直結のポートファイルはあるが、書いたプロセスがもう居ない（Para Code が終わった・再起動の途中）。その番号には
+	 * 送らない（別のプロセスがその番号を使っていても、ペインのトークンを渡さない）。
+	 */
+	readonly ended: boolean;
 }
 
 /**
@@ -94,29 +127,42 @@ async function readPort(file: string, requireProtocol?: number): Promise<number 
  * フォルダの `gateway.json` が受け口の番号を持つ。手元のペインのポートファイルはアプリのデータフォルダにあるので、
  * 同じ機械に接続先のサーバーが居て `~/.para-code/gateway.json` があっても、手元のペインは受け口を使わない。
  */
-export async function paradisCliEndpoints(portFile: string | undefined): Promise<IParadisCliEndpoint[]> {
+export async function paradisCliEndpoints(portFile: string | undefined, isAlive: (pid: number) => boolean = paradisCliProcessAlive): Promise<IParadisCliEndpoint[]> {
+	return (await paradisCliFindEndpoints(portFile, isAlive)).endpoints;
+}
+
+/** {@link paradisCliEndpoints} と同じ。直結のポートファイルを書いたプロセスが居ないことも返す。 */
+export async function paradisCliFindEndpoints(portFile: string | undefined, isAlive: (pid: number) => boolean = paradisCliProcessAlive): Promise<IParadisCliEndpointSearch> {
 	if (portFile === undefined || portFile.length === 0) {
-		return [];
+		return { endpoints: [], ended: false };
 	}
 	const endpoints: IParadisCliEndpoint[] = [];
 	const folder = dirname(portFile);
 	const paraCodeFolder = basename(folder) === 'ports' ? dirname(folder) : folder;
 	if (basename(paraCodeFolder) === '.para-code') {
-		const gatewayPort = await readPort(join(paraCodeFolder, GATEWAY_FILE_NAME), GATEWAY_FILE_PROTOCOL_VERSION);
-		if (gatewayPort !== undefined) {
-			endpoints.push({ port: gatewayPort, gateway: true });
+		const gateway = await readPort(join(paraCodeFolder, GATEWAY_FILE_NAME), GATEWAY_FILE_PROTOCOL_VERSION);
+		if (gateway !== undefined) {
+			endpoints.push({ port: gateway.port, gateway: true });
 		}
 	}
-	const port = await readPort(portFile);
-	if (port !== undefined) {
-		endpoints.push({ port, gateway: false });
+	// Para Code は終わるときにポートファイルを消さない。書いたプロセスが居なければ、再起動の途中か終わっている
+	const direct = await readPort(portFile);
+	const ended = direct?.pid !== undefined && !isAlive(direct.pid);
+	if (direct !== undefined && !ended) {
+		endpoints.push({ port: direct.port, gateway: false });
 	}
-	return endpoints;
+	return { endpoints, ended };
 }
 
 /** 1 回の送信の結果。 */
 export type ParadisCliAttempt =
-	| { readonly kind: 'response'; readonly status: number; readonly text: string; /** 本体が要求を処理した後に断った（道具は走ったかもしれない）。 */ readonly afterDispatch?: boolean }
+	| {
+		readonly kind: 'response'; readonly status: number; readonly text: string;
+		/** 本体が要求を処理した後に断った（道具は走ったかもしれない）。 */
+		readonly afterDispatch?: boolean;
+		/** 本体が、まだ窓から届いていないだけかもしれないペインとして断った（再起動の直後）。 */
+		readonly unsynced?: boolean;
+	}
 	/** つながる前に失敗した（何も送っていない）。 */
 	| { readonly kind: 'not-sent'; readonly code: string }
 	/** つながった後に切れた（届いたかは分からない）。 */
@@ -135,7 +181,11 @@ export const paradisCliHttpPost: ParadisCliPost = async (endpoint, token, body, 
 		}, res => {
 			const chunks: Buffer[] = [];
 			res.on('data', (chunk: Buffer) => chunks.push(chunk));
-			res.on('end', () => resolve({ kind: 'response', status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8'), ...(res.headers[PARADIS_CLI_AFTER_DISPATCH_HEADER] !== undefined ? { afterDispatch: true } : {}) }));
+			res.on('end', () => resolve({
+				kind: 'response', status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8'),
+				...(res.headers[PARADIS_CLI_AFTER_DISPATCH_HEADER] !== undefined ? { afterDispatch: true } : {}),
+				...(res.headers[PARADIS_CLI_UNSYNCED_HEADER] !== undefined ? { unsynced: true } : {}),
+			}));
 			res.on('error', (error: NodeJS.ErrnoException) => resolve({ kind: 'broken', code: error.code ?? 'ECONNRESET' }));
 		});
 		// つながった後の失敗は「届いたかもしれない」。操作を 2 回送らないために、つながる前の失敗と分ける
@@ -166,7 +216,10 @@ export type ParadisCliVerdict =
 export function paradisCliVerdict(attempt: ParadisCliAttempt, endpoint: IParadisCliEndpoint, readOnly: boolean): ParadisCliVerdict {
 	if (attempt.kind === 'not-sent') {
 		// サンドボックス（Codex の workspace-write など）が接続を断った。待っても変わらない
-		return attempt.code === 'EPERM' || attempt.code === 'EACCES' ? { action: 'sandbox' } : { action: 'retry', reason: attempt.code };
+		if (attempt.code === 'EPERM' || attempt.code === 'EACCES') {
+			return { action: 'sandbox' };
+		}
+		return { action: 'retry', reason: attempt.code === 'ECONNREFUSED' ? 'nothing answers on the port Para Code wrote: it is not running, or it is still starting' : attempt.code };
 	}
 	if (attempt.kind === 'broken') {
 		return readOnly ? { action: 'retry', reason: attempt.code } : { action: 'unknown-state', reason: attempt.code };
@@ -178,7 +231,13 @@ export function paradisCliVerdict(attempt: ParadisCliAttempt, endpoint: IParadis
 			if (attempt.afterDispatch) {
 				return readOnly ? { action: 'retry', reason: 'the terminal changed while the request was handled (HTTP 404)', short: true } : { action: 'unknown-state', reason: 'the terminal changed while the request was handled' };
 			}
-			return endpoint.gateway ? { action: 'next-endpoint', reason: 'HTTP 404' } : { action: 'retry', reason: 'this terminal is not known to Para Code yet (HTTP 404)', short: true };
+			if (endpoint.gateway) {
+				return { action: 'next-endpoint', reason: 'HTTP 404' };
+			}
+			// 再起動の直後で、窓がまだターミナルを戻している最中。本体がそう言う間は、待ちの上限まで待つ
+			return attempt.unsynced
+				? { action: 'retry', reason: 'Para Code is still restoring its terminals' }
+				: { action: 'retry', reason: 'this terminal is not known to Para Code yet (HTTP 404)', short: true };
 		case 429:
 			return { action: 'retry', reason: 'Para Code is busy (HTTP 429)' };
 		case 503:
@@ -207,6 +266,8 @@ export interface IParadisCliRuntime {
 	readonly post?: ParadisCliPost;
 	readonly now?: () => number;
 	readonly sleep?: (ms: number) => Promise<void>;
+	/** ポートファイルを書いたプロセスが生きているか（試験で差し替える）。 */
+	readonly isProcessAlive?: (pid: number) => boolean;
 }
 
 function waitSeconds(env: Readonly<Record<string, string | undefined>>): number {
@@ -245,8 +306,12 @@ export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string,
 	let announced = false;
 	let reason = '';
 	for (let attempt = 0; ; attempt++) {
-		const endpoints = await paradisCliEndpoints(runtime.env[PARADIS_CLI_PORT_FILE_ENV]);
-		reason = endpoints.length === 0 ? (runtime.env[PARADIS_CLI_PORT_FILE_ENV] ? 'the Para Code port file has no port yet' : `${PARADIS_CLI_PORT_FILE_ENV} is not set`) : reason;
+		const { endpoints, ended } = await paradisCliFindEndpoints(runtime.env[PARADIS_CLI_PORT_FILE_ENV], runtime.isProcessAlive);
+		if (endpoints.length === 0) {
+			reason = !runtime.env[PARADIS_CLI_PORT_FILE_ENV]
+				? `${PARADIS_CLI_PORT_FILE_ENV} is not set`
+				: ended ? 'Para Code is not running: it was closed, or it is restarting' : 'the Para Code port file has no port yet';
+		}
 		let short = false;
 		for (const endpoint of endpoints) {
 			// 受け口には、自分が待てる残りの時間を伝える（受け口の既定の 120 秒より先に答えてもらう）
@@ -294,11 +359,11 @@ export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string,
 		if (now() >= giveUpAt) {
 			const waited = Math.round((now() - startedAt) / 1000);
 			throw new ParadisCliUnavailableError(unknownPaneSince !== undefined
-				? `Para Code does not know this terminal (waited ${waited} s). Run para in a terminal that Para Code opened; a terminal that was open before Para Code restarted may need to be reopened. Nothing was done.`
-				: `Para Code did not answer for ${waited} seconds (${reason}). It may be restarting or its window may be disconnected: wait a little and run the command again. Nothing was done.`);
+				? `Para Code is running but does not know this terminal (waited ${waited} s). This happens when the terminal was open before Para Code restarted and Para Code did not bring it back, or when it was closed in Para Code. Ask the user to open a new terminal in Para Code and run para there; waiting longer does not help. Nothing was done.`
+				: `Para Code did not answer for ${waited} seconds (${reason}). If the user is restarting or updating Para Code, run the command again after it has started; if it was closed, ask the user to start it. Do not start or restart Para Code yourself. Nothing was done.`);
 		}
 		if (!announced) {
-			runtime.stderr(`para: Para Code is not reachable (${reason}); waiting up to ${Math.round((giveUpAt - now()) / 1000)} s...\n`);
+			runtime.stderr(`para: waiting for Para Code (${reason}), up to ${Math.round((giveUpAt - now()) / 1000)} s...\n`);
 			announced = true;
 		}
 		// 待ちの上限を越えて眠らない（合計の待ちを、エージェントのシェルの制限より短く保つ）
