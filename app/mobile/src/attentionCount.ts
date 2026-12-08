@@ -1,6 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { isAgentWaiting, pinKeyForTerminal } from './store.js';
+import { isBotPane } from './features/bots/botPanes.js';
 
 /**
  * 「要対応」の件数の数え方。タブのバッジ（iPhone のタブバー・iPad のサイドバーとレール）、
@@ -42,6 +43,7 @@ export function countAttentionAgents(terminals: readonly AttentionCandidate[] | 
 /** 実行中として数える候補（アーカイブの印を引くので `terminalKey` が要る）。 */
 export interface RunningCandidate extends AttentionCandidate {
 	readonly terminalKey: string;
+	readonly botId?: string;
 }
 
 /**
@@ -52,9 +54,11 @@ export interface RunningCandidate extends AttentionCandidate {
  *  - 数えるのはエージェント（`agent === true`）の `working` だけ（要対応と同じく、プレーンなターミナルは数えない）
  *  - 要対応と違い、**アーカイブしたものは数えない**。実行中のものはアーカイブしても一覧へ戻らない
  *    （戻るのは要対応になったときだけ。archivedAgents.ts）ので、数えると押した先に見つからない
+ *  - **Bot のペインは数えない**（普通のターミナルの一覧に出さないので、数えると押した先に見つからない。botPanes.ts）。
+ *    要対応は Bot のペインも数え、押した先を Bot のページへ向ける
  */
 export function isRunningAgent(terminal: RunningCandidate, isArchived: (key: string) => boolean): boolean {
-	return terminal.agent === true && terminal.agentStatus === 'working' && !isArchived(pinKeyForTerminal(terminal));
+	return terminal.agent === true && terminal.agentStatus === 'working' && !isBotPane(terminal) && !isArchived(pinKeyForTerminal(terminal));
 }
 
 /** 実行中の件数。`archived` はその PC のアーカイブの印（`pinKeyForTerminal` のキー）。 */

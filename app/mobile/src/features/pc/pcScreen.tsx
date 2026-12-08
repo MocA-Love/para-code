@@ -12,6 +12,7 @@ import { useLastSession } from '../home/lastSessionStore.js';
 import { LaunchDrawer, type LaunchPreset } from '../launch/launchDrawer.js';
 import { BotSection } from '../bots/botSection.js';
 import { botSectionRows } from '../bots/bots.js';
+import { withoutBotPanes } from '../bots/botPanes.js';
 import { AgentListRow, EmptySpaceRow, RowSeparator } from './agentListRow.js';
 import { ArchiveDrawer } from './archiveDrawer.js';
 import { LastKnownPcList } from './lastKnownPcList.js';
@@ -152,8 +153,10 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const updateRequired = pc?.updateRequired;
 	// 一時的に再接続している間は一覧を消さない（行が点滅すると押し間違える）。
 	const showList = active && loaded && !rejected && updateRequired === undefined && (kind === 'connected' || kind === 'connecting');
-	const sections = buildPcList({ terminals, spaces, activeWs, archivedKeys, pinnedKeys, preferences, group, filter });
-	const archived = archivedTerminals(terminals, archivedKeys);
+	// Bot のペインは一覧に出さない（上の Bot の節から開く。botPanes.ts）
+	const listedTerminals = withoutBotPanes(terminals);
+	const sections = buildPcList({ terminals: listedTerminals, spaces, activeWs, archivedKeys, pinnedKeys, preferences, group, filter });
+	const archived = archivedTerminals(listedTerminals, archivedKeys);
 	const unread = unreadQuestionNotificationCount(notifications);
 	const detail = [
 		pcConnectionLine(kind, pc?.lastOnlineAt, now, rejected, updateRequired),

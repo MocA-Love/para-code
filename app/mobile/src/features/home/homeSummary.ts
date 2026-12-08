@@ -2,6 +2,7 @@
 
 import { statusBucket, type HomeStatusBucket } from '../../homeSort.js';
 import { countRunningAgents } from '../../attentionCount.js';
+import { isBotPane } from '../bots/botPanes.js';
 import { pinKeyForTerminal } from '../../store.js';
 import { formatRelativeTime } from '../../time.js';
 import type { ConnectionKind } from '../../ui/statusColors.js';
@@ -70,6 +71,7 @@ export interface HomeTerminalLike {
 	readonly terminalKey: string;
 	readonly agent?: boolean;
 	readonly agentStatus?: string;
+	readonly botId?: string;
 }
 
 /**
@@ -158,8 +160,15 @@ export function pcCardCounts(
 		if (terminal.agent !== true || archivedKeys.has(pinKeyForTerminal(terminal))) {
 			continue;
 		}
-		agents++;
 		const bucket = statusBucket(terminal.agentStatus);
+		// Bot のペインはエージェントの数に入れず、要対応のときだけ数える（要対応の合計と揃える。botPanes.ts）
+		if (isBotPane(terminal)) {
+			if (bucket === 'waiting') {
+				counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+			}
+			continue;
+		}
+		agents++;
 		// 実行中はホームのカード・見ていない PC のチップと同じ関数で数える（下で上書きする）。
 		if (bucket !== 'working') {
 			counts.set(bucket, (counts.get(bucket) ?? 0) + 1);

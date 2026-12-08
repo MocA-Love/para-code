@@ -123,10 +123,10 @@ export const routes = {
 		pathname: '/pc/[pcId]/note/[spaceId]',
 		params: { pcId, spaceId },
 	}),
-	/** Bot のページ（`bots.page.v1`）。 */
-	bot: (pcId: string, botId: string): RouteHref => ({
+	/** Bot のページ（`bots.page.v1`）。`tab: 'chat'` で会話のタブを開く（要対応の行・通知から開くとき）。 */
+	bot: (pcId: string, botId: string, tab?: 'chat'): RouteHref => ({
 		pathname: '/pc/[pcId]/bot/[botId]',
-		params: { pcId, botId },
+		params: withOptional({ pcId, botId }, { tab }),
 	}),
 	/** Bot の項目 1 つ。 */
 	botItem: (pcId: string, botId: string, uid: string): RouteHref => ({

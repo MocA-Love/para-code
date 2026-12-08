@@ -13,6 +13,9 @@ import {
 } from '../src/features/home/agentsAcrossPcs.js';
 import { useLastSession } from '../src/features/home/lastSessionStore.js';
 import { HumanAskCard } from '../src/features/humanAsks/humanAskCard.js';
+import { botPageHrefOf } from '../src/features/bots/botPaneRoute.js';
+import { haptic } from '../src/haptics.js';
+import { resetDetailColumnFor } from '../src/ipad/detailColumn.js';
 import { useHumanAsks, useHumanAskSync } from '../src/features/humanAsks/humanAskStore.js';
 import { AgentListRow, RowSeparator } from '../src/features/pc/agentListRow.js';
 import { openSession } from '../src/features/pc/openSession.js';
@@ -123,6 +126,15 @@ const LiveSection = memo(function LiveSection({ section, currentKey, now }: {
 	const open = (terminalKey: string) => {
 		const row = section.rows.find(candidate => candidate.terminal.terminalKey === terminalKey);
 		if (row === undefined) {
+			return;
+		}
+		// Bot のペインの要対応は Bot のページ（会話のタブ）で答える（いま見ている PC のときだけ。botPaneRoute.ts）
+		const store = useAppStore.getState();
+		const botPage = store.activePcId === pcId ? botPageHrefOf(store.workspace, pcId, row.terminal) : undefined;
+		if (botPage !== undefined) {
+			haptic('move');
+			resetDetailColumnFor(pcId);
+			router.push(botPage, { withAnchor: true });
 			return;
 		}
 		const owner = row.space;

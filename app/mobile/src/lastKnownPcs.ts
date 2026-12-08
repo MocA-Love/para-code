@@ -4,6 +4,7 @@ import { decodeUtf8, fromBase64Url, openNotify, sealNotify, toBase64Url } from '
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
 import { statusBucket } from './homeSort.js';
+import { isBotPane } from './features/bots/botPanes.js';
 
 /**
  * 起動直後に出す「前回の一覧」（W2-25。Orca の home-snapshot-cache.ts に倣った）。
@@ -52,7 +53,7 @@ const SNAPSHOT_PURPOSE = 'para.last-known-pc';
 export interface LastKnownSource {
 	readonly activeWs: string | undefined;
 	readonly workspaces: readonly { readonly id: string; readonly name: string }[];
-	readonly terminals: readonly { readonly terminalKey: string; readonly ws?: string; readonly agent?: boolean; readonly agentStatus?: string }[];
+	readonly terminals: readonly { readonly terminalKey: string; readonly ws?: string; readonly agent?: boolean; readonly agentStatus?: string; readonly botId?: string }[];
 }
 
 /**
@@ -71,9 +72,17 @@ export function buildLastKnownSnapshot(pcId: string, source: LastKnownSource, is
 		if (owner === undefined) {
 			continue;
 		}
+		const bucket = statusBucket(terminal.agentStatus);
+		// Bot のペインは普通のターミナルの一覧に出さないので、要対応のときだけ数える（botPanes.ts）
+		if (isBotPane(terminal)) {
+			if (terminal.agent === true && bucket === 'waiting') {
+				owner.waiting++;
+			}
+			continue;
+		}
 		owner.terminals++;
 		if (terminal.agent === true && !isArchived(terminal.terminalKey)) {
-			owner[statusBucket(terminal.agentStatus)]++;
+			owner[bucket]++;
 		}
 	}
 	return {

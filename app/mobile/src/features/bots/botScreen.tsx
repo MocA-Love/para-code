@@ -82,7 +82,7 @@ function warn(key: string, text: string, sub?: string): void {
  */
 export function BotScreen() {
 	const router = useRouter();
-	const params = useLocalSearchParams<{ pcId?: string; botId?: string }>();
+	const params = useLocalSearchParams<{ pcId?: string; botId?: string; tab?: string }>();
 	const { pcId, pc, status } = useRoutePc(params.pcId);
 	const botId = typeof params.botId === 'string' ? params.botId : undefined;
 	const active = status === 'active';
@@ -94,7 +94,8 @@ export function BotScreen() {
 	const chatCards = useAppStore(s => active && pcHasCapability(s.workspace, PcCapability.BotsChatCards));
 	const bot = useAppStore(s => (active && botId !== undefined ? s.workspace?.bots?.find(candidate => candidate.id === botId) : undefined));
 	const connected = pc?.connection === 'online';
-	const [tab, setTabState] = useState<Tab>(() => (botId !== undefined ? lastTabs.get(botId) : undefined) ?? 'items');
+	// 要対応の行・通知から開いたときは会話のタブ（許可・質問のカードがそこにある）
+	const [tab, setTabState] = useState<Tab>(() => (params.tab === 'chat' ? 'chat' : undefined) ?? (botId !== undefined ? lastTabs.get(botId) : undefined) ?? 'items');
 	const setTab = (next: Tab) => {
 		if (botId !== undefined) {
 			lastTabs.set(botId, next);
