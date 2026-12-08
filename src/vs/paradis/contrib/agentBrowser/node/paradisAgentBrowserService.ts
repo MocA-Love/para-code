@@ -5135,6 +5135,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				}
 			}
 			const hookMessage = stringField('message');
+			// Claude Code の Notification の種類。許可待ちにするかは本文ではなくこれで決める（paradisNormalizeAgentHookEvent）
+			const notificationType = stringField('notification_type');
 			const toolName = stringField('tool_name');
 			// 質問の始まりの判定にだけ使うツール名。Antigravity CLI の ask_question は Claude Code の AskUserQuestion と同じに扱う
 			const questionToolName = agentKind === 'antigravity' && toolName === PARADIS_ANTIGRAVITY_QUESTION_TOOL ? 'AskUserQuestion' : toolName;
@@ -5167,7 +5169,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			const initiallyInWait = initialEntry?.status === 'permission' || initialEntry?.status === 'question';
 			// 許可待ち・質問へ入れる hook も送り主を確かめ、確かめられたかを状態に記録する（解除の hook を
 			// 確かめずに受け付けてよいかは、入れた hook が確かめられなかったかで決める）。
-			const entersWait = eventType !== '' && paradisAgentHookEntersWait(eventType, hookMessage, questionToolName);
+			const entersWait = eventType !== '' && paradisAgentHookEntersWait(eventType, hookMessage, questionToolName, notificationType);
 			const initiallyChecksPendingRelease = !initiallyInWait && eventType !== '' && eventType !== 'TerminalExit'
 				&& this._unconfirmedReleaseTokens.has(token) && !this._unconfirmableTokens.has(token);
 			let callerUnverified: boolean | undefined;
@@ -5394,7 +5396,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				return;
 			}
 
-			let normalized = paradisNormalizeAgentHookEvent(eventType, hookMessage);
+			let normalized = paradisNormalizeAgentHookEvent(eventType, hookMessage, notificationType);
 			// AskUserQuestion の PreToolUse は「選択式質問の回答待ち」の開始（permissionではなく
 			// question として扱う）。transcript には決着後まで現れないため、これが唯一のライブ検知点。
 			// PermissionRequest も同様: AskUserQuestion は PreToolUse と PermissionRequest の両方を

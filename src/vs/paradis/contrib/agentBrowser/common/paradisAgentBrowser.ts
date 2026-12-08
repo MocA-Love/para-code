@@ -1234,11 +1234,11 @@ export function paradisIsAgentHookReleaseEvent(eventType: string): boolean {
 }
 
 /** その hook がペインを許可待ち・質問中へ入れるか（入れるときは送り主を確かめて記録する）。 */
-export function paradisAgentHookEntersWait(eventType: string, message: string | undefined, toolName: string | undefined): boolean {
+export function paradisAgentHookEntersWait(eventType: string, message: string | undefined, toolName: string | undefined, notificationType?: string): boolean {
 	if ((eventType === 'PreToolUse' || eventType === 'PermissionRequest') && toolName === 'AskUserQuestion') {
 		return true;
 	}
-	const normalized = paradisNormalizeAgentHookEvent(eventType, message);
+	const normalized = paradisNormalizeAgentHookEvent(eventType, message, notificationType);
 	return normalized === 'permission' || normalized === 'question';
 }
 
@@ -1256,11 +1256,22 @@ export function paradisElicitationSummary(payload: Readonly<Record<string, unkno
 }
 
 /**
+ * Claude Code の Notification のうち、このペインの許可の確認が画面に出ていることを示す種類（`notification_type`）。
+ * ほかの種類（`agent_needs_input`・`push_notification`・`plugin_notification` など）は、別の会話・バックグラウンドの
+ * エージェント・mod・エージェント自身が送る知らせで、本文に「permission」を含んでも、このペインは答えを待っていない。
+ * それらで許可待ちにすると、答えても解く hook が来ず、赤い印が残り続ける（2.1.337 の実行ファイルで、バックグラウンドの
+ * エージェントの知らせ `… needs your input: choose: make auto mode the default permission mode` が agent_needs_input で
+ * 送られうることを確かめた。利用者の画面の赤い点がこれで付いたかは推測）。
+ */
+const PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES: ReadonlySet<string> = new Set(['permission_prompt', 'worker_permission_prompt']);
+
+/**
  * 各エージェントCLIのhookイベント名を状態へ正規化する。Superset の
  * main/lib/notifications/map-event-type.ts の正規化テーブル移植 + Claude Code の
  * Notification イベント対応。undefined = 未知イベント (無視)、'idle' = エントリ削除。
+ * `notificationType` は Notification の `notification_type`（無い旧版は本文だけで判定する）。
  */
-export function paradisNormalizeAgentHookEvent(eventType: string, message?: string): ParadisAgentStatus | 'idle' | undefined {
+export function paradisNormalizeAgentHookEvent(eventType: string, message?: string, notificationType?: string): ParadisAgentStatus | 'idle' | undefined {
 	switch (eventType) {
 		// 完了系: Claude Code / Codex / OpenCode
 		// StopFailure は「APIエラーでターンが終わった」(Claude Code)。実行中表示が
@@ -1282,7 +1293,13 @@ export function paradisNormalizeAgentHookEvent(eventType: string, message?: stri
 		// 許可要求を示すときだけ permission として扱い、それ以外は状態を変えない（undefined）。
 		// 本物の許可要求の検出は PermissionRequest hook が本線で、これはその
 		// フォールバック（PermissionRequest 未対応の旧 Claude Code 向け）。
+		// 種類（notification_type）が付いていれば、許可の確認の種類（PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES）に限る。
+		// 種類の無い確認画面（設定の見直し・目標の提案など）も permission_prompt で届くので、本文の判定は続けて掛ける
+		// （答えても解く hook が来ない確認を、新しく許可待ちにしない）。
 		case 'Notification':
+			if (notificationType !== undefined && !PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES.has(notificationType)) {
+				return undefined;
+			}
 			return message !== undefined && /permission/i.test(message) ? 'permission' : undefined;
 		// 要対応系: 許可要求・ユーザー入力要求
 		// Claude Code の MCP サーバーが利用者へ入力を求めている（Elicitation、2.1.63+）。答えるまでエージェントは

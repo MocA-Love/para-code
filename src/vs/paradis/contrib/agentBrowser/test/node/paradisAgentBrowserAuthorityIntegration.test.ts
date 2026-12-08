@@ -1787,6 +1787,44 @@ suite('ParadisAgentBrowser authority integration', () => {
 		});
 	});
 
+	// 2.1.337 は、バックグラウンドのエージェントの知らせ（agent_needs_input「… needs your input: choose: make auto mode the
+	// default permission mode」）などを Notification hook へ送りうる。本文の「permission」で許可待ちにすると、そのペインは
+	// 答えを待っていないのに赤い印が付き、解く hook も来ないので残り続ける。
+	test('a Claude Code Notification makes the pane wait for a permission only by its kind, and by its text only when it has no kind', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'idle' }, { token: 'asks' }, { token: 'old' }]));
+		const status = async (token: string) => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === token)?.status ?? 'idle';
+		const notify = (token: string, fields: Record<string, unknown>) => sendHook(fixture.service, token, 'Notification', JSON.stringify({ hook_event_name: 'Notification', session_id: 's1', ...fields }));
+		const steps: string[] = [];
+		const step = async (label: string, token: string, run: () => Promise<unknown>) => {
+			await run();
+			steps.push(`${label}: ${await status(token)}`);
+		};
+		await step('turn ends', 'idle', () => sendHook(fixture.service, 'idle', 'Stop'));
+		await step('a background agent needs input', 'idle', () => notify('idle', { notification_type: 'agent_needs_input', message: 'worker needs your input: choose: make auto mode the default permission mode' }));
+		await step('a push notification', 'idle', () => notify('idle', { notification_type: 'push_notification', message: 'I need your permission to push' }));
+		await step('a mod notification', 'idle', () => notify('idle', { notification_type: 'plugin_notification', message: 'permission granted' }));
+		await step('the idle prompt', 'idle', () => notify('idle', { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' }));
+		await step('turn runs', 'asks', () => sendHook(fixture.service, 'asks', 'UserPromptSubmit'));
+		await step('permission prompt', 'asks', () => notify('asks', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }));
+		// 種類の無い確認画面も permission_prompt で届く。本文に permission が無いものは、これまでどおり許可待ちにしない
+		await step('a dialog without its own kind', 'old', () => notify('old', { notification_type: 'permission_prompt', message: 'Managed settings need your review before they apply' }));
+		await step('old CLI without a kind', 'old', () => notify('old', { message: 'Claude needs your permission to use Bash' }));
+		assert.deepStrictEqual(steps, [
+			'turn ends: review',
+			'a background agent needs input: review',
+			'a push notification: review',
+			'a mod notification: review',
+			'the idle prompt: review',
+			'turn runs: working',
+			'permission prompt: permission',
+			'a dialog without its own kind: idle',
+			'old CLI without a kind: permission',
+		]);
+	});
+
 	// 利用者がタブ・スペースの一覧の右クリックで「要対応を消す」を選んだ。許可待ち・質問中の印だけを消し、作業中・完了は
 	// 触らない。会話の記録に残った同じ待ちでは付け直さず、新しい許可要求・質問ではまた付ける。
 	test('clearing a pane\'s wait removes only a permission or question mark, keeps it off for the same recorded wait, and shows a new request again', async () => {

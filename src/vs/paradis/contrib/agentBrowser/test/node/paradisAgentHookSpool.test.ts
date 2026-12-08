@@ -19,7 +19,7 @@ import { promisify } from 'util';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { PARADIS_MCP_PORT_FILE_ENV_VAR, PARADIS_PANE_TOKEN_ENV_VAR } from '../../common/paradisAgentBrowser.js';
-import { PARADIS_AGENT_HOOK_SPOOL_DIR_NAME, PARADIS_AGENT_HOOK_SPOOL_MAX_AGE_MS } from '../../common/paradisAgentHookSpool.js';
+import { PARADIS_AGENT_HOOK_SPOOL_DIR_NAME, PARADIS_AGENT_HOOK_SPOOL_MAX_AGE_MS, paradisReplayedHookStatus } from '../../common/paradisAgentHookSpool.js';
 import { paradisGetNotifyScriptContent } from '../../node/paradisAgentHooksSetup.js';
 import { paradisAgentHookSpoolHash, paradisPruneAgentHookSpool, paradisTakeAgentHookSpool } from '../../node/paradisAgentHookSpoolStore.js';
 
@@ -143,6 +143,33 @@ suite('paradisAgentHookSpool (node)', () => {
 			idsDistinct: true,
 			afterTake: [],
 			// 最初の控え（まだファイルが無い）でも、何も標準エラーへ出さない。
+			stderrs: [],
+		});
+	});
+
+	test('keeps the kind of a Notification, so a replayed note from another conversation does not make the pane wait', async function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		this.timeout(30_000);
+		const spoolDir = join(root, PARADIS_AGENT_HOOK_SPOOL_DIR_NAME);
+		const portFilePath = join(root, 'mcp-port.json');
+		await runHook('{"hook_event_name":"Notification","notification_type":"agent_needs_input","message":"worker needs your input: choose: make auto mode the default permission mode"}', portFilePath);
+		await runHook('{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}', portFilePath);
+		await runHook('{"hook_event_name":"Notification","notification_type":"bad kind\\"x","message":"Claude needs your permission to use Bash"}', portFilePath);
+		const records = await paradisTakeAgentHookSpool(spoolDir, TOKEN);
+		assert.deepStrictEqual({
+			payloads: records.map(record => record.payload),
+			statuses: records.map(record => paradisReplayedHookStatus(record) ?? 'unchanged'),
+			stderrs,
+		}, {
+			payloads: [
+				{ hook_event_name: 'Notification', message: 'permission', notification_type: 'agent_needs_input' },
+				{ hook_event_name: 'Notification', message: 'permission', notification_type: 'permission_prompt' },
+				// 形の崩れた種類は控えない（読み戻すと本文だけで判定する。Claude Code は小文字と _ の種類しか送らない）
+				{ hook_event_name: 'Notification', message: 'permission' },
+			],
+			statuses: ['unchanged', 'permission', 'permission'],
 			stderrs: [],
 		});
 	});
