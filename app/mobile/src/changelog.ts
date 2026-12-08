@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.39',
+		date: '2026-12-08',
+		items: [
+			{
+				icon: 'happy-outline',
+				title: '試験中の機能で、Bot のターミナルが普通のターミナルの一覧に混ざらなくなりました',
+				body: 'PC の画面の一覧とセッションのタブには出さず、Bot のページから開きます。Bot の許可・質問は要対応と通知に今までどおり出て、押すと Bot のページの「会話」が開きます。',
+			},
+		],
+	},
+	{
 		version: '0.12.38',
 		date: '2026-12-07',
 		items: [

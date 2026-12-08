@@ -60,6 +60,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(7, 'demo-readme', 'README の更新', 'ws-docs', 'done'),
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
+			// エージェントが動き出す前の Bot のペイン（PC は会話のペインならこの段階でも botId を付ける）
+			{ ...terminal(10, 'demo-bot-review', 'レビュー係', 'ws-para', undefined, false), botId: 'bot-review' },
 		],
 		// セクションのグループ（state.sections.v1）、Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
 		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1', 'state.sections.v1'],

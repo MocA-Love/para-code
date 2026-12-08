@@ -4,6 +4,7 @@ import type { WorkspaceState } from './store.js';
 import { spaceIdOfTerminal } from './navigationTargets.js';
 import { routes, type RouteHref } from './routes.js';
 import { readTrayData } from './notificationTray.js';
+import { botPageHrefOf } from './features/bots/botPaneRoute.js';
 
 /**
  * 通知のタップで開く先の手がかり（ローカル通知の data・プッシュを NSE が復号して書いた userInfo）。
@@ -106,6 +107,9 @@ export interface NotificationDestination {
  * スペースは PC から届いた状態のターミナルの所属（`terminal.ws`）を正とし、無ければ通知に
  * 載っていた `ws` を使う。どちらも分からなければ、その PC の画面を開く（一覧から探せるように）。
  * `latest` は「新しく開いた」印（`createAgentLatestEntryToken()`）で、会話を最新まで送らせる。
+ *
+ * Bot のペインの通知は、会話のタブで答えられる PC なら Bot のページ（会話のタブ）を開く（Bot のペインは普通のタブの列に
+ * 出さないため。`botPaneRoute.ts`）。このとき `spaceId` は undefined。
  */
 export function notificationDestination(
 	workspace: WorkspaceState | undefined,
@@ -114,6 +118,10 @@ export function notificationDestination(
 	notifiedSpaceId: string | undefined,
 	latest: string,
 ): NotificationDestination {
+	const botPage = botPageHrefOf(workspace, pcId, workspace?.terminals.find(terminal => terminal.terminalKey === terminalKey));
+	if (botPage !== undefined) {
+		return { href: botPage, spaceId: undefined };
+	}
 	const spaceId = spaceIdOfTerminal(workspace, terminalKey) ?? notifiedSpaceId;
 	if (spaceId === undefined) {
 		return { href: routes.pc(pcId), spaceId: undefined };

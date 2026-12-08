@@ -1,5 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { isHiddenBotPane } from './features/bots/botPanes.js';
 import type {
 	LiveActivityAttentionItem,
 	LiveActivityAttributes,
@@ -58,6 +59,12 @@ export interface LiveTerminalInput {
 	readonly ws?: string;
 	readonly agent?: boolean;
 	readonly agentStatus?: string;
+	readonly botId?: string;
+}
+
+/** Live Activity に載せるエージェント。Bot のペインは要対応のときだけ（アプリの一覧と数に揃える。botPanes.ts）。 */
+function liveAgents(terminals: readonly LiveTerminalInput[]): LiveTerminalInput[] {
+	return terminals.filter(terminal => terminal.agent === true && !isHiddenBotPane(terminal));
 }
 
 export interface LiveChatInput {
@@ -105,7 +112,7 @@ export function nextLiveMemory(previous: LiveMemory, input: {
 	readonly now: number;
 }): LiveMemory {
 	const base = previous.pcId === input.pcId ? previous : { ...EMPTY_LIVE_MEMORY, pcId: input.pcId };
-	const agents = input.terminals.filter(terminal => terminal.agent === true);
+	const agents = liveAgents(input.terminals);
 	const starting = !input.alive && agents.some(terminal => isActiveKind(agentStatusKind(terminal.agentStatus)));
 	const working = new Map<string, { readonly start?: number }>();
 	const finished = new Map(starting ? [] : base.finished);
@@ -234,7 +241,7 @@ export function buildLiveActivityState(input: {
 	readonly includeDetail: boolean;
 	readonly now: number;
 }): LiveActivityState {
-	const agents = input.terminals.filter(terminal => terminal.agent === true);
+	const agents = liveAgents(input.terminals);
 	const waiting = byOldest(agents
 		.filter(terminal => agentStatusKind(terminal.agentStatus) === 'attention')
 		.map(terminal => ({ terminal, since: sinceOf(input.statusSince, terminal) })));

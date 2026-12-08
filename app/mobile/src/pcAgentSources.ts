@@ -1,6 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { countAttentionAgents, countRunningAgents, type RunningCandidate } from './attentionCount.js';
+import { withoutBotPanes } from './features/bots/botPanes.js';
 import type { WorkspaceState } from './store.js';
 
 /**
@@ -24,7 +25,8 @@ export interface PcAgentCounts {
 /** `summarizeRuntime` の件数の部分。`archived` はその PC のアーカイブの印（保存形の配列）。 */
 export function summarizeAgentCounts(terminals: readonly RunningCandidate[] | undefined, archived: readonly string[]): PcAgentCounts {
 	return {
-		terminals: terminals?.length ?? 0,
+		// Bot のペインは普通のターミナルの一覧に出さないので数えない（要対応には数える。botPanes.ts）
+		terminals: terminals !== undefined ? withoutBotPanes(terminals).length : 0,
 		waiting: countAttentionAgents(terminals),
 		running: countRunningAgents(terminals, archived),
 	};

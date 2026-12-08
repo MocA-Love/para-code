@@ -1,5 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { isHiddenBotPane } from '../features/bots/botPanes.js';
+
 /**
  * ホーム画面・ロック画面のウィジェットへ渡す要約（スナップショット）の形と組み立て。
  *
@@ -167,6 +169,7 @@ export interface SnapshotTerminalInput {
 	readonly ws?: string;
 	readonly agent?: boolean;
 	readonly agentStatus?: string;
+	readonly botId?: string;
 }
 
 export interface SnapshotChatInput {
@@ -301,7 +304,8 @@ function buildAgents(active: SnapshotActiveInput, includeDetail: boolean, previo
 	const previousByKey = new Map((previous?.agents ?? []).map(agent => [agent.key, agent]));
 	const agents: WidgetAgent[] = [];
 	for (const terminal of active.terminals) {
-		if (terminal.agent !== true) {
+		// Bot のペインは要対応のときだけ載せる（アプリの一覧と数に揃える。botPanes.ts）
+		if (terminal.agent !== true || isHiddenBotPane(terminal)) {
 			continue;
 		}
 		let state = widgetAgentState(terminal.agent, terminal.agentStatus);

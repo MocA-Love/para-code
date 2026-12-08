@@ -17,7 +17,7 @@
  * （対応表は `widgetLinks.ts`）。
  */
 
-import { redirectWidgetLink, WIDGET_LINK_PREFIX } from './widgetLinks.js';
+import { redirectWidgetLink, WIDGET_LINK_PREFIX, type BotPageOf } from './widgetLinks.js';
 
 /** 中継の画面（要対応のセッションへ、無ければホームへ置き換える）。 */
 export const OPEN_SESSION_PATH = '/open-session';
@@ -59,7 +59,7 @@ const APP_SCHEME = /^paracode-mobile:\/\//i;
  * `path` は URL（`paracode-mobile:///agent`・`paracode-mobile://agent`）でもパス（`/agent`）でもよい。
  * ほかのスキーム（開発用クライアントの URL など）は触らない。
  */
-export function redirectLegacyLink(path: string): string | undefined {
+export function redirectLegacyLink(path: string, botPageOf?: BotPageOf): string | undefined {
 	let rest: string;
 	if (APP_SCHEME.test(path)) {
 		rest = path.replace(APP_SCHEME, '');
@@ -75,7 +75,7 @@ export function redirectLegacyLink(path: string): string | undefined {
 	const query = queryAt >= 0 ? withoutHash.slice(queryAt + 1) : '';
 	const pathname = `/${rawPath.replace(/^\/+/, '').replace(/\/+$/, '')}`;
 	if (pathname.startsWith(WIDGET_LINK_PREFIX)) {
-		return redirectWidgetLink(pathname, query);
+		return redirectWidgetLink(pathname, query, botPageOf);
 	}
 	const target = LEGACY_PATHS[pathname];
 	if (target === undefined) {

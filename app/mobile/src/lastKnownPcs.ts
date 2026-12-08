@@ -4,6 +4,7 @@ import { decodeUtf8, fromBase64Url, openNotify, sealNotify, toBase64Url } from '
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
 import { statusBucket } from './homeSort.js';
+import { isHiddenBotPane } from './features/bots/botPanes.js';
 
 /**
  * 起動直後に出す「前回の一覧」（W2-25。Orca の home-snapshot-cache.ts に倣った）。
@@ -52,7 +53,7 @@ const SNAPSHOT_PURPOSE = 'para.last-known-pc';
 export interface LastKnownSource {
 	readonly activeWs: string | undefined;
 	readonly workspaces: readonly { readonly id: string; readonly name: string }[];
-	readonly terminals: readonly { readonly terminalKey: string; readonly ws?: string; readonly agent?: boolean; readonly agentStatus?: string }[];
+	readonly terminals: readonly { readonly terminalKey: string; readonly ws?: string; readonly agent?: boolean; readonly agentStatus?: string; readonly botId?: string }[];
 }
 
 /**
@@ -69,6 +70,10 @@ export function buildLastKnownSnapshot(pcId: string, source: LastKnownSource, is
 	for (const terminal of source.terminals) {
 		const owner = byId(terminal.ws) ?? byId(source.activeWs) ?? (spaces[0] !== undefined ? counts.get(spaces[0].id) : undefined);
 		if (owner === undefined) {
+			continue;
+		}
+		// Bot のペインは要対応のときだけ数える（PC の画面の一覧と揃える。botPanes.ts）
+		if (isHiddenBotPane(terminal)) {
 			continue;
 		}
 		owner.terminals++;

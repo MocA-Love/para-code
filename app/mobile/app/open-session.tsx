@@ -68,6 +68,9 @@ export default function OpenSessionScreen() {
 			case 'pc':
 				openPcRoute(router, container, routes.pc(target.pcId), 'overlay');
 				return;
+			case 'bot':
+				openPcRoute(router, container, routes.bot(target.pcId, target.botId, 'chat'), 'overlay');
+				return;
 			case 'session': {
 				// 旧来の部品やストアの操作が既定の対象にしている選択も合わせる（通知のタップと同じ）。
 				// setSelectedWs は selectedTerminalKey を戻すので、この順を守る。

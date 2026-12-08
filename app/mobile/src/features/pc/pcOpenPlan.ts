@@ -132,10 +132,16 @@ export function planPcOpen(container: NavStateLike, target: PcTarget, from: 'foc
 		return { kind: 'in-stack', closeOverlay, popPcs, popInner: stacked, setParams: undefined, push: false };
 	}
 	const shown = shownTarget(pcRoute);
-	if (shown !== undefined && shown.path === target.path && (target.tab === undefined || target.tab === shown.tab)) {
+	// Bot のページの `tab` は開くタブの指定（画面が読んだら消す）なので、同じ Bot のページなら積まずにタブだけ渡す
+	const botPage = /^\/pc\/[^/]+\/bot\/[^/]+$/.test(target.path);
+	if (shown !== undefined && shown.path === target.path && (target.tab === undefined || target.tab === shown.tab || botPage)) {
 		const shownRoute = inner?.routes[inner.index];
-		const setParams = target.latest !== undefined && target.latest !== shown.latest && inner !== undefined && shownRoute !== undefined
-			? { stackKey: inner.key, routeKey: shownRoute.key, params: { latest: target.latest } }
+		const params = {
+			...(target.latest !== undefined && target.latest !== shown.latest ? { latest: target.latest } : {}),
+			...(botPage && target.tab !== undefined ? { tab: target.tab } : {}),
+		};
+		const setParams = Object.keys(params).length > 0 && inner !== undefined && shownRoute !== undefined
+			? { stackKey: inner.key, routeKey: shownRoute.key, params }
 			: undefined;
 		return { kind: 'in-stack', closeOverlay, popPcs, popInner: undefined, setParams, push: false };
 	}

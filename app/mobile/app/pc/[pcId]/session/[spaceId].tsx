@@ -24,6 +24,8 @@ import { otherSessionView } from '../../../../src/features/session/sessionViewMo
 import { TerminalPane } from '../../../../src/features/session/terminalPane.js';
 import { useSessionView, useSessionViewReady } from '../../../../src/features/session/useSessionView.js';
 import { haptic } from '../../../../src/haptics.js';
+import { isBotPane, withoutBotPanes } from '../../../../src/features/bots/botPanes.js';
+import { botPageHrefOf } from '../../../../src/features/bots/botPaneRoute.js';
 import { useKeyboardCoverage } from '../../../../src/hooks/useKeyboardVisible.js';
 import { usePcCapability } from '../../../../src/hooks/usePcCapability.js';
 import { useIsRegularWidth } from '../../../../src/hooks/useSizeClass.js';
@@ -122,9 +124,11 @@ export default function SessionScreen() {
 		setTerminalPref: s.setTerminalPref,
 	})));
 
-	const items = useMemo(() => buildSessionTabs(terminals), [terminals]);
-	const currentKey = activeTabKey(tab);
 	const current = tab.status === 'terminal' ? tab.terminal : undefined;
+	// Bot のペインはタブの列に出さない（Bot のページから開く。botPanes.ts）。開いているのが Bot のペインならそれだけ残す
+	const listedTerminals = useMemo(() => withoutBotPanes(terminals, current?.terminalKey, { attention: false }), [terminals, current?.terminalKey]);
+	const items = useMemo(() => buildSessionTabs(listedTerminals), [listedTerminals]);
+	const currentKey = activeTabKey(tab);
 	const { view } = useSessionView(pcId, current?.terminalKey);
 	// 開き方の設定を読み終えるまでペインを出さない（会話表示 → ターミナル表示の作り直しを避ける）。
 	const viewReady = useSessionViewReady();
@@ -176,7 +180,7 @@ export default function SessionScreen() {
 			awaitingRef.current = undefined;
 			return;
 		}
-		const created = terminals.find(terminal => !awaiting.known.has(terminal.terminalKey));
+		const created = terminals.find(terminal => !awaiting.known.has(terminal.terminalKey) && !isBotPane(terminal));
 		if (created !== undefined) {
 			awaitingRef.current = undefined;
 			openTab({ kind: 'terminal', terminalKey: created.terminalKey }, { latest: true });
@@ -191,6 +195,14 @@ export default function SessionScreen() {
 	}));
 	const goNextAttention = () => {
 		if (attention.nextKey === undefined || pcId === undefined) {
+			return;
+		}
+		// Bot のペインの要対応は Bot のページ（会話のタブ）で答える（botPaneRoute.ts）
+		const store = useAppStore.getState();
+		const botPage = botPageHrefOf(store.workspace, pcId, store.workspace?.terminals.find(terminal => terminal.terminalKey === attention.nextKey));
+		if (botPage !== undefined) {
+			haptic('move');
+			router.push(botPage);
 			return;
 		}
 		const nextTab: SessionTab = { kind: 'terminal', terminalKey: attention.nextKey };
@@ -319,7 +331,7 @@ export default function SessionScreen() {
 	// 資格を拒まれた PC は再接続では直らない。見出しの行から再ペアリングへ案内する（判定は pcStatus.ts）。
 	const rejected = isPairingRejected({ connection, pcOnline, pairingRejected });
 	const meta = kind === 'connected'
-		? <><StatusDot kind={kind} /><HeaderMetaText>{`${terminals.length} タブ · ${pc?.name ?? ''}`}</HeaderMetaText></>
+		? <><StatusDot kind={kind} /><HeaderMetaText>{`${listedTerminals.length} タブ · ${pc?.name ?? ''}`}</HeaderMetaText></>
 		: rejected ? (
 			<Pressable
 				style={styles.metaButton}

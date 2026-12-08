@@ -2,6 +2,7 @@
 
 import type { WorkspaceState } from './store.js';
 import { isAttentionAgent } from './attentionCount.js';
+import { withoutBotPanes } from './features/bots/botPanes.js';
 import type { SessionTab } from './routes.js';
 
 /**
@@ -82,12 +83,13 @@ export function spaceIdOfTerminal(workspace: WorkspaceState | undefined, termina
 
 /**
  * タブの指定が無いときに開くタブ。要対応のエージェント → エージェント → 先頭のターミナルの順。
- * ターミナルが1つも無ければ undefined（画面は空の状態を出す）。
+ * ターミナルが1つも無ければ undefined（画面は空の状態を出す）。Bot のペインは選ばない（タブの列に出さないため。botPanes.ts）。
  */
 export function defaultSessionTab(terminals: readonly SpaceTerminal[]): SessionTab | undefined {
-	const pick = terminals.find(isAttentionAgent)
-		?? terminals.find(terminal => terminal.agent === true)
-		?? terminals[0];
+	const listed = withoutBotPanes(terminals, undefined, { attention: false });
+	const pick = listed.find(isAttentionAgent)
+		?? listed.find(terminal => terminal.agent === true)
+		?? listed[0];
 	return pick === undefined ? undefined : { kind: 'terminal', terminalKey: pick.terminalKey };
 }
 
