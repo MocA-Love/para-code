@@ -1787,8 +1787,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 	});
 
 	// 2.1.337 は、バックグラウンドのエージェントの知らせ（agent_needs_input「… needs your input: choose: make auto mode the
-	// default permission mode」）を待機中の全部の会話の Notification hook へ送る。本文の「permission」で許可待ちにすると、
-	// どのペインも答えを待っていないのに赤い印が付き、解く hook も来ないので残り続けていた。
+	// default permission mode」）などを Notification hook へ送りうる。本文の「permission」で許可待ちにすると、そのペインは
+	// 答えを待っていないのに赤い印が付き、解く hook も来ないので残り続ける。
 	test('a Claude Code Notification makes the pane wait for a permission only by its kind, and by its text only when it has no kind', async () => {
 		const fixture = createFixture();
 		const connection = {};

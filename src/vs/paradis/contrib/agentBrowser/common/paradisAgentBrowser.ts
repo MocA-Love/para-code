@@ -1259,8 +1259,9 @@ export function paradisElicitationSummary(payload: Readonly<Record<string, unkno
  * Claude Code の Notification のうち、このペインの許可の確認が画面に出ていることを示す種類（`notification_type`）。
  * ほかの種類（`agent_needs_input`・`push_notification`・`plugin_notification` など）は、別の会話・バックグラウンドの
  * エージェント・mod・エージェント自身が送る知らせで、本文に「permission」を含んでも、このペインは答えを待っていない。
- * それらで許可待ちにすると、答えても解く hook が来ず、赤い印が残り続けていた（2.1.337 で、バックグラウンドの
- * エージェントの「choose: make auto mode the default permission mode」が待機中の全部の会話へ届いた）。
+ * それらで許可待ちにすると、答えても解く hook が来ず、赤い印が残り続ける（2.1.337 の実行ファイルで、バックグラウンドの
+ * エージェントの知らせ `… needs your input: choose: make auto mode the default permission mode` が agent_needs_input で
+ * 送られうることを確かめた。利用者の画面の赤い点がこれで付いたかは推測）。
  */
 const PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES: ReadonlySet<string> = new Set(['permission_prompt', 'worker_permission_prompt']);
 
