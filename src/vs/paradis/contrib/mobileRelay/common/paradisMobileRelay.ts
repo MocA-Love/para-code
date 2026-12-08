@@ -172,6 +172,12 @@ export interface IParadisMobileWindowTerminalV2 {
 	readonly agentStatus?: string;
 	readonly cols?: number;
 	readonly rows?: number;
+	/**
+	 * エージェントと確かめる前のペインのトークン（`agentToken` が無いときだけ）。renderer から shared process へ渡すだけで、
+	 * shared process は Bot のペインを引く（`botId`）のにだけ使い、モバイルへは送らない。Bot のペインは起動の直後や
+	 * エージェントが終わった後もエージェントと確かめられていないことがあり、その間も Bot のペインとして知らせるため。
+	 */
+	readonly paneToken?: string;
 }
 
 /** protocol v2: renderer 一つ分の状態。 */
@@ -194,10 +200,13 @@ export interface IParadisMobileWorkspaceV2 extends Omit<IParadisMobileWindowWork
 }
 
 /** protocol v3: shared process が付与する所有Renderer付きターミナル。 */
-export interface IParadisMobileTerminalV3 extends IParadisMobileWindowTerminalV2 {
+export interface IParadisMobileTerminalV3 extends Omit<IParadisMobileWindowTerminalV2, 'paneToken'> {
 	readonly windowId: number;
 	readonly rendererGeneration: number;
-	/** そのペインが Bot のペインなら Bot の id（`bots.page.v1`。設定がオフ・Bot でないなら無い）。 */
+	/**
+	 * そのペインが Bot のペインなら Bot の id（`bots.page.v1`。設定がオフ・Bot でないなら無い）。エージェントと確かめる前の
+	 * ペイン（`agent` の無い行）にも付く。アプリはこの印の付いた行を普通のターミナルの一覧から外し、Bot のページから開く。
+	 */
 	readonly botId?: string;
 }
 

@@ -355,9 +355,12 @@ export class ParadisMobileTerminalRegistry {
 				if (this.conflicts.has(terminal.terminalKey)) {
 					continue;
 				}
-				const botId = terminal.agentToken !== undefined ? this.botsFeed?.botOfToken(terminal.agentToken) : undefined;
+				// paneToken は Bot のペインを引くためだけに renderer から届く。モバイルへは送らない
+				const { paneToken, ...wire } = terminal;
+				const lookupToken = terminal.agentToken ?? paneToken;
+				const botId = lookupToken !== undefined ? this.botsFeed?.botOfToken(lookupToken) : undefined;
 				terminals.push({
-					...terminal,
+					...wire,
 					windowId,
 					rendererGeneration: lease.rendererGeneration,
 					...(terminal.ws !== undefined ? { ws: this.workspaceKey(windowId, terminal.ws) } : {}),

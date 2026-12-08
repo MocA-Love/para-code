@@ -1565,6 +1565,8 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				...(stateKey ? { ws: stateKey } : {}),
 				...(agent ? { agent } : {}),
 				...(agent && paneToken !== undefined ? { agentToken: paneToken } : {}),
+				// エージェントと確かめる前も、shared process が Bot のペインを引けるようにトークンを渡す（モバイルへは送られない）
+				...(!agent && paneToken !== undefined ? { paneToken } : {}),
 				...(agentStatus ? { agentStatus } : {}),
 				...(inst.cols > 0 && inst.rows > 0 ? { cols: inst.cols, rows: inst.rows } : {}),
 			};

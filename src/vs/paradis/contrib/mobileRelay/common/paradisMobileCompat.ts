@@ -303,7 +303,8 @@ export const ParadisMobileCapability = {
 	AgentLiveAppendV2: 'agent.live-append.v2',
 	/**
 	 * Bot の画面（設計の PR 16。`paradisBotsMobileFeed.ts` / `paradisBotsMobileRequests.ts`）。Desktop State の任意項目 `bots`
-	 * （Bot の一覧。PC の設定 `paradis.bots.enabled` がオンの間だけ載る）とターミナルの任意項目 `botId`（そのペインの Bot）、
+	 * （Bot の一覧。PC の設定 `paradis.bots.enabled` がオンの間だけ載る）とターミナルの任意項目 `botId`（そのペインの Bot。
+	 * エージェントと確かめる前の行にも付く。古い PC はエージェントの行にだけ付ける）、
 	 * fs の `botItems`・`botItem`・`botItemAct`・`botSuggestions`・`botSuggestionAct`・`botFile`・`botUpdate`・`botOpen`。
 	 * PC だけが広告する。アプリは広告していて `bots` が届いている PC にだけ Bot の節を出す（設定がオフの PC は `bots` を送らず、
 	 * 要求は `code: 'disabled'` で断る）。
