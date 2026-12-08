@@ -3091,7 +3091,7 @@ export class ParadisWorkspacesView extends ViewPane {
 				'paradis.workspaceSwitch.clearAgentWait',
 				// allow-any-unicode-next-line
 				localize('paradis.workspaceSwitch.clearAgentWait', "要対応を消す"),
-				`paradis-menu-icon ${ThemeIcon.asClassName(Codicon.clearAll)}`,
+				`paradis-menu-icon ${ThemeIcon.asClassName(Codicon.bellSlash)}`,
 				true,
 				() => this.commandService.executeCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, tokens)
 			),

@@ -621,16 +621,16 @@ export function paradisSortAgentStatuses(statuses: readonly ParadisAgentStatus[]
 }
 
 /**
- * スコープ (状態キー) ごとのエージェント実行状態ストア。
- * 書き込みは electron-browser のポーラー (shared process の /agent-hook 通知を集計) が行い、
- * Workspaces ビュー (browser 層) はここから読むだけ。Web ビルドでは常に空。
- */
-/**
  * 許可待ち・質問中の印を消す（「要対応を消す」。electron-browser の paradisAgentStatus.contribution.ts が登録する）。
  * 引数はペインのトークンの配列。作業中・完了は変えない。web ビルドでは登録されない。
  */
 export const PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID = 'paradis.agentStatus.clearWait';
 
+/**
+ * スコープ (状態キー) ごとのエージェント実行状態ストア。
+ * 書き込みは electron-browser のポーラー (shared process の /agent-hook 通知を集計) が行い、
+ * Workspaces ビュー (browser 層) はここから読むだけ。Web ビルドでは常に空。
+ */
 export interface IParadisAgentStatusStore {
 	readonly _serviceBrand: undefined;
 	readonly onDidChangeAgentStatuses: Event<void>;

@@ -248,7 +248,7 @@ registerAction2(class extends Action2 {
 		super({
 			id: PARADIS_TERMINAL_CLEAR_WAIT_COMMAND_ID,
 			title: localize2('paradis.terminal.clearAgentWait', "要対応を消す"),
-			icon: Codicon.clearAll,
+			icon: Codicon.bellSlash,
 			f1: false,
 			menu: [
 				{ id: MenuId.EditorTitleContext, group: PARADIS_TERMINAL_TAB_SPLIT_MENU_GROUP, order: 0, when: ContextKeyExpr.and(isTerminalTab, ContextKeyExpr.in(ResourceContextKey.Resource.key, PARADIS_TERMINAL_WAIT_RESOURCES.key)) },
@@ -257,11 +257,16 @@ registerAction2(class extends Action2 {
 		});
 	}
 
-	override async run(accessor: ServicesAccessor, arg?: unknown): Promise<void> {
-		const instance = paradisTargetInstance(accessor.get(ITerminalService), arg);
-		const token = instance !== undefined ? accessor.get(IParadisPaneTokenService).getTokenForInstance(instance.instanceId) : undefined;
-		if (token !== undefined) {
-			await accessor.get(ICommandService).executeCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, [token]);
+	override async run(accessor: ServicesAccessor, arg?: unknown, selected?: unknown): Promise<void> {
+		const terminalService = accessor.get(ITerminalService);
+		const paneTokenService = accessor.get(IParadisPaneTokenService);
+		// パネルの一覧は（右クリックした行, 選んだ全部の行）を渡す。選んだ行が複数なら全部消す
+		const targets = Array.isArray(selected) && selected.length > 0 ? selected : [arg];
+		const tokens = targets.map(target => paradisTargetInstance(terminalService, target))
+			.map(instance => instance !== undefined ? paneTokenService.getTokenForInstance(instance.instanceId) : undefined)
+			.filter((token): token is string => token !== undefined);
+		if (tokens.length > 0) {
+			await accessor.get(ICommandService).executeCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, tokens);
 		}
 	}
 });
@@ -430,7 +435,10 @@ export class ParadisTerminalContextMenuContribution extends Disposable implement
 		const resources = this.terminalService.instances
 			.filter(instance => paradisIsWaitStatus(this.agentStatusStore.getInstanceStatus(instance.instanceId)))
 			.map(instance => instance.resource.toString());
-		this.waitResources.set(resources);
+		const previous = this.waitResources.get() ?? [];
+		if (previous.length !== resources.length || previous.some((resource, index) => resource !== resources[index])) {
+			this.waitResources.set(resources);
+		}
 	}
 
 	/**

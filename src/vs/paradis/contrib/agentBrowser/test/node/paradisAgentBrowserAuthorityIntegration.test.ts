@@ -1817,6 +1817,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 			await step('question', 'ask', () => sendHook(fixture.service, 'ask', 'PreToolUse', JSON.stringify({ tool_name: 'AskUserQuestion' })));
 			await step('clear the question', 'ask', () => fixture.service.clearPaneWait(connection, 'ask'));
 			await step('another window cannot clear', 'perm', () => fixture.service.clearPaneWait({}, 'perm'));
+			// Codex の裏の会話の承認待ち（一覧では表の状態に重ねて許可待ちに見える）も消す
+			const sessions = Reflect.get(fixture.service, '_codexFrontSessions') as { classify(token: string, event: string, sessionId: string, source: undefined, at: number): string };
+			sessions.classify('busy', 'UserPromptSubmit', 'front', undefined, 1);
+			await step('a background conversation asks', 'busy', async () => sessions.classify('busy', 'PermissionRequest', 'behind', undefined, 2));
+			await step('clear the background wait', 'busy', () => fixture.service.clearPaneWait(connection, 'busy'));
 			const snapshot = await fixture.service.listAgentStatusSnapshot(connection);
 			assert.deepStrictEqual({
 				// 会話の記録の待ちは本当に残っている（記録があるのに印を付け直さなかった）
@@ -1841,6 +1846,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 					'question: question',
 					'clear the question: true idle',
 					'another window cannot clear: false question',
+					'a background conversation asks: permission',
+					'clear the background wait: true working',
 				],
 				awaitingUser: ['ask'],
 				unconfirmed: true,

@@ -5430,11 +5430,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			if (entersWait) {
 				this._dismissedWaits.delete(token);
 			}
-			// 利用者が消した待ちが会話の記録に残っているだけのときは、作業中の hook を待ちへ読み替えない
-			const keepDismissed = this._dismissedWaits.has(token) && normalized === 'working';
-			if ((normalized === 'working' || normalized === 'permission') && activity.pendingQuestion && !keepDismissed) {
+			// 利用者が消した待ちが会話の記録に残っているだけのときは、作業中の hook をその待ちへ読み替えない（消した種類ごと）
+			const dismissedWait = normalized === 'working' ? this._dismissedWaits.get(token) : undefined;
+			if ((normalized === 'working' || normalized === 'permission') && activity.pendingQuestion && dismissedWait?.question !== true) {
 				normalized = 'question';
-			} else if (normalized === 'working' && activity.pendingApproval && !keepDismissed) {
+			} else if (normalized === 'working' && activity.pendingApproval && dismissedWait?.approval !== true) {
 				normalized = 'permission';
 			}
 
@@ -5733,18 +5733,23 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!this._isEligibleToken(connection, token)) {
 			return false;
 		}
-		const entry = this._paneStatuses.get(token);
-		if (entry?.status !== 'permission' && entry?.status !== 'question') {
+		// 一覧に出している状態（Codex の裏の会話の承認待ちを重ねたもの）で決める
+		const shown = this._paneStatusesWithBackgroundWaits().get(token);
+		if (shown?.status !== 'permission' && shown?.status !== 'question') {
 			return false;
 		}
-		const activity = getParadisAgentPaneActivity(token);
-		this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: activity.pendingQuestion });
-		this._activityApprovalTokens.delete(token);
-		this._elicitationWaits.delete(token);
+		this._codexFrontSessions.clearBackgroundWaits(token);
+		const entry = this._paneStatuses.get(token);
+		if (entry?.status === 'permission' || entry?.status === 'question') {
+			const activity = getParadisAgentPaneActivity(token);
+			this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: activity.pendingQuestion });
+			this._activityApprovalTokens.delete(token);
+			this._elicitationWaits.delete(token);
+			this._paneStatuses.delete(token);
+			this._awaitingUserTokens.add(token);
+		}
 		this._unconfirmedReleaseTokens.add(token);
-		this._paneStatuses.delete(token);
-		this._awaitingUserTokens.add(token);
-		this._runNonThrowingDiagnostic(() => this.logService.info(`[ParadisAgentBrowser] the user cleared a ${entry.status} mark of a pane`));
+		this._runNonThrowingDiagnostic(() => this.logService.info(`[ParadisAgentBrowser] the user cleared a ${shown.status} mark of a pane`));
 		return true;
 	}
 
