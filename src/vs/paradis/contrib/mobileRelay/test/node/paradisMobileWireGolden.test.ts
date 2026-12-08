@@ -127,6 +127,7 @@ suite('ParadisMobileWireGolden', () => {
 		registry.setBots({
 			bots: [{ id: 'bot-1', name: 'リリース係', agent: 'claude', modelId: 'opus', effortId: 'high', permissionId: 'default', faceColor: 'blue', faceShape: 'drop', paused: false, pinned: true, needsYou: 1, openItems: 3, openSuggestions: 2, activity: 'idle', lastActivityAt: 1_800_000_000_000 }],
 			botOfToken: token => token === 'agent-token-1' ? 'bot-1' : undefined,
+			botOfUnconfirmedToken: () => undefined,
 			panesKey: 'agent-token-1',
 		});
 		const built = JSON.parse(JSON.stringify(registry.desktopState()));
@@ -145,7 +146,7 @@ suite('ParadisMobileWireGolden', () => {
 			return bots === 5 ? true : bots > 0 ? 'half' : false;
 		};
 		const off = advertised();
-		registry.setBots({ bots: [], botOfToken: () => undefined, panesKey: '' });
+		registry.setBots({ bots: [], botOfToken: () => undefined, botOfUnconfirmedToken: () => undefined, panesKey: '' });
 		const on = advertised();
 		registry.setBots(undefined);
 		assert.deepStrictEqual({ off, on, offAgain: advertised() }, { off: false, on: true, offAgain: false });
