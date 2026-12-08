@@ -47,7 +47,7 @@ export function paradisMobileBotOf(bot: IParadisBotSummary): IParadisMobileBot {
 export interface IParadisBotsMobileFeedSource {
 	readonly onDidChange: (listener: (snapshot: IParadisBotsSnapshot) => void) => { dispose(): void };
 	getSnapshot(): IParadisBotsSnapshot;
-	paneHashesOf(botId: string): readonly string[];
+	paneHashesOf(botId: string, purpose?: 'chat'): readonly string[];
 }
 
 export class ParadisBotsMobileFeed extends Disposable {
@@ -74,15 +74,21 @@ export class ParadisBotsMobileFeed extends Disposable {
 		}
 		const snapshot = this.source.getSnapshot();
 		const owners = new Map<string, string>();
+		const chatOwners = new Map<string, string>();
 		for (const bot of snapshot.bots) {
 			for (const hash of this.source.paneHashesOf(bot.id)) {
 				owners.set(hash, bot.id);
 			}
+			for (const hash of this.source.paneHashesOf(bot.id, 'chat')) {
+				chatOwners.set(hash, bot.id);
+			}
 		}
+		const sorted = (map: Map<string, string>) => [...map].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 		this.publish({
 			bots: snapshot.bots.map(paradisMobileBotOf),
 			botOfToken: paneToken => owners.get(paradisBotPaneTokenHash(paneToken)),
-			panesKey: JSON.stringify([...owners].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)),
+			botOfUnconfirmedToken: paneToken => chatOwners.get(paradisBotPaneTokenHash(paneToken)),
+			panesKey: JSON.stringify([sorted(owners), sorted(chatOwners)]),
 		});
 	}
 

@@ -357,8 +357,8 @@ export class ParadisMobileTerminalRegistry {
 				}
 				// paneToken は Bot のペインを引くためだけに renderer から届く。モバイルへは送らない
 				const { paneToken, ...wire } = terminal;
-				const lookupToken = terminal.agentToken ?? paneToken;
-				const botId = lookupToken !== undefined ? this.botsFeed?.botOfToken(lookupToken) : undefined;
+				const botId = terminal.agentToken !== undefined ? this.botsFeed?.botOfToken(terminal.agentToken)
+					: paneToken !== undefined ? this.botsFeed?.botOfUnconfirmedToken(paneToken) : undefined;
 				terminals.push({
 					...wire,
 					windowId,

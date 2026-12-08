@@ -35,7 +35,8 @@ suite('Paradis bots mobile feed', () => {
 		const feed = disposables.add(new ParadisBotsMobileFeed({
 			onDidChange: changed.event,
 			getSnapshot: () => ({ revision: 1, readOnly: false, bots: [BOT] }),
-			paneHashesOf: botId => botId === 'bot-1' ? [paradisBotPaneTokenHash('pane-token-1')] : [],
+			// pane-token-1 は会話のペイン、patrol-token-1 は見回りのペイン
+			paneHashesOf: (botId, purpose) => botId !== 'bot-1' ? [] : purpose === 'chat' ? [paradisBotPaneTokenHash('pane-token-1')] : [paradisBotPaneTokenHash('pane-token-1'), paradisBotPaneTokenHash('patrol-token-1')],
 		}, configuration, value => { published.push(value); }));
 		return { feed, configuration, published, disposables };
 	}
@@ -49,12 +50,14 @@ suite('Paradis bots mobile feed', () => {
 		assert.deepStrictEqual([
 			published[0],
 			on.bots,
-			[on.botOfToken('pane-token-1'), on.botOfToken('other')],
+			[on.botOfToken('pane-token-1'), on.botOfToken('patrol-token-1'), on.botOfToken('other')],
+			[on.botOfUnconfirmedToken('pane-token-1'), on.botOfUnconfirmedToken('patrol-token-1'), on.botOfUnconfirmedToken('other')],
 			published.at(-1),
 		], [
 			undefined,
 			[{ id: 'bot-1', name: 'リリース係', agent: 'claude', faceColor: 'blue', faceShape: 'drop', paused: false, pinned: true, needsYou: 1, openItems: 3, openSuggestions: 2, activity: 'idle', lastActivityAt: 9 }],
-			['bot-1', undefined],
+			['bot-1', 'bot-1', undefined],
+			['bot-1', undefined, undefined],
 			undefined,
 		]);
 	});

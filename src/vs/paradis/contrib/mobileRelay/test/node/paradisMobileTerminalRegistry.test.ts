@@ -43,7 +43,13 @@ suite('ParadisMobileTerminalRegistry', () => {
 
 	test('エージェントと確かめる前の Bot のペインにも botId を付け、paneToken はモバイルへ送らない', () => {
 		const registry = new ParadisMobileTerminalRegistry('desktop-epoch');
-		registry.setBots({ bots: [], botOfToken: token => token === 'bot-pane-token' || token === 'bot-agent-token' ? 'bot-1' : undefined, panesKey: 'bot-1' });
+		// 見回りのペイン（patrol-pane-token）は、エージェントが動き出すまで Bot のペインと知らせない
+		registry.setBots({
+			bots: [],
+			botOfToken: token => token === 'bot-pane-token' || token === 'bot-agent-token' || token === 'patrol-pane-token' ? 'bot-1' : undefined,
+			botOfUnconfirmedToken: token => token === 'bot-pane-token' ? 'bot-1' : undefined,
+			panesKey: 'bot-1',
+		});
 		const state = registry.syncWindow(1, 'window-session', 1, {
 			activeWs: 'repo',
 			workspaces: [{ id: 'repo', name: 'Repo' }],
@@ -51,13 +57,27 @@ suite('ParadisMobileTerminalRegistry', () => {
 				{ terminalKey: 'bot-starting', id: 1, title: 'リリース係', ws: 'repo', paneToken: 'bot-pane-token' },
 				{ terminalKey: 'bot-agent', id: 2, title: 'claude', ws: 'repo', agent: true, agentToken: 'bot-agent-token' },
 				{ terminalKey: 'plain', id: 3, title: 'zsh', ws: 'repo', paneToken: 'other-pane-token' },
+				{ terminalKey: 'patrol-starting', id: 4, title: 'zsh', ws: 'repo', paneToken: 'patrol-pane-token' },
 			],
 		});
 		assert.deepStrictEqual(state.terminals.map(terminal => ({ ...terminal })), [
 			{ terminalKey: 'bot-starting', id: 1, title: 'リリース係', ws: '1:repo', windowId: 1, rendererGeneration: 1, botId: 'bot-1' },
 			{ terminalKey: 'bot-agent', id: 2, title: 'claude', ws: '1:repo', agent: true, agentToken: 'bot-agent-token', windowId: 1, rendererGeneration: 1, botId: 'bot-1' },
 			{ terminalKey: 'plain', id: 3, title: 'zsh', ws: '1:repo', windowId: 1, rendererGeneration: 1 },
+			{ terminalKey: 'patrol-starting', id: 4, title: 'zsh', ws: '1:repo', windowId: 1, rendererGeneration: 1 },
 		]);
+		// paneToken だけが変わっても、モバイルから見える State は同じなので revision は進めない
+		const again = registry.syncWindow(1, 'window-session', 1, {
+			activeWs: 'repo',
+			workspaces: [{ id: 'repo', name: 'Repo' }],
+			terminals: [
+				{ terminalKey: 'bot-starting', id: 1, title: 'リリース係', ws: 'repo', paneToken: 'bot-pane-token' },
+				{ terminalKey: 'bot-agent', id: 2, title: 'claude', ws: 'repo', agent: true, agentToken: 'bot-agent-token' },
+				{ terminalKey: 'plain', id: 3, title: 'zsh', ws: 'repo', paneToken: 'other-pane-token-2' },
+				{ terminalKey: 'patrol-starting', id: 4, title: 'zsh', ws: 'repo', paneToken: 'patrol-pane-token' },
+			],
+		});
+		assert.strictEqual(again.revision, state.revision);
 	});
 
 	test('binary upload対応をDesktop Stateで通知する', () => {

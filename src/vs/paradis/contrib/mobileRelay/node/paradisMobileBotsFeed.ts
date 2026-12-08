@@ -17,6 +17,11 @@ export interface IParadisMobileBotsFeed {
 	readonly bots: readonly IParadisMobileBot[];
 	/** そのペインのトークンの Bot（Bot のペインでなければ undefined）。 */
 	botOfToken(paneToken: string): string | undefined;
+	/**
+	 * エージェントと確かめる前のペインのトークンの Bot。会話のペインだけを引く（見回り・タスクのペインは、エージェントが
+	 * 動き出すまで Bot のペインと知らせない。古いアプリは `botId` の最初の行を会話のペインとして開くため）。
+	 */
+	botOfUnconfirmedToken(paneToken: string): string | undefined;
 	/** ペインと Bot の結び付きが変わったかを見分ける印（同じなら同じ文字列）。 */
 	readonly panesKey: string;
 }
