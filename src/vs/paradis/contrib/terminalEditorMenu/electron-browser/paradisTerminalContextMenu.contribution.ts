@@ -20,7 +20,7 @@
 // どちらも右クリックしたターミナルを引数から引く（タブはアクティブとは限らない）。
 
 import './media/paradisTerminalContextMenu.css';
-import { addDisposableListener, EventType, onDidRegisterWindow } from '../../../../base/browser/dom.js';
+import { addDisposableListener, EventType, isHTMLElement, onDidRegisterWindow } from '../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { Event } from '../../../../base/common/event.js';
@@ -40,7 +40,7 @@ import { IWorkspaceContextService } from '../../../../platform/workspace/common/
 import { ActiveEditorContext, ResourceContextKey } from '../../../../workbench/common/contextkeys.js';
 import { IEditorCommandsContext, isEditorCommandsContext } from '../../../../workbench/common/editor.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
-import { ITerminalConfigurationService, ITerminalInstance, ITerminalService, terminalEditorId } from '../../../../workbench/contrib/terminal/browser/terminal.js';
+import { ITerminalConfigurationService, ITerminalGroupService, ITerminalInstance, ITerminalService, terminalEditorId } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { getCwdForSplit } from '../../../../workbench/contrib/terminal/browser/terminalActions.js';
 import { TerminalEditorInput } from '../../../../workbench/contrib/terminal/browser/terminalEditorInput.js';
 import { TerminalCommandId } from '../../../../workbench/contrib/terminal/common/terminal.js';
@@ -51,7 +51,8 @@ import { paradisHandOffToSpaceAgent, paradisSpaceAgentHandoffServices } from '..
 import { PARADIS_AGENT_CHAT_AVAILABLE, PARADIS_AGENT_CHAT_TOGGLE_COMMAND } from '../../agentChat/electron-browser/paradisAgentChat.contribution.js';
 import { paradisInteractiveAgentCommand } from '../../mobileRelay/common/paradisAgentCliCommand.js';
 import { PARADIS_COPY_TAB_ID_COMMAND_ID } from '../../tabId/electron-browser/paradisTabId.contribution.js';
-import { IParadisAgentStatusStore } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import {
 	IParadisTerminalBufferLine,
 	PARADIS_TERMINAL_CONTEXT_LINES,
@@ -65,6 +66,12 @@ import {
 
 export const PARADIS_TERMINAL_AGENT_RUNNING = new RawContextKey<boolean>('paradisTerminalAgentRunning', false, localize('paradisTerminalAgentRunning', "アクティブなターミナルでエージェントが動いているかどうか"));
 
+/** 許可待ち・質問中のエディタのターミナルのリソース（タブの右クリックの「要対応を消す」を出す相手）。 */
+export const PARADIS_TERMINAL_WAIT_RESOURCES = new RawContextKey<string[]>('paradisTerminalWaitResources', [], localize('paradisTerminalWaitResources', "許可待ち・質問中のエディタのターミナルのリソース"));
+/** パネルのターミナルの一覧で右クリックしたターミナルが許可待ち・質問中か。 */
+export const PARADIS_TERMINAL_TAB_LIST_WAIT = new RawContextKey<boolean>('paradisTerminalTabListWait', false, localize('paradisTerminalTabListWait', "パネルのターミナルの一覧で右クリックしたターミナルが許可待ち・質問中かどうか"));
+
+export const PARADIS_TERMINAL_CLEAR_WAIT_COMMAND_ID = 'paradis.terminal.clearAgentWait';
 export const PARADIS_TERMINAL_SPLIT_RIGHT_COMMAND_ID = 'paradis.terminal.splitEditorRight';
 export const PARADIS_TERMINAL_SPLIT_DOWN_COMMAND_ID = 'paradis.terminal.splitEditorDown';
 export const PARADIS_TERMINAL_RESET_COMMAND_ID = 'paradis.terminal.resetInputModes';
@@ -234,6 +241,31 @@ registerAction2(class extends Action2 {
 	}
 });
 
+// 「要対応を消す」: 許可待ち・質問中の赤い点と、スペース・見出しの数を消す（作業中・完了は変えない）。
+// エディタのタブ（`resource` がこのターミナル）と、パネルのターミナルの一覧で、待っているターミナルにだけ出す。
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: PARADIS_TERMINAL_CLEAR_WAIT_COMMAND_ID,
+			title: localize2('paradis.terminal.clearAgentWait', "要対応を消す"),
+			icon: Codicon.clearAll,
+			f1: false,
+			menu: [
+				{ id: MenuId.EditorTitleContext, group: PARADIS_TERMINAL_TAB_SPLIT_MENU_GROUP, order: 0, when: ContextKeyExpr.and(isTerminalTab, ContextKeyExpr.in(ResourceContextKey.Resource.key, PARADIS_TERMINAL_WAIT_RESOURCES.key)) },
+				{ id: MenuId.TerminalTabContext, group: '0_paradisAgentWait', order: 1, when: PARADIS_TERMINAL_TAB_LIST_WAIT },
+			],
+		});
+	}
+
+	override async run(accessor: ServicesAccessor, arg?: unknown): Promise<void> {
+		const instance = paradisTargetInstance(accessor.get(ITerminalService), arg);
+		const token = instance !== undefined ? accessor.get(IParadisPaneTokenService).getTokenForInstance(instance.instanceId) : undefined;
+		if (token !== undefined) {
+			await accessor.get(ICommandService).executeCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, [token]);
+		}
+	}
+});
+
 /** ターミナルの画面とスクロールバックの末尾。 */
 export function paradisReadTerminalTail(instance: ITerminalInstance | undefined, maxLines: number): string {
 	const buffer = instance?.xterm?.raw.buffer.active;
@@ -363,24 +395,53 @@ export class ParadisTerminalContextMenuContribution extends Disposable implement
 	static readonly ID = 'workbench.contrib.paradisTerminalContextMenu';
 
 	private readonly agentRunning: IContextKey<boolean>;
+	private readonly waitResources: IContextKey<string[]>;
+	private readonly tabListWait: IContextKey<boolean>;
 
 	constructor(
 		@ITerminalService private readonly terminalService: ITerminalService,
+		@ITerminalGroupService private readonly terminalGroupService: ITerminalGroupService,
 		@IParadisAgentStatusStore private readonly agentStatusStore: IParadisAgentStatusStore,
 		@IContextKeyService contextKeyService: IContextKeyService,
 	) {
 		super();
 		this.agentRunning = PARADIS_TERMINAL_AGENT_RUNNING.bindTo(contextKeyService);
+		this.waitResources = PARADIS_TERMINAL_WAIT_RESOURCES.bindTo(contextKeyService);
+		this.tabListWait = PARADIS_TERMINAL_TAB_LIST_WAIT.bindTo(contextKeyService);
 		this._register(Event.runAndSubscribe(onDidRegisterWindow, ({ window, disposables }) => {
-			disposables.add(addDisposableListener(window, EventType.CONTEXT_MENU, () => this.update(), true));
+			disposables.add(addDisposableListener(window, EventType.CONTEXT_MENU, event => {
+				this.update();
+				this.updateTabListWait(event.target);
+			}, true));
 		}, { window: mainWindow, disposables: this._store }));
 		this._register(this.terminalService.onDidChangeActiveInstance(() => this.update()));
-		this._register(this.agentStatusStore.onDidChangeAgentStatuses(() => this.update()));
+		this._register(this.agentStatusStore.onDidChangeAgentStatuses(() => { this.update(); this.updateWaitResources(); }));
+		this._register(this.terminalService.onDidChangeInstances(() => this.updateWaitResources()));
+		this.updateWaitResources();
 		const executed = this._register(this.terminalService.createOnInstanceCapabilityEvent(TerminalCapability.CommandDetection, capability => capability.onCommandExecuted));
 		this._register(executed.event(() => this.update()));
 		const promptStarted = this._register(this.terminalService.createOnInstanceCapabilityEvent(TerminalCapability.CommandDetection, capability => capability.promptInputModel.onDidStartInput));
 		this._register(promptStarted.event(() => this.update()));
 		this.update();
+	}
+
+	/** 許可待ち・質問中のエディタのターミナルのリソース（タブの右クリックの判定）を決め直す。 */
+	private updateWaitResources(): void {
+		const resources = this.terminalService.instances
+			.filter(instance => paradisIsWaitStatus(this.agentStatusStore.getInstanceStatus(instance.instanceId)))
+			.map(instance => instance.resource.toString());
+		this.waitResources.set(resources);
+	}
+
+	/**
+	 * パネルのターミナルの一覧の行を右クリックしたとき、その行のターミナルが待っているかを決める。一覧の行は
+	 * パネルのターミナルを並べた順（`ITerminalGroupService.instances`）で、右クリックした行はアクティブとは限らない。
+	 */
+	private updateTabListWait(target: EventTarget | null): void {
+		const row = isHTMLElement(target) ? target.closest('.tabs-list .monaco-list-row') : null;
+		const index = row !== null ? Number(row.getAttribute('data-index')) : NaN;
+		const instance = Number.isSafeInteger(index) ? this.terminalGroupService.instances[index] : undefined;
+		this.tabListWait.set(instance !== undefined && paradisIsWaitStatus(this.agentStatusStore.getInstanceStatus(instance.instanceId)));
 	}
 
 	/** 今のアクティブなターミナルで決め直す。 */
@@ -399,6 +460,11 @@ export class ParadisTerminalContextMenuContribution extends Disposable implement
 			executing !== undefined && paradisInteractiveAgentCommand(executing) !== undefined,
 		));
 	}
+}
+
+/** 「要対応を消す」で消せる状態（許可待ち・質問中）か。 */
+function paradisIsWaitStatus(status: string | undefined): boolean {
+	return status === 'permission' || status === 'question';
 }
 
 registerWorkbenchContribution2(ParadisTerminalContextMenuContribution.ID, ParadisTerminalContextMenuContribution, WorkbenchPhase.AfterRestored);

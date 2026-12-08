@@ -32,7 +32,7 @@ import { URI, UriComponents } from '../../../../base/common/uri.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { localize } from '../../../../nls.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
-import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { hasNativeContextMenu } from '../../../../platform/window/common/window.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
@@ -51,7 +51,7 @@ import { IThemeService } from '../../../../platform/theme/common/themeService.js
 import { IViewPaneOptions, ViewPane } from '../../../../workbench/browser/parts/views/viewPane.js';
 import { IViewDescriptorService } from '../../../../workbench/common/views.js';
 import { ParadisAgentStatus } from '../../agentBrowser/common/paradisAgentBrowser.js';
-import { IParadisAgentStatusStore, IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, PARADIS_GET_DIFF_STATS_COMMAND_ID, PARADIS_WORKSPACE_COLORS, paradisSortAgentStatuses, paradisWorkspaceColorHex, paradisWorktreeStateKey } from '../common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, PARADIS_GET_DIFF_STATS_COMMAND_ID, PARADIS_WORKSPACE_COLORS, paradisSortAgentStatuses, paradisWorkspaceColorHex, paradisWorktreeStateKey } from '../common/paradisWorkspaceSwitch.js';
 import { IParadisSpaceNotesService, IParadisSpaceNoteSummary } from '../common/paradisSpaceNotes.js';
 import { IParadisSpaceSectionsService } from '../common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../common/paradisWorkspaceSections.js';
@@ -3008,6 +3008,7 @@ export class ParadisWorkspacesView extends ViewPane {
 		const sections = this.spaceSectionsService.sectionsOf(repositoryId);
 		const index = sections.findIndex(candidate => candidate.id === section.id);
 		return [
+			...this.clearWaitActions(element.spaces.filter(space => !space.missing).map(space => worktreeStateKeyFor(space))),
 			new Action(
 				'paradis.spaceSections.createSpace',
 				localize('paradis.workspaceSwitch.createWorktreeContext', "新しいワークツリースペース..."),
@@ -3076,8 +3077,31 @@ export class ParadisWorkspacesView extends ViewPane {
 		];
 	}
 
+	/**
+	 * 「要対応を消す」。許可待ち・質問中のペインがあるときだけ出す（点・見出しの数と同じ数え方）。作業中・完了は
+	 * エージェントの動きから決まるので触らない。実体は electron-browser 層のコマンド（web ビルドでは登録されず出さない）。
+	 */
+	private clearWaitActions(stateKeys: readonly string[]): IAction[] {
+		const tokens = stateKeys.flatMap(stateKey => this.agentStatusStore.getScopeWaitTokens?.(stateKey) ?? []);
+		if (tokens.length === 0 || CommandsRegistry.getCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID) === undefined) {
+			return [];
+		}
+		return [
+			new Action(
+				'paradis.workspaceSwitch.clearAgentWait',
+				// allow-any-unicode-next-line
+				localize('paradis.workspaceSwitch.clearAgentWait', "要対応を消す"),
+				`paradis-menu-icon ${ThemeIcon.asClassName(Codicon.clearAll)}`,
+				true,
+				() => this.commandService.executeCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, tokens)
+			),
+			new Separator(),
+		];
+	}
+
 	private buildRepositoryContextMenuActions(repository: IParadisWorkspaceRepository): IAction[] {
 		return [
+			...this.clearWaitActions([...this.liveSpacesOf(repository)].map(space => space.stateKey)),
 			new Action(
 				'paradis.workspaceSwitch.createWorktreeContext',
 				localize('paradis.workspaceSwitch.createWorktreeContext', "新しいワークツリースペース..."),
@@ -3260,6 +3284,7 @@ export class ParadisWorkspacesView extends ViewPane {
 				() => this.openSpaceDetails(worktree)
 			),
 			new Separator(),
+			...(worktree.missing ? [] : this.clearWaitActions([worktreeStateKeyFor(worktree)])),
 			new Action(
 				'paradis.workspaceSwitch.worktree.togglePin',
 				pinned

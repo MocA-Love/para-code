@@ -751,6 +751,7 @@ function createServiceFixture(generation: number): {
 		_paneCursorAgents: new Map(),
 		_codexFrontSessions: new ParadisCodexFrontSessions(),
 		_activityApprovalTokens: new Set(),
+		_dismissedWaits: new Map(),
 		_elicitationWaits: new Map(),
 		_awaitingUserTokens: new Set<string>(),
 		// hook の控え（W2-20）。無いフォルダを指すので、流し直しは何も読まない。

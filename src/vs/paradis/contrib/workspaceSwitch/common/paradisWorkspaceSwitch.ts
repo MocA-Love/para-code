@@ -625,6 +625,12 @@ export function paradisSortAgentStatuses(statuses: readonly ParadisAgentStatus[]
  * 書き込みは electron-browser のポーラー (shared process の /agent-hook 通知を集計) が行い、
  * Workspaces ビュー (browser 層) はここから読むだけ。Web ビルドでは常に空。
  */
+/**
+ * 許可待ち・質問中の印を消す（「要対応を消す」。electron-browser の paradisAgentStatus.contribution.ts が登録する）。
+ * 引数はペインのトークンの配列。作業中・完了は変えない。web ビルドでは登録されない。
+ */
+export const PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID = 'paradis.agentStatus.clearWait';
+
 export interface IParadisAgentStatusStore {
 	readonly _serviceBrand: undefined;
 	readonly onDidChangeAgentStatuses: Event<void>;
@@ -680,6 +686,13 @@ export interface IParadisAgentStatusStore {
 	setDiscoveredAgentPaneTokens(paneTokens: ReadonlySet<string>): void;
 	/** ポーラー専用（スコープごとに検出済み Issue URL の一括更新）。 */
 	setScopeIssueUrls(issueUrls: ReadonlyMap<string, ReadonlySet<string>>): void;
+	/**
+	 * スコープ内で許可待ち・質問中のペインのトークン（「要対応を消す」で消す相手）。点や見出しの数と同じ数え方で、
+	 * 内訳の permission・question と同じ数だけ並ぶ。
+	 */
+	getScopeWaitTokens?(stateKey: string): readonly string[];
+	/** ポーラー専用（スコープごとの許可待ち・質問中のペインのトークンの一括更新）。 */
+	setScopeWaitTokens?(tokens: ReadonlyMap<string, readonly string[]>): void;
 	/**
 	 * `update` の中で行った更新の変化通知を、全部終わってから1回にまとめる。
 	 * スコープの内訳とペイン単位の状態を続けて更新すると、間で通知が出た時点では片方だけが新しい

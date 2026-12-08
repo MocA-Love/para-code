@@ -50,7 +50,7 @@ import { paradisBindingMatchesGeneration } from '../common/paradisBrowserBinding
 import { IParadisAnnouncedReview, paradisIsHarnessNotificationPrompt, paradisIsRepeatedReview, paradisNextUserTurn, paradisShouldSweepStaleWorkingStatus } from '../common/paradisAgentStatusStale.js';
 import { IParadisExactViewBackgroundThrottlingEffect, PARADIS_EXACT_VIEW_BACKGROUND_THROTTLING_MAX_BINDINGS, ParadisExactViewBackgroundThrottlingCoordinator, ParadisExactViewBackgroundThrottlingDispatcher } from '../common/paradisExactViewBackgroundThrottling.js';
 import { IParadisMobileRendererManifest, PARADIS_MOBILE_WINDOW_LEASE_CHANNEL } from '../../mobileRelay/common/paradisMobileWindowLease.js';
-import { clearParadisAgentPaneActivity, clearParadisAgentPaneIssueUrls, fireParadisAgentHookEvent, fireParadisAgentNestedHookEvent, getParadisAgentPaneActivity, getParadisAgentPaneIssueUrls, onParadisAgentAwaitingUser, onParadisAgentPaneActivity, onParadisAgentTurnEnded, onParadisAgentTurnStarted, ParadisAgentTurnEndCause, paradisCountLiveBackgroundTasks, paradisSanitizeAgentHookPayload, registerParadisAgentPaneActivityGuard } from './paradisAgentHookBus.js';
+import { clearParadisAgentPaneActivity, clearParadisAgentPaneIssueUrls, fireParadisAgentHookEvent, IParadisAgentPaneActivity, fireParadisAgentNestedHookEvent, getParadisAgentPaneActivity, getParadisAgentPaneIssueUrls, onParadisAgentAwaitingUser, onParadisAgentPaneActivity, onParadisAgentTurnEnded, onParadisAgentTurnStarted, ParadisAgentTurnEndCause, paradisCountLiveBackgroundTasks, paradisSanitizeAgentHookPayload, registerParadisAgentPaneActivityGuard } from './paradisAgentHookBus.js';
 import { paradisNotifyPreviewFileOpened } from './paradisPreviewFileObservers.js';
 import { paradisSetPaneAgentStatusSource } from './paradisPaneAgentStatusSource.js';
 import { ParadisHookAgentKind, ParadisAgentHookOwnership, paradisHookAgentKindForTranscript } from './paradisAgentHookOwnership.js';
@@ -787,6 +787,12 @@ export class ParadisAgentBrowserService extends Disposable {
 	/** transcript/app-server由来の承認待ちを一度観測したtoken。解除時だけpermissionをworkingへ戻す。 */
 	private readonly _activityApprovalTokens = new Set<string>();
 	/**
+	 * 利用者が「要対応を消す」で許可待ち・質問中の印を消したペインと、そのとき会話の記録から分かっていた待ち
+	 * （`approval`・`question`）。同じ待ちが記録に残っている間は、その待ちで印を付け直さない（付け直すと、消しても
+	 * 次の更新で戻る）。新しい許可要求・質問の hook が来たか、記録の待ちが消えたら外す。
+	 */
+	private readonly _dismissedWaits = new Map<string, { readonly approval: boolean; readonly question: boolean }>();
+	/**
 	 * MCP の入力の依頼（Claude Code の Elicitation hook）で許可待ちへ入れる前の状態（無ければ待機）と、決着して
 	 * いない依頼の数。数が 0 になった決着（ElicitationResult）でここへ戻す。ターンの外でも依頼は来るので、決着を一律に working にすると待機のペインが
 	 * 作業中のまま残り、review にすると完了の通知がもう一度鳴る（Orca #33517 と同じく待つ前へ戻す）。
@@ -1293,50 +1299,66 @@ export class ParadisAgentBrowserService extends Disposable {
 		//  - 質問(AskUserQuestion)の出現/回答は hook を発火しない (transcript にしか現れない)
 		//  - バックグラウンドタスクの起動を Stop hook より後から検知した場合の
 		//    「完了 → 実行中」への補正 (tail はポーリング分だけ hook より遅れることがある)
-		this._register(onParadisAgentPaneActivity(({ token, activity }) => {
-			const ingressLease = this.captureIngressLease(token);
-			if (ingressLease === undefined || this._programStatusTokens.has(token)) {
-				return;
-			}
-			const entry = this._paneStatuses.get(token);
-			const current = entry?.status;
-			const hadPendingApproval = this._activityApprovalTokens.has(token);
-			if (!this.isIngressLeaseCurrent(ingressLease)) {
-				return;
-			}
-			if (activity.pendingApproval) {
-				this._activityApprovalTokens.add(token);
+		this._register(onParadisAgentPaneActivity(({ token, activity }) => this._applyPaneActivity(token, activity)));
+	}
+
+	/**
+	 * transcript由来のペインアクティビティ (ParadisMobileAgentChat の tailer が学習) を実行状態へ反映する
+	 * （{@link onParadisAgentPaneActivity} の受け口）。
+	 */
+	private _applyPaneActivity(token: string, activity: IParadisAgentPaneActivity): void {
+		const ingressLease = this.captureIngressLease(token);
+		if (ingressLease === undefined || this._programStatusTokens.has(token)) {
+			return;
+		}
+		const entry = this._paneStatuses.get(token);
+		const current = entry?.status;
+		const hadPendingApproval = this._activityApprovalTokens.has(token);
+		if (!this.isIngressLeaseCurrent(ingressLease)) {
+			return;
+		}
+		if (activity.pendingApproval) {
+			this._activityApprovalTokens.add(token);
+		} else {
+			this._activityApprovalTokens.delete(token);
+		}
+		// 利用者が消した待ちが記録に残っているだけなら、印を付け直さない（記録に新しい待ちが出たら付ける）
+		const dismissed = this._dismissedWaits.get(token);
+		let keepDismissed = false;
+		if (dismissed !== undefined) {
+			if ((activity.pendingQuestion && !dismissed.question) || (activity.pendingApproval && !dismissed.approval) || (!activity.pendingQuestion && !activity.pendingApproval)) {
+				this._dismissedWaits.delete(token);
 			} else {
-				this._activityApprovalTokens.delete(token);
+				keepDismissed = true;
 			}
-			// hookが報告済みのcwd (スコープ解決フォールバック用) は補正更新でも維持する
-			const cwd = entry?.cwd;
-			if (activity.pendingQuestion) {
-				// permission からも question へ昇格させる。質問検知(pendingQuestion)より先に
-				// permission を書き込む経路があり、以前はそこから復帰できずモバイルの
-				// 許可/拒否カードが質問中ずっと表示され続けていた。
-				if (current !== 'question') {
-					this._paneStatuses.set(token, { status: 'question', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}) });
-				}
-				return; // 質問への回答待ちが最優先。バックグラウンドタスク補正で上書きさせない
+		}
+		// hookが報告済みのcwd (スコープ解決フォールバック用) は補正更新でも維持する
+		const cwd = entry?.cwd;
+		if (activity.pendingQuestion && !keepDismissed) {
+			// permission からも question へ昇格させる。質問検知(pendingQuestion)より先に
+			// permission を書き込む経路があり、以前はそこから復帰できずモバイルの
+			// 許可/拒否カードが質問中ずっと表示され続けていた。
+			if (current !== 'question') {
+				this._paneStatuses.set(token, { status: 'question', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}) });
 			}
-			if (activity.pendingApproval) {
-				if (current !== 'permission') {
-					this._paneStatuses.set(token, { status: 'permission', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}) });
-				}
-				return;
+			return; // 質問への回答待ちが最優先。バックグラウンドタスク補正で上書きさせない
+		}
+		if (activity.pendingApproval && !keepDismissed) {
+			if (current !== 'permission') {
+				this._paneStatuses.set(token, { status: 'permission', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}) });
 			}
-			if (current === 'question' || (current === 'permission' && hadPendingApproval)) {
-				// 回答された → エージェントは続行する (直後のツール実行hookが上書きしてくれるが、
-				// 来ない場合でも赤表示が残らないよう working へ戻す)
-				this._unconfirmedReleaseTokens.add(token);
-				this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}) });
-				return;
-			}
-			if (paradisCountLiveBackgroundTasks(token, Date.now()) > 0 && (current === undefined || current === 'review')) {
-				this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}), backgroundCompletionFallback: true });
-			}
-		}));
+			return;
+		}
+		if (current === 'question' || (current === 'permission' && hadPendingApproval)) {
+			// 回答された → エージェントは続行する (直後のツール実行hookが上書きしてくれるが、
+			// 来ない場合でも赤表示が残らないよう working へ戻す)
+			this._unconfirmedReleaseTokens.add(token);
+			this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}) });
+			return;
+		}
+		if (paradisCountLiveBackgroundTasks(token, Date.now()) > 0 && (current === undefined || current === 'review')) {
+			this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(cwd !== undefined ? { cwd } : {}), backgroundCompletionFallback: true });
+		}
 	}
 
 	// --- バインディングレジストリ（workbenchからIPCチャネル経由で呼ばれる） ---
@@ -2491,6 +2513,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._paneCursorAgents.delete(token);
 		this._codexFrontSessions.forget(token);
 		this._activityApprovalTokens.delete(token);
+		this._dismissedWaits.delete(token);
 		this._elicitationWaits.delete(token);
 		this._awaitingUserTokens.delete(token);
 		this._agentHookTokens.delete(token);
@@ -5403,9 +5426,15 @@ export class ParadisAgentBrowserService extends Disposable {
 			// 逆に question は approval で上書きしない: PreToolUse/PermissionRequest の
 			// AskUserQuestion 明示検知より、解除され損ねた古い pendingApproval が優先されると
 			// 質問中もペインが permission のまま張り付き、モバイルに許可/拒否の2択が出続ける。
-			if ((normalized === 'working' || normalized === 'permission') && activity.pendingQuestion) {
+			// 新しい許可要求・質問が来たら、利用者が前に消した待ちの覚えは外す（この待ちは印を付ける）
+			if (entersWait) {
+				this._dismissedWaits.delete(token);
+			}
+			// 利用者が消した待ちが会話の記録に残っているだけのときは、作業中の hook を待ちへ読み替えない
+			const keepDismissed = this._dismissedWaits.has(token) && normalized === 'working';
+			if ((normalized === 'working' || normalized === 'permission') && activity.pendingQuestion && !keepDismissed) {
 				normalized = 'question';
-			} else if (normalized === 'working' && activity.pendingApproval) {
+			} else if (normalized === 'working' && activity.pendingApproval && !keepDismissed) {
 				normalized = 'permission';
 			}
 
@@ -5687,6 +5716,35 @@ export class ParadisAgentBrowserService extends Disposable {
 			this._paneStatuses.delete(token);
 			this._runNonThrowingCleanup('pane-acknowledgement', () => this._onDidAcknowledgePane.fire(token));
 		}
+		return true;
+	}
+
+	/**
+	 * 利用者が「要対応を消す」を選んだ（タブ・スペースの一覧の右クリック）。許可待ち・質問中の印だけを消し、状態なし
+	 * （待機）にする。作業中・完了は触らない（エージェントの動きから決まる）。消した後にエージェントが新しく許可・
+	 * 質問を出したら、また印が付く（{@link _dismissedWaits}）。
+	 *
+	 * 画面に許可の確認がまだ出ているかもしれないので、確かめた hook が来るまで IDE 操作ツールの Enter を断る印を付ける
+	 * （`_unconfirmedReleaseTokens`。偽の操作で解いた待ちと同じ扱い）。消えたことを完了と数えないよう、止まって次の
+	 * 指示を待つペインにも数える（`_awaitingUserTokens`。タブの緑の点・完了の通知を出さない）。
+	 * @returns 印を消したか（もう待っていなかったときは false）
+	 */
+	async clearPaneWait(connection: object, token: string): Promise<boolean> {
+		if (!this._isEligibleToken(connection, token)) {
+			return false;
+		}
+		const entry = this._paneStatuses.get(token);
+		if (entry?.status !== 'permission' && entry?.status !== 'question') {
+			return false;
+		}
+		const activity = getParadisAgentPaneActivity(token);
+		this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: activity.pendingQuestion });
+		this._activityApprovalTokens.delete(token);
+		this._elicitationWaits.delete(token);
+		this._unconfirmedReleaseTokens.add(token);
+		this._paneStatuses.delete(token);
+		this._awaitingUserTokens.add(token);
+		this._runNonThrowingDiagnostic(() => this.logService.info(`[ParadisAgentBrowser] the user cleared a ${entry.status} mark of a pane`));
 		return true;
 	}
 

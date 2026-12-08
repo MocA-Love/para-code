@@ -109,6 +109,20 @@ suite('ParadisAgentStatusSnapshotConsumer', () => {
 		assert.deepStrictEqual([...fixture.statusStore.agentInstanceIds], [1, 2]);
 	});
 
+	// 「要対応を消す」で消す相手。点・見出しの数と同じく、スコープごとに許可待ち・質問中のペインだけを並べる
+	test('lists the panes waiting for a permission or an answer by scope', () => {
+		const fixture = createFixture();
+		fixture.instanceByToken.set('asks', 1);
+		fixture.instanceByToken.set('needs', 2);
+		fixture.instanceByToken.set('busy', 3);
+		for (const instanceId of [1, 2, 3]) {
+			fixture.scopeByInstance.set(instanceId, { kind: 'managed', stateKey: 'space-a' });
+		}
+		fixture.producer.publish(success(1, [pane('asks', 'question'), pane('needs', 'permission'), pane('busy', 'working')], ['asks', 'needs', 'busy']));
+
+		assert.deepStrictEqual(entries(fixture.statusStore.scopeWaitTokens), [['space-a', ['asks', 'needs']]]);
+	});
+
 	test('passes the panes that stopped for the user to the store by instance', () => {
 		const fixture = createFixture();
 		fixture.instanceByToken.set('denied', 3);
@@ -401,6 +415,10 @@ class TestStatusStore implements IParadisAgentStatusStore {
 		this.agentInstanceIds = new Set(agentInstanceIds);
 		this.acknowledgedInstanceIds = new Set(acknowledgedInstanceIds);
 		this.stoppedForUserInstanceIds = new Set(stoppedForUserInstanceIds);
+	}
+	scopeWaitTokens = new Map<string, readonly string[]>();
+	setScopeWaitTokens(tokens: ReadonlyMap<string, readonly string[]>): void {
+		this.scopeWaitTokens = new Map(tokens);
 	}
 	setScopeIssueUrls(issueUrls: ReadonlyMap<string, ReadonlySet<string>>): void {
 		this.scopeIssueUrls = new Map([...issueUrls].map(([key, urls]) => [key, [...urls]] as const));
