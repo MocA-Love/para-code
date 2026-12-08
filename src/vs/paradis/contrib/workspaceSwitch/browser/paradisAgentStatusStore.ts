@@ -14,6 +14,7 @@ import { IParadisAgentStatusStore, paradisAggregateAgentStatus, paradisSortAgent
 /** 全スコープで共有する空の結果。キャスト経由の書き込みで汚染されないよう凍結しておく */
 const EMPTY_BREAKDOWN: readonly ParadisAgentStatus[] = Object.freeze([]);
 const EMPTY_ISSUE_URLS: readonly string[] = Object.freeze([]);
+const EMPTY_WAIT_TOKENS: readonly string[] = Object.freeze([]);
 
 /**
  * IParadisAgentStatusStore の実装 (単純なインメモリストア)。
@@ -46,6 +47,8 @@ export class ParadisAgentStatusStore extends Disposable implements IParadisAgent
 	private _discoveredAgentPaneTokens = new Set<string>();
 	/** スコープ (worktree/repository の stateKey) → 検出済み Issue URL (出現順)。 */
 	private _issueUrls = new Map<string, readonly string[]>();
+	/** スコープ → 許可待ち・質問中のペインのトークン（「要対応を消す」用）。 */
+	private _waitTokens = new Map<string, readonly string[]>();
 
 	/** batchUpdates の入れ子の深さと、その間に出そうとした変化通知。 */
 	private _batchDepth = 0;
@@ -82,6 +85,23 @@ export class ParadisAgentStatusStore extends Disposable implements IParadisAgent
 
 	getScopeIssueUrls(stateKey: string): readonly string[] {
 		return this._issueUrls.get(stateKey) ?? EMPTY_ISSUE_URLS;
+	}
+
+	getScopeWaitTokens(stateKey: string): readonly string[] {
+		return this._waitTokens.get(stateKey) ?? EMPTY_WAIT_TOKENS;
+	}
+
+	setScopeWaitTokens(tokens: ReadonlyMap<string, readonly string[]>): void {
+		const next = new Map([...tokens].filter(([, value]) => value.length > 0).map(([key, value]) => [key, Object.freeze([...value].sort())] as const));
+		const unchanged = this._waitTokens.size === next.size && [...next].every(([key, value]) => {
+			const previous = this._waitTokens.get(key);
+			return previous !== undefined && previous.length === value.length && previous.every((token, index) => token === value[index]);
+		});
+		if (unchanged) {
+			return;
+		}
+		this._waitTokens = next;
+		this._fireChanged();
 	}
 
 	getInstanceStatus(instanceId: number): ParadisAgentStatus | undefined {

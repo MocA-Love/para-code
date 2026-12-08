@@ -84,6 +84,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 				this._options.statusStore.setScopeBreakdowns(new Map());
 				this._options.statusStore.setInstanceStates(new Map(), new Set());
 				this._options.statusStore.setScopeIssueUrls(new Map());
+				this._options.statusStore.setScopeWaitTokens?.(new Map());
 			};
 			if (this._options.statusStore.batchUpdates !== undefined) {
 				this._options.statusStore.batchUpdates(clear);
@@ -126,6 +127,8 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 		this._tokenScopeMemory.prune(new Set(statuses.map(status => status.token)));
 		const activeStateKey = this._options.workspaceSwitchService.activeStateKey;
 		const scopeBreakdowns = new Map<string, ParadisAgentStatus[]>();
+		/** スコープ → 許可待ち・質問中のペインのトークン（「要対応を消す」で消す相手。内訳と同じ数え方）。 */
+		const scopeWaitTokens = new Map<string, string[]>();
 		const instanceStatuses = new Map<number, ParadisAgentStatus>();
 		/** この回に review を既読にして状態から外したインスタンス（取得失敗で消えたのと見分けるため）。 */
 		const acknowledgedInstances = new Set<number>();
@@ -210,6 +213,14 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			} else {
 				scopeBreakdowns.set(stateKey, [paneStatus.status]);
 			}
+			if (paneStatus.status === 'permission' || paneStatus.status === 'question') {
+				const waits = scopeWaitTokens.get(stateKey);
+				if (waits) {
+					waits.push(paneStatus.token);
+				} else {
+					scopeWaitTokens.set(stateKey, [paneStatus.token]);
+				}
+			}
 		}
 
 		// 止まって次の指示を待っているために状態を消したペイン（許可の拒否）。状態の消滅を完了と数えないのに使う
@@ -226,6 +237,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			this._options.statusStore.setScopeBreakdowns(scopeBreakdowns);
 			this._options.statusStore.setInstanceStates(instanceStatuses, agentInstanceIds, acknowledgedInstances, stoppedForUserInstances);
 			this._options.statusStore.setScopeIssueUrls(scopeIssueUrls);
+			this._options.statusStore.setScopeWaitTokens?.(scopeWaitTokens);
 		};
 		if (this._options.statusStore.batchUpdates !== undefined) {
 			this._options.statusStore.batchUpdates(apply);

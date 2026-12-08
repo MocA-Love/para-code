@@ -22,9 +22,10 @@ import { mainWindow } from '../../../../../base/browser/window.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
 import { PromptInputState } from '../../../../../platform/terminal/common/capabilities/commandDetection/promptInputModel.js';
-import { ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
+import { ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { IParadisAgentStatusStore } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
-import { PARADIS_TERMINAL_AGENT_RUNNING, ParadisTerminalContextMenuContribution } from '../../electron-browser/paradisTerminalContextMenu.contribution.js';
+import { PARADIS_TERMINAL_AGENT_RUNNING, PARADIS_TERMINAL_TAB_LIST_WAIT, PARADIS_TERMINAL_WAIT_RESOURCES, ParadisTerminalContextMenuContribution } from '../../electron-browser/paradisTerminalContextMenu.contribution.js';
 import '../../electron-browser/paradisTerminalAgentSession.contribution.js';
 import { paradisParseAgentPromptTarget } from '../../../mobileRelay/electron-browser/paradisMobileAgentPromptDelivery.js';
 
@@ -97,6 +98,68 @@ suite('Paradis terminal context menu (menus)', () => {
 		});
 	});
 
+	// 「要対応を消す」は、許可待ち・質問中のターミナルのタブにだけ出す（エディタのタブは resource で、パネルの一覧は右クリックした行で決める）
+	test('offers clearing the wait only on the tab of a waiting terminal', () => {
+		const waiting = URI.from({ scheme: Schemas.vscodeTerminal, path: '/w/1' }).toString();
+		const other = URI.from({ scheme: Schemas.vscodeTerminal, path: '/w/2' }).toString();
+		const clear = (ids: string[][]) => ids.flat().filter(id => id.startsWith('paradis.terminal.clearAgentWait'));
+		assert.deepStrictEqual({
+			waitingTab: clear(menuIds(MenuId.EditorTitleContext, { resourceScheme: Schemas.vscodeTerminal, resource: waiting, [PARADIS_TERMINAL_WAIT_RESOURCES.key]: [waiting] })),
+			otherTab: clear(menuIds(MenuId.EditorTitleContext, { resourceScheme: Schemas.vscodeTerminal, resource: other, [PARADIS_TERMINAL_WAIT_RESOURCES.key]: [waiting] })),
+			panelWaiting: clear(menuIds(MenuId.TerminalTabContext, { [PARADIS_TERMINAL_TAB_LIST_WAIT.key]: true })),
+			panelOther: clear(menuIds(MenuId.TerminalTabContext, { [PARADIS_TERMINAL_TAB_LIST_WAIT.key]: false })),
+		}, {
+			waitingTab: ['paradis.terminal.clearAgentWait'],
+			otherTab: [],
+			panelWaiting: ['paradis.terminal.clearAgentWait'],
+			panelOther: [],
+		});
+	});
+
+	test('decides the wait of the editor tabs and of the right-clicked row of the panel list', () => {
+		const instance = (instanceId: number) => ({ instanceId, resource: URI.from({ scheme: Schemas.vscodeTerminal, path: `/w/${instanceId}` }), capabilities: { get: () => undefined } }) as unknown as ITerminalInstance;
+		const [first, second] = [instance(1), instance(2)];
+		const statuses = new Map<number, string>([[2, 'permission']]);
+		const terminalService = {
+			activeInstance: first,
+			instances: [first, second],
+			onDidChangeActiveInstance: Event.None,
+			onDidChangeInstances: Event.None,
+			createOnInstanceCapabilityEvent: () => ({ event: Event.None, dispose: () => { } }),
+		} as unknown as ITerminalService;
+		const agentStatusStore = { onDidChangeAgentStatuses: Event.None, isAgentInstance: () => false, getInstanceStatus: (id: number) => statuses.get(id) } as unknown as IParadisAgentStatusStore;
+		const contextKeyService = store.add(new ContextKeyService(new TestConfigurationService()));
+		store.add(new ParadisTerminalContextMenuContribution(terminalService, { instances: [first, second] } as unknown as ITerminalGroupService, agentStatusStore, contextKeyService));
+		// パネルの一覧の 2 行目（待っている）と 1 行目（待っていない）を右クリックする
+		const list = mainWindow.document.createElement('div');
+		list.className = 'tabs-list';
+		const rows = [0, 1].map(index => {
+			const row = mainWindow.document.createElement('div');
+			row.className = 'monaco-list-row';
+			row.setAttribute('data-index', String(index));
+			list.appendChild(row);
+			return row;
+		});
+		mainWindow.document.body.appendChild(list);
+		try {
+			const tabListWait = () => contextKeyService.getContextKeyValue<boolean>(PARADIS_TERMINAL_TAB_LIST_WAIT.key);
+			rows[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+			const secondRow = tabListWait();
+			rows[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+			assert.deepStrictEqual({
+				resources: contextKeyService.getContextKeyValue<string[]>(PARADIS_TERMINAL_WAIT_RESOURCES.key),
+				secondRow,
+				firstRow: tabListWait(),
+			}, {
+				resources: [second.resource.toString()],
+				secondRow: true,
+				firstRow: false,
+			});
+		} finally {
+			list.remove();
+		}
+	});
+
 	test('hides the agent section on the next right-click after the agent exits, without waiting for an event', () => {
 		// claude が動いている最中のターミナル。hook の実績はある
 		const state = { executingCommand: 'claude' as string | undefined, prompt: PromptInputState.Execute };
@@ -110,12 +173,14 @@ suite('Paradis terminal context menu (menus)', () => {
 		const activeChanged = store.add(new Emitter<ITerminalInstance | undefined>());
 		const terminalService = {
 			activeInstance: instance,
+			instances: [instance],
 			onDidChangeActiveInstance: activeChanged.event,
+			onDidChangeInstances: Event.None,
 			createOnInstanceCapabilityEvent: () => multiplexer,
 		} as unknown as ITerminalService;
-		const agentStatusStore = { onDidChangeAgentStatuses: Event.None, isAgentInstance: (id: number) => id === 7 } as unknown as IParadisAgentStatusStore;
+		const agentStatusStore = { onDidChangeAgentStatuses: Event.None, isAgentInstance: (id: number) => id === 7, getInstanceStatus: () => undefined } as unknown as IParadisAgentStatusStore;
 		const contextKeyService = store.add(new ContextKeyService(new TestConfigurationService()));
-		store.add(new ParadisTerminalContextMenuContribution(terminalService, agentStatusStore, contextKeyService));
+		store.add(new ParadisTerminalContextMenuContribution(terminalService, { instances: [] } as unknown as ITerminalGroupService, agentStatusStore, contextKeyService));
 		const running = () => contextKeyService.getContextKeyValue<boolean>(PARADIS_TERMINAL_AGENT_RUNNING.key);
 		const whileRunning = running();
 
