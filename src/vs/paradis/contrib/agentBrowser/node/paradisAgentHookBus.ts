@@ -240,6 +240,11 @@ export interface IParadisAgentPaneActivity {
 	readonly pendingQuestion: boolean;
 	/** 回答待ちの操作承認があるか。 */
 	readonly pendingApproval: boolean;
+	/**
+	 * 回答待ちの操作承認の印（同じ要求の重複を捨てる印）。利用者が「要対応を消す」で消した後に、並んだ承認のうち
+	 * 新しいものが来たかを見分けるのに使う。tailer が渡さないときは無い（真偽値だけで判定する）。
+	 */
+	readonly pendingApprovalKeys?: ReadonlySet<string>;
 }
 
 const activities = new Map<string, IParadisAgentPaneActivity>();
@@ -275,11 +280,18 @@ function copyPaneActivity(activity: IParadisAgentPaneActivity): IParadisAgentPan
 			expiringBackgroundTasks.add(taskId);
 		}
 	}
+	const pendingApprovalKeys = new Set<string>();
+	for (const key of activity.pendingApprovalKeys ?? []) {
+		if (typeof key === 'string' && key.length > 0 && key.length <= BACKGROUND_TASK_ID_MAX_LENGTH && pendingApprovalKeys.size < BACKGROUND_TASK_MAX_ENTRIES) {
+			pendingApprovalKeys.add(key);
+		}
+	}
 	return Object.freeze({
 		backgroundTasks,
 		...(expiringBackgroundTasks.size > 0 ? { expiringBackgroundTasks } : {}),
 		pendingQuestion: activity.pendingQuestion === true,
 		pendingApproval: activity.pendingApproval === true,
+		...(activity.pendingApprovalKeys !== undefined ? { pendingApprovalKeys } : {}),
 	});
 }
 
