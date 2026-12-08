@@ -23,7 +23,7 @@ import { ParadisCursorPacingLedger } from '../../node/paradisCursorPacing.js';
 import { ParadisToolCallLanes } from '../../common/paradisToolCallLanes.js';
 import { ParadisSubagentToolUses } from '../../common/paradisSubagentToolCalls.js';
 import { ParadisRemoteFileTransfer } from '../../node/paradisRemoteFileTransfer.js';
-import { IParadisAgentHookEvent, onParadisAgentHookEvent } from '../../node/paradisAgentHookBus.js';
+import { clearParadisAgentPaneActivity, getParadisAgentPaneActivity, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity } from '../../node/paradisAgentHookBus.js';
 import { IParadisMcpToolCallContext } from '../../common/paradisMcpToolProvider.js';
 import { paradisOpenCodeBridge } from '../../node/paradisOpenCodeBridge.js';
 import { paradisAntigravityApprovalHold } from '../../node/paradisAntigravityApprovalHold.js';
@@ -185,6 +185,7 @@ function createFixture(): {
 		_paneCursorAgents: new Map(),
 		_codexFrontSessions: new ParadisCodexFrontSessions(),
 		_activityApprovalTokens: new Set<string>(),
+		_dismissedWaits: new Map(),
 		_elicitationWaits: new Map(),
 		_awaitingUserTokens: new Set<string>(),
 		// hook の控え（W2-20）。無いフォルダを指すので、流し直しは何も読まない。
@@ -1822,6 +1823,78 @@ suite('ParadisAgentBrowser authority integration', () => {
 			'a dialog without its own kind: idle',
 			'old CLI without a kind: permission',
 		]);
+	});
+
+	// 利用者がタブ・スペースの一覧の右クリックで「要対応を消す」を選んだ。許可待ち・質問中の印だけを消し、作業中・完了は
+	// 触らない。会話の記録に残った同じ待ちでは付け直さず、新しい許可要求・質問ではまた付ける。
+	test('clearing a pane\'s wait removes only a permission or question mark, keeps it off for the same recorded wait, and shows a new request again', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'perm' }, { token: 'busy' }, { token: 'ask' }]));
+		const status = async (token: string) => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === token)?.status ?? 'idle';
+		const steps: string[] = [];
+		const step = async (label: string, token: string, run: () => Promise<unknown>) => {
+			const result = await run();
+			steps.push(`${label}: ${typeof result === 'boolean' ? `${result} ` : ''}${await status(token)}`);
+		};
+		// 会話の記録の待ちを、本物と同じ受け口（コンストラクタが購読する _applyPaneActivity）へ流す
+		const guard = registerParadisAgentPaneActivityGuard(() => true);
+		const activityListener = onParadisAgentPaneActivity(({ token, activity }) => Reflect.get(fixture.service, '_applyPaneActivity').call(fixture.service, token, activity));
+		try {
+			await step('permission request', 'perm', () => sendHook(fixture.service, 'perm', 'PermissionRequest', JSON.stringify({ tool_name: 'Bash' })));
+			// 会話の記録も許可待ちのまま（取り残された承認）
+			await step('the record still waits', 'perm', async () => setParadisAgentPaneActivity('perm', { backgroundTasks: new Map(), pendingQuestion: false, pendingApproval: true }));
+			await step('clear', 'perm', () => fixture.service.clearPaneWait(connection, 'perm'));
+			await step('a background task starts while the same wait is recorded', 'perm', async () => setParadisAgentPaneActivity('perm', { backgroundTasks: new Map([['task', Date.now()]]), pendingQuestion: false, pendingApproval: true }));
+			await step('a tool hook while the old wait is recorded', 'perm', () => sendHook(fixture.service, 'perm', 'PostToolUse', JSON.stringify({ tool_name: 'Read' })));
+			await step('a new permission request', 'perm', () => sendHook(fixture.service, 'perm', 'PermissionRequest', JSON.stringify({ tool_name: 'Bash' })));
+			await step('clear again', 'perm', () => fixture.service.clearPaneWait(connection, 'perm'));
+			await step('the record shows a new question', 'perm', async () => setParadisAgentPaneActivity('perm', { backgroundTasks: new Map(), pendingQuestion: true, pendingApproval: true }));
+			await step('working is left alone', 'busy', async () => { await sendHook(fixture.service, 'busy', 'UserPromptSubmit'); return fixture.service.clearPaneWait(connection, 'busy'); });
+			await step('question', 'ask', () => sendHook(fixture.service, 'ask', 'PreToolUse', JSON.stringify({ tool_name: 'AskUserQuestion' })));
+			await step('clear the question', 'ask', () => fixture.service.clearPaneWait(connection, 'ask'));
+			await step('another window cannot clear', 'perm', () => fixture.service.clearPaneWait({}, 'perm'));
+			// Codex の裏の会話の承認待ち（一覧では表の状態に重ねて許可待ちに見える）も消す
+			const sessions = Reflect.get(fixture.service, '_codexFrontSessions') as { classify(token: string, event: string, sessionId: string, source: undefined, at: number): string };
+			sessions.classify('busy', 'UserPromptSubmit', 'front', undefined, 1);
+			await step('a background conversation asks', 'busy', async () => sessions.classify('busy', 'PermissionRequest', 'behind', undefined, 2));
+			await step('clear the background wait', 'busy', () => fixture.service.clearPaneWait(connection, 'busy'));
+			const snapshot = await fixture.service.listAgentStatusSnapshot(connection);
+			assert.deepStrictEqual({
+				// 会話の記録の待ちは本当に残っている（記録があるのに印を付け直さなかった）
+				recordedWait: getParadisAgentPaneActivity('perm').pendingApproval,
+				steps,
+				// 消したペインは、消えたことを完了と数えない（タブの緑の点を付けない）
+				awaitingUser: [...snapshot.awaitingUserTokens ?? []].sort(),
+				// 画面に許可の確認が残っているかもしれないので、確かめた hook が来るまで IDE 操作の Enter を断る
+				unconfirmed: Reflect.get(fixture.service, '_unconfirmedReleaseTokens').has('ask'),
+			}, {
+				recordedWait: true,
+				steps: [
+					'permission request: permission',
+					'the record still waits: permission',
+					'clear: true idle',
+					'a background task starts while the same wait is recorded: working',
+					'a tool hook while the old wait is recorded: working',
+					'a new permission request: permission',
+					'clear again: true idle',
+					'the record shows a new question: question',
+					'working is left alone: false working',
+					'question: question',
+					'clear the question: true idle',
+					'another window cannot clear: false question',
+					'a background conversation asks: permission',
+					'clear the background wait: true working',
+				],
+				awaitingUser: ['ask'],
+				unconfirmed: true,
+			});
+		} finally {
+			clearParadisAgentPaneActivity('perm');
+			activityListener.dispose();
+			guard.dispose();
+		}
 	});
 
 	test('Antigravity CLI: the camelCase hooks and the OSC 7501 state together show working, waiting, done and the ends that send no Stop hook', async () => {

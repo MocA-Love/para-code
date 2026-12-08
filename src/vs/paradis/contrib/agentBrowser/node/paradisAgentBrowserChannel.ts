@@ -153,6 +153,11 @@ export class ParadisAgentBrowserChannel implements IServerChannel<string> {
 				const args = requireArgs(arg, 1);
 				return this.service.acknowledgePaneStatus(this.rendererConnection, requireToken(args[0])) as Promise<T>;
 			}
+			// 利用者が「要対応を消す」を選んだ（許可待ち・質問中の印だけを消す）
+			case 'clearPaneWait': {
+				const args = requireArgs(arg, 1);
+				return this.service.clearPaneWait(this.rendererConnection, requireToken(args[0])) as Promise<T>;
+			}
 			// 許可の確認が画面から消え、エージェントが作業を続けていると確かめた（ターミナルのキーで答えた）
 			case 'settlePanePermissionOffScreen': {
 				const args = requireArgs(arg, 2);

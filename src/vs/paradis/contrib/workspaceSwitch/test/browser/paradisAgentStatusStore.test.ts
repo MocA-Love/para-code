@@ -57,6 +57,24 @@ suite('ParadisAgentStatusStore', () => {
 		});
 	});
 
+	test('keeps the waiting panes of each scope and fires only when they change', () => {
+		const { store, fired } = createStore();
+		const counts: number[] = [];
+		store.setScopeWaitTokens(new Map([['space-a', ['b', 'a']], ['space-b', []]]));
+		counts.push(fired());
+		// 並びが違うだけなら同じ（2 秒ごとの取得で再描画させない）
+		store.setScopeWaitTokens(new Map([['space-a', ['a', 'b']]]));
+		counts.push(fired());
+		const kept = { a: store.getScopeWaitTokens('space-a'), b: store.getScopeWaitTokens('space-b') };
+		store.setScopeWaitTokens(new Map());
+		counts.push(fired());
+		assert.deepStrictEqual({ counts, kept, cleared: store.getScopeWaitTokens('space-a') }, {
+			counts: [1, 1, 2],
+			kept: { a: ['a', 'b'], b: [] },
+			cleared: [],
+		});
+	});
+
 	test('fires only when the breakdown actually changes', () => {
 		const { store, fired } = createStore();
 		const counts: number[] = [];

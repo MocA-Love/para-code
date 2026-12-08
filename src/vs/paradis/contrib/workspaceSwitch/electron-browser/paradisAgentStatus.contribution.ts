@@ -10,6 +10,7 @@ import { Disposable, DisposableMap, DisposableStore, IDisposable } from '../../.
 import { isWindows } from '../../../../base/common/platform.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
@@ -24,7 +25,7 @@ import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPane
 import { PARADIS_AGENT_BROWSER_CHANNEL } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { PARADIS_CLAUDE_HOOK_EVENTS, paradisManagedAgentHookCommandWindows, paradisManagedHookDefinition } from '../../agentBrowser/common/paradisAgentHooks.js';
 import { IParadisAgentStatusSnapshotService } from '../../agentBrowser/electron-browser/paradisAgentStatusSnapshotService.js';
-import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService, PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID } from '../common/paradisWorkspaceSwitch.js';
 import { paradisIsWorkbenchWindowFocused } from '../browser/paradisWindowFocus.js';
 import { ParadisAgentStatusSnapshotConsumer } from './paradisAgentStatusSnapshotConsumer.js';
 
@@ -171,3 +172,22 @@ class ParadisCopyAgentHooksSetupAction extends Action2 {
 }
 
 registerAction2(ParadisCopyAgentHooksSetupAction);
+
+// 「要対応を消す」（タブ・スペースの一覧の右クリック）。許可待ち・質問中の印だけを shared process で消し、すぐ取り直して
+// 点・見出しの数・スマホへ送る数に反映する。作業中・完了は変えない（エージェントの動きから決まる）。
+CommandsRegistry.registerCommand(PARADIS_CLEAR_AGENT_WAIT_COMMAND_ID, async (accessor: ServicesAccessor, tokens?: unknown): Promise<number> => {
+	const sharedProcessService = accessor.get(ISharedProcessService);
+	const snapshotService = accessor.get(IParadisAgentStatusSnapshotService);
+	const logService = accessor.get(ILogService);
+	if (!Array.isArray(tokens)) {
+		return 0;
+	}
+	const unique = [...new Set(tokens.filter((token): token is string => typeof token === 'string' && token.length > 0))];
+	const channel = sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL);
+	const results = await Promise.all(unique.map(token => channel.call<boolean>('clearPaneWait', [token]).then(cleared => cleared === true, error => {
+		logService.warn('[ParadisAgentStatus] clearing a wait failed', String(error));
+		return false;
+	})));
+	snapshotService.requestRefresh();
+	return results.filter(cleared => cleared).length;
+});
