@@ -648,6 +648,8 @@ suite('ParadisAgentHooksSetup', () => {
 		assert.match(script, /if \(\$bodyBytes\.Length -gt 4194304\)/);
 		assert.match(script, /Invoke-RestMethod -Method Get -Uri \$hookUri -Headers \$hookHeaders/);
 		assert.doesNotMatch(script, /pane=/);
+		// 控えにも Notification の種類を残す（読み戻した許可待ちの判定を、その場で受けたときと揃える）
+		assert.match(script, /\$parsed\.notification_type -cmatch '\^\[a-z_\]\{1,64\}\$'\) \{ \$payload\['notification_type'\] = \$parsed\.notification_type \}/);
 	});
 
 	test('reinstalling leaves its hooks where they are, so Codex trust keyed by position stays valid', () => {

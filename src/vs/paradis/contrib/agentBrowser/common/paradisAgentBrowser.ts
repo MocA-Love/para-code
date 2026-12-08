@@ -1268,7 +1268,7 @@ const PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES: ReadonlySet<string> = new Se
  * 各エージェントCLIのhookイベント名を状態へ正規化する。Superset の
  * main/lib/notifications/map-event-type.ts の正規化テーブル移植 + Claude Code の
  * Notification イベント対応。undefined = 未知イベント (無視)、'idle' = エントリ削除。
- * `notificationType` は Notification の `notification_type`（無い旧版は本文で判定する）。
+ * `notificationType` は Notification の `notification_type`（無い旧版は本文だけで判定する）。
  */
 export function paradisNormalizeAgentHookEvent(eventType: string, message?: string, notificationType?: string): ParadisAgentStatus | 'idle' | undefined {
 	switch (eventType) {
@@ -1292,10 +1292,12 @@ export function paradisNormalizeAgentHookEvent(eventType: string, message?: stri
 		// 許可要求を示すときだけ permission として扱い、それ以外は状態を変えない（undefined）。
 		// 本物の許可要求の検出は PermissionRequest hook が本線で、これはその
 		// フォールバック（PermissionRequest 未対応の旧 Claude Code 向け）。
-		// 種類（notification_type）が付いていれば種類だけで決める（PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES）。
+		// 種類（notification_type）が付いていれば、許可の確認の種類（PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES）に限る。
+		// 種類の無い確認画面（設定の見直し・目標の提案など）も permission_prompt で届くので、本文の判定は続けて掛ける
+		// （答えても解く hook が来ない確認を、新しく許可待ちにしない）。
 		case 'Notification':
-			if (notificationType !== undefined) {
-				return PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES.has(notificationType) ? 'permission' : undefined;
+			if (notificationType !== undefined && !PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES.has(notificationType)) {
+				return undefined;
 			}
 			return message !== undefined && /permission/i.test(message) ? 'permission' : undefined;
 		// 要対応系: 許可要求・ユーザー入力要求

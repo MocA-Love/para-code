@@ -471,7 +471,7 @@ export function paradisGetNotifyScriptContentPs1(): string {
 		'        if (-not $payload.Contains($pair[0]) -and $value -is [string] -and $value.Length -le 4096) { $payload[$pair[0]] = $value }',
 		'      }',
 		'      if ($parsed.message -is [string] -and $parsed.message -match \'permission\') { $payload[\'message\'] = \'permission\' }',
-		'      if ($parsed.notification_type -is [string] -and $parsed.notification_type -match \'^[a-z_]{1,64}$\') { $payload[\'notification_type\'] = $parsed.notification_type }',
+		'      if ($parsed.notification_type -is [string] -and $parsed.notification_type -cmatch \'^[a-z_]{1,64}$\') { $payload[\'notification_type\'] = $parsed.notification_type }',
 		'    } catch { }',
 		'    $record = [ordered]@{ v = 1; id = $hookId; event = $eventName; t = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); payload = $payload }',
 		'    $line = ($record | ConvertTo-Json -Compress -Depth 4) + "`n"',

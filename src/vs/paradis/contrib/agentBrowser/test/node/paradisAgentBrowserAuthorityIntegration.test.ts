@@ -1808,6 +1808,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await step('the idle prompt', 'idle', () => notify('idle', { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' }));
 		await step('turn runs', 'asks', () => sendHook(fixture.service, 'asks', 'UserPromptSubmit'));
 		await step('permission prompt', 'asks', () => notify('asks', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }));
+		// 種類の無い確認画面も permission_prompt で届く。本文に permission が無いものは、これまでどおり許可待ちにしない
+		await step('a dialog without its own kind', 'old', () => notify('old', { notification_type: 'permission_prompt', message: 'Managed settings need your review before they apply' }));
 		await step('old CLI without a kind', 'old', () => notify('old', { message: 'Claude needs your permission to use Bash' }));
 		assert.deepStrictEqual(steps, [
 			'turn ends: review',
@@ -1817,6 +1819,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			'the idle prompt: review',
 			'turn runs: working',
 			'permission prompt: permission',
+			'a dialog without its own kind: idle',
 			'old CLI without a kind: permission',
 		]);
 	});

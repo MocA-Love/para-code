@@ -166,7 +166,7 @@ suite('paradisAgentHookSpool (node)', () => {
 			payloads: [
 				{ hook_event_name: 'Notification', message: 'permission', notification_type: 'agent_needs_input' },
 				{ hook_event_name: 'Notification', message: 'permission', notification_type: 'permission_prompt' },
-				// 形の崩れた種類は控えない（本文だけで判定する旧版と同じ扱い）
+				// 形の崩れた種類は控えない（読み戻すと本文だけで判定する。Claude Code は小文字と _ の種類しか送らない）
 				{ hook_event_name: 'Notification', message: 'permission' },
 			],
 			statuses: ['unchanged', 'permission', 'permission'],
