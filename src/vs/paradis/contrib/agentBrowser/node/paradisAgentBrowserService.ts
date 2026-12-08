@@ -667,6 +667,30 @@ export class ParadisDevtoolsGenerationCoordinator {
 	 * instanceId、serviceStartedAtを持つowner recordを原子的に書き出す。
 	 * recordはdispose時に削除せず、shimがPID生存確認でstale recordを無効化する。
  */
+/** 利用者が「要対応を消す」で消したとき、会話の記録から分かっていた待ち（{@link ParadisAgentBrowserService._dismissedWaits}）。 */
+interface IParadisDismissedWait {
+	readonly approval: boolean;
+	readonly question: boolean;
+	/** そのとき回答待ちだった承認の印（tailer が渡したときだけ）。 */
+	readonly approvalKeys?: ReadonlySet<string>;
+}
+
+/**
+ * 消した後に、記録へ新しい承認が来たか。消したときに承認が無ければ、承認があるだけで新しい。承認があったときは、
+ * 印が分かれば印で比べる（並んだ承認の 1 件に答えても他が残り、真偽値が下がらないまま次の承認が来るため）。
+ */
+function paradisHasNewApproval(dismissed: IParadisDismissedWait, activity: IParadisAgentPaneActivity): boolean {
+	if (!activity.pendingApproval) {
+		return false;
+	}
+	if (!dismissed.approval) {
+		return true;
+	}
+	const before = dismissed.approvalKeys;
+	const now = activity.pendingApprovalKeys;
+	return before !== undefined && now !== undefined && [...now].some(key => !before.has(key));
+}
+
 export class ParadisAgentBrowserService extends Disposable {
 
 	private readonly _bindings = new Map<string, IBindingEntry>();
@@ -791,7 +815,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * （`approval`・`question`）。同じ待ちが記録に残っている間は、その待ちで印を付け直さない（付け直すと、消しても
 	 * 次の更新で戻る）。新しい許可要求・質問の hook が来たか、記録の待ちが消えたら外す。
 	 */
-	private readonly _dismissedWaits = new Map<string, { readonly approval: boolean; readonly question: boolean }>();
+	private readonly _dismissedWaits = new Map<string, IParadisDismissedWait>();
 	/**
 	 * MCP の入力の依頼（Claude Code の Elicitation hook）で許可待ちへ入れる前の状態（無ければ待機）と、決着して
 	 * いない依頼の数。数が 0 になった決着（ElicitationResult）でここへ戻す。ターンの外でも依頼は来るので、決着を一律に working にすると待機のペインが
@@ -1326,7 +1350,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		const dismissed = this._dismissedWaits.get(token);
 		let keepDismissed = false;
 		if (dismissed !== undefined) {
-			if ((activity.pendingQuestion && !dismissed.question) || (activity.pendingApproval && !dismissed.approval) || (!activity.pendingQuestion && !activity.pendingApproval)) {
+			if ((activity.pendingQuestion && !dismissed.question) || paradisHasNewApproval(dismissed, activity) || (!activity.pendingQuestion && !activity.pendingApproval)) {
 				this._dismissedWaits.delete(token);
 			} else {
 				keepDismissed = true;
@@ -5436,7 +5460,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			const dismissedWait = normalized === 'working' ? this._dismissedWaits.get(token) : undefined;
 			if ((normalized === 'working' || normalized === 'permission') && activity.pendingQuestion && dismissedWait?.question !== true) {
 				normalized = 'question';
-			} else if (normalized === 'working' && activity.pendingApproval && dismissedWait?.approval !== true) {
+			} else if (normalized === 'working' && activity.pendingApproval && (dismissedWait === undefined || paradisHasNewApproval(dismissedWait, activity))) {
 				normalized = 'permission';
 			}
 
@@ -5744,7 +5768,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		const entry = this._paneStatuses.get(token);
 		if (entry?.status === 'permission' || entry?.status === 'question') {
 			const activity = getParadisAgentPaneActivity(token);
-			this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: activity.pendingQuestion });
+			this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: activity.pendingQuestion, ...(activity.pendingApprovalKeys !== undefined ? { approvalKeys: activity.pendingApprovalKeys } : {}) });
 			this._activityApprovalTokens.delete(token);
 			this._elicitationWaits.delete(token);
 			this._paneStatuses.delete(token);

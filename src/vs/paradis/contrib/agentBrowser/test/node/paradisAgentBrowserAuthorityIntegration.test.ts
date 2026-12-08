@@ -1897,6 +1897,41 @@ suite('ParadisAgentBrowser authority integration', () => {
 		}
 	});
 
+	// 承認が並んでいると、1 件に答えても「承認がある」は下がらない。消した後に並びへ来た新しい承認は、印で見分けて付け直す。
+	test('after clearing a wait, a new approval queued behind the old ones marks the pane again', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'queue' }]));
+		const status = async () => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === 'queue')?.status ?? 'idle';
+		const record = (keys: string[]) => setParadisAgentPaneActivity('queue', { backgroundTasks: new Map(), pendingQuestion: false, pendingApproval: keys.length > 0, pendingApprovalKeys: new Set(keys) });
+		const steps: string[] = [];
+		const step = async (label: string, run: () => Promise<unknown> | unknown) => {
+			await run();
+			steps.push(`${label}: ${await status()}`);
+		};
+		const guard = registerParadisAgentPaneActivityGuard(() => true);
+		const activityListener = onParadisAgentPaneActivity(({ token, activity }) => Reflect.get(fixture.service, '_applyPaneActivity').call(fixture.service, token, activity));
+		try {
+			await step('two approvals are queued', () => record(['a', 'b']));
+			await step('clear', () => fixture.service.clearPaneWait(connection, 'queue'));
+			await step('one is answered, the other stays', () => record(['a']));
+			await step('a tool hook while the old one is recorded', () => sendHook(fixture.service, 'queue', 'PostToolUse', JSON.stringify({ tool_name: 'Read' })));
+			await step('a new approval joins the queue', () => record(['a', 'c']));
+			assert.deepStrictEqual(steps, [
+				'two approvals are queued: permission',
+				'clear: idle',
+				'one is answered, the other stays: idle',
+				'a tool hook while the old one is recorded: working',
+				'a new approval joins the queue: permission',
+			]);
+		} finally {
+			clearParadisAgentPaneActivity('queue');
+			activityListener.dispose();
+			guard.dispose();
+		}
+	});
+
 	test('Antigravity CLI: the camelCase hooks and the OSC 7501 state together show working, waiting, done and the ends that send no Stop hook', async () => {
 		const fixture = createFixture();
 		const connection = {};

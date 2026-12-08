@@ -3469,6 +3469,11 @@ class TranscriptTailer {
 		return this.approvalQueue.some(entry => !entry.desktopOnly && !entry.answered);
 	}
 
+	/** {@link hasPendingApproval} に数える承認の印（利用者が消した後に来た新しい承認を見分けるため）。 */
+	pendingApprovalKeys(): ReadonlySet<string> {
+		return new Set(this.approvalQueue.filter(entry => !entry.desktopOnly && !entry.answered).map(entry => entry.key));
+	}
+
 	/** デスクトップ専用のものも含めて、回答待ちの承認が残っているか。 */
 	hasAnyPendingApproval(): boolean {
 		return this.approvalQueue.some(entry => !entry.answered);
@@ -10913,6 +10918,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				pendingQuestion: tailer.hasPendingQuestionForStatus(),
 				// currentInteraction は質問を優先して承認を隠すため、ここは「承認が存在するか」の事実を渡す
 				pendingApproval: tailer.hasPendingApproval(),
+				pendingApprovalKeys: tailer.pendingApprovalKeys(),
 			});
 		};
 		const remote = this.isRemoteAgentPane(token) || paradisIsRemoteAgentTranscriptMirrorPath(session.transcriptPath);
