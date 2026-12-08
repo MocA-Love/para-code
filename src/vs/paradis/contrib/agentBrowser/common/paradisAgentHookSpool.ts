@@ -133,7 +133,7 @@ function stringField(record: IParadisSpooledAgentHook, name: string): string | u
 
 /** 控えの 1 件を状態へ直す（受け口の `_handleAgentHook` と同じ読み替え）。 */
 export function paradisReplayedHookStatus(record: IParadisSpooledAgentHook): ParadisAgentStatus | 'idle' | undefined {
-	const normalized = paradisNormalizeAgentHookEvent(record.event, stringField(record, 'message'));
+	const normalized = paradisNormalizeAgentHookEvent(record.event, stringField(record, 'message'), stringField(record, 'notification_type'));
 	if (record.event === 'PermissionRequest' && stringField(record, 'tool_name') === 'AskUserQuestion') {
 		return 'question';
 	}
