@@ -103,6 +103,15 @@ export function BotScreen() {
 		setTabState(next);
 	};
 	useBotPageSync(pcId, bot, connected);
+	// 要対応の行・通知から開き直したとき（同じ Bot のページが出ていれば積まずにタブの指定だけが届く）は会話のタブへ。
+	// 読んだら指定を消す（次に同じ指定が届いたときも変化として拾うため）
+	useEffect(() => {
+		if (params.tab === 'chat') {
+			setTab('chat');
+			router.setParams({ tab: undefined });
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- 指定が届いたときだけ
+	}, [params.tab]);
 
 	const meta = bot !== undefined ? (
 		<View style={styles.meta}>

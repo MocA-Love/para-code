@@ -86,7 +86,7 @@ export function spaceIdOfTerminal(workspace: WorkspaceState | undefined, termina
  * ターミナルが1つも無ければ undefined（画面は空の状態を出す）。Bot のペインは選ばない（タブの列に出さないため。botPanes.ts）。
  */
 export function defaultSessionTab(terminals: readonly SpaceTerminal[]): SessionTab | undefined {
-	const listed = withoutBotPanes(terminals);
+	const listed = withoutBotPanes(terminals, undefined, { attention: false });
 	const pick = listed.find(isAttentionAgent)
 		?? listed.find(terminal => terminal.agent === true)
 		?? listed[0];

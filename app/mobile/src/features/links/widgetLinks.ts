@@ -59,11 +59,14 @@ function withQuery(path: string, params: readonly (readonly [string, string | un
 	return parts.length > 0 ? `${path}?${parts.join('&')}` : path;
 }
 
+/** そのターミナルが Bot のペインで、Bot のページで答えられるなら、そのページのパス（`/pc/…/bot/…?tab=chat`）。 */
+export type BotPageOf = (pcId: string, terminalKey: string) => string | undefined;
+
 /**
  * ウィジェットのリンクなら書き換えた行き先。`pathname` は先頭が `/widget/` のパス、`query` は `?` の後ろ。
  * 知らない行き先はホームへ（「Unmatched Route」にしない）。
  */
-export function redirectWidgetLink(pathname: string, query: string): string {
+export function redirectWidgetLink(pathname: string, query: string, botPageOf?: BotPageOf): string {
 	const target = pathname.slice(WIDGET_LINK_PREFIX.length);
 	const q = readQuery(query);
 	const pc = q.get('pc');
@@ -79,6 +82,11 @@ export function redirectWidgetLink(pathname: string, query: string): string {
 				return `/pc/${segment(pc)}`;
 			}
 			const terminal = q.get('terminal');
+			// Bot のペインの要対応は Bot のページの会話のタブで答える（アプリの状態で分かるときだけ。botPaneRoute.ts）
+			const botPage = terminal !== undefined ? botPageOf?.(pc, terminal) : undefined;
+			if (botPage !== undefined) {
+				return botPage;
+			}
 			return withQuery(`/pc/${segment(pc)}/session/${segment(space)}`, [
 				['tab', terminal !== undefined ? `terminal:${terminal}` : undefined],
 				['latest', q.get('latest')],

@@ -126,7 +126,7 @@ export default function SessionScreen() {
 
 	const current = tab.status === 'terminal' ? tab.terminal : undefined;
 	// Bot のペインはタブの列に出さない（Bot のページから開く。botPanes.ts）。開いているのが Bot のペインならそれだけ残す
-	const listedTerminals = useMemo(() => withoutBotPanes(terminals, current?.terminalKey), [terminals, current?.terminalKey]);
+	const listedTerminals = useMemo(() => withoutBotPanes(terminals, current?.terminalKey, { attention: false }), [terminals, current?.terminalKey]);
 	const items = useMemo(() => buildSessionTabs(listedTerminals), [listedTerminals]);
 	const currentKey = activeTabKey(tab);
 	const { view } = useSessionView(pcId, current?.terminalKey);
@@ -201,6 +201,7 @@ export default function SessionScreen() {
 		const store = useAppStore.getState();
 		const botPage = botPageHrefOf(store.workspace, pcId, store.workspace?.terminals.find(terminal => terminal.terminalKey === attention.nextKey));
 		if (botPage !== undefined) {
+			haptic('move');
 			router.push(botPage);
 			return;
 		}

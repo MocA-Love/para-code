@@ -13,6 +13,7 @@ import { LaunchDrawer, type LaunchPreset } from '../launch/launchDrawer.js';
 import { BotSection } from '../bots/botSection.js';
 import { botSectionRows } from '../bots/bots.js';
 import { withoutBotPanes } from '../bots/botPanes.js';
+import { botPageHrefOf } from '../bots/botPaneRoute.js';
 import { AgentListRow, EmptySpaceRow, RowSeparator } from './agentListRow.js';
 import { ArchiveDrawer } from './archiveDrawer.js';
 import { LastKnownPcList } from './lastKnownPcList.js';
@@ -153,7 +154,7 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const updateRequired = pc?.updateRequired;
 	// 一時的に再接続している間は一覧を消さない（行が点滅すると押し間違える）。
 	const showList = active && loaded && !rejected && updateRequired === undefined && (kind === 'connected' || kind === 'connecting');
-	// Bot のペインは一覧に出さない（上の Bot の節から開く。botPanes.ts）
+	// Bot のペインは一覧に出さない（上の Bot の節から開く。要対応のものだけ残し、押すと Bot のページを開く。botPanes.ts）
 	const listedTerminals = withoutBotPanes(terminals);
 	const sections = buildPcList({ terminals: listedTerminals, spaces, activeWs, archivedKeys, pinnedKeys, preferences, group, filter });
 	const archived = archivedTerminals(listedTerminals, archivedKeys);
@@ -167,7 +168,17 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const openTerminal = (terminalKey: string) => {
 		const terminal = terminals.find(candidate => candidate.terminalKey === terminalKey);
 		const owner = terminal !== undefined ? spaceOf(terminal) : undefined;
-		if (pcId === undefined || terminal === undefined || owner === undefined) {
+		if (pcId === undefined || terminal === undefined) {
+			return;
+		}
+		const botPage = botPageHrefOf(useAppStore.getState().workspace, pcId, terminal);
+		if (botPage !== undefined) {
+			haptic('move');
+			resetDetailColumnFor(pcId);
+			router.push(botPage);
+			return;
+		}
+		if (owner === undefined) {
 			return;
 		}
 		openSession(router, {

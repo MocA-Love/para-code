@@ -4,7 +4,7 @@ import { decodeUtf8, fromBase64Url, openNotify, sealNotify, toBase64Url } from '
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
 import { statusBucket } from './homeSort.js';
-import { isBotPane } from './features/bots/botPanes.js';
+import { isHiddenBotPane } from './features/bots/botPanes.js';
 
 /**
  * 起動直後に出す「前回の一覧」（W2-25。Orca の home-snapshot-cache.ts に倣った）。
@@ -72,17 +72,13 @@ export function buildLastKnownSnapshot(pcId: string, source: LastKnownSource, is
 		if (owner === undefined) {
 			continue;
 		}
-		const bucket = statusBucket(terminal.agentStatus);
-		// Bot のペインは普通のターミナルの一覧に出さないので、要対応のときだけ数える（botPanes.ts）
-		if (isBotPane(terminal)) {
-			if (terminal.agent === true && bucket === 'waiting') {
-				owner.waiting++;
-			}
+		// Bot のペインは要対応のときだけ数える（PC の画面の一覧と揃える。botPanes.ts）
+		if (isHiddenBotPane(terminal)) {
 			continue;
 		}
 		owner.terminals++;
 		if (terminal.agent === true && !isArchived(terminal.terminalKey)) {
-			owner[bucket]++;
+			owner[statusBucket(terminal.agentStatus)]++;
 		}
 	}
 	return {

@@ -105,6 +105,19 @@ describe('planPcOpen', () => {
 		]);
 	});
 
+	test('同じ Bot のページへ会話のタブの指定が来たら、積まずにタブの指定だけを渡す', () => {
+		const botShown = root([pc('a', 'pc-a', [index('a0'), { key: 'a1', name: 'bot/[botId]', params: { pcId: 'pc-a', botId: 'bot-2' } }])]);
+		expect([
+			planPcOpen(botShown, pcTargetOf(routes.bot('pc-a', 'bot-2', 'chat'))!, 'focus'),
+			planPcOpen(botShown, pcTargetOf(routes.bot('pc-a', 'bot-2'))!, 'focus'),
+			planPcOpen(botShown, pcTargetOf(routes.bot('pc-a', 'bot-3', 'chat'))!, 'focus').kind === 'in-stack',
+		]).toEqual([
+			inStack({ setParams: { stackKey: 'a-inner', routeKey: 'a1', params: { tab: 'chat' } } }),
+			inStack({}),
+			true,
+		]);
+	});
+
 	test('2列で同じ PC の別の画面: 詳細の列を根まで戻してから開く（1列では積む）', () => {
 		expect([
 			planPcOpen(stackAB, target('pc-b', 'w3'), 'focus', true),

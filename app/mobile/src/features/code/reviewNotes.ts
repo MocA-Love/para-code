@@ -1,5 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { isBotPane } from '../bots/botPanes.js';
 import {
 	PARADIS_MOBILE_REVIEW_NOTE_SEARCH_RADIUS,
 	paradisLocateReviewNoteLine,
@@ -143,9 +144,10 @@ export interface ReviewSendTarget {
 
 const BUSY_STATUSES = new Set(['working', 'permission', 'question']);
 
-export function reviewSendTargets(terminals: readonly { readonly terminalKey: string; readonly title: string; readonly ws?: string; readonly agent?: boolean; readonly agentStatus?: string }[], wsId: string | undefined): ReviewSendTarget[] {
+export function reviewSendTargets(terminals: readonly { readonly terminalKey: string; readonly title: string; readonly ws?: string; readonly agent?: boolean; readonly agentStatus?: string; readonly botId?: string }[], wsId: string | undefined): ReviewSendTarget[] {
+	// Bot のペインは今のスペースに付いて回るだけなので、送り先に出さない（botPanes.ts）
 	return terminals
-		.filter(terminal => wsId !== undefined && terminal.ws === wsId && terminal.agent === true)
+		.filter(terminal => wsId !== undefined && terminal.ws === wsId && terminal.agent === true && !isBotPane(terminal))
 		.map(terminal => ({ terminalKey: terminal.terminalKey, title: terminal.title, status: terminal.agentStatus, ready: !BUSY_STATUSES.has(terminal.agentStatus ?? '') }));
 }
 
