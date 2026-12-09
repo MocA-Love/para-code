@@ -3,30 +3,12 @@
 # リモート開発（SSH接続先で動く「サーバー」= REH / Remote Extension Host）のビルド。
 #
 # クライアント本体をビルドする para-release.yml とは別ワークフローにしてある。
-# REH は node-pty / sqlite3 / kerberos などのネイティブ依存を含むため、macOS や Windows の
-# ランナーからは linux 向けにクロスビルドできない。必ず ubuntu ランナーで作る。
+# REH は node-pty / sqlite3 / kerberos などのネイティブ依存を含むため、
+# Linux x64 (glibc) と macOS arm64 はそれぞれのネイティブランナーでビルドする。
 #
-# 成果物は固定タグ `reh` の GitHub Release に、ファイル名へ commit を埋めて置く。
-# クライアントは product.json の serverDownloadUrlTemplate（${commit} を含む）から
-# 自分と同じ commit のサーバーだけを取りに来るので、クライアントとサーバーの版ずれが
-# 原理的に起きない。R2 側の配信URLは secret 管理なので、公開リポジトリに書かずに済む
-# GitHub Release を配信先にしている（このリポジトリは public なので認証なしで取得できる）。
-#
-# ## 配布しているのは linux-x64 だけ（既知の制限）
-#
-# ここで作るのは glibc の linux-x64 サーバー1本のみ。一方 product.json の
-# serverDownloadUrlTemplate は `para-code-server-${os}-${arch}-${commit}.tar.gz` という
-# テンプレートで、${os}/${arch} には接続先で `uname` した結果が入る。つまり linux-x64 以外
-# （linux-arm64 = Graviton / Ampere / Raspberry Pi、Alpine などの musl 系）へ繋ぐと、
-# 存在しないURLを取りに行って 404 の HTML が落ちてくる。open-remote-ssh 側の
-# server-setup.sh はそれを tar に食わせて失敗し、「サーバーのインストールに失敗しました」
-# 相当の汎用エラーで終わる。ユーザーからは自分の SSH 設定や鍵の問題に見えるが、
-# 実際には「その CPU 向けのサーバーを配っていない」だけ。
-#
-# server-setup.sh は同梱拡張 jeanp413.open-remote-ssh の中にあり、このリポジトリからは
-# エラーメッセージを変えられない。arch を増やす場合は、このジョブを matrix 化して
-# VSCODE_ARCH / NPM_ARCH と tarball 名の `linux-x64` を差し替えること（ネイティブ依存が
-# あるので arm64 は arm64 ランナーか正しくセットアップしたクロスコンパイルが要る）。
+# 成果物は固定タグ `reh` の GitHub Release に `para-code-server-${os}-${arch}-${commit}.tar.gz`
+# として置く。クライアントは product.json の serverDownloadUrlTemplate から、接続先の
+# OS・アーキテクチャとクライアントの commit が一致するサーバーを取得する。
 #
 # ## ベータのタグ
 #
@@ -52,38 +34,27 @@ on:
       - 'v*'
 
 jobs:
-  build-reh-linux-x64:
-    # ubuntu-latest に戻さない。node-pty などのネイティブ依存はランナーの glibc に対してビルドされ、
-    # 接続先に要る glibc の下限がランナーの画像で決まる（ubuntu-26.04 だと pty.node が GLIBC_2.42 を要求し、
-    # Ubuntu 24.04 の接続先でターミナルが読み込めない）。para-release.yml の build-linux と揃える。
-    runs-on: ubuntu-24.04
-    # pnpm install が第三者の install script を走らせるので、このジョブの token は読み取りだけにする。
-    # reh リリースへの添付は書き込み権限を持つ下の publish-reh ジョブが artifact から行う。
+  classify:
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       is_beta: ${{ steps.plan.outputs.is_beta }}
-      tarball: ${{ steps.pack.outputs.tarball }}
-    env:
-      VSCODE_ARCH: x64
-      NPM_ARCH: x64
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # para-release.yml と同じ理由: LFS オブジェクトは Copilot のシミュレーションテスト用
-          # キャッシュで、パッケージには含まれない。
+          sparse-checkout: |
+            .nvmrc
+            build/lib/paradisReleaseChannel.ts
+          sparse-checkout-cone-mode: false
           lfs: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-
-      # 1.146 moved the repository to pnpm (packageManager in package.json)
-      - name: Setup pnpm
-        uses: ./.github/actions/setup-pnpm
 
       # ステーブル／ベータ以外のタグはここで失敗させ、ビルドも公開もしない。
       - name: Classify the ref
@@ -101,7 +72,45 @@ jobs:
             exit 1
           fi
 
+  build-reh:
+    needs: classify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # node-pty の glibc の下限が上がらないよう、para-release.yml と同じ Ubuntu 24.04 を使う。
+          - target: linux-x64
+            arch: x64
+            runner: ubuntu-24.04
+          - target: darwin-arm64
+            arch: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    # pnpm install が第三者の install script を走らせるので、公開は別ジョブで行う。
+    permissions:
+      contents: read
+    env:
+      REH_TARGET: ${{ matrix.target }}
+      VSCODE_ARCH: ${{ matrix.arch }}
+      NPM_ARCH: ${{ matrix.arch }}
+      npm_config_arch: ${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # LFS オブジェクトは Copilot のシミュレーションテスト用で、配布物には含まれない。
+          lfs: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+
       - name: Setup system dependencies
+        if: ${{ runner.os == 'Linux' }}
         run: |
           set -e
           ./build/azure-pipelines/linux/apt-retry.sh sudo apt-get update
@@ -126,7 +135,7 @@ jobs:
 
       # クライアント側と同じ esbuild 経路で組み立てる。
       #
-      # 一括タスクの `vscode-reh-linux-x64-min` は使えない。gulpfile.vscode.ts は
+      # 一括タスクの `vscode-reh-<target>-min` は使えない。gulpfile.vscode.ts は
       # buildConfig.ts の useEsbuildTranspile を見て esbuild 経路に分岐するが、
       # gulpfile.reh.ts にはその分岐が無く、旧来の TypeScript+mangler 経路へ固定されている
       # （upstream が REH 側をまだ移行していない）。旧経路は実測で三つとも踏む:
@@ -136,7 +145,7 @@ jobs:
       # いずれも Remote-SSH とは無関係な、旧経路にだけ存在する問題。
       # そのため一括タスクの中身を esbuild 版に置き換えて手で並べている。
       # upstream が gulpfile.reh.ts を esbuild へ移行したら、この段は
-      # `pnpm run gulp vscode-reh-linux-x64-min` 一行に戻せる。
+      # `pnpm run gulp vscode-reh-<target>-min` 一行に戻せる。
       - name: Build server (esbuild path)
         run: |
           set -e
@@ -146,36 +155,39 @@ jobs:
           pnpm run gulp compile-copilot-extension-build
           pnpm run gulp compile-extension-media-build
           node build/next/index.ts bundle --out out-vscode-reh-min --target server --minify --mangle-privates --nls
-          pnpm run gulp vscode-reh-linux-x64-min-ci
+          pnpm run gulp "vscode-reh-$REH_TARGET-min-ci"
 
       # open-remote-ssh の server-setup.sh は tarball を `tar -xf --strip-components 1` で
       # 展開し、`$SERVER_DATA_DIR/bin/$COMMIT/bin/$serverApplicationName` が存在することを
-      # 確認する。gulp の出力ディレクトリ vscode-reh-linux-x64 をそのまま固めれば
+      # 確認する。gulp の出力ディレクトリをそのまま固めれば
       # strip-components 1 でちょうどその形になる。
       - name: Create tarball
         id: pack
         run: |
-          set -e
+          set -e -o pipefail
           COMMIT="$(git rev-parse HEAD)"
           SERVER_NAME="$(node -p "require('./product.json').serverApplicationName")"
           BUILD_ROOT="$(dirname "$GITHUB_WORKSPACE")"
-          SRC_DIR="$BUILD_ROOT/vscode-reh-linux-x64"
+          SRC_NAME="vscode-reh-$REH_TARGET"
+          SRC_DIR="$BUILD_ROOT/$SRC_NAME"
 
-          # 展開後に起動される実行ファイルが本当に入っているかをここで落とす。
-          # 欠けたまま配ると、接続時にリモート側で初めて分かることになる。
-          test -f "$SRC_DIR/bin/$SERVER_NAME" || { echo "Error: bin/$SERVER_NAME が見つかりません"; ls -la "$SRC_DIR" "$SRC_DIR/bin" || true; exit 1; }
+          test -x "$SRC_DIR/bin/$SERVER_NAME"
+          SERVER_VERSION="$("$SRC_DIR/bin/$SERVER_NAME" --version)"
+          printf '%s\n' "$SERVER_VERSION"
+          printf '%s\n' "$SERVER_VERSION" | grep -qxF "$COMMIT"
+          printf '%s\n' "$SERVER_VERSION" | grep -qxF "$VSCODE_ARCH"
 
-          TARBALL="para-code-server-linux-x64-$COMMIT.tar.gz"
-          tar -czf "$TARBALL" -C "$BUILD_ROOT" vscode-reh-linux-x64
-          sha256sum "$TARBALL" | cut -d' ' -f1 > "$TARBALL.sha256"
+          TARBALL="para-code-server-$REH_TARGET-$COMMIT.tar.gz"
+          tar -czf "$TARBALL" -C "$BUILD_ROOT" "$SRC_NAME"
+          shasum -a 256 "$TARBALL" | cut -d' ' -f1 > "$TARBALL.sha256"
 
-          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
           ls -la "$TARBALL"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: reh-linux-x64
+          name: reh-${{ matrix.target }}
+          if-no-files-found: error
           path: |
             ${{ steps.pack.outputs.tarball }}
             ${{ steps.pack.outputs.tarball }}.sha256
@@ -185,49 +197,56 @@ jobs:
   # commit 別のファイルが積まれる。古い commit のサーバーは、その版のクライアントを
   # 使っている人がいる限り消さないこと。
   publish-reh:
-    needs: build-reh-linux-x64
+    needs: [classify, build-reh]
     # publish はタグ（ステーブル／ベータ）のときだけ true。ブランチからの手動起動では公開しない。
-    if: ${{ needs.build-reh-linux-x64.outputs.publish == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+    if: ${{ needs.classify.outputs.publish == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # gh release upload（固定タグ reh への添付）
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: reh-linux-x64
+          pattern: reh-*
+          merge-multiple: true
 
       - name: Publish to reh release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # checkout しないので、gh にリポジトリを教える
           GH_REPO: ${{ github.repository }}
-          IS_BETA: ${{ needs.build-reh-linux-x64.outputs.is_beta }}
-          TARBALL: ${{ needs.build-reh-linux-x64.outputs.tarball }}
+          IS_BETA: ${{ needs.classify.outputs.is_beta }}
         run: |
           set -e -o pipefail
+          shopt -s nullglob
+          TARBALLS=(para-code-server-*.tar.gz)
+          if [ "${#TARBALLS[@]}" -ne 2 ]; then
+            echo "::error::Expected both REH archives, found ${#TARBALLS[@]}."
+            exit 1
+          fi
+          for TARBALL in "${TARBALLS[@]}"; do
+            test -s "$TARBALL.sha256"
+          done
+
           if ! gh release view reh >/dev/null 2>&1; then
             gh release create reh \
               --title "Remote server (REH) builds" \
-              --notes "SSH 接続先で動く Para Code サーバー本体。ファイル名の commit がクライアント側の commit と一致するものが自動で取得される。手動で入れる必要はない。対応しているのは linux-x64 (glibc) のみで、linux-arm64 (Graviton / Ampere / Raspberry Pi) や Alpine などの musl 系へ接続すると、ここに置いていないファイルを取りに行くため接続がサーバーのインストールで失敗する (SSH の設定や鍵の問題ではない)。" \
+              --notes "SSH 接続先で動く Para Code サーバー本体。Linux x64 (glibc) と macOS arm64 向けに、クライアントと同じ commit のサーバーが自動で取得されます。" \
               --latest=false
           fi
-          # ベータは既存のファイルを上書きしない（ステーブル側の成果物に触れないため）。
-          # 一覧を取れなかったときは「無い」とみなさず、set -e でここで止める。
+          # 取得できなかった場合は、既存ファイルが無いとみなさずに停止する。
           if [ "$IS_BETA" = "true" ]; then
             ASSETS="$(gh release view reh --json assets --jq '.assets[].name')"
-            if printf '%s\n' "$ASSETS" | grep -qxF "$TARBALL"; then
-              echo "::notice::$TARBALL is already in the reh release; the beta run leaves it as is."
-              exit 0
-            fi
           fi
-          gh release upload reh \
-            "$TARBALL" \
-            "$TARBALL.sha256" \
-            --clobber
+          for TARBALL in "${TARBALLS[@]}"; do
+            # ベータはステーブル用などの既存ファイルを個別に残す。
+            if [ "$IS_BETA" = "true" ] && grep -qxF "$TARBALL" <<< "$ASSETS"; then
+              echo "::notice::$TARBALL is already in the reh release; the beta run leaves it as is."
+              continue
+            fi
+            gh release upload reh "$TARBALL" "$TARBALL.sha256" --clobber
+          done
 
-      # reh にはリリースのたびに 2 ファイルずつ積まれ、消す段は無い。推測: リリース 1 件の添付は 1000 件まで
-      # （未確認）で、超えると上の upload が失敗し、その版の SSH 接続がサーバーを取れなくなる。手前の 800 件で
-      # 警告だけ出す。何を消すか（使われている版は残す）は、警告が出てから決める。
+      # 1 commit につき 4 ファイルが追加される。警告を目安に、利用されていない古い版を整理する。
       - name: Warn when the reh release holds many assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
