@@ -34,11 +34,12 @@ interface IWorkflowStep {
 
 interface IWorkflowJob {
 	readonly needs?: string | readonly string[];
+	readonly 'runs-on'?: string;
 	readonly if?: string;
 	readonly permissions?: Record<string, string>;
 	readonly env?: Record<string, string>;
 	readonly outputs?: Record<string, string>;
-	readonly strategy?: { readonly matrix?: { readonly arch?: readonly string[] } };
+	readonly strategy?: { readonly matrix?: { readonly arch?: readonly string[]; readonly include?: readonly Record<string, string>[] } };
 	readonly steps: readonly IWorkflowStep[];
 }
 
@@ -167,6 +168,8 @@ interface IScriptFixture {
 	readonly releaseList?: readonly string[];
 	/** Stdout of `gh release view reh --json assets ...`; `undefined` makes that call fail. */
 	readonly rehAssets?: readonly string[];
+	/** Files downloaded by the REH publish job. */
+	readonly rehFiles?: readonly string[];
 	/** Current values of feed KV keys for `wrangler kv key get`; a key that is not listed fails with a 404 like remote wrangler. */
 	readonly kvRecords?: Record<string, string>;
 	/** `wrangler kv key get` fails with something other than a 404. */
@@ -216,6 +219,9 @@ function runStepScripts(scripts: readonly string[], fixture: IScriptFixture): re
 			fs.mkdirSync(path.join(cwd, 'artifacts', artifact), { recursive: true });
 			fs.writeFileSync(path.join(cwd, 'artifacts', artifact, file), file);
 			fs.writeFileSync(path.join(cwd, 'artifacts', artifact, `${file}.sha256`), `hash-${file}\n`);
+		}
+		for (const name of fixture.rehFiles ?? []) {
+			fs.writeFileSync(path.join(cwd, name), name);
 		}
 		fs.mkdirSync(path.join(cwd, 'build/lib'), { recursive: true });
 		fs.copyFileSync(path.join(repositoryRoot, 'build/lib/paradisReleaseChannel.ts'), path.join(cwd, 'build/lib/paradisReleaseChannel.ts'));
@@ -539,36 +545,59 @@ suite('Para Code release contract', () => {
 		assert.deepStrictEqual(runGuard(stable), []);
 	});
 
-	test('publishes REH only from release tags and never overwrites an existing asset for a beta', () => {
+	test('builds native REH archives for Linux x64 and macOS arm64', () => {
+		const build = readRehWorkflow().jobs['build-reh'];
+		assert.ok(build, 'the REH workflow must build both targets');
+		assert.deepStrictEqual({
+			runner: build['runs-on'],
+			targets: build.strategy?.matrix?.include,
+			artifact: getUploadContract(build).artifact,
+			linuxDependencies: getStep(build, 'Setup system dependencies').if,
+		}, {
+			runner: '${{ matrix.runner }}',
+			targets: [
+				{ target: 'linux-x64', arch: 'x64', runner: 'ubuntu-24.04' },
+				{ target: 'darwin-arm64', arch: 'arm64', runner: 'macos-15' },
+			],
+			artifact: 'reh-${{ matrix.target }}',
+			linuxDependencies: "${{ runner.os == 'Linux' }}",
+		});
+	});
+
+	test('publishes both REH archives only from release tags and protects existing beta assets individually', () => {
 		const workflow = readRehWorkflow();
-		const job = workflow.jobs['build-reh-linux-x64'];
+		const classify = workflow.jobs.classify;
+		const build = workflow.jobs['build-reh'];
+		assert.ok(classify && build, 'both classification and REH builds must precede publishing');
 		const publishJob = workflow.jobs['publish-reh'];
 		const publishStep = getStep(publishJob, 'Publish to reh release');
-		const tarball = 'para-code-server-linux-x64-abc.tar.gz';
+		const darwin = 'para-code-server-darwin-arm64-abc.tar.gz';
+		const linux = 'para-code-server-linux-x64-abc.tar.gz';
+		const rehFiles = [darwin, linux].flatMap(name => [name, `${name}.sha256`]);
 		const plan = (ref: IParadisReleaseRef) => toParadisReleaseOutputs(planParadisRelease(ref));
 		const stable = plan({ eventName: 'push', refType: 'tag', refName: 'v1.139.1-paracode-146', platforms: '' });
 		const beta = plan({ eventName: 'push', refType: 'tag', refName: 'v1.139.1-paracode-146-beta.1', platforms: '' });
 		const branch = plan({ eventName: 'workflow_dispatch', refType: 'branch', refName: 'main', platforms: '' });
-		// The publishing job only sees what the build job passes on through its outputs.
 		const stepContext = (outputs: Record<string, string>, eventName: string, publishInput: boolean): IExpressionContext => {
-			const buildOutputs = Object.fromEntries(Object.entries(job.outputs ?? {}).map(([key, value]) => [key, String(evaluateValue(value, { steps: { plan: outputs, pack: { tarball } } }))]));
-			return { eventName, inputs: { publish: publishInput }, needs: { 'build-reh-linux-x64': { result: 'success', outputs: buildOutputs } } };
+			const classifyOutputs = Object.fromEntries(Object.entries(classify.outputs ?? {}).map(([key, value]) => [key, String(evaluateValue(value, { steps: { plan: outputs } }))]));
+			return { eventName, inputs: { publish: publishInput }, needs: { classify: { result: 'success', outputs: classifyOutputs }, 'build-reh': { result: 'success' } } };
 		};
 		const publish = (outputs: Record<string, string>, fixture: IScriptFixture) => {
 			const context = stepContext(outputs, 'push', true);
 			return runStepScripts([publishStep.run!], {
+				rehFiles,
 				...fixture,
 				env: Object.fromEntries(Object.entries(publishStep.env ?? {}).map(([key, value]) => [key, String(evaluateValue(value, context))])),
-				substitute: expression => { const value = evaluateExpression(expression, context); return typeof value === 'string' && value ? value : undefined; },
 			});
 		};
-		const uploadCall = `gh release upload reh ${tarball} ${tarball}.sha256 --clobber`;
-		const listCall = 'gh release view reh --json assets --jq .assets[].name';
+		const upload = (name: string) => `gh release upload reh ${name} ${name}.sha256 --clobber`;
+		const list = 'gh release view reh --json assets --jq .assets[].name';
+		const view = 'gh release view reh';
 
 		assert.deepStrictEqual({
-			classifyRun: getStep(job, 'Classify the ref').run,
-			// npm ci runs third-party install scripts in the build job, so only the publishing job may write
-			permissions: { build: job.permissions, publish: publishJob.permissions, publishNeeds: publishJob.needs, publishStepIf: publishStep.if },
+			classifyRun: getStep(classify, 'Classify the ref').run,
+			permissions: { build: build.permissions, publish: publishJob.permissions, publishNeeds: publishJob.needs },
+			download: publishJob.steps.find(step => step.uses?.startsWith('actions/download-artifact@'))?.with,
 			runsOn: {
 				stableTagPush: evaluateCondition(publishJob.if, stepContext(stable, 'push', true)),
 				betaTagPush: evaluateCondition(publishJob.if, stepContext(beta, 'push', true)),
@@ -576,19 +605,24 @@ suite('Para Code release contract', () => {
 				branchDispatch: evaluateCondition(publishJob.if, stepContext(branch, 'workflow_dispatch', true)),
 				emptyPlan: evaluateCondition(publishJob.if, stepContext({}, 'push', true)),
 			},
-			stableExistingAsset: publish(stable, { releaseExists: true, rehAssets: [tarball] }),
-			betaExistingAsset: publish(beta, { releaseExists: true, rehAssets: [tarball] }),
-			betaNewAsset: publish(beta, { releaseExists: true, rehAssets: ['para-code-server-linux-x64-other.tar.gz'] }),
+			stableExistingAssets: publish(stable, { releaseExists: true, rehAssets: [darwin, linux] }),
+			betaExistingLinux: publish(beta, { releaseExists: true, rehAssets: [linux] }),
+			betaExistingDarwin: publish(beta, { releaseExists: true, rehAssets: [darwin] }),
+			betaExistingBoth: publish(beta, { releaseExists: true, rehAssets: [darwin, linux] }),
+			betaAssetListFailed: publish(beta, { releaseExists: true, recordFailure: true }),
+			missingChecksum: publish(stable, { rehFiles: [darwin, linux, `${linux}.sha256`], recordFailure: true }),
 		}, {
 			classifyRun: 'node build/lib/paradisReleaseChannel.ts',
-			permissions: { build: { contents: 'read' }, publish: { contents: 'write' }, publishNeeds: 'build-reh-linux-x64', publishStepIf: undefined },
+			permissions: { build: { contents: 'read' }, publish: { contents: 'write' }, publishNeeds: ['classify', 'build-reh'] },
+			download: { pattern: 'reh-*', 'merge-multiple': true },
 			runsOn: { stableTagPush: true, betaTagPush: true, tagDispatchPublishOff: false, branchDispatch: false, emptyPlan: false },
-			stableExistingAsset: ['gh release view reh', uploadCall],
-			betaExistingAsset: ['gh release view reh', listCall],
-			betaNewAsset: ['gh release view reh', listCall, uploadCall],
+			stableExistingAssets: [view, upload(darwin), upload(linux)],
+			betaExistingLinux: [view, list, upload(darwin)],
+			betaExistingDarwin: [view, list, upload(linux)],
+			betaExistingBoth: [view, list],
+			betaAssetListFailed: [view, list, 'failed'],
+			missingChecksum: ['failed'],
 		});
-		// If the asset list cannot be read, the beta run stops instead of uploading over it.
-		assert.throws(() => publish(beta, { releaseExists: true }));
 	});
 
 	// The app reports the release stamped into product.json by the gulp packaging and the upload step
