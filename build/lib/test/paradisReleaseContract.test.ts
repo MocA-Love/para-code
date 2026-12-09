@@ -560,7 +560,7 @@ suite('Para Code release contract', () => {
 				{ target: 'darwin-arm64', arch: 'arm64', runner: 'macos-15' },
 			],
 			artifact: 'reh-${{ matrix.target }}',
-			linuxDependencies: "${{ runner.os == 'Linux' }}",
+			linuxDependencies: '${{ runner.os == \'Linux\' }}',
 		});
 	});
 
