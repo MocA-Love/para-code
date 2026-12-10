@@ -438,7 +438,8 @@ suite('ParadisMobileAgentChat', () => {
 				agent: 'antigravity',
 				capabilities: { agentActions: true },
 				info: { modelControl: 'none' },
-				sessionStatus: undefined,
+				// 記録にトークン数の行がまだ無いので、種類だけの会話の状態（アプリは前の会話の値を消す）
+				sessionStatus: { agent: 'antigravity' },
 				dispatched: [{ t: 'action/sendMessage', requestId: 'send-1', agent: 'antigravity', text: '続きをお願い' }],
 				reply: [
 					{ requestId: 'approve-1', status: 'rejected', code: 'agent-unsupported' },
@@ -545,7 +546,7 @@ suite('ParadisMobileAgentChat', () => {
 					],
 				},
 				antigravity: {
-					fields: [],
+					fields: ['sessionStatus'],
 					asyncQuestions: undefined,
 					replies: [
 						{ t: 'action-result', requestId: 'close-1', status: 'rejected', code: 'stale-session', error: undefined },

@@ -62,9 +62,11 @@ function demoWorkspace(): WorkspaceState {
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
 			// エージェントが動き出す前の Bot のペイン（PC は会話のペインならこの段階でも botId を付ける）
 			{ ...terminal(10, 'demo-bot-review', 'レビュー係', 'ws-para', undefined, false), botId: 'bot-review' },
+			terminal(11, 'demo-agy', 'Antigravity の調査', 'ws-web', 'done'),
 		],
 		// セクションのグループ（state.sections.v1）、Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
-		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1', 'state.sections.v1'],
+		// 会話の状態（agent.session-status.v1）はセッションの輪を出すため
+		capabilities: ['bots.page.v1', 'bots.status.v1', 'bots.runs.v1', 'bots.chat.v1', 'bots.chat.cards.v1', 'human-ask.v1', 'state.sections.v1', 'agent.session-status.v1'],
 		bots: DEMO_BOTS,
 		battery: { level: 82, charging: true },
 		pcName: 'MacBook Pro',
@@ -109,6 +111,11 @@ function demoChats(): Map<string, AgentChatState> {
 				{ id: 'bdemo03', description: 'paracode-80 publish job outcome', startedAt: now - 168_000, timeoutMs: 900_000, status: 'completed', endedAt: now - 30_000, output: [{ at: now - 31_000, text: 'RELEASE RUN completed success' }], eventCount: 1 },
 			],
 		})],
+		// 上限の分からない Antigravity CLI の会話の状態（キャッシュとトークン数だけ）
+		['demo-agy', chat('antigravity', [
+			{ rev: 1, role: 'user', kind: 'text', text: 'ログイン画面の不具合を調べて', ts: now - 300_000 },
+			{ rev: 2, role: 'assistant', kind: 'text', text: '原因はセッションの期限切れの扱いでした。直し方を 2 つ挙げます。', ts: now - 240_000 },
+		], { sessionStatus: { agent: 'antigravity', cache: { requests: 4, hits: 2, misses: 0, expected: 0, cold: 2, hitRatio: 0.893 }, context: { tokens: 324_375, source: 'transcript' } } })],
 		['demo-types', chat('codex', [
 			{ rev: 1, role: 'user', kind: 'text', text: '型エラーを直して', ts: now - 120_000 },
 			{ rev: 2, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'pnpm tsc --noEmit', ts: now - 100_000 },

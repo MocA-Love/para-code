@@ -126,7 +126,7 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		answerApproval: ['hook'],
 		interrupt: 'ctrl-c',
 		commandCatalog: 'none',
-		features: { subagents: false, teams: false, workflows: false, shells: false, panel: false, pcDraft: false, sessionStatus: false, asyncQuestions: false },
+		features: { subagents: false, teams: false, workflows: false, shells: false, panel: false, pcDraft: false, sessionStatus: true, asyncQuestions: false },
 	},
 };
 
