@@ -139,7 +139,7 @@ suite('ParadisOpenCodePlugin', () => {
 				['/agent-hook?event=PostToolUse&pid=4242', { opencode_request_id: 'per_1' }],
 				['/agent-hook?event=PostToolUse&pid=4242', { tool_name: 'AskUserQuestion', opencode_request_id: 'frm_1' }],
 				['/agent-hook?event=Stop&pid=4242', {}],
-				['/agent-hook?event=SessionEnd&pid=4242', {}],
+				['/agent-hook?event=TerminalExit&pid=4242', {}],
 			],
 			results: [
 				['r1', true, true], ['r2', true, true], ['r3', true, true], ['r4', true, true],
@@ -180,7 +180,7 @@ suite('ParadisOpenCodePlugin', () => {
 		await bridge.end();
 		assert.deepStrictEqual(posted, [
 			'down /agent-hook SessionStart', 'down /agent-hook UserPromptSubmit',
-			'up /agent-hook SessionStart', 'up /opencode-bridge/poll', 'up /agent-hook SessionEnd',
+			'up /agent-hook SessionStart', 'up /opencode-bridge/poll', 'up /agent-hook TerminalExit',
 		]);
 	});
 

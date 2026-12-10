@@ -513,8 +513,9 @@ export class ParaCodeOpenCodeBridge {
 			clearInterval(this.timer);
 			this.timer = undefined;
 		}
+		// TerminalExit, as compatible CLIs send at the end: Para Code clears the pane's status (SessionEnd would mark it done)
 		if (this.sessionId !== undefined && this.registered) {
-			await withTimeout(this.hook('SessionEnd', this.sessionId), END_TIMEOUT_MS).catch(() => undefined);
+			await withTimeout(this.hook('TerminalExit', this.sessionId), END_TIMEOUT_MS).catch(() => undefined);
 		}
 	}
 }

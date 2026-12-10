@@ -132,6 +132,11 @@ export class ParadisOpenCodeBridge {
 		owner.pending.clear();
 	}
 
+	/** The registered frontends of panes on this machine (no remote authority), with the process that registered them. */
+	localRegistrations(): readonly (readonly [token: string, registration: IParadisOpenCodeRegistration])[] {
+		return [...this.owners].filter(([, owner]) => owner.registration.authority === undefined && owner.registration.pid !== undefined).map(([token, owner]) => [token, owner.registration] as const);
+	}
+
 	getRegistration(token: string): IParadisOpenCodeRegistration | undefined {
 		return this.owners.get(token)?.registration;
 	}

@@ -120,4 +120,13 @@ suite('ParadisOpenCodeBridge', () => {
 		bridge.unregister('pane-a');
 		await rejected;
 	});
+	test('lists the frontends of panes on this machine that registered with a process', () => {
+		bridge.register('pane-local', { sessionId: 'ses_local', dbPath: '/db/opencode.db', cwd: '/work', pid: 4242 });
+		bridge.register('pane-remote', { sessionId: 'ses_remote', dbPath: '/db/opencode.db', cwd: '/work', pid: 4343, authority: 'ssh-remote+host' });
+		bridge.register('pane-nopid', { sessionId: 'ses_nopid', dbPath: '/db/opencode.db', cwd: '/work' });
+		assert.deepStrictEqual(bridge.localRegistrations().filter(([token]) => token.startsWith('pane-') && token !== 'pane-a').map(([token, registration]) => [token, registration.pid]), [['pane-local', 4242]]);
+		for (const token of ['pane-local', 'pane-remote', 'pane-nopid']) {
+			bridge.unregister(token);
+		}
+	});
 });
