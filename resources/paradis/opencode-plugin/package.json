@@ -1,0 +1,12 @@
+{
+	"name": "para-code-opencode-plugin",
+	"version": "1.0.0",
+	"private": true,
+	"description": "Connects an OpenCode TUI started from a Para Code terminal to Para Code (status, chat, approvals, questions).",
+	"license": "MIT",
+	"type": "module",
+	"main": "./index.js",
+	"exports": {
+		".": "./index.js"
+	}
+}

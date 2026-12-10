@@ -369,6 +369,8 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 		all = merge(all, gulp.src(platform === 'win32' ? ['resources/paradis/cli/para', 'resources/paradis/cli/para.cmd'] : 'resources/paradis/cli/para', { base: '.', allowEmpty: false }));
 		if (platform !== 'win32') {
 			all = merge(all, gulp.src('resources/paradis/bin/codex', { base: '.', allowEmpty: false }));
+			// PARA-PATCH: the `opencode` pane launcher and the OpenCode plugin it loads (resources/paradis/opencode-plugin)
+			all = merge(all, gulp.src(['resources/paradis/bin/opencode', 'resources/paradis/opencode-plugin/index.js', 'resources/paradis/opencode-plugin/package.json'], { base: '.', allowEmpty: false }));
 			// PARA-PATCH: the Claude Code mod (Claude Mods) loaded into local terminals on macOS/Linux
 			// (src/vs/paradis/contrib/claudeMod). Allow-list, same as paradisClaudeModShipsFile(): the manifest
 			// and hooks/ only (no tests, no types/tsconfig that Claude Code writes into a folder it loads), for the
