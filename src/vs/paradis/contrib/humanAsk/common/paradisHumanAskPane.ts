@@ -103,7 +103,8 @@ export function paradisHumanAskPaneInput(state: IParadisHumanAskPaneState, label
 	};
 	if (interaction.kind === 'question') {
 		const first = state.questions[0];
-		const questions = routeHasKeys(descriptor?.answerQuestion) ? state.questions.map((question, index) => ({
+		// Antigravity CLI の質問は、スマホの会話のカードからだけ測ったキーで答える（受信箱の回答は PC のチャット欄の経路を通り、断られる）
+		const questions = routeHasKeys(descriptor?.answerQuestion) && state.agent !== 'antigravity' ? state.questions.map((question, index) => ({
 			id: String(index),
 			text: question.text,
 			options: (question.options ?? []).map((option, optionIndex) => ({ id: String(optionIndex), label: option.label, ...(option.description ? { detail: option.description } : {}) })),
