@@ -92,6 +92,16 @@ export function formAnswer(form, answers) {
 	return answer;
 }
 
+/** What a permission card shows: the command of a shell permission, the resources (paths, patterns) of the others. */
+export function permissionInput(request) {
+	const resources = Array.isArray(request.resources) ? request.resources.filter(resource => typeof resource === 'string') : [];
+	const message = request.message ? { message: text(request.message) } : {};
+	if (request.action === 'shell' || request.action === 'bash') {
+		return { command: resources.join('\n'), ...message };
+	}
+	return { resources, ...message };
+}
+
 function messageParts(id, parts, ordinals, ts) {
 	return parts.flatMap((part, position) => {
 		const index = ordinals?.[position] ?? position;
@@ -218,9 +228,12 @@ export class ParaCodeOpenCodeBridge {
 		}
 		this.sessionId = sessionId;
 		const response = await this.hook('SessionStart', sessionId, { source: 'startup' });
-		// A hook Para Code did not take as this pane's own (`nested` under another agent, `background`) registers nothing
+		// Para Code registers the session and answers `{ ok: false, reason: 'ignored event' }` (SessionStart changes no
+		// status). A hook it refused (another reason) or did not take as this pane's own (`nested` under another agent,
+		// `background`) registers nothing.
 		const answer = record(response?.json);
-		this.registered = response !== undefined && response.status >= 200 && response.status < 300 && answer.ok === true && answer.nested !== true && answer.background !== true;
+		this.registered = response !== undefined && response.status >= 200 && response.status < 300
+			&& (answer.ok === true || answer.reason === 'ignored event') && answer.nested !== true && answer.background !== true;
 		if (this.registered) {
 			this.startPolling();
 		}
@@ -266,7 +279,7 @@ export class ParaCodeOpenCodeBridge {
 				this.permissions.set(data.id, data.sessionID);
 				await this.hook('PermissionRequest', root, {
 					tool_name: text(data.action) || 'permission',
-					tool_input: { resources: Array.isArray(data.resources) ? data.resources : [], ...(data.message ? { message: text(data.message) } : {}) },
+					tool_input: permissionInput(data),
 					opencode_request_id: data.id,
 				});
 				return;

@@ -91,13 +91,15 @@ suite('ParadisOpenCodePlugin', () => {
 					requests = [];
 					return { status: 200, json: { requests: out } };
 				}
-				return { status: 200, json: { ok: true } };
+				// Para Code が SessionStart に返す答え（状態は変えないので ignored event。登録は済んでいる）
+				return { status: 200, json: path.includes('event=SessionStart') ? { ok: false, reason: 'ignored event' } : { ok: true } };
 			},
 		});
 		// 子のセッションの入力は名乗らない。親のセッションの入力で名乗る
 		await bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_child', item: { type: 'user', payload: { text: 'from a subagent' } } } });
 		await bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'Hello' } } } });
 		await bridge.onEvent({ type: 'permission.asked', data: { id: 'per_1', sessionID: 'ses_child', action: 'shell', resources: ['ls'] } });
+		await bridge.onEvent({ type: 'permission.asked', data: { id: 'per_2', sessionID: 'ses_root', action: 'edit', resources: ['src/a.ts'] } });
 		await bridge.onEvent({ type: 'form.created', data: { form } });
 		requests = [
 			{ id: 'r1', sessionId: 'ses_root', operation: 'answerPermission', input: { requestId: 'per_1', response: 'always' } },
@@ -124,7 +126,8 @@ suite('ParadisOpenCodePlugin', () => {
 			hooks: [
 				['/agent-hook?event=SessionStart&pid=4242', { source: 'startup' }],
 				['/agent-hook?event=UserPromptSubmit&pid=4242', { prompt: 'Hello' }],
-				['/agent-hook?event=PermissionRequest&pid=4242', { tool_name: 'shell', tool_input: { resources: ['ls'] }, opencode_request_id: 'per_1' }],
+				['/agent-hook?event=PermissionRequest&pid=4242', { tool_name: 'shell', tool_input: { command: 'ls' }, opencode_request_id: 'per_1' }],
+				['/agent-hook?event=PermissionRequest&pid=4242', { tool_name: 'edit', tool_input: { resources: ['src/a.ts'] }, opencode_request_id: 'per_2' }],
 				['/agent-hook?event=PreToolUse&pid=4242', {
 					tool_name: 'AskUserQuestion', opencode_request_id: 'frm_1', tool_input: {
 						questions: [
@@ -157,16 +160,21 @@ suite('ParadisOpenCodePlugin', () => {
 		});
 	});
 
-	test('does not register when Para Code takes the hook as a nested agent', async () => {
+	test('does not register when Para Code refuses the hook or takes it as a nested agent', async () => {
 		const plugin = await loadPlugin();
-		const posted: string[] = [];
-		const bridge = new plugin.ParaCodeOpenCodeBridge({ session: { get: async () => ({}) } }, {
-			pid: 4242, dbPath: '/db/opencode.db', cwd: '/project', openDatabase: () => memoryDatabase(),
-			transport: async (path: string) => { posted.push(path); return { status: 200, json: { ok: true, nested: true } }; },
-		});
-		await bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'Hi' } } } });
-		await bridge.poll();
-		await bridge.end();
-		assert.deepStrictEqual(posted, ['/agent-hook?event=SessionStart&pid=4242', '/agent-hook?event=UserPromptSubmit&pid=4242']);
+		const posted: string[][] = [];
+		for (const answer of [{ ok: true, nested: true }, { ok: false, reason: 'origin rejected' }]) {
+			const paths: string[] = [];
+			const bridge = new plugin.ParaCodeOpenCodeBridge({ session: { get: async () => ({}) } }, {
+				pid: 4242, dbPath: '/db/opencode.db', cwd: '/project', openDatabase: () => memoryDatabase(),
+				transport: async (path: string) => { paths.push(path); return { status: 200, json: answer }; },
+			});
+			await bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'Hi' } } } });
+			await bridge.poll();
+			await bridge.end();
+			posted.push(paths);
+		}
+		const expected = ['/agent-hook?event=SessionStart&pid=4242', '/agent-hook?event=UserPromptSubmit&pid=4242'];
+		assert.deepStrictEqual(posted, [expected, expected]);
 	});
 });
