@@ -91,6 +91,42 @@ suite('ParadisOpenCodeHistory', () => {
 		}, { legacyRows: ['Original request', 'Completed answer'], newRows: ['Newer schema request'], missing: [] });
 	});
 
+	test('reads the answer parts OpenCode 2.4+ keeps in session_part, in ordinal order, with the same IDs as inline parts', async () => {
+		populate();
+		const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
+		const database = new DatabaseSync(dbPath);
+		try {
+			database.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF');
+			database.exec('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)');
+			const message = database.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
+			message.run('msg_user2', 'ses_two', 'user', 1, 21, JSON.stringify({ text: 'What is in notes.txt?' }));
+			message.run('msg_answer2', 'ses_two', 'assistant', 2, 22, JSON.stringify({ model: { id: 'big-pickle' }, content: [] }));
+			message.run('msg_idle2', 'ses_two', 'idle', 3, 23, JSON.stringify({ outcome: 'succeeded' }));
+			const part = database.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+			// 入れた順ではなく ordinal の順で並ぶ。壊れた行と、別のセッションの同じ ID の行は読まない
+			part.run('msg_answer2', 'ses_two', 2, 'text', null, 22, 25, JSON.stringify({ type: 'text', text: 'It says hello world.' }));
+			part.run('msg_answer2', 'ses_two', 0, 'reasoning', null, 22, 23, JSON.stringify({ type: 'reasoning', text: 'Looking at the file.' }));
+			part.run('msg_answer2', 'ses_two', 1, 'tool', 'call_1', 22, 24, JSON.stringify({ type: 'tool', id: 'call_1', name: 'read', state: { status: 'completed', input: { path: 'notes.txt' }, content: [{ type: 'text', text: 'hello world' }] } }));
+			part.run('msg_answer2', 'ses_two', 3, 'text', null, 22, 26, 'not json');
+			part.run('msg_answer2', 'ses_other', 4, 'text', null, 22, 26, JSON.stringify({ type: 'text', text: 'Other session' }));
+		} finally { database.close(); }
+		const separated = await readOpenCodeMessages(dbPath, 'ses_two');
+		assert.deepStrictEqual({
+			separated: separated.map(message => [message.id, message.kind, message.kind === 'tool' ? message.tool?.output : message.text]),
+			inline: (await readOpenCodeMessages(dbPath, 'ses_one')).map(message => message.id),
+			oldest: (await readOpenCodeMessages(dbPath, 'ses_two', 1, 'asc')).map(message => message.text),
+		}, {
+			separated: [
+				['msg_user2', 'message', 'What is in notes.txt?'],
+				['msg_answer2:reasoning:0', 'thinking', 'Looking at the file.'],
+				['msg_answer2:tool:call_1', 'tool', 'hello world'],
+				['msg_answer2:text:2', 'message', 'It says hello world.'],
+			],
+			inline: ['msg_user', 'msg_answer:reasoning:0', 'msg_answer:tool:call_read', 'msg_answer:text:2'],
+			oldest: ['What is in notes.txt?'],
+		});
+	});
+
 	test('matches a Windows working directory that OpenCode stored with forward slashes', async () => {
 		populate();
 		const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
