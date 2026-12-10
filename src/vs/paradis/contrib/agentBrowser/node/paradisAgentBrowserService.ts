@@ -209,6 +209,8 @@ const STRUCTURED_AGENT_WINDOW_CTX = '\u0000structured-agent';
 const MAX_HOOK_EVENT_LENGTH = 200;
 /** OpenCode のブリッジの持ち主の判定を使い回す時間（プロセス表の控えの 2 秒より長く、pid の再利用より十分短い）。 */
 const OPENCODE_OWNER_VERDICT_TTL_MS = 10_000;
+/** How often the processes of registered OpenCode frontends are checked (Ctrl+C ends the TUI without a SessionEnd). */
+const OPENCODE_EXIT_CHECK_INTERVAL_MS = 2_000;
 /** 接続先で確かめてもらう頼みを持っておく時間（担当のウィンドウが無ければ、そのうち捨てる）。 */
 const REMOTE_OPENCODE_VERIFICATION_TTL_MS = 2 * 60_000;
 
@@ -1317,6 +1319,10 @@ export class ParadisAgentBrowserService extends Disposable {
 		// 発火しないケース）を working 状態の解除に反映する。Stop hook と同じく、
 		// バックグラウンドタスクが残っていれば working を維持する（stale掃除の対象になる）。
 		this._register(onParadisAgentTurnEnded(({ token, at, cause }) => this._settlePaneTurnEnded(token, at, cause)));
+		// 本家 OpenCode の TUI を Ctrl+C で閉じると、専用サーバーが SessionEnd を送る前に終わる。名乗った TUI の
+		// プロセスが居なくなったら、CLI が終わったものとして扱う（resources/paradis/opencode-plugin）
+		const openCodeExitWatch = setInterval(() => this._checkOpenCodeFrontendsAlive(), OPENCODE_EXIT_CHECK_INTERVAL_MS);
+		this._register(toDisposable(() => clearInterval(openCodeExitWatch)));
 		// エージェントが完了ではなく、止まって利用者の次の指示を待っている（許可を拒否された等。どの hook も
 		// 来ない）。許可待ち・作業中のまま残ると、スリープ防止・タブの鈴・一覧の件数が次のプロンプトまで残るので、
 		// 状態なし（idle）へ移す。確認待ち（review）にはしない（review は完了の通知の対象）。モバイルの接続とは
@@ -2473,6 +2479,35 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * エージェントが止まって利用者の次の指示を待っているペイン（許可を拒否された等）を、状態なし（idle）へ移す。
 	 * 許可待ち・作業中のときだけ動かす。確認待ち（review）にはしない（review は完了の通知の対象）。
 	 */
+	/**
+	 * 手元のペインで名乗った OpenCode のフロントエンド（TUI）のプロセスが終わっていたら、登録を外し、TerminalExit を
+	 * 受けたときと同じに扱う（状態の点・許可待ち・質問中を外し、会話の写しに終わった印を付ける）。pid が別のプロセスに
+	 * 使い回されていても、終わりを見逃すだけで誤って終わらせはしない。
+	 */
+	private _checkOpenCodeFrontendsAlive(): void {
+		for (const [token, registration] of paradisOpenCodeBridge.localRegistrations()) {
+			const pid = registration.pid!;
+			try {
+				process.kill(pid, 0);
+				continue;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+					continue;
+				}
+			}
+			// 互換 CLI が終わるときに送る TerminalExit と同じに扱う（状態の点を外し、会話の写しに終わった印を付ける）
+			paradisOpenCodeBridge.unregister(token);
+			this._agentHookTokens.delete(token);
+			this._hookReportedTokens.delete(token);
+			this._paneStatuses.delete(token);
+			this._recordPaneSession(token, 'TerminalExit', registration.sessionId, registration.dbPath, registration.cwd, false, 'opencode');
+			fireParadisAgentHookEvent({
+				token, event: 'TerminalExit', sessionId: registration.sessionId, transcriptPath: registration.dbPath, cwd: registration.cwd, agentKind: 'opencode',
+				...(registration.cli !== undefined ? { cli: registration.cli } : { resumable: false as const }), payload: { agent_kind: 'opencode', reason: 'frontend-exited' }, at: Date.now(),
+			});
+		}
+	}
+
 	private _settlePaneTurnEnded(token: string, at: number, cause: ParadisAgentTurnEndCause): void {
 		const ingressLease = this.captureIngressLease(token);
 		if (ingressLease === undefined || this._programStatusTokens.has(token)) {
