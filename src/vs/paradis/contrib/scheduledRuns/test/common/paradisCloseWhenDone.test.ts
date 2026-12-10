@@ -12,7 +12,7 @@ import { IParadisCloseWhenDoneFacts, IParadisCloseWhenDoneState, PARADIS_CLOSE_W
 
 /** 正常に終わって、誰も見ていないタブ。 */
 const DONE: IParadisCloseWhenDoneFacts = {
-	status: 'review', acknowledged: false, programState: 'done',
+	status: 'review', acknowledged: false, stoppedForUser: false, programState: 'done',
 	visible: false, focused: false, remoteViewing: false, draft: false, lastInputAt: undefined,
 };
 
@@ -45,6 +45,10 @@ suite('paradisCloseWhenDone', () => {
 			[2 * Q + 1, {}],
 			[2 * Q + 2, {}],
 		]), ['quiet', 'working', 'permission', 'question', 'quiet', 'quiet', 'close']);
+	});
+
+	test('keeps a tab that stopped because the user refused a permission', () => {
+		assert.deepStrictEqual(play([[0, { stoppedForUser: true }], [2 * Q, { stoppedForUser: true }]]), ['stoppedForUser', 'stoppedForUser']);
 	});
 
 	test('keeps tabs whose terminal state says error, blocked or still working, and tabs where a normal end is not confirmed', () => {

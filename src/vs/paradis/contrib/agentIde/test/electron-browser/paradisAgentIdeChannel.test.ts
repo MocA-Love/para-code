@@ -42,7 +42,7 @@ import {
 	ParadisAgentIdeResult,
 } from '../../common/paradisAgentIde.js';
 import { ParadisAgentIdeChannel, paradisAgentIdeTerminalId } from '../../electron-browser/paradisAgentIdeChannel.js';
-import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/browser/paradisCloseWhenDone.js';
+import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 
 const REPOSITORY = { id: 'repo-1', name: 'para-code', uri: URI.file('/repo') };
 const WORKTREE = { repositoryId: 'repo-1', name: 'feature', uri: URI.file('/repo-worktrees/feature') };

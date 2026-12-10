@@ -582,7 +582,7 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 				space: SPACE_ARGUMENT,
 				model: { type: 'string', description: 'Model id from list_spaces "agents". Omit for the default.' },
 				effort: { type: 'string', description: 'Effort id from list_spaces "agents". Omit for the default.' },
-				close_when_done: { type: 'boolean', description: `Close the new terminal tab when the agent has finished its turn normally and nothing happened for ${PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000} seconds. Tabs waiting for a permission or an answer, stopped by an error, or open in front of the user are kept. Omit to inherit the setting of your own terminal (on when you run as a scheduled run that closes its tab, otherwise off). Do not set it if you want to read_terminal the result after the agent finished.` },
+				close_when_done: { type: 'boolean', description: `Close the new terminal tab when the agent has finished its turn normally and nothing happened for ${PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000} seconds. Tabs waiting for a permission or an answer, stopped by an error, or open in front of the user are kept. Omit to inherit the setting of your own terminal (on when you run as a scheduled run that closes its tab, otherwise off). Pass false if you will read_terminal the result later, after the agent finished.` },
 			},
 			required: ['agent'],
 			additionalProperties: false,

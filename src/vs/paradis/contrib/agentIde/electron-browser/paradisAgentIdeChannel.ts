@@ -96,7 +96,7 @@ import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/parad
 import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { PARADIS_AGENT_TRUST_DIALOG_MESSAGE, paradisAgentStartupScreenState } from '../common/paradisAgentStartupScreen.js';
-import { IParadisCloseWhenDoneService } from '../../scheduledRuns/browser/paradisCloseWhenDone.js';
+import { IParadisCloseWhenDoneService } from '../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 
 /** 台帳の保存先（ワークスペースの保存領域）。中身はターミナル ID とスペースのキーだけで、トークンは入れない。 */
 const LEDGER_STORAGE_KEY = 'paradis.agentIde.ledger';

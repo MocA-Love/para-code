@@ -43,6 +43,8 @@ export interface IParadisCloseWhenDoneFacts {
 	readonly status: ParadisAgentStatus | undefined;
 	/** 確認待ちを、利用者がそのスペースを見ていたために画面側が既読にして消した。 */
 	readonly acknowledged: boolean;
+	/** 許可を断られて、利用者の指示を待って止まっている。 */
+	readonly stoppedForUser: boolean;
 	/** 端末が受け付けた最後の OSC 7501 の状態（Claude Code 2.1.295 以降・Codex 0.163 以降が書く）。 */
 	readonly programState: ParadisProgramState | undefined;
 	/** いま画面に出ている（エディタのタブ・パネルとして見えている）。 */
@@ -58,15 +60,15 @@ export interface IParadisCloseWhenDoneFacts {
 
 /** 閉じない理由（ログに出す）。 */
 export type ParadisCloseWhenDoneWaitReason =
-	| 'working' | 'permission' | 'question' | 'notStarted'
+	| 'working' | 'permission' | 'question' | 'stoppedForUser' | 'notStarted'
 	| 'error' | 'blocked' | 'unconfirmed'
 	| 'seen' | 'draft' | 'quiet';
 
-export type ParadisCloseWhenDoneVerdict =
+type ParadisCloseWhenDoneVerdict =
 	| { readonly kind: 'close' }
 	| { readonly kind: 'wait'; readonly reason: ParadisCloseWhenDoneWaitReason };
 
-export interface IParadisCloseWhenDoneStep {
+interface IParadisCloseWhenDoneStep {
 	readonly state: IParadisCloseWhenDoneState;
 	readonly verdict: ParadisCloseWhenDoneVerdict;
 }
@@ -84,6 +86,9 @@ export function paradisCloseWhenDoneStep(state: IParadisCloseWhenDoneState, fact
 	// 作業中・許可待ち・質問中（裏の作業が残っている Stop も、状態の帳簿が作業中のまま保つ）
 	if (facts.status === 'working' || facts.status === 'permission' || facts.status === 'question') {
 		return wait(facts.status);
+	}
+	if (facts.stoppedForUser) {
+		return wait('stoppedForUser');
 	}
 	// 状態が消えたのは、確認待ちを既読にした（または直前が確認待ち）ときだけ「終わった」とみなす。取得の失敗で消えただけ・
 	// まだ 1 度も状態が届いていないものは待つ

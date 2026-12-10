@@ -545,15 +545,3 @@
 	outline: 1px solid var(--vscode-contrastActiveBorder);
 	outline-offset: -1px;
 }
-
-.monaco-workbench .paradis-scheduled-runs .psr-check-line {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	cursor: pointer;
-}
-
-.monaco-workbench .paradis-scheduled-runs .psr-check {
-	margin: 0;
-	accent-color: var(--vscode-checkbox-selectBackground, var(--vscode-focusBorder));
-}

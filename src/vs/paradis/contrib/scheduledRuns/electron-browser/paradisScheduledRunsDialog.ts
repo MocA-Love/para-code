@@ -37,6 +37,7 @@ import { IParadisCcusageSessionRow, PARADIS_CCUSAGE_CHANNEL } from '../../ccusag
 import { FETCH_WINDOW_DAYS, PARADIS_CCUSAGE_SETTING_EXECUTABLE_PATH, paradisCcusageDateArg } from '../../ccusage/electron-browser/paradisCcusageClient.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisAgentCommandTemplate } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
+import { ParadisCheck } from '../../../browser/paradisCheck.js';
 import { PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW, PARADIS_CLOSE_WHEN_DONE_QUIET_MS } from '../common/paradisCloseWhenDone.js';
 import { PARADIS_REMOVE_WORKTREE_COMMAND_ID } from '../../workspaceSwitch/electron-browser/paradisCreateWorktree.contribution.js';
 import {
@@ -1021,13 +1022,9 @@ export class ParadisScheduledRunsDialog extends Disposable {
 
 		// 終わったらタブを閉じる
 		const closeCell = this.formRow(form, localize('paradis.scheduledRuns.field.closeWhenDone', "終わったら"));
-		const closeLabel = dom.append(closeCell, $('label.psr-check-line'));
-		const closeWhenDone = dom.append(closeLabel, $('input.psr-check')) as HTMLInputElement;
-		closeWhenDone.type = 'checkbox';
-		closeWhenDone.checked = values.closeWhenDone;
-		dom.append(closeLabel, $('span')).textContent = localize('paradis.scheduledRuns.closeWhenDoneLabel', "タブを閉じる");
-		dom.append(closeCell, $('.psr-muted')).textContent = localize('paradis.scheduledRuns.closeWhenDoneNote', "エージェントが作業を終えて {0} 秒たっても入力も作業も無ければ、そのターミナルのタブを閉じます。許可待ち・質問中・エラーで止まったタブと、開いて見ているタブは残します。この定期実行から起動されたエージェントのタブも、同じ決まりで閉じます。", PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000);
-		this.contentDisposables.add(dom.addDisposableListener(closeWhenDone, 'change', () => { values.closeWhenDone = closeWhenDone.checked; this.editingDirty = true; }));
+		const closeWhenDone = this.contentDisposables.add(new ParadisCheck(closeCell, { label: localize('paradis.scheduledRuns.closeWhenDoneLabel', "タブを閉じる"), checked: values.closeWhenDone }));
+		dom.append(closeCell, $('.psr-muted')).textContent = localize('paradis.scheduledRuns.closeWhenDoneNote', "エージェントが作業を終えて {0} 秒たっても入力も作業も無ければ、そのターミナルのタブを閉じます。許可待ち・質問中・エラーで止まったタブ、裏でコマンドが動いているタブ、開いて見ているタブは残します。この定期実行から起動されたエージェントのタブも、同じ決まりで閉じます。", PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000);
+		this.contentDisposables.add(closeWhenDone.onDidChange(checked => { values.closeWhenDone = checked; this.editingDirty = true; }));
 
 		const footer = dom.append(form, $('.psr-form-footer'));
 		const cancel = this.button(footer, localize('paradis.scheduledRuns.cancel', "キャンセル"), 'secondary');

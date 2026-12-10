@@ -58,7 +58,7 @@ import { IParadisBotsService } from '../../bots/common/paradisBotsApi.js';
 import { IParadisBotLaunchedTerminal } from '../../bots/common/paradisBotLaunchSteps.js';
 import { paradisLaunchBotTerminal } from '../../bots/electron-browser/paradisBotTerminalLaunch.js';
 import { IWorkbenchEnvironmentService } from '../../../../workbench/services/environment/common/environmentService.js';
-import { IParadisCloseWhenDoneService } from '../browser/paradisCloseWhenDone.js';
+import { IParadisCloseWhenDoneService } from './paradisCloseWhenDone.js';
 
 /** このウィンドウで動かしている1回分。 */
 /** 制限した段の定期実行が終わってから、その会話のペインを閉じるまで（ベルの台帳へ記録する処理が終わる時間を見込む）。 */

@@ -11,13 +11,18 @@
 // `common/paradisCloseWhenDone.ts` の純関数で、ここは事実を集めて、閉じてよいと出たタブを閉じるだけ。
 //
 // - 見張りはペイントークンで持つ（タブを別のグループへ移すと、同じ PTY が新しいインスタンスに付け替わるため）
-// - 閉じるのは確認ダイアログを出さない dispose（誰も PC の前にいないと止まるので safeDisposeTerminal は使わない）
+// - 閉じる直前に、エージェントの配下に裏の作業（Bash ツール・裏のコマンド・背景タスク）が残っていないかを shared process に
+//   確かめる（休止と同じ確かめ方）。残っている・確かめられないときは閉じない。hook の帳簿は背景の Bash を 15 分までしか
+//   作業中と数えず、端末の状態（OSC 7501）も裏の作業の行を読まないので、それだけで閉じると長いビルドを殺す
+// - 閉じるのは確認ダイアログを出さない dispose（誰も PC の前にいないと止まるので safeDisposeTerminal は使わない）。
+//   別のスペースへ退避中のタブは、退避の台帳から外してから閉じる（戻ったときに空のシェルで開き直さないように）
 // - 見張りはウィンドウの中だけに持ち、保存しない（再読み込みの後は閉じない。残るだけで、消えすぎはしない）
 
 import { IntervalTimer } from '../../../../base/common/async.js';
 import { Disposable, DisposableMap, IDisposable } from '../../../../base/common/lifecycle.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { TerminalExitReason } from '../../../../platform/terminal/common/terminal.js';
 import { ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
@@ -25,11 +30,13 @@ import { TerminalEditorInput } from '../../../../workbench/contrib/terminal/brow
 import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
+import { PARADIS_AGENT_BROWSER_CHANNEL } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { paradisIsRemoteTerminalViewing } from '../../agentHibernation/browser/paradisAgentHibernationRemoteViews.js';
 import { paradisIsUserTypedInput, paradisNextPendingDraft } from '../../agentHibernation/common/paradisAgentHibernation.js';
-import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
+import { paradisCloseParkedTerminalEditorInstance, paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
 import { IParadisAgentStatusStore } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import {
+	IParadisCloseWhenDoneFacts,
 	IParadisCloseWhenDoneState,
 	PARADIS_CLOSE_WHEN_DONE_INITIAL,
 	PARADIS_CLOSE_WHEN_DONE_LOST_MS,
@@ -57,7 +64,9 @@ interface IWatchedPane {
 	lastInputAt?: number;
 	/** タブが見つからなくなった時刻。 */
 	lostSince?: number;
-	lastReason?: ParadisCloseWhenDoneWaitReason;
+	lastReason?: ParadisCloseWhenDoneWaitReason | 'background' | 'backgroundUnknown';
+	/** 閉じる前の確かめ（shared process への問い合わせ）をしている最中。 */
+	checking: boolean;
 }
 
 export class ParadisCloseWhenDoneService extends Disposable implements IParadisCloseWhenDoneService {
@@ -75,6 +84,7 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@ITerminalGroupService private readonly terminalGroupService: ITerminalGroupService,
 		@IEditorService private readonly editorService: IEditorService,
+		@ISharedProcessService private readonly sharedProcessService: ISharedProcessService,
 		@ILogService private readonly logService: ILogService,
 	) {
 		super();
@@ -84,24 +94,16 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 		if (this.watched.has(paneToken)) {
 			return;
 		}
-		this.watched.set(paneToken, { label, state: PARADIS_CLOSE_WHEN_DONE_INITIAL, draft: false });
+		this.watched.set(paneToken, { label, state: PARADIS_CLOSE_WHEN_DONE_INITIAL, draft: false, checking: false });
 		this.logService.info(`[ParadisCloseWhenDone] watching "${label}"`);
 		if (!this.ticking) {
 			this.ticking = true;
-			this.timer.cancelAndSet(() => this.tick(), PARADIS_CLOSE_WHEN_DONE_TICK_MS);
+			this.timer.cancelAndSet(() => void this.tick(), PARADIS_CLOSE_WHEN_DONE_TICK_MS);
 		}
 	}
 
 	isWatched(paneToken: string): boolean {
 		return this.watched.has(paneToken);
-	}
-
-	private findInstance(paneToken: string): ITerminalInstance | undefined {
-		const instanceId = this.paneTokenService.getInstanceForToken(paneToken);
-		if (instanceId === undefined) {
-			return undefined;
-		}
-		return paradisCollectAllTerminalInstances(this.terminalService, this.terminalGroupService).find(instance => instance.instanceId === instanceId && !instance.isDisposed);
 	}
 
 	private visibleInstanceIds(): Set<number> {
@@ -117,6 +119,11 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 	private listenInput(paneToken: string, pane: IWatchedPane, instance: ITerminalInstance): void {
 		if (pane.instanceId === instance.instanceId) {
 			return;
+		}
+		if (pane.instanceId !== undefined) {
+			// 同じ PTY が別のタブへ付け替わった。打ちかけは前のタブの入力から推し量ったものなので数え直す
+			this.logService.trace(`[ParadisCloseWhenDone] "${pane.label}" moved to another tab`);
+			pane.draft = false;
 		}
 		pane.instanceId = instance.instanceId;
 		this.inputListeners.set(paneToken, instance.onDidInputData(data => {
@@ -136,11 +143,24 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 		}
 	}
 
-	private tick(): void {
-		const now = Date.now();
+	private keep(pane: IWatchedPane, reason: NonNullable<IWatchedPane['lastReason']>): void {
+		if (reason !== pane.lastReason) {
+			pane.lastReason = reason;
+			this.logService.trace(`[ParadisCloseWhenDone] keeping "${pane.label}": ${reason}`);
+		}
+	}
+
+	/** 1 回分の判断（テストからは時刻を渡して回す）。 */
+	tick(now = Date.now()): Promise<void> {
+		const checks: Promise<void>[] = [];
 		const visible = this.visibleInstanceIds();
+		const instances = new Map(paradisCollectAllTerminalInstances(this.terminalService, this.terminalGroupService).filter(instance => !instance.isDisposed).map(instance => [instance.instanceId, instance]));
 		for (const [paneToken, pane] of [...this.watched]) {
-			const instance = this.findInstance(paneToken);
+			if (pane.checking) {
+				continue;
+			}
+			const instanceId = this.paneTokenService.getInstanceForToken(paneToken);
+			const instance = instanceId !== undefined ? instances.get(instanceId) : undefined;
 			if (instance === undefined) {
 				pane.lostSince ??= now;
 				if (now - pane.lostSince >= PARADIS_CLOSE_WHEN_DONE_LOST_MS) {
@@ -150,25 +170,62 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 			}
 			pane.lostSince = undefined;
 			this.listenInput(paneToken, pane, instance);
-			const step = paradisCloseWhenDoneStep(pane.state, {
-				status: this.statusStore.getInstanceStatus(instance.instanceId),
-				acknowledged: this.statusStore.wasReviewAcknowledged?.(instance.instanceId) === true,
-				programState: paradisLatestProgramStatus(instance.instanceId)?.state,
-				visible: instance.isVisible || visible.has(instance.instanceId),
-				focused: instance.hasFocus,
-				remoteViewing: paradisIsRemoteTerminalViewing(instance.instanceId),
-				draft: pane.draft,
-				lastInputAt: pane.lastInputAt,
-			}, now);
+			const step = paradisCloseWhenDoneStep(pane.state, this.facts(pane, instance, visible), now);
 			pane.state = step.state;
 			if (step.verdict.kind === 'close') {
-				this.logService.info(`[ParadisCloseWhenDone] closing "${pane.label}" (the agent finished and nothing happened since)`);
-				this.forget(paneToken);
-				instance.dispose(TerminalExitReason.User);
-			} else if (step.verdict.reason !== pane.lastReason) {
-				pane.lastReason = step.verdict.reason;
-				this.logService.trace(`[ParadisCloseWhenDone] keeping "${pane.label}": ${step.verdict.reason}`);
+				checks.push(this.closeIfNoBackgroundWork(paneToken, pane, instance, now));
+			} else {
+				this.keep(pane, step.verdict.reason);
 			}
+		}
+		return Promise.all(checks).then(() => undefined);
+	}
+
+	private facts(pane: IWatchedPane, instance: ITerminalInstance, visible: ReadonlySet<number>): IParadisCloseWhenDoneFacts {
+		return {
+			status: this.statusStore.getInstanceStatus(instance.instanceId),
+			acknowledged: this.statusStore.wasReviewAcknowledged?.(instance.instanceId) === true,
+			stoppedForUser: this.statusStore.wasStoppedForUser?.(instance.instanceId) === true,
+			programState: paradisLatestProgramStatus(instance.instanceId)?.state,
+			visible: instance.isVisible || visible.has(instance.instanceId),
+			focused: instance.hasFocus,
+			remoteViewing: paradisIsRemoteTerminalViewing(instance.instanceId),
+			draft: pane.draft,
+			lastInputAt: pane.lastInputAt,
+		};
+	}
+
+	private async closeIfNoBackgroundWork(paneToken: string, pane: IWatchedPane, instance: ITerminalInstance, now: number): Promise<void> {
+		pane.checking = true;
+		let work: unknown;
+		try {
+			work = await this.sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL).call('paneBackgroundWork', [paneToken]);
+		} catch (error) {
+			this.logService.warn('[ParadisCloseWhenDone] could not check the background work of a pane', error);
+			work = 'unknown';
+		} finally {
+			pane.checking = false;
+		}
+		if (this.watched.get(paneToken) !== pane || instance.isDisposed) {
+			return;
+		}
+		// 問い合わせを待つ間に次のターンが始まった・入力があった・前に出されたなら閉じない（その回の判断をやり直す）
+		const again = paradisCloseWhenDoneStep(pane.state, this.facts(pane, instance, this.visibleInstanceIds()), now);
+		pane.state = again.state;
+		if (again.verdict.kind !== 'close') {
+			this.keep(pane, again.verdict.reason);
+			return;
+		}
+		if (work !== 'none') {
+			// 裏の作業が残っている（または確かめられない）。待ち時間を数え直して、次の回にまた確かめる
+			pane.state = { ...pane.state, quietSince: now };
+			this.keep(pane, work === 'busy' ? 'background' : 'backgroundUnknown');
+			return;
+		}
+		this.logService.info(`[ParadisCloseWhenDone] closing "${pane.label}" (the agent finished and nothing happened since)`);
+		this.forget(paneToken);
+		if (!paradisCloseParkedTerminalEditorInstance(instance)) {
+			instance.dispose(TerminalExitReason.User);
 		}
 	}
 }
