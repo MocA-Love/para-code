@@ -5780,6 +5780,26 @@ export class ParadisAgentBrowserService extends Disposable {
 	}
 
 	/**
+	 * 「終わったらタブを閉じる」（scheduledRuns の paradisCloseWhenDone）: ペインのエージェントの配下に、裏の作業（Bash ツール・
+	 * 裏で動かしているコマンド・Codex の exec・数えている背景タスク）が残っているか。休止と同じ確かめ方で、所有者を pid で
+	 * 確かめられないときは `unknown`（ウィンドウ側は閉じない）。
+	 */
+	async paneBackgroundWork(connection: object, token: string): Promise<'none' | 'busy' | 'unknown'> {
+		if (!this._isEligibleToken(connection, token)) {
+			return 'unknown';
+		}
+		const pane = this._paneShells.get(token);
+		if (pane?.remoteAuthority !== undefined || this._paneRemoteAuthorities.has(token)) {
+			return 'unknown';
+		}
+		if (paradisCountLiveBackgroundTasks(token, Date.now()) > 0) {
+			return 'busy';
+		}
+		const resolved = await this._hookOwnership.resolveHibernationTargets(token, pane?.shellPid);
+		return resolved.ok ? 'none' : resolved.reason === 'background-shell' ? 'busy' : 'unknown';
+	}
+
+	/**
 	 * 休止（G-03）: ペインのエージェントのプロセスを止める。シェルとタブは残り、会話は CLI 側に残る。
 	 * ウィンドウ側が「完了して放ってある」と判断したペインについて、ここでもう一度確かめる（会話が同じ・
 	 * 作業中や許可待ちでない・手元のペイン・所有者を pid で確かめられる・配下に裏のコマンドが無い）。

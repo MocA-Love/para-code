@@ -111,6 +111,7 @@ export function paradisSanitizeScheduledRunDraft(value: unknown, options: { read
 	const target = sanitizeTarget(value.target, options.allowBot === true);
 	const precheck = paradisSanitizeScheduledRunPrecheckShape(value.precheck);
 	const createdByAgent = value.createdByAgent;
+	const closeWhenDone = value.closeWhenDone;
 	if (typeof name !== 'string' || name.length > MAX_TEXT_LENGTH
 		|| typeof schedule !== 'string' || schedule.length > 200
 		|| typeof agentId !== 'string' || agentId.length > MAX_ID_LENGTH
@@ -118,7 +119,8 @@ export function paradisSanitizeScheduledRunDraft(value: unknown, options: { read
 		|| typeof dailyLimit !== 'number'
 		|| id === false || modelId === false || effortId === false || permissionId === false
 		|| !target || precheck === false
-		|| (createdByAgent !== undefined && typeof createdByAgent !== 'boolean')) {
+		|| (createdByAgent !== undefined && typeof createdByAgent !== 'boolean')
+		|| (closeWhenDone !== undefined && typeof closeWhenDone !== 'boolean')) {
 		return undefined;
 	}
 	return {
@@ -129,6 +131,7 @@ export function paradisSanitizeScheduledRunDraft(value: unknown, options: { read
 		...(permissionId !== undefined ? { permissionId } : {}),
 		...(precheck !== undefined ? { precheck } : {}),
 		...(createdByAgent === true ? { createdByAgent } : {}),
+		...(closeWhenDone !== undefined ? { closeWhenDone } : {}),
 	};
 }
 

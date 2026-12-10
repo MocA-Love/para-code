@@ -257,6 +257,11 @@ export interface IParadisScheduledRunDefinition {
 	readonly dailyLimit: number;
 	/** 事前確認。無ければ時刻どおりに必ず起動する。 */
 	readonly precheck?: IParadisScheduledRunPrecheck;
+	/**
+	 * 終わったらタブを閉じる（`common/paradisCloseWhenDone.ts`）。無ければ閉じない（この項目を足す前に作った定義は今の動きのまま）。
+	 * 新しく作るときの既定は `PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW`。
+	 */
+	readonly closeWhenDone?: boolean;
 	/** エージェントが MCP（create_scheduled_run）で作った。一覧に印を出す。 */
 	readonly createdByAgent?: boolean;
 	/** エージェントが作ってから、まだ利用者が一度も有効にしていない（初めて有効にするとき中身を見せて確かめる）。 */
@@ -284,6 +289,8 @@ export interface IParadisScheduledRunDraft {
 	readonly prompt: string;
 	readonly dailyLimit: number;
 	readonly precheck?: IParadisScheduledRunPrecheck;
+	/** 終わったらタブを閉じる。無ければ閉じない。 */
+	readonly closeWhenDone?: boolean;
 	/** 新しく作るときだけ見る。エージェントが MCP で作った印。 */
 	readonly createdByAgent?: boolean;
 }

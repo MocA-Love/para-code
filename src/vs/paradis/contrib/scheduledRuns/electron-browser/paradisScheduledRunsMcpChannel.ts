@@ -43,6 +43,7 @@ function isRequest(value: unknown): value is IParadisScheduledRunToolRequest {
 		&& (value.target === 'repository' || value.target === 'newSpace') && typeof value.dailyLimit === 'number'
 		&& (value.agent === undefined || typeof value.agent === 'string')
 		&& (value.baseRef === undefined || typeof value.baseRef === 'string')
+		&& typeof value.closeWhenDone === 'boolean'
 		&& (value.precheck === undefined || (isRecord(value.precheck) && typeof value.precheck.command === 'string' && typeof value.precheck.timeoutSeconds === 'number'));
 }
 
@@ -108,6 +109,7 @@ class ParadisScheduledRunsMcpChannel implements IServerChannel {
 			prompt: request.prompt,
 			dailyLimit: request.dailyLimit,
 			...(request.precheck ? { precheck: request.precheck } : {}),
+			closeWhenDone: request.closeWhenDone,
 			createdByAgent: true,
 		};
 		// 規則（間隔・長さ・事前確認を使えるリポジトリか）の文は利用者向けの日本語なので、そのまま添えて返す
@@ -139,6 +141,7 @@ class ParadisScheduledRunsMcpChannel implements IServerChannel {
 				target: request.target === 'newSpace' ? 'new_space' : 'repository',
 				agent: agent.id,
 				precheck: definition.precheck !== undefined,
+				close_when_done: definition.closeWhenDone === true,
 				next_step: 'The scheduled run is disabled. Tell the user to review it in Para Code (gear menu > 定期実行) and turn it on there; you cannot enable it.',
 			},
 		};

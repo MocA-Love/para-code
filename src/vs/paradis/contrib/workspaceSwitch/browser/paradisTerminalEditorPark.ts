@@ -119,6 +119,25 @@ export function paradisParkTerminalEditorInstance(instance: ITerminalInstance, s
 }
 
 /**
+ * park 中のエディタターミナルを、利用者の操作として閉じる（「終わったらタブを閉じる」など、別のスペースに居るタブを
+ * 閉じるとき）。台帳から外し、そのスペースの保存状態に残るタブを戻ったときに空のシェルで開き直さないよう知らせてから
+ * 破棄する。park 中でなければ何もせず false を返す（呼び出し元が普通に閉じる）。
+ */
+export function paradisCloseParkedTerminalEditorInstance(instance: ITerminalInstance): boolean {
+	for (const [nonce, entry] of parkedInstances) {
+		if (entry.instance !== instance) {
+			continue;
+		}
+		parkedInstances.delete(nonce);
+		entry.onDisposedListener.dispose();
+		notifyParkedTerminalEditorEnded(nonce, entry.stateKey);
+		instance.dispose(TerminalExitReason.User);
+		return true;
+	}
+	return false;
+}
+
+/**
  * 退役したスコープ (リポジトリ削除 / worktree 削除) の park 中エディタターミナルを実体ごと破棄する。
  * 破棄対象は「park 時に当該 stateKey でタグ付けされた」インスタンスのみ。park 台帳に居る =
  * どの UI にも接続されていない (revive で取り出されると台帳から消える) ため、現在表示中の
