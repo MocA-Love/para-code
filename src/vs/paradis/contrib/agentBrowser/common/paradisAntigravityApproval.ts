@@ -6,6 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { PARADIS_ANTIGRAVITY_PERMISSION_TOOL } from './paradisAntigravityHooks.js';
+
 // Antigravity CLI（`agy`）の許可を、モバイルと PC のカードから返すための定義（Q654-1、計画の案 2）。
 //
 // agy には「許可を求めている」ことを知らせる hook が無く、PreToolUse は許可の判定より前に、すべてのツールで走る。
@@ -17,6 +19,9 @@
 // を置く。hook のスクリプトは、モバイルのアプリがそのペインを見ているときだけ Para Code に答えを待たせ、カードの答えを
 // agy へ返す。待っている間は agy の TUI に許可の画面が出ないので、待つのはモバイルが見ているときだけ、上限つきにする。
 // 答えが来なければ何も書かずに終わり、agy の TUI の許可の画面に任せる。
+//
+// 注意: agy 1.5.23・1.5.28 の既定のモード（request-review）では、`{"decision":"allow"}` を書いても agy は自分の許可の
+// 画面を出す（Gemini API の鍵で動かした試験で、`touch` と `rm -rf` の run_command で実測、2026-12-10）。`deny` は効く。
 //
 // 通知の hook（`para-code`）と名前を分けるのは、古い版の Para Code が `para-code` を自分の定義へ書き戻しても、
 // この hook を消し合わないようにするため（agy は同じイベントの名前付きの hook を順に全部走らせる）。
@@ -58,6 +63,16 @@ export function paradisAntigravityApprovalSkippedByLaunch(commandLine: string, t
 	}
 	const mode = /(?:^|\s)--?mode(?:\s+|=)(?<mode>\S+)/.exec(commandLine)?.groups?.mode;
 	return (mode === 'accept-edits' || mode === 'auto') && toolName !== undefined && EDIT_TOOLS.includes(toolName);
+}
+
+/**
+ * その hook が、agy が利用者に許可を頼んでいる印（`ask_permission` の PreToolUse）か。`--dangerously-skip-permissions`
+ * で起動した agy は、この PreToolUse の直後に自分で許可して進む（Orca の観察）ので、起動の行で分かれば許可待ちにしない
+ * （赤い印と通知が一瞬出て消えるのを避ける）。起動の行が分からなければ許可待ちにする。
+ */
+export function paradisAntigravityAsksPermission(eventType: string, toolName: string | undefined, launchCommandLine: string | undefined): boolean {
+	return eventType === 'PreToolUse' && toolName === PARADIS_ANTIGRAVITY_PERMISSION_TOOL
+		&& !(launchCommandLine !== undefined && paradisAntigravityApprovalSkippedByLaunch(launchCommandLine, toolName));
 }
 
 /** shared process の受け口の接頭辞（`register` と `wait`）。 */
