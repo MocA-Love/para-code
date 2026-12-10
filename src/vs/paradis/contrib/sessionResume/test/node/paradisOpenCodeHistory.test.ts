@@ -97,7 +97,7 @@ suite('ParadisOpenCodeHistory', () => {
 		const database = new DatabaseSync(dbPath);
 		try {
 			database.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF');
-			database.exec('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)');
+			database.exec('CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))');
 			const message = database.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
 			message.run('msg_user2', 'ses_two', 'user', 1, 21, JSON.stringify({ text: 'What is in notes.txt?' }));
 			message.run('msg_answer2', 'ses_two', 'assistant', 2, 22, JSON.stringify({ model: { id: 'big-pickle' }, content: [] }));
@@ -109,22 +109,64 @@ suite('ParadisOpenCodeHistory', () => {
 			part.run('msg_answer2', 'ses_two', 1, 'tool', 'call_1', 22, 24, JSON.stringify({ type: 'tool', id: 'call_1', name: 'read', state: { status: 'completed', input: { path: 'notes.txt' }, content: [{ type: 'text', text: 'hello world' }] } }));
 			part.run('msg_answer2', 'ses_two', 3, 'text', null, 22, 26, 'not json');
 			part.run('msg_answer2', 'ses_other', 4, 'text', null, 22, 26, JSON.stringify({ type: 'text', text: 'Other session' }));
+			// `data` に種類が無ければ表の `type` 列で補う
+			part.run('msg_answer2', 'ses_two', 5, 'text', null, 22, 27, JSON.stringify({ text: 'Typed by the column.' }));
 		} finally { database.close(); }
-		const separated = await readOpenCodeMessages(dbPath, 'ses_two');
+		const shape = (messages: readonly { readonly id: string; readonly kind: string; readonly text: string; readonly tool?: { readonly input?: unknown; readonly output?: string; readonly status?: string } }[]) =>
+			messages.map(message => [message.id, message.kind, message.kind === 'tool' ? [message.tool?.input, message.tool?.output, message.tool?.status] : message.text]);
+		const answer = [
+			['msg_answer2:reasoning:0', 'thinking', 'Looking at the file.'],
+			['msg_answer2:tool:call_1', 'tool', [{ path: 'notes.txt' }, 'hello world', 'completed']],
+			['msg_answer2:text:2', 'message', 'It says hello world.'],
+			['msg_answer2:text:5', 'message', 'Typed by the column.'],
+		];
 		assert.deepStrictEqual({
-			separated: separated.map(message => [message.id, message.kind, message.kind === 'tool' ? message.tool?.output : message.text]),
+			separated: shape(await readOpenCodeMessages(dbPath, 'ses_two')),
+			withoutToolOutput: shape(await readOpenCodeMessages(dbPath, 'ses_two', 400, 'desc', { toolOutput: false })),
 			inline: (await readOpenCodeMessages(dbPath, 'ses_one')).map(message => message.id),
 			oldest: (await readOpenCodeMessages(dbPath, 'ses_two', 1, 'asc')).map(message => message.text),
+			newest: shape(await readOpenCodeMessages(dbPath, 'ses_two', 1, 'desc')),
 		}, {
-			separated: [
-				['msg_user2', 'message', 'What is in notes.txt?'],
-				['msg_answer2:reasoning:0', 'thinking', 'Looking at the file.'],
-				['msg_answer2:tool:call_1', 'tool', 'hello world'],
-				['msg_answer2:text:2', 'message', 'It says hello world.'],
-			],
+			separated: [['msg_user2', 'message', 'What is in notes.txt?'], ...answer],
+			withoutToolOutput: [['msg_user2', 'message', 'What is in notes.txt?'], answer[0], ['msg_answer2:tool:call_1', 'tool', [undefined, '', 'completed']], answer[2], answer[3]],
 			inline: ['msg_user', 'msg_answer:reasoning:0', 'msg_answer:tool:call_read', 'msg_answer:text:2'],
 			oldest: ['What is in notes.txt?'],
+			newest: answer,
 		});
+	});
+
+	test('reads session_part for more than one batch of answers, and reads nothing for empty answers it cannot find', async () => {
+		populate();
+		const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
+		const before = new DatabaseSync(dbPath);
+		try {
+			// session_part の表が無い DB の空の返答（2.3 の空の返答）
+			before.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)').run('msg_empty', 'ses_other', 'assistant', 2, 14, JSON.stringify({ content: [] }));
+		} finally { before.close(); }
+		const noTable = await readOpenCodeMessages(dbPath, 'ses_other');
+		const database = new DatabaseSync(dbPath);
+		const message = database.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
+		try {
+			database.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF');
+			database.exec('CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))');
+			const part = database.prepare('INSERT INTO session_part VALUES (?, ?, 0, ?, NULL, ?, ?, ?)');
+			database.exec('BEGIN');
+			for (let index = 0; index < 501; index++) {
+				message.run(`msg_${String(index).padStart(3, '0')}`, 'ses_two', 'assistant', index + 1, 100 + index, JSON.stringify({ content: [] }));
+				part.run(`msg_${String(index).padStart(3, '0')}`, 'ses_two', 'text', 100 + index, 100 + index, JSON.stringify({ type: 'text', text: `Answer ${index}` }));
+			}
+			database.exec('COMMIT');
+		} finally { database.close(); }
+		const batched = await readOpenCodeMessages(dbPath, 'ses_two', 600, 'asc');
+		const columnsMissing = new DatabaseSync(dbPath);
+		try {
+			columnsMissing.exec('DROP TABLE session_part; CREATE TABLE session_part (message_id TEXT, session_id TEXT, data TEXT)');
+		} finally { columnsMissing.close(); }
+		assert.deepStrictEqual({
+			batched: [batched.length, batched[0].text, batched[500].text],
+			noTable: noTable.map(message => message.text),
+			columnsMissing: (await readOpenCodeMessages(dbPath, 'ses_two', 600, 'asc')).length,
+		}, { batched: [501, 'Answer 0', 'Answer 500'], noTable: ['Unrelated request'], columnsMissing: 0 });
 	});
 
 	test('matches a Windows working directory that OpenCode stored with forward slashes', async () => {

@@ -882,7 +882,7 @@ export class ParadisSessionResumeService {
 		}
 		entry.touchedAt = Date.now();
 		if (entry.session.agent === 'opencode') {
-			const messages = await readOpenCodeMessages(entry.transcriptPath, entry.session.id, 2000, 'asc');
+			const messages = await readOpenCodeMessages(entry.transcriptPath, entry.session.id, 2000, 'asc', { toolOutput: false });
 			return { transcriptPath: entry.transcriptPath, firstPrompt: messages.find(message => message.role === 'user' && message.kind === 'message')?.text };
 		}
 		const data = await this.readBoundedFile(entry.transcriptPath, entry.allowedRoot, this.beforeTranscriptRead);
@@ -906,7 +906,7 @@ export class ParadisSessionResumeService {
 		const data = entry.session.agent === 'opencode' ? { text: '', truncated: false }
 			: await this.readBoundedFile(entry.transcriptPath, entry.allowedRoot, this.beforeTranscriptRead);
 		const messages: IParadisResumeMessage[] = entry.session.agent === 'opencode'
-			? (await readOpenCodeMessages(entry.transcriptPath, entry.session.id, 2000)).filter(message => message.kind === 'message').map(message => ({ role: message.role, text: message.text, timestamp: message.ts }))
+			? (await readOpenCodeMessages(entry.transcriptPath, entry.session.id, 2000, 'desc', { toolOutput: false })).filter(message => message.kind === 'message').map(message => ({ role: message.role, text: message.text, timestamp: message.ts }))
 			: data.text.split('\n').flatMap(line => {
 				const message = parseLine(line, entry.session.agent);
 				return message ? [message] : [];
@@ -1004,7 +1004,7 @@ export class ParadisSessionResumeService {
 				return cachedAfterWait;
 			}
 			if (entry.session.agent === 'opencode') {
-				return (await readOpenCodeMessages(entry.transcriptPath, entry.session.id, 2000)).map(message => message.text).join('\n').slice(-MAX_SEARCH_TEXT_CHARS);
+				return (await readOpenCodeMessages(entry.transcriptPath, entry.session.id, 2000, 'desc', { toolOutput: false })).map(message => message.text).join('\n').slice(-MAX_SEARCH_TEXT_CHARS);
 			}
 			const data = await this.readBoundedFile(entry.transcriptPath, entry.allowedRoot, this.beforeTranscriptRead);
 			const parts: string[] = [];
