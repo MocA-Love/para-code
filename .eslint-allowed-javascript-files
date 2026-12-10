@@ -76,6 +76,9 @@ remote/.pnpmfile.mjs
 # PARA-PATCH: fork-owned Windows Codex pane launcher body; runs standalone under ELECTRON_RUN_AS_NODE
 # outside the TypeScript build, so it must stay plain CommonJS (Para Code).
 resources/paradis/bin/paradisCodexPaneLauncher.cjs
+# PARA-PATCH: fork-owned OpenCode plugin; OpenCode's Bun loads this folder as a plugin package at run time,
+# outside the TypeScript build, so it must stay plain ES module JavaScript (Para Code).
+resources/paradis/opencode-plugin/index.js
 scripts/chat-simulation/common/perf-scenarios.js
 scripts/chat-simulation/common/utils.js
 scripts/chat-simulation/merge-ci-summary.js
