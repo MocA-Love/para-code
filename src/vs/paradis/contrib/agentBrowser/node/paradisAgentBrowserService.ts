@@ -42,8 +42,8 @@ import { paradisFormatSetViewportResult, paradisFormatViewportList, paradisViewp
 import { IParadisAgentPageRequestResult, IParadisCloseAgentTabResult, IParadisReattachAgentTabResult, PARADIS_AGENT_TAB_RESTORE_CHANNEL, ParadisAgentTabRestoreMethod, IParadisListAgentTabsResult, IParadisOpenAgentTabResult, IParadisSelectAgentTabResult, PARADIS_AGENT_BROWSER_TABS_CHANNEL, PARADIS_AGENT_PAGE_REQUEST_TIMEOUT_MS, PARADIS_AGENT_TAB_LIMIT, PARADIS_MAX_WAITING_CHILDREN, PARADIS_MAX_WAITING_CHILDREN_PER_TAB, PARADIS_OPENED_TAB_BURST_LIMIT, PARADIS_OPENED_TAB_BURST_RETRIES, PARADIS_OPENED_TAB_BURST_WINDOW_MS, PARADIS_OPENED_TAB_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT_ERROR_MARK, ParadisAgentPageRequestFailure, ParadisOpenedTabBurstGuard, ParadisOpenedTabGrantResult, ParadisAgentTabFailure, ParadisAgentTabMethod } from '../common/paradisAgentBrowserTabs.js';
 import { IParadisExactViewEmulationResult, IParadisAbortBindResult, IParadisAgentPaneSession, IParadisAgentPaneStatus, IParadisAgentStatusSnapshot, IParadisBindingTicketRequest, IParadisCdpInputDispatchResult, IParadisCdpScreenshotOptions, IParadisCommitBindResult, IParadisExactBrowserViewDescriptor, IParadisGatewayEndpoint, IParadisAgentTabGrant, IParadisGrantAgentTabRequest, IParadisMcpConfigStatus, IParadisMcpFixRequest, IParadisMcpSetupRequest, IParadisMcpSetupResult, IParadisPaneBinding, IParadisPrepareBindRequest, IParadisPrepareBindResult, IParadisPreviewFileResult, IParadisSharedPageInfo, ParadisPreviewFileFailure, PARADIS_AGENT_BROWSER_CHANNEL, PARADIS_AGENT_PANE_ROOTS_METHOD, PARADIS_AGENT_PREVIEW_CHANNEL, PARADIS_CDP_TARGET_CHANNEL, PARADIS_MCP_DEFAULT_PORT, PARADIS_MCP_PORT_FILE_NAME, ParadisAgentStatus, paradisAgentHookEntersWait, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent, paradisPaneFingerprint, paradisParseCdpInputDispatchResult, paradisExactViewKey, paradisParseExactBrowserViewDescriptor, PARADIS_BROWSER_REPORT_STATE_SETTING, PARADIS_BROWSER_SETTLE_AFTER_ACTION_SETTING, PARADIS_BROWSER_SITE_NOTES_SETTING, PARADIS_BROWSER_SITE_RECIPES_SETTING } from '../common/paradisAgentBrowser.js';
 import { PARADIS_AGENT_HOOK_MAX_BODY_BYTES, PARADIS_AGENT_HOOK_REMOTE_HOST_PARAM, PARADIS_AGENT_HOOKS_ENABLED_SETTING, PARADIS_CODEX_HOOK_EVENTS, paradisAgentHookRemoteHostId, paradisAgentHooksEnabled, paradisIsAgentHookRemoteHostId } from '../common/paradisAgentHooks.js';
-import { PARADIS_ANTIGRAVITY_QUESTION_TOOL, paradisAntigravityHookEvent, paradisIsAntigravityHookPayload, paradisWithAntigravityHookAliases } from '../common/paradisAntigravityHooks.js';
-import { PARADIS_ANTIGRAVITY_APPROVAL_HTTP_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_SETTING, paradisAntigravityApprovalSkippedByLaunch, paradisAntigravityApprovalWaitMs } from '../common/paradisAntigravityApproval.js';
+import { PARADIS_ANTIGRAVITY_PERMISSION_TOOL, PARADIS_ANTIGRAVITY_QUESTION_TOOL, paradisAntigravityHookEvent, paradisIsAntigravityHookPayload, paradisWithAntigravityHookAliases } from '../common/paradisAntigravityHooks.js';
+import { PARADIS_ANTIGRAVITY_APPROVAL_HTTP_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_SETTING, paradisAntigravityApprovalSkippedByLaunch, paradisAntigravityApprovalWaitMs, paradisAntigravityAsksPermission } from '../common/paradisAntigravityApproval.js';
 import { paradisAntigravityApprovalHold } from './paradisAntigravityApprovalHold.js';
 import { IParadisBindingAuthorityManifest, IParadisBindingCommitPreparation, IParadisBindingManifestAcceptance, IParadisBindingOwnedTokenLease, IParadisBindingOwnerRelease, IParadisBindingPrepareSnapshot, ParadisBindingAuthority, ParadisBindingAuthorityStableScope, paradisParseBindingAuthorityManifest } from '../common/paradisBindingAuthority.js';
 import { paradisBindingMatchesGeneration } from '../common/paradisBrowserBindingLifecycle.js';
@@ -801,6 +801,11 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * renderer-local producerがlistAgentStatusSnapshotでatomic取得し、Workspaces表示と通知へ配る。
 	 */
 	private readonly _paneStatuses = new Map<string, IParadisPaneStatusEntry>();
+	/**
+	 * Antigravity CLI の ask_permission の、PostToolUse が先に済んだ呼び出し（ペインごとに最後の数件）。許可待ちへ入れる
+	 * PreToolUse だけが送り主の確かめを待つので、後から来た PreToolUse が、済んだ呼び出しの許可待ちを付け直さないようにする。
+	 */
+	private readonly _antigravityFinishedPermissionCalls = new Map<string, string[]>();
 	/**
 	 * ペインごとの、利用者が始めた最後のターンの開始時刻（UserPromptSubmit のうちバックグラウンドの完了の知らせ
 	 * `<task-notification>` で起きたものを除く。Codex は transcript のターン開始）。完了の通知を 1 ターン 1 回にする鍵。
@@ -2514,6 +2519,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	}
 
 	private _cleanupTokenLocalState(token: string, generation?: number, preserveTerminalExit: boolean = false): void {
+		this._antigravityFinishedPermissionCalls?.delete(token);
 		// サイトメモを添え終えた控え（E4）
 		this._siteNotesShown?.delete(token);
 		this._siteNudges?.forget(token);
@@ -5164,6 +5170,12 @@ export class ParadisAgentBrowserService extends Disposable {
 			const toolName = stringField('tool_name');
 			// 質問の始まりの判定にだけ使うツール名。Antigravity CLI の ask_question は Claude Code の AskUserQuestion と同じに扱う
 			const questionToolName = agentKind === 'antigravity' && toolName === PARADIS_ANTIGRAVITY_QUESTION_TOOL ? 'AskUserQuestion' : toolName;
+			// Antigravity CLI の ask_permission の PreToolUse は許可待ちの始まり（OSC 7501 の届かないペインでも拾う）。
+			// `--dangerously-skip-permissions` の agy は自分で許可して進むので、起動の行で分かるときは許可待ちにしない。
+			// 起動の行が分からない接続先のペインでは許可待ちにする（直後の PostToolUse で戻る）。先に種類とツール名を見るのは、
+			// ほかの hook でプロセス表を読まないため
+			const antigravityAsksPermission = agentKind === 'antigravity' && eventType === 'PreToolUse' && toolName === PARADIS_ANTIGRAVITY_PERMISSION_TOOL
+				&& paradisAntigravityAsksPermission(eventType, toolName, await this._hookOwnership.ownerCommandLine(token, 'antigravity'));
 			const toolInput = hookPayload?.tool_input;
 			const toolUseId = stringField('tool_use_id');
 			const messageId = stringField('message_id');
@@ -5193,7 +5205,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			const initiallyInWait = initialEntry?.status === 'permission' || initialEntry?.status === 'question';
 			// 許可待ち・質問へ入れる hook も送り主を確かめ、確かめられたかを状態に記録する（解除の hook を
 			// 確かめずに受け付けてよいかは、入れた hook が確かめられなかったかで決める）。
-			const entersWait = eventType !== '' && paradisAgentHookEntersWait(eventType, hookMessage, questionToolName, notificationType);
+			const entersWait = antigravityAsksPermission || (eventType !== '' && paradisAgentHookEntersWait(eventType, hookMessage, questionToolName, notificationType));
 			const initiallyChecksPendingRelease = !initiallyInWait && eventType !== '' && eventType !== 'TerminalExit'
 				&& this._unconfirmedReleaseTokens.has(token) && !this._unconfirmableTokens.has(token);
 			let callerUnverified: boolean | undefined;
@@ -5427,6 +5439,12 @@ export class ParadisAgentBrowserService extends Disposable {
 			// 発火するため、後者を permission にすると質問カードと承認カードが二重表示になる。
 			if ((eventType === 'PreToolUse' || eventType === 'PermissionRequest') && questionToolName === 'AskUserQuestion') {
 				normalized = 'question';
+			}
+			if (antigravityAsksPermission && (toolUseId === undefined || !this._antigravityFinishedPermissionCalls.get(token)?.includes(toolUseId))) {
+				normalized = 'permission';
+			} else if (agentKind === 'antigravity' && eventType === 'PostToolUse' && toolName === PARADIS_ANTIGRAVITY_PERMISSION_TOOL && toolUseId !== undefined) {
+				const finished = this._antigravityFinishedPermissionCalls.get(token) ?? [];
+				this._antigravityFinishedPermissionCalls.set(token, [...finished, toolUseId].slice(-8));
 			}
 			if (normalized === undefined) {
 				res.writeHead(200, { 'Content-Type': 'application/json' });
