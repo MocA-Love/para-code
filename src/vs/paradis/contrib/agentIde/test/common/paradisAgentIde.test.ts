@@ -285,6 +285,20 @@ suite('paradisAgentIde (common)', () => {
 		]);
 	});
 
+	test('launch_agent passes close_when_done only when given, and refuses a non-boolean', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('launch_agent', { agent: 'claude' }),
+			paradisParseAgentIdeCall('launch_agent', { agent: 'claude', close_when_done: true }),
+			paradisParseAgentIdeCall('launch_agent', { agent: 'claude', close_when_done: false }),
+			paradisParseAgentIdeCall('launch_agent', { agent: 'claude', close_when_done: 'yes' }).kind,
+		], [
+			{ kind: 'window', action: true, request: { op: 'launchAgent', agent: 'claude' } },
+			{ kind: 'window', action: true, request: { op: 'launchAgent', agent: 'claude', closeWhenDone: true } },
+			{ kind: 'window', action: true, request: { op: 'launchAgent', agent: 'claude', closeWhenDone: false } },
+			'error',
+		]);
+	});
+
 	test('stop watcher: waits for the start, then for the end, and never calls silence "stopped"', () => {
 		const watcher = new ParadisAgentStopWatcher(1000);
 		const idleWatcher = new ParadisAgentStopWatcher(1000);

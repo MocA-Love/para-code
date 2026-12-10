@@ -262,6 +262,14 @@ suite('paradisScheduledRuns decisions', () => {
 	test('sanitizes values coming over the channel', () => {
 		assert.strictEqual(paradisSanitizeScheduledRunDraft({ name: 1 }), undefined);
 		assert.strictEqual(paradisSanitizeScheduledRunDraft({ name: 'n', schedule: 's', agentId: 'a', prompt: 'p', dailyLimit: 1, target: { kind: 'other', repositoryUri: 'x', repositoryName: 'x' } }), undefined);
+		// 終わったらタブを閉じる: 無い定義（前からある定義）は無いまま、真偽値は通し、それ以外は形が違うとして断る
+		const base = { name: 'n', schedule: 's', agentId: 'a', prompt: 'p', dailyLimit: 1, target: { kind: 'repository', repositoryUri: 'x', repositoryName: 'x' } };
+		assert.deepStrictEqual([
+			paradisSanitizeScheduledRunDraft(base)?.closeWhenDone,
+			paradisSanitizeScheduledRunDraft({ ...base, closeWhenDone: true })?.closeWhenDone,
+			paradisSanitizeScheduledRunDraft({ ...base, closeWhenDone: false })?.closeWhenDone,
+			paradisSanitizeScheduledRunDraft({ ...base, closeWhenDone: 'yes' }),
+		], [undefined, true, false, undefined]);
 		assert.deepStrictEqual(paradisSanitizeScheduledRunReport({ runId: 'r', status: 'completed', detail: 'x'.repeat(600), extra: 1 }), { runId: 'r', status: 'completed', detail: 'x'.repeat(500) });
 		assert.strictEqual(paradisSanitizeScheduledRunReport({ runId: 'r', status: 'pending' }), undefined);
 		assert.strictEqual(paradisSanitizeScheduledRunReport({ runId: 'r', status: 'failed', reason: 'bogus' }), undefined);

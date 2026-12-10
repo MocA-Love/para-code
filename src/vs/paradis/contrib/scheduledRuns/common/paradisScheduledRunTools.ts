@@ -24,6 +24,7 @@ import {
 	PARADIS_SCHEDULED_RUN_PRECHECK_MAX_COMMAND_LENGTH,
 	PARADIS_SCHEDULED_RUN_PRECHECK_MAX_TIMEOUT_SECONDS,
 } from './paradisScheduledRuns.js';
+import { PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW, PARADIS_CLOSE_WHEN_DONE_QUIET_MS } from './paradisCloseWhenDone.js';
 
 export const PARADIS_CREATE_SCHEDULED_RUN_TOOL = 'create_scheduled_run';
 /** 呼び出し元ペインのウィンドウの受け口。 */
@@ -51,6 +52,7 @@ export const PARADIS_SCHEDULED_RUN_TOOLS: readonly IParadisMcpToolDefinition[] =
 				daily_limit: { type: 'integer', minimum: 1, maximum: PARADIS_SCHEDULED_RUN_MAX_DAILY_LIMIT, description: `Automatic runs allowed per day (default ${PARADIS_SCHEDULED_RUN_DEFAULT_DAILY_LIMIT}).` },
 				precheck_command: { type: 'string', description: `Shell command run before each scheduled run; the run starts only when it exits 0 (up to ${PARADIS_SCHEDULED_RUN_PRECHECK_MAX_COMMAND_LENGTH} characters). Runs with sh on macOS and Linux and with Command Prompt (cmd.exe) on Windows. Only for repositories in a local folder of this computer (not SSH, WSL or network folders).` },
 				precheck_timeout_seconds: { type: 'integer', minimum: 1, maximum: PARADIS_SCHEDULED_RUN_PRECHECK_MAX_TIMEOUT_SECONDS, description: `Time limit of precheck_command (default ${PARADIS_SCHEDULED_RUN_PRECHECK_DEFAULT_TIMEOUT_SECONDS}).` },
+				close_when_done: { type: 'boolean', description: `Close the run's terminal tab when the agent has finished its turn normally and nothing happened for ${PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000} seconds (default ${PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW}). Tabs waiting for a permission or an answer, stopped by an error, or open in front of the user are kept.` },
 			},
 			required: ['name', 'schedule', 'prompt'],
 			additionalProperties: false,
@@ -69,12 +71,13 @@ export interface IParadisScheduledRunToolRequest {
 	readonly baseRef?: string;
 	readonly dailyLimit: number;
 	readonly precheck?: { readonly command: string; readonly timeoutSeconds: number };
+	readonly closeWhenDone: boolean;
 }
 
 /** ウィンドウからの答え。`error` はそのままエージェントへ返す英文。 */
 export type ParadisScheduledRunToolResult = { readonly ok: true; readonly data: object } | { readonly ok: false; readonly error: string };
 
-const KNOWN_ARGUMENTS = new Set(['name', 'schedule', 'prompt', 'agent', 'target', 'base_ref', 'daily_limit', 'precheck_command', 'precheck_timeout_seconds']);
+const KNOWN_ARGUMENTS = new Set(['name', 'schedule', 'prompt', 'agent', 'target', 'base_ref', 'daily_limit', 'precheck_command', 'precheck_timeout_seconds', 'close_when_done']);
 
 /** 引数を確かめて、ウィンドウへ渡す形にする。 */
 export function paradisParseCreateScheduledRun(args: unknown): { readonly ok: true; readonly request: IParadisScheduledRunToolRequest } | { readonly ok: false; readonly error: string } {
@@ -129,6 +132,10 @@ export function paradisParseCreateScheduledRun(args: unknown): { readonly ok: tr
 		|| (args.precheck_timeout_seconds !== undefined && precheckCommand === undefined)) {
 		return { ok: false, error: `"precheck_timeout_seconds" must be an integer from 1 to ${PARADIS_SCHEDULED_RUN_PRECHECK_MAX_TIMEOUT_SECONDS} and needs "precheck_command".` };
 	}
+	const closeWhenDone = args.close_when_done ?? PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW;
+	if (typeof closeWhenDone !== 'boolean') {
+		return { ok: false, error: '"close_when_done" must be true or false.' };
+	}
 	return {
 		ok: true,
 		request: {
@@ -140,6 +147,7 @@ export function paradisParseCreateScheduledRun(args: unknown): { readonly ok: tr
 			...(baseRef !== undefined ? { baseRef: baseRef.trim() } : {}),
 			dailyLimit,
 			...(precheckCommand !== undefined ? { precheck: { command: precheckCommand, timeoutSeconds: timeout } } : {}),
+			closeWhenDone,
 		},
 	};
 }

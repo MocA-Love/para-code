@@ -36,6 +36,7 @@ import { PARADIS_WORKSPACE_COLORS } from '../../workspaceSwitch/common/paradisWo
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenu } from './paradisAgentChoiceMenu.js';
 import type { ParadisAgentStartupScreenState } from './paradisAgentStartupScreen.js';
 import { PARADIS_SUBAGENT_WAIT_MAX_SECONDS } from '../../agentBrowser/common/paradisSubagentToolCalls.js';
+import { PARADIS_CLOSE_WHEN_DONE_QUIET_MS } from '../../scheduledRuns/common/paradisCloseWhenDone.js';
 
 /** ウィンドウが shared process の IPCServer へ登録するチャネル名。 */
 export const PARADIS_AGENT_IDE_CHANNEL = 'paradisAgentIde';
@@ -150,7 +151,8 @@ export type ParadisAgentIdeRequest =
 	| { readonly op: 'sendInput'; readonly terminal: string; readonly text: string }
 	/** `typedText` は直前に貼った本文（Enter の直前の画面の確認で、その部分を除くため）。 */
 	| { readonly op: 'sendKey'; readonly terminal: string; readonly key: ParadisAgentIdeKey; readonly typedText?: string }
-	| { readonly op: 'launchAgent'; readonly agent: string; readonly prompt?: string; readonly space?: string; readonly model?: string; readonly effort?: string }
+	/** `closeWhenDone` が無ければ、呼び出し元のタブが「終わったら閉じる」で見張られているときだけ引き継ぐ（ウィンドウ側で決める）。 */
+	| { readonly op: 'launchAgent'; readonly agent: string; readonly prompt?: string; readonly space?: string; readonly model?: string; readonly effort?: string; readonly closeWhenDone?: boolean }
 	| { readonly op: 'createTerminal'; readonly space?: string }
 	| { readonly op: 'createSpace'; readonly repository?: string; readonly name?: string; readonly branch?: string; readonly baseBranch?: string; readonly existingBranch?: string; readonly prompt?: string; readonly agent?: string; readonly model?: string; readonly effort?: string; readonly runSetup?: boolean }
 	| { readonly op: 'closeTerminal'; readonly terminal: string }
@@ -580,6 +582,7 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 				space: SPACE_ARGUMENT,
 				model: { type: 'string', description: 'Model id from list_spaces "agents". Omit for the default.' },
 				effort: { type: 'string', description: 'Effort id from list_spaces "agents". Omit for the default.' },
+				close_when_done: { type: 'boolean', description: `Close the new terminal tab when the agent has finished its turn normally and nothing happened for ${PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000} seconds. Tabs waiting for a permission or an answer, stopped by an error, or open in front of the user are kept. Omit to inherit the setting of your own terminal (on when you run as a scheduled run that closes its tab, otherwise off). Pass false if you will read_terminal the result later, after the agent finished.` },
 			},
 			required: ['agent'],
 			additionalProperties: false,
@@ -865,9 +868,13 @@ export function paradisParseAgentIdeCall(name: string, rawArgs: unknown, options
 			for (const value of [prompt, space, model, effort]) {
 				if (value instanceof Error) { return fail(value); }
 			}
+			if (args.close_when_done !== undefined && typeof args.close_when_done !== 'boolean') {
+				return { kind: 'error', error: '"close_when_done" must be a boolean.' };
+			}
 			return {
 				kind: 'window', action: true, request: {
 					op: 'launchAgent', agent,
+					...(typeof args.close_when_done === 'boolean' ? { closeWhenDone: args.close_when_done } : {}),
 					...(prompt !== undefined ? { prompt: paradisStripTerminalControlCharacters(prompt as string) } : {}),
 					...(space !== undefined ? { space: space as string } : {}),
 					...(model !== undefined ? { model: model as string } : {}),

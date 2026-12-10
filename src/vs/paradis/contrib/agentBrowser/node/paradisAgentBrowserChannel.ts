@@ -141,6 +141,11 @@ export class ParadisAgentBrowserChannel implements IServerChannel<string> {
 				const args = requireArgs(arg, 1);
 				return this.service.notifyTerminalExit(this.rendererConnection, requireToken(args[0])) as Promise<T>;
 			}
+			// 「終わったらタブを閉じる」: 閉じる前に、配下に裏の作業が残っていないか確かめる
+			case 'paneBackgroundWork': {
+				const args = requireArgs(arg, 1);
+				return this.service.paneBackgroundWork(this.rendererConnection, requireToken(args[0])) as Promise<T>;
+			}
 			// 休止（G-03）: 完了して放ってあるペインのエージェントを止める
 			case 'hibernatePane': {
 				const args = requireArgs(arg, 2);
