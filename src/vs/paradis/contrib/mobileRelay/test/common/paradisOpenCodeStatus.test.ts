@@ -14,13 +14,15 @@ suite('ParadisOpenCodeStatus', () => {
 
 	test('reads the model and the request the OpenCode plugin reports, and drops malformed values', () => {
 		assert.deepStrictEqual([
-			paradisReadOpenCodeStatus({ model: 'big-pickle', variant: 'default', step: { id: 'msg_1', at: 10, input: 3499, cacheRead: 1408, cacheWrite: 0, window: 200000 } }),
+			paradisReadOpenCodeStatus({ model: 'big-pickle', variant: 'default', step: { id: 'msg_1', at: 1796917988788, input: 3499, cacheRead: 1408, cacheWrite: 0, window: 200000 } }),
 			paradisReadOpenCodeStatus({ model: 'gpt-5', variant: 'high' }),
+			paradisReadOpenCodeStatus({ compactedAt: 1796917999000 }),
 			paradisReadOpenCodeStatus({ model: 'bad model name with spaces', step: { id: 'msg_2', at: 10, input: -1 } }),
 			paradisReadOpenCodeStatus('not an object'),
 		], [
-			{ model: 'big-pickle', step: { id: 'msg_1', at: 10, inputTokens: 3499, cacheReadTokens: 1408, cacheWriteTokens: 0, window: 200000 } },
+			{ model: 'big-pickle', step: { id: 'msg_1', at: 1796917988788, inputTokens: 3499, cacheReadTokens: 1408, cacheWriteTokens: 0, window: 200000 } },
 			{ model: 'gpt-5 (high)' },
+			{ compactedAt: 1796917999000 },
 			undefined,
 			undefined,
 		]);

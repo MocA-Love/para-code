@@ -9812,6 +9812,9 @@ export class ParadisMobileAgentChat extends Disposable {
 			if (status.model !== undefined) {
 				tailer.noteModelSwitch(status.model);
 			}
+			if (status.compactedAt !== undefined) {
+				tailer.sessionStatus.expectOpenCodeCompaction(status.compactedAt);
+			}
 			if (status.step !== undefined && tailer.sessionStatus.observeOpenCodeStep(status.step)) {
 				this.pushSessionStatusIfChanged(event.token);
 				this.scheduleDesktopInsightCheck();

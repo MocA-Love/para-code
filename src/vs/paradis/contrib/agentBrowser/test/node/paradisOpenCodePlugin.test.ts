@@ -116,7 +116,8 @@ suite('ParadisOpenCodePlugin', () => {
 		await bridge.onEvent({ type: 'permission.replied', data: { sessionID: 'ses_child', requestID: 'per_1', reply: 'always' } });
 		await bridge.onEvent({ type: 'form.replied', data: { id: 'frm_1', sessionID: 'ses_child', answer: {} } });
 		await bridge.onEvent({ type: 'session.step.started', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', model: { id: 'big-pickle', providerID: 'opencode', variant: 'default' } } });
-		await bridge.onEvent({ type: 'session.step.ended', created: 99, data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', tokens: { input: 40, output: 17, reasoning: 0, cache: { read: 4864, write: 0 } } } });
+		await bridge.onEvent({ type: 'session.step.ended', created: 1796917988788, data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', tokens: { input: 40, output: 17, reasoning: 0, cache: { read: 4864, write: 0 } } } });
+		await bridge.onEvent({ type: 'session.compaction.ended', created: 1796917999000, data: { sessionID: 'ses_root' } });
 		await bridge.onEvent({ type: 'session.step.ended', created: 99, data: { sessionID: 'ses_child', assistantMessageID: 'msg_c', tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } } });
 		await bridge.onEvent({ type: 'session.execution.succeeded', data: { sessionID: 'ses_root' } });
 		await bridge.onEvent({ type: 'location.shutdown', data: {} });
@@ -142,7 +143,8 @@ suite('ParadisOpenCodePlugin', () => {
 				}],
 				['/agent-hook?event=PostToolUse&pid=4242', { opencode_request_id: 'per_1' }],
 				['/agent-hook?event=PostToolUse&pid=4242', { tool_name: 'AskUserQuestion', opencode_request_id: 'frm_1' }],
-				['/agent-hook?event=OpenCodeStatus&pid=4242', { opencode_status: { model: 'big-pickle', variant: 'default', step: { id: 'msg_a', at: 99, input: 40, cacheRead: 4864, cacheWrite: 0, window: 200000 } } }],
+				['/agent-hook?event=OpenCodeStatus&pid=4242', { opencode_status: { model: 'big-pickle', variant: 'default', step: { id: 'msg_a', at: 1796917988788, input: 40, cacheRead: 4864, cacheWrite: 0, window: 200000 } } }],
+				['/agent-hook?event=OpenCodeStatus&pid=4242', { opencode_status: { compactedAt: 1796917999000 } }],
 				['/agent-hook?event=Stop&pid=4242', {}],
 				['/agent-hook?event=TerminalExit&pid=4242', {}],
 			],

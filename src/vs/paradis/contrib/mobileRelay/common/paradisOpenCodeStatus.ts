@@ -4,33 +4,29 @@
  *--------------------------------------------------------------------------------------------*/
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import type { IParadisOpenCodeStep } from '../../agentChat/common/paradisAgentSessionStatus.js';
+
 /** The hook event the Para Code OpenCode plugin sends after each model request (resources/paradis/opencode-plugin). */
 export const PARADIS_OPENCODE_STATUS_EVENT = 'OpenCodeStatus';
 
-/** One model request of an OpenCode session: its tokens and the context limit of the model. */
-export interface IParadisOpenCodeStep {
-	/** The assistant message of the request (a step is counted once). */
-	readonly id: string;
-	readonly at: number;
-	/** Input not read from the cache. */
-	readonly inputTokens: number;
-	readonly cacheReadTokens: number;
-	readonly cacheWriteTokens: number;
-	/** The context limit of the model, when OpenCode knows it. */
-	readonly window?: number;
-}
-
-/** What the plugin reports in `opencode_status`: the model of the request and the request itself. */
-export interface IParadisOpenCodeStatus {
+/** What the plugin reports in `opencode_status`: the model of the request, the request itself, or a compaction. */
+interface IParadisOpenCodeStatus {
 	/** The model ID (`big-pickle`), with its variant when it is not the default (`gpt-5 (high)`). */
 	readonly model?: string;
 	readonly step?: IParadisOpenCodeStep;
+	/** When the session was compacted (the next request reads less from the cache). */
+	readonly compactedAt?: number;
 }
 
 const MAX_TOKENS = 100_000_000;
 
 function count(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_TOKENS ? Math.floor(value) : undefined;
+}
+
+/** A time in milliseconds since the epoch. */
+function time(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -49,7 +45,7 @@ export function paradisReadOpenCodeStatus(value: unknown): IParadisOpenCodeStatu
 	const rawStep = record(raw.step);
 	let step: IParadisOpenCodeStep | undefined;
 	if (rawStep !== undefined && typeof rawStep.id === 'string' && /^[\w-]{1,120}$/.test(rawStep.id)) {
-		const at = count(rawStep.at);
+		const at = time(rawStep.at);
 		const inputTokens = count(rawStep.input);
 		const cacheReadTokens = count(rawStep.cacheRead) ?? 0;
 		const cacheWriteTokens = count(rawStep.cacheWrite) ?? 0;
@@ -58,5 +54,7 @@ export function paradisReadOpenCodeStatus(value: unknown): IParadisOpenCodeStatu
 			step = { id: rawStep.id, at, inputTokens, cacheReadTokens, cacheWriteTokens, ...(window !== undefined && window > 0 ? { window } : {}) };
 		}
 	}
-	return model === undefined && step === undefined ? undefined : { ...(model !== undefined ? { model } : {}), ...(step !== undefined ? { step } : {}) };
+	const compactedAt = time(raw.compactedAt);
+	return model === undefined && step === undefined && compactedAt === undefined ? undefined
+		: { ...(model !== undefined ? { model } : {}), ...(step !== undefined ? { step } : {}), ...(compactedAt !== undefined ? { compactedAt } : {}) };
 }
