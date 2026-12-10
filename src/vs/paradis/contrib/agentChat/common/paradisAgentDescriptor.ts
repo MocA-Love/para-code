@@ -122,7 +122,8 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		resume: { fork: false, bypassFlag: undefined, deliverPromptAfterResume: false, sendQueuedWithoutConfirm: false },
 		modelControl: 'none',
 		send: ['keys'],
-		answerQuestion: [],
+		// 質問は測ったキー（paradisAntigravityAnswerKeys.ts）で答える。PC のチャット欄からは答えない（paradisAgentChatInput.ts）
+		answerQuestion: ['keys'],
 		answerApproval: ['hook'],
 		interrupt: 'ctrl-c',
 		commandCatalog: 'none',

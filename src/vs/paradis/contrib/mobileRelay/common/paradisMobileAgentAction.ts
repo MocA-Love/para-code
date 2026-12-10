@@ -26,6 +26,7 @@ interface IParadisMobileAgentActionBase {
 	readonly expectPromptHash?: unknown;
 	readonly approvalPiece?: unknown;
 	readonly questionChecks?: unknown;
+	readonly antigravityScreens?: unknown;
 }
 
 /** 発言を送る。 */
@@ -82,6 +83,7 @@ export function paradisDecodeMobileAgentAction(value: unknown): ParadisMobileAge
 		expectPromptHash: msg.expectPromptHash,
 		approvalPiece: msg.approvalPiece,
 		questionChecks: msg.questionChecks,
+		...(msg.antigravityScreens !== undefined ? { antigravityScreens: msg.antigravityScreens } : {}),
 	};
 	if (t === 'action/sendMessage' && typeof msg.text === 'string') {
 		return { ...base, kind: 'sendMessage', text: msg.text };

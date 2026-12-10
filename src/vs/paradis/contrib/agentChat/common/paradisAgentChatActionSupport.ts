@@ -31,8 +31,8 @@ const ALL: IParadisAgentChatActionSupport = { sendMessage: true, answerQuestion:
  * エージェントごとの対応の表（種類ごとの記述 {@link PARADIS_AGENT_DESCRIPTORS} から導く）。
  * - Claude Code・Codex: キーの列を実機で確かめてある（paradisAgentQuestionKeys.ts・paradisAgentApprovalOptions.ts）
  * - OpenCode: キーではなく連携の API で渡す
- * - Antigravity CLI（agy 1.5.9）: 発言だけ。許可の画面と ask_question の画面で番号・矢印・Enter・Esc が何を選ぶかを
- *   まだ測っていないので、回答は送らない。発言も、入力を待っていると確かめられるときだけ送る
+ * - Antigravity CLI: 質問は 1.5.23・1.5.28 で測ったキーで答える（paradisAntigravityAnswerKeys.ts。モバイルからだけ）。許可は
+ *   許可の hook が待っている間だけ（hook の拒否と、画面への `1`）。発言は、入力を待っていると確かめられるときだけ送る
  *   （{@link paradisAntigravitySendBlock}）
  */
 const SUPPORT: Readonly<Record<ParadisAgentKind, IParadisAgentChatActionSupport>> = {
@@ -68,6 +68,9 @@ export const PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE = 'Antigravity CLI の質�
  * カードから答えられる（表の `answerApproval` は false のまま。待っていないときの断りの文）。
  */
 export const PARADIS_ANTIGRAVITY_APPROVAL_ON_PC_MESSAGE = 'この確認にはアプリから答えられません。PC の端末で答えてください';
+
+/** Antigravity CLI の質問のうち、キーで渡せない答え（自由入力・メモ・9 個以上の選択肢）を送ろうとしたときの断りの文（モバイル向け）。 */
+export const PARADIS_ANTIGRAVITY_QUESTION_ON_PC_MESSAGE = 'この回答はアプリから渡せません。自由入力とメモは PC の端末で答えてください';
 
 /** Antigravity CLI へ発言を送れない理由。 */
 export type ParadisAntigravitySendBlock = 'not-running' | 'working' | 'permission' | 'question' | 'multiline';
