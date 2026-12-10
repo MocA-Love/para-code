@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.40',
+		date: '2026-12-11',
+		items: [
+			{
+				icon: 'speedometer-outline',
+				title: 'OpenCode の会話で、使っているモデルとコンテキストの使用率が見られるようになりました',
+				body: 'PC で本家の OpenCode を起動した会話が対象です。キャッシュの残り時間は OpenCode では取れないので「取れません」と出ます。',
+			},
+		],
+	},
+	{
 		version: '0.12.39',
 		date: '2026-12-08',
 		items: [
