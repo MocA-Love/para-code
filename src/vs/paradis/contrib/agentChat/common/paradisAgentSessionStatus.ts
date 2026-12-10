@@ -41,6 +41,19 @@ export type ParadisPromptCacheTtl = '5m' | '1h';
 export type ParadisPromptCacheOutcome = 'hit' | 'miss' | 'expected' | 'cold' | 'uncached';
 
 /** リクエスト 1 回分の usage（Claude Code の `cn.record` に渡す形）。 */
+/** One model request of an OpenCode session, as the Para Code OpenCode plugin reports it. */
+export interface IParadisOpenCodeStep {
+	/** The assistant message of the request (OpenCode gives each request its own). */
+	readonly id: string;
+	readonly at: number;
+	/** Input not read from the cache. */
+	readonly inputTokens: number;
+	readonly cacheReadTokens: number;
+	readonly cacheWriteTokens: number;
+	/** The context limit of the model, when OpenCode knows it. */
+	readonly window?: number;
+}
+
 export interface IParadisPromptCacheRequest {
 	/** 応答の時刻（transcript の行の時計）。 */
 	readonly at: number;
@@ -154,6 +167,11 @@ export class ParadisPromptCacheLedger {
 		Object.assign(copy, this);
 		return copy;
 	}
+}
+
+/** Whether the agent's records carry no cache lifetime (Codex, OpenCode, Antigravity CLI): a request that reads less is not counted as a miss after a compaction. */
+function ttlUnknown(agent: ParadisAgentKind): boolean {
+	return agent === 'codex' || agent === 'opencode' || agent === 'antigravity';
 }
 
 function total(request: IParadisPromptCacheRequest): number {
@@ -363,11 +381,13 @@ export class ParadisAgentSessionStatusTracker {
 	private sessionId: string | undefined;
 	private codexCumulative = 0;
 	private codexContext: { readonly tokens: number; readonly window: number } | undefined;
+	/** OpenCode の最後の手順の入力（キャッシュを含む）と、そのモデルのコンテキストの上限（分からなければ undefined）。 */
+	private openCodeContext: { readonly tokens: number; readonly window: number | undefined } | undefined;
 	private measure: IParadisAgentContextMeasure | undefined;
 	private readonly restartMarks: number[] = [];
 
 	constructor(readonly agent: ParadisAgentKind) {
-		this.ledger = new ParadisPromptCacheLedger(agent === 'codex' || agent === 'antigravity');
+		this.ledger = new ParadisPromptCacheLedger(ttlUnknown(agent));
 	}
 
 	/** 中身を空にする（transcript の読み直し・会話の取り替え）。開き直しの時刻は残す。 */
@@ -396,6 +416,30 @@ export class ParadisAgentSessionStatusTracker {
 		return JSON.stringify(measure) !== before;
 	}
 
+	/**
+	 * OpenCode の 1 手順（モデルへの 1 回のリクエスト。Para Code のプラグインが hook で知らせる `session.step.ended` の数）。
+	 * `window` はそのモデルのコンテキストの上限。同じ手順を 2 度知らされても数えない。数が変わったら true。
+	 */
+	observeOpenCodeStep(step: IParadisOpenCodeStep): boolean {
+		if (this.agent !== 'opencode' || this.lastMessage?.id === step.id) {
+			return false;
+		}
+		const request: IParadisPromptCacheRequest = { at: step.at, inputTokens: step.inputTokens, cacheReadTokens: step.cacheReadTokens, cacheCreationTokens: step.cacheWriteTokens, ttl: undefined };
+		this.restartIfCrossed(step.at);
+		const before = this.ledger.clone();
+		this.ledger.record(request);
+		this.lastMessage = { id: step.id, request, before };
+		this.openCodeContext = { tokens: total(request), window: step.window !== undefined && step.window > 0 ? step.window : undefined };
+		return true;
+	}
+
+	/** OpenCode の会話が圧縮された（次のリクエストは読むキャッシュが減る）。 */
+	expectOpenCodeCompaction(at: number): void {
+		if (this.agent === 'opencode') {
+			this.ledger.expectDrop(at);
+		}
+	}
+
 	/** transcript / rollout の 1 行を読む。数が変わったら true。 */
 	observe(line: Readonly<Record<string, unknown>>): boolean {
 		const sessionId = typeof line.sessionId === 'string' && line.sessionId.length > 0 ? line.sessionId : undefined;
@@ -409,6 +453,10 @@ export class ParadisAgentSessionStatusTracker {
 		const notice = paradisReadCompactionNotice(line);
 		if (notice !== undefined) {
 			this.ledger.expectDrop(notice);
+			return false;
+		}
+		// OpenCode は observeOpenCodeStep で数える
+		if (this.agent === 'opencode') {
 			return false;
 		}
 		if (this.agent === 'antigravity') {
@@ -476,9 +524,10 @@ export class ParadisAgentSessionStatusTracker {
 	}
 
 	private reset(): void {
-		this.ledger = new ParadisPromptCacheLedger(this.agent === 'codex' || this.agent === 'antigravity');
+		this.ledger = new ParadisPromptCacheLedger(ttlUnknown(this.agent));
 		this.lastMessage = undefined;
 		this.codexContext = undefined;
+		this.openCodeContext = undefined;
 	}
 
 	/**
@@ -501,6 +550,12 @@ export class ParadisAgentSessionStatusTracker {
 		if (this.agent === 'codex') {
 			return this.codexContext !== undefined
 				? { tokens: this.codexContext.tokens, window: this.codexContext.window, percent: paradisCodexContextPercent(this.codexContext.tokens, this.codexContext.window), source: 'transcript' }
+				: undefined;
+		}
+		if (this.agent === 'opencode') {
+			const context = this.openCodeContext;
+			return context !== undefined && context.window !== undefined
+				? { tokens: context.tokens, window: context.window, percent: clampPercent(context.tokens / context.window * 100), source: 'transcript' }
 				: undefined;
 		}
 		const measure = this.measure;

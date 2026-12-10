@@ -72,6 +72,7 @@ import { ParadisDirectoryWalkLedger } from '../common/paradisDirectoryWalkLedger
 import { IParadisClaudeTranscriptPrefixMatch, ParadisHookTranscriptSightings, paradisClaudeTranscriptIsBackground, paradisClaudeTranscriptSessionKind, paradisFindClaudeTranscriptByIdPrefix, paradisIsClaudeSessionIdPrefix, paradisListClaudeTranscriptsByIdPrefixAcrossProjects } from './paradisClaudeBackgroundSessions.js';
 import { paradisClaudeAttachNameQuery, paradisReadClaudeJobs, paradisSelectClaudeJobByName } from '../../agentBrowser/node/paradisClaudeJobNames.js';
 import type { IParadisOpenCodeMessage } from '../../sessionResume/node/paradisOpenCodeHistory.js';
+import { PARADIS_OPENCODE_STATUS_EVENT, paradisReadOpenCodeStatus } from '../common/paradisOpenCodeStatus.js';
 import { ParadisOpenCodeActionOutcome, paradisOpenCodeBridge } from '../../agentBrowser/node/paradisOpenCodeBridge.js';
 import { paradisRedactToolArgumentsText, paradisRedactToolInputSecrets } from '../../agentBrowser/common/paradisBrowserPageOps.js';
 import { paradisElicitationSummary } from '../../agentBrowser/common/paradisAgentBrowser.js';
@@ -8632,12 +8633,12 @@ export class ParadisMobileAgentChat extends Disposable {
 		const promptCache = session.agent === 'claude' ? tailer?.promptCache : undefined;
 		// 右上のコンテキストの使用率（モバイルの sessionStatus と同じ値）。キャッシュの期限は promptCache で足りるので、
 		// 秒ごとに変わる値は載せない（変わるたびに窓へ知らせが飛ぶため）
-		const status = tailer !== undefined && session.agent !== 'opencode' ? tailer.sessionStatus.snapshot(tailer.model !== undefined ? { model: tailer.model } : {}) : undefined;
+		const status = tailer !== undefined ? tailer.sessionStatus.snapshot(tailer.model !== undefined ? { model: tailer.model } : {}) : undefined;
 		const context = status?.context;
 		const cacheSummary = status?.cache !== undefined
 			? { requests: status.cache.requests, hits: status.cache.hits, misses: status.cache.misses, ...(status.cache.hitRatio !== undefined ? { hitRatio: status.cache.hitRatio } : {}) }
 			: undefined;
-		const model = session.agent !== 'opencode' ? tailer?.model : undefined;
+		const model = tailer?.model;
 		return {
 			token,
 			agent: session.agent,
@@ -9842,6 +9843,21 @@ export class ParadisMobileAgentChat extends Disposable {
 				tailer.clearApprovalRequest(interactionId, false);
 				if (event.toolName === 'AskUserQuestion') { tailer.clearPendingQuestions(interactionId); }
 			}
+		}
+		// 本家 OpenCode のプラグインが手順ごとに知らせるモデルとトークン数（Para Code の会話の状態とモデルの欄へ）
+		const status = event.event === PARADIS_OPENCODE_STATUS_EVENT ? paradisReadOpenCodeStatus(event.payload?.opencode_status) : undefined;
+		if (status !== undefined) {
+			if (status.model !== undefined) {
+				tailer.noteModelSwitch(status.model);
+			}
+			if (status.compactedAt !== undefined) {
+				tailer.sessionStatus.expectOpenCodeCompaction(status.compactedAt);
+			}
+			if (status.step !== undefined && tailer.sessionStatus.observeOpenCodeStep(status.step)) {
+				this.pushSessionStatusIfChanged(event.token);
+				this.scheduleDesktopInsightCheck();
+			}
+			return;
 		}
 		if (event.event === 'UserPromptSubmit') { this.activeTurnTokens.add(event.token); }
 		if (paradisIsTurnEndHookEvent(event.event)) { this.completeTurnFromHook(event); }

@@ -48,6 +48,11 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				title: 'Antigravity CLI の会話でも、セッションの輪からキャッシュとコンテキストの量が見られるようになりました',
 				body: 'キャッシュの hit / miss と、最後の依頼で読んだコンテキストのトークン数を出します。Antigravity CLI はモデルの上限が分からないので、使用率の弧は出さず、トークン数だけを出します。',
 			},
+			{
+				icon: 'speedometer-outline',
+				title: 'OpenCode の会話で、使っているモデルとコンテキストの使用率が見られるようになりました',
+				body: 'PC で本家の OpenCode を起動した会話が対象です。キャッシュの残り時間は OpenCode では取れないので「取れません」と出ます。',
+			},
 		],
 	},
 	{

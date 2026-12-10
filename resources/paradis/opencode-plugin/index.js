@@ -204,6 +204,14 @@ export class ParaCodeOpenCodeBridge {
 		/** Pending permission (`per_…`) and question (`frm_…`) requests: their session and, for questions, the form. */
 		this.permissions = new Map();
 		this.forms = new Map();
+		/** The model of the current request of the pane's session (`{ id, providerID, variant }`). */
+		this.model = undefined;
+		/** Context limits by `providerID/modelID` (undefined when OpenCode does not know the model). */
+		this.limits = new Map();
+		this.limitsLoading = undefined;
+		this.limitsLoaded = false;
+		/** The last `opencode_status` with a request, sent again when the session is announced again. */
+		this.lastStatus = undefined;
 		this.timer = undefined;
 		this.polling = false;
 		this.disposed = false;
@@ -252,9 +260,11 @@ export class ParaCodeOpenCodeBridge {
 			return;
 		}
 		if (this.sessionId !== sessionId) {
-			// Requests of the previous conversation are no longer the pane's
+			// Requests, the model and the usage of the previous conversation are no longer the pane's
 			this.permissions.clear();
 			this.forms.clear();
+			this.model = undefined;
+			this.lastStatus = undefined;
 		}
 		this.sessionId = sessionId;
 		this.registered = false;
@@ -262,6 +272,7 @@ export class ParaCodeOpenCodeBridge {
 		this.announcedAt = Date.now();
 		// Poll even before Para Code answers: an unanswered announcement is repeated from the poll loop
 		this.startPolling();
+		this.loadLimits();
 		const response = await this.hook('SessionStart', sessionId, { source: 'startup' });
 		if (generation !== this.generation) {
 			return;
@@ -272,6 +283,10 @@ export class ParaCodeOpenCodeBridge {
 		const answer = record(response?.json);
 		this.registered = response !== undefined && response.status >= 200 && response.status < 300
 			&& (answer.ok === true || answer.reason === 'ignored event') && answer.nested !== true && answer.background !== true;
+		// Para Code restarted (or the pane was announced again): show the model and usage it knew before the next request
+		if (this.registered && this.lastStatus !== undefined) {
+			await this.hook('OpenCodeStatus', sessionId, { opencode_status: this.lastStatus });
+		}
 	}
 
 	async onEvent(event) {
@@ -295,6 +310,36 @@ export class ParaCodeOpenCodeBridge {
 				const root = await this.rootOf(data.sessionID);
 				if (root !== undefined && root === data.sessionID && this.sessionId !== root) {
 					await this.adopt(root);
+				}
+				return;
+			}
+			case 'session.step.started': {
+				if (data.sessionID === this.sessionId && record(data.model).id !== undefined) {
+					this.model = record(data.model);
+				}
+				return;
+			}
+			case 'session.step.ended': {
+				if (data.sessionID !== this.sessionId || typeof data.assistantMessageID !== 'string') {
+					return;
+				}
+				const tokens = record(data.tokens);
+				const cache = record(tokens.cache);
+				const model = this.model;
+				const window = model !== undefined ? this.limits.get(`${text(model.providerID)}/${text(model.id)}`) : undefined;
+				this.loadLimits();
+				await this.reportStatus({
+					...(model !== undefined ? { model: text(model.id), ...(model.variant ? { variant: text(model.variant) } : {}) } : {}),
+					step: {
+						id: data.assistantMessageID, at: typeof event.created === 'number' ? event.created : Date.now(),
+						input: tokens.input, cacheRead: cache.read, cacheWrite: cache.write, ...(window !== undefined ? { window } : {}),
+					},
+				});
+				return;
+			}
+			case 'session.compaction.ended': {
+				if (data.sessionID === this.sessionId) {
+					await this.hook('OpenCodeStatus', this.sessionId, { opencode_status: { compactedAt: typeof event.created === 'number' ? event.created : Date.now() } });
 				}
 				return;
 			}
@@ -350,6 +395,44 @@ export class ParaCodeOpenCodeBridge {
 				await this.end();
 				return;
 		}
+	}
+
+	/** The context limit of a model, from OpenCode's model list (looked up once per model). */
+	/**
+	 * Load the context limits of OpenCode's models in the background (once at a time; a failure is tried again on the
+	 * next request). A request that ends before they arrive is reported without a limit; the event loop never waits.
+	 */
+	loadLimits() {
+		if (this.limitsLoading !== undefined || this.limitsLoaded) {
+			return;
+		}
+		this.limitsLoading = (async () => {
+			try {
+				const listed = await withTimeout(Promise.resolve(this.ctx.model?.list?.()), OPERATION_TIMEOUT_MS);
+				const models = Array.isArray(listed) ? listed : Array.isArray(record(listed).data) ? record(listed).data : [];
+				for (const item of models.map(record)) {
+					const context = record(item.limit).context;
+					if (typeof item.providerID === 'string' && typeof context === 'number' && Number.isFinite(context) && context > 0) {
+						for (const id of [item.id, item.modelID]) {
+							if (typeof id === 'string') {
+								this.limits.set(`${item.providerID}/${id}`, context);
+							}
+						}
+					}
+				}
+				this.limitsLoaded = true;
+			} catch {
+				// Try again on the next request
+			} finally {
+				this.limitsLoading = undefined;
+			}
+		})();
+	}
+
+	/** Send the model and request to Para Code, and keep them to send again after Para Code restarts. */
+	async reportStatus(status) {
+		this.lastStatus = status;
+		await this.hook('OpenCodeStatus', this.sessionId, { opencode_status: status });
 	}
 
 	startPolling() {

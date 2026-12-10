@@ -151,6 +151,43 @@ suite('Paradis OpenCode mobile', () => {
 		}
 	});
 
+	test('shows the model and the context usage the OpenCode plugin reports, on the phone and in the PC insight', async () => {
+		const sandbox = sinon.createSandbox();
+		sandbox.stub(paradisOpenCodeBridge, 'hasSession').callsFake((token, sid) => token === 'pane-a' && sid === 'ses_alpha');
+		sandbox.stub(paradisOpenCodeBridge, 'databasePath').returns('/registered/opencode.db');
+		sandbox.stub(paradisOpenCodeBridge, 'readMessages').callsFake(async () => []);
+		const sent: Record<string, unknown>[] = [];
+		const chat = createParadisTestAgentChat((_mobile, bytes) => sent.push(JSON.parse(new TextDecoder().decode(bytes))), () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { tailers: Map<string, { model?: string }> };
+		try {
+			chat.setEagerTailing(true);
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-a' }]);
+			const hook = (event: string, payload: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token: 'pane-a', sessionId: 'ses_alpha', transcriptPath: '/untrusted/payload.db', cwd: '/workspace', event, at: Date.now(), payload: { agent_kind: 'opencode', ...payload } });
+			hook('SessionStart');
+			await waitFor(() => access.tailers.size === 1);
+			chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify({ t: 'attach', id: 1, token: 'pane-a' })));
+			await waitFor(() => sent.some(frame => frame.t === 'snapshot'));
+			const now = Date.now();
+			hook('OpenCodeStatus', { opencode_status: { model: 'big-pickle', variant: 'default', step: { id: 'msg_1', at: now, input: 3499, cacheRead: 1408, cacheWrite: 0, window: 200000 } } });
+			hook('OpenCodeStatus', { opencode_status: { step: { id: 'msg_2', at: now + 1, input: 73, cacheRead: 4864, cacheWrite: 0, window: 200000 } } });
+			await waitFor(() => sent.some(frame => frame.t === 'delta' && (frame.sessionStatus as { cache?: { requests: number } } | undefined)?.cache?.requests === 2));
+			const status = sent.filter(frame => frame.t === 'delta' && frame.sessionStatus !== undefined).at(-1)!.sessionStatus as { agent: string; context?: unknown; cache?: { requests: number; hits: number } };
+			const insight = (Reflect.get(chat, 'desktopPaneInsight') as (token: string) => { agent: string; model?: string; context?: unknown }).call(chat, 'pane-a');
+			assert.deepStrictEqual({
+				model: access.tailers.get('pane-a')?.model,
+				phone: { agent: status.agent, context: status.context, requests: status.cache?.requests },
+				pc: { agent: insight.agent, model: insight.model, context: insight.context },
+			}, {
+				model: 'big-pickle',
+				phone: { agent: 'opencode', context: { tokens: 4937, window: 200000, percent: 2, source: 'transcript' }, requests: 2 },
+				pc: { agent: 'opencode', model: 'big-pickle', context: { tokens: 4937, window: 200000, percent: 2, source: 'transcript' } },
+			});
+		} finally {
+			chat.dispose();
+			sandbox.restore();
+		}
+	});
+
 	test('keeps the guard when the frontend took an action but never answered, answers an in-flight resend as a duplicate, and hides credentials in live rows', async () => {
 		const sandbox = sinon.createSandbox();
 		sandbox.stub(paradisOpenCodeBridge, 'hasSession').callsFake((token, sid) => token === 'pane-a' && sid === 'ses_alpha');

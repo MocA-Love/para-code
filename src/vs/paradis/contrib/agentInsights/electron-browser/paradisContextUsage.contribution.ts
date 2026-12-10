@@ -53,11 +53,11 @@ const POPOVER_HOVER_CLASS = 'paradis-popover-hover';
  */
 const HOVER_POSITION = { hoverPosition: HoverPosition.BELOW, anchorAlignment: AnchorAlignment.RIGHT };
 
-/** 使用率を出すペイン（Claude・Codex で、リクエストが 1 回以上ある）の様子。 */
-type ParadisContextPaneInsight = IParadisAgentPaneInsight & { readonly agent: 'claude' | 'codex'; readonly context: NonNullable<IParadisAgentPaneInsight['context']> };
+/** 使用率を出すペイン（Claude・Codex・OpenCode で、リクエストが 1 回以上ある）の様子。 */
+type ParadisContextPaneInsight = IParadisAgentPaneInsight & { readonly agent: 'claude' | 'codex' | 'opencode'; readonly context: NonNullable<IParadisAgentPaneInsight['context']> };
 
 function contextPane(insight: IParadisAgentPaneInsight | undefined): ParadisContextPaneInsight | undefined {
-	return insight !== undefined && (insight.agent === 'claude' || insight.agent === 'codex') && insight.context !== undefined
+	return insight !== undefined && (insight.agent === 'claude' || insight.agent === 'codex' || insight.agent === 'opencode') && insight.context !== undefined
 		? insight as ParadisContextPaneInsight
 		: undefined;
 }
@@ -243,7 +243,7 @@ class ParadisContextUsageContribution extends Disposable implements IWorkbenchCo
 
 		const bar = dom.append(root, $('.paradis-context-usage-bar'));
 		dom.append(bar, $('span')).style.width = `${Math.max(0, Math.min(100, pane.context.percent))}%`;
-		if (pane.agent === 'codex' && pane.cacheSummary !== undefined) {
+		if (pane.agent !== 'claude' && pane.cacheSummary !== undefined) {
 			const cache = pane.cacheSummary;
 			if (cache.hitRatio !== undefined) {
 				this.appendValue(root, localize('paradis.contextUsage.cacheHitRatio', "キャッシュの hit 率"), localize('paradis.contextUsage.percentValue', "{0}%", Math.round(cache.hitRatio * 100)));
@@ -252,7 +252,9 @@ class ParadisContextUsageContribution extends Disposable implements IWorkbenchCo
 		}
 		dom.append(root, $('.paradis-context-usage-hint')).textContent = pane.agent === 'codex'
 			? localize('paradis.contextUsage.codexHint', "Codex は内訳（メモリファイル・MCP など）を記録しないため、全体の量だけを出します。")
-			: localize('paradis.contextUsage.claudeHint', "内訳は、Claude Mod が有効なとき、応答が終わるたびに取れます。");
+			: pane.agent === 'opencode'
+				? localize('paradis.contextUsage.openCodeHint', "OpenCode は内訳を記録しないため、最後のリクエストの入力の量だけを出します。")
+				: localize('paradis.contextUsage.claudeHint', "内訳は、Claude Mod が有効なとき、応答が終わるたびに取れます。");
 	}
 
 	private appendValue(root: HTMLElement, name: string, value: string): void {

@@ -125,6 +125,7 @@ export function localizeAgentSessionStatus(status: AgentSessionStatus, sessionSt
 /** キャッシュの残り時間の行の状態。 */
 export type CacheTimeState =
 	| { readonly kind: 'codex' }
+	| { readonly kind: 'opencode' }
 	| { readonly kind: 'antigravity' }
 	| { readonly kind: 'none' }
 	| { readonly kind: 'working' }
@@ -134,6 +135,10 @@ export type CacheTimeState =
 export function cacheTimeState(status: AgentSessionStatus | undefined, now: number, working: boolean): CacheTimeState {
 	if (status?.agent === 'codex') {
 		return { kind: 'codex' };
+	}
+	// OpenCode はキャッシュの期限を出さない（プロバイダごとに違い、PC にも分からない）
+	if (status?.agent === 'opencode') {
+		return { kind: 'opencode' };
 	}
 	// Antigravity CLI の記録にはキャッシュの期限が無い（Gemini の暗黙のキャッシュ）
 	if (status?.agent === 'antigravity') {
@@ -228,6 +233,7 @@ export function cacheRowLabel(status: AgentSessionStatus | undefined): string {
 export function cacheTimeValue(state: CacheTimeState): SessionSheetValue {
 	switch (state.kind) {
 		case 'codex': return { text: 'Codex では取れません', dim: true };
+		case 'opencode': return { text: 'OpenCode では取れません', dim: true };
 		case 'antigravity': return { text: 'Antigravity では取れません', dim: true };
 		case 'none': return { text: 'まだありません', dim: true };
 		case 'working': return { text: '応答中は数えません', dim: true };
