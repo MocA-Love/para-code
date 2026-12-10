@@ -559,15 +559,17 @@ suite('ParadisMobileAgentChat', () => {
 		}
 	}));
 
-	test('returns an Antigravity CLI approval from the mobile card to the waiting approval hook, only while the mobile app watches the pane', () => withFakeHome(async home => {
+	test('answers an Antigravity CLI approval from the mobile card: the hook ends without a decision and the window types 1 on agy\'s prompt, only while the mobile app watches the pane', () => withFakeHome(async home => {
 		const token = 'pane-antigravity-approval';
 		// 偽の会話の id（手元の agy の会話とは重ならない）。記録のファイルは作らない
 		const conversationId = '00000000-0000-4000-8000-00000000a6e2';
 		const transcriptPath = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
 		const sent: Record<string, unknown>[] = [];
+		const actions: Record<string, unknown>[] = [];
 		const chat = createParadisTestAgentChat(
 			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
-			() => { }, () => { }, new NullLogService(),
+			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
+			() => { }, new NullLogService(),
 		);
 		const access = chat as unknown as { tailers: Map<string, { readonly epoch: string; approvalInteractions(): readonly { readonly id: string; readonly request?: unknown }[] }> };
 		const inbound = (message: Record<string, unknown>) => chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify(message)));
@@ -600,7 +602,7 @@ suite('ParadisMobileAgentChat', () => {
 			sent.length = 0;
 			inbound({ t: 'action/answerApproval', id: 1, token, epoch, requestId: 'approve-1', interactionId: 'call_1', choice: 'yes' });
 			inbound({ t: 'action/answerApproval', id: 1, token, epoch, requestId: 'approve-2', interactionId: 'call_1', choice: 'yes' });
-			await waitFor(() => sent.filter(message => message.t === 'action-result').length >= 2, 'the answers were not replied');
+			await waitFor(() => sent.filter(message => message.t === 'action-result').length >= 1 && actions.length >= 1, 'the answers were not replied');
 			assert.deepStrictEqual({
 				beforeAttach,
 				otherConversation,
@@ -609,17 +611,20 @@ suite('ParadisMobileAgentChat', () => {
 				decision: await decision,
 				replies: sent.filter(message => message.t === 'action-result').map(message => ({ requestId: message.requestId, status: message.status, code: message.code })),
 				cardsLeft: access.tailers.get(token)!.approvalInteractions().map(candidate => candidate.id),
+				typed: actions.map(action => ({ t: action.t, parts: action.parts, agent: action.agent, approvalPiece: action.approvalPiece })),
 			}, {
 				beforeAttach: undefined,
 				otherConversation: undefined,
 				request: { tool: 'run_command', kind: 'bash', command: 'npm test', description: 'テストを走らせる' },
 				gateWithCard: [true, false],
-				decision: 'allow',
+				// hook は決めずに終わる（agy の既定のモードは allow でも自分の許可の画面を出す）。画面へは window が `1` を打つ
+				decision: undefined,
 				replies: [
-					{ requestId: 'approve-1', status: 'accepted', code: undefined },
 					{ requestId: 'approve-2', status: 'rejected', code: 'agent-unsupported' },
 				],
-				cardsLeft: [],
+				// 画面で答えるまでカードは残る（ツールの PostToolUse で消える）
+				cardsLeft: ['call_1'],
+				typed: [{ t: 'action/interaction', parts: ['1'], agent: 'antigravity', approvalPiece: 'npmtest' }],
 			});
 		} finally {
 			paradisAntigravityApprovalHold.setPresence(() => false);
@@ -769,7 +774,8 @@ suite('ParadisMobileAgentChat', () => {
 		const logs = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs');
 		const transcriptPath = join(logs, 'transcript_full.jsonl');
 		const sent: Record<string, unknown>[] = [];
-		const chat = createParadisTestAgentChat((_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService());
+		const actions: Record<string, unknown>[] = [];
+		const chat = createParadisTestAgentChat((_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), (_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, new NullLogService());
 		const access = chat as unknown as { tailers: Map<string, { readonly epoch: string; readonly messages: readonly { readonly kind: string; readonly text: string; readonly toolUseId?: string }[]; readonly pendingQuestions: ReadonlySet<string> }> };
 		try {
 			await mkdir(logs, { recursive: true });
@@ -792,15 +798,18 @@ suite('ParadisMobileAgentChat', () => {
 			await waitFor(() => sent.some(message => message.t === 'snapshot'), 'the attach did not answer with a snapshot');
 			const snapshot = sent.filter(message => message.t === 'snapshot').at(-1)!;
 			const interaction = snapshot.interaction as { kind: string; id: string; questions?: readonly { readonly text: string; readonly options?: readonly { readonly label: string }[] }[] };
-			// 質問の回答を待っている間は、発言も回答も PC の端末へ打たない
+			// 質問の回答を待っている間は、発言は PC の端末へ打たない。回答は測ったキーと、各キーの前に照らす問いを window へ渡す
 			const epoch = (access.tailers.get(token) as unknown as { readonly epoch: string }).epoch;
 			chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify({ t: 'action/sendMessage', id: 1, token, epoch, requestId: 'send-1', text: 'A で' })));
 			chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify({ t: 'action/answerQuestion', id: 1, token, epoch, requestId: 'answer-1', interactionId: interaction.id, answers: [{ kind: 'option', index: 0 }] })));
-			await waitFor(() => sent.filter(message => message.t === 'action-result').length >= 2, 'the actions were not answered');
-			assert.deepStrictEqual(sent.filter(message => message.t === 'action-result').map(message => ({ requestId: message.requestId, status: message.status, code: message.code })), [
-				{ requestId: 'send-1', status: 'rejected', code: 'agent-busy' },
-				{ requestId: 'answer-1', status: 'rejected', code: 'agent-unsupported' },
-			]);
+			await waitFor(() => sent.filter(message => message.t === 'action-result').length >= 1 && actions.length >= 1, 'the actions were not answered');
+			assert.deepStrictEqual({
+				replies: sent.filter(message => message.t === 'action-result').map(message => ({ requestId: message.requestId, status: message.status, code: message.code })),
+				typed: actions.map(action => ({ t: action.t, parts: action.parts, agent: action.agent, antigravityScreens: action.antigravityScreens })),
+			}, {
+				replies: [{ requestId: 'send-1', status: 'rejected', code: 'agent-busy' }],
+				typed: [{ t: 'action/interaction', parts: ['1'], agent: 'antigravity', antigravityScreens: [{ index: 1, count: 1, textHead: 'どちらにしますか' }] }],
+			});
 			assert.deepStrictEqual({
 				agent: snapshot.agent,
 				info: snapshot.info,

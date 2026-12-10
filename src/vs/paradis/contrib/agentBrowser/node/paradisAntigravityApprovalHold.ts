@@ -183,6 +183,19 @@ export class ParadisAntigravityApprovalHold {
 		return true;
 	}
 
+	/**
+	 * 答えを決めずに待ちを終える（スクリプトは何も書かずに終わり、agy は自分の許可の画面を出す）。カードは時間切れにしない
+	 * （画面へキーで答えるため。paradisAntigravityAnswerKeys.ts）。そのペインのその呼び出しを待っていれば true。
+	 */
+	release(token: string, toolUseId: string): boolean {
+		const entry = this.findOpen(token, toolUseId);
+		if (entry === undefined) {
+			return false;
+		}
+		this.finish(entry, 'none', false);
+		return true;
+	}
+
 	/** そのペインのその呼び出しを、まだ答えを待っているか。 */
 	isWaiting(token: string, toolUseId: string): boolean {
 		return this.findOpen(token, toolUseId) !== undefined;
@@ -229,7 +242,7 @@ export class ParadisAntigravityApprovalHold {
 		return [...this.entries.values()].find(entry => entry.token === token && entry.toolUseId === toolUseId && entry.outcome === undefined);
 	}
 
-	private finish(entry: IHoldEntry, outcome: ParadisAntigravityApprovalDecision | 'none'): void {
+	private finish(entry: IHoldEntry, outcome: ParadisAntigravityApprovalDecision | 'none', notifyUnanswered = true): void {
 		if (entry.outcome !== undefined) {
 			return;
 		}
@@ -239,7 +252,7 @@ export class ParadisAntigravityApprovalHold {
 			this.entries.delete(entry.id);
 			waiter(outcome === 'none' ? undefined : outcome);
 		}
-		if (outcome === 'none') {
+		if (outcome === 'none' && notifyUnanswered) {
 			try {
 				this.onUnanswered(entry.token, entry.toolUseId);
 			} catch {

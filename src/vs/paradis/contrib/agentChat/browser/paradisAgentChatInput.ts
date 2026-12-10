@@ -243,7 +243,8 @@ export class ParadisAgentChatInput {
 			return localize('paradisAgentChat.errorQuestionChanged', "質問の選択肢が変わりました。もう一度選んでください");
 		}
 		const state = this.dependencies.session(token).state;
-		if (descriptorOf(state?.agent).answerQuestion.length === 0) {
+		// Antigravity CLI の質問のキーは Claude Code と違う（モバイルからの回答だけが測ったキーを打つ）
+		if (descriptorOf(state?.agent).answerQuestion.length === 0 || state?.agent === 'antigravity') {
 			return localize('paradisAgentChat.errorAntigravityAnswerNotReady', "Antigravity CLI の質問・確認にはまだチャット欄から答えられません。ターミナルで答えてください");
 		}
 		if (state !== undefined && descriptorOf(state.agent).answerQuestion.includes('api')) {

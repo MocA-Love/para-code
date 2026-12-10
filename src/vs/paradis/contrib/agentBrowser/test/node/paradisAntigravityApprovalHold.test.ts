@@ -80,6 +80,19 @@ suite('Para Browser Antigravity CLI approval hold', () => {
 		hold.dispose();
 	});
 
+	test('releases a wait without a decision so agy shows its own prompt, and leaves the card pressable', async () => {
+		const { hold, unanswered } = setup();
+		const id = hold.register('pane', request('call_1'))!;
+		const waiting = hold.wait('pane', id);
+		assert.deepStrictEqual({
+			released: [hold.release('other', 'call_1'), hold.release('pane', 'call_1'), hold.release('pane', 'call_1')],
+			outcome: await waiting,
+			waiting: hold.isWaiting('pane', 'call_1'),
+			unanswered,
+		}, { released: [false, true, false], outcome: undefined, waiting: false, unanswered: [] });
+		hold.dispose();
+	});
+
 	test('gives up without an answer at the limit, when the mobile app leaves or stops watching the pane, when no wait comes, or when the script hangs up', async () => {
 		const limit = setup();
 		const atLimit = limit.hold.wait('pane', limit.hold.register('pane', request('call_1'))!);

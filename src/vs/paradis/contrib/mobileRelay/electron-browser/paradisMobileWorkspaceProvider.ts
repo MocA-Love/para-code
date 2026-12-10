@@ -96,6 +96,7 @@ import { paradisRedactMobileReplyError } from '../common/paradisMobileOutputReda
 import { PARADIS_MOBILE_FILE_READ_DEADLINE_MS, PARADIS_MOBILE_HOST_NO_RESPONSE_CODE, PARADIS_MOBILE_READ_DEADLINE_MS, PARADIS_MOBILE_STATUS_OPTIONAL_GRACE_MS, PARADIS_MOBILE_USAGE_DEADLINE_MS, paradisIsMobileHostNoResponse, paradisMobileHostErrorReply, paradisMobileUsageErrorReply, paradisSettleWithin, paradisWithCancellableHostDeadline, paradisWithHostDeadline } from '../common/paradisMobileHostDeadline.js';
 import { IParadisAgentQuestionKeyCheck, paradisCodexMobileApprovalKeys, paradisConfirmQuestionChecks, paradisReadQuestionKeyChecks } from '../common/paradisAgentQuestionKeys.js';
 import { IParadisAgentApprovalOption, PARADIS_APPROVAL_OPTIONS_WAIT_MS, paradisApprovalOptionsForMobile, paradisClaudeApprovalAllowKey, paradisCodexApprovalFormShown, paradisMobileApprovalOptionKey, paradisParseApprovalOptions, paradisParsePermissionWarning, paradisReadExpectedApprovalOption } from '../common/paradisAgentApprovalOptions.js';
+import { PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionScreenShows, paradisReadAntigravityQuestionScreens } from '../common/paradisAntigravityAnswerKeys.js';
 import { PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_OTHER_CONVERSATION_MESSAGE, PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAntigravityPaneStatus, paradisAntigravitySendBlock } from '../../agentChat/common/paradisAgentChatActionSupport.js';
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { IParadisAntigravityPaneSession, paradisAntigravityPaneHoldsConversation } from '../common/paradisMobileAgentResume.js';
@@ -1880,10 +1881,54 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					return;
 				}
 			} else {
-				// Antigravity CLI の許可・質問の画面でどのキーが何を選ぶかは測っていない。打たずに PC で答えてもらう
-				// （shared process も断るが、古い shared process から届いても打たない）
+				// Antigravity CLI の許可・質問は、測ったキー（paradisAntigravityAnswerKeys.ts）だけを、画面がその許可・質問の画面だと
+				// 確かめてから打つ。形の分からないもの（古い shared process から届いた・目印が無い）は打たずに PC で答えてもらう
 				if (msg.agent === 'antigravity') {
-					result('rejected', 'agent-unsupported', PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE);
+					const kind = typeof msg.interaction === 'object' && msg.interaction !== null ? (msg.interaction as { kind?: unknown }).kind : undefined;
+					const piece = typeof msg.approvalPiece === 'string' && msg.approvalPiece.length <= 500 ? msg.approvalPiece : undefined;
+					const screens = kind === 'question' ? paradisReadAntigravityQuestionScreens(msg.antigravityScreens, msg.parts.length) : undefined;
+					// 許可はどの許可の画面かを確かめる一片が要る（無ければ打たない）
+					const approval = kind === 'approval' && piece !== undefined && msg.parts.length === 1 && msg.parts[0] === PARADIS_ANTIGRAVITY_ALLOW_KEY;
+					if (!approval && screens === undefined) {
+						result('rejected', 'agent-unsupported', PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE);
+						return;
+					}
+					const shows = (screen: string, index: number) => approval ? paradisAntigravityPermissionPromptShows(screen, piece) : screens !== undefined && paradisAntigravityQuestionScreenShows(screen, screens[index]);
+					const stoppedAgy: { reason?: { readonly code: string; readonly message: string } } = {};
+					let agyIndex = -1;
+					const agySent = await paradisSendAgentInteractionKeys(instance, msg.parts, msg.delayMs, {
+						readScreen: () => paradisVisibleTerminalText(instance),
+						// 許可の画面は hook が終わってから描かれる。出るまで待ち、出なければ直前の確かめで断る
+						ready: (screen: string) => shows(screen, 0),
+						strict: false,
+						source: 'mobile',
+					}, async () => {
+						agyIndex++;
+						if (this.findAuthoritativePaneInstance(msg.id, msg.token) !== instance) {
+							stoppedAgy.reason = { code: 'stale-session', message: '操作対象のターミナルが変わりました' };
+							return false;
+						}
+						const continuation = await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId);
+						if (continuation !== 'valid') {
+							stoppedAgy.reason = continuation === 'completed'
+								? { code: 'interaction-completed', message: '回答対象は別の操作で完了しました' }
+								: { code: 'stale-interaction', message: '回答対象の質問または承認要求が変わりました' };
+							return false;
+						}
+						if (!shows(paradisVisibleTerminalText(instance), agyIndex)) {
+							stoppedAgy.reason = { code: 'stale-interaction', message: 'PC の画面でこの確認を確かめられなかったため送りませんでした。PC の画面で答えてください' };
+							return false;
+						}
+						return true;
+					});
+					if (agySent !== 'sent') {
+						if (stoppedAgy.reason !== undefined) {
+							result('rejected', stoppedAgy.reason.code, stoppedAgy.reason.message);
+						}
+						return;
+					}
+					interactionAccepted = true;
+					result('accepted');
 					return;
 				}
 				let parts = [...msg.parts];
