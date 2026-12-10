@@ -42,6 +42,7 @@ import {
 	ParadisAgentIdeResult,
 } from '../../common/paradisAgentIde.js';
 import { ParadisAgentIdeChannel, paradisAgentIdeTerminalId } from '../../electron-browser/paradisAgentIdeChannel.js';
+import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/browser/paradisCloseWhenDone.js';
 
 const REPOSITORY = { id: 'repo-1', name: 'para-code', uri: URI.file('/repo') };
 const WORKTREE = { repositoryId: 'repo-1', name: 'feature', uri: URI.file('/repo-worktrees/feature') };
@@ -80,7 +81,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean } = {}) {
+	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[] } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -133,6 +134,8 @@ suite('ParadisAgentIdeChannel', () => {
 		};
 		const storage = options.storage ?? store.add(new InMemoryStorageService());
 		let launches = 0;
+		// 「終わったら閉じる」で見張っているペイントークン
+		const closeWhenDone = new Set<string>(options.closeWhenDoneCallers ?? []);
 		const channel = store.add(new ParadisAgentIdeChannel(
 			upcastPartial<IParadisPaneTokenService>({
 				getTokenForInstance: (instanceId: number) => live().find(terminal => terminal.instanceId === instanceId)?.token,
@@ -220,11 +223,12 @@ suite('ParadisAgentIdeChannel', () => {
 			}),
 			upcastPartial<IPathService>({ userHome: (async () => URI.file('/Users/example')) as IPathService['userHome'], path: Promise.resolve(posix) }),
 			upcastPartial<IUriIdentityService>({ extUri }),
+			upcastPartial<IParadisCloseWhenDoneService>({ watch: (paneToken: string) => { closeWhenDone.add(paneToken); }, isWatched: (paneToken: string) => closeWhenDone.has(paneToken) }),
 		));
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -414,6 +418,25 @@ suite('ParadisAgentIdeChannel', () => {
 			outcome(await reloaded.channel.run(reloaded.caller.token, { op: 'closeTerminal', terminal: child })),
 			first.notifications.length,
 		], [true, true, true, false, true, 'ok', 1]);
+	});
+
+	test('launch_agent closes the new tab when done if asked, and otherwise inherits it from the caller', async () => {
+		const watchedAfter = async (closeWhenDone: boolean | undefined, callerWatched: boolean) => {
+			const { channel, caller, closeWhenDone: watched } = setup({ closeWhenDoneCallers: callerWatched ? ['token-1'] : [] });
+			const result = await channel.run(caller.token, { op: 'launchAgent', agent: 'claude', ...(closeWhenDone !== undefined ? { closeWhenDone } : {}) });
+			return { reported: result.ok ? (result.data as { close_when_done: boolean }).close_when_done : result.error, watched: [...watched].filter(token => token !== 'token-1').length };
+		};
+		assert.deepStrictEqual([
+			await watchedAfter(undefined, false),
+			await watchedAfter(true, false),
+			await watchedAfter(undefined, true),
+			await watchedAfter(false, true),
+		], [
+			{ reported: false, watched: 0 },
+			{ reported: true, watched: 1 },
+			{ reported: true, watched: 1 },
+			{ reported: false, watched: 0 },
+		]);
 	});
 
 	test('the number of terminals an agent creates is limited', async () => {
