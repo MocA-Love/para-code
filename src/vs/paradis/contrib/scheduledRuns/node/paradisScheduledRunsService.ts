@@ -644,6 +644,7 @@ export class ParadisScheduledRunsService extends Disposable {
 			prompt: paradisSanitizeScheduledRunPrompt(draft.prompt),
 			dailyLimit: draft.dailyLimit,
 			precheck: draft.precheck ? paradisSanitizeScheduledRunPrecheck(draft.precheck) : undefined,
+			closeWhenDone: draft.closeWhenDone === true,
 		};
 		let definition: IParadisScheduledRunDefinition;
 		const id = existing?.id ?? generateUuid();

@@ -224,8 +224,16 @@ suite('ParadisScheduledRunPrecheck', () => {
 		const other = await provider.callTool('tok', 'list_bookmarks', {}, undefined, contextFor('pane'));
 		assert.deepStrictEqual({ tunnel: tunnel.isError, bad: bad.isError, ok: ok.isError, other, sent }, {
 			tunnel: true, bad: true, ok: undefined, other: undefined,
-			sent: [{ name: 'Review', schedule: '0 9 * * 1-5', prompt: 'Review new PRs', target: 'newSpace', dailyLimit: 3, precheck: { command: 'gh pr list', timeoutSeconds: 60 } }],
+			sent: [{ name: 'Review', schedule: '0 9 * * 1-5', prompt: 'Review new PRs', target: 'newSpace', dailyLimit: 3, precheck: { command: 'gh pr list', timeoutSeconds: 60 }, closeWhenDone: true }],
 		});
 		assert.deepStrictEqual(paradisParseCreateScheduledRun({ name: 'a', schedule: 's', prompt: 'p', precheck_timeout_seconds: 30 }).ok, false);
+	});
+
+	test('the MCP tool closes the tab when done unless asked not to, and refuses a non-boolean', () => {
+		const closeOf = (extra: object) => {
+			const parsed = paradisParseCreateScheduledRun({ name: 'a', schedule: '0 9 * * *', prompt: 'p', ...extra });
+			return parsed.ok ? parsed.request.closeWhenDone : 'error';
+		};
+		assert.deepStrictEqual([closeOf({}), closeOf({ close_when_done: false }), closeOf({ close_when_done: true }), closeOf({ close_when_done: 'yes' })], [true, false, true, 'error']);
 	});
 });

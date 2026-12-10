@@ -37,6 +37,7 @@ import { IParadisCcusageSessionRow, PARADIS_CCUSAGE_CHANNEL } from '../../ccusag
 import { FETCH_WINDOW_DAYS, PARADIS_CCUSAGE_SETTING_EXECUTABLE_PATH, paradisCcusageDateArg } from '../../ccusage/electron-browser/paradisCcusageClient.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisAgentCommandTemplate } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
+import { PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW, PARADIS_CLOSE_WHEN_DONE_QUIET_MS } from '../common/paradisCloseWhenDone.js';
 import { PARADIS_REMOVE_WORKTREE_COMMAND_ID } from '../../workspaceSwitch/electron-browser/paradisCreateWorktree.contribution.js';
 import {
 	paradisCronLegacyWarning,
@@ -111,6 +112,8 @@ interface IFormValues {
 	/** 事前確認のコマンド。空なら事前確認なし。 */
 	precheckCommand: string;
 	precheckTimeoutSeconds: number;
+	/** 終わったらタブを閉じる。 */
+	closeWhenDone: boolean;
 }
 
 interface IRunUsage {
@@ -189,6 +192,8 @@ function formValuesFromDefinition(definition: IParadisScheduledRunDefinition): I
 	values.dailyLimit = definition.dailyLimit;
 	values.precheckCommand = definition.precheck?.command ?? '';
 	values.precheckTimeoutSeconds = definition.precheck?.timeoutSeconds ?? PARADIS_SCHEDULED_RUN_PRECHECK_DEFAULT_TIMEOUT_SECONDS;
+	// 項目の無い定義（この設定を足す前に作ったもの）は閉じない。新規の既定（オン）を引き継がない
+	values.closeWhenDone = definition.closeWhenDone === true;
 	return values;
 }
 
@@ -199,6 +204,7 @@ function emptyFormValues(): IFormValues {
 		agentId: '', modelId: '', effortId: '', permissionId: '', prompt: '',
 		dailyLimit: PARADIS_SCHEDULED_RUN_DEFAULT_DAILY_LIMIT,
 		precheckCommand: '', precheckTimeoutSeconds: PARADIS_SCHEDULED_RUN_PRECHECK_DEFAULT_TIMEOUT_SECONDS,
+		closeWhenDone: PARADIS_CLOSE_WHEN_DONE_DEFAULT_FOR_NEW,
 	};
 }
 
@@ -252,6 +258,7 @@ function draftFromForm(values: IFormValues): IParadisScheduledRunDraft {
 		prompt: values.prompt,
 		dailyLimit: values.dailyLimit,
 		...(values.precheckCommand.trim() ? { precheck: { command: values.precheckCommand, timeoutSeconds: values.precheckTimeoutSeconds } } : {}),
+		closeWhenDone: values.closeWhenDone,
 	};
 }
 
@@ -603,6 +610,11 @@ export class ParadisScheduledRunsDialog extends Disposable {
 				dom.append(value, $('span.psr-muted')).textContent = localize('paradis.scheduledRuns.precheckDetail', "{0} で打ち切り。0 で終わったときだけ起動します（手動の実行では走らせません）。", precheckTimeoutLabel(precheck.timeoutSeconds));
 			});
 		}
+		this.summaryRow(summary, localize('paradis.scheduledRuns.field.closeWhenDone', "終わったら"), value => {
+			value.textContent = definition.closeWhenDone === true
+				? localize('paradis.scheduledRuns.closeWhenDone.on', "タブを閉じる（許可待ち・質問中・エラーのときは残す）")
+				: localize('paradis.scheduledRuns.closeWhenDone.off', "タブを残す");
+		});
 		this.summaryRow(summary, localize('paradis.scheduledRuns.field.guards', "安全装置"), value => {
 			value.textContent = localize('paradis.scheduledRuns.guards', "同時実行 1 / 1 日 {0} 回まで / 最短 {1} 分間隔 / 1 回 30 分で停止", definition.dailyLimit, PARADIS_SCHEDULED_RUN_MIN_INTERVAL_MINUTES);
 		});
@@ -1006,6 +1018,16 @@ export class ParadisScheduledRunsDialog extends Disposable {
 		limit.max = String(PARADIS_SCHEDULED_RUN_MAX_DAILY_LIMIT);
 		limit.classList.add('psr-narrow');
 		dom.append(limitLine, $('span.psr-muted')).textContent = localize('paradis.scheduledRuns.limitSuffix', "回まで（手動の実行は止めませんが回数に数えます）");
+
+		// 終わったらタブを閉じる
+		const closeCell = this.formRow(form, localize('paradis.scheduledRuns.field.closeWhenDone', "終わったら"));
+		const closeLabel = dom.append(closeCell, $('label.psr-check-line'));
+		const closeWhenDone = dom.append(closeLabel, $('input.psr-check')) as HTMLInputElement;
+		closeWhenDone.type = 'checkbox';
+		closeWhenDone.checked = values.closeWhenDone;
+		dom.append(closeLabel, $('span')).textContent = localize('paradis.scheduledRuns.closeWhenDoneLabel', "タブを閉じる");
+		dom.append(closeCell, $('.psr-muted')).textContent = localize('paradis.scheduledRuns.closeWhenDoneNote', "エージェントが作業を終えて {0} 秒たっても入力も作業も無ければ、そのターミナルのタブを閉じます。許可待ち・質問中・エラーで止まったタブと、開いて見ているタブは残します。この定期実行から起動されたエージェントのタブも、同じ決まりで閉じます。", PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000);
+		this.contentDisposables.add(dom.addDisposableListener(closeWhenDone, 'change', () => { values.closeWhenDone = closeWhenDone.checked; this.editingDirty = true; }));
 
 		const footer = dom.append(form, $('.psr-form-footer'));
 		const cancel = this.button(footer, localize('paradis.scheduledRuns.cancel', "キャンセル"), 'secondary');

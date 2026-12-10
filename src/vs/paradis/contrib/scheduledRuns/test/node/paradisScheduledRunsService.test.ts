@@ -72,6 +72,15 @@ suite('ParadisScheduledRunsService', () => {
 		assert.deepStrictEqual({ tooFrequent: tooFrequent.ok, created: created.ok, enabled: created.definition?.enabled }, { tooFrequent: false, created: true, enabled: false });
 	});
 
+	test('keeps "close the tab when done" as saved, and saves a draft without it as off', async () => {
+		const { service } = setup();
+		await service.whenReady();
+		const on = await service.save({ ...DRAFT, closeWhenDone: true });
+		const off = await service.save({ ...DRAFT, name: 'b' });
+		const turnedOff = await service.save({ ...DRAFT, id: on.definition!.id, closeWhenDone: false });
+		assert.deepStrictEqual([on.definition?.closeWhenDone, off.definition?.closeWhenDone, turnedOff.definition?.closeWhenDone], [true, false, false]);
+	});
+
 	test('reports a failure when a change by the user could not be written', async () => {
 		const { state, service } = setup();
 		await service.whenReady();

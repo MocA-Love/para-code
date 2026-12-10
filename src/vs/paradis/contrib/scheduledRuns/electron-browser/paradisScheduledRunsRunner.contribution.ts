@@ -58,6 +58,7 @@ import { IParadisBotsService } from '../../bots/common/paradisBotsApi.js';
 import { IParadisBotLaunchedTerminal } from '../../bots/common/paradisBotLaunchSteps.js';
 import { paradisLaunchBotTerminal } from '../../bots/electron-browser/paradisBotTerminalLaunch.js';
 import { IWorkbenchEnvironmentService } from '../../../../workbench/services/environment/common/environmentService.js';
+import { IParadisCloseWhenDoneService } from '../browser/paradisCloseWhenDone.js';
 
 /** このウィンドウで動かしている1回分。 */
 /** 制限した段の定期実行が終わってから、その会話のペインを閉じるまで（ベルの台帳へ記録する処理が終わる時間を見込む）。 */
@@ -118,6 +119,7 @@ export class ParadisScheduledRunsRunner extends Disposable implements IWorkbench
 		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
 		@IParadisBotsService private readonly botsService: IParadisBotsService,
 		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
+		@IParadisCloseWhenDoneService private readonly closeWhenDoneService: IParadisCloseWhenDoneService,
 	) {
 		super();
 		this._register(this.client.onDidRequestRun(request => this.onRequest(request)));
@@ -308,6 +310,11 @@ export class ParadisScheduledRunsRunner extends Disposable implements IWorkbench
 				}
 			}));
 		}
+		// 終わったらタブを閉じる（Bot の会話のペインは closeTaskPaneWhenUnused が別の決まりで閉じる）。判断は見張りの側が持ち、
+		// 30 分の打ち切り・停止はこれまでどおりこちらが閉じる
+		if (run.definition.closeWhenDone === true && run.definition.target.kind !== 'bot' && run.instance && paneToken !== undefined) {
+			this.closeWhenDoneService.watch(paneToken, run.definition.name);
+		}
 		this.report({ runId: run.runId, status: 'running', ...(paneToken ? { paneToken } : {}), ...(space ? { space } : {}) });
 		this.observe(run);
 	}
@@ -367,7 +374,8 @@ export class ParadisScheduledRunsRunner extends Disposable implements IWorkbench
 		const sawFirstStatus = !run.watch.sawStatus && step.state.sawStatus;
 		run.watch = step.state;
 		if (step.report === 'completed') {
-			// 完了してもターミナルは閉じない（結果を確かめられるよう残す）
+			// 完了してもここではターミナルを閉じない（結果を確かめられるよう残す。「終わったら閉じる」の定義は、正常に終わって
+			// しばらく何も無いときに閉じる見張り（paradisCloseWhenDone.ts）が閉じる）
 			this.finish(run, { runId: run.runId, status: 'completed', sawAgentStatus: true });
 			// Bot の定期実行の会話（Bot の会話とは別）は、ベルに記録が残った後で閉じる。結果は Bot のページのカードに残る
 			if (run.definition.target.botTask !== undefined) {

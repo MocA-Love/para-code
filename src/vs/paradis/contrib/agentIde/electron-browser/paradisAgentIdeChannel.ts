@@ -96,6 +96,7 @@ import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/parad
 import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { PARADIS_AGENT_TRUST_DIALOG_MESSAGE, paradisAgentStartupScreenState } from '../common/paradisAgentStartupScreen.js';
+import { IParadisCloseWhenDoneService } from '../../scheduledRuns/browser/paradisCloseWhenDone.js';
 
 /** 台帳の保存先（ワークスペースの保存領域）。中身はターミナル ID とスペースのキーだけで、トークンは入れない。 */
 const LEDGER_STORAGE_KEY = 'paradis.agentIde.ledger';
@@ -196,6 +197,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		@IFileService private readonly fileService: IFileService,
 		@IPathService private readonly pathService: IPathService,
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
+		@IParadisCloseWhenDoneService private readonly closeWhenDoneService: IParadisCloseWhenDoneService,
 	) {
 		super();
 		this._sections = new ParadisAgentIdeSections(workspaceSwitchService, worktreeService, sectionsService, spaceSectionsService, dialogService, hostService, logService);
@@ -893,6 +895,12 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			this._instanceIds.set(launched.instanceId, id);
 			this._recordCreatedTerminal(callerToken, id, true, !request.prompt);
 		}
+		// 終わったらタブを閉じる。指定が無ければ、呼び出し元のタブの決まり（「終わったら閉じる」の定期実行など）を引き継ぐ。
+		// 閉じられるのは、この呼び出し元が作ったこのタブだけ（close_terminal と同じ範囲）
+		const closeWhenDone = request.closeWhenDone ?? this.closeWhenDoneService.isWatched(callerToken);
+		if (closeWhenDone && launched.paneToken !== undefined) {
+			this.closeWhenDoneService.watch(launched.paneToken, `${agent.value.label} (${space.value.name})`);
+		}
 		// allow-any-unicode-next-line
 		this._notifyCreated(localize('paradis.agentIde.notify.launched', "エージェント「{0}」が {1} を起動しました（{2}）。", this._describeCaller(callerToken), agent.value.label, space.value.name));
 		return {
@@ -901,6 +909,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				terminal: id ?? null,
 				space: space.value.space,
 				agent: agent.value.id,
+				close_when_done: closeWhenDone && launched.paneToken !== undefined,
 				...(id === undefined ? { note: 'The agent was started, but Para Code could not assign an id to its terminal. Call list_terminals to find it.' } : {}),
 			},
 		};
