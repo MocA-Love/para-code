@@ -6726,14 +6726,18 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 出てきた許可の画面へ `1` を打つ（画面がその許可の画面だと確かめられたときだけ）。拒否は hook の deny が効く
 		if (token !== undefined && session?.agent === 'antigravity') {
 			const tailer = this.tailers.get(token);
-			if (msg.choice === 'yes' && msg.message === undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
-				&& tailer.approvalInteractions().some(card => card.id === msg.interactionId) && paradisAntigravityApprovalHold.release(token, msg.interactionId)) {
-				// 画面に出るのはコマンドかファイルのパス（説明の toolSummary は出ない）。その先頭の一片で、どの許可の画面かを確かめる
-				const request = tailer.approvalInteractions().find(card => card.id === msg.interactionId)?.request;
-				// パスは agy が実体のパス（macOS の /tmp は /private/tmp）で出すので、最後の名前だけを見る
-				const target = request?.command ?? request?.path?.split(/[\\/]/).filter(part => part.length > 0).pop();
-				const piece = target !== undefined && target.replace(/\s+/g, '').length >= 3 ? target.replace(/\s+/g, '').slice(0, 24) : undefined;
-				this.dispatchInteractionAction(mobileId, msg, { kind: 'approval', id: msg.interactionId }, [PARADIS_ANTIGRAVITY_ALLOW_KEY], undefined, undefined, { agent: 'antigravity', ...(piece !== undefined ? { piece } : {}) });
+			// 画面に出るのはコマンドかファイルのパス（説明の toolSummary は出ない）。その一片で、どの許可の画面かを確かめる。
+			// パスは agy が実体のパス（macOS の /tmp は /private/tmp）で出すので、最後の名前だけを見る。一片が取れなければ
+			// 画面を確かめられないので、今までどおり hook の allow で返す
+			const request = tailer?.approvalInteractions().find(card => card.id === msg.interactionId)?.request;
+			const target = (request?.command ?? request?.path?.split(/[\\/]/).filter(part => part.length > 0).pop())?.replace(/\s+/g, '');
+			const piece = target !== undefined && target.length >= 3 ? target.slice(0, 24) : undefined;
+			if (msg.choice === 'yes' && msg.message === undefined && piece !== undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
+				&& paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId)) {
+				// 打つ用意（持ち主・カード・二重の押下）が整ってから hook を手放す。手放した後に agy が許可の画面を出す
+				if (this.dispatchInteractionAction(mobileId, msg, { kind: 'approval', id: msg.interactionId }, [PARADIS_ANTIGRAVITY_ALLOW_KEY], undefined, undefined, { agent: 'antigravity', piece })) {
+					paradisAntigravityApprovalHold.release(token, msg.interactionId);
+				}
 				return;
 			}
 			const answered = msg.message === undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
@@ -6839,7 +6843,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		questionChecks?: readonly IParadisAgentQuestionKeyCheck[],
 		/** Antigravity CLI の質問の回答で、各キーの直前に前に出ているはずの問い（paradisAntigravityQuestionKeyPlan）。 */
 		antigravityScreens?: readonly IParadisAntigravityQuestionScreen[],
-	): void {
+	): boolean {
 		const token = this.resolveInboundToken(msg.id, msg.token);
 		const tailer = token !== undefined ? this.tailers.get(token) : undefined;
 		const owner = token !== undefined ? this.ownerForPane(msg.id, token) : undefined;
@@ -6852,14 +6856,14 @@ export class ParadisMobileAgentChat extends Disposable {
 			// 選択肢の数だけ増えるため、多問ぶんを見込んだ余裕を持たせている。
 			|| parts.length === 0 || parts.length > 400 || this.pendingActions.has(key) || this.completedActions.has(key)) {
 			this.rejectAction(mobileId, msg, token ?? msg.token, 'stale-interaction', '回答対象の質問または承認要求が変わりました');
-			return;
+			return false;
 		}
 		// 同じ interaction への回答が既にPC側へ渡っている。TUI が消費し損ねてカードが残った場合、
 		// ユーザーは押し直すしかないが、これを stale-interaction と同じ扱いで黙って弾くと
 		// 「押しても何も起きない」ようにしか見えない。状態を区別して伝える。
 		if (this.interactionClaims.has(interactionKey)) {
 			this.rejectAction(mobileId, msg, token, 'interaction-locked', 'PC側で反映を待っています。変わらない場合はPCの画面で確認してください');
-			return;
+			return false;
 		}
 		const timer = this.startActionTimeout(mobileId, msg, token, key, () => this.releaseInteractionClaim(interactionKey, key));
 		this.interactionClaims.set(interactionKey, key);
@@ -6872,6 +6876,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			...(questionChecks !== undefined && questionChecks.length > 0 ? { questionChecks } : {}),
 			...(antigravityScreens !== undefined ? { agent: 'antigravity', antigravityScreens } : {}),
 		})));
+		return true;
 	}
 
 	claimSendMessageAction(mobileId: string, requestId: string, token: string, epoch: string, windowId: number, windowSession: string): 'claimed' | 'stale' | 'expired' {

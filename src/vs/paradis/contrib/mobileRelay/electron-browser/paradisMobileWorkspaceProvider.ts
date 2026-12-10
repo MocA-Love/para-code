@@ -1887,7 +1887,8 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					const kind = typeof msg.interaction === 'object' && msg.interaction !== null ? (msg.interaction as { kind?: unknown }).kind : undefined;
 					const piece = typeof msg.approvalPiece === 'string' && msg.approvalPiece.length <= 500 ? msg.approvalPiece : undefined;
 					const screens = kind === 'question' ? paradisReadAntigravityQuestionScreens(msg.antigravityScreens, msg.parts.length) : undefined;
-					const approval = kind === 'approval' && msg.parts.length === 1 && msg.parts[0] === PARADIS_ANTIGRAVITY_ALLOW_KEY;
+					// 許可はどの許可の画面かを確かめる一片が要る（無ければ打たない）
+					const approval = kind === 'approval' && piece !== undefined && msg.parts.length === 1 && msg.parts[0] === PARADIS_ANTIGRAVITY_ALLOW_KEY;
 					if (!approval && screens === undefined) {
 						result('rejected', 'agent-unsupported', PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE);
 						return;
