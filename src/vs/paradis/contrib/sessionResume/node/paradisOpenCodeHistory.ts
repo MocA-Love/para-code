@@ -159,9 +159,14 @@ export function listOpenCodeSessions(dbPath: string, directories: readonly strin
 	return directories.length === 0 ? Promise.resolve([]) : paradisWithOpenCodeDatabase(dbPath, database => listOpenCodeSessionsIn(database, directories, includeArchived, limit, cli));
 }
 
-function messageParts(id: string, role: 'user' | 'assistant', parts: readonly unknown[], ts?: number): IParadisOpenCodeMessage[] {
-	return parts.flatMap((value, index): IParadisOpenCodeMessage[] => {
+/**
+ * The messages of one OpenCode message's parts. A part without its own ID is named by its position, which is the
+ * `ordinal` for parts read from `session_part` ({@link ordinals}) and the index in `content` otherwise.
+ */
+function messageParts(id: string, role: 'user' | 'assistant', parts: readonly unknown[], ts?: number, ordinals?: readonly number[]): IParadisOpenCodeMessage[] {
+	return parts.flatMap((value, position): IParadisOpenCodeMessage[] => {
 		const part = record(value);
+		const index = ordinals?.[position] ?? position;
 		const type = text(part.type);
 		if ((type === 'text' || type === 'reasoning') && typeof part.text === 'string' && part.text.length > 0) {
 			return [{ id: `${id}:${type}:${text(part.id) || index}`, role, kind: type === 'reasoning' ? 'thinking' : 'message', text: part.text.slice(0, 256 * 1024), ts }];
@@ -176,8 +181,58 @@ function messageParts(id: string, role: 'user' | 'assistant', parts: readonly un
 	});
 }
 
-/** Stable message/part IDs allow the mobile tailer to reconcile polling without duplicating text. */
-export function readOpenCodeMessagesIn(database: DatabaseSync, sessionId: string, limit = 400, direction: 'asc' | 'desc' = 'desc'): readonly IParadisOpenCodeMessage[] {
+/** The columns of `session_part` that {@link sessionPartsOf} reads. */
+const SESSION_PART_COLUMNS = ['message_id', 'session_id', 'ordinal', 'type', 'data'];
+/** Message IDs per query, well under SQLite's limit of bound parameters. */
+const SESSION_PARTS_BATCH = 500;
+
+/** How much of each message {@link readOpenCodeMessagesIn} reads. */
+export interface IParadisOpenCodeReadOptions {
+	/**
+	 * Read the output of tool parts (default `true`). Callers that show only the text, or search it, pass `false`: a tool
+	 * part keeps its name and status but OpenCode 2.4+ does not hand its input and output (the whole file of a `read`) to
+	 * Para Code at all.
+	 */
+	readonly toolOutput?: boolean;
+}
+
+/** One part read from `session_part`, with its position in the message. */
+interface ISessionPart {
+	readonly ordinal: number;
+	readonly part: Record<string, unknown>;
+}
+
+/**
+ * The parts OpenCode 2.4+ keeps in `session_part` for each of `messageIds`, in `ordinal` order. A part without its own
+ * ID gets the same stable ID (`<message>:<type>:<ordinal>`) as when the parts sat in the message's `content`. Rows whose
+ * `data` is not a JSON object, or whose `ordinal` is not a number, are skipped.
+ */
+function sessionPartsOf(database: DatabaseSync, sessionId: string, messageIds: readonly string[], toolOutput: boolean): ReadonlyMap<string, readonly ISessionPart[]> {
+	const result = new Map<string, ISessionPart[]>();
+	if (messageIds.length === 0 || !hasTable(database, 'session_part')) { return result; }
+	const columns = new Set(database.prepare('PRAGMA table_info(session_part)').all().map(row => text(row.name)));
+	if (!SESSION_PART_COLUMNS.every(column => columns.has(column))) { return result; }
+	// ツールの入力と出力を使わない呼び出しでは、SQL の中で名前と状態だけにする（`read` の部品はファイルを丸ごと持つ）
+	const data = toolOutput ? 'data'
+		: `CASE WHEN type = 'tool' AND json_valid(data) THEN json_object('type', 'tool', 'id', json_extract(data, '$.id'), 'name', json_extract(data, '$.name'), 'state', json_object('status', json_extract(data, '$.state.status'))) ELSE data END`;
+	for (let offset = 0; offset < messageIds.length; offset += SESSION_PARTS_BATCH) {
+		const batch = messageIds.slice(offset, offset + SESSION_PARTS_BATCH);
+		for (const row of database.prepare(`SELECT message_id, ordinal, type, ${data} AS data FROM session_part WHERE session_id = ? AND message_id IN (${batch.map(() => '?').join(',')}) ORDER BY message_id, ordinal`).all(sessionId, ...batch)) {
+			const decoded = decode(row.data);
+			if (Object.keys(decoded).length === 0 || typeof row.ordinal !== 'number') { continue; }
+			// 種類は `data` に無ければ表の `type` 列で補う
+			const part = typeof decoded.type === 'string' ? decoded : { ...decoded, type: text(row.type) };
+			const messageId = text(row.message_id);
+			const list = result.get(messageId) ?? [];
+			list.push({ ordinal: row.ordinal, part });
+			result.set(messageId, list);
+		}
+	}
+	return result;
+}
+
+/** Messages with stable message/part IDs, so a caller that reads again can match them without duplicating text. */
+export function readOpenCodeMessagesIn(database: DatabaseSync, sessionId: string, limit = 400, direction: 'asc' | 'desc' = 'desc', options?: IParadisOpenCodeReadOptions): readonly IParadisOpenCodeMessage[] {
 	if (!/^ses_[A-Za-z0-9_-]+$/.test(sessionId)) { throw new Error('Invalid OpenCode session id.'); }
 	const count = Math.max(1, Math.min(2000, limit));
 	const order = direction === 'asc' ? 'ASC' : 'DESC';
@@ -188,11 +243,16 @@ export function readOpenCodeMessagesIn(database: DatabaseSync, sessionId: string
 	if (inSessionMessages) {
 		const rows = database.prepare(`SELECT id, type, data, time_created FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq ${order} LIMIT ?`).all(sessionId, count);
 		if (direction === 'desc') { rows.reverse(); }
-		return rows.flatMap((row): IParadisOpenCodeMessage[] => {
-			const data = decode(row.data);
-			const ts = timestamp(row.time_created);
-			if (row.type === 'user') { return text(data.text) ? [{ id: text(row.id), role: 'user', kind: 'message', text: text(data.text).slice(0, 256 * 1024), ts }] : []; }
-			return row.type === 'assistant' && Array.isArray(data.content) ? messageParts(text(row.id), 'assistant', data.content, ts) : [];
+		const decoded = rows.map(row => ({ id: text(row.id), type: row.type, data: decode(row.data), ts: timestamp(row.time_created) }));
+		// 本家 2.4 以降は返答の部品を `session_part` へ分け、`content` を空の配列で残す。部品を持たない返答だけ部品を引く
+		// （2.3 までの行は `content` に部品を持つのでそのまま読む）。
+		const separated = sessionPartsOf(database, sessionId, decoded.filter(row => row.type === 'assistant' && (!Array.isArray(row.data.content) || row.data.content.length === 0)).map(row => row.id), options?.toolOutput !== false);
+		return decoded.flatMap((row): IParadisOpenCodeMessage[] => {
+			const { data, ts } = row;
+			if (row.type === 'user') { return text(data.text) ? [{ id: row.id, role: 'user', kind: 'message', text: text(data.text).slice(0, 256 * 1024), ts }] : []; }
+			const parts = separated.get(row.id);
+			if (parts !== undefined) { return messageParts(row.id, 'assistant', parts.map(entry => entry.part), ts, parts.map(entry => entry.ordinal)); }
+			return row.type === 'assistant' && Array.isArray(data.content) ? messageParts(row.id, 'assistant', data.content, ts) : [];
 		});
 	}
 	if (!hasTable(database, 'message') || !hasTable(database, 'part')) { return []; }
@@ -214,7 +274,7 @@ export function readOpenCodeMessagesIn(database: DatabaseSync, sessionId: string
 }
 
 /** {@link readOpenCodeMessagesIn} on a database file. */
-export async function readOpenCodeMessages(dbPath: string, sessionId: string, limit = 400, direction: 'asc' | 'desc' = 'desc'): Promise<readonly IParadisOpenCodeMessage[]> {
+export async function readOpenCodeMessages(dbPath: string, sessionId: string, limit = 400, direction: 'asc' | 'desc' = 'desc', options?: IParadisOpenCodeReadOptions): Promise<readonly IParadisOpenCodeMessage[]> {
 	if (!/^ses_[A-Za-z0-9_-]+$/.test(sessionId)) { throw new Error('Invalid OpenCode session id.'); }
-	return paradisWithOpenCodeDatabase(dbPath, database => readOpenCodeMessagesIn(database, sessionId, limit, direction));
+	return paradisWithOpenCodeDatabase(dbPath, database => readOpenCodeMessagesIn(database, sessionId, limit, direction, options));
 }
