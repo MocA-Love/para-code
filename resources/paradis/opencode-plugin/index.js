@@ -204,6 +204,10 @@ export class ParaCodeOpenCodeBridge {
 		/** Pending permission (`per_…`) and question (`frm_…`) requests: their session and, for questions, the form. */
 		this.permissions = new Map();
 		this.forms = new Map();
+		/** The model of the current request of the pane's session (`{ id, providerID, variant }`). */
+		this.model = undefined;
+		/** Context limits by `providerID/modelID` (undefined when OpenCode does not know the model). */
+		this.limits = new Map();
 		this.timer = undefined;
 		this.polling = false;
 		this.disposed = false;
@@ -298,6 +302,31 @@ export class ParaCodeOpenCodeBridge {
 				}
 				return;
 			}
+			case 'session.step.started': {
+				if (data.sessionID === this.sessionId && record(data.model).id !== undefined) {
+					this.model = record(data.model);
+				}
+				return;
+			}
+			case 'session.step.ended': {
+				if (data.sessionID !== this.sessionId || typeof data.assistantMessageID !== 'string') {
+					return;
+				}
+				const tokens = record(data.tokens);
+				const cache = record(tokens.cache);
+				const model = this.model;
+				const window = model !== undefined ? await this.contextLimit(text(model.providerID), text(model.id)) : undefined;
+				await this.hook('OpenCodeStatus', this.sessionId, {
+					opencode_status: {
+						...(model !== undefined ? { model: text(model.id), ...(model.variant ? { variant: text(model.variant) } : {}) } : {}),
+						step: {
+							id: data.assistantMessageID, at: typeof event.created === 'number' ? event.created : Date.now(),
+							input: tokens.input, cacheRead: cache.read, cacheWrite: cache.write, ...(window !== undefined ? { window } : {}),
+						},
+					},
+				});
+				return;
+			}
 			case 'session.execution.succeeded':
 			case 'session.execution.failed':
 			case 'session.execution.interrupted': {
@@ -350,6 +379,26 @@ export class ParaCodeOpenCodeBridge {
 				await this.end();
 				return;
 		}
+	}
+
+	/** The context limit of a model, from OpenCode's model list (looked up once per model). */
+	async contextLimit(providerID, modelID) {
+		const key = `${providerID}/${modelID}`;
+		if (this.limits.has(key)) {
+			return this.limits.get(key);
+		}
+		let limit;
+		try {
+			const listed = await withTimeout(Promise.resolve(this.ctx.model?.list?.()), OPERATION_TIMEOUT_MS);
+			const models = Array.isArray(listed) ? listed : Array.isArray(record(listed).data) ? record(listed).data : [];
+			const found = models.map(record).find(item => item.providerID === providerID && (item.id === modelID || item.modelID === modelID));
+			const context = record(found?.limit).context;
+			limit = typeof context === 'number' && Number.isFinite(context) && context > 0 ? context : undefined;
+		} catch {
+			limit = undefined;
+		}
+		this.limits.set(key, limit);
+		return limit;
 	}
 
 	startPolling() {
