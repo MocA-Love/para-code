@@ -63,6 +63,7 @@ function demoWorkspace(): WorkspaceState {
 			// エージェントが動き出す前の Bot のペイン（PC は会話のペインならこの段階でも botId を付ける）
 			{ ...terminal(10, 'demo-bot-review', 'レビュー係', 'ws-para', undefined, false), botId: 'bot-review' },
 			terminal(11, 'demo-agy', 'Antigravity の調査', 'ws-web', 'done'),
+			terminal(12, 'demo-opencode', 'OpenCode の作業', 'ws-web', 'done'),
 		],
 		// セクションのグループ（state.sections.v1）、Bot の節（bots.page.v1）と様子（bots.status.v1）・定期実行（bots.runs.v1）・会話タブ（bots.chat.v1）とそのカード（bots.chat.cards.v1）、要対応の台帳（human-ask.v1）を見るための広告だけ
 		// 会話の状態（agent.session-status.v1）はセッションの輪を出すため
@@ -116,6 +117,11 @@ function demoChats(): Map<string, AgentChatState> {
 			{ rev: 1, role: 'user', kind: 'text', text: 'ログイン画面の不具合を調べて', ts: now - 300_000 },
 			{ rev: 2, role: 'assistant', kind: 'text', text: '原因はセッションの期限切れの扱いでした。直し方を 2 つ挙げます。', ts: now - 240_000 },
 		], { sessionStatus: { agent: 'antigravity', cache: { requests: 4, hits: 2, misses: 0, expected: 0, cold: 2, hitRatio: 0.893 }, context: { tokens: 324_375, source: 'transcript' } } })],
+		// 本家 OpenCode の会話の状態（PC のプラグインが手順ごとに知らせる。キャッシュの期限は無い）
+		['demo-opencode', chat('opencode', [
+			{ rev: 1, role: 'user', kind: 'text', text: 'notes.txt に何が書いてあるか教えて', ts: now - 200_000 },
+			{ rev: 2, role: 'assistant', kind: 'text', text: 'notes.txt には「hello world」と書かれています。', ts: now - 190_000 },
+		], { info: { model: 'big-pickle' } as AgentChatState['info'], sessionStatus: { agent: 'opencode', cache: { requests: 3, hits: 2, misses: 0, expected: 0, cold: 1, hitRatio: 0.871 }, context: { tokens: 48_937, window: 200_000, percent: 24, source: 'transcript' } } })],
 		['demo-types', chat('codex', [
 			{ rev: 1, role: 'user', kind: 'text', text: '型エラーを直して', ts: now - 120_000 },
 			{ rev: 2, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'pnpm tsc --noEmit', ts: now - 100_000 },
