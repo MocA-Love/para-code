@@ -70,9 +70,13 @@ for argument in "$@"; do
 			;;
 		-*)
 			;;
+		upgrade|update|uninstall|acp|api|debug|auth|mcp|plugin|models|stats|mini|run|session|service|reload|machine|pair|serve|help)
+			# OpenCode 2.5's subcommands, even when a folder of the same name exists here
+			delegate "$@"
+			;;
 		*)
 			# OpenCode's only positional for the TUI is the directory to open. Anything else is a subcommand
-			# (run, serve, session, ...) and is delegated unchanged.
+			# (a newer one than the list above) and is delegated unchanged.
 			if [ ! -d "$argument" ]; then
 				delegate "$@"
 			fi
@@ -85,7 +89,13 @@ if ! PATH=$clean_path "$real_opencode" --help </dev/null 2>&1 | grep -q -e '--st
 	delegate "$@"
 fi
 
-# The plugin folder as a JSON string (escape backslashes and double quotes).
+# The plugin folder as a JSON string (escape backslashes and double quotes). A folder with control characters
+# cannot be written that way: run OpenCode as typed.
+case "$plugin_dir" in
+	*[[:cntrl:]]*)
+		delegate "$@"
+		;;
+esac
 plugin_json=$(printf '%s' "$plugin_dir" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
 OPENCODE_CONFIG_CONTENT="{\"plugins\":[\"$plugin_json\"]}"
 export OPENCODE_CONFIG_CONTENT

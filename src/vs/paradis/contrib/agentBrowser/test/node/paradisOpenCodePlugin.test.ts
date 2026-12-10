@@ -160,6 +160,49 @@ suite('ParadisOpenCodePlugin', () => {
 		});
 	});
 
+	test('announces the session again when Para Code was not reachable', async () => {
+		const plugin = await loadPlugin();
+		const posted: string[] = [];
+		let reachable = false;
+		const bridge = new plugin.ParaCodeOpenCodeBridge({ session: { get: async () => ({}) } }, {
+			pid: 4242, dbPath: '/db/opencode.db', cwd: '/project', openDatabase: () => memoryDatabase(),
+			transport: async (path: string) => {
+				posted.push(`${reachable ? 'up' : 'down'} ${path.split('?')[0]}${path.includes('event=') ? ` ${path.split('event=')[1].split('&')[0]}` : ''}`);
+				return reachable ? { status: 200, json: path.startsWith('/opencode-bridge/poll') ? { requests: [] } : { ok: false, reason: 'ignored event' } } : undefined;
+			},
+		});
+		await bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'Hi' } } } });
+		reachable = true;
+		await bridge.poll();
+		Reflect.set(bridge, 'announcedAt', 0);
+		await bridge.poll();
+		await bridge.poll();
+		await bridge.end();
+		assert.deepStrictEqual(posted, [
+			'down /agent-hook SessionStart', 'down /agent-hook UserPromptSubmit',
+			'up /agent-hook SessionStart', 'up /opencode-bridge/poll', 'up /agent-hook SessionEnd',
+		]);
+	});
+
+	test('keeps the newest messages that fit in one bridge result, with tool text cut short', async () => {
+		const plugin = await loadPlugin() as IPluginModule & { readMessages(database: IQueryable, sessionId: string): { id: string; tool?: { input?: string; output?: string } }[] };
+		const database = memoryDatabase();
+		database.exec(`CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
+			CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT);`);
+		const big = 'x'.repeat(200 * 1024);
+		for (let index = 0; index < 60; index++) {
+			database.exec(`INSERT INTO session_message VALUES ('msg_${index}', 'ses_root', 'assistant', ${index}, ${index}, '{"content":[]}')`);
+			database.exec(`INSERT INTO session_part VALUES ('msg_${index}', 'ses_root', 0, 'tool', '${JSON.stringify({ type: 'tool', id: `call_${index}`, name: 'read', state: { status: 'completed', input: { path: big }, content: [{ type: 'text', text: big }] } })}')`);
+		}
+		const messages = plugin.readMessages(database, 'ses_root');
+		assert.deepStrictEqual({
+			under: Buffer.byteLength(JSON.stringify(messages)) <= 1_536 * 1024,
+			newest: messages.at(-1)?.id,
+			dropped: messages.length < 60,
+			cut: [messages[0].tool?.input?.length, messages[0].tool?.output?.length],
+		}, { under: true, newest: 'msg_59:tool:call_59', dropped: true, cut: [32 * 1024, 32 * 1024] });
+	});
+
 	test('does not register when Para Code refuses the hook or takes it as a nested agent', async () => {
 		const plugin = await loadPlugin();
 		const posted: string[][] = [];

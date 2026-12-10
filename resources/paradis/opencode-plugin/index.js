@@ -26,6 +26,16 @@ const PANE_TOKEN_ENV = 'PARA_CODE_TERMINAL_PANE_ID';
 const PORT_FILE_ENV = 'PARA_CODE_MCP_PORT_FILE';
 const POLL_INTERVAL_MS = 400;
 const REQUEST_TIMEOUT_MS = 3_000;
+/** How long OpenCode waits for the last hook when it shuts down. */
+const END_TIMEOUT_MS = 500;
+/** How long one request from Para Code may run in OpenCode before it is answered as failed. */
+const OPERATION_TIMEOUT_MS = 10_000;
+/** How often a session Para Code does not know (yet) is announced again (Para Code restarted, or was not reachable). */
+const REANNOUNCE_INTERVAL_MS = 5_000;
+/** Para Code refuses bridge results over 2 MiB; the message history stays under this. */
+const MAX_HISTORY_BYTES = 1_536 * 1024;
+/** Tool input and output in the history (the chat view shows the start). */
+const MAX_TOOL_TEXT = 32 * 1024;
 const MAX_MESSAGES = 400;
 const MAX_TEXT = 256 * 1024;
 /** Channels whose database is `opencode.db` (OpenCode 2.5: the database name follows the release channel otherwise). */
@@ -113,7 +123,8 @@ function messageParts(id, parts, ordinals, ts) {
 			const state = record(part.state);
 			const output = Array.isArray(state.content) ? state.content.map(item => text(record(item).text)).filter(Boolean).join('\n') : text(state.output) || text(state.error);
 			const name = text(part.name) || text(part.tool);
-			return [{ id: `${id}:tool:${text(part.id) || text(part.callID) || index}`, role: 'assistant', kind: 'tool', text: name, tool: { name, ...(state.input !== undefined ? { input: state.input } : {}), output: output.slice(0, MAX_TEXT), status: text(state.status) }, ...(ts !== undefined ? { ts } : {}) }];
+			const input = state.input === undefined ? undefined : typeof state.input === 'string' ? state.input : JSON.stringify(state.input);
+			return [{ id: `${id}:tool:${text(part.id) || text(part.callID) || index}`, role: 'assistant', kind: 'tool', text: name, tool: { name, ...(input !== undefined ? { input: input.slice(0, MAX_TOOL_TEXT) } : {}), output: output.slice(0, MAX_TOOL_TEXT), status: text(state.status) }, ...(ts !== undefined ? { ts } : {}) }];
 		}
 		return [];
 	});
@@ -147,7 +158,7 @@ export function readMessages(database, sessionId) {
 			parts.set(row.message_id, list);
 		}
 	}
-	return decoded.flatMap(row => {
+	const messages = decoded.flatMap(row => {
 		if (row.type === 'user') {
 			return text(row.data.text) ? [{ id: row.id, role: 'user', kind: 'message', text: text(row.data.text).slice(0, MAX_TEXT), ...(row.ts !== undefined ? { ts: row.ts } : {}) }] : [];
 		}
@@ -157,6 +168,17 @@ export function readMessages(database, sessionId) {
 		}
 		return Array.isArray(row.data.content) ? messageParts(row.id, row.data.content.map(record), undefined, row.ts) : [];
 	});
+	// Keep the newest messages that fit in one bridge result
+	let bytes = 0;
+	let start = messages.length;
+	while (start > 0) {
+		bytes += Buffer.byteLength(JSON.stringify(messages[start - 1]));
+		if (bytes > MAX_HISTORY_BYTES) {
+			break;
+		}
+		start--;
+	}
+	return messages.slice(start);
 }
 
 /**
@@ -174,6 +196,9 @@ export class ParaCodeOpenCodeBridge {
 		/** The root session Para Code knows this pane by (the last one the user worked in). */
 		this.sessionId = undefined;
 		this.registered = false;
+		/** Bumped on every announcement, so a late answer about an older one cannot change `registered`. */
+		this.generation = 0;
+		this.announcedAt = 0;
 		/** Root session of each session seen (a subagent's session reports on its root). */
 		this.roots = new Map();
 		/** Pending permission (`per_…`) and question (`frm_…`) requests: their session and, for questions, the form. */
@@ -226,17 +251,27 @@ export class ParaCodeOpenCodeBridge {
 		if (this.sessionId === sessionId && this.registered) {
 			return;
 		}
+		if (this.sessionId !== sessionId) {
+			// Requests of the previous conversation are no longer the pane's
+			this.permissions.clear();
+			this.forms.clear();
+		}
 		this.sessionId = sessionId;
+		this.registered = false;
+		const generation = ++this.generation;
+		this.announcedAt = Date.now();
+		// Poll even before Para Code answers: an unanswered announcement is repeated from the poll loop
+		this.startPolling();
 		const response = await this.hook('SessionStart', sessionId, { source: 'startup' });
+		if (generation !== this.generation) {
+			return;
+		}
 		// Para Code registers the session and answers `{ ok: false, reason: 'ignored event' }` (SessionStart changes no
 		// status). A hook it refused (another reason) or did not take as this pane's own (`nested` under another agent,
 		// `background`) registers nothing.
 		const answer = record(response?.json);
 		this.registered = response !== undefined && response.status >= 200 && response.status < 300
 			&& (answer.ok === true || answer.reason === 'ignored event') && answer.nested !== true && answer.background !== true;
-		if (this.registered) {
-			this.startPolling();
-		}
 	}
 
 	async onEvent(event) {
@@ -326,7 +361,15 @@ export class ParaCodeOpenCodeBridge {
 	}
 
 	async poll() {
-		if (this.polling || this.sessionId === undefined || !this.registered) {
+		if (this.polling || this.sessionId === undefined) {
+			return;
+		}
+		if (!this.registered) {
+			// Para Code restarted (new port) or was not reachable: announce the session again now and then
+			if (Date.now() - this.announcedAt >= REANNOUNCE_INTERVAL_MS) {
+				this.polling = true;
+				try { await this.adopt(this.sessionId); } catch { } finally { this.polling = false; }
+			}
 			return;
 		}
 		this.polling = true;
@@ -335,8 +378,8 @@ export class ParaCodeOpenCodeBridge {
 			const query = `?session_id=${encodeURIComponent(sessionId)}&pid=${this.pid}`;
 			const response = await this.transport(`/opencode-bridge/poll${query}`, { session_id: sessionId });
 			if (response === undefined || response.status !== 200) {
-				// Para Code no longer knows this session (it ended, or Para Code restarted): register again on the next turn.
-				if (response !== undefined && (response.status === 403 || response.status === 404 || response.status === 409)) {
+				// Para Code is not reachable (it restarted on another port) or no longer knows this session: announce it again
+				if (response === undefined || response.status === 403 || response.status === 404 || response.status === 409) {
 					this.registered = false;
 				}
 				return;
@@ -350,7 +393,7 @@ export class ParaCodeOpenCodeBridge {
 				let ok = false;
 				let value;
 				try {
-					value = await this.perform(text(item.operation), record(item.input), sessionId);
+					value = await withTimeout(this.perform(text(item.operation), record(item.input), sessionId), OPERATION_TIMEOUT_MS);
 					ok = true;
 				} catch {
 					value = undefined;
@@ -400,7 +443,7 @@ export class ParaCodeOpenCodeBridge {
 				return commands.map(record).filter(command => typeof command.name === 'string').map(command => ({ name: command.name, description: text(command.description), source: 'built-in' }));
 			}
 			case 'readMessages': {
-				const database = this.openDatabase(this.dbPath);
+				const database = await this.openDatabase(this.dbPath);
 				try {
 					return readMessages(database, sessionId);
 				} finally {
@@ -422,13 +465,26 @@ export class ParaCodeOpenCodeBridge {
 			this.timer = undefined;
 		}
 		if (this.sessionId !== undefined && this.registered) {
-			await this.hook('SessionEnd', this.sessionId);
+			await withTimeout(this.hook('SessionEnd', this.sessionId), END_TIMEOUT_MS).catch(() => undefined);
 		}
 	}
 }
 
-function httpTransport(port, token) {
+function withTimeout(promise, ms) {
+	let timer;
+	return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Posts to Para Code's local gateway. The port is read from the port file on every call: Para Code writes a new one
+ * when it restarts, and a request to the old port must not carry the pane token to whoever listens there now.
+ */
+function httpTransport(portFile, token) {
 	return async (path, body) => {
+		const port = readPort(portFile);
+		if (port === undefined) {
+			return undefined;
+		}
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 		try {
@@ -441,6 +497,8 @@ function httpTransport(port, token) {
 			let json;
 			try { json = await response.json(); } catch { json = undefined; }
 			return { status: response.status, json };
+		} catch {
+			return undefined;
 		} finally {
 			clearTimeout(timer);
 		}
@@ -457,18 +515,16 @@ export default {
 		if (!token || !portFile || !process.argv.includes('--stdio') || !Number.isInteger(process.ppid) || process.ppid < 2) {
 			return;
 		}
-		const port = readPort(portFile);
-		if (port === undefined) {
-			return;
-		}
-		const { Database } = await import('bun:sqlite');
 		const bridge = new ParaCodeOpenCodeBridge(ctx, {
-			transport: httpTransport(port, token),
+			transport: httpTransport(portFile, token),
 			// The hook names the TUI (this server's parent): Para Code checks that it runs in the pane.
 			pid: process.ppid,
 			dbPath: openCodeDatabasePath(process.env, ctx.app?.channel),
 			cwd: text(ctx.location?.directory) || process.cwd(),
-			openDatabase: path => new Database(path, { readonly: true }),
+			openDatabase: async path => {
+				const { Database } = await import('bun:sqlite');
+				return new Database(path, { readonly: true });
+			},
 		});
 		let stopped = false;
 		void (async () => {
