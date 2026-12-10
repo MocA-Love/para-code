@@ -8609,7 +8609,8 @@ export class ParadisMobileAgentChat extends Disposable {
 			...(lastMessage !== undefined ? { lastMessage } : {}),
 			...(interaction !== undefined ? { interaction } : {}),
 			...(promptCache !== undefined ? { promptCache } : {}),
-			...(context !== undefined ? { context: { ...(context.tokens !== undefined ? { tokens: context.tokens } : {}), window: context.window, percent: context.percent, source: context.source } } : {}),
+			// 窓の分からない種類（Antigravity CLI）の使用量は、使用率の輪に出せないので載せない
+			...(context?.window !== undefined && context.percent !== undefined ? { context: { ...(context.tokens !== undefined ? { tokens: context.tokens } : {}), window: context.window, percent: context.percent, source: context.source } } : {}),
 			...(cacheSummary !== undefined ? { cacheSummary } : {}),
 			...(model !== undefined ? { model } : {}),
 		};
@@ -11478,7 +11479,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * 変わったときだけ載せる。時刻は PC の時計（SSH の写しは接続先の時計）で、送信時刻 `sessionStatusAt` を添える。
 	 */
 	private sessionStatusField(token: string, tailer: TranscriptTailer, full: boolean): { sessionStatus?: IParadisAgentSessionStatus; sessionStatusAt?: number } {
-		// Antigravity CLI の記録からはキャッシュ・コンテキストの数を出せない（アプリも知らない種別の状態は捨てる）
+		// 種類の記述で配らないと決めた種類は載せない（古いアプリは知らない種別の状態を捨てる）
 		if (paradisAgentDescriptor(tailer.agent)?.features.sessionStatus === false) {
 			return {};
 		}

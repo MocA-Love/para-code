@@ -55,6 +55,29 @@ describe('agentSessionStatus', () => {
 		]);
 	});
 
+	it('reads an Antigravity CLI status: the cache counts and the context as tokens only, with no window to draw the arc from', () => {
+		const antigravity = parseAgentSessionStatus({ agent: 'antigravity', cache: { requests: 4, hits: 2, misses: 0, expected: 0, cold: 2, hitRatio: 0.893 }, context: { tokens: 324_375, source: 'transcript' } });
+		expect({
+			parsed: antigravity,
+			// 窓と率のどちらかだけ・使用量も無い形は読まない
+			halves: [
+				parseAgentSessionStatus({ agent: 'antigravity', context: { tokens: 1_000, window: 1_000_000 } }),
+				parseAgentSessionStatus({ agent: 'antigravity', context: { percent: 3 } }),
+			],
+			cacheTime: cacheTimeValue(cacheTimeState(antigravity, NOW, false)),
+			hitMiss: hitMissValue(antigravity),
+			context: contextValue(antigravity),
+			ring: sessionRingModel(antigravity, [], [], NOW, false),
+		}).toEqual({
+			parsed: { agent: 'antigravity', cache: { requests: 4, hits: 2, misses: 0, expected: 0, cold: 2, hitRatio: 0.893 }, context: { tokens: 324_375, source: 'transcript' } },
+			halves: [{ agent: 'antigravity' }, { agent: 'antigravity' }],
+			cacheTime: { text: 'Antigravity では取れません', dim: true },
+			hitMiss: { text: 'hit 89% · ミス 0 回' },
+			context: { text: '324.4K（上限は取れません）' },
+			ring: { percent: 0, arcTone: 'idle', dot: undefined, running: 0, accessibilityLabel: 'セッションの状態。コンテキスト 324.4K トークン。押すと開きます' },
+		});
+	});
+
 	it('moves the expiry onto the phone clock by the difference from the send time', () => {
 		expect(localizeAgentSessionStatus(claude, NOW - 5_000, NOW).cache?.expiresAt).toBe(NOW + 39 * 60_000 + 5_000);
 		expect(localizeAgentSessionStatus(claude, undefined, NOW)).toBe(claude);

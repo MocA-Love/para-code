@@ -14,7 +14,8 @@ import type { ParadisAgentKind } from './paradisAgentDescriptor.js';
  * - キャッシュの hit / miss: Claude Code 2.1.291 の `cn.record`（プロンプトキャッシュの台帳）と同じ式を、transcript
  *   （Codex は rollout の `token_count`）の usage に当てる。{@link ParadisPromptCacheLedger}
  * - コンテキストの使用率: 同梱の Claude Mod の `session.measure` があればそれ、無ければ最後のリクエストの入力の合計と
- *   モデルのコンテキストの大きさ（Codex は `model_context_window`）
+ *   モデルのコンテキストの大きさ（Codex は `model_context_window`）。Antigravity CLI は記録にモデルの大きさが無いので、
+ *   使用量（最後のリクエストの入力の合計）だけを送る
  * - キャッシュの残り時間: 呼び出し側が既存の `promptCache`（paradisAgentInsights.ts）から期限の時刻を渡す
  *
  * 読み取りは行ごとに {@link ParadisAgentSessionStatusTracker.observe} へ渡すだけで、ファイルも時計も触らない。
@@ -168,9 +169,9 @@ export class ParadisPromptCacheLedger {
 	}
 }
 
-/** Whether the agent's records carry no cache lifetime (Codex, OpenCode): a request that reads less is not counted as a miss after a compaction. */
+/** Whether the agent's records carry no cache lifetime (Codex, OpenCode, Antigravity CLI): a request that reads less is not counted as a miss after a compaction. */
 function ttlUnknown(agent: ParadisAgentKind): boolean {
-	return agent === 'codex' || agent === 'opencode';
+	return agent === 'codex' || agent === 'opencode' || agent === 'antigravity';
 }
 
 function total(request: IParadisPromptCacheRequest): number {
@@ -249,9 +250,31 @@ export function paradisReadCodexTokenCount(line: Readonly<Record<string, unknown
 	};
 }
 
-/** 圧縮の区切り（Claude の `compact_boundary`、Codex の `compacted` / `context_compacted`）なら、その時刻。 */
+/**
+ * Antigravity CLI の記録（`transcript_full.jsonl`）の 1 行がモデルの応答（`PLANNER_RESPONSE`）なら、そのリクエスト。
+ * `input_tokens` はキャッシュから読んだ分を含まない（Gemini API の `promptTokenCount` − `cachedContentTokenCount`）、
+ * `cache_read_tokens` はキャッシュから読んだ分、`output_tokens` は出力と思考の合計（agy 1.5.28 を Gemini API の
+ * スタブに向けて実測、2026-12-10）。キャッシュは Gemini の暗黙のキャッシュで、書いた量と期限は記録に無い。
+ */
+function paradisReadAntigravityTokenRequest(line: Readonly<Record<string, unknown>>): IParadisPromptCacheRequest | undefined {
+	if (line.type !== 'PLANNER_RESPONSE' || typeof line.input_tokens !== 'number') {
+		return undefined;
+	}
+	const at = typeof line.created_at === 'string' ? Date.parse(line.created_at) : NaN;
+	const request = { at, inputTokens: count(line.input_tokens), cacheReadTokens: count(line.cache_read_tokens), cacheCreationTokens: 0, ttl: undefined };
+	return Number.isFinite(at) && total(request) > 0 ? request : undefined;
+}
+
+/**
+ * 圧縮の区切り（Claude の `compact_boundary`、Codex の `compacted` / `context_compacted`、Antigravity CLI の `CHECKPOINT`）なら、
+ * その時刻。
+ */
 export function paradisReadCompactionNotice(line: Readonly<Record<string, unknown>>): number | undefined {
 	const payload = rec(line.payload);
+	if (line.type === 'CHECKPOINT') {
+		const at = typeof line.created_at === 'string' ? Date.parse(line.created_at) : NaN;
+		return Number.isFinite(at) ? at : undefined;
+	}
 	const isNotice = (line.type === 'system' && line.subtype === 'compact_boundary')
 		|| line.type === 'compacted'
 		|| (line.type === 'event_msg' && payload?.type === 'context_compacted');
@@ -319,9 +342,10 @@ export interface IParadisAgentCacheStatus {
 export interface IParadisAgentContextStatus {
 	/** 最後のリクエストの入力（Codex は TUI と同じ数え方の使用量）。 */
 	readonly tokens?: number;
-	readonly window: number;
-	/** 0〜100 の整数。 */
-	readonly percent: number;
+	/** モデルのコンテキストの大きさ。分からない種類（Antigravity CLI）では省き、`tokens` だけを送る。 */
+	readonly window?: number;
+	/** 0〜100 の整数。`window` が無ければ省く。 */
+	readonly percent?: number;
 	/** `mod`: Claude Mod の `session.measure`、`transcript`: transcript / rollout の usage。 */
 	readonly source: 'mod' | 'transcript';
 }
@@ -431,9 +455,12 @@ export class ParadisAgentSessionStatusTracker {
 			this.ledger.expectDrop(notice);
 			return false;
 		}
-		// Antigravity CLI の記録にはキャッシュの数が無い（入出力のトークン数だけ）。数えない。OpenCode は observeOpenCodeStep で数える
-		if (this.agent === 'antigravity' || this.agent === 'opencode') {
+		// OpenCode は observeOpenCodeStep で数える
+		if (this.agent === 'opencode') {
 			return false;
+		}
+		if (this.agent === 'antigravity') {
+			return this.observeAntigravity(line);
 		}
 		return this.agent === 'claude' ? this.observeClaude(line) : this.observeCodex(line);
 	}
@@ -456,6 +483,16 @@ export class ParadisAgentSessionStatusTracker {
 		const before = this.ledger.clone();
 		this.ledger.record(request);
 		this.lastMessage = messageId !== undefined ? { id: messageId, request, before } : undefined;
+		return true;
+	}
+
+	private observeAntigravity(line: Readonly<Record<string, unknown>>): boolean {
+		const request = paradisReadAntigravityTokenRequest(line);
+		if (request === undefined) {
+			return false;
+		}
+		this.restartIfCrossed(request.at);
+		this.ledger.record(request);
 		return true;
 	}
 
@@ -531,6 +568,9 @@ export class ParadisAgentSessionStatusTracker {
 			return undefined;
 		}
 		const tokens = total(last);
+		if (this.agent === 'antigravity') {
+			return { tokens, source: 'transcript' };
+		}
 		const window = paradisClaudeContextWindow(model, tokens);
 		return { tokens, window, percent: clampPercent(tokens / window * 100), source: 'transcript' };
 	}

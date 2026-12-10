@@ -42,14 +42,15 @@ export interface AgentCacheStatus {
 
 export interface AgentContextStatus {
 	tokens?: number;
-	window: number;
-	/** 0〜100。 */
-	percent: number;
+	/** モデルのコンテキストの大きさ。PC が分からない種類（Antigravity CLI）では無く、`tokens` だけが届く。 */
+	window?: number;
+	/** 0〜100。`window` が無ければ無い。 */
+	percent?: number;
 	source: 'mod' | 'transcript';
 }
 
 export interface AgentSessionStatus {
-	agent: 'claude' | 'codex' | 'opencode';
+	agent: 'claude' | 'codex' | 'opencode' | 'antigravity';
 	cache?: AgentCacheStatus;
 	context?: AgentContextStatus;
 }
@@ -85,22 +86,27 @@ function parseCache(value: unknown): AgentCacheStatus | undefined {
 
 function parseContext(value: unknown): AgentContextStatus | undefined {
 	const raw = value as Partial<Record<keyof AgentContextStatus, unknown>> | null | undefined;
-	if (raw === null || typeof raw !== 'object' || !finite(raw.window) || raw.window <= 0 || !finite(raw.percent)) {
+	if (raw === null || typeof raw !== 'object') {
 		return undefined;
 	}
 	const tokens = countOf(raw.tokens);
-	return {
-		...(tokens !== undefined ? { tokens } : {}),
-		window: raw.window,
-		percent: Math.max(0, Math.min(100, Math.round(raw.percent))),
-		source: raw.source === 'mod' ? 'mod' : 'transcript',
-	};
+	const source = raw.source === 'mod' ? 'mod' as const : 'transcript' as const;
+	if (finite(raw.window) && raw.window > 0 && finite(raw.percent)) {
+		return {
+			...(tokens !== undefined ? { tokens } : {}),
+			window: raw.window,
+			percent: Math.max(0, Math.min(100, Math.round(raw.percent))),
+			source,
+		};
+	}
+	// 窓の分からない種類（Antigravity CLI）は使用量だけ
+	return tokens !== undefined && raw.window === undefined && raw.percent === undefined ? { tokens, source } : undefined;
 }
 
 /** PC から届いた `sessionStatus` を読む。形が違えば undefined（届かなかったのと同じ）。 */
 export function parseAgentSessionStatus(value: unknown): AgentSessionStatus | undefined {
 	const raw = value as { agent?: unknown; cache?: unknown; context?: unknown } | null | undefined;
-	if (raw === null || typeof raw !== 'object' || (raw.agent !== 'claude' && raw.agent !== 'codex' && raw.agent !== 'opencode')) {
+	if (raw === null || typeof raw !== 'object' || (raw.agent !== 'claude' && raw.agent !== 'codex' && raw.agent !== 'opencode' && raw.agent !== 'antigravity')) {
 		return undefined;
 	}
 	const cache = parseCache(raw.cache);
@@ -120,6 +126,7 @@ export function localizeAgentSessionStatus(status: AgentSessionStatus, sessionSt
 export type CacheTimeState =
 	| { readonly kind: 'codex' }
 	| { readonly kind: 'opencode' }
+	| { readonly kind: 'antigravity' }
 	| { readonly kind: 'none' }
 	| { readonly kind: 'working' }
 	| { readonly kind: 'alive'; readonly remainingMs: number; readonly warning: boolean }
@@ -132,6 +139,10 @@ export function cacheTimeState(status: AgentSessionStatus | undefined, now: numb
 	// OpenCode はキャッシュの期限を出さない（プロバイダごとに違い、PC にも分からない）
 	if (status?.agent === 'opencode') {
 		return { kind: 'opencode' };
+	}
+	// Antigravity CLI の記録にはキャッシュの期限が無い（Gemini の暗黙のキャッシュ）
+	if (status?.agent === 'antigravity') {
+		return { kind: 'antigravity' };
 	}
 	const expiresAt = status?.cache?.expiresAt;
 	if (expiresAt === undefined) {
@@ -169,7 +180,7 @@ export function sessionRingModel(status: AgentSessionStatus | undefined, monitor
 	const runningMonitors = (monitors ?? []).filter(monitor => monitor.status === 'running').length;
 	const running = runningShells + runningMonitors;
 	const parts = [
-		percent !== undefined ? `コンテキスト ${percent}%` : undefined,
+		percent !== undefined ? `コンテキスト ${percent}%` : status?.context?.tokens !== undefined ? `コンテキスト ${formatTokens(status.context.tokens)} トークン` : undefined,
 		cache.kind === 'alive' ? `キャッシュの残り ${formatCacheRemaining(cache.remainingMs)}` : cache.kind === 'expired' ? 'キャッシュは切れています' : undefined,
 		running > 0 ? `実行中 ${running} 件` : undefined,
 	].filter(part => part !== undefined);
@@ -223,6 +234,7 @@ export function cacheTimeValue(state: CacheTimeState): SessionSheetValue {
 	switch (state.kind) {
 		case 'codex': return { text: 'Codex では取れません', dim: true };
 		case 'opencode': return { text: 'OpenCode では取れません', dim: true };
+		case 'antigravity': return { text: 'Antigravity では取れません', dim: true };
 		case 'none': return { text: 'まだありません', dim: true };
 		case 'working': return { text: '応答中は数えません', dim: true };
 		case 'alive': return state.warning ? { text: `残り ${formatCacheRemaining(state.remainingMs)}`, tone: 'warn' } : { text: `残り ${formatCacheRemaining(state.remainingMs)}` };
@@ -257,6 +269,10 @@ export function contextValue(status: AgentSessionStatus | undefined): SessionShe
 	const context = status?.context;
 	if (context === undefined) {
 		return { text: 'まだありません', dim: true };
+	}
+	if (context.window === undefined || context.percent === undefined) {
+		// 上限の分からない種類（Antigravity CLI）は使用量だけ
+		return context.tokens !== undefined ? { text: `${formatTokens(context.tokens)}（上限は取れません）` } : { text: 'まだありません', dim: true };
 	}
 	const tone = contextTone(context.percent);
 	const text = context.tokens !== undefined ? `${context.percent}%（${formatTokens(context.tokens)} / ${formatTokens(context.window)}）` : `${context.percent}%（${formatTokens(context.window)}）`;
