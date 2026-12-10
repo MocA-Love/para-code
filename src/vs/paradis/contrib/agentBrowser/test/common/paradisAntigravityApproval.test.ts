@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { PARADIS_ANTIGRAVITY_APPROVAL_CURL_BELOW_HOOK_TIMEOUT_SECONDS, paradisAntigravityApprovalCardInput, paradisAntigravityApprovalHoldMs, paradisAntigravityApprovalHookCommand, paradisAntigravityApprovalHookDefinition, paradisAntigravityApprovalHookTimeoutSeconds, paradisAntigravityApprovalScriptVersion, paradisAntigravityApprovalSkippedByLaunch, paradisAntigravityApprovalWaitMs } from '../../common/paradisAntigravityApproval.js';
+import { PARADIS_ANTIGRAVITY_APPROVAL_CURL_BELOW_HOOK_TIMEOUT_SECONDS, paradisAntigravityApprovalCardInput, paradisAntigravityApprovalHoldMs, paradisAntigravityApprovalHookCommand, paradisAntigravityApprovalHookDefinition, paradisAntigravityApprovalHookTimeoutSeconds, paradisAntigravityApprovalScriptVersion, paradisAntigravityApprovalSkippedByLaunch, paradisAntigravityApprovalWaitMs, paradisAntigravityAsksPermission } from '../../common/paradisAntigravityApproval.js';
 import { paradisBuildAgentApprovalRequest } from '../../../mobileRelay/common/paradisAgentApprovalRequest.js';
 
 suite('Para Browser Antigravity CLI approval hook', () => {
@@ -82,6 +82,20 @@ suite('Para Browser Antigravity CLI approval hook', () => {
 			[],
 			[],
 		]);
+	});
+
+	test('treats the PreToolUse of ask_permission as a permission wait unless agy was started to skip permissions', () => {
+		const asks = (eventType: string, toolName: string | undefined, launch: string | undefined) => paradisAntigravityAsksPermission(eventType, toolName, launch);
+		assert.deepStrictEqual([
+			asks('PreToolUse', 'ask_permission', undefined),
+			asks('PreToolUse', 'ask_permission', 'agy'),
+			asks('PreToolUse', 'ask_permission', 'agy --mode accept-edits'),
+			asks('PreToolUse', 'ask_permission', 'agy --dangerously-skip-permissions'),
+			asks('PostToolUse', 'ask_permission', 'agy'),
+			asks('PreToolUse', 'ask_question', 'agy'),
+			asks('PreToolUse', 'run_command', 'agy'),
+			asks('PreToolUse', undefined, 'agy'),
+		], [true, true, true, false, false, false, false, false]);
 	});
 
 	test('shows agy tool calls on the card under the names it reads', () => {

@@ -48,9 +48,9 @@ suite('paradisAgentDescriptor', () => {
 				displayName: 'Antigravity CLI', shortName: 'Antigravity', logo: 'antigravity',
 				resume: { fork: false, bypassFlag: undefined, deliverPromptAfterResume: false, sendQueuedWithoutConfirm: false },
 				modelControl: 'none',
-				send: ['keys'], answerQuestion: [], answerApproval: ['hook'],
+				send: ['keys'], answerQuestion: ['keys'], answerApproval: ['hook'],
 				interrupt: 'ctrl-c', commandCatalog: 'none',
-				features: { subagents: false, teams: false, workflows: false, shells: false, panel: false, pcDraft: false, sessionStatus: false, asyncQuestions: false },
+				features: { subagents: false, teams: false, workflows: false, shells: false, panel: false, pcDraft: false, sessionStatus: true, asyncQuestions: false },
 			},
 		});
 	});
@@ -69,7 +69,7 @@ suite('paradisAgentDescriptor', () => {
 			{ kind: 'claude', support: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: true }, resumeLabel: 'Claude Code', notifyLabel: 'Claude', handoffLabel: 'Claude Code', described: true },
 			{ kind: 'codex', support: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: false }, resumeLabel: 'Codex', notifyLabel: 'Codex', handoffLabel: 'Codex', described: true },
 			{ kind: 'opencode', support: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: false }, resumeLabel: 'OpenCode', notifyLabel: 'OpenCode', handoffLabel: 'OpenCode', described: true },
-			{ kind: 'antigravity', support: { sendMessage: true, answerQuestion: false, answerApproval: false, settings: false }, resumeLabel: 'Antigravity CLI', notifyLabel: 'Antigravity', handoffLabel: undefined, described: true },
+			{ kind: 'antigravity', support: { sendMessage: true, answerQuestion: true, answerApproval: false, settings: false }, resumeLabel: 'Antigravity CLI', notifyLabel: 'Antigravity', handoffLabel: undefined, described: true },
 			{ kind: 'other', support: undefined, resumeLabel: 'OpenCode', notifyLabel: 'Claude', handoffLabel: undefined, described: false },
 			{ kind: undefined, support: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: true }, resumeLabel: undefined, notifyLabel: undefined, handoffLabel: undefined, described: false },
 		]);

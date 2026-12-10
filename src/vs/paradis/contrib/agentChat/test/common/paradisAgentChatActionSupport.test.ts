@@ -22,7 +22,7 @@ suite('paradisAgentChatActionSupport', () => {
 		}, {
 			claude: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: true },
 			codex: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: false },
-			antigravity: { sendMessage: true, answerQuestion: false, answerApproval: false, settings: false },
+			antigravity: { sendMessage: true, answerQuestion: true, answerApproval: false, settings: false },
 			unknown: { sendMessage: true, answerQuestion: true, answerApproval: true, settings: true },
 		});
 	});

@@ -187,6 +187,7 @@ function createFixture(): {
 		_activityApprovalTokens: new Set<string>(),
 		_dismissedWaits: new Map(),
 		_elicitationWaits: new Map(),
+		_antigravityFinishedPermissionCalls: new Map(),
 		_awaitingUserTokens: new Set<string>(),
 		// hook の控え（W2-20）。無いフォルダを指すので、流し直しは何も読まない。
 		_hookSpoolDir: '/nonexistent/paradis-agent-hook-spool',
@@ -1991,6 +1992,58 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'Stop with USER_CANCELED: idle',
 			],
 			paneSessions: false,
+		});
+	});
+
+	test('Antigravity CLI: the PreToolUse of ask_permission shows the permission wait without OSC 7501, once with it, and not for an agy that skips permissions', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'agy' }]));
+		const transcriptPath = '/Users/example/.gemini/antigravity-cli/brain/c1/.system_generated/logs/transcript_full.jsonl';
+		const hook = (event: string, extra: Record<string, unknown> = {}) => sendHook(fixture.service, 'agy', event, JSON.stringify({ conversationId: 'c1', cwd: '/repo', hookEventName: event, transcriptPath, ...extra }));
+		const osc = (state: string, kind?: string) => { Reflect.get(fixture.service, '_programStatusTimes').clear(); return fixture.service.notePaneProgramStatus(connection, 'agy', { state, app: 'antigravity', ...(kind !== undefined ? { kind } : {}) }); };
+		const askPermission = (id: string) => ({ toolCall: { id, name: 'ask_permission', args: { Action: 'read', Target: '/etc/hosts', Reason: 'r' } } });
+		const ownership = Reflect.get(fixture.service, '_hookOwnership');
+		let launch: string | undefined;
+		ownership.ownerCommandLine = async () => launch;
+		const steps: string[] = [];
+		const step = async (label: string, run: () => Promise<unknown>) => {
+			await run();
+			const entry = (await fixture.service.listPaneStatuses(connection)).find(candidate => candidate.token === 'agy');
+			steps.push(`${label}: ${entry?.status ?? 'idle'}`);
+			return entry;
+		};
+		await step('SessionStart', () => hook('SessionStart'));
+		await step('turn starts', () => hook('PreInvocation', { invocationNum: 0 }));
+		await step('PreToolUse ask_permission (no OSC)', () => hook('PreToolUse', askPermission('call_1')));
+		await step('PostToolUse ask_permission', () => hook('PostToolUse', askPermission('call_1')));
+		const first = await step('PreToolUse ask_permission again', () => hook('PreToolUse', askPermission('call_2')));
+		const second = await step('osc blocked permission for the same prompt', () => osc('blocked', 'permission'));
+		await step('osc working (answered)', () => osc('working'));
+		launch = 'agy --dangerously-skip-permissions';
+		await step('PreToolUse ask_permission on an agy that skips permissions', () => hook('PreToolUse', askPermission('call_3')));
+		launch = 'agy --mode accept-edits';
+		await step('PreToolUse ask_permission on accept-edits', () => hook('PreToolUse', askPermission('call_4')));
+		await step('PostToolUse ask_permission (accept-edits)', () => hook('PostToolUse', askPermission('call_4')));
+		await step('PostToolUse ask_permission before its PreToolUse', () => hook('PostToolUse', askPermission('call_5')));
+		await step('the late PreToolUse of the finished call', () => hook('PreToolUse', askPermission('call_5')));
+		assert.deepStrictEqual({ steps, sameWait: first?.changedAt === second?.changedAt }, {
+			steps: [
+				'SessionStart: idle',
+				'turn starts: working',
+				'PreToolUse ask_permission (no OSC): permission',
+				'PostToolUse ask_permission: working',
+				'PreToolUse ask_permission again: permission',
+				'osc blocked permission for the same prompt: permission',
+				'osc working (answered): working',
+				'PreToolUse ask_permission on an agy that skips permissions: working',
+				'PreToolUse ask_permission on accept-edits: permission',
+				'PostToolUse ask_permission (accept-edits): working',
+				'PostToolUse ask_permission before its PreToolUse: working',
+				'the late PreToolUse of the finished call: working',
+			],
+			sameWait: true,
 		});
 	});
 

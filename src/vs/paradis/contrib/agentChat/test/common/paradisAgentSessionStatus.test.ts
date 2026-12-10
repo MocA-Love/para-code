@@ -188,6 +188,50 @@ suite('ParadisAgentSessionStatus', () => {
 		assert.strictEqual(paradisCodexContextPercent(140_000, 272_000), 49);
 	});
 
+	test('reads Antigravity CLI planner responses: the cache from cache_read_tokens, the context as tokens only', () => {
+		const tracker = new ParadisAgentSessionStatusTracker('antigravity');
+		const created = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+		const planner = (seconds: number, input: number, cacheRead: number) => ({ step_index: seconds, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: created(seconds), model: 'gemini-4-neon-high', input_tokens: input, cache_read_tokens: cacheRead, output_tokens: 100 });
+		const changed = [
+			tracker.observe({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: created(0), content: 'x' }),
+			tracker.observe(planner(1, 19_927, 0)),
+			tracker.observe({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: created(2), content: 'result' }),
+			tracker.observe(planner(3, 20_704, 19_928)),
+			tracker.observe(planner(4, 2_190, 40_057)),
+			// トークン数の無い古い版の行は数えない
+			tracker.observe({ step_index: 5, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: created(5), content: 'old' }),
+			tracker.observe(planner(6, 2_806, 321_569)),
+		];
+		const read = 19_928 + 40_057 + 321_569;
+		assert.deepStrictEqual({ changed, snapshot: tracker.snapshot({ promptCache: { lastUsedAt: T0, ttlMs: 300_000 } }) }, {
+			changed: [false, true, false, true, true, false, true],
+			snapshot: {
+				agent: 'antigravity',
+				// 2 つ目は「直前がキャッシュ無しで今回は使った」ので cold。期限は記録に無いので送らない
+				cache: { requests: 4, hits: 2, misses: 0, expected: 0, cold: 2, hitRatio: Math.round(read / (read + 19_927 + 20_704 + 2_190 + 2_806) * 1000) / 1000 },
+				context: { tokens: 2_806 + 321_569, source: 'transcript' },
+			},
+		});
+	});
+
+	test('an Antigravity CLI drop after a CHECKPOINT is expected at any time, and without one it is a miss', () => {
+		const created = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+		const planner = (seconds: number, input: number, cacheRead: number) => ({ step_index: seconds, type: 'PLANNER_RESPONSE', created_at: created(seconds), input_tokens: input, cache_read_tokens: cacheRead, output_tokens: 10 });
+		const run = (checkpoint: boolean) => {
+			const tracker = new ParadisAgentSessionStatusTracker('antigravity');
+			tracker.observe(planner(1, 20_000, 0));
+			tracker.observe(planner(2, 2_000, 20_000));
+			if (checkpoint) {
+				tracker.observe({ step_index: 3, source: 'SYSTEM', type: 'CHECKPOINT', created_at: created(3) });
+			}
+			// 1 時間たった後の、圧縮で小さくなった入力
+			tracker.observe(planner(3_600, 3_000, 1_000));
+			const { cache } = tracker.snapshot();
+			return { hits: cache?.hits, misses: cache?.misses, expected: cache?.expected };
+		};
+		assert.deepStrictEqual([run(true), run(false)], [{ hits: 0, misses: 0, expected: 1 }, { hits: 0, misses: 1, expected: 0 }]);
+	});
+
 	test('a Codex session whose running total goes down started over', () => {
 		const tracker = new ParadisAgentSessionStatusTracker('codex');
 		tracker.observe(codexTokenCount(10, 30_000, 29_000, 0, 30_000));

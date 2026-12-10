@@ -18,8 +18,11 @@
 // PreToolUse の hook が `{}` を出力すると、agy はツールの実行を拒否する（実測）。notify スクリプトは stdout に何も
 // 書かない（curl は `-o /dev/null`）ので安全だが、出力を足すと全ツールが止まる。
 //
-// agy には承認待ちを知らせる hook が無い。承認待ちは OSC 7501 の `state=blocked:kind=permission:app=antigravity`
-// で拾う（paradisProgramStatus.ts）。
+// agy のふつうの許可の画面（run_command・ファイルの書き換え）には、それを知らせる hook が無い。この画面は OSC 7501 の
+// `state=blocked:kind=permission:app=antigravity` で拾う（paradisProgramStatus.ts）。PreToolUse は許可の判定より前に
+// 走るので、許可の画面が出るかは分からない（1.5.23・1.5.28 で実測、2026-12-10）。
+// もう 1 つ、モデルが利用者に許可を頼むツール（`ask_permission`）がある。こちらは PreToolUse が来たら許可待ちにする
+// （{@link PARADIS_ANTIGRAVITY_PERMISSION_TOOL}。OSC 7501 の届かないペインでも拾える）。
 
 /** Para Code が `hooks.json` に置く名前付きの hook の名前。これ以外の名前の hook には触らない。 */
 export const PARADIS_ANTIGRAVITY_HOOK_NAME = 'para-code';
@@ -40,7 +43,7 @@ export interface IParadisAntigravityHookEvent {
  * Para Code が置くイベント（agy の 6 種すべて）。
  * - SessionStart: 会話の始まり（ペインと会話を結ぶ）
  * - PreInvocation・PostInvocation: モデルを呼ぶ前後。`invocationNum: 0` の PreInvocation がターンの始まり
- * - PreToolUse・PostToolUse: ツールの前後（`ask_question` の PreToolUse は質問の始まり）
+ * - PreToolUse・PostToolUse: ツールの前後（`ask_question` の PreToolUse は質問の始まり、`ask_permission` の PreToolUse は許可待ちの始まり）
  * - Stop: ターンの終わり（`terminationReason`）
  */
 export const PARADIS_ANTIGRAVITY_HOOK_EVENTS: readonly IParadisAntigravityHookEvent[] = [
@@ -54,6 +57,14 @@ export const PARADIS_ANTIGRAVITY_HOOK_EVENTS: readonly IParadisAntigravityHookEv
 
 /** agy の質問のツール（Claude Code の AskUserQuestion に当たる）。 */
 export const PARADIS_ANTIGRAVITY_QUESTION_TOOL = 'ask_question';
+
+/**
+ * agy のモデルが利用者に許可を頼むツール（引数は `{ Action, Target, Reason }`。Orca の 423b2564fe7 が同じツール名を
+ * 許可待ちに読む）。PreToolUse で許可待ちにし、PostToolUse で戻す。
+ * agy 1.5.23・1.5.28 の実行ファイルにこのツールはあるが、Gemini API の鍵で動かした試験ではモデルに渡されず（呼ぶと
+ * `unknown tool`）、手元の会話の記録 289 件にも 1 度も出てこない。どの条件で使えるかは分かっていない（2026-12-10）。
+ */
+export const PARADIS_ANTIGRAVITY_PERMISSION_TOOL = 'ask_permission';
 
 /** `hooks.json` の Para Code の名前付きの hook の中身を組み立てる。 */
 export function paradisAntigravityHookDefinition(command: string): Record<string, unknown> {
