@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.40',
+		date: '2026-12-11',
+		items: [
+			{
+				icon: 'pie-chart-outline',
+				title: 'Antigravity CLI の会話でも、セッションの輪からキャッシュとコンテキストの量が見られるようになりました',
+				body: 'キャッシュの hit / miss と、最後の依頼で読んだコンテキストのトークン数を出します。Antigravity CLI はモデルの上限が分からないので、使用率の弧は出さず、トークン数だけを出します。',
+			},
+		],
+	},
+	{
 		version: '0.12.39',
 		date: '2026-12-08',
 		items: [
