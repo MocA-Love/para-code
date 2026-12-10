@@ -76,16 +76,26 @@ async function fetchUrl(options: IFetchOptions): Promise<void> {
 		attempts: 11,
 		onRetry: (error: Error) => console.log(`Fetching failed: ${error}`)
 	};
-	const releaseContents = await download(releaseUrl, { ...downloadOptions, headers: ghApiHeaders });
-	const asset = JSON.parse(Buffer.from(releaseContents).toString()).assets.find((a: { name: string }) => a.name === options.assetName);
+	// PARA-PATCH: the release API answers 403 to the fork's GITHUB_TOKEN on some runs; fall back to the public download URL (the SHA-256 is still checked).
+	let asset: { url: string } | undefined;
+	try {
+		const releaseContents = await download(releaseUrl, { ...downloadOptions, attempts: 3, headers: ghApiHeaders });
+		asset = JSON.parse(Buffer.from(releaseContents).toString()).assets.find((a: { name: string }) => a.name === options.assetName);
+	} catch (error) {
+		console.log(`Release API failed, using the public download URL instead: ${error}`);
+	}
+	const assetHeaders = asset ? ghDownloadHeaders : { 'User-Agent': 'VSCode Build' };
 	if (!asset) {
-		throw new Error(`Could not find asset in release of Microsoft/vscode-linux-build-agent @ ${version}`);
+		if (!options.checksumSha256) {
+			throw new Error(`Could not find asset in release of Microsoft/vscode-linux-build-agent @ ${version}`);
+		}
+		asset = { url: `https://github.com/Microsoft/vscode-linux-build-agent/releases/download/v${version}/${options.assetName}` };
 	}
 
 	console.log(`Found asset ${options.assetName} @ ${asset.url}.`);
 	const assetContents = Buffer.from(await download(asset.url, {
 		...downloadOptions,
-		headers: ghDownloadHeaders,
+		headers: assetHeaders,
 		checksumSha256: options.checksumSha256
 	}));
 	console.log(`Fetched response body buffer: ${assetContents.byteLength} bytes`);
