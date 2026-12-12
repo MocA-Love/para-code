@@ -67,25 +67,27 @@ suite('paradisCrossJump', () => {
 
 	test('kinds cycle with Tab and Shift+Tab, wrapping at both ends', () => {
 		assert.deepStrictEqual({
-			next: (['all', 'agent', 'editor', 'space', 'command'] as const).map(kind => paradisCyclePaletteKind(kind, 1)),
-			previous: (['all', 'agent', 'editor', 'space', 'command'] as const).map(kind => paradisCyclePaletteKind(kind, -1)),
+			next: (['all', 'agent', 'editor', 'space', 'history', 'command'] as const).map(kind => paradisCyclePaletteKind(kind, 1)),
+			previous: (['all', 'agent', 'editor', 'space', 'history', 'command'] as const).map(kind => paradisCyclePaletteKind(kind, -1)),
 		}, {
-			next: ['agent', 'editor', 'space', 'command', 'all'],
-			previous: ['command', 'all', 'agent', 'editor', 'space'],
+			next: ['agent', 'editor', 'space', 'history', 'command', 'all'],
+			previous: ['command', 'all', 'agent', 'editor', 'space', 'history'],
 		});
 	});
 
 	test('prefixes pick a kind only with a space after the letter; > and ? switch the palette', () => {
-		assert.deepStrictEqual(['a codex', 'T paradis', 's ', '>reload', '?', 'abc', 'a', 'x foo', ' a foo'].map(paradisParsePalettePrefix), [
+		assert.deepStrictEqual(['a codex', 'T paradis', 's ', 'h 過去の', '>reload', '?', 'abc', 'a', 'x foo', ' a foo', 'hello'].map(paradisParsePalettePrefix), [
 			{ kind: 'agent', rest: 'codex' },
 			{ kind: 'editor', rest: 'paradis' },
 			{ kind: 'space', rest: '' },
+			{ kind: 'history', rest: '過去の' },
 			{ kind: 'command', rest: 'reload' },
 			{ kind: 'help', rest: '' },
 			{ kind: undefined, rest: 'abc' },
 			{ kind: undefined, rest: 'a' },
 			{ kind: undefined, rest: 'x foo' },
 			{ kind: undefined, rest: ' a foo' },
+			{ kind: undefined, rest: 'hello' },
 		]);
 	});
 

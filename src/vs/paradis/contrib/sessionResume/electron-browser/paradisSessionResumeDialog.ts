@@ -17,7 +17,6 @@ import { fromNow } from '../../../../base/common/date.js';
 import { MarkdownString } from '../../../../base/common/htmlContent.js';
 import { KeyCode } from '../../../../base/common/keyCodes.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
-import { Schemas } from '../../../../base/common/network.js';
 import { basename } from '../../../../base/common/resources.js';
 import { getDefaultHoverDelegate } from '../../../../base/browser/ui/hover/hoverDelegateFactory.js';
 import { getBaseLayerHoverDelegate } from '../../../../base/browser/ui/hover/hoverDelegate2.js';
@@ -34,7 +33,6 @@ import { ILayoutService } from '../../../../platform/layout/browser/layoutServic
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
-import Severity from '../../../../base/common/severity.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { paradisButtonClasses } from '../../../browser/paradisButton.js';
 import { ParadisCheck } from '../../../browser/paradisCheck.js';
@@ -46,8 +44,7 @@ import { IChatOutputRendererService } from '../../../../workbench/contrib/chat/b
 import { ParadisSessionIndexController } from '../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { ParadisModalFocus } from '../../paradisSettings/browser/paradisModalFocus.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
-import { IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
-import { paradisResumeAgentInWorkspace } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
+import { IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisResumeMessage, IParadisResumeSearchResult, IParadisResumeSession, ParadisResumeAgent, paradisResumeAgentLabel, paradisResumeCanBypassPermissions, paradisResumeModelLabel } from '../common/paradisSessionResume.js';
 import {
 	IParadisResumeListOptions,
@@ -63,7 +60,8 @@ import {
 } from '../common/paradisSessionResumeListOptions.js';
 import { appendParadisAgentLogoSvg } from '../../limitsMonitor/electron-browser/paradisLimitsLogos.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from './paradisSessionResumeClient.js';
-import { IParadisSessionResumeEditorOptions, paradisSessionResumeEditorActionOptions, paradisResumeSessionFromEditor } from './paradisSessionResumeOrchestration.js';
+import { IParadisSessionResumeEditorOptions, paradisSessionResumeEditorActionOptions } from './paradisSessionResumeOrchestration.js';
+import { paradisCollectResumeSpaces, paradisLaunchResumeSession, paradisResumeSpaceMissingMessage } from './paradisSessionResumeLaunch.js';
 import { ParadisSessionResumeRefreshController } from './paradisSessionResumeRefreshController.js';
 import { ParadisSessionResumeRowMenu } from './paradisSessionResumeRowMenu.js';
 
@@ -79,13 +77,22 @@ const SPACE_FILTER_PREFIX = 'space:';
 /** 同時に2枚出さないための、いま開いているダイアログ。 */
 let activeDialog: ParadisSessionResumeDialog | undefined;
 
-/** セッション履歴を開く。既に開いていればそれを前面に出すだけ。 */
-export function paradisOpenSessionResumeDialog(instantiationService: IInstantiationService): void {
+/** {@link paradisOpenSessionResumeDialog} の指定。 */
+export interface IParadisSessionResumeDialogOptions {
+	/** 開いたときに選んでおく会話（中央のパレットの「履歴」から開くとき）。一覧に無ければ先頭を選ぶ。 */
+	readonly select?: { readonly agent: ParadisResumeAgent; readonly id: string };
+}
+
+/** セッション履歴を開く。既に開いていればそれを前面に出すだけ（会話の指定があれば、その会話を選ぶ）。 */
+export function paradisOpenSessionResumeDialog(instantiationService: IInstantiationService, options?: IParadisSessionResumeDialogOptions): void {
 	if (activeDialog) {
+		if (options?.select) {
+			activeDialog.select(options.select);
+		}
 		activeDialog.focus();
 		return;
 	}
-	activeDialog = instantiationService.createInstance(ParadisSessionResumeDialog);
+	activeDialog = instantiationService.createInstance(ParadisSessionResumeDialog, options);
 }
 
 export class ParadisSessionResumeDialog extends Disposable {
@@ -152,8 +159,11 @@ export class ParadisSessionResumeDialog extends Disposable {
 	private readonly resumingCatalogIds = new Set<string>();
 	private readonly markdownCodeBlockRenderer: EditorMarkdownCodeBlockRenderer;
 	private readonly refreshController: ParadisSessionResumeRefreshController;
+	/** 一覧が届いたら選ぶ会話（パレットから開いたとき）。選んだら外す。 */
+	private pendingSelection: { readonly agent: ParadisResumeAgent; readonly id: string } | undefined;
 
 	constructor(
+		options: IParadisSessionResumeDialogOptions | undefined,
 		@ILayoutService layoutService: ILayoutService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@IParadisWorkspaceSwitchService private readonly workspaceSwitchService: IParadisWorkspaceSwitchService,
@@ -167,6 +177,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) {
 		super();
+		this.pendingSelection = options?.select;
 		this.client = instantiationService.createInstance(ParadisSessionResumeClient);
 		this.listOptions = paradisParseResumeListOptions(this.storageService.get(PARADIS_RESUME_LIST_OPTIONS_STORAGE_KEY, StorageScope.APPLICATION));
 		this.indexController = this._register(instantiationService.createInstance(ParadisSessionIndexController));
@@ -240,6 +251,47 @@ export class ParadisSessionResumeDialog extends Disposable {
 			void this.refreshController.requestImmediate();
 		}
 		this.focus();
+	}
+
+	/**
+	 * 会話を選び、その行へフォーカスを移す（Enter で再開できるように）。一覧がまだ無ければ、届いたときに選ぶ。
+	 * 絞り込み（エージェント・スペース・期間・検索）で隠れているときは、絞り込みを外して見せる。
+	 */
+	select(target: { readonly agent: ParadisResumeAgent; readonly id: string }): void {
+		const session = this.sessions.find(candidate => candidate.agent === target.agent && candidate.id === target.id);
+		if (!session) {
+			// 一覧がまだ届いていなければ、届いたときに選ぶ（届いた一覧に無ければ先頭のまま）
+			this.pendingSelection = this.loading || this.sessions.length === 0 ? target : undefined;
+			return;
+		}
+		this.pendingSelection = undefined;
+		if (!this.filteredSessions().some(candidate => candidate.catalogId === session.catalogId)) {
+			this.agentFilter = 'all';
+			this.spaceFilter = 'all';
+			this.periodFilter = 'all';
+			if (this.searchInput.value.length > 0) {
+				this.searchInput.value = '';
+				this.query = '';
+				this.searchMatches = undefined;
+			}
+		}
+		if (this.selected?.catalogId !== session.catalogId) {
+			this.selected = session;
+			this.previewMessages = undefined;
+			this.previewTruncated = false;
+			void this.loadPreview(session);
+		}
+		this.render();
+		const row = this.rowElements.find(candidate => candidate.dataset.catalogId === session.catalogId);
+		if (row) {
+			// 閉じたグループ（他のスペース）の中なら開く
+			const details = row.closest('details');
+			if (details && !details.open) {
+				details.open = true;
+			}
+			row.focus();
+			row.scrollIntoView({ block: 'nearest' });
+		}
 	}
 
 	/** 検索欄の内容を取り込んで再描画する。Escape による消去からも同じ経路を通す。 */
@@ -589,30 +641,6 @@ export class ParadisSessionResumeDialog extends Disposable {
 		return true;
 	}
 
-	private collectSpaces(): readonly IParadisResumeSpaceWithUri[] {
-		const current = this.workspaceSwitchService.activeStateKey;
-		const spaces: IParadisResumeSpaceWithUri[] = [];
-		// file はローカルの、vscode-remote は SSH 接続先のリポジトリ。それ以外（未保存など）は対象外。
-		const isResumableScheme = (scheme: string) => scheme === Schemas.file || scheme === Schemas.vscodeRemote;
-		for (const repository of this.workspaceSwitchService.repositories) {
-			if (!isResumableScheme(repository.uri.scheme)) {
-				continue;
-			}
-			spaces.push({ stateKey: repository.id, name: repository.name, uri: repository.uri, current: repository.id === current });
-			for (const worktree of this.worktreeService.getWorktrees(repository.id)) {
-				if (worktree.missing || worktree.isMainCheckout || !isResumableScheme(worktree.uri.scheme)) {
-					continue;
-				}
-				const stateKey = paradisWorktreeStateKey(worktree.uri);
-				spaces.push({
-					stateKey, name: `${repository.name} ✦ ${worktree.name}`, uri: worktree.uri,
-					current: stateKey === current, repositoryStateKey: repository.id,
-				});
-			}
-		}
-		return spaces;
-	}
-
 	private async refresh(): Promise<void> {
 		if (this._store.isDisposed || this.loading) {
 			return;
@@ -628,7 +656,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 			if (this._store.isDisposed) {
 				return;
 			}
-			this.spaces = this.collectSpaces();
+			this.spaces = paradisCollectResumeSpaces(this.workspaceSwitchService, this.worktreeService);
 			this.updateSpaceNavOptions();
 			this.sessions = await this.client.list({
 				spaces: this.spaces,
@@ -639,7 +667,8 @@ export class ParadisSessionResumeDialog extends Disposable {
 			}
 			// 全文索引がオンなら、会話ログの増減に合わせて索引も更新しておく（バックグラウンド）。
 			this.indexController.requestUpdate();
-			this.selected = this.sessions.find(session => session.id === this.selected?.id && session.agent === this.selected.agent) ?? this.sessions[0];
+			const wanted = this.pendingSelection ?? this.selected;
+			this.selected = this.sessions.find(session => session.id === wanted?.id && session.agent === wanted.agent) ?? this.sessions[0];
 			this.previewMessages = undefined;
 			const selectionChanged = this.ensureSelectedSessionIsVisible();
 			if (!selectionChanged && this.selected) {
@@ -654,6 +683,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 				this.loading = false;
 				this.refreshButton.classList.remove('loading');
 				this.render();
+				if (this.pendingSelection) {
+					this.select(this.pendingSelection);
+				}
 				if (this.query) {
 					this.searchScheduler.schedule();
 				}
@@ -1325,66 +1357,21 @@ export class ParadisSessionResumeDialog extends Disposable {
 		}
 	}
 
-	/**
-	 * Codex の会話を再開するホーム。選んでいるアカウントのホームに無い会話は、前のアカウントで開くことを知らせ、
-	 * 選んでいるアカウントで続ける（履歴をリンクしてから開く）か、前のアカウントで開くかを選んでもらう。
-	 * 取り消したら null。
-	 */
-	private async codexHomeToResume(session: IParadisResumeSession): Promise<string | undefined | null> {
-		if (session.otherCodexAccount !== true) {
-			return session.codexHome;
-		}
-		const { result } = await this.dialogService.prompt<'selected' | 'previous'>({
-			type: Severity.Info,
-			message: localize('paradis.sessionResume.otherCodexAccount', "この会話は、選んでいる Codex のアカウントの履歴にありません"),
-			detail: localize('paradis.sessionResume.otherCodexAccountDetail', "このまま開くと、会話を始めた前のアカウント（{0}）で動きます。選んでいるアカウントで続けるときは、この会話の履歴を選んでいるアカウントへリンクしてから開きます。", session.codexHome ?? ''),
-			buttons: [
-				{ label: localize('paradis.sessionResume.continueWithSelectedAccount', "選んでいるアカウントで続ける"), run: () => 'selected' },
-				{ label: localize('paradis.sessionResume.openWithPreviousAccount', "前のアカウントで開く"), run: () => 'previous' },
-			],
-			cancelButton: true,
-		});
-		if (result === undefined) {
-			return null;
-		}
-		if (result === 'previous') {
-			return session.codexHome;
-		}
-		try {
-			return await this.client.linkCodexSession(session.catalogId);
-		} catch (error) {
-			throw new Error(localize('paradis.sessionResume.linkCodexSessionFailed', "この会話の履歴を、選んでいるアカウントへリンクできませんでした（{0}）。前のアカウントで開くことはできます。", error instanceof Error ? error.message : String(error)));
-		}
-	}
-
 	private async resume(session: IParadisResumeSession, options: IParadisSessionResumeEditorOptions): Promise<void> {
 		if (this.resumingCatalogIds.has(session.catalogId)) {
 			return;
 		}
-		const space = this.spaces.find(candidate => candidate.stateKey === session.spaceStateKey);
-		if (!space) {
-			this.notificationService.error(localize('paradis.sessionResume.spaceMissing', "このセッションのスペースは現在利用できません。"));
+		if (!this.spaces.some(candidate => candidate.stateKey === session.spaceStateKey)) {
+			this.notificationService.error(paradisResumeSpaceMissingMessage());
 			return;
 		}
 		this.resumingCatalogIds.add(session.catalogId);
 		this.render();
 		try {
-			const codexHome = session.agent === 'codex' ? await this.codexHomeToResume(session) : undefined;
-			if (codexHome === null) {
+			const outcome = await paradisLaunchResumeSession({ instantiationService: this.instantiationService, workspaceSwitchService: this.workspaceSwitchService, dialogService: this.dialogService }, this.client, session, this.spaces, options);
+			if (outcome !== 'launched') {
 				return;
 			}
-			await paradisResumeSessionFromEditor({
-				rootUri: space.uri,
-				stateKey: space.stateKey,
-				agent: session.agent,
-				...(session.cli !== undefined ? { cli: session.cli } : {}),
-				sessionId: session.id,
-				currentSpace: session.currentSpace,
-				...(codexHome !== undefined ? { codexHome } : {}),
-			}, options, {
-				switchToStateKey: stateKey => this.workspaceSwitchService.switchToStateKey(stateKey),
-				resumeAgent: async request => { await this.instantiationService.invokeFunction(paradisResumeAgentInWorkspace, request); },
-			});
 			// 再開できたらこのダイアログの役目は終わり。開いたままだと再開先の作業を隠してしまう。
 			this.close();
 			return;

@@ -305,6 +305,19 @@
 	overflow-wrap: anywhere;
 }
 
+/* 履歴の詳細の引用（一致した箇所か最初の依頼）。縮めて潰さずに行数で切る */
+.monaco-workbench .paradis-palette-preview-quote.paradis-palette-preview-clamped {
+	display: -webkit-box;
+	flex: none;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+.monaco-workbench .paradis-palette-preview-caption {
+	flex: none;
+	color: var(--vscode-paradis-textFaint);
+}
+
 .monaco-workbench .paradis-palette-preview-quote.empty {
 	color: var(--vscode-paradis-textFaint);
 }

@@ -6,8 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-// 中央のパレットの種類のタブ（Q609・Q610、案 11）。「すべて・エージェント・タブ・スペース・コマンド」の 1 段を、入力の段の
-// 下に足す。接頭辞（a・t・s・>）はタブの名前の前に小さく添え、`?` のヘルプは右端のアイコンのボタンにする。
+// 中央のパレットの種類のタブ（Q609・Q610、案 11）。「すべて・エージェント・タブ・スペース・履歴・コマンド」の 1 段を、入力の段の
+// 下に足す。接頭辞（a・t・s・h・>）はタブの名前の前に小さく添え、`?` のヘルプは右端のアイコンのボタンにする。
 //
 // 包んでいる本家のファイル: src/vs/platform/quickinput/browser/quickInputController.ts（quick input の器）。器は本家が
 // 1 つ作ってすべての quick input で使い回すので、横断ジャンプとコマンドパレットが開いている間だけ足し、閉じたら外す
@@ -37,6 +37,7 @@ export function paradisPaletteKindLabel(kind: ParadisPaletteKind): string {
 		case 'agent': return localize('paradis.palette.kind.agent', "エージェント");
 		case 'editor': return localize('paradis.palette.kind.editor', "タブ");
 		case 'space': return localize('paradis.palette.kind.space', "スペース");
+		case 'history': return localize('paradis.palette.kind.history', "履歴");
 		case 'command': return localize('paradis.palette.kind.command', "コマンド");
 	}
 }
@@ -134,7 +135,7 @@ export class ParadisPaletteKindsBar extends Disposable {
 		const help = dom.append(this.element, dom.$<HTMLButtonElement>('button.paradis-palette-icon-button.paradis-palette-help.paradis-focus-ring-inset'));
 		help.type = 'button';
 		help.tabIndex = -1;
-		const helpLabel = localize('paradis.palette.help', "ヘルプ（? と打っても開きます）。「a 」「t 」「s 」で始まる名前を接頭辞にせずに探すときは、先頭に空白を入れます");
+		const helpLabel = localize('paradis.palette.help', "ヘルプ（? と打っても開きます）。「a 」「t 」「s 」「h 」で始まる名前を接頭辞にせずに探すときは、先頭に空白を入れます");
 		this._register(hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), help, helpLabel));
 		help.setAttribute('aria-label', helpLabel);
 		dom.append(help, dom.$(ThemeIcon.asCSSSelector(Codicon.question))).setAttribute('aria-hidden', 'true');

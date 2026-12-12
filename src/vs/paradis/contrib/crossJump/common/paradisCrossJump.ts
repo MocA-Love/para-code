@@ -61,11 +61,19 @@ export function paradisShouldOfferCrossJumpCreate(value: string, haystacks: read
 
 // --- 中央のパレット（Q609・Q610、案 11）: 種類のタブ・接頭辞・まとめ方・最近とピン・操作の行 -----------------------
 
-/** 種類のタブ。`command` はコマンドパレット（`>`）へ切り替える。 */
-export type ParadisPaletteKind = 'all' | 'agent' | 'editor' | 'space' | 'command';
+/** 種類のタブ。`history` はエージェントのセッション履歴（過去の会話）。`command` はコマンドパレット（`>`）へ切り替える。 */
+export type ParadisPaletteKind = 'all' | 'agent' | 'editor' | 'space' | 'history' | 'command';
+
+/** 1 つの種類だけに絞るタブ（「すべて」とコマンドパレット以外）。 */
+export type ParadisPaletteFilterKind = Exclude<ParadisPaletteKind, 'all' | 'command'>;
 
 /** タブの並び（Tab で右へ、Shift+Tab で左へ回る）。 */
-export const PARADIS_PALETTE_KINDS: readonly ParadisPaletteKind[] = ['all', 'agent', 'editor', 'space', 'command'];
+export const PARADIS_PALETTE_KINDS: readonly ParadisPaletteKind[] = ['all', 'agent', 'editor', 'space', 'history', 'command'];
+
+/** 1 つの種類だけに絞るタブか。 */
+export function paradisIsPaletteFilterKind(kind: string | undefined): kind is ParadisPaletteFilterKind {
+	return kind === 'agent' || kind === 'editor' || kind === 'space' || kind === 'history';
+}
 
 /** タブの名前の前に小さく添える接頭辞。「すべて」には無い。 */
 export const PARADIS_PALETTE_KIND_PREFIXES: Readonly<Record<ParadisPaletteKind, string | undefined>> = {
@@ -73,6 +81,7 @@ export const PARADIS_PALETTE_KIND_PREFIXES: Readonly<Record<ParadisPaletteKind, 
 	agent: 'a',
 	editor: 't',
 	space: 's',
+	history: 'h',
 	command: '>',
 };
 
@@ -86,13 +95,13 @@ export function paradisCyclePaletteKind(kind: ParadisPaletteKind, delta: 1 | -1)
 /** 入力の先頭の接頭辞を読んだ結果。 */
 export interface IParadisPalettePrefix {
 	/** 接頭辞が指す先。`help` は `?`（ヘルプ）。接頭辞が無いときは undefined。 */
-	readonly kind: Exclude<ParadisPaletteKind, 'all'> | 'help' | undefined;
+	readonly kind: ParadisPaletteFilterKind | 'command' | 'help' | undefined;
 	/** 接頭辞を外した残り（絞り込みに使う）。 */
 	readonly rest: string;
 }
 
 /**
- * 入力の先頭の接頭辞を読む。`a `・`t `・`s `（文字の後に空白）はその種類だけに絞り、`>` はコマンドパレット、`?` は
+ * 入力の先頭の接頭辞を読む。`a `・`t `・`s `・`h `（文字の後に空白）はその種類だけに絞り、`>` はコマンドパレット、`?` は
  * ヘルプへ切り替える。`a` だけ（空白の前）や `abc` は接頭辞にしない（名前の先頭の a で絞れなくなるため）。
  * 大文字小文字は区別しない。
  */
@@ -103,10 +112,10 @@ export function paradisParsePalettePrefix(value: string): IParadisPalettePrefix 
 	if (value.startsWith('?')) {
 		return { kind: 'help', rest: value.slice(1) };
 	}
-	const match = /^(?<letter>[ats]) /i.exec(value);
+	const match = /^(?<letter>[atsh]) /i.exec(value);
 	if (match?.groups) {
 		const letter = match.groups.letter.toLowerCase();
-		const kind = letter === 'a' ? 'agent' : letter === 't' ? 'editor' : 'space';
+		const kind = letter === 'a' ? 'agent' : letter === 't' ? 'editor' : letter === 'h' ? 'history' : 'space';
 		return { kind, rest: value.slice(match[0].length) };
 	}
 	return { kind: undefined, rest: value };

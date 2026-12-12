@@ -15,6 +15,7 @@
 //   変換と消毒（renderParadisMarkdownDocumentDeferred）で描く。スクリプトは動かさず、リンクと画像は外す（面は押せない）
 //   画像・PDF は描き、HTML は描画とソースを切り替える（paradisPalettePreviewMedia.ts・paradisPalettePdfPreview.ts、案 12）
 // - コマンド: 英語の名前とキー
+// - 履歴（過去の会話）: エージェント・スペース・日時・モデルと、最初の依頼の冒頭（本文で一致したときは一致した箇所）
 // 読み込み（ファイル・差分・PR）は選んだ行が止まってから（PREVIEW_DELAY_MS）始め、行が替わったら取りやめる。
 
 import * as dom from '../../../../base/browser/dom.js';
@@ -76,6 +77,19 @@ export type ParadisPalettePreviewModel =
 		readonly resource: URI | undefined;
 		/** 画像・PDF は描き、HTML は描画とソースを切り替える。テキストの先頭を出すときは undefined。 */
 		readonly media?: ParadisPalettePreviewMedia;
+	}
+	| {
+		readonly kind: 'history';
+		readonly title: string;
+		readonly agent: string;
+		readonly space: string;
+		/** 最後に動いた日時（「2026/12/12 14:32（3 時間前）」）。 */
+		readonly when: string;
+		readonly model: string | undefined;
+		/** 最初の依頼の冒頭。 */
+		readonly firstPrompt: string | undefined;
+		/** 本文だけで一致したときの、一致した箇所。 */
+		readonly snippet: string | undefined;
 	}
 	| {
 		readonly kind: 'command';
@@ -228,7 +242,7 @@ export class ParadisPalettePreviewPane extends Disposable {
 		if (model.kind === 'agent') {
 			dom.append(head, dom.$(`span.paradis-palette-preview-dot.paradis-palette-dot-${model.statusTone}`));
 		} else {
-			const icon = model.kind === 'space' || model.kind === 'other' ? model.icon : model.kind === 'editor' ? editorIcon(model.media) : Codicon.chevronRight;
+			const icon = model.kind === 'space' || model.kind === 'other' ? model.icon : model.kind === 'editor' ? editorIcon(model.media) : model.kind === 'history' ? Codicon.history : Codicon.chevronRight;
 			dom.append(head, dom.$(ThemeIcon.asCSSSelector(icon)));
 		}
 		dom.append(head, dom.$('span.paradis-palette-preview-title')).textContent = model.title;
@@ -282,6 +296,25 @@ export class ParadisPalettePreviewPane extends Disposable {
 					}));
 				} else {
 					showUnavailable(body);
+				}
+				break;
+			}
+			case 'history': {
+				row(localize('paradis.palette.preview.agent', "エージェント"), model.agent);
+				row(localize('paradis.palette.preview.space', "スペース"), model.space);
+				row(localize('paradis.palette.preview.when', "日時"), model.when);
+				row(localize('paradis.palette.preview.model', "モデル"), model.model ?? localize('paradis.palette.preview.unknown', "不明"));
+				const quote = (caption: string, text: string | undefined, empty: string) => {
+					dom.append(this.element, dom.$('.paradis-palette-preview-caption')).textContent = caption;
+					const element = dom.append(this.element, dom.$('.paradis-palette-preview-quote.paradis-palette-preview-clamped'));
+					element.textContent = text || empty;
+					element.classList.toggle('empty', !text);
+				};
+				// 本文だけで一致した会話は、一致した箇所を出す（面の高さに 2 つは収まらない。最初の依頼の冒頭は見出しにある）
+				if (model.snippet) {
+					quote(localize('paradis.palette.preview.bodyMatch', "会話の中で一致した箇所"), model.snippet, '');
+				} else {
+					quote(localize('paradis.palette.preview.firstPrompt', "最初の依頼"), model.firstPrompt, localize('paradis.palette.preview.noFirstPrompt', "依頼はありません"));
 				}
 				break;
 			}
