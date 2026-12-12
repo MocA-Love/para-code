@@ -26,7 +26,7 @@ import { IRemoteAgentService } from '../../../../../workbench/services/remote/co
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisResumeAgentInWorkspace } from '../../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
-import { ParadisSessionResumeDialog, paradisOpenSessionResumeDialog } from '../../electron-browser/paradisSessionResumeDialog.js';
+import { IParadisSessionResumeDialogOptions, ParadisSessionResumeDialog, paradisOpenSessionResumeDialog } from '../../electron-browser/paradisSessionResumeDialog.js';
 import { ParadisSessionResumeRowMenu } from '../../electron-browser/paradisSessionResumeRowMenu.js';
 import { ParadisSessionIndexController } from '../../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisSessionIndexSearchResult } from '../../../agentActivity/common/paradisSessionIndex.js';
@@ -161,6 +161,58 @@ suite('ParadisSessionResumeDialog', () => {
 
 			assert.strictEqual(stubs.root.querySelectorAll('.paradis-session-resume-backdrop').length, 1);
 			assert.strictEqual(stubs.dialogs.length, 1);
+		} finally {
+			stubs.dispose();
+		}
+	});
+
+	test('opens on the session chosen in the palette, and an open dialog moves to the next one with its filters cleared', async () => {
+		const client = new TestResumeClient();
+		client.listResult = async () => [testSession('one', 'First session'), testSession('two', 'Second session', 'codex'), testSession('three', 'Third session')];
+		const stubs = createDialogStubs(client);
+		const selectedTitle = () => stubs.root.querySelector('.paradis-session-resume-row.selected .row-title')?.textContent;
+		try {
+			paradisOpenSessionResumeDialog(stubs.instantiationService, { select: { agent: 'codex', id: 'two' } });
+			await timeout(1);
+			await flushMicrotasks();
+			const opened = selectedTitle();
+			// Claude だけに絞ってから、別の会話（Codex）を指定して開き直す
+			stubs.root.querySelector<HTMLButtonElement>('button[data-agent-filter="claude"]')!.click();
+			paradisOpenSessionResumeDialog(stubs.instantiationService, { select: { agent: 'claude', id: 'three' } });
+			const reopened = selectedTitle();
+			paradisOpenSessionResumeDialog(stubs.instantiationService, { select: { agent: 'codex', id: 'two' } });
+			assert.deepStrictEqual({
+				opened,
+				reopened,
+				hiddenByFilter: selectedTitle(),
+				agentFilter: stubs.root.querySelector('button[data-agent-filter="all"]')?.getAttribute('aria-pressed'),
+				dialogs: stubs.dialogs.length,
+			}, {
+				opened: 'Second session',
+				reopened: 'Third session',
+				hiddenByFilter: 'Second session',
+				agentFilter: 'true',
+				dialogs: 1,
+			});
+		} finally {
+			stubs.dispose();
+		}
+	});
+
+	test('does not wipe what was typed while the list was loading to show the chosen session', async () => {
+		const client = new TestResumeClient();
+		const list = new DeferredPromise<readonly IParadisResumeSession[]>();
+		client.listResult = () => list.p;
+		const stubs = createDialogStubs(client);
+		try {
+			paradisOpenSessionResumeDialog(stubs.instantiationService, { select: { agent: 'codex', id: 'two', catalogId: 'catalog-two' } });
+			const search = stubs.root.querySelector<HTMLInputElement>('input[type="search"]')!;
+			search.value = 'first';
+			search.dispatchEvent(new Event('input'));
+			await list.complete([testSession('one', 'First session'), testSession('two', 'Second session', 'codex')]);
+			await timeout(1);
+			await flushMicrotasks();
+			assert.deepStrictEqual({ query: search.value, selected: stubs.root.querySelector('.paradis-session-resume-row.selected .row-title')?.textContent }, { query: 'first', selected: 'First session' });
 		} finally {
 			stubs.dispose();
 		}
@@ -676,7 +728,7 @@ interface IDialogStubs {
 	readonly instantiationService: IInstantiationService;
 	/** `paradisOpenSessionResumeDialog` 経由も含め、実際に作られたダイアログ。 */
 	readonly dialogs: ParadisSessionResumeDialog[];
-	createDialog(): ParadisSessionResumeDialog;
+	createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog;
 	fire(event: WorkspaceEvent): void;
 	dispose(): void;
 }
@@ -710,14 +762,15 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 	const rowMenu = { show() { } };
 	const storage = { get: () => undefined, getBoolean: () => false, store() { } } as unknown as IStorageService;
 	const instantiationService = {
-		createInstance: (ctor: unknown) => ctor === ParadisSessionResumeDialog ? createDialog()
+		createInstance: (ctor: unknown, options?: IParadisSessionResumeDialogOptions) => ctor === ParadisSessionResumeDialog ? createDialog(options)
 			: ctor === ParadisSessionIndexController ? indexController
 				: ctor === ParadisSessionResumeRowMenu ? rowMenu
 					: client,
 	} as unknown as IInstantiationService;
 
-	function createDialog(): ParadisSessionResumeDialog {
+	function createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog {
 		const dialog = new ParadisSessionResumeDialog(
+			options,
 			{ activeContainer: root } as unknown as ILayoutService,
 			instantiationService,
 			{

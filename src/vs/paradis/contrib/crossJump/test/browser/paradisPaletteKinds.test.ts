@@ -32,9 +32,9 @@ suite('paradisPaletteKinds', () => {
 		const selected: ParadisPaletteKind[] = [];
 		let help = 0;
 		const bar = store.add(new ParadisPaletteKindsBar(host, { onSelect: kind => selected.push(kind), onHelp: () => help++ }, NullHoverService));
-		bar.update({ selected: 'agent', counts: { all: 26, agent: 5, editor: 6, space: 15 }, attention: 1 });
+		bar.update({ selected: 'agent', counts: { all: 26, agent: 5, editor: 6, space: 15, history: 40 }, attention: 1 });
 		const buttons = [...bar.element.querySelectorAll<HTMLButtonElement>('.paradis-seg > button')];
-		buttons[4].click();
+		buttons[5].click();
 		bar.element.querySelector<HTMLButtonElement>('.paradis-palette-help')!.click();
 		const snapshot = {
 			order: [...host.children].map(child => child.className),
@@ -55,6 +55,7 @@ suite('paradisPaletteKinds', () => {
 				{ text: 'aエージェント1/5', pressed: 'true', attention: true, tabIndex: -1 },
 				{ text: 'tタブ6', pressed: 'false', attention: false, tabIndex: -1 },
 				{ text: 'sスペース15', pressed: 'false', attention: false, tabIndex: -1 },
+				{ text: 'h履歴40', pressed: 'false', attention: false, tabIndex: -1 },
 				{ text: '>コマンド', pressed: 'false', attention: false, tabIndex: -1 },
 			],
 			selected: ['command'],
