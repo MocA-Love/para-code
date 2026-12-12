@@ -54,12 +54,17 @@ export function paradisPaletteHistoryFullDate(timestamp: number): string {
 	return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${date.getHours()}:${pad(date.getMinutes())}`;
 }
 
-/** 行の名前。改行や続く空白を 1 つの空白にし、長いものは切る。`$(...)` はアイコンにしない。 */
+/** 会話のタイトルを 1 行にする。改行や続く空白を 1 つの空白にし、長いものは切る。 */
 export function paradisPaletteHistoryTitle(title: string): string {
 	const flat = title.replace(/\s+/g, ' ').trim();
 	const chars = [...flat];
 	const clipped = chars.length > TITLE_MAX_CHARS ? `${chars.slice(0, TITLE_MAX_CHARS).join('')}…` : flat;
-	return escapeIcons(clipped || localize('paradis.palette.history.untitled', "（タイトルなし）"));
+	return clipped || localize('paradis.palette.history.untitled', "（タイトルなし）");
+}
+
+/** 行の名前（クイックピックの label）。`$(...)` はアイコンにしない。 */
+export function paradisPaletteHistoryLabel(title: string): string {
+	return escapeIcons(paradisPaletteHistoryTitle(title));
 }
 
 /** 行の説明（エージェント · スペース · 日時）。打った文字はここにも一致させる。 */
@@ -70,6 +75,7 @@ export function paradisPaletteHistoryDescription(agentLabel: string, session: Pi
 /** パレットの行に使う形（タイトル・説明を作ったもの）。 */
 export interface IParadisPaletteHistoryRow {
 	readonly session: IParadisResumeSession;
+	/** {@link paradisPaletteHistoryLabel}（打った文字の一致にも使う）。 */
 	readonly label: string;
 	readonly description: string;
 }

@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisResumeSession } from '../../../sessionResume/common/paradisSessionResume.js';
-import { IParadisPaletteHistoryRow, paradisPaletteHistoryDescription, paradisPaletteHistoryFullDate, paradisPaletteHistoryTitle, paradisPaletteHistoryToShow, paradisPaletteHistoryWhen } from '../../common/paradisPaletteHistory.js';
+import { IParadisPaletteHistoryRow, paradisPaletteHistoryDescription, paradisPaletteHistoryFullDate, paradisPaletteHistoryLabel, paradisPaletteHistoryTitle, paradisPaletteHistoryToShow, paradisPaletteHistoryWhen } from '../../common/paradisPaletteHistory.js';
 
 function session(catalogId: string, title: string, updatedAt: number, extra?: Partial<IParadisResumeSession>): IParadisResumeSession {
 	return {
@@ -19,7 +19,7 @@ function session(catalogId: string, title: string, updatedAt: number, extra?: Pa
 }
 
 function row(value: IParadisResumeSession, now: number): IParadisPaletteHistoryRow {
-	return { session: value, label: paradisPaletteHistoryTitle(value.title), description: paradisPaletteHistoryDescription('Claude Code', value, now) };
+	return { session: value, label: paradisPaletteHistoryLabel(value.title), description: paradisPaletteHistoryDescription('Claude Code', value, now) };
 }
 
 suite('paradisPaletteHistory', () => {
@@ -39,11 +39,12 @@ suite('paradisPaletteHistory', () => {
 
 	test('titles become one line, are clipped, and never turn into icons', () => {
 		assert.deepStrictEqual([
+			paradisPaletteHistoryLabel('fix the\n  palette $(gear)'),
 			paradisPaletteHistoryTitle('fix the\n  palette $(gear)'),
 			paradisPaletteHistoryTitle('あ'.repeat(130)).length,
 			paradisPaletteHistoryTitle('  '),
 			paradisPaletteHistoryDescription('Codex', session('a', 't', new Date(2026, 11, 12, 10, 0).getTime(), { spaceName: 'para-code ✦ wt' }), now),
-		], ['fix the palette \\$(gear)', 121, '（タイトルなし）', 'Codex · para-code ✦ wt · 今日 10:00']);
+		], ['fix the palette \\$(gear)', 'fix the palette $(gear)', 121, '（タイトルなし）', 'Codex · para-code ✦ wt · 今日 10:00']);
 	});
 
 	test('rows match on title, agent, space and date; body-only matches are added; empty sessions are left out; newest first', () => {

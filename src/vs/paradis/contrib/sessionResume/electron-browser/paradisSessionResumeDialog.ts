@@ -80,16 +80,23 @@ let activeDialog: ParadisSessionResumeDialog | undefined;
 /** {@link paradisOpenSessionResumeDialog} の指定。 */
 export interface IParadisSessionResumeDialogOptions {
 	/** 開いたときに選んでおく会話（中央のパレットの「履歴」から開くとき）。一覧に無ければ先頭を選ぶ。 */
-	readonly select?: { readonly agent: ParadisResumeAgent; readonly id: string };
+	readonly select?: IParadisSessionResumeSelection;
+}
+
+/** 選ぶ会話。`catalogId`（会話ログの場所から作る）があればそれで合わせ、無ければエージェントと ID で合わせる。 */
+export interface IParadisSessionResumeSelection {
+	readonly agent: ParadisResumeAgent;
+	readonly id: string;
+	readonly catalogId?: string;
 }
 
 /** セッション履歴を開く。既に開いていればそれを前面に出すだけ（会話の指定があれば、その会話を選ぶ）。 */
 export function paradisOpenSessionResumeDialog(instantiationService: IInstantiationService, options?: IParadisSessionResumeDialogOptions): void {
 	if (activeDialog) {
-		if (options?.select) {
-			activeDialog.select(options.select);
+		// 会話を選べたらその行にフォーカスがある（Enter で再開できる）。選べなければ検索欄へ
+		if (!options?.select || !activeDialog.select(options.select)) {
+			activeDialog.focus();
 		}
-		activeDialog.focus();
 		return;
 	}
 	activeDialog = instantiationService.createInstance(ParadisSessionResumeDialog, options);
@@ -160,7 +167,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 	private readonly markdownCodeBlockRenderer: EditorMarkdownCodeBlockRenderer;
 	private readonly refreshController: ParadisSessionResumeRefreshController;
 	/** 一覧が届いたら選ぶ会話（パレットから開いたとき）。選んだら外す。 */
-	private pendingSelection: { readonly agent: ParadisResumeAgent; readonly id: string } | undefined;
+	private pendingSelection: IParadisSessionResumeSelection | undefined;
 
 	constructor(
 		options: IParadisSessionResumeDialogOptions | undefined,
@@ -254,25 +261,30 @@ export class ParadisSessionResumeDialog extends Disposable {
 	}
 
 	/**
-	 * 会話を選び、その行へフォーカスを移す（Enter で再開できるように）。一覧がまだ無ければ、届いたときに選ぶ。
-	 * 絞り込み（エージェント・スペース・期間・検索）で隠れているときは、絞り込みを外して見せる。
+	 * 会話を選び、その行へフォーカスを移す（Enter で再開できるように）。選べたら true。一覧がまだ無ければ、届いたときに
+	 * 選ぶ。絞り込み（エージェント・スペース・期間・検索）で隠れているときは、絞り込みを外して見せる。ただし一覧が届くのを
+	 * 待つ間に利用者が検索欄に打ち始めていたら（`afterLoad`）、打った文字と絞り込みとフォーカスには触れず、見えているときだけ選ぶ。
 	 */
-	select(target: { readonly agent: ParadisResumeAgent; readonly id: string }): void {
-		const session = this.sessions.find(candidate => candidate.agent === target.agent && candidate.id === target.id);
+	select(target: IParadisSessionResumeSelection, afterLoad = false): boolean {
+		const session = (target.catalogId !== undefined ? this.sessions.find(candidate => candidate.catalogId === target.catalogId) : undefined)
+			?? this.sessions.find(candidate => candidate.agent === target.agent && candidate.id === target.id);
 		if (!session) {
 			// 一覧がまだ届いていなければ、届いたときに選ぶ（届いた一覧に無ければ先頭のまま）
 			this.pendingSelection = this.loading || this.sessions.length === 0 ? target : undefined;
-			return;
+			return false;
 		}
 		this.pendingSelection = undefined;
+		const userTyping = afterLoad && this.searchInput.value.length > 0;
 		if (!this.filteredSessions().some(candidate => candidate.catalogId === session.catalogId)) {
+			if (userTyping) {
+				return false;
+			}
 			this.agentFilter = 'all';
 			this.spaceFilter = 'all';
 			this.periodFilter = 'all';
 			if (this.searchInput.value.length > 0) {
 				this.searchInput.value = '';
-				this.query = '';
-				this.searchMatches = undefined;
+				this.onSearchInput();
 			}
 		}
 		if (this.selected?.catalogId !== session.catalogId) {
@@ -283,15 +295,19 @@ export class ParadisSessionResumeDialog extends Disposable {
 		}
 		this.render();
 		const row = this.rowElements.find(candidate => candidate.dataset.catalogId === session.catalogId);
-		if (row) {
-			// 閉じたグループ（他のスペース）の中なら開く
-			const details = row.closest('details');
-			if (details && !details.open) {
-				details.open = true;
-			}
-			row.focus();
-			row.scrollIntoView({ block: 'nearest' });
+		if (!row) {
+			return false;
 		}
+		// 閉じたグループ（他のスペース）の中なら開く
+		const details = row.closest('details');
+		if (details && !details.open) {
+			details.open = true;
+		}
+		if (!userTyping) {
+			row.focus();
+		}
+		row.scrollIntoView({ block: 'nearest' });
+		return true;
 	}
 
 	/** 検索欄の内容を取り込んで再描画する。Escape による消去からも同じ経路を通す。 */
@@ -668,7 +684,8 @@ export class ParadisSessionResumeDialog extends Disposable {
 			// 全文索引がオンなら、会話ログの増減に合わせて索引も更新しておく（バックグラウンド）。
 			this.indexController.requestUpdate();
 			const wanted = this.pendingSelection ?? this.selected;
-			this.selected = this.sessions.find(session => session.id === wanted?.id && session.agent === wanted.agent) ?? this.sessions[0];
+			this.selected = this.sessions.find(session => session.catalogId === wanted?.catalogId)
+				?? this.sessions.find(session => session.id === wanted?.id && session.agent === wanted.agent) ?? this.sessions[0];
 			this.previewMessages = undefined;
 			const selectionChanged = this.ensureSelectedSessionIsVisible();
 			if (!selectionChanged && this.selected) {
@@ -684,7 +701,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 				this.refreshButton.classList.remove('loading');
 				this.render();
 				if (this.pendingSelection) {
-					this.select(this.pendingSelection);
+					this.select(this.pendingSelection, true);
 				}
 				if (this.query) {
 					this.searchScheduler.schedule();

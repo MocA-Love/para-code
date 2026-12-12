@@ -85,7 +85,7 @@ import { paradisRevealNotifiedPane } from '../../notifications/electron-browser/
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { IParadisResumeSession, paradisResumeAgentLabel, paradisResumeModelLabel } from '../../sessionResume/common/paradisSessionResume.js';
 import { paradisOpenSessionResumeDialog } from '../../sessionResume/electron-browser/paradisSessionResumeDialog.js';
-import { paradisLaunchResumeSession, paradisResumeSpaceMissingMessage } from '../../sessionResume/electron-browser/paradisSessionResumeLaunch.js';
+import { paradisCollectResumeSpaces, paradisLaunchResumeSession, paradisResumeSpaceMissingMessage } from '../../sessionResume/electron-browser/paradisSessionResumeLaunch.js';
 import { paradisSessionResumeEditorActionOptions } from '../../sessionResume/electron-browser/paradisSessionResumeOrchestration.js';
 import { paradisEnsureQuickInputHint, paradisFindQuickInputWidget, paradisIsCenteredQuickInput } from '../../quickInputPosition/browser/paradisQuickInputLook.js';
 import { paradisNormalizeLaunchChoice, paradisParseStoredLaunchChoices, paradisRestoreLaunchChoice, paradisTabLauncherAgents, paradisTabLauncherRoot } from '../../tabLauncher/common/paradisTabLauncher.js';
@@ -97,8 +97,8 @@ import { IParadisPaletteKindsState, ParadisPaletteKindsBar, paradisPaletteKindLa
 import { paradisCanPreviewEditor, ParadisPalettePreviewModel, paradisPalettePreviewState } from '../browser/paradisPalettePreview.js';
 import { paradisPalettePreviewMedia } from '../browser/paradisPalettePreviewMedia.js';
 import { IParadisPalettePreviewItem, PARADIS_COMMANDS_PICKER_CONTEXT_KEY, PARADIS_CROSS_JUMP_CONTEXT_KEY, PARADIS_PALETTE_TOGGLE_PREVIEW_COMMAND_ID } from './paradisPalettePreview.contribution.js';
-import { IParadisPaletteHistorySnapshot, ParadisPaletteHistorySource } from './paradisPaletteHistorySource.js';
-import { IParadisPaletteHistoryRow, PARADIS_PALETTE_HISTORY_IN_ALL, PARADIS_PALETTE_HISTORY_SHOWN, paradisPaletteHistoryDescription, paradisPaletteHistoryFullDate, paradisPaletteHistoryTitle, paradisPaletteHistoryToShow } from '../common/paradisPaletteHistory.js';
+import { IParadisPaletteHistoryBodyMatch, IParadisPaletteHistorySnapshot, ParadisPaletteHistorySource } from './paradisPaletteHistorySource.js';
+import { IParadisPaletteHistoryRow, PARADIS_PALETTE_HISTORY_IN_ALL, PARADIS_PALETTE_HISTORY_SHOWN, paradisPaletteHistoryDescription, paradisPaletteHistoryFullDate, paradisPaletteHistoryLabel, paradisPaletteHistoryTitle, paradisPaletteHistoryToShow } from '../common/paradisPaletteHistory.js';
 import {
 	IParadisPaletteRecent,
 	paradisCyclePaletteKind,
@@ -239,7 +239,7 @@ class ParadisCrossJumpSession extends Disposable {
 	private historyRows: IParadisPaletteHistoryRow[] = [];
 	private historySnapshot: IParadisPaletteHistorySnapshot | undefined;
 	/** 直前の入力に一致した履歴（件数・行・見出しで何度も数えるので、同じ入力では並べ直さない）。 */
-	private historyMatchCache: { readonly query: string; readonly body: ReadonlyMap<string, unknown>; readonly rows: IParadisPaletteHistoryRow[] } | undefined;
+	private historyMatchCache: { readonly query: string; readonly body: ReadonlyMap<string, IParadisPaletteHistoryBodyMatch>; readonly rows: readonly IParadisPaletteHistoryRow[] } | undefined;
 
 	constructor(
 		initialKind: ParadisPaletteKind,
@@ -388,7 +388,11 @@ class ParadisCrossJumpSession extends Disposable {
 		}
 		this.render();
 		const count = this.counts(paradisParsePalettePrefix(this.picker.value).rest)[kind];
-		status(localize('paradis.palette.kindChanged', "{0}: {1} 件", paradisPaletteKindLabel(kind), count ?? 0));
+		if (kind === 'history' && count === undefined) {
+			status(localize('paradis.palette.kindLoading', "{0}: 読み込み中", paradisPaletteKindLabel(kind)));
+		} else {
+			status(localize('paradis.palette.kindChanged', "{0}: {1} 件", paradisPaletteKindLabel(kind), count ?? 0));
+		}
 	}
 
 	/** ほかのクイックアクセスへ切り替える（コマンドパレット・ヘルプ・ファイル・文字の検索）。 */
@@ -419,7 +423,7 @@ class ParadisCrossJumpSession extends Disposable {
 		this._register(paradisAddPaletteHints(widget, [
 			// allow-any-unicode-next-line
 			localize('paradis.palette.hintKinds', "Tab 種類"),
-			localize('paradis.palette.hintSide', "{0} 横に開く", this.keyLabel(KeyMod.CtrlCmd | KeyCode.Enter)),
+			localize('paradis.palette.hintSideOrResume', "{0} 横に開く・再開", this.keyLabel(KeyMod.CtrlCmd | KeyCode.Enter)),
 		]));
 		this._register(holdKindsVisible(this.kindsVisible));
 		this.updateKinds();
@@ -505,7 +509,7 @@ class ParadisCrossJumpSession extends Disposable {
 
 	private anyMatch(query: string, kind: ParadisPaletteKind): boolean {
 		// 履歴を読み込んでいる間は「一致が無い」と決めない（届いた途端に逃げ道の行が消えて、選んでいた行がずれる）
-		if ((kind === 'all' || kind === 'history') && !this.historySource.loaded) {
+		if ((kind === 'all' || kind === 'history') && this.historySource.state === 'loading') {
 			return true;
 		}
 		const counts = this.counts(query);
@@ -521,7 +525,7 @@ class ParadisCrossJumpSession extends Disposable {
 			return { all: agent + editor + space, agent, editor, space };
 		}
 		// 「すべて」の件数は、そこに見えている履歴（打ったときの上位だけ）で数える
-		const history = this.historyMatches(query, PARADIS_PALETTE_HISTORY_SHOWN).length;
+		const history = this.historyMatches(query).length;
 		const historyInAll = query ? Math.min(history, PARADIS_PALETTE_HISTORY_IN_ALL) : 0;
 		return { all: agent + editor + space + historyInAll, agent, editor, space, history };
 	}
@@ -660,41 +664,45 @@ class ParadisCrossJumpSession extends Disposable {
 		this.historyMatchCache = undefined;
 		this.historyRows = (snapshot?.sessions ?? []).map(session => ({
 			session,
-			label: paradisPaletteHistoryTitle(session.title),
+			label: paradisPaletteHistoryLabel(session.title),
 			description: paradisPaletteHistoryDescription(this.historyAgentLabel(session), session, this.now),
 		}));
 	}
 
-	/** 打った文字に一致する履歴（本文の一致を含む、新しい順に `limit` 件まで）。同じ入力では並べ直さない。 */
-	private historyMatches(query: string, limit: number): IParadisPaletteHistoryRow[] {
+	/** 打った文字に一致する履歴（本文の一致を含む、新しい順にすべて）。同じ入力では並べ直さない。 */
+	private historyMatches(query: string): readonly IParadisPaletteHistoryRow[] {
 		const body = this.historySource.bodyMatches(query);
 		const cache = this.historyMatchCache;
 		if (cache && cache.query === query && cache.body === body) {
-			return cache.rows.slice(0, limit);
+			return cache.rows;
 		}
-		const rows = paradisPaletteHistoryToShow(this.historyRows, query, new Set(body.keys()), PARADIS_PALETTE_HISTORY_SHOWN);
+		const rows = paradisPaletteHistoryToShow(this.historyRows, query, new Set(body.keys()), Number.MAX_SAFE_INTEGER);
 		this.historyMatchCache = { query, body, rows };
-		return rows.slice(0, limit);
+		return rows;
 	}
 
 	/** 履歴の見出しと行。「履歴」のタブでは一致したものすべて（上限あり）、「すべて」では上位だけ。 */
 	private historySection(query: string, full: boolean): ParadisCrossJumpPickItem[] {
-		if (!this.historySource.loaded) {
+		const state = this.historySource.state;
+		if (state !== 'ready') {
 			if (!full) {
 				return [];
 			}
+			const label = state === 'failed'
+				? `$(${Codicon.warning.id}) ${localize('paradis.palette.historyFailed', "セッション履歴を読み込めませんでした")}`
+				: `$(${Codicon.loading.id}~spin) ${localize('paradis.palette.historyLoading', "セッション履歴を読み込んでいます...")}`;
 			return [
 				{ type: 'separator', label: localize('paradis.palette.historyHeading', "セッション履歴") },
-				{ kind: 'loading', id: `${ID_PREFIX}history-loading`, label: `$(${Codicon.loading.id}~spin) ${localize('paradis.palette.historyLoading', "セッション履歴を読み込んでいます...")}`, alwaysShow: true },
+				{ kind: 'loading', id: `${ID_PREFIX}history-${state}`, label, alwaysShow: true },
 			];
 		}
-		const total = this.historyMatches(query, PARADIS_PALETTE_HISTORY_SHOWN);
-		const shown = full ? total : total.slice(0, PARADIS_PALETTE_HISTORY_IN_ALL);
+		const total = this.historyMatches(query);
+		const shown = total.slice(0, full ? PARADIS_PALETTE_HISTORY_SHOWN : PARADIS_PALETTE_HISTORY_IN_ALL);
 		if (!shown.length) {
 			return [];
 		}
 		const body = this.historySource.bodyMatches(query);
-		const label = !full && total.length > shown.length
+		const label = total.length > shown.length
 			? localize('paradis.palette.historyTop', "セッション履歴 {0}（新しい {1} 件）", total.length, shown.length)
 			: localize('paradis.palette.historyCount', "セッション履歴 {0}", total.length);
 		return [{ type: 'separator', label }, ...shown.map(row => this.historyItem(row, body.get(row.session.catalogId)?.snippet))];
@@ -717,7 +725,7 @@ class ParadisCrossJumpSession extends Disposable {
 			alwaysShow: snippet !== undefined,
 			paradisPreview: {
 				kind: 'history',
-				title: stripIcons(row.label).trim(),
+				title: paradisPaletteHistoryTitle(session.title),
 				agent: this.historyAgentLabel(session),
 				space: session.spaceName,
 				when: localize('paradis.palette.historyWhen', "{0}（{1}）", paradisPaletteHistoryFullDate(session.updatedAt), paradisFormatCrossJumpAgo(this.now - session.updatedAt)),
@@ -729,19 +737,25 @@ class ParadisCrossJumpSession extends Disposable {
 		};
 	}
 
-	/** その場で再開する（履歴の画面の「ターミナルで再開」と同じ）。 */
-	private async resumeHistory(session: IParadisResumeSession): Promise<void> {
-		const snapshot = this.historySnapshot;
-		if (!snapshot) {
-			return;
-		}
+	/**
+	 * その場で再開する（履歴の画面の「ターミナルで再開」と同じ）。使い回している一覧が古ければ取り直し、スペースも今の
+	 * 登録で集め直す（消したスペース・替えた Codex のアカウントを古いまま使わない）。
+	 */
+	private async resumeHistory(picked: IParadisResumeSession): Promise<void> {
 		try {
-			const outcome = await paradisLaunchResumeSession({ instantiationService: this.instantiationService, workspaceSwitchService: this.workspaceSwitchService, dialogService: this.dialogService }, snapshot.client, session, snapshot.spaces, paradisSessionResumeEditorActionOptions('primary'));
+			const snapshot = await this.historySource.freshSnapshot();
+			const session = snapshot?.sessions.find(candidate => candidate.catalogId === picked.catalogId);
+			if (!snapshot || !session) {
+				this.notificationService.error(localize('paradis.palette.historyGone', "この会話はセッション履歴に見つかりませんでした。"));
+				return;
+			}
+			const spaces = paradisCollectResumeSpaces(this.workspaceSwitchService, this.worktreeService);
+			const outcome = await paradisLaunchResumeSession({ instantiationService: this.instantiationService, workspaceSwitchService: this.workspaceSwitchService, dialogService: this.dialogService }, snapshot.client, session, spaces, paradisSessionResumeEditorActionOptions('primary'));
 			if (outcome === 'noSpace') {
 				this.notificationService.error(paradisResumeSpaceMissingMessage());
 			}
 		} catch (error) {
-			reportParadisDiagnosticError('owned', 'session-resume', 'resume-launch-failed', error, { safe_agent: session.agent });
+			reportParadisDiagnosticError('owned', 'session-resume', 'resume-launch-failed', error, { safe_agent: picked.agent });
 			this.notificationService.error(error);
 		}
 	}
@@ -995,7 +1009,7 @@ class ParadisCrossJumpSession extends Disposable {
 					await this.resumeHistory(item.session);
 				} else {
 					// 会話の中身を確かめてから再開できるよう、履歴の画面をその会話を選んだ状態で開く
-					paradisOpenSessionResumeDialog(this.instantiationService, { select: { agent: item.session.agent, id: item.session.id } });
+					paradisOpenSessionResumeDialog(this.instantiationService, { select: { agent: item.session.agent, id: item.session.id, catalogId: item.session.catalogId } });
 				}
 				break;
 			case 'loading':

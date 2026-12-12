@@ -30,6 +30,11 @@ import { IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../w
 const FRESH_MS = 30_000;
 /** 本文を探し始めるまでの待ち（打っている間は探さない）。 */
 const BODY_SEARCH_DELAY_MS = 250;
+/**
+ * 一覧が届くのを待つ上限。これを過ぎたら（SSH 先が答えないなど）「読み込み中」をやめ、一致が無いときの逃げ道の行を出す
+ * （届いたら行を足す）。
+ */
+const PENDING_LIMIT_MS = 1500;
 
 /** 取った一覧。`client` は会話を出したマシンを覚えている（Codex の会話のリンクに使う）。 */
 export interface IParadisPaletteHistorySnapshot {
@@ -43,8 +48,19 @@ export interface IParadisPaletteHistorySnapshot {
 let cached: IParadisPaletteHistorySnapshot | undefined;
 let loading: Promise<IParadisPaletteHistorySnapshot | undefined> | undefined;
 
+/** 使い回している一覧を捨てる（次に開いたときに取り直す）。 */
+export function paradisForgetPaletteHistory(): void {
+	cached = undefined;
+}
+
 /** 本文の一致が無いとき（同じ値を返し、呼ぶ側が入力ごとの結果を使い回せるようにする）。 */
 const NO_BODY_MATCHES: ReadonlyMap<string, IParadisPaletteHistoryBodyMatch> = new Map();
+
+/**
+ * 一覧の状態。`loading` は届くのを待っている（{@link PENDING_LIMIT_MS} まで）、`slow` は待つのをやめた（届いたら足す）、
+ * `ready` は届いた、`failed` は取れなかった。
+ */
+export type ParadisPaletteHistoryState = 'loading' | 'slow' | 'ready' | 'failed';
 
 /** 本文だけで一致した会話。 */
 export interface IParadisPaletteHistoryBodyMatch {
@@ -58,6 +74,12 @@ export class ParadisPaletteHistorySource extends Disposable {
 	readonly onDidChange: Event<void> = this._onDidChange.event;
 
 	private snapshot: IParadisPaletteHistorySnapshot | undefined = cached;
+	private failed = false;
+	private slow = false;
+	private readonly slowTimer = this._register(new RunOnceScheduler(() => {
+		this.slow = true;
+		this._onDidChange.fire();
+	}, PENDING_LIMIT_MS));
 	private readonly indexController: ParadisSessionIndexController;
 	private readonly bodyScheduler = this._register(new RunOnceScheduler(() => void this.searchBody(), BODY_SEARCH_DELAY_MS));
 	private bodyQuery = '';
@@ -72,6 +94,13 @@ export class ParadisPaletteHistorySource extends Disposable {
 	) {
 		super();
 		this.indexController = this._register(instantiationService.createInstance(ParadisSessionIndexController));
+		// スペースの登録・ワークツリーが変わったら、使い回している一覧を捨てる（次に開いたときに取り直す）
+		this._register(workspaceSwitchService.onDidChangeRepositories(paradisForgetPaletteHistory));
+		this._register(worktreeService.onDidChangeWorktrees(paradisForgetPaletteHistory));
+	}
+
+	get state(): ParadisPaletteHistoryState {
+		return this.snapshot ? 'ready' : this.failed ? 'failed' : this.slow ? 'slow' : 'loading';
 	}
 
 	/** 一覧が一度でも届いたか（届くまでは「履歴」の件数を出さない）。 */
@@ -93,18 +122,43 @@ export class ParadisPaletteHistorySource extends Disposable {
 		if (this.snapshot && Date.now() - this.snapshot.at < FRESH_MS) {
 			return;
 		}
+		if (!this.snapshot) {
+			this.slowTimer.schedule();
+		}
+		void this.fetchShared().then(snapshot => {
+			if (this._store.isDisposed) {
+				return;
+			}
+			this.slowTimer.cancel();
+			if (snapshot) {
+				this.snapshot = snapshot;
+				this.failed = false;
+			} else if (!this.snapshot) {
+				this.failed = true;
+			}
+			this._onDidChange.fire();
+			if (snapshot && this.bodyQuery) {
+				this.bodyScheduler.schedule();
+			}
+		});
+	}
+
+	/**
+	 * 再開の直前に使う一覧。{@link FRESH_MS} より古ければ取り直して待つ（消えた会話・替えた Codex のアカウントを
+	 * 古いまま使わない）。取れなければ undefined。パレットを閉じた後（dispose 後）でも呼べる。
+	 */
+	async freshSnapshot(): Promise<IParadisPaletteHistorySnapshot | undefined> {
+		if (cached && Date.now() - cached.at < FRESH_MS) {
+			return cached;
+		}
+		return this.fetchShared();
+	}
+
+	private fetchShared(): Promise<IParadisPaletteHistorySnapshot | undefined> {
 		if (!loading) {
 			loading = this.fetch().finally(() => loading = undefined);
 		}
-		void loading.then(snapshot => {
-			if (snapshot && !this._store.isDisposed) {
-				this.snapshot = snapshot;
-				this._onDidChange.fire();
-				if (this.bodyQuery) {
-					this.bodyScheduler.schedule();
-				}
-			}
-		});
+		return loading;
 	}
 
 	/** 入力が替わった。本文の一致を探し直す（全文索引が使えるときだけ）。 */

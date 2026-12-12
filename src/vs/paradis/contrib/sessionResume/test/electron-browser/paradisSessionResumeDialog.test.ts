@@ -199,6 +199,25 @@ suite('ParadisSessionResumeDialog', () => {
 		}
 	});
 
+	test('does not wipe what was typed while the list was loading to show the chosen session', async () => {
+		const client = new TestResumeClient();
+		const list = new DeferredPromise<readonly IParadisResumeSession[]>();
+		client.listResult = () => list.p;
+		const stubs = createDialogStubs(client);
+		try {
+			paradisOpenSessionResumeDialog(stubs.instantiationService, { select: { agent: 'codex', id: 'two', catalogId: 'catalog-two' } });
+			const search = stubs.root.querySelector<HTMLInputElement>('input[type="search"]')!;
+			search.value = 'first';
+			search.dispatchEvent(new Event('input'));
+			await list.complete([testSession('one', 'First session'), testSession('two', 'Second session', 'codex')]);
+			await timeout(1);
+			await flushMicrotasks();
+			assert.deepStrictEqual({ query: search.value, selected: stubs.root.querySelector('.paradis-session-resume-row.selected .row-title')?.textContent }, { query: 'first', selected: 'First session' });
+		} finally {
+			stubs.dispose();
+		}
+	});
+
 	test('matches each term in the session info or the indexed body, and scans only the sessions the index does not cover', async () => {
 		const client = new TestResumeClient();
 		client.listResult = async () => [testSession('one', 'First session'), testSession('two', 'Second session'), testSession('three', 'Needle in the title')];
