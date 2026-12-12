@@ -59,6 +59,7 @@
 - 非Agent terminalの大量出力でTerminal HintのANSI除去・regex scanが走らない。
 - Agent terminalの大量出力でもscan回数が設定間隔を超えず、bufferが上限を超えない。
 - mobile購読の有無による他terminalのinput-to-echo遅延悪化を、同一環境のrelay無効時に対してp95で10%以内かつ5ms以内に収める。
+  - 単体テスト（`paradisTerminalOutputPerformance.test.ts`）は、毎回の上乗せを区切りごとの比の中央値で、ときどき固まる上乗せを差のp95で見る。Electron Rendererでは`performance.now()`が0.1ms刻みで基準が0.9ms前後になり、1刻みで比が+11.1%に跳ぶため、比の判定は差の中央値が時計の刻みの2.5倍（0.1ms刻みなら0.25ms）以上のときだけ効かせる（2026-12-12）。
 
 ## レビュー境界
 
