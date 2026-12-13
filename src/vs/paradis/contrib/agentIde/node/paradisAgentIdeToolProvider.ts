@@ -220,6 +220,11 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 		if (!result.ok) {
 			return toolError(result.error);
 		}
+		if (request.op === 'getProcessSnapshot') {
+			// Markdown はそのまま本文で返す（JSON の文字列に包むと改行が \n になって読みにくい）
+			const markdown = (result.data as { markdown?: unknown }).markdown;
+			return toolText(typeof markdown === 'string' ? markdown : result.data);
+		}
 		if (request.op === 'listSpaces' || request.op === 'listTerminals') {
 			// 設定がオンでも、このペインの中から来たと確かめられない接続（SSH の戻り経路）では操作できない
 			const actionsAvailable = this.settings.actionsEnabled() && caller === 'pane';

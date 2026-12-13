@@ -97,6 +97,8 @@ import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/p
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { PARADIS_AGENT_TRUST_DIALOG_MESSAGE, paradisAgentStartupScreenState } from '../common/paradisAgentStartupScreen.js';
 import { IParadisCloseWhenDoneService } from '../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
+import { IParadisProcessSnapshotRestriction, paradisProcessSnapshotToMarkdown } from '../../processSnapshot/common/paradisProcessSnapshot.js';
+import { IParadisProcessSnapshotService } from '../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
 
 /** 台帳の保存先（ワークスペースの保存領域）。中身はターミナル ID とスペースのキーだけで、トークンは入れない。 */
 const LEDGER_STORAGE_KEY = 'paradis.agentIde.ledger';
@@ -198,6 +200,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		@IPathService private readonly pathService: IPathService,
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
 		@IParadisCloseWhenDoneService private readonly closeWhenDoneService: IParadisCloseWhenDoneService,
+		@IParadisProcessSnapshotService private readonly processSnapshotService: IParadisProcessSnapshotService,
 	) {
 		super();
 		this._sections = new ParadisAgentIdeSections(workspaceSwitchService, worktreeService, sectionsService, spaceSectionsService, dialogService, hostService, logService);
@@ -262,6 +265,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	async run(callerToken: string, request: ParadisAgentIdeRequest): Promise<ParadisAgentIdeResult> {
 		switch (request.op) {
 			case 'listSpaces': return this._listSpaces(callerToken);
+			case 'getProcessSnapshot': return this._getProcessSnapshot(callerToken, request.format);
 			case 'listTerminals': return this._listTerminals(callerToken, request.space);
 			case 'readTerminal': return this._readTerminal(callerToken, request.terminal, request.scrollbackLines);
 			case 'probeTerminal': return this._probeTerminal(callerToken, request.terminal);
@@ -641,6 +645,32 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			...(agent.models && agent.models.length > 0 ? { models: agent.models.map(model => model.id) } : {}),
 			...(agent.efforts && agent.efforts.length > 0 ? { efforts: agent.efforts.map(effort => effort.id) } : {}),
 		};
+	}
+
+	/**
+	 * プロセス エクスプローラーと同じ一覧（伏せた形）。読める範囲は list_terminals と同じ: 読めないターミナルの中の
+	 * プロセスは実行ファイルの名前だけ、読めないスペースの内蔵ブラウザのタブは host とスペースを伏せる。
+	 */
+	private async _getProcessSnapshot(callerToken: string, format: 'markdown' | 'json'): Promise<ParadisAgentIdeResult> {
+		const readableShellPids = new Set<number>();
+		for (const terminal of this._terminals()) {
+			const pid = terminal.instance.processId;
+			// SSH の接続先のターミナルの pid は手元の pid と重なりうるので数えない
+			if (typeof pid === 'number' && !terminal.instance.remoteAuthority && this._checkReadable(callerToken, terminal) === undefined) {
+				readableShellPids.add(pid);
+			}
+		}
+		const caller = this._caller(callerToken);
+		const created = this._createdBy(callerToken);
+		const windowWide = this._readWindowWide();
+		const restriction: IParadisProcessSnapshotRestriction = {
+			readableShellPids,
+			canReadSpace: space => space !== undefined && (windowWide || space.key === caller?.space || created?.spaces.has(space.key) === true),
+		};
+		const snapshot = await this.processSnapshotService.capture(restriction);
+		return format === 'json'
+			? { ok: true, data: { format: 'json', ...snapshot } }
+			: { ok: true, data: { format: 'markdown', markdown: paradisProcessSnapshotToMarkdown(snapshot) } };
 	}
 
 	private _listTerminals(callerToken: string, space: string | undefined): ParadisAgentIdeResult {
