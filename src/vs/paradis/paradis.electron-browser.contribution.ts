@@ -189,3 +189,5 @@ import './contrib/agentDocs/electron-browser/paradisAgentDocsView.contribution.j
 import './contrib/agentDocs/electron-browser/paradisAgentDocsWatch.contribution.js';
 // 見つからなくなった資料を同じスペースの中の移動先へ追従させ、7 日見つからないままの資料を一覧から外す
 import './contrib/agentDocs/electron-browser/paradisAgentDocsRelocate.contribution.js';
+// プロセス エクスプローラー: 内蔵ブラウザのタブ・webview の描画プロセスに名前を付け、正しいメモリ（macOS は footprint）を出す。「Markdown としてコピー／保存」（伏せた形）
+import './contrib/processSnapshot/electron-browser/paradisProcessSnapshot.contribution.js';

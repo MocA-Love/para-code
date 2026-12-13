@@ -33,6 +33,7 @@ import { IRemoteAgentService } from '../../../services/remote/common/remoteAgent
 import { ILabelService } from '../../../../platform/label/common/label.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { isWeb } from '../../../../base/common/platform.js';
+import { paradisProcessExplorerExtraActions } from '../../../../paradis/contrib/processSnapshot/common/paradisProcessExplorerHook.js'; // PARA-PATCH: see onTreeContextMenu
 
 const DEBUG_FLAGS_PATTERN = /\s--inspect(?:-brk|port)?=(?<port>\d+)?/;
 const DEBUG_PORT_PATTERN = /\s--inspect-port=(?<port>\d+)/;
@@ -450,6 +451,8 @@ export abstract class ProcessExplorerControl extends Disposable {
 			actions.push(new Separator());
 			actions.push(toAction({ id: 'debug', label: localize('debug', "Debug"), run: () => this.attachTo(item) }));
 		}
+
+		actions.push(...paradisProcessExplorerExtraActions(this.commandService)); // PARA-PATCH: "Copy / Save as Markdown" (redacted) from vs/paradis/contrib/processSnapshot
 
 		this.contextMenuService.showContextMenu({
 			getAnchor: () => e.anchor,

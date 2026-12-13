@@ -11,6 +11,7 @@ import { INativeHostService } from '../../../../platform/native/common/native.js
 import { IProcessService, IResolvedProcessInformation } from '../../../../platform/process/common/process.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { ProcessExplorerControl } from '../browser/processExplorerControl.js';
+import { paradisRefineExplorerProcesses } from '../../../../paradis/contrib/processSnapshot/common/paradisProcessExplorerHook.js'; // PARA-PATCH: see resolveProcesses
 
 export class NativeProcessExplorerControl extends ProcessExplorerControl {
 
@@ -33,7 +34,8 @@ export class NativeProcessExplorerControl extends ProcessExplorerControl {
 		return this.nativeHostService.killProcess(pid, signal);
 	}
 
-	protected override resolveProcesses(): Promise<IResolvedProcessInformation> {
-		return this.processService.resolveProcesses();
+	protected override async resolveProcesses(): Promise<IResolvedProcessInformation> {
+		// PARA-PATCH: name integrated browser tab / webview renderers and replace the coarse `ps` %MEM with RSS / macOS footprint (vs/paradis/contrib/processSnapshot)
+		return paradisRefineExplorerProcesses(await this.processService.resolveProcesses());
 	}
 }

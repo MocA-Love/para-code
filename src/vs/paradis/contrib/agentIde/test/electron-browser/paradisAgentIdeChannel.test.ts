@@ -43,6 +43,8 @@ import {
 } from '../../common/paradisAgentIde.js';
 import { ParadisAgentIdeChannel, paradisAgentIdeTerminalId } from '../../electron-browser/paradisAgentIdeChannel.js';
 import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
+import { IParadisProcessSnapshotRestriction } from '../../../processSnapshot/common/paradisProcessSnapshot.js';
+import { IParadisProcessSnapshotService } from '../../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
 
 const REPOSITORY = { id: 'repo-1', name: 'para-code', uri: URI.file('/repo') };
 const WORKTREE = { repositoryId: 'repo-1', name: 'feature', uri: URI.file('/repo-worktrees/feature') };
@@ -90,6 +92,7 @@ suite('ParadisAgentIdeChannel', () => {
 			terminals.push(fake);
 			const instance = upcastPartial<ITerminalInstance>({
 				instanceId,
+				processId: 1000 + instanceId,
 				title: `Terminal ${instanceId}`,
 				get isDisposed() { return fake.disposed; },
 				capabilities: upcastPartial<ITerminalInstance['capabilities']>({
@@ -136,6 +139,8 @@ suite('ParadisAgentIdeChannel', () => {
 		let launches = 0;
 		// 「終わったら閉じる」で見張っているペイントークン
 		const closeWhenDone = new Set<string>(options.closeWhenDoneCallers ?? []);
+		// get_process_snapshot に渡された読める範囲
+		const snapshotRestrictions: IParadisProcessSnapshotRestriction[] = [];
 		const channel = store.add(new ParadisAgentIdeChannel(
 			upcastPartial<IParadisPaneTokenService>({
 				getTokenForInstance: (instanceId: number) => live().find(terminal => terminal.instanceId === instanceId)?.token,
@@ -224,11 +229,17 @@ suite('ParadisAgentIdeChannel', () => {
 			upcastPartial<IPathService>({ userHome: (async () => URI.file('/Users/example')) as IPathService['userHome'], path: Promise.resolve(posix) }),
 			upcastPartial<IUriIdentityService>({ extUri }),
 			upcastPartial<IParadisCloseWhenDoneService>({ watch: (paneToken: string) => { closeWhenDone.add(paneToken); }, isWatched: (paneToken: string) => closeWhenDone.has(paneToken) }),
+			upcastPartial<IParadisProcessSnapshotService>({
+				capture: async (restriction?: IParadisProcessSnapshotRestriction) => {
+					snapshotRestrictions.push(restriction!);
+					return { capturedAt: '2026-12-13T00:00:00.000Z', paraCodeVersion: '1.0.0', os: 'darwin', totalMemory: 0, rows: [], notes: [] };
+				},
+			}),
 		));
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -261,6 +272,30 @@ suite('ParadisAgentIdeChannel', () => {
 			probeOther: false,
 			wideRead: true,
 			leaks: false,
+		});
+	});
+
+	test('get_process_snapshot: arguments only inside readable terminals, tabs only of readable spaces', async () => {
+		const narrow = setup();
+		const wide = setup({ readOtherSpaces: true });
+		const markdown = await narrow.channel.run(narrow.caller.token, { op: 'getProcessSnapshot', format: 'markdown' });
+		const json = await wide.channel.run(wide.caller.token, { op: 'getProcessSnapshot', format: 'json' });
+		const scope = (restriction: IParadisProcessSnapshotRestriction) => ({
+			shells: [...restriction.readableShellPids].sort(),
+			ownSpace: restriction.canReadSpace({ key: REPOSITORY.id, name: 'repo' }),
+			otherSpace: restriction.canReadSpace({ key: WORKTREE_KEY, name: 'wt' }),
+			noSpace: restriction.canReadSpace(undefined),
+		});
+		assert.deepStrictEqual({
+			markdown: markdown.ok && typeof (markdown.data as { markdown?: unknown }).markdown === 'string' && (markdown.data as { markdown: string }).markdown.startsWith('# '),
+			json: json.ok ? (json.data as { format?: string }).format : undefined,
+			narrow: scope(narrow.snapshotRestrictions[0]),
+			wide: scope(wide.snapshotRestrictions[0]),
+		}, {
+			markdown: true,
+			json: 'json',
+			narrow: { shells: [1001, 1002], ownSpace: true, otherSpace: false, noSpace: false },
+			wide: { shells: [1001, 1002, 1003], ownSpace: true, otherSpace: true, noSpace: false },
 		});
 	});
 

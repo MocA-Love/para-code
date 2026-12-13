@@ -129,7 +129,19 @@ suite('paradisAgentIde (common)', () => {
 			count: annotations.length,
 			actionsDestructive: annotations.filter(tool => PARADIS_AGENT_IDE_ACTION_TOOLS.has(tool.name)).every(tool => tool.destructive && !tool.readOnly),
 			othersReadOnly: annotations.filter(tool => !PARADIS_AGENT_IDE_ACTION_TOOLS.has(tool.name)).every(tool => tool.readOnly && !tool.destructive),
-		}, { count: 17, actionsDestructive: true, othersReadOnly: true });
+		}, { count: 18, actionsDestructive: true, othersReadOnly: true });
+	});
+
+	test('get_process_snapshot: a read-only window request, markdown by default', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('get_process_snapshot', {}),
+			paradisParseAgentIdeCall('get_process_snapshot', { format: 'json' }),
+			paradisParseAgentIdeCall('get_process_snapshot', { format: 'csv' }),
+		], [
+			{ kind: 'window', action: false, request: { op: 'getProcessSnapshot', format: 'markdown' } },
+			{ kind: 'window', action: false, request: { op: 'getProcessSnapshot', format: 'json' } },
+			{ kind: 'error', error: '"format" must be "markdown" or "json".' },
+		]);
 	});
 
 	test('add_repository_space: arguments become a window request, and the name loses control characters', () => {

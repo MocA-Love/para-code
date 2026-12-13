@@ -101,6 +101,9 @@ const ALIASES: Readonly<Partial<Record<ParadisCliGroup, Readonly<Record<string, 
 	port: {
 		list: 'list_port_forwards',
 	},
+	ide: {
+		processes: 'get_process_snapshot',
+	},
 };
 
 /** 品書きを作る元になる道具 1 つ（MCP の tools/list の 1 件）。 */
