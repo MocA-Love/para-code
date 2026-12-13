@@ -253,9 +253,21 @@ export interface IParadisProcessSnapshotInput {
 	readonly restriction?: IParadisProcessSnapshotRestriction;
 }
 
-function rowKindOf(name: string, item: ProcessItem, renderer: IParadisRendererDetail | undefined, depth: number): ParadisProcessRowKind {
+/**
+ * Para Code（Electron）自身のプロセスか。名前が upstream の付けた決まった名前（`pidToNames`）か、Chromium の
+ * `--type=` を持つものだけ。**それ以外は名前に何が書いてあっても子のプロセスとして扱う**（upstream の `findName` は
+ * 知らないコマンドの名前をコマンドライン全体にするので、引数に `extension-host` と書けば種類を偽れる）。
+ */
+function isOwnProcess(item: ProcessItem, named: boolean, renderer: IParadisRendererDetail | undefined, depth: number): boolean {
+	return depth === 0 || named || renderer !== undefined || /\s--type=[a-z-]+/.test(item.cmd);
+}
+
+function rowKindOf(name: string, item: ProcessItem, renderer: IParadisRendererDetail | undefined, depth: number, own: boolean): ParadisProcessRowKind {
 	if (depth === 0) {
 		return 'main';
+	}
+	if (!own) {
+		return 'process';
 	}
 	if (renderer) {
 		switch (renderer.kind) {
@@ -290,16 +302,40 @@ function rowKindOf(name: string, item: ProcessItem, renderer: IParadisRendererDe
 	return 'process';
 }
 
-/** 実行ファイルの名前だけ（引数を落とす）。読めない範囲のプロセスに使う。 */
-function executableName(cmd: string): string {
-	// macOS のアプリの中の実行ファイル（`…/Contents/MacOS/Para Code Helper --type=…`）は名前に空白を含む
-	const bundled = /\/Contents\/MacOS\/([^/]+?)(?=\s+-|$)/.exec(cmd);
-	if (bundled) {
-		return bundled[1];
+/**
+ * 実行ファイルの名前だけ（引数を落とす）。共有の表の子のプロセスはこれにする。
+ * node・python などは、引数の先頭のスクリプトのファイル名（`server.js`）だけを添える（パスと残りの引数は落とす）。
+ */
+export function paradisExecutableName(cmd: string): string {
+	const text = cmd.trim();
+	// macOS のアプリの中の実行ファイルは名前に空白を含む（`…/Para Code Helper.app/Contents/MacOS/Para Code Helper --type=…`）。
+	// アプリの名前と一致する範囲だけを空白込みで認め、それ以外は空白で切る（後ろは引数）
+	const bundled = /(?<app>[^/]+)\.app\/Contents\/MacOS\/(?<rest>.*)$/.exec(text);
+	if (bundled?.groups) {
+		const { app, rest } = bundled.groups;
+		return rest.startsWith(app) && (rest.length === app.length || /\s/.test(rest[app.length])) ? app : (rest.split(/\s/)[0] || app);
 	}
-	const first = cmd.trim().split(/\s+/)[0] ?? '';
-	const base = first.split(/[\\/]/).pop() ?? first;
-	return base || cmd.trim().slice(0, 40);
+	let executable: string;
+	let args: string;
+	if (text.startsWith('"')) {
+		// Windows の引用符付きのパス（`"C:\Program Files\nodejs\node.exe" …`）
+		const end = text.indexOf('"', 1);
+		executable = end > 0 ? text.slice(1, end) : text.slice(1);
+		args = end > 0 ? text.slice(end + 1) : '';
+	} else {
+		const space = text.search(/\s/);
+		executable = space < 0 ? text : text.slice(0, space);
+		args = space < 0 ? '' : text.slice(space);
+	}
+	const base = executable.split(/[\\/]/).pop() || executable;
+	if (/^(?:node|nodejs|bun|deno|python[0-9.]*|ruby|perl)(?:\.exe)?$/i.test(base)) {
+		const script = args.trim().split(/\s+/).find(arg => !arg.startsWith('-'));
+		const scriptName = script?.split(/[\\/]/).pop();
+		if (scriptName && /^[A-Za-z0-9._-]{1,60}\.(?:m?js|cjs|ts|py|rb|pl)$/.test(scriptName)) {
+			return `${base} ${scriptName}`;
+		}
+	}
+	return base.slice(0, 60);
 }
 
 function windowLabel(name: string): string {
@@ -325,13 +361,14 @@ export function paradisBuildProcessSnapshot(input: IParadisProcessSnapshotInput)
 	if (info.processes.length > 1) {
 		notes.push(localize('paradis.processSnapshot.remoteOmitted', "SSH などの接続先のプロセスは含めていません。"));
 	}
-	let restrictedCount = 0;
+	let argumentsDropped = 0;
 	const visit = (item: ProcessItem, depth: number, insideReadableShell: boolean) => {
 		const pidRenderers = renderers.get(item.pid) ?? [];
 		const renderer = pidRenderers[0];
 		// main の名前は起動のコマンドライン（引数にフォルダや設定が並ぶ）なので、共有の表では決まった名前にする
 		const upstreamName = depth === 0 ? 'Para Code (main)' : (names.get(item.pid) ?? item.name);
-		const kind = rowKindOf(upstreamName, item, renderer, depth);
+		const own = isOwnProcess(item, names.has(item.pid), renderer, depth);
+		const kind = rowKindOf(upstreamName, item, renderer, depth, own);
 		const readableHere = insideReadableShell || restriction?.readableShellPids.has(item.pid) === true;
 		let name: string;
 		let space: string | undefined;
@@ -344,9 +381,11 @@ export function paradisBuildProcessSnapshot(input: IParadisProcessSnapshotInput)
 			if (renderer.kind === 'browserTab' && tabSpace) {
 				space = hideSpace?.(tabSpace) ? PARADIS_REDACTED : paradisRedactText(tabSpace.name, context, 80);
 			}
-		} else if (kind === 'process' && restriction && !readableHere) {
-			restrictedCount++;
-			name = paradisRedactText(executableName(item.cmd || upstreamName), context, 60);
+		} else if (kind === 'process' && !(restriction && readableHere)) {
+			// 子のプロセスの引数（パスワード・社内のパス・エージェントへの指示文など）は正規表現では伏せきれないので、
+			// 共有の表では既定で落とす。エージェントの道具だけ、その道具が読めるターミナルの中なら伏せた引数を出す
+			argumentsDropped++;
+			name = paradisRedactText(paradisExecutableName(item.cmd || upstreamName), context, 80);
 		} else {
 			name = paradisRedactText(upstreamName, context);
 		}
@@ -369,10 +408,12 @@ export function paradisBuildProcessSnapshot(input: IParadisProcessSnapshotInput)
 	if (isProcessItem(local)) {
 		visit(local, 0, false);
 	}
-	if (restrictedCount > 0) {
-		notes.push(localize('paradis.processSnapshot.restricted', "あなたが読めないターミナルの中のプロセス {0} 件は、引数を落として実行ファイルの名前だけにしています。", restrictedCount));
+	if (argumentsDropped > 0) {
+		notes.push(restriction
+			? localize('paradis.processSnapshot.restricted', "あなたが読めるターミナルの外のプロセス {0} 件は、引数を落として実行ファイルの名前だけにしています。", argumentsDropped)
+			: localize('paradis.processSnapshot.argumentsDropped', "Para Code 以外のプロセス {0} 件は、引数を落として実行ファイルの名前だけにしています（引数にはパスワードや社内のパスが入りうるため）。", argumentsDropped));
 	}
-	notes.push(localize('paradis.processSnapshot.redactedNote', "ホームのパスは ~、トークン・鍵・URL のクエリ・ユーザー名らしいものは *** に伏せています。窓のタイトルと内蔵ブラウザのタブのタイトルは出していません。"));
+	notes.push(localize('paradis.processSnapshot.redactedNote', "ホームのパスは ~、トークン・鍵・URL のクエリ・ユーザー名らしいものは *** に伏せています。窓のタイトルと内蔵ブラウザのタブのタイトルは出していません。スペースの名前と内蔵ブラウザのタブの host はそのまま出ています。"));
 
 	const system = details?.system;
 	return {
@@ -415,7 +456,8 @@ function metricLabel(metric: IParadisProcessSnapshotRow['memoryMetric']): string
 }
 
 function cell(value: string): string {
-	return value.replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/`/g, '\\`');
+	// リンク・HTML・コードとして解釈されないよう、記号を逃がす（名前は他のプログラムが決められる）
+	return value.replace(/[\r\n]+/g, ' ').replace(/[\\|`[\]<>*_]/g, match => `\\${match}`);
 }
 
 function formatMegabytes(bytes: number): string {

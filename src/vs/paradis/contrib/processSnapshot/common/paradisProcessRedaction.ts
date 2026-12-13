@@ -43,7 +43,13 @@ function isMeaningfulName(value: string | undefined): value is string {
 }
 
 /** トークンらしい引数の名前（`--token`・`--api-key`・`SECRET=` など）。 */
-const SECRET_NAME = '(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth|credential|cookie|session[_-]?key|signature|bearer)[A-Za-z0-9_-]*)';
+const SECRET_WORD = '(?:token|secret|password|passwd|passphrase|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth|credential|cookie|session[_-]?key|signature|bearer)';
+/** 名前の前後に付く語の長さは上限を付ける（上限の無い `[…]*` を前後に置くと、長い入力で二乗の時間がかかる）。 */
+const SECRET_NAME = `(?:[A-Za-z0-9_-]{0,40}${SECRET_WORD}[A-Za-z0-9_-]{0,40}|key)`;
+/** 引数の値（引用符付きなら引用符の中まで）。 */
+const SECRET_VALUE = `(?:"[^"]*"|'[^']*'|[^\\s"']+)`;
+/** 正規表現を当てる前に切る長さ（表に残すのは {@link PARADIS_REDACTION_MAX_LENGTH} 文字までなので、伏せる強さは変わらない）。 */
+const PRE_CUT_LENGTH = 2048;
 
 const RULES: readonly { readonly pattern: RegExp; readonly replace: string | ((substring: string, ...args: string[]) => string) }[] = [
 	// data: の URL（`--import data:text/javascript,…` のように長いコードが入る）は中身ごと伏せる
@@ -52,12 +58,23 @@ const RULES: readonly { readonly pattern: RegExp; readonly replace: string | ((s
 	{ pattern: /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@"']+@/gi, replace: `$1${PARADIS_REDACTED}@` },
 	// URL のクエリとフラグメント（`?a=b`・`#token`）。パスの後ろだけを見る
 	{ pattern: /\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"']*)[?#][^\s"']*/gi, replace: `$1?${PARADIS_REDACTED}` },
+	// scheme の無い URL（`localhost:3000/cb?code=…`・`example.com/x?token=…`・`10.0.0.5:8080/a?b`）のクエリ
+	{ pattern: /(?<![\w.@/-])((?:localhost|\d{1,3}(?:\.\d{1,3}){3}|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::\d+)?\/[^\s?#"']*)[?#][^\s"']*/gi, replace: `$1?${PARADIS_REDACTED}` },
+	// `-u user:pass`（curl）と、ヘッダーの形（`X-Api-Key: …`・`Cookie: …`）
+	{ pattern: /(\s-u\s+)[^\s:"']+:[^\s"']+/g, replace: `$1${PARADIS_REDACTED}` },
+	{ pattern: /\b((?:x-)?(?:api-?key|auth-?token|access-?token|cookie|set-cookie|x-amz-security-token)\s*:\s*)[^\s"']+/gi, replace: `$1${PARADIS_REDACTED}` },
+	// JSON の `"apiKey": "…"`
+	{ pattern: new RegExp(`("${SECRET_NAME}"\\s*:\\s*)"[^"]*"`, 'gi'), replace: `$1"${PARADIS_REDACTED}"` },
 	// Authorization のヘッダー
 	{ pattern: /\b(authorization[:=]\s*)(?:bearer\s+|basic\s+)?[^\s"']+/gi, replace: `$1${PARADIS_REDACTED}` },
 	{ pattern: /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, replace: `Bearer ${PARADIS_REDACTED}` },
-	// `--token=xxx`・`--api-key xxx`・`-p xxx`（パスワード）・`FOO_SECRET=xxx`
-	{ pattern: new RegExp(`(--?${SECRET_NAME})(=|\\s+)(?!-)[^\\s"']+`, 'gi'), replace: `$1$2${PARADIS_REDACTED}` },
-	{ pattern: new RegExp(`\\b(${SECRET_NAME})=[^\\s"']+`, 'gi'), replace: `$1=${PARADIS_REDACTED}` },
+	// `--token=xxx`・`--api-key "xxx"`・`--password xxx`・`FOO_SECRET=xxx`
+	{ pattern: new RegExp(`(--?${SECRET_NAME})(=|\\s+)(?!-)${SECRET_VALUE}`, 'gi'), replace: `$1$2${PARADIS_REDACTED}` },
+	{ pattern: new RegExp(`(?<![A-Za-z0-9_-])(${SECRET_NAME})=${SECRET_VALUE}`, 'gi'), replace: `$1=${PARADIS_REDACTED}` },
+	// パスワードを渡す決まった短いフラグ（`mysql -pXXX`・`sshpass -p XXX`・`redis-cli -a XXX`）
+	{ pattern: /(\b(?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)(?!\s)[^\s"']+/gi, replace: `$1${PARADIS_REDACTED}` },
+	{ pattern: /(\b(?:sshpass)\s+-p\s*)[^\s"']+/gi, replace: `$1${PARADIS_REDACTED}` },
+	{ pattern: /(\bredis-cli\b[^\n]*?\s-a\s+)[^\s"']+/gi, replace: `$1${PARADIS_REDACTED}` },
 	// よく知られたトークンの形
 	{ pattern: /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, replace: PARADIS_REDACTED },
 	{ pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, replace: PARADIS_REDACTED },
@@ -71,8 +88,8 @@ const RULES: readonly { readonly pattern: RegExp; readonly replace: string | ((s
 	{ pattern: /\b[0-9a-f]{24,}\b/gi, replace: PARADIS_REDACTED },
 	// パスの区切り（/）は含めない（長いパスを丸ごと消さないため）。大文字・小文字・数字が全部混ざるものだけ
 	{ pattern: /(?<![A-Za-z0-9+_.-])(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[a-z])(?=[A-Za-z0-9+_-]*[A-Z])[A-Za-z0-9+_-]{32,}={0,2}(?![A-Za-z0-9+_.-])/g, replace: PARADIS_REDACTED },
-	// メールアドレス
-	{ pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, replace: PARADIS_REDACTED },
+	// メールアドレス（前後の長さに上限。上限が無いと `a.a.a.…` の長い入力で二乗の時間がかかる）
+	{ pattern: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g, replace: PARADIS_REDACTED },
 ];
 
 /**
@@ -80,7 +97,7 @@ const RULES: readonly { readonly pattern: RegExp; readonly replace: string | ((s
  * 長すぎるものは {@link PARADIS_REDACTION_MAX_LENGTH} 文字で切る（切ったことは `…` で示す）。
  */
 export function paradisRedactText(value: string, context: IParadisRedactionContext, maxLength = PARADIS_REDACTION_MAX_LENGTH): string {
-	let text = value;
+	let text = value.length > PRE_CUT_LENGTH ? value.slice(0, PRE_CUT_LENGTH) : value;
 
 	// 1. ホームのパスを `~` へ（パスの区切りの直前で切れるものだけ。`/Users/example2` を `~2` にしない）
 	const homeDir = context.homeDir?.replace(/[\\/]+$/, '');
@@ -103,7 +120,8 @@ export function paradisRedactText(value: string, context: IParadisRedactionConte
 
 	// 4. ユーザー名・ホスト名そのもの（形の規則の後。名前がトークンの一部だったときに二重に崩さない）
 	// 長い名前から（ホスト名にユーザー名が含まれていても、ホスト名を丸ごと伏せる）
-	const names = [context.hostName, context.hostName?.replace(/\.local$/i, ''), context.userName].filter(isMeaningfulName).sort((a, b) => b.length - a.length);
+	// ホスト名は最初の `.` より前（`Foo-MacBook-Pro.lan` の `Foo-MacBook-Pro`）も候補にする
+	const names = [context.hostName, context.hostName?.split('.')[0], context.userName].filter(isMeaningfulName).sort((a, b) => b.length - a.length);
 	for (const name of names) {
 		text = text.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, 'gi'), PARADIS_REDACTED);
 	}

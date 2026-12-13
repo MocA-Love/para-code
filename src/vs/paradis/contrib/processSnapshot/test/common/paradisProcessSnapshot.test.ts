@@ -10,7 +10,7 @@ import assert from 'assert';
 import { ProcessItem } from '../../../../../base/common/processes.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IResolvedProcessInformation } from '../../../../../platform/process/common/process.js';
-import { IParadisProcessDetails, IParadisTabSpace, paradisBuildProcessSnapshot, paradisCopyProcessSnapshotMarkdown, paradisProcessSnapshotFileName, paradisProcessSnapshotToMarkdown, paradisRefineProcessInformation } from '../../common/paradisProcessSnapshot.js';
+import { IParadisProcessDetails, IParadisTabSpace, paradisBuildProcessSnapshot, paradisExecutableName, paradisCopyProcessSnapshotMarkdown, paradisProcessSnapshotFileName, paradisProcessSnapshotToMarkdown, paradisRefineProcessInformation } from '../../common/paradisProcessSnapshot.js';
 import { paradisParseFootprintOutput, paradisWebviewExtensionId } from '../../common/paradisProcessParsers.js';
 
 const MB = 1024 * 1024;
@@ -111,21 +111,23 @@ suite('paradisProcessSnapshot', () => {
 			'|---|---|---:|---:|---|---:|---:|',
 			'| Para Code (main) | main | 1 | 600 | footprint | 767 | 1 |',
 			'| └ gpu-process | GPU | 1 | 980 | footprint | 963 | 767 |',
-			'| └ window [1] | 窓 | 1 | 846 | footprint | 1096 | 767 |',
+			'| └ window \\[1\\] | 窓 | 1 | 846 | footprint | 1096 | 767 |',
 			'| └ shared-process | shared process | 1 | 300 | RSS | 1213 | 767 |',
-			'| 　└ node /opt/homebrew/bin/aivis-mcp --prelude-dir ~/.para-code/assets | 子のプロセス | 1 | 40 | RSS | 3231 | 1213 |',
+			'| 　└ node | 子のプロセス | 1 | 40 | RSS | 3231 | 1213 |',
 			'| └ pty-host | ターミナルのホスト | 1 | 131 | ps %MEM | 1247 | 767 |',
-			'| 　└ /bin/zsh -il | 子のプロセス | 1 | 0 | ps %MEM | 2338 | 1247 |',
-			'| 　　└ claude --resume *** | 子のプロセス | 1 | 262 | ps %MEM | 90298 | 2338 |',
-			'| 　└ /bin/zsh -il | 子のプロセス | 1 | 0 | ps %MEM | 3438 | 1247 |',
-			'| 　　└ node ~/secret-client/server.js --token=*** | 子のプロセス | 1 | 0 | ps %MEM | 91000 | 3438 |',
+			'| 　└ zsh | 子のプロセス | 1 | 0 | ps %MEM | 2338 | 1247 |',
+			'| 　　└ claude | 子のプロセス | 1 | 262 | ps %MEM | 90298 | 2338 |',
+			'| 　└ zsh | 子のプロセス | 1 | 0 | ps %MEM | 3438 | 1247 |',
+			'| 　　└ node server.js | 子のプロセス | 1 | 0 | ps %MEM | 91000 | 3438 |',
 			'| └ 内蔵ブラウザのタブ: localhost:3000（スペース: para） | 内蔵ブラウザのタブ | 1 | 8600 | footprint | 2001 | 767 |',
 			'| └ webview: anthropic.claude-code ほか 1 件 | webview | 1 | 73 | footprint | 2002 | 767 |',
 			'| └ 描画（持ち主不明。待機中の予備か、閉じかけ） | 描画（そのほか） | 1 | 0 | ps %MEM | 2003 | 767 |',
 			'',
 			'指標: footprint は macOS の物理フットプリント（アクティビティモニタの「メモリ」と同じ。圧縮・スワップ分を含む）、RSS は常駐メモリ（圧縮分を含まない）です。',
 			'',
-			'ホームのパスは ~、トークン・鍵・URL のクエリ・ユーザー名らしいものは *** に伏せています。窓のタイトルと内蔵ブラウザのタブのタイトルは出していません。',
+			'Para Code 以外のプロセス 5 件は、引数を落として実行ファイルの名前だけにしています（引数にはパスワードや社内のパスが入りうるため）。',
+			'',
+			'ホームのパスは ~、トークン・鍵・URL のクエリ・ユーザー名らしいものは *** に伏せています。窓のタイトルと内蔵ブラウザのタブのタイトルは出していません。スペースの名前と内蔵ブラウザのタブの host はそのまま出ています。',
 			'',
 		]);
 	});
@@ -142,11 +144,34 @@ suite('paradisProcessSnapshot', () => {
 			rows: [
 				[3231, 'node', null],
 				[90298, 'claude --resume ***', null],
-				[91000, 'node', null],
+				[91000, 'node server.js', null],
 				[2001, '内蔵ブラウザのタブ: ***（スペース: ***）', '***'],
 			],
-			notes: 'あなたが読めないターミナルの中のプロセス 3 件は、引数を落として実行ファイルの名前だけにしています。',
+			notes: 'あなたが読めるターミナルの外のプロセス 3 件は、引数を落として実行ファイルの名前だけにしています。',
 		});
+	});
+
+	test('a child whose arguments mention extension-host is still a child: its arguments never reach the table', () => {
+		const info = upstreamInfo();
+		const root = info.processes[0].rootProcess as ProcessItem;
+		// upstream の findName は知らないコマンドの名前をコマンドライン全体にする
+		root.children![3].children![1].children![0] = item(91000, 3438, 'rg -n extension-host /Volumes/Work/acme-internal', 'rg -n extension-host /Volumes/Work/acme-internal', 0);
+		const shared = paradisBuildProcessSnapshot({ info, details: details(), spaceOf, paraCodeVersion: '1', now });
+		const agent = paradisBuildProcessSnapshot({ info, details: details(), spaceOf, paraCodeVersion: '1', now, restriction: { readableShellPids: new Set([2338]), canReadSpace: () => false } });
+		const row = (snapshot: typeof shared) => snapshot.rows.find(candidate => candidate.pid === 91000);
+		assert.deepStrictEqual([row(shared)?.name, row(shared)?.kind, row(agent)?.name, row(agent)?.kind], ['rg', 'process', 'rg', 'process']);
+	});
+
+	test('executable names keep app names with spaces but never the arguments', () => {
+		assert.deepStrictEqual([
+			paradisExecutableName('/Applications/Para Code.app/Contents/Frameworks/Para Code Helper (Renderer).app/Contents/MacOS/Para Code Helper (Renderer) --type=renderer'),
+			paradisExecutableName('/Applications/Foo.app/Contents/MacOS/foo hunter2pass'),
+			paradisExecutableName('/Applications/Tailscale.app/Contents/MacOS/Tailscale login acme-prod -v'),
+			paradisExecutableName('"C:\\Program Files\\nodejs\\node.exe" C:\\work\\server.js --token=abc'),
+			paradisExecutableName('/opt/homebrew/bin/node /Users/jdoe/acme/scripts/build.mjs --secret x'),
+			paradisExecutableName('python3 -u /srv/app/main.py'),
+			paradisExecutableName('mysql -u root -pS3cretPw db'),
+		], ['Para Code Helper (Renderer)', 'foo', 'Tailscale', 'node.exe server.js', 'node build.mjs', 'python3 main.py', 'mysql']);
 	});
 
 	test('copy writes the same Markdown to the clipboard; file name; parsers', async () => {

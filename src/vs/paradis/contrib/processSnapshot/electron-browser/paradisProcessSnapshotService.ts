@@ -10,6 +10,7 @@
 // 内蔵ブラウザのタブのスペースはこのウィンドウの台帳（IParadisBrowserScopeService）にしか無いので、組み立てはここで行う。
 
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { localize } from '../../../../nls.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
@@ -94,7 +95,8 @@ export class ParadisProcessSnapshotService extends Disposable implements IParadi
 				return undefined;
 			}
 			names ??= new Map(paradisListSpaces(this.workspaceSwitchService.repositories, this.worktreeService).map(entry => [entry.space, entry.name]));
-			return { key: scope.stateKey, name: names.get(scope.stateKey) ?? scope.stateKey };
+			// 一覧に無いスペース（見つからなくなった worktree など）のキーは URI なので、名前として出さない
+			return { key: scope.stateKey, name: names.get(scope.stateKey) ?? localize('paradis.processSnapshot.unlistedSpace', "一覧に無いスペース") };
 		};
 	}
 }

@@ -32,6 +32,8 @@ import { IParadisProcessDetails, IParadisProcessDetailsMainService, IParadisProc
 /** エクスプローラーの経路で footprint を取り直す間隔。 */
 const FOOTPRINT_REFRESH_MS = 15_000;
 const FOOTPRINT_TIMEOUT_MS = 10_000;
+/** コピー・保存・道具で、取り直さずに使い回す古さ。 */
+const FOOTPRINT_FRESH_REUSE_MS = 3_000;
 
 function runFootprint(pids: readonly number[]): Promise<Map<number, number>> {
 	if (platform() !== 'darwin' || pids.length === 0) {
@@ -53,6 +55,8 @@ export class ParadisProcessDetailsMainService implements IParadisProcessDetailsM
 
 	private footprints = new Map<number, number>();
 	private footprintAt: number | undefined;
+	/** 最後に取りに行った時刻（失敗しても進める。失敗のたびに毎秒取り直さないため）。 */
+	private footprintTriedAt: number | undefined;
 	private footprintPending: Promise<void> | undefined;
 
 	constructor(
@@ -61,13 +65,21 @@ export class ParadisProcessDetailsMainService implements IParadisProcessDetailsM
 	) { }
 
 	async getDetails(request: IParadisProcessDetailsRequest): Promise<IParadisProcessDetails> {
-		const electronPids = app.getAppMetrics().map(metric => metric.pid);
+		const metrics = app.getAppMetrics();
+		const electronPids = metrics.map(metric => metric.pid);
+		const age = this.footprintTriedAt === undefined ? Infinity : Date.now() - this.footprintTriedAt;
 		if (request?.footprint === 'fresh') {
-			await this.refreshFootprints(electronPids);
-		} else if (this.footprintAt === undefined || Date.now() - this.footprintAt > FOOTPRINT_REFRESH_MS) {
+			// 裏で取っている最中ならそれを待つ。エージェントが続けて呼んでも、数秒以内なら取った値を使い回す
+			// （1 回で CPU を 1 秒以上使うため）
+			if (this.footprintPending) {
+				await this.footprintPending;
+			} else if (age > FOOTPRINT_FRESH_REUSE_MS) {
+				await this.refreshFootprints(electronPids);
+			}
+		} else if (age > FOOTPRINT_REFRESH_MS) {
 			void this.refreshFootprints(electronPids);
 		}
-		const [renderers, rss] = await Promise.all([this.collectRenderers(), this.collectRss()]);
+		const [renderers, rss] = await Promise.all([this.collectRenderers(metrics), this.collectRss()]);
 		const memory: IParadisProcessMemoryDetail[] = [];
 		const alive = new Set(electronPids);
 		for (const [pid, bytes] of rss) {
@@ -84,6 +96,7 @@ export class ParadisProcessDetailsMainService implements IParadisProcessDetailsM
 
 	private refreshFootprints(pids: readonly number[]): Promise<void> {
 		if (!this.footprintPending) {
+			this.footprintTriedAt = Date.now();
 			this.footprintPending = runFootprint(pids).then(result => {
 				if (result.size > 0) {
 					this.footprints = result;
@@ -112,7 +125,7 @@ export class ParadisProcessDetailsMainService implements IParadisProcessDetailsM
 		return result;
 	}
 
-	private async collectRenderers(): Promise<IParadisRendererDetail[]> {
+	private async collectRenderers(metrics: readonly Electron.ProcessMetric[]): Promise<IParadisRendererDetail[]> {
 		const windowIdByContents = new Map<number, number>();
 		for (const window of this.windowsMainService.getWindows()) {
 			const contents = window.win?.webContents;
@@ -185,7 +198,12 @@ export class ParadisProcessDetailsMainService implements IParadisProcessDetailsM
 							push({ pid: framePid, kind: 'webview', ...(base.windowId !== undefined ? { windowId: base.windowId } : {}), ...(frameExtensionId ? { extensionId: frameExtensionId } : {}) });
 							continue;
 						}
-						push({ pid: framePid, ...base, subframe: true, ...(kind !== 'window' && frameUrl ? { url: frameUrl } : {}), ...(extensionId ? { extensionId } : {}) });
+						if (kind === 'window') {
+							// 窓の中の webview がさらに読み込んだ別サイトの iframe（プレビューの埋め込みなど）。窓ではない
+							push({ pid: framePid, kind: 'other', windowId: base.windowId, subframe: true, ...(frameUrl ? { url: frameUrl } : {}) });
+							continue;
+						}
+						push({ pid: framePid, ...base, subframe: true, ...(frameUrl ? { url: frameUrl } : {}), ...(extensionId ? { extensionId } : {}) });
 					}
 				}
 			} catch {
@@ -195,7 +213,7 @@ export class ParadisProcessDetailsMainService implements IParadisProcessDetailsM
 
 		// どの webContents にも当たらない描画（予備の描画・閉じかけ）も捨てずに出す
 		const known = new Set(renderers.map(renderer => renderer.pid));
-		for (const metric of app.getAppMetrics()) {
+		for (const metric of metrics) {
 			const type = metric.type.toLowerCase();
 			if ((type === 'tab' || type === 'renderer') && !known.has(metric.pid)) {
 				push({ pid: metric.pid, kind: 'unknown' });

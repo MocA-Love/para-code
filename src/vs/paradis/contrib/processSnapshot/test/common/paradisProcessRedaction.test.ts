@@ -60,6 +60,36 @@ suite('paradisProcessRedaction', () => {
 		]);
 	});
 
+	test('arguments the review found leaking: short password flags, headers, JSON, quoted values, scheme-less URLs, host names', () => {
+		assert.deepStrictEqual([
+			paradisRedactText('mysql -u root -pS3cretPw db', context),
+			paradisRedactText('sshpass -p hunter2 ssh deploy@10.0.0.5', context),
+			paradisRedactText('redis-cli -h 127.0.0.1 -a mypassword123', context),
+			paradisRedactText('curl -u alice:hunter2 -H X-Api-Key: abc123def456 -H Cookie: sid=abcdef123 https://api.example.com', context),
+			paradisRedactText('node app.js --config {"apiKey":"abcd1234efgh"} --passphrase hunter2 --key hunter2secret --password "hunter 2"', context),
+			paradisRedactText('curl localhost:3000/cb?code=abc123&state=xyz 10.0.0.5:8080/a#frag', context),
+			paradisRedactText('ssh Jdoe-MacBook-Pro other', { hostName: 'Jdoe-MacBook-Pro.lan' }),
+		], [
+			'mysql -u root -p*** db',
+			'sshpass -p *** ssh deploy@10.0.0.5',
+			'redis-cli -h 127.0.0.1 -a ***',
+			'curl -u *** -H X-Api-Key: *** -H Cookie: *** https://api.example.com',
+			'node app.js --config {"apiKey":"***"} --passphrase *** --key *** --password ***',
+			'curl localhost:3000/cb?*** 10.0.0.5:8080/a?***',
+			'ssh *** other',
+		]);
+	});
+
+	test('long inputs are cut before the rules run, so they cannot stall the window', () => {
+		const started = Date.now();
+		const results = [
+			paradisRedactText(`--state=${'a-'.repeat(40_000)}`, context),
+			paradisRedactText('a.'.repeat(40_000), context),
+			paradisRedactText(`x ${'Ab1'.repeat(30_000)}`, context),
+		];
+		assert.deepStrictEqual({ lengths: results.map(result => result.length <= 240), fast: Date.now() - started < 2000 }, { lengths: [true, true, true], fast: true });
+	});
+
 	test('Windows home, long values are cut, URL hosts keep the port and drop everything else', () => {
 		assert.deepStrictEqual([
 			paradisRedactText('C:\\Users\\Example\\AppData\\Local\\x.exe C:\\Users\\Other\\y', { homeDir: 'C:\\Users\\Example' }),
