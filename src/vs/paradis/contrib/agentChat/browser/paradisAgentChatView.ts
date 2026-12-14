@@ -222,8 +222,8 @@ export class ParadisAgentChatView extends Disposable {
 	/** 会話の中の、待っている許可・質問のカード（会話の元の位置には 1 行の印だけを残す）。 */
 	private readonly trayPending: HTMLElement;
 	private readonly trayRendered = new Map<string, IRenderedItem>();
-	/** トレイに並んでいるカードの並び（変わったら台帳のカードのボタンを少しの間効かせない）。 */
-	private trayOrder = '';
+	/** 前に見た台帳のカードの画面の上の位置（動いたらボタンを少しの間効かせない）。 */
+	private ledgerTop: number | undefined;
 	private readonly fallbackCard: HTMLElement;
 	/** 吹き出しで扱えない画面（Codex の選択画面）が出ている間の、入力欄の上の帯。 */
 	private readonly terminalBand: HTMLElement;
@@ -421,6 +421,8 @@ export class ParadisAgentChatView extends Disposable {
 			} else if (this.scroller.scrollTop === 0 && this.lastScrollTop > 0) {
 				this.scroller.scrollTop = this.lastScrollTop;
 			}
+			// 会話の欄の高さが変わった＝トレイの下の帯や入力欄が伸び縮みした。台帳のカードが動いたかを見る
+			this.checkLedgerShift();
 		});
 		resizeObserver.observe(this.scroller);
 		this._register(toDisposable(() => resizeObserver.disconnect()));
@@ -652,6 +654,7 @@ export class ParadisAgentChatView extends Disposable {
 		clearNode(this.liveElement);
 		this.fallbackStore.clear();
 		clearNode(this.fallbackCard);
+		this.fallbackCard.dataset.signature = '';
 		this.asyncStore.clear();
 		clearNode(this.asyncCard);
 		this.asyncCard.dataset.signature = '';
@@ -677,6 +680,8 @@ export class ParadisAgentChatView extends Disposable {
 		const follow = this.stickToBottom;
 		const state = this.session.state;
 		this.element.classList.toggle('plain-replies', this.plainReplies());
+		// トレイのカードは見えている所で組む（台帳のカードは描いた後に高さを測って、はみ出すならモーダルへ回す）。空なら updateTray が隠す
+		this.tray.style.display = '';
 		this.renderHeader(state);
 		if (state === undefined) {
 			this.renderEmpty(this.session.loaded);
@@ -687,7 +692,7 @@ export class ParadisAgentChatView extends Disposable {
 		this.renderFallbackApproval(state);
 		this.renderAsyncQuestions(state);
 		this.renderLedgerAsks(state);
-		const trayCards = this.updateTray();
+		this.updateTray();
 		if (this.panelAskWhenLoaded && state !== undefined) {
 			this.askPanel();
 		}
@@ -701,7 +706,6 @@ export class ParadisAgentChatView extends Disposable {
 		const answeredHere = interaction?.kind === 'approval' && this.approvalStates.get(interaction.id)?.sent === true;
 		const readOnly = this.host.readOnly === true;
 		const codexQuestion = !readOnly && state?.agent === 'codex' && paradisPendingCodexQuestion(state.messages) !== undefined;
-		// 質問・許可のカードがトレイ（入力欄の真上）に出ていれば、入力欄の上の一文は重ねて出さない（送れないことは変わらない）
 		const otherReason = state === undefined
 			? this.noSessionBlockedReason()
 			: state.agentExited && !readOnly
@@ -721,7 +725,8 @@ export class ParadisAgentChatView extends Disposable {
 					? localize('paradisAgentChat.blockedApproval', "許可の確認に答えてから送ってください")
 					: undefined;
 		// 質問・許可のカードがトレイ（入力欄の真上）に出ていれば、入力欄の上の一文は重ねて出さない（送れないことは変わらない）
-		this.composer.setBlockedReason(otherReason ?? cardReason, cardReason !== undefined && trayCards > 0);
+		// 台帳・Codex の非同期の質問のカードは、この質問・許可に答えるカードではないので数えない
+		this.composer.setBlockedReason(otherReason ?? cardReason, cardReason !== undefined && (this.trayRendered.size > 0 || this.fallbackCard.childElementCount > 0));
 		// 送れなかった理由は、会話の状態が変わったら消す（次に送るまで残ると、今も送れないように読める）。
 		const stateSignature = state === undefined ? '' : `${state.epoch}:${state.rev}:${state.interaction?.id ?? ''}:${state.busy}`;
 		if (this.errorStateSignature !== undefined && this.errorStateSignature !== stateSignature) {
@@ -817,6 +822,7 @@ export class ParadisAgentChatView extends Disposable {
 				rendered.element.remove();
 			}
 			this.rendered.clear();
+			this.clearTrayPending();
 			this.renderedEpoch = state.epoch;
 			// 前の会話のまとまりの開いた状態は、もう使わない。
 			for (const key of [...this.openGroups]) {
@@ -955,29 +961,31 @@ export class ParadisAgentChatView extends Disposable {
 		this.trayRendered.clear();
 	}
 
-	/**
-	 * トレイを出す・隠す。見出しに待っているカードの数を出す。並びが変わったら、押そうとしていた所に別のボタンが来るので、
-	 * 台帳のカードのボタンを少しの間効かせない（受信箱と同じ守り）。返り値はトレイのカードの数。
-	 */
+	/** トレイを出す・隠す。見出しに待っているカードの数を出す。返り値はトレイのカードの数。 */
 	private updateTray(): number {
-		const cards = [this.trayPending, this.fallbackCard, this.asyncCard, this.ledgerCard].flatMap(section => [...section.children]);
-		const count = cards.length;
+		const count = [this.trayPending, this.fallbackCard, this.asyncCard, this.ledgerCard].reduce((sum, section) => sum + section.childElementCount, 0);
 		this.tray.style.display = count > 0 ? '' : 'none';
 		clearNode(this.trayHeader);
 		if (count > 0) {
 			this.trayHeader.append(renderIcon(Codicon.bell), $('span.paradis-agent-chat-tray-title', undefined, localize('paradisAgentChat.trayTitle', "あなたの番")));
-			append(this.trayHeader, $('span.paradis-agent-chat-tray-count')).textContent = String(count);
+			const badge = append(this.trayHeader, $('span.paradis-agent-chat-tray-count'));
+			badge.textContent = String(count);
+			badge.setAttribute('aria-label', localize('paradisAgentChat.trayCount', "待っているもの {0} 件", count));
 		}
-		// 台帳のカードはトレイのいちばん下。上に並ぶもの（待っている許可・質問、会話に無い承認、Codex の非同期の質問）の
-		// 出入りで台帳のカードが動く。台帳の中の並びの変化は renderLedgerAsks が見る
-		const order = [...this.trayRendered.keys(), this.fallbackCard.childElementCount > 0 ? 'fallback' : '', `async:${this.asyncCard.childElementCount}`].join('\n');
-		if (order !== this.trayOrder) {
-			if (this.ledgerCard.childElementCount > 0) {
-				this.ledgerGuardUntil = Math.max(this.ledgerGuardUntil, Date.now() + PARADIS_AGENT_CHAT_LEDGER_SHIFT_GUARD_MS);
-			}
-			this.trayOrder = order;
-		}
+		this.checkLedgerShift();
 		return count;
+	}
+
+	/**
+	 * 台帳のカードが画面の上で動いたら（上のカードの出入り、下の帯や入力欄の伸び縮み）、押そうとしていた所に別のボタンが
+	 * 来るので、少しの間ボタンを効かせない（受信箱と同じ守り）。会話のスクロールでは動かない（トレイはスクロールの外）。
+	 */
+	private checkLedgerShift(): void {
+		const top = this.ledgerCard.childElementCount > 0 && this.visible ? this.ledgerCard.getBoundingClientRect().top : undefined;
+		if (top !== undefined && this.ledgerTop !== undefined && Math.abs(top - this.ledgerTop) > 1) {
+			this.ledgerGuardUntil = Math.max(this.ledgerGuardUntil, Date.now() + PARADIS_AGENT_CHAT_LEDGER_SHIFT_GUARD_MS);
+		}
+		this.ledgerTop = top;
 	}
 
 	/** 描き直しが要るかを決める指紋。`grouped` はまとまりの中に描くか（字下げが変わる）。 */
@@ -1002,7 +1010,7 @@ export class ParadisAgentChatView extends Disposable {
 				return JSON.stringify([item.kind, item.questions.map(question => question.rev), item.answered, item.answer, paradisIsPendingQuestionItem(item, interaction), draftSignature]);
 			}
 			case 'approval':
-				return JSON.stringify([item.kind, item.message.rev, paradisIsPendingApprovalItem(item, interaction), interaction?.kind === 'approval' ? interaction.choices : undefined, this.approvalStates.get(item.message.toolUseId ?? '')]);
+				return JSON.stringify([item.kind, item.message.rev, item.message.toolUseId, paradisIsPendingApprovalItem(item, interaction), interaction?.kind === 'approval' ? interaction.choices : undefined, this.approvalStates.get(item.message.toolUseId ?? '')]);
 			default:
 				// 持ち主の顔が付いた・外れたときは、ロゴの顔と替えるので描き直す（様子の変化は redrawPersonaFaces が顔だけ描き直す）
 				return JSON.stringify([item.kind, item.message.rev, expanded, this.imageSignature(item.message), this.promptLabel(item), item.kind === 'assistant' && this.persona() !== undefined]);

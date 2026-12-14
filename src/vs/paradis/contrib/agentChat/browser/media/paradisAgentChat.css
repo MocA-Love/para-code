@@ -224,7 +224,8 @@
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-body {
 	position: relative;
 	flex: 1;
-	min-height: 0;
+	/* トレイが伸びても、会話の欄は数行ぶん残す */
+	min-height: calc(var(--vscode-spacing-size400) * 2);
 	display: flex;
 	flex-direction: column;
 }
@@ -310,6 +311,11 @@
 	display: none;
 }
 
+/* トレイの中では、計画の本文やコマンドを短めに切り、低いペインでも許可のボタンがトレイの外へ落ちにくくする。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray .paradis-agent-chat-card-detail {
+	max-height: min(240px, 20vh);
+}
+
 /* 会話の中で、待っているカードがあった位置に残す 1 行（カードはトレイにある）。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-waiting-mark {
 	display: flex;
@@ -335,7 +341,7 @@
 	gap: var(--vscode-spacing-size40);
 	min-width: 0;
 	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size100);
-	border: var(--vscode-strokeThickness) solid var(--vscode-charts-orange);
+	border: var(--vscode-strokeThickness) solid var(--vscode-charts-orange, var(--vscode-editorWarning-foreground));
 	border-radius: var(--vscode-cornerRadius-large);
 	color: var(--vscode-foreground);
 	font-size: var(--vscode-fontSize-label1);
@@ -351,7 +357,7 @@
 
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-title > .codicon {
 	flex: none;
-	color: var(--vscode-charts-orange);
+	color: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground));
 	font-size: var(--vscode-codiconFontSize-compact);
 }
 

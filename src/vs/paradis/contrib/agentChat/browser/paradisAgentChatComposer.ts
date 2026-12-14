@@ -150,6 +150,12 @@ export class ParadisAgentChatComposer extends Disposable {
 			blurTimer.value = disposableTimeout(() => this.hideSlashMenu(), 150);
 		}));
 		this._register(this.sendButton.onDidClick(() => this.submit()));
+		// 送れないときのボタンは押しても onDidClick が来ない。理由を出していない（カードが入力欄の真上にある）ときは、押したら理由を見せる
+		this._register(addDisposableListener(this.sendButton.element, EventType.CLICK, () => {
+			if (this.blockedQuiet && this.blockedReason !== undefined && this.textarea.value.trim().length > 0) {
+				this.showNotice(this.blockedReason);
+			}
+		}));
 		this.dictation = host.createDictation ? this._register(host.createDictation({
 			container: dictationSlot,
 			textarea: this.textarea,

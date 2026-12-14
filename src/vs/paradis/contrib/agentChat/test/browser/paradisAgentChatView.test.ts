@@ -401,41 +401,32 @@ suite('ParadisAgentChatView', () => {
 		});
 	}));
 
-	test('keeps the ledger cards still when the conversation scrolls (they sit in the tray above the input), and guards them when another card appears above them', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+	test('puts the ledger cards in the tray above the input (outside the scrolling conversation), and guards them when another card pushes them', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 		const ledger = ledgerFixture(paneKey => [ledgerAsk(paneKey, 'q1', { questions: ledgerQuestion('1 問目', [{ id: 'a', label: 'はい' }]) })]);
-		const many = (count: number) => Array.from({ length: count }, (_, rev) => ({ rev, role: 'assistant' as const, kind: 'text' as const, text: `発言 ${rev}` }));
 		const base = { token: 'pane', agent: 'claude' as const, epoch: 'e', reset: true, busy: false, live: null, interaction: null };
+		const messages = [{ rev: 0, role: 'assistant' as const, kind: 'text' as const, text: '発言' }];
 		const approval: IParadisAgentChatView = {
-			...base, rev: 81, busy: true,
-			messages: [...many(80), { rev: 80, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_1', text: 'Bash: ls' }],
+			...base, rev: 2, busy: true,
+			messages: [...messages, { rev: 1, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_1', text: 'Bash: ls' }],
 			interaction: { kind: 'approval', id: 'toolu_1', choices: [{ id: 'yes', label: '許可', tone: 'approve' }] },
 		};
-		const { container, session, disposables } = await createView([{ ...base, rev: 40, messages: many(40) }, { ...base, rev: 40, messages: many(40) }, { ...base, rev: 80, messages: many(80) }, approval], ledger.humanAsk);
+		const { container, session, disposables } = await createView([{ ...base, rev: 1, messages }, { ...base, rev: 1, messages }, approval], ledger.humanAsk);
 		disposables.add(ledger.onDidChange);
-		// 単体テストには CSS が無いので、会話の欄の高さとスクロールをここで与える
-		const scroller = container.querySelector<HTMLElement>('.paradis-agent-chat-scroll')!;
-		scroller.style.height = '200px';
-		scroller.style.overflowY = 'auto';
 		await new Promise(resolve => setTimeout(resolve, 1000));
+		const inScroller = container.querySelector('.paradis-agent-chat-scroll .paradis-agent-chat-card.ledger') !== null;
 		const click = () => container.querySelector<HTMLElement>('.paradis-agent-chat-tray .paradis-agent-chat-card.ledger [data-ask-control="option:a"]')!.click();
-		// 新しい発言が届き、会話は最下部へついていく。台帳のカードはトレイにあって動かないので、すぐ押せる
+		// 許可のカードが台帳のカードの上に出て、台帳のカードが動く。直後の押下は効かない
 		await session.refresh();
 		await new Promise(resolve => setTimeout(resolve, 0));
 		click();
-		await new Promise(resolve => setTimeout(resolve, 0));
-		const rightAfterScroll = ledger.answered.length;
-		// 許可のカードが台帳のカードの上に出る（台帳のカードが下へ動く）。直後の押下は効かない
-		await session.refresh();
-		await new Promise(resolve => setTimeout(resolve, 0));
-		click();
-		const rightAfterCardAbove = ledger.answered.length;
+		const rightAfterPush = ledger.answered.length;
 		await new Promise(resolve => setTimeout(resolve, 600));
 		click();
 		await new Promise(resolve => setTimeout(resolve, 0));
 		const afterGuard = ledger.answered.length;
 		const tray = [...container.querySelectorAll('.paradis-agent-chat-tray .paradis-agent-chat-card')].map(card => card.classList.contains('ledger') ? 'ledger' : card.classList.contains('approval') ? 'approval' : 'other');
 		disposables.dispose();
-		assert.deepStrictEqual({ rightAfterScroll, rightAfterCardAbove, afterGuard, tray }, { rightAfterScroll: 1, rightAfterCardAbove: 1, afterGuard: 2, tray: ['approval', 'ledger'] });
+		assert.deepStrictEqual({ inScroller, rightAfterPush, afterGuard, tray }, { inScroller: false, rightAfterPush: 0, afterGuard: 1, tray: ['approval', 'ledger'] });
 	}));
 
 	test('shows the terminal band while Codex shows its choice menu, keeps the same button across ticks, and stops sending until it closes', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
@@ -956,8 +947,35 @@ suite('ParadisAgentChatView', () => {
 		const input = container.querySelector<HTMLTextAreaElement>('textarea.paradis-agent-chat-input')!;
 		input.value = 'やっぱりやめて';
 		input.dispatchEvent(new InputEvent('input'));
+		container.querySelector<HTMLElement>('.paradis-agent-chat-send')!.click();
+		const afterClick = notice();
 		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-		assert.deepStrictEqual({ before, after: notice() }, { before: [], after: ['許可の確認に答えてから送ってください'] });
+		assert.deepStrictEqual({ before, afterClick, afterEnter: notice() }, { before: [], afterClick: ['許可の確認に答えてから送ってください'], afterEnter: ['許可の確認に答えてから送ってください'] });
+	});
+
+	test('keeps the reason above the input when the waiting question has no card of its own, even with a ledger card in the tray', async () => {
+		const ledger = ledgerFixture(paneKey => [ledgerAsk(paneKey, 'q1', { questions: ledgerQuestion('1 問目', [{ id: 'a', label: 'はい' }]) })]);
+		const { container, disposables } = await createView([{
+			token: 'pane', agent: 'claude', epoch: 'e', rev: 1, reset: true, busy: true, live: null,
+			messages: [{ rev: 0, role: 'user', kind: 'text', text: '聞いて' }],
+			interaction: { kind: 'question', id: 'g-missing' },
+		}], ledger.humanAsk);
+		disposables.add(ledger.onDidChange);
+		assert.deepStrictEqual([...container.querySelectorAll<HTMLElement>('.paradis-agent-chat-composer-notice.visible')].map(element => element.textContent), ['質問に答えてから送ってください']);
+	});
+
+	test('drops the waiting card of the previous conversation when the conversation starts over (same rev, another approval)', async () => {
+		const approval = (epoch: string, id: string, command: string): IParadisAgentChatView => ({
+			token: 'pane', agent: 'claude', epoch, rev: 2, reset: true, busy: true, live: null,
+			messages: [{ rev: 0, role: 'user', kind: 'text', text: 'やって' }, { rev: 1, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: id, text: `Bash: ${command}` }],
+			interaction: { kind: 'approval', id, choices: [{ id: 'yes', label: '許可', tone: 'approve' }] },
+		});
+		const { container, session } = await createView([approval('e1', 'toolu_1', 'ls'), approval('e1', 'toolu_1', 'ls'), approval('e2', 'toolu_2', 'pwd')]);
+		const detail = () => [...container.querySelectorAll<HTMLElement>('.paradis-agent-chat-tray .paradis-agent-chat-card-detail')].map(element => element.textContent);
+		const before = detail();
+		await session.refresh();
+		await new Promise(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ before, after: detail() }, { before: ['ls'], after: ['pwd'] });
 	});
 
 	test('keeps the first message in the input with the reason when the agent never got ready to take it (a choice screen such as the trust prompt)', async () => {
