@@ -79,7 +79,7 @@ import { paradisElicitationSummary } from '../../agentBrowser/common/paradisAgen
 import { ParadisClaudeModBridge, paradisClaudeModBridge, paradisClaudeModWaitForPrevious, ParadisClaudeModEvent, IParadisClaudeModPendingPermission, IParadisClaudeModPendingQuestion } from '../../claudeMod/node/paradisClaudeModBridge.js';
 import { IParadisClaudeContextBreakdown, paradisShortenContextBreakdownPaths } from '../../claudeMod/common/paradisClaudeContextBreakdown.js';
 import { paradisClaudeContextStore } from '../../claudeMod/node/paradisClaudeContextStore.js';
-import { paradisClaudeDraftState, paradisIsDisplayOnlyModRow } from '../../claudeMod/common/paradisClaudeMod.js';
+import { paradisClaudeDraftState, paradisClaudeHoldsPromptsForDraft, paradisIsDisplayOnlyModRow } from '../../claudeMod/common/paradisClaudeMod.js';
 import { runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import type { IParadisNotifyPaneContent } from './paradisNotifyContentSource.js';
 import { IParadisAgentPaneInsight, IParadisAgentPaneInteraction, IParadisAgentPromptCache, PARADIS_PROMPT_CACHE_TTL_5M, paradisOneLine, paradisReadClaudePromptCacheUsage, paradisReadClaudeRequestStart, paradisSelectInsightSubagents, paradisSummarizePermissionInput, paradisSummarizeQuestionInput } from '../../agentInsights/common/paradisAgentInsights.js';
@@ -300,6 +300,8 @@ const PARADIS_PANEL_OPEN_MESSAGE = 'PC の Claude Code で画面（/config な�
  */
 const PARADIS_PC_DRAFT_MESSAGE = 'PC の Claude Code の入力欄に書きかけの文があるので送っていません。PC で送るか消してから送り直してください';
 const PARADIS_PC_DRAFT_SETTING_MESSAGE = 'PC の Claude Code の入力欄の書きかけを一時的によけられなかったので、設定を変えていません。PC で送るか消してから変えてください';
+/** PC の入力欄の書きかけのために、Claude Code（2.1.339 以降）が質問・許可の確認を止めているときの、キーの回答への断り。 */
+const PARADIS_PC_DRAFT_HOLD_MESSAGE = 'PC の Claude Code の入力欄に書きかけの文があります。その文を送るか消すまで質問・許可には答えられないので、何も打っていません。PC で送るか消してから答えてください';
 const PARADIS_PC_DRAFT_RESTORING_MESSAGE = 'PC の Claude Code で前の操作（設定の変更や、よけた書きかけを戻すこと）がまだ終わっていないので、打っていません。少し待ってから送り直してください';
 /** モバイルから前に送った発言が、送られずに PC の入力欄に残っているときの断り（Enter が効かなかった）。 */
 const PARADIS_PC_LEFTOVER_MESSAGE = '前に送った発言が PC の Claude Code の入力欄に残っているので、送っていません。PC で送るか消してから送り直してください';
@@ -6213,6 +6215,15 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/**
+	 * キーで答えようとしている Claude Code（2.1.339 以降）の入力欄に、書きかけがあると mod が知らせている（確認が止まっていて、
+	 * 打つと書きかけに入る）。版や書きかけが分からなければ false（ウィンドウが画面で確かめる）。
+	 */
+	private pcDraftHoldsClaudeAnswer(token: string): boolean {
+		const session = this.paneSessions.get(token);
+		return session?.agent === 'claude' && paradisClaudeHoldsPromptsForDraft(this.tailers.get(token)?.cliVersion) && this.pcDraftBlocksKeys(token, session.sessionId);
+	}
+
+	/**
 	 * キーで打つ前に入力欄が空くのを待つ理由。`stash`: 前の操作がまだ終わっていない（書きかけをよけている・戻している途中で、
 	 * 入力欄は空と知らされていても途中で戻ってくる。または、前の設定をウィンドウがまだ打っていない）、`typed`: 直前に
 	 * Para Code が貼った文がまだ入力欄にある（Enter の後の空の知らせを待つ）。
@@ -6614,6 +6625,11 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (token !== undefined && this.tryAnswerQuestionViaMod(mobileId, msg, token, questions)) {
 			return;
 		}
+		// 書きかけのために確認が止まっている（mod が知らせた書きかけ。画面の読み取りはウィンドウでもう一度確かめる）
+		if (token !== undefined && this.pcDraftHoldsClaudeAnswer(token)) {
+			this.rejectAction(mobileId, msg, token, PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_PC_DRAFT_HOLD_MESSAGE);
+			return;
+		}
 		// キーで渡せない回答: メモ（キーの列を確かめていない）と、preview のある質問への自由入力（その質問には「その他」の行が無い）
 		const keyAnswers = msg.answers.filter(paradisIsKeyQuestionAnswer);
 		const plan = keyAnswers.length === msg.answers.length ? paradisAgentQuestionKeyPlan(questions.map(paradisQuestionKeyShape), keyAnswers) : { parts: [], checks: [] };
@@ -6784,6 +6800,11 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (msg.choice === 'always') {
 			// 「以後は確認しない」は mod でしか渡せない（キーの列を確かめていない）。mod が待つのをやめた後に押された
 			this.rejectAction(mobileId, msg, token ?? msg.token, 'stale-interaction', 'この確認はもう回答を待っていません。PCの画面で確認してください');
+			return;
+		}
+		// 書きかけのために確認が止まっている（mod が知らせた書きかけ。画面の読み取りはウィンドウでもう一度確かめる）
+		if (token !== undefined && this.pcDraftHoldsClaudeAnswer(token)) {
+			this.rejectAction(mobileId, msg, token, PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_PC_DRAFT_HOLD_MESSAGE);
 			return;
 		}
 		const agent = session?.agent;

@@ -140,7 +140,10 @@ export interface IParadisAgentChatMessage {
 	/** kind==='peer_message': Claude Code Agent Teamsの送信元と要約。 */
 	readonly peerName?: string;
 	readonly peerSummary?: string;
-	/** kind==='tool_result' のとき: ツールがエラーを返したか（transcriptの is_error）。 */
+	/**
+	 * kind==='tool_result' のとき: ツールがエラーを返したか（transcriptの is_error）。kind==='text' のエージェントの発言のとき:
+	 * エージェントが止まったエラー（Claude Code の API Error、Codex のターンの失敗、Antigravity CLI のエラー）。
+	 */
 	readonly isError?: boolean;
 	/**
 	 * Para Code からの知らせ（送った発言がエージェントへ届かなかった等。transcript には無い）。エージェントの発言とは

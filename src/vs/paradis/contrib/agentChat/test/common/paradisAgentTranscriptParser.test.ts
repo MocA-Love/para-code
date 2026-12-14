@@ -105,6 +105,17 @@ suite('paradisAgentTranscriptParser', () => {
 		]);
 	});
 
+	test('marks the API Error line of Claude Code (isApiErrorMessage) as an error, and leaves a normal reply that quotes it alone', () => {
+		const line = (text: string, apiError: boolean) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-14T01:00:00.000Z', ...(apiError ? { isApiErrorMessage: true } : {}), message: { id: 'msg_1', model: '<synthetic>', content: [{ type: 'text', text }] } });
+		assert.deepStrictEqual([
+			paradisParseClaudeTranscriptLineForTest(line('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', true)).messages.map(message => [message.text.slice(0, 14), message.isError]),
+			paradisParseClaudeTranscriptLineForTest(line('API Error: と書かれたログを読みました', false)).messages.map(message => [message.text.slice(0, 10), message.isError]),
+		], [
+			[['API Error: 529', true]],
+			[['API Error:', undefined]],
+		]);
+	});
+
 	test('shows a manual /compact as one divider with the tokens and a folded summary, without the two /compact bubbles (Claude Code 2.1.289)', () => {
 		const at = '2026-10-04T09:00:00.000Z';
 		const user = (content: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content }, ...extra });
