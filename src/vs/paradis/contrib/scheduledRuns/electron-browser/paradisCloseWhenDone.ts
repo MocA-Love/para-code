@@ -32,7 +32,7 @@ import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPane
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { PARADIS_AGENT_BROWSER_CHANNEL } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { paradisIsRemoteTerminalViewing } from '../../agentHibernation/browser/paradisAgentHibernationRemoteViews.js';
-import { paradisIsUserTypedInput, paradisNextPendingDraft } from '../../agentHibernation/common/paradisAgentHibernation.js';
+import { IParadisPaneBackgroundWork, paradisIsUserTypedInput, paradisNextPendingDraft, paradisParsePaneBackgroundWork } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { paradisCloseParkedTerminalEditorInstance, paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
 import { IParadisAgentStatusStore } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import {
@@ -64,7 +64,8 @@ interface IWatchedPane {
 	lastInputAt?: number;
 	/** タブが見つからなくなった時刻。 */
 	lostSince?: number;
-	lastReason?: ParadisCloseWhenDoneWaitReason | 'background' | 'backgroundUnknown';
+	/** 最後にログへ出した、閉じない理由（同じ理由を何度も出さない）。 */
+	lastLoggedReason?: string;
 	/** 閉じる前の確かめ（shared process への問い合わせ）をしている最中。 */
 	checking: boolean;
 }
@@ -143,10 +144,19 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 		}
 	}
 
-	private keep(pane: IWatchedPane, reason: NonNullable<IWatchedPane['lastReason']>): void {
-		if (reason !== pane.lastReason) {
-			pane.lastReason = reason;
-			this.logService.trace(`[ParadisCloseWhenDone] keeping "${pane.label}": ${reason}`);
+	/**
+	 * 閉じない理由を、変わったときだけ info でログに出す（利用者のログだけで、なぜ閉じないのかが分かるように）。
+	 * `quiet`（終わって待ち時間を数えている途中）は出さず、前の理由も上書きしない。裏の作業を確かめるたびに待ち時間を
+	 * 数え直すので、出すと `quiet` と `background` が 1 分おきに交互に出続ける。
+	 */
+	private keep(pane: IWatchedPane, reason: ParadisCloseWhenDoneWaitReason | 'background' | 'backgroundUnknown', detail?: string): void {
+		if (reason === 'quiet') {
+			return;
+		}
+		const logged = detail !== undefined ? `${reason} (${detail})` : reason;
+		if (logged !== pane.lastLoggedReason) {
+			pane.lastLoggedReason = logged;
+			this.logService.info(`[ParadisCloseWhenDone] keeping "${pane.label}" open: ${logged}`);
 		}
 	}
 
@@ -164,6 +174,7 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 			if (instance === undefined) {
 				pane.lostSince ??= now;
 				if (now - pane.lostSince >= PARADIS_CLOSE_WHEN_DONE_LOST_MS) {
+					this.logService.info(`[ParadisCloseWhenDone] stopped watching "${pane.label}" (its tab is gone)`);
 					this.forget(paneToken);
 				}
 				continue;
@@ -197,12 +208,12 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 
 	private async closeIfNoBackgroundWork(paneToken: string, pane: IWatchedPane, instance: ITerminalInstance, now: number): Promise<void> {
 		pane.checking = true;
-		let work: unknown;
+		let work: IParadisPaneBackgroundWork;
 		try {
-			work = await this.sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL).call('paneBackgroundWork', [paneToken]);
+			work = paradisParsePaneBackgroundWork(await this.sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL).call('paneBackgroundWork', [paneToken]));
 		} catch (error) {
 			this.logService.warn('[ParadisCloseWhenDone] could not check the background work of a pane', error);
-			work = 'unknown';
+			work = { work: 'unknown', reason: 'ipc-failed' };
 		} finally {
 			pane.checking = false;
 		}
@@ -216,10 +227,10 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 			this.keep(pane, again.verdict.reason);
 			return;
 		}
-		if (work !== 'none') {
+		if (work.work !== 'none') {
 			// 裏の作業が残っている（または確かめられない）。待ち時間を数え直して、次の回にまた確かめる
 			pane.state = { ...pane.state, quietSince: now };
-			this.keep(pane, work === 'busy' ? 'background' : 'backgroundUnknown');
+			this.keep(pane, work.work === 'busy' ? 'background' : 'backgroundUnknown', work.reason);
 			return;
 		}
 		this.logService.info(`[ParadisCloseWhenDone] closing "${pane.label}" (the agent finished and nothing happened since)`);

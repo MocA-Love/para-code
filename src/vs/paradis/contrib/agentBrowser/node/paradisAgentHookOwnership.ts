@@ -37,7 +37,7 @@ import { open, readFile } from 'fs/promises';
 import { paradisCLocaleCommandLineFromProc, paradisParseProcStat, paradisReadProcChildren, paradisReadProcCommandLine } from '../../../../platform/terminal/node/paradisChildProcessList.js';
 import { promisify } from 'util';
 import { ParadisHookIdentityLoss } from '../common/paradisAgentHookDropLog.js';
-import { paradisCommandLineBypassesPermissions, paradisIsShellCommandLine } from '../../agentHibernation/common/paradisAgentHibernation.js';
+import { paradisCommandLineBypassesPermissions, paradisIsGitFsmonitorDaemonCommandLine, paradisIsGitFsmonitorWatchdogCommandLine, paradisIsShellCommandLine } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { paradisClaudeConfigDir, paradisIsWithinCodexHome } from './paradisAgentHome.js';
 import { paradisIsAntigravityTranscriptPath } from '../common/paradisAntigravityHooks.js';
 import { IParadisClaudeJob, paradisCachedClaudeJobsReader, paradisClaudeAttachNameQuery, paradisClaudeJobOwnsSession, paradisSelectClaudeJobByName } from './paradisClaudeJobNames.js';
@@ -1006,8 +1006,10 @@ export class ParadisAgentHookOwnership {
 		const agents = [ownerProcess, ...descendants.filter(entry => paradisHookAgentKindFromCommandLine(entry.command) !== undefined)];
 		// エージェントが直に起こしたシェル（Bash ツール・裏で動かしているコマンド・Codex の exec）が居れば止めない。
 		// MCP の起動役の下のシェル（`npm exec` が挟む `sh -c`）は数えない（それで断ると MCP を使うペインがすべて休止できない）
+		// Claude Code が会話の間ずっと起こしている git の fsmonitor の見張り（paradisIsGitFsmonitorWatchdogCommandLine）も数えない。
+		// 配下がその見張りの複製と git の fsmonitor だけのときに限る（別のものが居れば裏の作業として断る）
 		const agentPids = new Set(agents.map(entry => entry.pid));
-		if (descendants.some(entry => entry.ppid !== undefined && agentPids.has(entry.ppid) && paradisIsShellCommandLine(entry.command))) {
+		if (descendants.some(entry => entry.ppid !== undefined && agentPids.has(entry.ppid) && paradisIsShellCommandLine(entry.command) && !this.isGitFsmonitorWatchdog(snapshot, entry))) {
 			return { ok: false, reason: 'background-shell' };
 		}
 		return {
@@ -1277,6 +1279,20 @@ export class ParadisAgentHookOwnership {
 			}
 		}
 		return result;
+	}
+
+	/** git の fsmonitor の見張りのシェルで、配下も見張りの複製と git の fsmonitor だけか。 */
+	private isGitFsmonitorWatchdog(snapshot: ReadonlyMap<number, IParadisHookProcessInfo>, shell: IParadisHookProcessInfo): boolean {
+		if (!paradisIsGitFsmonitorWatchdogCommandLine(shell.command)) {
+			return false;
+		}
+		for (const entry of snapshot.values()) {
+			if (entry.pid !== shell.pid && this.isDescendantOf(snapshot, entry.pid, shell.pid)
+				&& entry.command !== shell.command && !paradisIsGitFsmonitorDaemonCommandLine(entry.command)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

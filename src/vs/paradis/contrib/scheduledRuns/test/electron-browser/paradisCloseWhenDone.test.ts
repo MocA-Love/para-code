@@ -16,6 +16,7 @@ import { ISharedProcessService } from '../../../../../platform/ipc/electron-brow
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
+import { IParadisPaneBackgroundWork } from '../../../agentHibernation/common/paradisAgentHibernation.js';
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisForgetLatestProgramStatus, paradisNoteLatestProgramStatus } from '../../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { ParadisAgentStatus } from '../../../agentBrowser/common/paradisAgentBrowser.js';
@@ -37,7 +38,13 @@ suite('ParadisCloseWhenDoneService', () => {
 		const tabs: IFakeTab[] = [];
 		const owner = new Map<string, number>();
 		const statuses = new Map<number, ParadisAgentStatus>();
-		let background: 'none' | 'busy' | 'unknown' = 'none';
+		let background: IParadisPaneBackgroundWork = { work: 'none' };
+		const logged: string[] = [];
+		class RecordingLogService extends NullLogService {
+			override info(message: string): void {
+				logged.push(message);
+			}
+		}
 		const addTab = (instanceId: number, token: string): IFakeTab => {
 			const input = store.add(new Emitter<string>());
 			const tab: IFakeTab = {
@@ -62,9 +69,9 @@ suite('ParadisCloseWhenDoneService', () => {
 			upcastPartial<ITerminalGroupService>({ paradisParkedGroups: [] }),
 			upcastPartial<IEditorService>({ visibleEditors: [] }),
 			upcastPartial<ISharedProcessService>({ getChannel: () => upcastPartial<IChannel>({ call: async <T>() => background as T }) }),
-			new NullLogService(),
+			new RecordingLogService(),
 		));
-		return { service, addTab, owner, statuses, setBackground: (value: typeof background) => { background = value; } };
+		return { service, addTab, owner, statuses, logged, setBackground: (value: typeof background) => { background = value; } };
 	}
 
 	test('closes a finished tab after the quiet time, and stops watching it', async () => {
@@ -85,13 +92,13 @@ suite('ParadisCloseWhenDoneService', () => {
 		const start = Date.now();
 		const seen: boolean[] = [];
 		await service.tick(start);
-		setBackground('busy');
+		setBackground({ work: 'busy', reason: 'background-shell' });
 		await service.tick(start + PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
 		seen.push(tab.disposed);
-		setBackground('unknown');
+		setBackground({ work: 'unknown', reason: 'no-owner' });
 		await service.tick(start + 2 * PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
 		seen.push(tab.disposed);
-		setBackground('none');
+		setBackground({ work: 'none' });
 		await service.tick(start + 3 * PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
 		seen.push(tab.disposed);
 		assert.deepStrictEqual(seen, [false, false, true]);
@@ -126,5 +133,64 @@ suite('ParadisCloseWhenDoneService', () => {
 		const goneWatched = service.isWatched('gone');
 		await service.tick(start + PARADIS_CLOSE_WHEN_DONE_LOST_MS + PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
 		assert.deepStrictEqual({ goneWatched, movedClosed: moved.disposed }, { goneWatched: false, movedClosed: true });
+	});
+
+	// 定期実行の起動役（auto-review-dispatch のような）が launch_agent で子のタブを起こしてから終わる流れ。子は親の見張りを
+	// 引き継ぎ（paradisAgentIdeChannel の launch_agent が isWatched で決める）、親は子を待たずに閉じ、子は終わってから閉じる
+	test('a dispatching run closes on its own, and the child it launched closes after it finishes', async () => {
+		const { service, addTab, statuses } = setup();
+		const parent = addTab(1, 'dispatch');
+		statuses.set(1, 'working');
+		paradisNoteLatestProgramStatus(1, { state: 'working' });
+		service.watch('dispatch', 'dispatch');
+		const start = Date.now();
+		await service.tick(start);
+		// 起動役が子を起こす
+		const child = addTab(2, 'child');
+		statuses.set(2, 'working');
+		paradisNoteLatestProgramStatus(2, { state: 'working' });
+		if (service.isWatched('dispatch')) {
+			service.watch('child', 'child');
+		}
+		// 起動役のターンが終わる
+		statuses.set(1, 'review');
+		paradisNoteLatestProgramStatus(1, { state: 'done' });
+		await service.tick(start + 1_000);
+		await service.tick(start + 1_000 + PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
+		const afterParent = { parent: parent.disposed, child: child.disposed };
+		// 子のレビューが終わる
+		statuses.set(2, 'review');
+		paradisNoteLatestProgramStatus(2, { state: 'done' });
+		const childDone = start + 10 * PARADIS_CLOSE_WHEN_DONE_QUIET_MS;
+		await service.tick(childDone);
+		await service.tick(childDone + PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
+		assert.deepStrictEqual({ afterParent, child: child.disposed, watched: [service.isWatched('dispatch'), service.isWatched('child')] }, {
+			afterParent: { parent: true, child: false }, child: true, watched: [false, false],
+		});
+	});
+
+	// 利用者のログだけで閉じない理由が分かるように、理由が変わったときだけ info で 1 行出す。待ち時間を数えている途中
+	// （quiet）は出さず、裏の作業を確かめるたびに数え直しても同じ理由を繰り返さない
+	test('logs why it keeps a tab once per change of reason', async () => {
+		const { service, addTab, statuses, logged, setBackground } = setup();
+		addTab(1, 'a');
+		statuses.set(1, 'working');
+		service.watch('a', 'run');
+		const start = Date.now();
+		await service.tick(start);
+		await service.tick(start + 5_000);
+		statuses.set(1, 'review');
+		setBackground({ work: 'busy', reason: 'background-shell' });
+		for (let minute = 0; minute <= 3; minute++) {
+			await service.tick(start + 10_000 + minute * PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
+		}
+		setBackground({ work: 'none' });
+		await service.tick(start + 10_000 + 4 * PARADIS_CLOSE_WHEN_DONE_QUIET_MS);
+		assert.deepStrictEqual(logged, [
+			'[ParadisCloseWhenDone] watching "run"',
+			'[ParadisCloseWhenDone] keeping "run" open: working',
+			'[ParadisCloseWhenDone] keeping "run" open: background (background-shell)',
+			'[ParadisCloseWhenDone] closing "run" (the agent finished and nothing happened since)',
+		]);
 	});
 });
