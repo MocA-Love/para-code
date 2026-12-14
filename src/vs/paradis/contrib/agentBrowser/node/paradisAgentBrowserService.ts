@@ -2049,7 +2049,9 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (next === 'idle') {
 			this._codexProgramStatusEntries.delete(token);
 			// 作業中・待ちから idle へ戻った（Esc で止めた・許可を断った。Codex 0.164 以降と Antigravity CLI は、完了なら
-			// done を書く）。完了ではないので、止まって次の指示を待つペインに数える（タブの緑の点・完了の通知を出さない）
+			// done を書く）。完了ではないので、止まって次の指示を待つペインに数える（タブの緑の点・完了の通知を出さない）。
+			// clear（CLI の終わり）もここへ来るが、終わりを完了に数えないのは _settlePaneAwaitingUser と同じ。Codex 0.163 は
+			// 完了も idle で書くので、transcript の無いペインではその完了にも緑の点が付かない（0.163 だけの古い版）
 			if (paradisIsActiveAgentStatus(previous?.status)) {
 				this._awaitingUserTokens.add(token);
 			}
@@ -5483,6 +5485,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			}
 
 			let normalized = paradisNormalizeAgentHookEvent(eventType, hookMessage, notificationType);
+			// Esc で止めたツールの失敗（Claude Code の `is_interrupt: true`）は、ターンの続きではない。Interrupt より遅れて
+			// 届いても作業中へ戻さない（2.1.337・2.1.346 では送られないことを実測。送る版のための備え）
+			if (eventType === 'PostToolUseFailure' && hookPayload?.is_interrupt === true) {
+				normalized = undefined;
+			}
 			// AskUserQuestion の PreToolUse は「選択式質問の回答待ち」の開始（permissionではなく
 			// question として扱う）。transcript には決着後まで現れないため、これが唯一のライブ検知点。
 			// PermissionRequest も同様: AskUserQuestion は PreToolUse と PermissionRequest の両方を

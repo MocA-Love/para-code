@@ -1406,6 +1406,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await claude('UserPromptSubmit', { prompt: 'work' });
 		await claude('Interrupt', { source: 'user', reason: 'stop', via: 'terminal' });
 		await observe('Esc while working');
+		// Esc で止めたツールの失敗が遅れて届いても、作業中へ戻さない
+		await claude('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'toolu_0', is_interrupt: true });
+		await observe('late failure of the stopped tool');
 		await claude('UserPromptSubmit', { prompt: 'run it' });
 		await observe('next turn');
 		await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1' });
@@ -1424,6 +1427,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await observe('rewind after the turn ended');
 		assert.deepStrictEqual(observed, [
 			'Esc while working: idle (stopped for the user)',
+			'late failure of the stopped tool: idle (stopped for the user)',
 			'next turn: working',
 			'permission refused: idle (stopped for the user)',
 			'asks: question',

@@ -192,7 +192,7 @@ suite('ParadisOpenCodePlugin', () => {
 	});
 
 	// Esc（user）・断った許可や質問（OpenCode が自分の実行を止め、shutdown で届く）は、完了（Stop）ではなく中断（Interrupt）。
-	// 新しい実行に替わった（superseded）ときは、その実行が自分の終わりを知らせるので何も送らない
+	// 時間切れ（inactivity）は失敗（StopFailure）。新しい実行に替わった（superseded）ときは、その実行が自分の終わりを知らせるので何も送らない
 	test('reports an interrupted run as Interrupt, not Stop, and nothing when a newer run took over', async () => {
 		const plugin = await loadPlugin();
 		const posted: string[] = [];
@@ -213,7 +213,7 @@ suite('ParadisOpenCodePlugin', () => {
 		await bridge.onEvent({ type: 'session.execution.interrupted', data: { sessionID: 'ses_child', reason: 'user' } });
 		await bridge.onEvent({ type: 'session.execution.succeeded', data: { sessionID: 'ses_root' } });
 		await bridge.onEvent({ type: 'session.execution.failed', data: { sessionID: 'ses_root', error: { type: 'provider.unknown', message: 'x' } } });
-		assert.deepStrictEqual(posted, ['SessionStart', 'UserPromptSubmit', 'Interrupt(user)', 'Interrupt(shutdown)', 'Interrupt(inactivity)', 'Interrupt', 'Stop', 'StopFailure']);
+		assert.deepStrictEqual(posted, ['SessionStart', 'UserPromptSubmit', 'Interrupt(user)', 'Interrupt(shutdown)', 'StopFailure', 'Interrupt', 'Stop', 'StopFailure']);
 	});
 
 	test('keeps the newest messages that fit in one bridge result, with tool text cut short', async () => {
