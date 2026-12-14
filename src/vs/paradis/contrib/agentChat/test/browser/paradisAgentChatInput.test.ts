@@ -451,6 +451,9 @@ suite('ParadisAgentChatInput', () => {
 			denyMessages: ['toolu_b:no:build は残して'],
 			approvalClaims: ['claim:approval:toolu_b', 'release:approval:toolu_b:true'],
 			sent: ['"1"', '"1"'],
+		});
+	});
+
 	test('Claude Code 2.1.346: answers multi-select and remapped questions, and types nothing while an unsent message holds the prompt', async () => {
 		const RULE = '\u2500'.repeat(40);
 		const multi = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'Which toppings do you want?', toolUseId: 'q1', questionGroup: 'g', multiSelect: true, options: [{ label: 'Nuts' }, { label: 'Honey' }, { label: 'Mint' }] };
