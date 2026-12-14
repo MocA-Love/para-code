@@ -28,7 +28,8 @@ export function shouldShowQuickReplies(state: {
 	readonly answering: boolean;
 }): boolean {
 	const kind = agentStatusKind(state.agentStatus);
-	return (kind === 'review' || kind === 'idle') && !state.working && !state.hasPinnedCard && state.chatReady && !state.answering;
+	// エラーで止まった直後は「続けて」を最もよく使う
+	return (kind === 'review' || kind === 'error' || kind === 'idle') && !state.working && !state.hasPinnedCard && state.chatReady && !state.answering;
 }
 
 /** クイック返信を入力欄へ入れた結果。書きかけがあれば後ろへ足す（消さない）。 */

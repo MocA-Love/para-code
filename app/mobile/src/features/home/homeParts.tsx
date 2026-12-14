@@ -138,7 +138,7 @@ function QuickAction({ icon, label, onPress, disabled = false }: { icon: ReactNo
 }
 
 /**
- * アカウントの使用量（Claude / Codex の 5時間・7日）。押すと使用量の画面へ。
+ * アカウントの使用量（Claude / Codex の 5時間・7日、Antigravity CLI のモデルのグループごとの枠）。押すと使用量の画面へ。
  *
  * 全 PC の合計: アカウントごとに1行（同じアカウントを複数の PC で使っていても1行）で、PC が2台以上なら
  * どの PC から見えているかをチップで添える。オフラインの PC の最後の値は薄く出す。
@@ -181,9 +181,11 @@ export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, s
 						{row.provider === 'antigravity' ? (
 							// agy の枠は 5時間・7日ではなく、モデルのグループごと（先頭の 2 つだけ。全部は使用量の画面で見る）
 							<MeterRow>
-								{(currentWindows(row.item)?.scoped ?? []).slice(0, 2).map((window, index) => (
-									<Meter key={index} label={window.label ?? 'モデル'} percent={windowPercent(window, now)} reset={isWindowExpired(window, now) ? EXPIRED_LABEL : undefined} />
-								))}
+								{/* 本数を 2 に揃え（足りない枠はダッシュ）、長い呼び名は縮めて、上の行と棒の長さを揃える */}
+								{[0, 1].map(index => {
+									const window = currentWindows(row.item)?.scoped?.[index];
+									return <Meter key={index} label={shortWindowLabel(window?.label)} percent={window !== undefined ? windowPercent(window, now) : undefined} reset={window !== undefined && isWindowExpired(window, now) ? EXPIRED_LABEL : undefined} />;
+								})}
 							</MeterRow>
 						) : (
 							<MeterRow>
@@ -206,6 +208,13 @@ export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, s
  */
 function currentWindows(item: AggregatedAccount | undefined): AggregatedAccount['account'] | undefined {
 	return item?.account.status === 'ok' ? item.account : undefined;
+}
+
+/** agy の枠の呼び名を、ホームの狭い行に収まる長さにする（`Claude・GPT` → `Claude…`。名前の無い枠は使用量の画面と同じ「追加枠」）。 */
+function shortWindowLabel(label: string | undefined): string {
+	const text = label?.trim() || '追加枠';
+	// allow-any-unicode-next-line
+	return text.length > 6 ? `${text.slice(0, 6)}…` : text;
 }
 
 /** リセット時刻を過ぎた枠に添える一言（取り直すまで使用率は確かでない）。 */

@@ -61,6 +61,7 @@ export function statusBucket(agentStatus: string | undefined): HomeStatusBucket 
 	if (isAgentWaiting(agentStatus)) {
 		return 'waiting';
 	}
+	// エラーで止まったもの（`error`）も、見ていない完了の段に並べる（点と札の色でエラーと分かる）
 	return agentStatus === 'working' ? 'working' : agentStatus === undefined ? 'idle' : 'review';
 }
 

@@ -106,7 +106,7 @@ export const HomeAgentRow = memo(function HomeAgentRow({
 		},
 	], [terminalKey, title, handlers]);
 	const badge = agentStatus === 'review' || agentStatus === 'error' ? (
-		// レビューのみタップで「確認済みにする」ポップオーバーを開ける
+		// 未確認とエラーだけタップで「確認済みにする」ポップオーバーを開ける
 		// （応答待ち/質問は回答して解消するもの、実行中/アイドルは既読の概念が無い）
 		<Pressable
 			hitSlop={BADGE_HIT_SLOP}

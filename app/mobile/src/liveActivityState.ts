@@ -249,7 +249,10 @@ export function buildLiveActivityState(input: {
 	const running = byNewest(agents
 		.filter(terminal => agentStatusKind(terminal.agentStatus) === 'running')
 		.map(terminal => ({ terminal, since: sinceOf(input.statusSince, terminal) })));
-	const reviewKeys = new Set(agents.filter(terminal => ['review', 'error'].includes(agentStatusKind(terminal.agentStatus))).map(terminal => terminal.terminalKey));
+	const reviewKeys = new Set(agents.filter(terminal => {
+		const kind = agentStatusKind(terminal.agentStatus);
+		return kind === 'review' || kind === 'error';
+	}).map(terminal => terminal.terminalKey));
 	const byKey = new Map(agents.map(terminal => [terminal.terminalKey, terminal]));
 	const finished = [...input.memory.finished.entries()]
 		.filter(([key]) => reviewKeys.has(key))

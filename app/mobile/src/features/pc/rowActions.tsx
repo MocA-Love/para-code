@@ -78,7 +78,7 @@ export function RowActions({ pcId, target, onClose }: {
 			{
 				label: '確認済みにする',
 				icon: CheckCheck,
-				// 既読の概念があるのは未確認だけ（実行中・待機に確認するものは無く、要対応は答えて解消する）。
+				// 既読の概念があるのは未確認とエラーだけ（実行中・待機に確認するものは無く、要対応は答えて解消する）。
 				disabled: held.agentStatus !== 'review' && held.agentStatus !== 'error',
 				onPress: () => {
 					ackAgentStatus(held.terminalKey);
