@@ -138,15 +138,17 @@ function QuickAction({ icon, label, onPress, disabled = false }: { icon: ReactNo
 }
 
 /**
- * アカウントの使用量（Claude / Codex の 5時間・7日）。押すと使用量の画面へ。
+ * アカウントの使用量（Claude / Codex の 5時間・7日、Antigravity CLI のモデルのグループごとの枠）。押すと使用量の画面へ。
  *
  * 全 PC の合計: アカウントごとに1行（同じアカウントを複数の PC で使っていても1行）で、PC が2台以上なら
  * どの PC から見えているかをチップで添える。オフラインの PC の最後の値は薄く出す。
  */
-export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, numbers, onPress }: {
+export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, showChips, now, numbers, onPress }: {
 	/** カードに出す順に並べたアカウント（`homeAccounts`）。provider ごとに先頭の数件だけ出し、残りは「ほか N 件」。 */
 	claude: readonly AggregatedAccount[];
 	codex: readonly AggregatedAccount[];
+	/** Antigravity CLI のアカウント。空なら行を出さない（使っていない人に「アカウントがありません」を出さない）。 */
+	antigravity?: readonly AggregatedAccount[];
 	anyLimits: boolean;
 	showChips: boolean;
 	now: number;
@@ -154,8 +156,11 @@ export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, num
 	numbers?: AccountNumbers;
 	onPress: () => void;
 }) {
-	const rows: { key: string; provider: 'claude' | 'codex'; item: AggregatedAccount | undefined; more: number }[] = [];
-	for (const [provider, list] of [['claude', claude], ['codex', codex]] as const) {
+	const rows: { key: string; provider: 'claude' | 'codex' | 'antigravity'; item: AggregatedAccount | undefined; more: number }[] = [];
+	for (const [provider, list] of [['claude', claude], ['codex', codex], ['antigravity', antigravity]] as const) {
+		if (list.length === 0 && provider === 'antigravity') {
+			continue;
+		}
 		if (list.length === 0) {
 			rows.push({ key: provider, provider, item: undefined, more: 0 });
 		}
@@ -173,10 +178,21 @@ export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, num
 						<Text style={styles.usageName} numberOfLines={1}>
 							{row.item !== undefined ? accountName(row.item.account, numbers) : !anyLimits ? '読み込み中…' : 'アカウントがありません'}
 						</Text>
-						<MeterRow>
-							<Meter label="5時間" percent={windowPercent(currentWindows(row.item)?.fiveHour, now)} reset={isWindowExpired(currentWindows(row.item)?.fiveHour, now) ? EXPIRED_LABEL : undefined} />
-							<Meter label="7日" percent={windowPercent(currentWindows(row.item)?.sevenDay, now)} reset={isWindowExpired(currentWindows(row.item)?.sevenDay, now) ? EXPIRED_LABEL : undefined} />
-						</MeterRow>
+						{row.provider === 'antigravity' ? (
+							// agy の枠は 5時間・7日ではなく、モデルのグループごと（先頭の 2 つだけ。全部は使用量の画面で見る）
+							<MeterRow>
+								{/* 本数を 2 に揃え（足りない枠はダッシュ）、長い呼び名は縮めて、上の行と棒の長さを揃える */}
+								{[0, 1].map(index => {
+									const window = currentWindows(row.item)?.scoped?.[index];
+									return <Meter key={index} label={shortWindowLabel(window?.label)} percent={window !== undefined ? windowPercent(window, now) : undefined} reset={window !== undefined && isWindowExpired(window, now) ? EXPIRED_LABEL : undefined} />;
+								})}
+							</MeterRow>
+						) : (
+							<MeterRow>
+								<Meter label="5時間" percent={windowPercent(currentWindows(row.item)?.fiveHour, now)} reset={isWindowExpired(currentWindows(row.item)?.fiveHour, now) ? EXPIRED_LABEL : undefined} />
+								<Meter label="7日" percent={windowPercent(currentWindows(row.item)?.sevenDay, now)} reset={isWindowExpired(currentWindows(row.item)?.sevenDay, now) ? EXPIRED_LABEL : undefined} />
+							</MeterRow>
+						)}
 						{showChips && row.item !== undefined ? <SeenOnChips chips={row.item.seenOn} /> : null}
 						{row.more > 0 ? <Text style={styles.usageMore}>{`ほか ${row.more} 件`}</Text> : null}
 					</View>
@@ -192,6 +208,13 @@ export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, num
  */
 function currentWindows(item: AggregatedAccount | undefined): AggregatedAccount['account'] | undefined {
 	return item?.account.status === 'ok' ? item.account : undefined;
+}
+
+/** agy の枠の呼び名を、ホームの狭い行に収まる長さにする（`Claude・GPT` → `Claude…`。名前の無い枠は使用量の画面と同じ「追加枠」）。 */
+function shortWindowLabel(label: string | undefined): string {
+	const text = label?.trim() || '追加枠';
+	// allow-any-unicode-next-line
+	return text.length > 6 ? `${text.slice(0, 6)}…` : text;
 }
 
 /** リセット時刻を過ぎた枠に添える一言（取り直すまで使用率は確かでない）。 */

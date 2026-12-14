@@ -229,6 +229,8 @@ export function widgetAgentState(agent: boolean | undefined, agentStatus: string
 	if (agentStatus === 'working') {
 		return 'running';
 	}
+	// エラーで止まったもの（PC が `error` を送る）も、ウィジェットでは見ていない完了として出す（確認済みにできるように。
+	// ウィジェットのエラーの色はネイティブ側の変更が要るので、まだ分けていない）
 	return 'unread';
 }
 

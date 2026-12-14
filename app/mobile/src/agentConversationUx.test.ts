@@ -12,6 +12,8 @@ describe('shouldShowQuickReplies', () => {
 		expect(shouldShowQuickReplies({ ...base, agentStatus: 'working' })).toBe(false);
 		expect(shouldShowQuickReplies({ ...base, agentStatus: 'permission' })).toBe(false);
 		expect(shouldShowQuickReplies({ ...base, agentStatus: 'question' })).toBe(false);
+		// エラーで止まった直後こそ「続けて」を使う
+		expect(shouldShowQuickReplies({ ...base, agentStatus: 'error' })).toBe(true);
 	});
 
 	it('hides chips while working, answering, or with a pinned card', () => {

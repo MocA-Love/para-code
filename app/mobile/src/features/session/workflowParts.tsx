@@ -20,7 +20,7 @@ export function workflowToneColor(tone: Tone): string {
 		case 'done': return colors.green;
 		case 'running':
 		case 'partial': return colors.yellow;
-		case 'failed': return colors.red;
+		case 'failed': return colors.errorOrange;
 		default: return colors.textMuted;
 	}
 }

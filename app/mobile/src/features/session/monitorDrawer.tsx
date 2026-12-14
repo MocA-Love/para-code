@@ -21,7 +21,7 @@ const DOT = 6;
 export const TONE_COLOR: Record<MonitorTone, string> = {
 	running: colors.yellow,
 	done: colors.emerald,
-	failed: colors.red,
+	failed: colors.errorOrange,
 	idle: colors.idle,
 };
 

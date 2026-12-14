@@ -64,7 +64,7 @@ export const AgentListRow = memo(function AgentListRow({
 	const since = useStatusSince(s => (otherPc ? undefined : s.map.get(terminalKey)?.since));
 	const at = line.at !== undefined && since !== undefined ? Math.max(line.at, since) : line.at ?? since;
 	// 未読のベル: 答えを待っているもの（要対応）と、作業を終えてまだ見ていないもの（未確認）。
-	const unread = kind === 'attention' || kind === 'review';
+	const unread = kind === 'attention' || kind === 'review' || kind === 'error';
 	return (
 		// iPad のポインタを乗せると行に薄い色が重なる（ポインタの形は変えない）。
 		<PointerHover effect="tint" cornerRadius={0}>

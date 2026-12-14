@@ -188,6 +188,13 @@ describe('nextLiveMemory', () => {
 		expect(memory.finished.get('a')).toEqual({ at: T0 + 760_000, took: 760_000 });
 	});
 
+	it('作業中だったものがエラーで止まったときも「終わった」に数える', () => {
+		let memory = nextLiveMemory(EMPTY_LIVE_MEMORY, { pcId: 'pc', terminals: [terminal('a', 'working')], statusSince: since([['a', 'working', T0]]), alive: false, now: T0 });
+		memory = nextLiveMemory(memory, { pcId: 'pc', terminals: [terminal('a', 'error')], statusSince: since([['a', 'error', T0 + 2_000]]), alive: true, now: T0 + 2_000 });
+		expect(memory.finished.get('a')).toEqual({ at: T0 + 2_000, took: 2_000 });
+		expect(build([terminal('a', 'error')], { memory }).doneCount).toBe(1);
+	});
+
 	it('始まりを見ていなければ、かかった時間は持たない', () => {
 		let memory = nextLiveMemory(EMPTY_LIVE_MEMORY, { pcId: 'pc', terminals: [terminal('a', 'working')], statusSince: since([['a', 'working', undefined]]), alive: false, now: T0 });
 		memory = nextLiveMemory(memory, { pcId: 'pc', terminals: [terminal('a', 'done')], statusSince: new Map(), alive: true, now: T0 + 5 });

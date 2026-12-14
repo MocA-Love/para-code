@@ -15,6 +15,11 @@ describe('agentStatusKind', () => {
 		expect(agentStatusKind('working')).toBe('running');
 		expect(agentStatusKind('review')).toBe('review');
 	});
+
+	test('エラーで止まったもの（PC が error を送る）はエラー。色は橙で、要対応の赤と分ける', () => {
+		expect([agentStatusKind('error'), agentStatusLabel('error'), agentStatusColor('error')]).toEqual(['error', 'エラー', colors.errorOrange]);
+		expect(colors.errorOrange).not.toBe(colors.red);
+	});
 });
 
 describe('agentStatusLabel', () => {

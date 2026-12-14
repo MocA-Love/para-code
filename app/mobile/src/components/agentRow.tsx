@@ -58,7 +58,9 @@ export const CHIP_HEIGHT = BADGE_HEIGHT;
  * 上に寄らないよう縦中央に戻す。
  */
 export function AgentBadge({ status }: { status: string | undefined }) {
-	return <Badge label={agentStatusLabel(status)} tone={STATUS_TONE[agentStatusKind(status)]} style={styles.badge} />;
+	const kind = agentStatusKind(status);
+	// エラーの札は、色の近い「実行中」（amber）と形でも分けるためにアイコンを付ける
+	return <Badge label={agentStatusLabel(status)} tone={STATUS_TONE[kind]} icon={kind === 'error' ? 'alert-circle' : undefined} style={styles.badge} />;
 }
 
 /**

@@ -19,7 +19,7 @@ export function teamStateColor(state: AgentTeamMemberState | AgentTeamTone): str
 		case 'attention': return colors.accent;
 		case 'completed':
 		case 'done': return colors.green;
-		case 'failed': return colors.red;
+		case 'failed': return colors.errorOrange;
 		default: return colors.textMuted;
 	}
 }

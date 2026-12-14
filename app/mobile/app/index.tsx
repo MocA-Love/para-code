@@ -143,6 +143,7 @@ export default function HomeScreen() {
 					<AccountUsageCard
 						claude={usage.claude}
 						codex={usage.codex}
+						antigravity={usage.antigravity}
 						anyLimits={usage.anyLimits}
 						showChips={usage.multiple}
 						numbers={emailMasked ? usage.numbers : undefined}

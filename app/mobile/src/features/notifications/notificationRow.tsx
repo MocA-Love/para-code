@@ -8,11 +8,11 @@ import { formatRelativeTime } from '../../time.js';
 import { Icon, type LucideIcon } from '../../ui/index.js';
 import { notificationBody, notificationTitle } from './notificationListModel.js';
 
-/** 出来事ごとのアイコンと色（モックの通知の一覧。色は状態のときだけ: 要対応・エラー=赤、完了=緑）。 */
+/** 出来事ごとのアイコンと色（モックの通知の一覧。色は状態のときだけ: 要対応=赤、エラー=橙、完了=緑）。 */
 const KIND_ICON: Record<NotifyKind, { readonly icon: LucideIcon; readonly color: string }> = {
 	'agent-question': { icon: CircleHelp, color: colors.red },
 	'agent-done': { icon: CircleCheck, color: colors.green },
-	'agent-error': { icon: CircleAlert, color: colors.red },
+	'agent-error': { icon: CircleAlert, color: colors.errorOrange },
 	'disconnected': { icon: Unplug, color: colors.textMuted },
 };
 

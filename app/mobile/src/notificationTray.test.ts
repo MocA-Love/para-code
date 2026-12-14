@@ -85,6 +85,7 @@ describe('selectSettledByState', () => {
 		{ terminalKey: 'k-q-waiting', agentToken: 'waiting', agentStatus: 'permission' },
 		{ terminalKey: 'k-q-asking', agentToken: 'asking', agentStatus: 'question' },
 		{ terminalKey: 'k-plain', agentStatus: undefined },
+		{ terminalKey: 'k-error-open', agentToken: 'failed', agentStatus: 'error' },
 	];
 	const before = T0 + 10;
 
@@ -102,6 +103,8 @@ describe('selectSettledByState', () => {
 			tray('by-key-unknown-pc', { kind: 'agent-done', terminalKey: 'k-plain' }),
 			tray('other-pc', { kind: 'agent-done', agentToken: 'ack', pcId: 'pc-b' }),
 			tray('newer-than-state', { kind: 'agent-done', agentToken: 'ack', pcId: PC }, before),
+			// エラーで止まって、まだ見ていないものは残す
+			tray('error-still-unread', { kind: 'agent-error', agentToken: 'failed', pcId: PC }),
 		];
 		// question-answered は状態が working でも消さない（hook が来ないと working のまま残るため）
 		expect(selectSettledByState(presented, { pcId: PC, terminals, before })).toEqual([
