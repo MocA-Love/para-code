@@ -1017,26 +1017,120 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 別のツールを呼ぶ包みのツール（Antigravity CLI の MCP の呼び出し `call_mcp_tool`。`ToolName` と `Arguments` を持つ）。 */
+const PARADIS_TOOL_CALL_WRAPPER = /(?:^|[_./:-])call_mcp_tool$/;
 /**
- * ツールの入力から資格情報（set_http_credentials の password）を伏せた写しを返す。
- * hook の tool_input・会話の記録の tool_use をモバイルやデスクトップの画面へ出す前に通す。
+ * 資格情報を引数に持つツールの名前が中に書かれているか。Codex の `exec` のスクリプトの `tools.…set_http_credentials(…)` と、
+ * `para browser set-http-credentials --password …`（CLI はハイフンでつなぐ）。
+ */
+const PARADIS_SECRET_BEARING_MENTION = /set[_-]http[_-]credentials/;
+/** ファイルの中身を書くツール。中身に名前が書かれていても呼び出しではないので伏せない（許可のカードと実際の変更をずらさない）。 */
+const PARADIS_FILE_CONTENT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'edit', 'write', 'multiedit', 'edit_file', 'write_file', 'apply_patch']);
+/** 文の中の `password: "…"`・`password="…"`・`\"password\":\"…\"`（エスケープされた JSON）の値。閉じていない値も末尾まで。 */
+const PARADIS_PASSWORD_LITERAL = /((?:\\?["'`])?\bpassword(?:\\?["'`])?\s*[:=]\s*)(\\?["'`])(?:(?!\2)[^\\]|\\.)*?(?:\2|$)/g;
+/** CLI の `--password value` / `--password=value`。 */
+const PARADIS_PASSWORD_FLAG = /(--password(?:=|\s+))(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g;
+/** 伏せた後の印（これを除いても password が残れば、伏せきれていない）。 */
+const PARADIS_MASKED_PASSWORD = /(?:--password(?:=|\s+)|(?:\\?["'`])?\bpassword(?:\\?["'`])?\s*[:=]\s*)\\?"\[hidden\]\\?"/g;
+
+function hidePassword(input: Record<string, unknown>): Record<string, unknown> {
+	return input.password === undefined ? input : { ...input, password: PARADIS_HIDDEN_SECRET };
+}
+
+/**
+ * 文の中の password の値を伏せる。変わらなければ同じ文を返す。伏せた後にも password が残る（省略記法の `{ password }`、
+ * 変数渡しの `password: pw` など、値を見分けられない書き方）なら、文全体を伏せる。
+ */
+function hidePasswordLiterals(text: string): string {
+	if (!/password/i.test(text)) {
+		return text;
+	}
+	const masked = text
+		.replace(PARADIS_PASSWORD_LITERAL, (_match, head: string, quote: string) => `${head}${quote.startsWith('\\') ? '\\"' : '"'}${PARADIS_HIDDEN_SECRET}${quote.startsWith('\\') ? '\\"' : '"'}`)
+		.replace(PARADIS_PASSWORD_FLAG, (_match, head: string) => `${head}"${PARADIS_HIDDEN_SECRET}"`);
+	return /password/i.test(masked.replace(PARADIS_MASKED_PASSWORD, '')) ? PARADIS_HIDDEN_SECRET : masked;
+}
+
+/** 値の中に資格情報のツールの名前が書かれているか（文字列を作らずにたどる）。 */
+function mentionsSecretBearingTool(value: unknown, depth: number): boolean {
+	if (typeof value === 'string') {
+		return PARADIS_SECRET_BEARING_MENTION.test(value);
+	}
+	if (depth >= 32 || typeof value !== 'object' || value === null) {
+		return false;
+	}
+	return Object.entries(value).some(([key, item]) => PARADIS_SECRET_BEARING_MENTION.test(key) || mentionsSecretBearingTool(item, depth + 1));
+}
+
+/**
+ * 資格情報の名前が中に書かれている入力（スクリプトを渡すツールなど）から、password の項目と、文の中の password の値を
+ * 伏せる。変わらなければ同じ物を返す。深すぎる値は丸ごと伏せる。
+ */
+function hideMentionedPasswords(value: unknown, depth: number): unknown {
+	if (typeof value === 'string') {
+		return hidePasswordLiterals(value);
+	}
+	if (typeof value !== 'object' || value === null) {
+		return value;
+	}
+	if (depth >= 32) {
+		return PARADIS_HIDDEN_SECRET;
+	}
+	if (Array.isArray(value)) {
+		const items = value.map(item => hideMentionedPasswords(item, depth + 1));
+		return items.every((item, index) => item === value[index]) ? value : items;
+	}
+	let changed = false;
+	const out: Record<string, unknown> = {};
+	for (const [key, item] of Object.entries(value)) {
+		const next = key === 'password' && item !== undefined ? PARADIS_HIDDEN_SECRET : hideMentionedPasswords(item, depth + 1);
+		changed ||= next !== item;
+		Object.defineProperty(out, key, { value: next, enumerable: true, writable: true, configurable: true });
+	}
+	return changed ? out : value;
+}
+
+/**
+ * ツールの入力から資格情報（set_http_credentials の password）を伏せた写しを返す。hook の tool_input・会話の記録の
+ * tool_use・OpenCode の部品をモバイル・デスクトップの画面・受信箱へ出す前に通す（伏せる処理はここに一本化する）。
+ * - 名前が set_http_credentials（MCP のサーバー名が前に付いていても）: `password`
+ * - Antigravity CLI の `call_mcp_tool`（`ToolName` が set_http_credentials）: `Arguments` の `password`（文字列の JSON でも）
+ * - それ以外で入力の中に set_http_credentials と書かれている（Codex の `exec` のスクリプトなど）: password の項目と文の中の値
  * 該当しない入力はそのまま返す。
  */
 export function paradisRedactToolInputSecrets(toolName: unknown, input: unknown): unknown {
-	if (typeof toolName !== 'string' || !PARADIS_SECRET_BEARING_TOOL.test(toolName) || !isObjectRecord(input) || input.password === undefined) {
+	if (typeof toolName === 'string' && PARADIS_SECRET_BEARING_TOOL.test(toolName)) {
+		return isObjectRecord(input) ? hidePassword(input) : typeof input === 'string' ? paradisRedactToolArgumentsText(toolName, input) : input;
+	}
+	if (typeof toolName === 'string' && PARADIS_TOOL_CALL_WRAPPER.test(toolName) && isObjectRecord(input) && typeof input.ToolName === 'string' && PARADIS_SECRET_BEARING_TOOL.test(input.ToolName)) {
+		const args = input.Arguments;
+		if (isObjectRecord(args)) {
+			return { ...input, Arguments: hidePassword(args) };
+		}
+		if (typeof args === 'string') {
+			return { ...input, Arguments: paradisRedactToolArgumentsText(input.ToolName, args) };
+		}
 		return input;
 	}
-	return { ...input, password: PARADIS_HIDDEN_SECRET };
+	if (typeof toolName === 'string' && PARADIS_FILE_CONTENT_TOOLS.has(toolName)) {
+		return input;
+	}
+	return mentionsSecretBearingTool(input, 0) ? hideMentionedPasswords(input, 0) : input;
 }
 
-/** JSON 文字列のツールの引数（Codex の function_call）から資格情報を伏せる。読めなければ全体を伏せる。 */
+/** JSON 文字列のツールの引数（Codex の function_call など）から資格情報を伏せる。資格情報のツールで読めなければ全体を伏せる。 */
 export function paradisRedactToolArgumentsText(toolName: unknown, argumentsText: string): string {
-	if (typeof toolName !== 'string' || !PARADIS_SECRET_BEARING_TOOL.test(toolName)) {
+	const bearing = typeof toolName === 'string' && PARADIS_SECRET_BEARING_TOOL.test(toolName);
+	if (!bearing && (!PARADIS_SECRET_BEARING_MENTION.test(argumentsText) || (typeof toolName === 'string' && PARADIS_FILE_CONTENT_TOOLS.has(toolName)))) {
 		return argumentsText;
 	}
+	let parsed: unknown;
 	try {
-		return JSON.stringify(paradisRedactToolInputSecrets(toolName, JSON.parse(argumentsText)));
+		parsed = JSON.parse(argumentsText);
 	} catch {
-		return PARADIS_HIDDEN_SECRET;
+		// JSON でない（Codex の custom_tool_call の生のスクリプトなど）。資格情報のツールそのものなら全体を、そうでなければ値だけを伏せる
+		return bearing ? PARADIS_HIDDEN_SECRET : hidePasswordLiterals(argumentsText);
 	}
+	const redacted = paradisRedactToolInputSecrets(toolName, parsed);
+	return redacted === parsed ? argumentsText : JSON.stringify(redacted);
 }

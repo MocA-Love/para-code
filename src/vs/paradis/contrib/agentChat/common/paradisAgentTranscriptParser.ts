@@ -1376,7 +1376,8 @@ export function parseClaudeLine(obj: Record<string, unknown>, signals: IParseSig
 					// input が想定形でない場合は従来どおり汎用 tool_use として出す
 				}
 				let text = '';
-				const input = rec(b.input);
+				// 背景のシェル・Monitor の一覧にもコマンドを出すので、資格情報は先に伏せる
+				const input = rec(paradisRedactToolInputSecrets(rawTool, b.input));
 				if (tool === 'Monitor') {
 					const monitorCall = paradisMonitorCallSignal(input, toolUseId, ts ?? Date.now());
 					if (monitorCall !== undefined) {
