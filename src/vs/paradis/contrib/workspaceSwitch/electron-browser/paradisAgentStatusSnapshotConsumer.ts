@@ -216,12 +216,9 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			} else {
 				scopeBreakdowns.set(stateKey, [paneStatus.status]);
 			}
-			// 失敗で終わった確認待ち（エラーの色の点）
+			// 失敗で終わった確認待ち（スペースの一覧のエラーの色の点。既読にしたものは点が無いので数えない）
 			if (paneStatus.status === 'review' && paneStatus.failed === true) {
 				scopeFailedCounts.set(stateKey, (scopeFailedCounts.get(stateKey) ?? 0) + 1);
-				if (instanceId !== undefined) {
-					failedInstances.add(instanceId);
-				}
 			}
 			if (paneStatus.status === 'permission' || paneStatus.status === 'question') {
 				const waits = scopeWaitTokens.get(stateKey);
@@ -233,6 +230,13 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			}
 		}
 
+		// 失敗で終わったペイン（既読で状態が消えても、次の状態が付くまで載る。タブの印の色と「終わったらタブを閉じる」が見る）
+		for (const token of snapshot.failedTokens ?? []) {
+			const instanceId = this._options.paneTokenService.getInstanceForToken(token);
+			if (instanceId !== undefined) {
+				failedInstances.add(instanceId);
+			}
+		}
 		// 止まって次の指示を待っているために状態を消したペイン（許可の拒否）。状態の消滅を完了と数えないのに使う
 		const stoppedForUserInstances = new Set<number>();
 		for (const token of snapshot.awaitingUserTokens ?? []) {

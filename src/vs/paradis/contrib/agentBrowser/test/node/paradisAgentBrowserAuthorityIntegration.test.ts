@@ -202,6 +202,7 @@ function createFixture(): {
 		_programStatusTokens: new Set<string>(),
 		_programStatusTimes: new Map<string, number[]>(),
 		_codexProgramStatusEntries: new Map(),
+		_failedTurnTokens: new Set<string>(),
 		_claudeHookPaneProgramStates: new Map(),
 		_unconfirmedReleaseTokens: new Set<string>(),
 		_unconfirmableTokens: new Set<string>(),
@@ -1444,12 +1445,17 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const observed: string[] = [];
 		const observe = async (label: string) => {
 			const entry = (await fixture.service.listPaneStatuses(connection)).find(candidate => candidate.token === 'claude-switch');
-			observed.push(`${label}: ${entry?.status ?? 'idle'}${entry?.failed === true ? ' (failed)' : ''}`);
+			const marked = (await fixture.service.listAgentStatusSnapshot(connection)).failedTokens?.includes('claude-switch') === true;
+			observed.push(`${label}: ${entry?.status ?? 'idle'}${entry?.failed === true ? ' (failed)' : ''}${marked ? ' (marked)' : ''}`);
 		};
 		await claude('UserPromptSubmit', { prompt: 'work' });
 		await claude('StopFailure', { error: 'rate_limit' });
 		await observe('API error');
-		// 確認待ちのまま重ねて届いた Stop でも、失敗の印は残す
+		// 今いるスペースで既読になって状態が消えても、失敗の印は次の状態まで残る
+		await fixture.service.acknowledgePaneStatus(connection, 'claude-switch');
+		await observe('acknowledged');
+		await claude('StopFailure', { error: 'rate_limit' });
+		// 確認待ちのまま届いた Stop は、終わり方を知らせ直したので失敗の印を外す
 		await claude('Stop');
 		await observe('a Stop after the failure');
 		await claude('UserPromptSubmit', { prompt: 'again' });
@@ -1457,8 +1463,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await claude('Stop');
 		await observe('finished');
 		assert.deepStrictEqual(observed, [
-			'API error: review (failed)',
-			'a Stop after the failure: review (failed)',
+			'API error: review (failed) (marked)',
+			'acknowledged: idle (marked)',
+			'a Stop after the failure: review',
 			'next turn: working',
 			'finished: review',
 		]);

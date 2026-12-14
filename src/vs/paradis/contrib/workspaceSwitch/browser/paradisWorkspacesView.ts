@@ -325,17 +325,24 @@ interface IRepositoryTemplateData {
  * 状態ごとの件数を「● 1 ● 3」の形で描く (優先度の高い順、0件の種別は出さない)。
  * renderStatusDots と同じ理由で、要素は作り直さず使い回す。
  */
-function renderStatusCounts(container: HTMLElement, statuses: readonly ParadisAgentStatus[]): void {
+function renderStatusCounts(container: HTMLElement, statuses: readonly ParadisAgentStatus[], failedCount = 0): void {
 	container.classList.toggle('hidden', statuses.length === 0);
-	const counts = statusCounts(statuses);
-	counts.forEach(([status, count], index) => {
+	// 完了（review）のうち失敗で終わった分は、エラーの色の組に分ける（ドット列と同じく完了の手前に並べる）
+	const counts = statusCounts(statuses).flatMap(([status, count]): [string, number][] => {
+		const failed = status === 'review' ? Math.min(failedCount, count) : 0;
+		return [
+			...(failed > 0 ? [[PARADIS_STATUS_ERROR_CLASS, failed] as [string, number]] : []),
+			...(count - failed > 0 ? [[statusColorClass(status), count - failed] as [string, number]] : []),
+		];
+	});
+	counts.forEach(([colorClass, count], index) => {
 		const existing = container.children.item(index);
 		const group = DOM.isHTMLElement(existing) ? existing : DOM.append(container, DOM.$('.paradis-workspace-summary-group'));
 		if (group.childElementCount === 0) {
 			DOM.append(group, DOM.$('.paradis-agent-dot'));
 			DOM.append(group, DOM.$('span.paradis-workspace-summary-count'));
 		}
-		group.children[0].className = `paradis-agent-dot ${statusColorClass(status)}`;
+		group.children[0].className = `paradis-agent-dot ${colorClass}`;
 		group.children[1].textContent = String(count);
 	});
 	while (container.childElementCount > counts.length) {
@@ -582,6 +589,8 @@ class RepositoryRenderer implements ITreeRenderer<IParadisWorkspaceRepository, F
 		private readonly isFirstInSection: (repository: IParadisWorkspaceRepository) => boolean,
 		/** 中のスペースの総数（local・作成中を含む。スペースのセクションの見出しは数えない） */
 		private readonly getSpaceCount: (repository: IParadisWorkspaceRepository) => number,
+		/** 配下スペースの確認待ちのうち、失敗で終わったものの数 (折りたたみ中の要約に使う) */
+		private readonly getRepositoryFailedCount: (repository: IParadisWorkspaceRepository) => number = () => 0,
 	) { }
 
 	renderTemplate(container: HTMLElement): IRepositoryTemplateData {
@@ -616,8 +625,9 @@ class RepositoryRenderer implements ITreeRenderer<IParadisWorkspaceRepository, F
 
 		// 展開中は各行がドット列を持っているので、要約は折りたたみ中だけ出す
 		const breakdown = node.collapsed ? this.getRepositoryBreakdown(repository) : [];
-		renderStatusCounts(templateData.summary, breakdown);
-		const summaryTooltip = agentStatusSummaryTooltip(breakdown);
+		const failedCount = node.collapsed ? this.getRepositoryFailedCount(repository) : 0;
+		renderStatusCounts(templateData.summary, breakdown, failedCount);
+		const summaryTooltip = agentStatusSummaryTooltip(breakdown, failedCount);
 		templateData.summaryHover.update(summaryTooltip);
 		// ドットは色と明滅だけで状態を表すので、支援技術向けに同じ内容を文字でも持たせる
 		templateData.summary.ariaLabel = summaryTooltip;
@@ -992,6 +1002,8 @@ interface ISpaceSectionHeaderTemplateData {
 interface ISpaceSectionHeaderDelegate extends ISectionRenameCallbacks {
 	/** 中のスペースのエージェントの状態。閉じているときだけ見出しに集計を出す */
 	breakdown(element: ISpaceSectionHeaderElement): readonly ParadisAgentStatus[];
+	/** 中のスペースの確認待ちのうち、失敗で終わったものの数。 */
+	failedCount?(element: ISpaceSectionHeaderElement): number;
 	isRenaming(element: ISpaceSectionHeaderElement): boolean;
 	getRepositoryColorHex(repositoryId: string): string | undefined;
 	showMenu(element: ISpaceSectionHeaderElement, anchor: HTMLElement): void;
@@ -1077,8 +1089,9 @@ class SpaceSectionHeaderRenderer implements ITreeRenderer<ISpaceSectionHeaderEle
 		const renaming = this.delegate.isRenaming(element);
 		// 開いている間は各行がドット列を持っているので、集計は閉じているときだけ出す（名前の欄を出している間は欄に幅を譲る）
 		const breakdown = node.collapsed && !renaming ? this.delegate.breakdown(element) : [];
-		renderStatusCounts(templateData.summary, breakdown);
-		const summaryTooltip = agentStatusSummaryTooltip(breakdown);
+		const failedCount = node.collapsed && !renaming ? this.delegate.failedCount?.(element) ?? 0 : 0;
+		renderStatusCounts(templateData.summary, breakdown, failedCount);
+		const summaryTooltip = agentStatusSummaryTooltip(breakdown, failedCount);
 		templateData.summaryHover.update(summaryTooltip);
 		templateData.summary.ariaLabel = summaryTooltip;
 		const attention = attentionCountOf(breakdown);
@@ -1842,7 +1855,8 @@ export class ParadisWorkspacesView extends ViewPane {
 			repository => this.repositoryBreakdown(repository),
 			this.hoverService,
 			repository => this.sectionFirstRepositoryIds.has(repository.id),
-			repository => this.repositoryChildren(repository).length
+			repository => this.repositoryChildren(repository).length,
+			repository => [...this.liveSpacesOf(repository)].reduce((sum, { stateKey }) => sum + this.spaceFailedCount(stateKey), 0),
 		);
 		const sectionHeaderRenderer = new SectionHeaderRenderer({
 			attentionCount: element => this.sectionAttentionCount(element),
@@ -1862,6 +1876,7 @@ export class ParadisWorkspacesView extends ViewPane {
 		const getRepositoryColorHex = (repositoryId: string) => paradisWorkspaceColorHex(this.workspaceSwitchService.repositories.find(repository => repository.id === repositoryId)?.color);
 		const spaceSectionHeaderRenderer = new SpaceSectionHeaderRenderer({
 			breakdown: element => this.spaceSectionBreakdown(element),
+			failedCount: element => element.spaces.reduce((sum, space) => sum + (space.missing ? 0 : this.spaceFailedCount(worktreeStateKeyFor(space))), 0),
 			isRenaming: element => this.renamingSpaceSection?.key === element.key,
 			endRename: (value, restoreFocus) => this.endSpaceSectionRename(value, restoreFocus),
 			setRenameFocused: focused => { this.renameInputFocused = focused; },
@@ -2660,6 +2675,11 @@ export class ParadisWorkspacesView extends ViewPane {
 			}
 		}
 		return paradisSortAgentStatuses(statuses);
+	}
+
+	/** 1 つのスペースの確認待ちのうち、失敗で終わったものの数（作成中の行は数えない。各行の表示と同じ判定）。 */
+	private spaceFailedCount(stateKey: string): number {
+		return this.createProgressStore.jobs.some(job => job.stateKey === stateKey) ? 0 : this.agentStatusStore.getScopeFailedCount?.(stateKey) ?? 0;
 	}
 
 	/** 1 つのスペースの状態。各行の表示と同じ判定にする (作成中の行は実状態の代わりに「動作中1体」として数える)。 */

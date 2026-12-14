@@ -96,8 +96,8 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 	private readonly _attention = new Map<number, ParadisTerminalAttention>();
 	/** instanceId → 直前に見たエージェントの状態（遷移を見分けるため）。 */
 	private readonly _lastStatus = new Map<number, ParadisAgentStatus>();
-	/** 失敗で終わった確認待ちだったインスタンス（既読で状態が消えた後も、残った印の色に使う）。 */
-	private readonly _failedDone = new Set<number>();
+	/** 最後に見た、失敗で終わったインスタンス（変わったら印を描き直す）。 */
+	private readonly _failed = new Set<number>();
 	private readonly _instanceListeners = this._register(new DisposableMap<number, DisposableStore>());
 	private readonly _onDidChangeDecorations = this._register(new Emitter<URI[]>());
 	/** instanceId → 動いているエージェント（コマンドラインから分かったもの）。 */
@@ -170,13 +170,9 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 		);
 	}
 
-	/**
-	 * 失敗で終わった確認待ちか。状態が既読で消えた後も、呼んでいる印（done）が残っている間は覚えておく（印をエラーの色のまま
-	 * にする）。次の状態が届いたら忘れる。
-	 */
+	/** 最後のターンが失敗で終わったか（既読で状態が消えても、次の状態が付くまで shared process が覚えている）。 */
 	private isFailed(instanceId: number): boolean {
-		return this.agentStatusStore.isInstanceFailed?.(instanceId) === true
-			|| (this._failedDone.has(instanceId) && this.agentStatusStore.getInstanceStatus(instanceId) === undefined);
+		return this.agentStatusStore.isInstanceFailed?.(instanceId) === true;
 	}
 
 	/**
@@ -273,8 +269,8 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 			} else {
 				this._lastStatus.set(instance.instanceId, current);
 			}
-			// 失敗で終わった確認待ちを覚える（既読で状態が消えても、残った印をエラーの色にする）。ほかの状態が来たら忘れる
-			const failedChanged = this.noteFailed(instance.instanceId, current);
+			// 失敗で終わったかが変わったら、印とアイコンを描き直す
+			const failedChanged = this.noteFailed(instance.instanceId);
 			if (current === previous && !this._attention.has(instance.instanceId) && !failedChanged) {
 				continue;
 			}
@@ -307,24 +303,24 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 		}, () => { /* xterm を作れなかったターミナルはベルも鳴らない */ });
 	}
 
-	/** 失敗で終わった確認待ちの覚えを、今の状態に合わせて直す。変わったら true。 */
-	private noteFailed(instanceId: number, current: ParadisAgentStatus | undefined): boolean {
-		const failedNow = current === 'review' && this.agentStatusStore.isInstanceFailed?.(instanceId) === true;
-		if (failedNow) {
-			if (this._failedDone.has(instanceId)) {
-				return false;
-			}
-			this._failedDone.add(instanceId);
-			return true;
+	/** 失敗で終わったかが前の回から変わったか（変わったら印を描き直す）。 */
+	private noteFailed(instanceId: number): boolean {
+		const failed = this.isFailed(instanceId);
+		if (failed === this._failed.has(instanceId)) {
+			return false;
 		}
-		// 状態が消えただけ（既読）なら覚えたまま。ほかの状態が来たら忘れる
-		return current !== undefined && this._failedDone.delete(instanceId);
+		if (failed) {
+			this._failed.add(instanceId);
+		} else {
+			this._failed.delete(instanceId);
+		}
+		return true;
 	}
 
 	private forgetInstance(instance: ITerminalInstance): void {
 		this._instanceListeners.deleteAndDispose(instance.instanceId);
 		this._lastStatus.delete(instance.instanceId);
-		this._failedDone.delete(instance.instanceId);
+		this._failed.delete(instance.instanceId);
 		this._attention.delete(instance.instanceId);
 		this._agentKinds.delete(instance.instanceId);
 		this._tabIconKinds.delete(instance.instanceId);
@@ -340,10 +336,6 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 		}
 		if (attention === undefined) {
 			this._attention.delete(instance.instanceId);
-			// 印を消した（見た・打った）ら、失敗の覚えも要らない
-			if (this.agentStatusStore.getInstanceStatus(instance.instanceId) === undefined) {
-				this._failedDone.delete(instance.instanceId);
-			}
 		} else {
 			this._attention.set(instance.instanceId, attention);
 		}

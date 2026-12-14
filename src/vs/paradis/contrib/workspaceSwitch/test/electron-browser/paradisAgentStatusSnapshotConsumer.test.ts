@@ -109,7 +109,7 @@ suite('ParadisAgentStatusSnapshotConsumer', () => {
 		assert.deepStrictEqual([...fixture.statusStore.agentInstanceIds], [1, 2]);
 	});
 
-	test('counts the reviews that ended in an error per scope and per instance, but not the acknowledged ones', () => {
+	test('marks the failed panes even when their review is acknowledged in the active space, and counts the dots of the others', () => {
 		const fixture = createFixture();
 		fixture.instanceByToken.set('local-failed', 1);
 		fixture.instanceByToken.set('failed', 2);
@@ -118,17 +118,21 @@ suite('ParadisAgentStatusSnapshotConsumer', () => {
 		fixture.scopeByInstance.set(2, { kind: 'managed', stateKey: 'space-b' });
 		fixture.scopeByInstance.set(3, { kind: 'managed', stateKey: 'space-b' });
 
-		fixture.producer.publish(success(1, [
+		const outcome = success(1, [
 			{ ...pane('local-failed', 'review'), failed: true },
 			{ ...pane('failed', 'review'), failed: true },
 			pane('done', 'review'),
-		], ['local-failed', 'failed', 'done']));
+		], ['local-failed', 'failed', 'done']);
+		fixture.producer.publish({ ...outcome, snapshot: { ...outcome.snapshot!, failedTokens: ['local-failed', 'failed'] } });
 
 		assert.deepStrictEqual({
-			instances: [...fixture.statusStore.failedInstanceIds],
+			acknowledged: fixture.acknowledged,
+			instances: [...fixture.statusStore.failedInstanceIds].sort(),
 			scopes: entries(fixture.statusStore.scopeFailedCounts),
 		}, {
-			instances: [2],
+			// 今いるスペースで既読になった失敗も、タブの印の色と「終わったらタブを閉じる」のために残す（スペースの点は既読で消える）
+			acknowledged: ['local-failed'],
+			instances: [1, 2],
 			scopes: [['space-b', 1]],
 		});
 	});
