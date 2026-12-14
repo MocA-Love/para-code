@@ -101,7 +101,7 @@ import { PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_OTHER_CON
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { IParadisAntigravityPaneSession, paradisAntigravityPaneHoldsConversation } from '../common/paradisMobileAgentResume.js';
 import { paradisTerminalCommandEvidence, paradisTerminalRunsAntigravity } from '../../agentIde/browser/paradisAgentIdeTerminalInput.js';
-import { paradisPermissionPromptHash, paradisPermissionPromptParts, paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisPromptRegionShows, paradisScreenShowsPermissionPrompt, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt, paradisSendAgentInteractionKeys, paradisVisibleTerminalLogicalText, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisPermissionPromptHash, paradisPermissionPromptParts, paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsClaudeDraftHold, paradisPromptRegionShows, paradisScreenShowsPermissionPrompt, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt, paradisSendAgentInteractionKeys, paradisVisibleTerminalLogicalText, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { paradisCreateMobileUploadTarget, paradisResolveMobileWorkspacePath } from '../common/paradisMobileWorkspacePath.js';
 import { paradisIsInSearchDir, paradisSanitizeSearchDir } from '../common/paradisRemoteSearch.js';
 import { paradisResolveMobileUploadHome } from './paradisMobileUploadHome.js';
@@ -127,6 +127,8 @@ const CLAUDE_ALLOW_ON_PC_CODE = 'approval-on-pc';
 const CLAUDE_ALLOW_ON_PC_MESSAGE = 'PC の画面で、許可にあたる選択肢を確かめられなかったため送りませんでした。PC のターミナルで選んでください';
 const CLAUDE_PLAN_APPROVAL_ON_PC_CODE = 'plan-approval-on-pc';
 const CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE = 'PC のターミナルに子エージェントの計画の承認が出ています。PC で選んでください';
+/** PC の Claude Code の入力欄の書きかけのために、質問・許可の確認が止まっているときの断り（code は入力欄に文が残っているときと同じ）。 */
+const PARADIS_PC_DRAFT_HOLD_MESSAGE = 'PC の Claude Code の入力欄に書きかけの文があります。その文を送るか消すまで質問・許可には答えられないので、何も打っていません。PC で送るか消してから答えてください';
 function claudeResumePromptMessage(kind: ParadisClaudeResumeScreenPrompt): string {
 	return `PC の Claude Code で${PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES[kind]}が出ています。PC で選んでから送り直してください`;
 }
@@ -1945,6 +1947,13 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					return;
 				}
 				const optionAgent = msg.agent === 'codex' ? 'codex' : 'claude';
+				// PC の入力欄の書きかけのために Claude Code が質問・許可を止めている（2.1.339 から）。キーを打つと書きかけの末尾に入り、
+				// 続く Enter で書きかけごと発言として送られる。打たずに断る（承認・拒否・質問・番号の選択肢のどれも）
+				const draftHold = optionAgent === 'claude' ? paradisScreenShowsClaudeDraftHold : undefined;
+				if (draftHold !== undefined && draftHold(paradisVisibleTerminalText(instance))) {
+					result('rejected', PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_PC_DRAFT_HOLD_MESSAGE);
+					return;
+				}
 				// 子エージェントの計画の承認は番号が無く、承認の `1` はフォーカスを No へ移すだけ（Claude Code 2.1.326 で実測）。打たずに PC で選んでもらう
 				if (optionAgent === 'claude' && interactionKind === 'approval' && paradisScreenShowsClaudeYesNoPlanPrompt(paradisVisibleTerminalText(instance))) {
 					result('rejected', CLAUDE_PLAN_APPROVAL_ON_PC_CODE, CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
@@ -2010,6 +2019,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 								: msg.readyMarker,
 					strict: false,
 					source: 'mobile',
+					...(draftHold !== undefined ? { blocked: draftHold } : {}),
 				}, async () => {
 					keyIndex++;
 					const currentInstance = this.findAuthoritativePaneInstance(msg.id, msg.token);
@@ -2050,8 +2060,10 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					// 答える相手がまだこの質問だと確かめてから、画面のチェックを見る（打ち直しが別の画面へ落ちないように）
 					const check = questionChecks.find(candidate => candidate.beforePart === keyIndex);
 					if (check !== undefined) {
+						// 書きかけの待ちの画面へ変わったら、チェックを打ち直さない（数字が書きかけに入る）
 						const stillCurrent = async () => this.findAuthoritativePaneInstance(msg.id, msg.token) === instance
-							&& await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId) === 'valid';
+							&& await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId) === 'valid'
+							&& !(draftHold?.(paradisVisibleTerminalText(instance)) ?? false);
 						const confirmed = await this.confirmQuestionChecks(instance, check, msg.delayMs, stillCurrent);
 						if (confirmed === 'stale') {
 							stopped.reason = { code: 'stale-interaction', message: '回答対象の質問または承認要求が変わりました' };
@@ -2064,6 +2076,10 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					}
 					return true;
 				});
+				if (sent === 'blocked') {
+					result('rejected', PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_PC_DRAFT_HOLD_MESSAGE);
+					return;
+				}
 				if (sent !== 'sent') {
 					if (stopped.reason !== undefined) {
 						result('rejected', stopped.reason.code, stopped.reason.message);

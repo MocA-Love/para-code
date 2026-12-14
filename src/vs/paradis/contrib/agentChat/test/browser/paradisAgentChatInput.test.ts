@@ -401,6 +401,67 @@ suite('ParadisAgentChatInput', () => {
 		});
 	});
 
+	test('Claude Code 2.1.346: answers multi-select and remapped questions, and types nothing while an unsent message holds the prompt', async () => {
+		const RULE = '\u2500'.repeat(40);
+		const multi = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'Which toppings do you want?', toolUseId: 'q1', questionGroup: 'g', multiSelect: true, options: [{ label: 'Nuts' }, { label: 'Honey' }, { label: 'Mint' }] };
+		const { input, terminal, claims, setView } = setup({ interaction: { kind: 'question', id: 'g' }, pendingQuestions: [multi] });
+		const multiScreen = ['  Which toppings do you want?', '  \u276f 1. [ ] Nuts', '    2. [ ] Honey', '    3. [ ] Mint', '    4. [ ] Type something else', '       Submit', '  \u2191/\u2193 to navigate \u00b7 space to toggle \u00b7 esc to cancel'].join('\n');
+		terminal.screen = multiScreen;
+		const multiAnswer = await input.answerQuestions(1, 't', 'g', [{ kind: 'multi', indices: [0] }]);
+		const multiSent = [...terminal.sent];
+		terminal.sent.length = 0;
+		const single = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'Which fruit do you want?', toolUseId: 'q2', questionGroup: 'g', options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Cherry' }] };
+		setView({ pendingQuestions: [single] });
+		terminal.screen = ['  Which fruit do you want?', '  \u276f 1. Apple', '    2. Banana', '    3. Cherry', '    4. Type something else', '  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 ctrl+y to select \u00b7 esc to cancel'].join('\n');
+		const remapped = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 1 }]);
+		const remappedSent = [...terminal.sent];
+		terminal.sent.length = 0;
+		claims.length = 0;
+		// 入力欄の書きかけのために止まっている質問（選択肢のラベルは見えている）
+		terminal.screen = ['  Which fruit do you want?', '    1. Apple', '    2. Banana', '    3. Cherry', '    4. Type something else', '  Send or clear your message to answer \u00b7 ctrl+s to stash', RULE, '\u276f draft text here', RULE].join('\n');
+		const heldQuestion = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 1 }]);
+		setView({ interaction: { kind: 'approval', id: 'approval:e:0', detail: 'Bash: touch zz-slow.txt', choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }] } });
+		terminal.screen = [' Bash command', ' touch zz-slow.txt', ' Do you want to proceed?', '   1. Yes', '   2. No', '  Send or clear your message to answer \u00b7 ctrl+s to stash', RULE, '\u276f draft text here', RULE].join('\n');
+		const heldApproval = await input.answerApproval(1, 't', 'approval:e:0', 'yes');
+		const heldDeny = await input.answerApproval(1, 't', 'approval:e:0', 'no');
+		setView({ interaction: null });
+		const heldSend = await input.sendMessage(1, 't', 'next');
+		const heldClaims = [...claims];
+		// 打つ前の確かめの後で書きかけの待ちに変わる: 目印を待つ間（2 回目の読み取りから）と、最初のキーの直前（4 回目から）
+		setView({ interaction: { kind: 'question', id: 'g' }, pendingQuestions: [single] });
+		const questionScreen = ['  Which fruit do you want?', '  \u276f 1. Apple', '    2. Banana', '    3. Cherry', '  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 enter to select \u00b7 esc to cancel'].join('\n');
+		const heldScreen = terminal.screen.replace(' Bash command\n touch zz-slow.txt\n Do you want to proceed?', '  Which fruit do you want?');
+		const lateHold = async (from: number) => {
+			let reads = 0;
+			terminal.readScreen = () => ++reads >= from ? heldScreen : questionScreen;
+			claims.length = 0;
+			const reason = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 1 }]);
+			return { held: reason?.includes('書きかけ'), claims: [...claims] };
+		};
+		const duringWait = await lateHold(2);
+		const beforeKey = await lateHold(4);
+		assert.deepStrictEqual({
+			multiAnswer, multiSent, remapped, remappedSent,
+			held: [heldQuestion, heldApproval, heldDeny, heldSend].map(reason => reason?.includes('書きかけ')),
+			heldSent: terminal.sent,
+			heldClaims,
+			duringWait,
+			beforeKey,
+		}, {
+			multiAnswer: undefined,
+			// 1 で Nuts を付け、下矢印 4 つで送信の行へ降りて Enter、確認の画面を Enter
+			multiSent: ['"1"', '"\\u001b[B"', '"\\u001b[B"', '"\\u001b[B"', '"\\u001b[B"', '"\\r"', '"\\r"'],
+			remapped: undefined,
+			remappedSent: ['"2"'],
+			held: [true, true, true, true],
+			heldSent: [],
+			heldClaims: [],
+			// claim は返すが、打っていないので「送った」扱いにしない
+			duringWait: { held: true, claims: ['claim:question:g', 'release:question:g:false'] },
+			beforeKey: { held: true, claims: ['claim:question:g', 'release:question:g:false'] },
+		});
+	});
+
 	test('answers a question with a preview with its number and Enter, keeps plain questions on the number alone, and refuses "Other" on a preview question', async () => {
 		// Claude Code 2.1.288（tmux で実測）: preview のある質問の数字キーは選ぶだけで確定しない。Enter で確定し、単問は送信、多問は次の質問へ
 		const preview = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'エラーはどう見せますか?', toolUseId: 'q1', questionGroup: 'g', questionIndex: 0, options: [{ label: 'Toast', preview: '# Toast' }, { label: 'Inline', preview: '# Inline' }] };
