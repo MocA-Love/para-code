@@ -11,6 +11,8 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import {
 	configureParadisSentryIdentityLiterals,
 	IParadisSentryEvent,
+	isParadisPlainSentryKey,
+	isParadisPlainSentryReleaseValue,
 	ParadisSentryRateLimiter,
 	paradisClassifySentryEvent,
 	paradisSanitizeSentryEvent,
@@ -266,7 +268,7 @@ suite('ParadisSentryCommon', () => {
 		};
 		assert.deepStrictEqual(paradisSanitizeSentryEvent(event as IParadisSentryEvent), {
 			message: 'm',
-			tags: { 'para.scope': 'owned', '~': 'v' },
+			tags: { 'para.scope': 'owned' },
 			contexts: {
 				device: { arch: 'arm64' },
 				trace: { trace_id: 't', op: 'para.x', data: { safe_count: 1, 'para.feature': 'f', 'sentry.op': 'para.x' } },
@@ -288,6 +290,133 @@ suite('ParadisSentryCommon', () => {
 				{ op: 'para.workspaceSwitch.phases', description: 'switch ~/repo', data: { safe_total_ms: 3 } },
 			],
 		});
+	});
+
+	test('redacts encoded paths, SSH targets by IP, short JWTs, cookies, temp folders and non-ASCII addresses', () => {
+		const rows = [
+			'open %2FUsers%2Falice%2Facme%2Fplan.md',
+			'open %2Fhome%2Falice%2F%E9%A1%A7%E5%AE%A2%2Fplan.md',
+			'mail alice%40example.test',
+			'ssh -p 2222 deploy@203.0.113.9 failed',
+			'Permission denied (publickey) for alice@192.168.1.20',
+			'alice@10.0.0.5: Permission denied',
+			'deploy@[fe80::1]:22',
+			'ssh: connect to host devbox-acme port 22: Connection refused',
+			'Connection closed by devbox port 22',
+			'Connection closed by authenticating user alice [ip] port 22',
+			'token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln',
+			'eyJ0eXAiOiJKV1QifQ.eyJlbWFpbCI6ImFsaWNlIn0.',
+			'Cookie: sid=abc123; theme=dark',
+			'open /private/var/folders/ab/xyz/T/acme-plan/x.md',
+			'\u30e1\u30fc\u30eb alice@\u4f8b\u3048.jp',
+			'alice\uff20example.test',
+			'version para-code@1.139.1.148 and typescript@5.4.2',
+			'installed node@24.1.0.1',
+			'https://intranet.acme.example/Customer%20List/secret%20plan.xlsx',
+			'file:///D:/Clients/Acme%20Corp/plan.docx',
+			'/home/alice%20b/x/y.ts',
+			'C:\\Users\\alice\\Acme%20Corp\\x.ts',
+			'open %252FUsers%252Falice%252Facme%252Fplan.md',
+			'alice@10.0.0.5',
+			'ssh -T -D 51234 -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new alice@10.0.0.5 bash',
+			'update from para-code@1.139.1.182 to para-code@1.139.1.183',
+			'{"cookie":"sid=abc"}',
+			'headers: {"set-cookie":["sid=abc; Path=/"]}',
+		];
+		assert.deepStrictEqual(rows.map(paradisSanitizeSentryText), [
+			'open ~/\u2026/plan.md',
+			'open ~/\u2026/plan.md',
+			'mail [email]',
+			'ssh -p 2222 [email] failed',
+			'Permission denied (publickey) for [email]',
+			'[email]: Permission denied',
+			'[email]:22',
+			'ssh: connect to host [host] port 22: Connection refused',
+			'Connection closed by [host] port 22',
+			'Connection closed by authenticating user [user] [ip] port 22',
+			'token [Filtered]',
+			'[Filtered]',
+			'Cookie: [Filtered]',
+			'open [path]/x.md',
+			'\u30e1\u30fc\u30eb [email]',
+			'[email]',
+			'version para-code@1.139.1.148 and typescript@5.4.2',
+			'installed [email]',
+			'https://[host]/\u2026',
+			'file:///[path]/plan.docx',
+			'~/\u2026/y.ts',
+			'~/\u2026/x.ts',
+			'open ~/\u2026/plan.md',
+			'[email]',
+			'ssh -T -D 51234 -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new [email] bash',
+			'update from para-code@1.139.1.182 to para-code@1.139.1.183',
+			'{"cookie": [Filtered]}',
+			'headers: {"set-cookie": [Filtered]}',
+		]);
+		// An event is sanitized in beforeSend and again at the gate: the second pass changes nothing.
+		const once = rows.map(paradisSanitizeSentryText);
+		assert.deepStrictEqual(once.map(paradisSanitizeSentryText), once);
+		assert.strictEqual(paradisSanitizeSentryText(paradisSanitizeSentryText('see https://intranet.acme.test/wiki')), 'see https://[host]/\u2026');
+	});
+
+	test('drops field names that carry a path, an address or a host, and pins the SDK to not infer the IP', () => {
+		const event: Record<string, unknown> = {
+			release: 'para-code@1.139.1.183+abcdef0',
+			dist: 'darwin-arm64',
+			environment: '/Users/alice/acme',
+			logger: 'at /Users/alice/acme/x.ts',
+			transaction: 'para.x',
+			transaction_info: { source: 'custom', original: '/Users/alice/acme/plan.md' },
+			fingerprint: ['owned|f|o|Error|/Users/alice/acme/x.js'],
+			sdk: { name: 'sentry.javascript.electron', version: '7', settings: { infer_ip: 'auto' }, integrations: ['Dedupe', '/Users/alice/x'] },
+			tags: { 'para.scope': 'owned', 'alice@example.test': 'v', 'os.name': 'darwin' },
+			extra: { safe_count: 1, 'safe_alice@example.test': 1, safe_nested: { 'safe_/Users/alice/acme': 1, safe_ok: 2 } },
+			contexts: {
+				app: { app_name: 'Para Code', 'alice@example.test': 1 },
+				device: { arch: 'arm64', hostname: 'alices-mac', 'computer_name': 'x' },
+				'para.alice@example.test': { safe_x: 1 },
+				'para.relay': { state: 'open', '/Users/alice/acme': 1 },
+				trace: { trace_id: 't', data: { safe_total_ms: 3, 'safe_alice@example.test': 1 } },
+			},
+			breadcrumbs: [{ category: 'para.x', message: 'b', data: { safe_count: 1, 'safe_/Users/alice': 1 } }],
+			measurements: { 'main.rss': { value: 1, unit: 'byte' }, 'safe_alice@example.test': { value: 1 } },
+			spans: [{ op: 'para.x', span_id: 's', description: 'd', tags: { 'para.feature': 'f', k: '/Users/alice/acme/x.md', 'alice@example.test': 'v' }, data: { safe_y: 1 }, origin: 'manual', unknown_future: '/Users/alice' }],
+		};
+		assert.deepStrictEqual(paradisSanitizeSentryEvent(event as IParadisSentryEvent), {
+			release: 'para-code@1.139.1.183+abcdef0',
+			dist: 'darwin-arm64',
+			logger: 'at ~/\u2026/x.ts',
+			transaction: 'para.x',
+			transaction_info: { source: 'custom' },
+			fingerprint: ['owned|f|o|Error|~/\u2026/x.js'],
+			sdk: { name: 'sentry.javascript.electron', version: '7', integrations: ['Dedupe'], settings: { infer_ip: 'never' } },
+			tags: { 'para.scope': 'owned', 'os.name': 'darwin' },
+			extra: { safe_count: 1, safe_nested: { safe_ok: 2 } },
+			contexts: {
+				app: { app_name: 'Para Code' },
+				device: { arch: 'arm64' },
+				'para.relay': { state: 'open' },
+				trace: { trace_id: 't', data: { safe_total_ms: 3 } },
+			},
+			breadcrumbs: [{ category: 'para.x', message: 'b', data: { safe_count: 1 } }],
+			measurements: { 'main.rss': { value: 1, unit: 'byte' } },
+			spans: [{ op: 'para.x', span_id: 's', description: 'd', tags: { 'para.feature': 'f', k: '~/\u2026/x.md' }, data: { safe_y: 1 }, origin: 'manual' }],
+		});
+	});
+
+	test('keeps the field names and release names Para Code uses', () => {
+		const names = ['safe_terminal_editors', 'safe_park_terminals_ms', 'safe_main_busy_pct', 'safe_top1_memory', 'para.scope', 'para.feature', 'para.error_message_hash', 'para.extension_id', 'para.native_origin', 'para.process_role', 'para.health', 'process.type', 'device.arch', 'os.name', 'event.environment', 'sentry.op', 'sentry.origin', 'main.v8.old_space_used', 'main.v8.old_space_live_ratio', 'extension_host.memory', 'app.memory_total', 'host.memory_free', 'uptime'];
+		assert.deepStrictEqual(names.filter(name => !isParadisPlainSentryKey(name)), []);
+		// A user named like a part of a key does not drop it: field names are checked without this machine's names.
+		configureParadisSentryIdentityLiterals({ userNames: ['code', 'main', 'app', 'para', 'safe'] });
+		try {
+			assert.deepStrictEqual(['exit_code', 'main.rss', 'app_start_time', 'para.health', 'safe_count'].filter(name => !isParadisPlainSentryKey(name)), []);
+		} finally {
+			configureParadisSentryIdentityLiterals({});
+		}
+		// Values of another type than Para Code gives them are not sent.
+		assert.deepStrictEqual(paradisSanitizeSentryEvent({ release: ['/Users/alice'], dist: { a: 1 }, environment: 5, fingerprint: '/Users/alice/x', logger: { a: 1 }, sdk: 'x', transaction_info: 'x', measurements: 'x' } as unknown as IParadisSentryEvent), {});
+		assert.deepStrictEqual(['para-code@1.139.1.183+abcdef0', 'para-code@1.139.1.183-beta.2+abcdef0', 'ltd.paradis.paracode.mobile@0.11.0+42', 'darwin-arm64', 'production', '42'].filter(value => !isParadisPlainSentryReleaseValue(value)), []);
 	});
 
 	test('cuts long text before redacting it and keeps the time proportional to the length', () => {

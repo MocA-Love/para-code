@@ -41,6 +41,13 @@ export interface IParadisSentryEvent {
 	request?: unknown;
 	server_name?: string;
 	transaction?: string;
+	transaction_info?: unknown;
+	logger?: unknown;
+	release?: unknown;
+	dist?: unknown;
+	environment?: unknown;
+	sdk?: unknown;
+	measurements?: unknown;
 	tags?: Record<string, unknown>;
 	extra?: Record<string, unknown>;
 	contexts?: Record<string, Record<string, unknown> | undefined>;
@@ -71,6 +78,8 @@ export interface IParadisSentryEvent {
 		op?: string;
 		description?: string;
 		data?: Record<string, unknown>;
+		tags?: unknown;
+		measurements?: unknown;
 	}>;
 	threads?: {
 		values: Array<{
@@ -139,7 +148,7 @@ const safeExtraKeys = new Set([
 const nativeDebugImageTypes = new Set(['macho', 'pe', 'pe_dotnet', 'elf']);
 
 const safeContextKeys = new Set(['app', 'device', 'electron', 'gpu', 'os', 'runtime', 'trace']);
-const unsafeObjectKeys = /(?:authorization|cookie|credential|cwd|dsn|environment|env|header|password|passwd|path|prompt|secret|session|terminal|token)/i;
+const unsafeObjectKeys = /(?:authorization|cookie|credential|cwd|dsn|environment|env|header|password|passwd|path|prompt|secret|session|terminal|token|hostname|host_name|computer_name|user_?name|email|ip_address)/i;
 
 /**
  * Context payload keys that survive sanitization.
@@ -204,11 +213,25 @@ export class ParadisSentryRateLimiter {
  * ファイル名・行番号・`out/vs/...` から先のモジュールの位置は、調べるのに要るので残す。
  */
 export function paradisSanitizeSentryText(value: string): string {
+	return paradisSanitizeSentryTextWith(value, true);
+}
+
+/**
+ * {@link paradisSanitizeSentryText}, optionally without this machine's names. Field names are checked without
+ * them: a user called `code`, `main` or `app` would otherwise drop `exit_code`, `main.rss` or the `app` context.
+ */
+function paradisSanitizeSentryTextWith(value: string, useIdentityLiterals: boolean): string {
 	// 余白を付けて先に切ってから伏せ、伏せた後に 2,000 字へ切る。送るのは先頭の 2,000 字だけなので、それより後ろを読む
 	// 理由が無い。余白を付けるのは、2,000 字の境目にかかったメールやトークン（`alice@exa…`）を、切る前の形で伏せるため。
 	// 余白の境目に残ったトークンの断片は、末尾の `…` を手がかりに共有の規則が伏せる。
 	const head = value.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN ? value : `${value.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN)}\u2026`;
-	const redacted = paradisRedactSecretsWithMarker(paradisRedactIdentityLiterals(head)
+	// URL エンコードされた部分（`%2FUsers%2F<名前>`、`<名前>%40example.com`、日本語の `%E5%B1%B1…`）は戻してから規則に当てる。
+	// 戻さないと、パス・メール・名前の規則がどれも当たらずに素通りする。
+	const redacted = paradisRedactSecretsWithMarker((useIdentityLiterals ? paradisRedactIdentityLiterals : (text: string) => text)(paradisDecodePercentRuns(head))
+		// JWT（`eyJ…`.`eyJ…`.署名）。中身は base64 で、メールや ID が読める。署名が短いもの・無いもの（2 区画）も伏せる
+		.replace(/\beyJ[A-Za-z0-9_-]{2,}\.eyJ[A-Za-z0-9_-]{2,}(?:\.[A-Za-z0-9_-]*)?/g, '[Filtered]')
+		// Cookie の値（`Cookie: sid=…`、`set-cookie: …`）はその行の終わりまで
+		.replace(/\b((?:set-)?cookie)(["']?)\s*:\s*(?:"[^"\r\n]*"|\[[^\]\r\n]*\]|[^\r\n]+)/gi, '$1$2: [Filtered]')
 		// URL は先にスキームとホストだけにする（パス・検索部分・`#` 以降・認証情報を落とす）。後のメールの規則が `user@host` を拾わないように。
 		// http(s)・ws だけでなく、ssh・smb・ftp・file・vscode-remote などすべてのスキームを対象にする（`app:///` はアプリの中の位置なので残す）
 		.replace(/(?<![A-Za-z0-9+.-])(?!(?:app|vscode-file):\/\/)([A-Za-z][A-Za-z0-9+.-]{1,31}):\/\/[^\s'"`<>]+/g, (rawUrl, scheme: string) => paradisSanitizeAnyUrl(rawUrl, scheme.toLowerCase())), '[Filtered]')
@@ -243,13 +266,23 @@ export function paradisSanitizeSentryText(value: string): string {
 		.replace(/\b((?:[A-Za-z0-9-]+\.)*(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com))\/[^\s'"`<>]+/gi, '$1/\u2026')
 		// scp 形式の Git の宛先（`git@github.com:owner/repo.git`）は、宛先とリポジトリの名前をまとめて伏せる
 		.replace(/(?<![\w./-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9.-]{0,252}:(?!\d+\b)[^\s'"`,;()<>]+/g, '[email]:[repo]')
+		// IP アドレスへの SSH の宛先（`ssh -p 2222 deploy@[ip]`、`<名前>@[ip]:22`）は名前ごと伏せる。IP の規則は `@` の後を見ないため。
+		// 4 区画の版と同じ形になるので、Para Code 自身の版（`para-code@1.139.1.148`、モバイルの bundle id）だけは残す。ほかの版は伏せる側に倒す
+		.replace(/(?<![\w./@-])[A-Za-z0-9._%+-]{1,64}@\[[0-9A-Fa-f:.]+\]/g, '[email]')
+		.replace(/(?<![\w./@-])([A-Za-z0-9._%+-]{1,64})@(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g, (match, name: string) => /^(?:para-code|ltd\.paradis\.[A-Za-z0-9.]+)$/.test(name) ? match : '[email]')
 		// メールアドレス（`git@github.com` のような SSH の宛先も、接続先の名前として同じに伏せる）
 		.replace(/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g, '[email]')
+		// ASCII 以外を含むメール（日本語のドメイン・名前、全角の `＠`）。ASCII だけのもの（`pkg@1.2.3` の版）は残す。Hermes でも読めるよう `\p{…}` は使わない
+		.replace(/[A-Za-z0-9._%+\u00C0-\uFFEF-]{1,64}[@\uFF20][A-Za-z0-9\u00C0-\uFFEF-]{1,63}(?:\.[A-Za-z0-9\u00C0-\uFFEF-]{1,63}){1,8}/g, match => /[^\x00-\x7F]/.test(match) ? '[email]' : match)
 		// ドメインの無い `user@host`（`ssh alice@devbox`）。`@scope/pkg@1.2.3` のような npm の版は `/` の後か数字なので残る
 		.replace(/(?<![\w./@-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}\b(?![./@])/g, '[email]')
 		// 名前を引けなかった接続先（`getaddrinfo ENOTFOUND my-server.corp`、`Could not resolve hostname devbox`）
 		.replace(/\b(ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_FAIL|resolve hostname|resolve host)(\s+)([A-Za-z][A-Za-z0-9.-]*)/gi, (match, label: string, space: string, host: string) => paradisIsLoopbackHost(host) || paradisIsKnownUrlHost(host) ? match : `${label}${space}[host]`)
 		.replace(/\b(EHOSTUNREACH|EHOSTDOWN|ECONNREFUSED|ETIMEDOUT|ECONNRESET)(\s+)([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)/g, (match, label: string, space: string, host: string) => paradisIsLoopbackHost(host) || paradisIsKnownUrlHost(host) ? match : `${label}${space}[host]`)
+		// OpenSSH の定型文に出る接続先（`connect to host <名前> port 22`、`Connection closed by <名前> port 22`、
+		// `Host key for <名前> has changed`）と、`authenticating user <名前>` のユーザー名。ドメインの無い名前は上の規則に当たらない
+		.replace(/\b(connect to host|(?:closed|reset|timed out) by|Host key for|host key is known for|Permanently added)(\s+)(['"]?)(?!(?:authenticating|invalid) user\b)([A-Za-z0-9][A-Za-z0-9.-]*)/g, (match, label: string, space: string, quote: string, host: string) => host === 'remote' || paradisIsLoopbackHost(host) ? match : `${label}${space}${quote}[host]`)
+		.replace(/\b((?:authenticating|invalid) user)(\s+)(?!\[)\S+/g, '$1$2[user]')
 		// ほかのマシンの名前（よく使われるトップレベルドメインで終わる名前）。既知のサービスは登録ドメインだけ残す
 		.replace(/(?<![\w.@/-])((?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|dev|corp|local|internal|lan|home|intra|co|jp|ai|cloud|ltd|xyz|me|us|uk|de|fr|cn|kr|tw|biz|info|tech|site|online))(?![\w-]|\.[A-Za-z])/gi, host => paradisRedactHostName(host))
 		// MAC アドレス
@@ -270,8 +303,11 @@ export function paradisRedactQuotedFreeText(value: string): string {
 	return value.replace(/(["'`])([^"'`\n]{1,2000})\1/g, (match, quote: string, inner: string) => /\s/.test(inner) && !/^\[path\]|^~/.test(inner) ? `${quote}\u2026${quote}` : match);
 }
 
-/** System folders whose paths name no user, kept as they are. */
-const paradisSystemPathPrefix = /^\/(?:usr|bin|sbin|System|Library|Applications|dev|proc|sys|etc|opt\/homebrew|private\/var\/folders|var\/folders)(?:\/|$)/;
+/**
+ * System folders whose paths name no user, kept as they are. The temporary folder (`/private/var/folders/…`)
+ * is not one of them: the folders under it are named by the apps and tools that made them (a project name).
+ */
+const paradisSystemPathPrefix = /^\/(?:usr|bin|sbin|System|Library|Applications|dev|proc|sys|etc|opt\/homebrew)(?:\/|$)/;
 
 /**
  * A path with only its last part (the file name) or the part from `out/vs`, `src/vs` or `node_modules`
@@ -651,6 +687,59 @@ function isParadisSafeSpanDataKey(key: string): boolean {
 }
 
 /**
+ * Whether a field name may leave as it is. A name is free text too: a record keyed by a path, an address
+ * or a host (`{ '/Users/<name>/x': 1 }`, `safe_<name>@example.com`) would carry it in the key, where the
+ * value rules never look. Only identifier-shaped names that the text rules leave untouched are kept; the
+ * names Para Code and the SDKs use (`safe_*`, `para.*`, `os.name`, `main.v8.old_space_used`) all are.
+ */
+export function isParadisPlainSentryKey(key: string): boolean {
+	return /^[A-Za-z0-9_.$-]{1,128}$/.test(key) && paradisSanitizeSentryTextWith(key, false) === key;
+}
+
+/** Fields of a child span that leave: timing, identity within the trace, and our own descriptions. */
+const paradisSpanFieldAllowList = new Set(['span_id', 'trace_id', 'parent_span_id', 'segment_id', 'start_timestamp', 'timestamp', 'op', 'description', 'status', 'origin', 'data', 'tags', 'measurements', 'exclusive_time', 'same_process_as_parent', 'is_segment']);
+
+/** The SDK's own fields. `settings.infer_ip` is pinned to `never` so the server never fills in the sender's IP. */
+const paradisSdkFieldAllowList = new Set(['name', 'version', 'integrations', 'packages']);
+
+function paradisSanitizeSdk(sdk: unknown): unknown {
+	if (!isRecord(sdk)) {
+		return undefined;
+	}
+	return {
+		...Object.fromEntries(Object.entries(sdk).filter(([key]) => paradisSdkFieldAllowList.has(key))),
+		...(Array.isArray(sdk.integrations) ? { integrations: sdk.integrations.filter(name => typeof name === 'string' && isParadisPlainSentryKey(name)) } : {}),
+		settings: { infer_ip: 'never' },
+	};
+}
+
+/** Tags with plain names and their values as text (event tags and span tags). */
+function paradisSanitizeTags(tags: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(tags)
+		.filter(([key]) => isParadisPlainSentryKey(key))
+		.map(([key, value]) => [key, value === undefined ? value : paradisSanitizeSentryText(String(value))]));
+}
+
+/** Measurements (`{ name: { value, unit } }`) under plain names only. */
+function paradisSanitizeMeasurements(measurements: unknown): unknown {
+	return isRecord(measurements) ? Object.fromEntries(Object.entries(measurements).filter(([key, value]) => isParadisPlainSentryKey(key) && isRecord(value))) : undefined;
+}
+
+/**
+ * Whether a release, dist or environment has the shape Para Code gives it (`para-code@1.139.1.183+<commit>`,
+ * `<bundle id>@0.11.0+42`, `darwin-arm64`, `production`). These are set by Para Code and the SDKs, so one with
+ * any other shape (a path, a space, an address) is not sent at all. The shape is checked instead of the text
+ * rules, so a user named like a part of the release (`code`) does not lose it. A value that is not a string is not sent.
+ */
+export function isParadisPlainSentryReleaseValue(value: unknown): boolean {
+	return typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}(?:@\d[A-Za-z0-9._+-]{0,127})?(?:\+[A-Za-z0-9._-]{1,64})?$/.test(value);
+}
+
+function paradisPlainValueOrUndefined(value: unknown): unknown {
+	return isParadisPlainSentryReleaseValue(value) ? value : undefined;
+}
+
+/**
  * Applies the same privacy boundary to automatic and explicitly captured events.
  */
 export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event: T): T {
@@ -684,18 +773,24 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 			message: event.logentry.message ? paradisSanitizeSentryText(event.logentry.message) : event.logentry.message,
 		} : event.logentry,
 		transaction: event.transaction ? paradisSanitizeSentryText(event.transaction) : event.transaction,
-		// Tag keys are sanitized as well: a key is free text too (`para.` keys are fixed words).
-		tags: event.tags ? Object.fromEntries(Object.entries(event.tags).map(([key, value]) => [
-			paradisSanitizeSentryText(key),
-			value === undefined ? value : paradisSanitizeSentryText(String(value)),
-		])) : event.tags,
+		// `original` is the transaction's name before the SDK parameterized it (a URL, a route); only the source stays.
+		transaction_info: isRecord(event.transaction_info) && typeof event.transaction_info.source === 'string' ? { source: event.transaction_info.source } : undefined,
+		logger: typeof event.logger === 'string' ? paradisSanitizeSentryText(event.logger) : undefined,
+		fingerprint: Array.isArray(event.fingerprint) ? event.fingerprint.map(part => paradisSanitizeSentryText(String(part))) : undefined,
+		release: paradisPlainValueOrUndefined(event.release),
+		dist: paradisPlainValueOrUndefined(event.dist),
+		environment: paradisPlainValueOrUndefined(event.environment),
+		sdk: paradisSanitizeSdk(event.sdk),
+		measurements: paradisSanitizeMeasurements(event.measurements),
+		// A tag whose name is not a plain identifier is dropped: a key is free text too (`para.` keys are fixed words).
+		tags: event.tags ? paradisSanitizeTags(event.tags) : event.tags,
 		extra: event.extra ? paradisSanitizeRecord(event.extra, isParadisSafeExtraKey) : event.extra,
 		// `para.` で始まる自前の context は残す。allow-list だけだと、まとまった診断情報
 		// （リレー接続の状態一式など）を送る手段が extra の平坦なキーしか無くなる。
 		// 値は既存の contexts と同じく unsafeObjectKeys の否定リストで濾す。
 		// `trace` の `data`（span の属性）だけは allow-list にする。自動計装の span は URL や DB の文を属性に載せる。
 		contexts: event.contexts ? Object.fromEntries(Object.entries(event.contexts)
-			.filter(([key]) => safeContextKeys.has(key) || key.startsWith('para.'))
+			.filter(([key]) => safeContextKeys.has(key) || (key.startsWith('para.') && isParadisPlainSentryKey(key)))
 			.map(([key, value]) => [key, value ? paradisSanitizeContext(key, value) : value])) : event.contexts,
 		breadcrumbs: event.breadcrumbs?.filter(breadcrumb => breadcrumb.category?.startsWith('para.')).map(breadcrumb => ({
 			...breadcrumb,
@@ -708,10 +803,12 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 		debug_meta: debugMeta,
 		// Child spans of a `para.` transaction: only our own spans (and the mobile app-start phases). The SDK's
 		// automatic spans (`http.client`, `db`, `ui`) describe requests by URL and are not needed for anything we measure.
-		spans: event.spans?.filter(span => typeof span.op === 'string' && (span.op.startsWith('para.') || span.op.startsWith('app.start'))).map(span => ({
-			...span,
+		spans: event.spans?.filter(span => typeof span.op === 'string' && (span.op.startsWith('para.') || span.op.startsWith('app.start'))).map(span => withoutUndefinedFields({
+			...Object.fromEntries(Object.entries(span).filter(([key]) => paradisSpanFieldAllowList.has(key))),
 			description: typeof span.description === 'string' ? paradisSanitizeSentryText(span.description) : span.description,
 			data: span.data ? paradisSanitizeRecord(span.data, isParadisSafeSpanDataKey) : span.data,
+			tags: isRecord(span.tags) ? paradisSanitizeTags(span.tags) : undefined,
+			measurements: paradisSanitizeMeasurements(span.measurements),
 		})),
 	};
 	return withoutUndefinedFields(sanitized) as T;
@@ -830,6 +927,11 @@ function paradisSanitizeAnyUrl(rawUrl: string, scheme: string): string {
 	if (scheme === 'ws' || scheme === 'wss') {
 		return '[WebSocket URL]';
 	}
+	// Already reduced by an earlier pass (an event is sanitized in `beforeSend` and again at the gate): left as it is,
+	// so the second pass does not turn `[host]` into `[URL]` and move the fingerprint.
+	if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/\[(?:host|URL)\](?:\/\u2026)?$/.test(rawUrl)) {
+		return rawUrl;
+	}
 	try {
 		const url = new URL(rawUrl);
 		const host = paradisIsLoopbackHost(url.hostname) ? url.host : paradisKnownHostName(url.hostname) ?? (url.hostname ? '[host]' : '');
@@ -838,6 +940,25 @@ function paradisSanitizeAnyUrl(rawUrl: string, scheme: string): string {
 	} catch {
 		return `${scheme}://[URL]`;
 	}
+}
+
+/**
+ * Decodes every run of percent-escapes (`%2F`, `%40`, `%E5%B1%B1`) so the rules see the path, the address or
+ * the name they spell. A run that is not valid UTF-8 stays as it is, and so do the characters that end a URL or a path.
+ */
+function paradisDecodePercentRuns(value: string): string {
+	let current = value;
+	// Up to three rounds, for text encoded twice or three times (`%252F`).
+	for (let round = 0; round < 3 && /%[0-9A-Fa-f]{2}/.test(current); round++) {
+		// Characters that end a URL or a path for the rules (whitespace, quotes, `<>`) stay encoded: decoding `%20`
+		// would cut `https://host/Customer%20List/plan.xlsx` at the space and leave the rest of the path behind.
+		const next = current.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => decodeURIComponentSafe(run).replace(/[\s'"`<>]/g, character => encodeURIComponent(character)));
+		if (next === current) {
+			break;
+		}
+		current = next;
+	}
+	return current;
 }
 
 function decodeURIComponentSafe(value: string): string {
@@ -877,7 +998,7 @@ function paradisSanitizeRecord(
 		return {};
 	}
 	return Object.fromEntries(Object.entries(record)
-		.filter(([key]) => keep(key))
+		.filter(([key]) => keep(key) && isParadisPlainSentryKey(key))
 		.map(([key, value]) => [key, paradisSanitizeValue(value, keep, depth)]));
 }
 

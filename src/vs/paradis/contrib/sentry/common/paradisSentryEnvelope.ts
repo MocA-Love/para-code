@@ -11,7 +11,7 @@
 // デスクトップから出るものは、beforeSend を通らない種類（session・span・profile・添付）も含めて全部ここを通る。
 // このファイルは Sentry の SDK を import しない（型も自前で持つ）。
 
-import { IParadisSentryEvent, paradisSanitizeSentryEvent, paradisSanitizeSentryText } from './paradisSentryCommon.js';
+import { IParadisSentryEvent, isParadisPlainSentryReleaseValue, paradisSanitizeSentryEvent, paradisSanitizeSentryText } from './paradisSentryCommon.js';
 import { isRecord } from '../../../common/paradisGuards.js';
 
 /**
@@ -105,30 +105,42 @@ function minimumLevel(type: string, nativeCrash: boolean): ParadisSentryLevel | 
 	}
 }
 
-/** Release-health attributes without the IP and the user agent. */
+/** Release-health attributes that leave: the release and the environment. The IP and the user agent do not. */
 function sanitizeSessionAttributes(attrs: unknown): unknown {
 	if (!isRecord(attrs)) {
-		return attrs;
+		return undefined;
 	}
-	const { ip_address: _ip, user_agent: _userAgent, ...kept } = attrs;
+	return Object.fromEntries(Object.entries(attrs).filter(([key, value]) => (key === 'release' || key === 'environment') && isParadisPlainSentryReleaseValue(value)));
+}
+
+/**
+ * Fields of a release-health session that leave. The distinct id (`did`, a per-install id) does not, and
+ * neither does any field a future SDK adds. `abnormal_mechanism` is a word from a fixed list.
+ */
+const paradisSessionFields = new Set(['sid', 'init', 'started', 'timestamp', 'status', 'errors', 'duration', 'seq']);
+/** Counters of one bucket of aggregated sessions. */
+const paradisSessionBucketFields = new Set(['started', 'exited', 'errored', 'abnormal', 'crashed']);
+
+function sanitizeSession(session: Record<string, unknown>): Record<string, unknown> {
+	const kept: Record<string, unknown> = Object.fromEntries(Object.entries(session).filter(([key]) => paradisSessionFields.has(key)));
+	if (typeof session.abnormal_mechanism === 'string' && /^[a-z_]{1,40}$/.test(session.abnormal_mechanism)) {
+		kept.abnormal_mechanism = session.abnormal_mechanism;
+	}
+	if (session.attrs !== undefined) {
+		kept.attrs = sanitizeSessionAttributes(session.attrs);
+	}
 	return kept;
 }
 
-/** Release-health session: the distinct id (`did`), IP and user agent are dropped. */
-function sanitizeSession(session: Record<string, unknown>): Record<string, unknown> {
-	const { did: _did, ...rest } = session;
-	return rest.attrs !== undefined ? { ...rest, attrs: sanitizeSessionAttributes(rest.attrs) } : rest;
-}
-
-/** Aggregated sessions: the same, for the attributes and for each bucket. */
+/** Aggregated sessions: the attributes and the counters of each bucket. */
 function sanitizeSessionAggregates(sessions: Record<string, unknown>): Record<string, unknown> {
 	const buckets = sessions.aggregates;
 	return {
-		...sessions,
 		...(sessions.attrs !== undefined ? { attrs: sanitizeSessionAttributes(sessions.attrs) } : {}),
-		...(Array.isArray(buckets) ? { aggregates: buckets.map(bucket => isRecord(bucket) ? sanitizeSession(bucket) : bucket) } : {}),
+		...(Array.isArray(buckets) ? { aggregates: buckets.map(bucket => isRecord(bucket) ? Object.fromEntries(Object.entries(bucket).filter(([key]) => paradisSessionBucketFields.has(key))) : bucket) } : {}),
 	};
 }
+
 
 /** The envelope header's trace context names a user segment and id in some SDKs; only the sampling facts stay. */
 const paradisTraceHeaderFields = new Set(['trace_id', 'public_key', 'release', 'environment', 'sample_rate', 'sampled', 'sample_rand', 'transaction']);
@@ -138,7 +150,7 @@ function sanitizeEnvelopeHeader(header: Record<string, unknown>): Record<string,
 	if (!trace) {
 		return header;
 	}
-	const kept = Object.fromEntries(Object.entries(trace).filter(([key]) => paradisTraceHeaderFields.has(key)));
+	const kept = Object.fromEntries(Object.entries(trace).filter(([key, value]) => paradisTraceHeaderFields.has(key) && (key === 'transaction' || typeof value === 'number' || typeof value === 'boolean' || isParadisPlainSentryReleaseValue(value))));
 	if (typeof kept.transaction === 'string') {
 		kept.transaction = paradisSanitizeSentryText(kept.transaction);
 	}

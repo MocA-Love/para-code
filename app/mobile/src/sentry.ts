@@ -19,6 +19,15 @@ interface RateLimitEntry {
 
 const rateLimits = new Map<string, RateLimitEntry>();
 
+/**
+ * `Sentry.init` のオプションのうち、RN の型には無いがネイティブへそのまま渡るもの（RN は関数以外のオプションを
+ * initNativeSdk で sentry-cocoa へ渡し、SentryOptionsInternal がキーで読む）。型に無いので、オブジェクトを広げて渡す。
+ */
+const MOBILE_NATIVE_ONLY_OPTIONS: Readonly<Record<string, boolean>> = {
+	enableAutoBreadcrumbTracking: false,
+	enableNetworkBreadcrumbs: false,
+};
+
 try {
 	Sentry.init({
 		dsn: PARA_CODE_MOBILE_SENTRY_DSN,
@@ -47,6 +56,9 @@ try {
 		enableAppHangTracking: true,
 		appHangTimeoutInterval: 5,
 		enableLogs: false,
+		// ネイティブ（sentry-cocoa）だけが読むオプション。ネイティブのクラッシュ・App Hang は JS の beforeSend を通らないので、
+		// ネイティブが自分で集めるパンくず（通信の URL・クエリ・`#` 以降、画面の名前）をそもそも記録させない。
+		...MOBILE_NATIVE_ONLY_OPTIONS,
 		tracesSampler: context => context.name.startsWith('para.') || context.name.includes('app.start') ? 1 : 0,
 		beforeBreadcrumb: breadcrumb => {
 			if (!breadcrumb.category?.startsWith('para.')) {
