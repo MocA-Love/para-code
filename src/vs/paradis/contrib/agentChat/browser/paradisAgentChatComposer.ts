@@ -91,6 +91,8 @@ export class ParadisAgentChatComposer extends Disposable {
 	/** 履歴をたどり始める前の下書き。 */
 	private historyDraft = '';
 	private blockedReason: string | undefined;
+	/** 送れない理由を入力欄の上に出さない（理由を示すカードが入力欄の真上に出ている）。 */
+	private blockedQuiet = false;
 	private busy = false;
 	/** 送っている最中（貼り付けと Enter の間に数百 ms かかる）。二重送信を防ぐ。 */
 	private sending = false;
@@ -152,7 +154,7 @@ export class ParadisAgentChatComposer extends Disposable {
 			container: dictationSlot,
 			textarea: this.textarea,
 			didEdit: () => this.onInput(),
-			showNotice: message => this.showNotice(message ?? this.blockedReason),
+			showNotice: message => this.showNotice(message ?? this.shownBlockedReason()),
 		})) : undefined;
 		this.updateHint();
 		this.updateSendState();
@@ -176,14 +178,22 @@ export class ParadisAgentChatComposer extends Disposable {
 		this.updateSendState();
 	}
 
-	/** 送れない理由（質問・承認の回答待ちなど）。undefined なら送れる。 */
-	setBlockedReason(reason: string | undefined): void {
-		if (this.blockedReason === reason) {
+	/**
+	 * 送れない理由（質問・承認の回答待ちなど）。undefined なら送れる。`quiet` なら送れないままにして理由の文は出さない
+	 * （理由を示すカードが入力欄の真上に出ているとき。同じことを 2 か所に書かない）。
+	 */
+	setBlockedReason(reason: string | undefined, quiet = false): void {
+		if (this.blockedReason === reason && this.blockedQuiet === quiet) {
 			return;
 		}
 		this.blockedReason = reason;
-		this.showNotice(reason);
+		this.blockedQuiet = quiet;
+		this.showNotice(this.shownBlockedReason());
 		this.updateSendState();
+	}
+
+	private shownBlockedReason(): string | undefined {
+		return this.blockedQuiet ? undefined : this.blockedReason;
 	}
 
 	/** 送っている最中は送信を受け付けない。 */
@@ -202,7 +212,7 @@ export class ParadisAgentChatComposer extends Disposable {
 
 	/** 送れなかった理由の表示を消し、送れない理由（あれば）の表示へ戻す。 */
 	clearError(): void {
-		this.showNotice(this.blockedReason);
+		this.showNotice(this.shownBlockedReason());
 	}
 
 	showNotice(message: string | undefined): void {
@@ -398,6 +408,10 @@ export class ParadisAgentChatComposer extends Disposable {
 	private submit(): void {
 		const text = this.textarea.value;
 		if (text.trim().length === 0 || this.blockedReason !== undefined || this.sending) {
+			// 理由を出していなかった（カードが入力欄の真上にある）ときも、送ろうとしたら理由を見せる
+			if (text.trim().length > 0 && this.blockedQuiet && this.blockedReason !== undefined) {
+				this.showNotice(this.blockedReason);
+			}
 			return;
 		}
 		this.hideSlashMenu();

@@ -147,18 +147,125 @@
 	margin: 0 auto;
 }
 
-.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-fallback,
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-live-holder {
 	margin-top: var(--vscode-spacing-size80);
 }
 
-/* Codex の非同期の質問のカード（呼び出しごとに 1 枚）と、その返信の発言。台帳（ボード・Bot）の問いのカードも同じ並べ方 */
-.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-ledger:not(:empty),
-.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-async:not(:empty) {
+/*
+ * 答えを待っているカードの置き場（トレイ）。会話のスクロールの外、入力欄（と「ターミナルを開く」の帯）の真上に
+ * 固定する。カードが多い・計画の本文が長いときも会話の欄を潰さないよう、高さに上限を置いて中だけスクロールする。
+ */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray {
+	flex: none;
 	display: flex;
 	flex-direction: column;
 	gap: var(--vscode-spacing-size80);
-	margin-top: var(--vscode-spacing-size80);
+	max-width: 880px;
+	width: calc(100% - var(--vscode-spacing-size320));
+	max-height: 50%;
+	box-sizing: border-box;
+	margin: var(--vscode-spacing-size80) auto 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray-header {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray-header > .codicon {
+	color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: calc(var(--vscode-spacing-size160) + var(--vscode-spacing-size20));
+	box-sizing: border-box;
+	padding: 0 var(--vscode-spacing-size40);
+	border-radius: var(--vscode-cornerRadius-circle);
+	color: var(--vscode-badge-foreground);
+	background-color: var(--vscode-badge-background);
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: normal;
+	font-variant-numeric: tabular-nums;
+	line-height: calc(var(--vscode-spacing-size160) + var(--vscode-spacing-size20));
+}
+
+/* 許可・質問のカード、会話に無い承認、Codex の非同期の質問（呼び出しごとに 1 枚）、台帳（ボード・Bot）の問い。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray-section {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray-section:empty {
+	display: none;
+}
+
+/* 会話の中で、待っているカードがあった位置に残す 1 行（カードはトレイにある）。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-waiting-mark {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+	color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-waiting-mark > .codicon {
+	flex: none;
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+/*
+ * エージェントが止まったエラー（API Error など）。普通の返事と分ける専用の色の枠（Q705）。赤は許可・質問、黄は注意に
+ * 使っているので橙（charts.orange）。色は枠とアイコンだけにして、文は普段の文字の色にする（白地でも読めるように）。
+ */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	min-width: 0;
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size100);
+	border: var(--vscode-strokeThickness) solid var(--vscode-charts-orange);
+	border-radius: var(--vscode-cornerRadius-large);
+	color: var(--vscode-foreground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-title {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-title > .codicon {
+	flex: none;
+	color: var(--vscode-charts-orange);
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-title > .paradis-agent-chat-time {
+	margin-left: auto;
+	font-weight: normal;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-detail {
+	font-family: var(--monaco-monospace-font);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 /* 台帳の問いのカード: 中身は受信箱のカード（.pnip-ask。自分の余白を持つ）なので、会話のカードの枠の余白は詰め、文字の大きさを受信箱にそろえる。 */
@@ -1243,12 +1350,14 @@
 /* 本文・コード・ツールの出力・差分は選んでコピーできるようにする（ワークベンチは body で user-select: none）。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-list,
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-live-holder,
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray,
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-card-detail {
 	-webkit-user-select: text;
 	user-select: text;
 }
 
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-list button,
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray button,
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-diff-sign {
 	-webkit-user-select: none;
 	user-select: none;
