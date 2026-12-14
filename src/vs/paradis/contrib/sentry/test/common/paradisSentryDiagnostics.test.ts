@@ -49,8 +49,8 @@ suite('ParadisSentryDiagnostics', () => {
 			hasCause: false,
 			stack: [
 				'Error: Para Code diagnostic: service-status.fetch-failed',
-				'    at fetchStatus (~/Applications/Para Code.app/Contents/Resources/app/out/vs/paradis/contrib/serviceStatus/electron-browser/x.js:10:5)',
-				'    at handler (~\\AppData\\Local\\Programs\\Para Code\\resources\\app\\out\\vs\\workbench\\y.js:3:4)',
+				'    at fetchStatus (~/…/Para Code.app/Contents/Resources/app/out/vs/paradis/contrib/serviceStatus/electron-browser/x.js:10:5)',
+				'    at handler (~/…/Para Code\\resources\\app\\out\\vs\\workbench\\y.js:3:4)',
 			].join('\n'),
 		});
 	});

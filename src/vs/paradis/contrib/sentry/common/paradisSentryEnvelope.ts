@@ -117,7 +117,7 @@ function sanitizeSessionAttributes(attrs: unknown): unknown {
 /** Release-health session: the distinct id (`did`), IP and user agent are dropped. */
 function sanitizeSession(session: Record<string, unknown>): Record<string, unknown> {
 	const { did: _did, ...rest } = session;
-	return 'attrs' in rest ? { ...rest, attrs: sanitizeSessionAttributes(rest.attrs) } : rest;
+	return rest.attrs !== undefined ? { ...rest, attrs: sanitizeSessionAttributes(rest.attrs) } : rest;
 }
 
 /** Aggregated sessions: the same, for the attributes and for each bucket. */
@@ -125,7 +125,7 @@ function sanitizeSessionAggregates(sessions: Record<string, unknown>): Record<st
 	const buckets = sessions.aggregates;
 	return {
 		...sessions,
-		...('attrs' in sessions ? { attrs: sanitizeSessionAttributes(sessions.attrs) } : {}),
+		...(sessions.attrs !== undefined ? { attrs: sanitizeSessionAttributes(sessions.attrs) } : {}),
 		...(Array.isArray(buckets) ? { aggregates: buckets.map(bucket => isRecord(bucket) ? sanitizeSession(bucket) : bucket) } : {}),
 	};
 }
@@ -174,7 +174,12 @@ export function paradisFilterSentryEnvelope(envelope: ParadisSentryEnvelope, lev
 			continue;
 		}
 		if (type === 'attachment') {
-			kept.push(item);
+			// Only the minidump itself: anything else attached to a crash event (a scope attachment) is not sent.
+			if (isMinidumpAttachment(item)) {
+				kept.push(item);
+			} else {
+				dropped.push({ type, reason: 'unsupported' });
+			}
 			continue;
 		}
 		const payload = readJsonPayload(item[1]);

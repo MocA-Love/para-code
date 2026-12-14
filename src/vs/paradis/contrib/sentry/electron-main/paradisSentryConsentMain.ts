@@ -19,8 +19,9 @@ import { setParadisSentryLevel } from './paradisSentryMain.js';
  * the setting through argv.json, one startup late). Uses upstream's `getTelemetryLevel`, which also
  * honours the older `telemetry.enableTelemetry` / `telemetry.enableCrashReporter` switches.
  */
-export function paradisRegisterSentryConsent(configurationService: IConfigurationService, disposables: DisposableStore): void {
-	const apply = () => setParadisSentryLevel(paradisSentryLevelFromTelemetryLevel(getTelemetryLevel(configurationService)));
+export function paradisRegisterSentryConsent(configurationService: IConfigurationService, disableTelemetry: boolean, disposables: DisposableStore): void {
+	// `--disable-telemetry` turns everything off for this run, whatever the setting says.
+	const apply = () => setParadisSentryLevel(disableTelemetry ? 'off' : paradisSentryLevelFromTelemetryLevel(getTelemetryLevel(configurationService)));
 	apply();
 	disposables.add(configurationService.onDidChangeConfiguration(event => {
 		if (event.affectsConfiguration(TELEMETRY_SETTING_ID) || event.affectsConfiguration(TELEMETRY_CRASH_REPORTER_SETTING_ID) || event.affectsConfiguration(TELEMETRY_OLD_SETTING_ID)) {

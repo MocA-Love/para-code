@@ -53,13 +53,13 @@ suite('ParadisSentryGate', () => {
 		assert.deepStrictEqual(records.map(record => [record.level, record.outcome]), [['error', 'sent'], ['error', 'blocked'], ['off', 'blocked'], ['all', 'sent']]);
 	});
 
-	test('falls back to crash reports only when the level is never read', async () => {
+	test('sends nothing when the level is never read', async () => {
 		const gate = new ParadisSentryGate(1);
 		const network = new RecordingTransport();
 		const transport = createParadisGatedTransport({ gate, network });
 		await transport.send(errorEnvelope());
 		await transport.send([{}, [[{ type: 'event' }, { platform: 'native' }]]]);
-		assert.deepStrictEqual(network.sent.map(envelope => (envelope[1][0][1] as { platform?: string }).platform), ['native']);
+		assert.strictEqual(network.sent.length, 0);
 	});
 
 	test('in capture mode writes what would be sent and never reaches a network transport', async () => {

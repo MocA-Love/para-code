@@ -95,6 +95,8 @@ suite('ParadisSentryEnvelope', () => {
 		assert.strictEqual(paradisFilterSentryEnvelope(envelope, 'all').envelope, undefined);
 		const screenshot: ParadisSentryEnvelope = [{}, [[{ type: 'event' }, { message: 'm' }], [{ type: 'attachment', filename: 'screenshot.png' }, new Uint8Array([1])]]];
 		assert.deepStrictEqual(itemTypes(paradisFilterSentryEnvelope(screenshot, 'all').envelope), ['event']);
+		const nativeWithScopeAttachment: ParadisSentryEnvelope = [{}, [[{ type: 'event' }, { platform: 'native' }], [{ type: 'attachment', attachment_type: 'event.minidump' }, new Uint8Array([1])], [{ type: 'attachment', filename: 'notes.txt' }, 'private notes']]];
+		assert.deepStrictEqual(paradisFilterSentryEnvelope(nativeWithScopeAttachment, 'crash').envelope?.[1].map(item => item[0].filename ?? item[0].attachment_type ?? item[0].type), ['event', 'event.minidump']);
 	});
 
 	test('summarizes binary payloads by their size', () => {

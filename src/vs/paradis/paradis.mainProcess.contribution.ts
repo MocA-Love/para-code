@@ -122,7 +122,7 @@ export function registerParadisMainProcessContributions(
 	// send the stacks upstream samples from a window that stopped responding to Sentry; upstream only logs them in main (see paradis/contrib/sentry)
 	disposables.add(paradisRegisterWindowHangReporter(accessor.get(IWindowsMainService)));
 	// telemetry.telemetryLevel を Sentry の関門へ渡す。読むまでは何も送らない（paradisSentryGate.ts）
-	paradisRegisterSentryConsent(configurationService, disposables);
+	paradisRegisterSentryConsent(configurationService, environmentMainService.disableTelemetry, disposables);
 	// 「Sentry に送った内容を見る」の記録（main のメモリにだけ持つ）
 	paradisRegisterSentryRecord(mainProcessElectronServer, disposables);
 
