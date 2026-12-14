@@ -68,6 +68,9 @@ config.watchFolders = [
 	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'contrib', 'notifications', 'common'),
 	// エージェントの種類ごとの記述（paradisAgentDescriptor.ts。呼び名と静的な性質を PC と同じ表から引く。src/agentKind.ts）
 	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'contrib', 'agentChat', 'common'),
+	// Sentry へ送る前に伏せる規則（paradisSentryCommon.ts。PC と同じ規則を使う。src/sentryPrivacy.ts）と、それが読む秘密の規則
+	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'contrib', 'sentry', 'common'),
+	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'common'),
 ];
 
 module.exports = config;

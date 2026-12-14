@@ -9,6 +9,8 @@
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
+	configureParadisSentryIdentityLiterals,
+	IParadisSentryEvent,
 	ParadisSentryRateLimiter,
 	paradisClassifySentryEvent,
 	paradisSanitizeSentryEvent,
@@ -39,7 +41,7 @@ suite('ParadisSentryCommon', () => {
 		assert.ok(!sanitized.includes('#fragment'));
 		assert.ok(sanitized.includes('Authorization: [Filtered] [Filtered]'));
 		assert.ok(sanitized.includes('OPENAI_API_KEY=[Filtered]'));
-		assert.ok(sanitized.includes('~/projects/private/file.ts'));
+		assert.ok(sanitized.includes('~/…/file.ts'));
 	});
 
 	test('redacts identity and secret shapes in every form they arrive in, and keeps what an investigation needs', () => {
@@ -91,26 +93,26 @@ suite('ParadisSentryCommon', () => {
 		];
 
 		assert.deepStrictEqual(rows.map(row => [row, paradisSanitizeSentryText(row)]), [
-			['open C:\\\\Users\\\\Alice\\\\repo\\\\a.ts', 'open ~\\\\repo\\\\a.ts'],
-			['open C:/Users/Alice/repo/a.ts', 'open ~/repo/a.ts'],
-			['open \\\\wsl.localhost\\Ubuntu\\home\\alice\\repo\\a.ts', 'open ~\\repo\\a.ts'],
+			['open C:\\\\Users\\\\Alice\\\\repo\\\\a.ts', 'open ~/…/a.ts'],
+			['open C:/Users/Alice/repo/a.ts', 'open ~/…/a.ts'],
+			['open \\\\wsl.localhost\\Ubuntu\\home\\alice\\repo\\a.ts', 'open ~/…/a.ts'],
 			['open \\\\\\\\wsl$\\\\Ubuntu\\\\home\\\\alice\\\\x.ts', 'open ~\\\\x.ts'],
-			['open //wsl.localhost/Ubuntu/home/alice/repo/a.ts', 'open ~/repo/a.ts'],
+			['open //wsl.localhost/Ubuntu/home/alice/repo/a.ts', 'open ~/…/a.ts'],
 			['open /mnt/c/Users/alice/a.ts', 'open [path]/a.ts'],
 			['push failed: ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'push failed: [Filtered]'],
 			['key sk-ant-api03-abcdefghijklmnopqrstuv rejected', 'key [Filtered] rejected'],
 			['Authorization: Basic dXNlcjpwYXNzd29yZA==', 'Authorization: [Filtered] [Filtered]'],
 			['mail alice.smith@mail.example.test failed', 'mail [email] failed'],
-			['fetch git@github.com:org/repo.git failed', 'fetch [email]:org/repo.git failed'],
+			['fetch git@github.com:org/repo.git failed', 'fetch [email]:[repo] failed'],
 			[`ENOENT: no such file or directory, open '/Volumes/SSD/clients/acme/report.xlsx'`, `ENOENT: no such file or directory, open '[path]/report.xlsx'`],
 			['at x (/Volumes/SSD/para-code/out/vs/paradis/contrib/a.js:12:3)', 'at x ([path]/out/vs/paradis/contrib/a.js:12:3)'],
 			[`EACCES: permission denied, open '/Volumes/My Passport/clients/acme/report.xlsx'`, `EACCES: permission denied, open '[path]/report.xlsx'`],
 			[`ENOENT: no such file or directory, scandir "D:\\My Folder\\acme\\docs"`, `ENOENT: no such file or directory, scandir "[path]/docs"`],
 			['D:\\work\\acme\\src\\x.ts:4:2', '[path]/x.ts:4:2'],
 			['file:///D:/work/acme/a.ts', 'file:///[path]/a.ts'],
-			['vscode-remote://ssh-remote+prod-db.internal/home/alice/x.ts', 'vscode-remote://ssh-remote+[host]~/x.ts'],
-			['vscode-remote://ssh-remote%2Bprod-db.internal/srv/app', 'vscode-remote://ssh-remote%2B[host]/srv/app'],
-			[`ENOENT: no such file or directory, open '/home/alice/x/package.json'`, `ENOENT: no such file or directory, open '~/x/package.json'`],
+			['vscode-remote://ssh-remote+prod-db.internal/home/alice/x.ts', 'vscode-remote://[host]/…'],
+			['vscode-remote://ssh-remote%2Bprod-db.internal/srv/app', 'vscode-remote://[host]/…'],
+			[`ENOENT: no such file or directory, open '/home/alice/x/package.json'`, `ENOENT: no such file or directory, open '~/…/package.json'`],
 			['SyntaxError: Unexpected token } in JSON at position 4', 'SyntaxError: Unexpected token } in JSON at position 4'],
 			['file-viewers', 'file-viewers'],
 			['at paradisWorktreeGitChannel.ts:1269:7', 'at paradisWorktreeGitChannel.ts:1269:7'],
@@ -118,15 +120,174 @@ suite('ParadisSentryCommon', () => {
 			['C:\\Program Files\\Para Code\\resources\\app\\out\\main.js', 'C:\\Program Files\\Para Code\\resources\\app\\out\\main.js'],
 			['node:internal/fs/promises:12', 'node:internal/fs/promises:12'],
 			['typescript@5.4.2 @sentry/core@8.1.0', 'typescript@5.4.2 @sentry/core@8.1.0'],
-			['https://github.com/org/repo/pull/1?token=x#fragment', 'https://github.com/org/repo/pull/1'],
-			['vscode-remote://dev-container+7b22686f737450617468223a222f55736572732f616c696365227d/workspaces/app', 'vscode-remote://dev-container+[host]/workspaces/app'],
-			['vscode-remote://attached-container+7b22636f6e7461696e65724e616d65223a22617070227d/app', 'vscode-remote://attached-container+[host]/app'],
+			['https://github.com/org/repo/pull/1?token=x#fragment', 'https://github.com/…'],
+			['vscode-remote://dev-container+7b22686f737450617468223a222f55736572732f616c696365227d/workspaces/app', 'vscode-remote://[host]/…'],
+			['vscode-remote://attached-container+7b22636f6e7461696e65724e616d65223a22617070227d/app', 'vscode-remote://[host]/…'],
 			['cancellationToken: undefined', 'cancellationToken: undefined'],
 			['tokenizer: textmate', 'tokenizer: textmate'],
 			['SyntaxError: Unexpected token: }', 'SyntaxError: Unexpected token: }'],
 			['Basic authentication failed', 'Basic authentication failed'],
 			['Bearer authentication is required', 'Bearer authentication is required'],
 		]);
+	});
+
+	test('redacts URLs down to a known host, IP addresses and user@host forms', () => {
+		const rows = [
+			'GET https://api.github.com/repos/acme/secret-repo/pulls failed',
+			'loading https://intranet.acme.test/wiki/plan?x=1 timed out',
+			'http://localhost:5173/src/App.tsx',
+			'https://example.test',
+			'connect ECONNREFUSED 192.168.1.20:8080',
+			'connect ECONNREFUSED 127.0.0.1:8080',
+			'listen on fe80::1ff:fe23:4567:890a',
+			'listen on ::1 and 2001:0db8:0000:0000:0000:ff00:0042:8329',
+			'at 12:34:56 in a.ts:12:34',
+			'ssh alice@devbox exited',
+			'version para-code@1.139.1.148 and typescript@5.4.2',
+		];
+		assert.deepStrictEqual(rows.map(paradisSanitizeSentryText), [
+			'GET https://api.github.com/… failed',
+			'loading https://[host]/… timed out',
+			'http://localhost:5173/…',
+			'https://[host]',
+			'connect ECONNREFUSED [ip]:8080',
+			'connect ECONNREFUSED 127.0.0.1:8080',
+			'listen on [ip]',
+			'listen on ::1 and [ip]',
+			'at 12:34:56 in a.ts:12:34',
+			'ssh [email] exited',
+			'version para-code@1.139.1.148 and typescript@5.4.2',
+		]);
+	});
+
+	test('keeps only the file name of any path and redacts other machines, shares and schemes', () => {
+		const rows = [
+			'open /Users/alice/projects/acme-client/contracts/plan.pdf',
+			'getaddrinfo ENOTFOUND my-server.corp',
+			'ssh: Could not resolve hostname devbox.acme.com: nodename nor servname provided',
+			'connect ETIMEDOUT db.acme.internal after 30s',
+			'ETIMEDOUT after 30s',
+			'read \\\\fileserver\\share\\clients\\acme\\plan.xlsx',
+			'read //fileserver/share/clients/acme/plan.xlsx',
+			'open /opt/work/acme-corp/secret-repo/src/index.ts',
+			'open /workspaces/acme-secret-repo/out/vs/a.js',
+			'smb://nas.local/share/acme',
+			'ssh://git@github.com/acme/secret.git',
+			'clone github.com/acme/secret failed',
+			'https://acme.visualstudio.com/Proj/_git/repo',
+			'C:\\Users\\Bob Smith\\Documents\\acme\\x.txt',
+			'D:\\Client Projects\\acme\\secret.docx',
+			'open /Volumes/My Passport/acme/plan.md',
+			'vscode-remote://tunnel+alice-desktop/home/x',
+			'mac aa:bb:cc:dd:ee:ff',
+			'at x (/usr/lib/node/x.js:1:2) and paradisSentryCommon.ts',
+		];
+		assert.deepStrictEqual(rows.map(paradisSanitizeSentryText), [
+			'open ~/…/plan.pdf',
+			'getaddrinfo ENOTFOUND [host]',
+			'ssh: Could not resolve hostname [host]: nodename nor servname provided',
+			'connect ETIMEDOUT [host] after 30s',
+			'ETIMEDOUT after 30s',
+			'read \\\\[host]\\…',
+			'read //[host]/…',
+			'open [path]/index.ts',
+			'open [path]/out/vs/a.js',
+			'smb://[host]/…',
+			'ssh://github.com/…',
+			'clone github.com/… failed',
+			'https://visualstudio.com/…',
+			'~/…/x.txt',
+			'[path]/secret.docx',
+			'open [path]/plan.md',
+			'vscode-remote://[host]/…',
+			'mac [mac]',
+			'at x (/usr/lib/node/x.js:1:2) and paradisSentryCommon.ts',
+		]);
+	});
+
+	test('drops quoted free text from exception messages but keeps quoted words and paths', () => {
+		const event = paradisSanitizeSentryEvent({
+			exception: { values: [{ type: 'SyntaxError', value: 'Unexpected token \'d\', "deploy the acme merger" is not valid JSON' }, { type: 'TypeError', value: 'Cannot read properties of undefined (reading \'foo\') at \'/Users/alice/My Docs/a.ts\'' }] },
+		});
+		assert.deepStrictEqual(event.exception?.values?.map(value => value.value), [
+			'Unexpected token \'d\', "…" is not valid JSON',
+			'Cannot read properties of undefined (reading \'foo\') at \'~/…/a.ts\'',
+		]);
+	});
+
+	test('redacts this machine\'s home, user name and host name wherever they appear', () => {
+		configureParadisSentryIdentityLiterals({ homes: ['/Volumes/Work/alice-home'], userNames: ['alice', 'ab'], hostNames: ['Alices-MacBook-Pro.local'] });
+		try {
+			assert.deepStrictEqual([
+				'open /Volumes/Work/alice-home/repo/a.ts',
+				'user alice on Alices-MacBook-Pro.local and Alices-MacBook-Pro',
+				'Malice and abc stay',
+			].map(paradisSanitizeSentryText), [
+				'open ~/…/a.ts',
+				'user [user] on [host] and [host]',
+				'Malice and abc stay',
+			]);
+		} finally {
+			configureParadisSentryIdentityLiterals({});
+		}
+	});
+
+	test('sends only known event fields, our own spans and span attributes, and no local variables or foreign source lines', () => {
+		const event: Record<string, unknown> = {
+			message: 'm',
+			user: { id: 'u' },
+			request: { url: 'https://x.test' },
+			server_name: 'alices-mac',
+			modules: { 'private-pkg': '1.0.0' },
+			unknown_future_field: 'x',
+			tags: { 'para.scope': 'owned', '/Users/alice': 'v' },
+			contexts: {
+				device: { name: 'Alice\'s MacBook Pro', arch: 'arm64' },
+				trace: { trace_id: 't', op: 'para.x', data: { safe_count: 1, 'para.feature': 'f', 'sentry.op': 'para.x', 'http.url': 'https://x.test/a', 'url.full': 'https://x.test/a' } },
+			},
+			exception: {
+				values: [{
+					type: 'Error',
+					value: 'v',
+					module: 'Users.alice:x',
+					mechanism: { type: 'generic', handled: true, data: { function: 'x', url: 'https://x.test' } },
+					stacktrace: {
+						frames: [
+							{ filename: '/Users/alice/project/x.js', module: 'Users.alice.project:x', vars: { secret: 's' }, pre_context: ['a'], context_line: 'b', post_context: ['c'] },
+							{ filename: '/Applications/Para Code.app/Contents/Resources/app/out/main.js', module: 'out:main', vars: { y: 1 }, context_line: 'kept' },
+						],
+					},
+				}],
+			},
+			spans: [
+				{ op: 'para.workspaceSwitch.phases', description: 'switch /Users/alice/repo', data: { safe_total_ms: 3, 'http.url': 'x' } },
+				{ op: 'http.client', description: 'GET https://api.github.com/repos/acme/x', data: { url: 'https://api.github.com/repos/acme/x' } },
+			],
+		};
+		assert.deepStrictEqual(paradisSanitizeSentryEvent(event as IParadisSentryEvent), {
+			message: 'm',
+			tags: { 'para.scope': 'owned', '~': 'v' },
+			contexts: {
+				device: { arch: 'arm64' },
+				trace: { trace_id: 't', op: 'para.x', data: { safe_count: 1, 'para.feature': 'f', 'sentry.op': 'para.x' } },
+			},
+			exception: {
+				values: [{
+					type: 'Error',
+					value: 'v',
+					mechanism: { type: 'generic', handled: true },
+					stacktrace: {
+						frames: [
+							{ filename: '~/…/x.js' },
+							{ filename: 'app:///out/main.js', module: 'out:main', context_line: 'kept' },
+						],
+					},
+				}],
+			},
+			spans: [
+				{ op: 'para.workspaceSwitch.phases', description: 'switch ~/repo', data: { safe_total_ms: 3 } },
+			],
+		});
 	});
 
 	test('cuts long text before redacting it and keeps the time proportional to the length', () => {
@@ -149,7 +310,7 @@ suite('ParadisSentryCommon', () => {
 			fast: true,
 			bounded: true,
 			cut: [`${'x'.repeat(1_990)} [Filtered`.slice(0, 2_000) + '…', `${'x'.repeat(1_995)} [ema…`],
-			longCredential: ['git://[Filtered]@example.com/repo', 'git://***@example.com/repo'],
+			longCredential: ['git://[host]/…', 'git://***@example.com/repo'],
 		});
 	});
 
@@ -170,7 +331,7 @@ suite('ParadisSentryCommon', () => {
 	test('redacts the host and path of files opened directly over SSH', () => {
 		assert.strictEqual(
 			paradisSanitizeSentryText(`Unable to read file 'paradis-sftp://prod-db/var/lib/app.db' (Unavailable)`),
-			`Unable to read file 'paradis-sftp://[Filtered]' (Unavailable)`,
+			`Unable to read file 'paradis-sftp://[host]/…' (Unavailable)`,
 		);
 	});
 
@@ -243,7 +404,7 @@ suite('ParadisSentryCommon', () => {
 			serverName: sanitized.server_name,
 			extra: sanitized.extra,
 		}, {
-			message: 'utility process 4312 failed at ~/private/main.ts while calling https://api.example.test/v1/run',
+			message: 'utility process 4312 failed at ~/…/main.ts while calling https://[host]/…',
 			request: undefined,
 			serverName: undefined,
 			extra: { process_type: 'utility', duration_ms: 42, safe_count: 3 },

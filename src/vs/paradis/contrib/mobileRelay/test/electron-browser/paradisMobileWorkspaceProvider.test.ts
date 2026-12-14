@@ -610,7 +610,7 @@ suite('ParadisMobileWorkspaceProvider', () => {
 				assert.deepStrictEqual(calls, [true]);
 				assert.deepStrictEqual(failures, [{
 					operation: 'backend-acquire', error: acquireError,
-					extra: { safe_action: 'acquire', safe_resource: 'ccusage', safe_owner_id: 'mobile-a:ccusage:retry' },
+					extra: { safe_action: 'acquire', safe_resource: 'ccusage' },
 				}]);
 
 				await provider.setLease('mobile-a', warmRequest('usageWarmLease', 'retry', true));
@@ -619,11 +619,11 @@ suite('ParadisMobileWorkspaceProvider', () => {
 				assert.deepStrictEqual(failures, [
 					{
 						operation: 'backend-acquire', error: acquireError,
-						extra: { safe_action: 'acquire', safe_resource: 'ccusage', safe_owner_id: 'mobile-a:ccusage:retry' },
+						extra: { safe_action: 'acquire', safe_resource: 'ccusage' },
 					},
 					{
 						operation: 'backend-release', error: releaseError,
-						extra: { safe_action: 'release', safe_resource: 'ccusage', safe_owner_id: 'mobile-a:ccusage:retry' },
+						extra: { safe_action: 'release', safe_resource: 'ccusage' },
 					},
 				]);
 			} finally {

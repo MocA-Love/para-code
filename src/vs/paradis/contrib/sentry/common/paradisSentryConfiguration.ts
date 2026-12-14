@@ -28,7 +28,7 @@ export interface IParadisSentryProcessEnvironment {
  *
  * Such builds do not initialize Sentry in any process (main, renderer, shared process): local
  * debugging produced only noise there, and 105 issues of it had to be ignored by hand (2026-10-01).
- * Same test as upstream's `isBuilt` (`!env['VSCODE_DEV']`), so the two can never disagree.
+ * Same test as upstream's `isBuilt` (`!env.VSCODE_DEV`), so the two can never disagree.
  */
 export function isParadisSentryDevelopmentBuild(env: IParadisSentryProcessEnvironment): boolean {
 	return !!env.VSCODE_DEV;
@@ -62,4 +62,29 @@ export function paradisSentryRelease(version: string, commit?: string, stampedRe
 		return stamped;
 	}
 	return `para-code@${version}${commit ? `+${commit}` : ''}`;
+}
+
+/**
+ * Whether the release name is one the release workflow stamps for a version tag
+ * (`para-code@<version>.<N>+<commit>`, or `...<N>-beta.<M>+<commit>` for a beta). Every other build
+ * (packaged from a branch or a worktree, CI runs of branches, test builds) stamps `para-code@<version>+<commit>`
+ * and does not report: such runs were a large part of the error quota (short runs without a pairing).
+ */
+export function isParadisSentryTaggedRelease(release: string | undefined): boolean {
+	return /^para-code@\d+\.\d+\.\d+\.\d+(?:-beta\.\d+)?(?:\+[0-9a-f]+)?$/.test(release?.trim() ?? '');
+}
+
+/** The DSN used in capture mode. It points nowhere: in capture mode the transport never reaches the network. */
+export const PARADIS_SENTRY_CAPTURE_DSN = 'https://paradiscapture@127.0.0.1/0';
+
+/**
+ * Capture mode, for checking what Para Code would send without sending it: when
+ * `PARA_CODE_SENTRY_CAPTURE_FILE` names a file, Sentry starts even in a build that otherwise does not
+ * report (out of sources, untagged), uses {@link PARADIS_SENTRY_CAPTURE_DSN}, and appends every envelope
+ * it would have sent, after filtering and redaction, to that file as one JSON line. Nothing goes to the
+ * network. The user's opt-out still wins: with crash reporting or telemetry off, nothing is captured either.
+ */
+export function paradisSentryCaptureFile(env: Readonly<Record<string, string | undefined>>): string | undefined {
+	const file = env.PARA_CODE_SENTRY_CAPTURE_FILE?.trim();
+	return file ? file : undefined;
 }

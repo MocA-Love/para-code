@@ -291,7 +291,7 @@ export class ParadisMobileWarmLeaseProvider implements IDisposable {
 					reportParadisDiagnosticError('owned', 'mobile-warm-lease', `backend-${action}`, error, {
 						safe_action: action,
 						safe_resource: operation.resource,
-						safe_owner_id: operation.ownerId,
+						// ownerId はスマホの端末 ID を含むので送らない
 					}, active ? 'error' : 'warning');
 					// release は best-effort、acquire は local lease を残して次の mobile heartbeat で再試行する。
 				}

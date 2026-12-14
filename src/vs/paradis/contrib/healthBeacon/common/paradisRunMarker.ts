@@ -29,7 +29,7 @@ export interface IParadisRunProcessGroup {
 }
 
 /** Whether Sentry runs in the main process, or why it does not (see paradisSentryMain.ts). */
-const SENTRY_STATES: readonly string[] = ['pending', 'ready', 'opted-out-argv', 'opted-out-flag', 'dev-build', 'load-failed'];
+const SENTRY_STATES: readonly string[] = ['pending', 'ready', 'opted-out-argv', 'opted-out-flag', 'dev-build', 'untagged-build', 'load-failed'];
 
 /** The marker file. */
 export interface IParadisRunMarker {

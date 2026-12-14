@@ -15,6 +15,11 @@ export interface IParadisSentryFrame {
 	filename?: string;
 	abs_path?: string;
 	function?: string;
+	module?: string;
+	vars?: unknown;
+	pre_context?: unknown;
+	context_line?: unknown;
+	post_context?: unknown;
 	/** Minidump frames name their module here instead of `filename` (an absolute binary path). */
 	package?: string;
 }
@@ -48,6 +53,7 @@ export interface IParadisSentryEvent {
 		values?: Array<{
 			type?: string;
 			value?: string;
+			module?: string;
 			mechanism?: {
 				type?: string;
 				handled?: boolean;
@@ -57,8 +63,18 @@ export interface IParadisSentryEvent {
 			};
 		}>;
 	};
+	stacktrace?: {
+		frames?: IParadisSentryFrame[];
+	};
+	/** Child spans of a transaction event. */
+	spans?: Array<{
+		op?: string;
+		description?: string;
+		data?: Record<string, unknown>;
+	}>;
 	threads?: {
 		values: Array<{
+			name?: string;
 			stacktrace?: {
 				frames?: IParadisSentryFrame[];
 			};
@@ -191,45 +207,173 @@ export function paradisSanitizeSentryText(value: string): string {
 	// 余白を付けて先に切ってから伏せ、伏せた後に 2,000 字へ切る。送るのは先頭の 2,000 字だけなので、それより後ろを読む
 	// 理由が無い。余白を付けるのは、2,000 字の境目にかかったメールやトークン（`alice@exa…`）を、切る前の形で伏せるため。
 	// 余白の境目に残ったトークンの断片は、末尾の `…` を手がかりに共有の規則が伏せる。
-	const head = value.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN ? value : `${value.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN)}…`;
-	const redacted = paradisRedactSecretsWithMarker(head
-		// URL は先にホストとパスだけにする（検索部分・`#` 以降・認証情報を落とす）。後のメールの規則が `user@host` を拾わないように
-		.replace(/\b(?:https?|wss?):\/\/[^\s]+/gi, rawUrl => paradisSanitizeUrl(rawUrl))
-		// ファイル転送で SSH 直接開いたホストの URI は、ホスト名とパスごと伏せる
-		.replace(/\bparadis-sftp:\/\/[^\s'"]+/gi, 'paradis-sftp://[Filtered]'), '[Filtered]')
+	const head = value.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN ? value : `${value.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN)}\u2026`;
+	const redacted = paradisRedactSecretsWithMarker(paradisRedactIdentityLiterals(head)
+		// URL は先にスキームとホストだけにする（パス・検索部分・`#` 以降・認証情報を落とす）。後のメールの規則が `user@host` を拾わないように。
+		// http(s)・ws だけでなく、ssh・smb・ftp・file・vscode-remote などすべてのスキームを対象にする（`app:///` はアプリの中の位置なので残す）
+		.replace(/(?<![A-Za-z0-9+.-])(?!(?:app|vscode-file):\/\/)([A-Za-z][A-Za-z0-9+.-]{1,31}):\/\/[^\s'"`<>]+/g, (rawUrl, scheme: string) => paradisSanitizeAnyUrl(rawUrl, scheme.toLowerCase())), '[Filtered]')
 		.replace(/\b(Bearer)\s+(?!(?:authentication|authorization|auth|realm|scheme|tokens?|header|credentials?|access|login|is|was|failed|error|required)\b(?![-._~+/=]))[A-Za-z0-9._~+/=-]+/gi, '$1 [Filtered]')
 		.replace(/\b([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|DSN)[A-Z0-9_]*)\s*=\s*[^\s,;]+/g, '$1=[Filtered]')
 		.replace(/\b(token|secret|password|passwd|api[_-]?key|authorization)\s*=\s*[^\s,;&#]+/gi, '$1=[Filtered]')
-		// SSH の接続先（`vscode-remote://ssh-remote+<host>/...`、`%2B` は URI に符号化された `+`）と、コンテナの接続先
-		// （`dev-container+<hex>`・`attached-container+<hex>`。hex を戻すと `{"hostPath":"/Users/<名前>"}` が読める）
-		.replace(/\b(ssh-remote|dev-container|attached-container)(\+|%2B)[^\s/\\'"`,;()[\]]+/gi, '$1$2[host]')
+		// リモートの接続先（`ssh-remote+<host>`、`%2B` は URI に符号化された `+`）と、コンテナ・トンネル・WSL の接続先
+		// （`dev-container+<hex>`。hex を戻すと `{"hostPath":"/Users/<名前>"}` が読める）
+		.replace(/\b(ssh-remote|dev-container|attached-container|k8s-container|codespaces|tunnel|wsl|exec)(\+|%2B)[^\s/\\'"`,;()[\]]+/gi, '$1$2[host]')
 		// WSL のパス（`\\wsl.localhost\<distro>\home\<user>`、JSON に書かれて二重になった区切り、`\` を `/` に直したもの）
 		.replace(/(?:\\{2,}|\/{2})wsl(?:\$|\.localhost)(?:\\+|\/)[^\\/\s'"]+(?:\\+|\/)home(?:\\+|\/)[^\\/\s'"]+/gi, '~')
-		// Windows のホーム（`C:\Users\<user>`、二重の区切りと `/` の区切りも）
-		.replace(/(?<![A-Za-z0-9+.-])[A-Za-z]:(?:\\+|\/)Users(?:\\+|\/)[^\\/\s'"]+/gi, '~')
-		.replace(/\\+(?:Users|home)\\+[^\\/\s'"]+/gi, '~')
+		// Windows のホーム（`C:\Users\<user>`、二重の区切りと `/` の区切りも）。名前に空白があっても、次の区切りまでを名前にする
+		.replace(/(?<![A-Za-z0-9+.-])[A-Za-z]:(?:\\+|\/)Users(?:\\+|\/)(?:[^\\/'"\n:]{1,64}(?=\\|\/)|[^\\/\s'"]+)/gi, '~')
+		.replace(/\\+(?:Users|home)\\+(?:[^\\/'"\n:]{1,64}(?=\\)|[^\\/\s'"]+)/gi, '~')
 		.replace(/\/Users\/[^/\\\s]+/g, '~')
 		.replace(/\/home\/[^/\\\s]+/g, '~')
-		// ホームの外のパス（外付けディスク・マウント先・C: 以外のドライブ）は、ファイル名か `out/vs/...` から先だけ残す
-		// 引用符で囲まれたもの（Node の ENOENT などの形）は、空白を含むフォルダ名（`/Volumes/My Passport/...`）ごと縮める
-		.replace(/(['"])((?:\/(?:Volumes|mnt|media|run\/media)\/|[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/)))[^'"\n]{0,1024})\1/gi, (_match, quote: string, path: string) => `${quote}${paradisShortenOutsideHomePath(path)}${quote}`)
-		.replace(/(?<![\w.~-])\/(?:Volumes|mnt|media|run\/media)\/[^\s'"`()<>,;]+/g, paradisShortenOutsideHomePath)
-		.replace(/(?<![A-Za-z0-9+.\\-])[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/))[^\s'"`()<>,;|*?]+/gi, paradisShortenOutsideHomePath)
+		// ネットワークの共有（UNC の `\\server\share\...`、`//server/share/...`）は、サーバーの名前とパスごと伏せる
+		.replace(/(?<![\w\\~\]:])\\{2}(?!wsl)[A-Za-z0-9._$-]+\\[^\s'"`]*/gi, '\\\\[host]\\\u2026')
+		.replace(/(?<![\w:/~\]])\/\/(?!wsl)[A-Za-z0-9.-]+\/[^\s'"`]*/gi, '//[host]/\u2026')
+		// 引用符で囲まれた絶対パス（Node の ENOENT などの形）は、空白を含むフォルダ名（`/Volumes/My Passport/...`）ごと縮める
+		.replace(/(['"])((?:~|\/|[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/)))[^'"\n]{0,1024})\1/gi, (match, quote: string, path: string) => {
+			const shortened = paradisShortenPath(path);
+			return shortened === undefined ? match : `${quote}${shortened}${quote}`;
+		})
+		// ホームの下のパスは、ホームの下であることと、ファイル名か `out/vs/...` から先だけを残す（フォルダの名前は顧客名やリポジトリ名になる）
+		.replace(/~((?:[\\/]+[^\\/\s'"`(),;|]+){2,})/g, match => paradisShortenPath(match) ?? match)
+		// ホームの外のパス（外付けディスク・マウント先・C: 以外のドライブ・ほかの絶対パス）も、ファイル名か `out/vs/...` から先だけ残す
+		.replace(/(?<![\w.~-])\/(?:Volumes|mnt|media|run\/media)\/(?:[^/\n'"]{1,64}\/)?[^\s'"`()<>,;]+/g, match => paradisShortenPath(match) ?? match)
+		.replace(/(?<![A-Za-z0-9+.\\-])[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/))(?:[^\\/\n'":*?<>|]{1,64}(?:\\+|\/))*[^\s'"`()<>,;|*?]+/gi, match => paradisShortenPath(match) ?? match)
+		.replace(/(?<![\w:./~\]@\u2026>-])\/[A-Za-z0-9._-]+(?:\/[^\s'"`()<>,;]+)+/g, match => paradisShortenPath(match) ?? match)
+		// スキームの無い `github.com/<owner>/<repo>` も、リポジトリの名前を落とす
+		.replace(/\b((?:[A-Za-z0-9-]+\.)*(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com))\/[^\s'"`<>]+/gi, '$1/\u2026')
+		// scp 形式の Git の宛先（`git@github.com:owner/repo.git`）は、宛先とリポジトリの名前をまとめて伏せる
+		.replace(/(?<![\w./-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9.-]{0,252}:(?!\d+\b)[^\s'"`,;()<>]+/g, '[email]:[repo]')
 		// メールアドレス（`git@github.com` のような SSH の宛先も、接続先の名前として同じに伏せる）
-		.replace(/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g, '[email]');
-	return redacted.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH ? redacted : `${redacted.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH)}…`;
+		.replace(/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g, '[email]')
+		// ドメインの無い `user@host`（`ssh alice@devbox`）。`@scope/pkg@1.2.3` のような npm の版は `/` の後か数字なので残る
+		.replace(/(?<![\w./@-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}\b(?![./@])/g, '[email]')
+		// 名前を引けなかった接続先（`getaddrinfo ENOTFOUND my-server.corp`、`Could not resolve hostname devbox`）
+		.replace(/\b(ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_FAIL|resolve hostname|resolve host)(\s+)([A-Za-z][A-Za-z0-9.-]*)/gi, (match, label: string, space: string, host: string) => paradisIsLoopbackHost(host) || paradisIsKnownUrlHost(host) ? match : `${label}${space}[host]`)
+		.replace(/\b(EHOSTUNREACH|EHOSTDOWN|ECONNREFUSED|ETIMEDOUT|ECONNRESET)(\s+)([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)/g, (match, label: string, space: string, host: string) => paradisIsLoopbackHost(host) || paradisIsKnownUrlHost(host) ? match : `${label}${space}[host]`)
+		// ほかのマシンの名前（よく使われるトップレベルドメインで終わる名前）。既知のサービスは登録ドメインだけ残す
+		.replace(/(?<![\w.@/-])((?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|dev|corp|local|internal|lan|home|intra|co|jp|ai|cloud|ltd|xyz|me|us|uk|de|fr|cn|kr|tw|biz|info|tech|site|online))(?![\w-]|\.[A-Za-z])/gi, host => paradisRedactHostName(host))
+		// MAC アドレス
+		.replace(/\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, '[mac]')
+		// IP アドレス（ループバックは残す）
+		.replace(/(?<![\w.@])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\w.])/g, ip => paradisIsLoopbackAddress(ip) ? ip : '[ip]')
+		.replace(/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/g, candidate => paradisIsRedactableIpv6(candidate) ? '[ip]' : candidate);
+	return redacted.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH ? redacted : `${redacted.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH)}\u2026`;
 }
 
-/** ホームの外のパスを、`out/vs/...`・`src/vs/...`・`node_modules/...` から先か、ファイル名だけにする。 */
-function paradisShortenOutsideHomePath(path: string): string {
-	const segments = path.split(/[\\/]+/);
+/**
+ * Text inside quotes that contains whitespace, in an exception message: V8 quotes the input it failed
+ * on (`"deploy the acme merger" is not valid JSON`), which can be a piece of a conversation, a terminal
+ * line or a file. A quoted single word (`reading 'foo'`, an error code) and a quoted path (already
+ * shortened) stay.
+ */
+export function paradisRedactQuotedFreeText(value: string): string {
+	return value.replace(/(["'`])([^"'`\n]{1,2000})\1/g, (match, quote: string, inner: string) => /\s/.test(inner) && !/^\[path\]|^~/.test(inner) ? `${quote}\u2026${quote}` : match);
+}
+
+/** System folders whose paths name no user, kept as they are. */
+const paradisSystemPathPrefix = /^\/(?:usr|bin|sbin|System|Library|Applications|dev|proc|sys|etc|opt\/homebrew|private\/var\/folders|var\/folders)(?:\/|$)/;
+
+/**
+ * A path with only its last part (the file name) or the part from `out/vs`, `src/vs` or `node_modules`
+ * on: `~/…/plan.md`, `[path]/plan.md`, `[path]/out/vs/...`. `undefined` for a path that stays (a
+ * system folder, a single segment).
+ */
+function paradisShortenPath(path: string): string | undefined {
+	const underHome = path.startsWith('~');
+	const normalized = path.replace(/\\+/g, '/');
+	if (!underHome && paradisSystemPathPrefix.test(normalized)) {
+		return undefined;
+	}
+	const segments = normalized.split('/').filter(segment => segment !== '' && segment !== '~');
+	if (segments.length < 2) {
+		return underHome ? undefined : `[path]/${segments[0] ?? ''}`;
+	}
+	const prefix = underHome ? '~/\u2026' : '[path]';
+	// The SSH server's install folder names no user; keeping it keeps the issue keys of its frames.
+	const server = segments.findIndex(segment => segment === '.para-code-server' || segment === '.vscode-server');
+	if (underHome && server !== -1) {
+		return `~/${segments.slice(server).join('/')}`;
+	}
 	for (let index = 0; index < segments.length - 1; index++) {
 		const segment = segments[index];
 		if (segment === 'node_modules' || ((segment === 'out' || segment === 'src') && segments[index + 1] === 'vs')) {
-			return `[path]/${segments.slice(index).join('/')}`;
+			return `${prefix}/${segments.slice(index).join('/')}`;
 		}
 	}
-	return `[path]/${segments[segments.length - 1]}`;
+	return `${prefix}/${segments[segments.length - 1]}`;
+}
+
+/**
+ * この端末のホームのパス・ユーザー名・ホスト名。形の規則（`/Users/<名前>` など）で拾えないもの
+ * （`/Volumes/<名前>` の下のホーム、メッセージに単独で出るユーザー名、`<名前>のMacBook-Pro.local`）を、
+ * 値そのもので伏せる。main と shared process が起動時に {@link configureParadisSentryIdentityLiterals} で入れる。
+ */
+interface IParadisSentryIdentityLiterals {
+	readonly homes: readonly RegExp[];
+	readonly hosts: readonly RegExp[];
+	readonly users: readonly RegExp[];
+}
+
+let identityLiterals: IParadisSentryIdentityLiterals = { homes: [], hosts: [], users: [] };
+
+/** 伏せる値として扱う最短の長さ。1〜2 字の名前は、ふつうの語の一部まで消してしまう。 */
+const PARADIS_IDENTITY_LITERAL_MIN_LENGTH = 3;
+
+function escapeRegExpLiteral(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Registers this machine's home directory, user name and host name, so {@link paradisSanitizeSentryText}
+ * redacts them wherever they appear: the home becomes `~`, the names `[user]` / `[host]`. Values shorter
+ * than three characters are ignored (they would clobber ordinary words). Calling it again replaces the set.
+ */
+export function configureParadisSentryIdentityLiterals(values: { readonly homes?: readonly (string | undefined)[]; readonly userNames?: readonly (string | undefined)[]; readonly hostNames?: readonly (string | undefined)[] }): void {
+	const clean = (list: readonly (string | undefined)[] | undefined) => [...new Set((list ?? []).map(value => value?.trim()).filter((value): value is string => !!value && value.length >= PARADIS_IDENTITY_LITERAL_MIN_LENGTH))]
+		// 長いものから当てる（`alice` より先に `alice-dev` を伏せる）
+		.sort((a, b) => b.length - a.length);
+	const wordPattern = (name: string) => new RegExp(`(?<![A-Za-z0-9])${escapeRegExpLiteral(name)}(?![A-Za-z0-9])`, 'gi');
+	identityLiterals = {
+		// `/` と `\` のどちらの区切りで書かれても（JSON の中で二重になっても）当たる形にする
+		homes: clean(values.homes)
+			.map(home => home.replace(/[\\/]+$/, ''))
+			.filter(home => /[\\/]/.test(home))
+			.map(home => new RegExp(home.split(/[\\/]+/).map(escapeRegExpLiteral).join('(?:\\\\+|/)'), 'gi')),
+		hosts: clean((values.hostNames ?? []).flatMap(host => host ? [host, host.replace(/\.local$/i, '')] : [])).map(wordPattern),
+		users: clean(values.userNames).map(wordPattern),
+	};
+}
+
+function paradisRedactIdentityLiterals(value: string): string {
+	let result = value;
+	for (const pattern of identityLiterals.homes) {
+		result = result.replace(pattern, '~');
+	}
+	for (const pattern of identityLiterals.hosts) {
+		result = result.replace(pattern, '[host]');
+	}
+	for (const pattern of identityLiterals.users) {
+		result = result.replace(pattern, '[user]');
+	}
+	return result;
+}
+
+function paradisIsLoopbackAddress(ip: string): boolean {
+	return ip.startsWith('127.') || ip === '0.0.0.0';
+}
+
+/**
+ * Whether a colon-separated candidate is an IPv6 address worth redacting. Requiring `::` or all eight
+ * groups keeps times (`12:34:56`) and `file:line:column` positions; the loopback `::1` stays.
+ */
+function paradisIsRedactableIpv6(candidate: string): boolean {
+	if (candidate === '::' || candidate === '::1') {
+		return false;
+	}
+	if (!/[0-9A-Fa-f]/.test(candidate)) {
+		return false;
+	}
+	return candidate.includes('::') || candidate.split(':').length === 8;
 }
 
 /**
@@ -335,8 +479,9 @@ function paradisFingerprintFrame(event: IParadisSentryEvent, frames: IParadisSen
 	}
 	if (event.tags?.['para.error_name'] !== undefined) {
 		for (let index = frames.length - 1; index >= 0; index--) {
-			if (!isParadisForeignKeptFrame(frames[index])) {
-				return frames[index];
+			const frame = frames[index];
+			if (frame !== undefined && !isParadisForeignKeptFrame(frame)) {
+				return frame;
 			}
 		}
 	}
@@ -488,26 +633,30 @@ export function paradisClassifySentryEvent(event: IParadisSentryEvent, nativeExe
 }
 
 /**
+ * Top-level event fields that leave the client. Everything else an SDK or integration adds (`user`,
+ * `request`, `server_name`, `modules`, `_meta`, fields of a future SDK version) is dropped, so a new
+ * field cannot reach Sentry without being listed here. `sdkProcessingMetadata` never leaves the
+ * client (the SDK strips it when it builds the envelope) but feeds the envelope header.
+ */
+const paradisEventFieldAllowList = new Set([
+	'event_id', 'timestamp', 'start_timestamp', 'level', 'platform', 'logger', 'release', 'dist', 'environment',
+	'sdk', 'type', 'fingerprint', 'message', 'logentry', 'transaction', 'transaction_info', 'tags', 'extra',
+	'contexts', 'breadcrumbs', 'exception', 'threads', 'stacktrace', 'debug_meta', 'spans', 'measurements',
+	'sdkProcessingMetadata',
+]);
+
+/** Span attribute keys kept in `contexts.trace.data` and in `spans[].data`: our own, and the SDK's bookkeeping. */
+function isParadisSafeSpanDataKey(key: string): boolean {
+	return key.startsWith('safe_') || key.startsWith('para.') || key.startsWith('sentry.');
+}
+
+/**
  * Applies the same privacy boundary to automatic and explicitly captured events.
  */
 export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event: T): T {
 	const exception = event.exception ? {
 		...event.exception,
-		values: event.exception.values?.map(value => ({
-			...value,
-			value: value.value ? paradisSanitizeSentryText(value.value) : value.value,
-			stacktrace: value.stacktrace ? {
-				...value.stacktrace,
-				frames: value.stacktrace.frames?.map(frame => ({
-					...frame,
-					filename: frame.filename ? paradisNormalizeSentryFramePath(frame.filename) : frame.filename,
-					abs_path: frame.abs_path ? paradisNormalizeSentryFramePath(frame.abs_path) : frame.abs_path,
-					// Native frames name the binary here (`/Users/<name>/.local/bin/x`, `C:\Users\<name>\...`).
-					package: frame.package ? paradisNormalizeSentryFramePath(frame.package) : frame.package,
-					function: frame.function ? paradisSanitizeSentryText(frame.function) : frame.function,
-				})),
-			} : value.stacktrace,
-		})),
+		values: event.exception.values?.map(value => paradisSanitizeExceptionValue(value)),
 	} : event.exception;
 
 	const debugMeta = event.debug_meta ? {
@@ -522,43 +671,32 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 		...event.threads,
 		values: event.threads.values.map(thread => ({
 			...thread,
-			stacktrace: thread.stacktrace ? {
-				...thread.stacktrace,
-				frames: thread.stacktrace.frames?.map(frame => ({
-					...frame,
-					filename: frame.filename ? paradisNormalizeSentryFramePath(frame.filename) : frame.filename,
-					abs_path: frame.abs_path ? paradisNormalizeSentryFramePath(frame.abs_path) : frame.abs_path,
-					// Native frames name the binary here (`/Users/<name>/.local/bin/x`, `C:\Users\<name>\...`).
-					package: frame.package ? paradisNormalizeSentryFramePath(frame.package) : frame.package,
-					function: frame.function ? paradisSanitizeSentryText(frame.function) : frame.function,
-				})),
-			} : thread.stacktrace,
+			// A thread's name can be a worker's name chosen at runtime.
+			name: typeof thread.name === 'string' ? paradisSanitizeSentryText(thread.name) : thread.name,
+			stacktrace: paradisSanitizeStacktrace(thread.stacktrace),
 		})),
 	} : event.threads;
 
-	const sanitized = {
-		...event,
-		message: event.message ? paradisSanitizeSentryText(event.message) : event.message,
+	const sanitized: Record<string, unknown> = {
+		...Object.fromEntries(Object.entries(event).filter(([key]) => paradisEventFieldAllowList.has(key))),
+		message: event.message ? paradisRedactQuotedFreeText(paradisSanitizeSentryText(event.message)) : event.message,
 		logentry: event.logentry ? {
-			...event.logentry,
 			message: event.logentry.message ? paradisSanitizeSentryText(event.logentry.message) : event.logentry.message,
-			params: undefined,
 		} : event.logentry,
 		transaction: event.transaction ? paradisSanitizeSentryText(event.transaction) : event.transaction,
-		user: undefined,
-		request: undefined,
-		server_name: undefined,
+		// Tag keys are sanitized as well: a key is free text too (`para.` keys are fixed words).
 		tags: event.tags ? Object.fromEntries(Object.entries(event.tags).map(([key, value]) => [
-			key,
+			paradisSanitizeSentryText(key),
 			value === undefined ? value : paradisSanitizeSentryText(String(value)),
 		])) : event.tags,
 		extra: event.extra ? paradisSanitizeRecord(event.extra, isParadisSafeExtraKey) : event.extra,
 		// `para.` で始まる自前の context は残す。allow-list だけだと、まとまった診断情報
 		// （リレー接続の状態一式など）を送る手段が extra の平坦なキーしか無くなる。
 		// 値は既存の contexts と同じく unsafeObjectKeys の否定リストで濾す。
+		// `trace` の `data`（span の属性）だけは allow-list にする。自動計装の span は URL や DB の文を属性に載せる。
 		contexts: event.contexts ? Object.fromEntries(Object.entries(event.contexts)
 			.filter(([key]) => safeContextKeys.has(key) || key.startsWith('para.'))
-			.map(([key, value]) => [key, value ? paradisSanitizeRecord(value, isParadisSafeContextKey) : value])) : event.contexts,
+			.map(([key, value]) => [key, value ? paradisSanitizeContext(key, value) : value])) : event.contexts,
 		breadcrumbs: event.breadcrumbs?.filter(breadcrumb => breadcrumb.category?.startsWith('para.')).map(breadcrumb => ({
 			...breadcrumb,
 			message: breadcrumb.message ? paradisSanitizeSentryText(breadcrumb.message) : breadcrumb.message,
@@ -566,21 +704,147 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 		})),
 		exception,
 		threads,
+		stacktrace: paradisSanitizeStacktrace(event.stacktrace),
 		debug_meta: debugMeta,
+		// Child spans of a `para.` transaction: only our own spans (and the mobile app-start phases). The SDK's
+		// automatic spans (`http.client`, `db`, `ui`) describe requests by URL and are not needed for anything we measure.
+		spans: event.spans?.filter(span => typeof span.op === 'string' && (span.op.startsWith('para.') || span.op.startsWith('app.start'))).map(span => ({
+			...span,
+			description: typeof span.description === 'string' ? paradisSanitizeSentryText(span.description) : span.description,
+			data: span.data ? paradisSanitizeRecord(span.data, isParadisSafeSpanDataKey) : span.data,
+		})),
 	};
-
-	return sanitized as T;
+	return withoutUndefinedFields(sanitized) as T;
 }
 
-function paradisSanitizeUrl(rawUrl: string): string {
+function paradisSanitizeContext(key: string, value: Record<string, unknown>): Record<string, unknown> {
+	const sanitized = paradisSanitizeRecord(value, isParadisSafeContextKey);
+	// The device's own name (`<name>'s iPhone`, a computer name) names its owner; the boot time and the
+	// app's per-install hash are stable values that tie events of one machine together.
+	if (key === 'device') {
+		delete sanitized.name;
+		delete sanitized.boot_time;
+	}
+	if (key === 'app') {
+		delete sanitized.device_app_hash;
+	}
+	if (key === 'trace' && isRecord(value.data)) {
+		sanitized.data = paradisSanitizeRecord(value.data, isParadisSafeSpanDataKey);
+	}
+	return sanitized;
+}
+
+type IParadisSentryExceptionValue = NonNullable<NonNullable<IParadisSentryEvent['exception']>['values']>[number];
+
+function paradisSanitizeExceptionValue(value: IParadisSentryExceptionValue): IParadisSentryExceptionValue {
+	const { module: _module, ...rest } = value;
+	return withoutUndefinedFields({
+		...rest,
+		type: value.type ? paradisSanitizeSentryText(value.type) : value.type,
+		value: value.value ? paradisRedactQuotedFreeText(paradisSanitizeSentryText(value.value)) : value.value,
+		// `mechanism.data` carries handler details (the function name of an event listener, a URL for
+		// some browser mechanisms); only the fields that classify the capture are kept.
+		mechanism: value.mechanism ? Object.fromEntries(Object.entries(value.mechanism).filter(([key]) => paradisMechanismFields.has(key))) : value.mechanism,
+		stacktrace: paradisSanitizeStacktrace(value.stacktrace),
+	});
+}
+
+/** Leaves out the fields set to `undefined`, so a dropped field is absent rather than present and empty. */
+function withoutUndefinedFields<T extends object>(value: T): T {
+	return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
+}
+
+const paradisMechanismFields = new Set(['type', 'handled', 'synthetic', 'source', 'exception_id', 'parent_id', 'is_exception_group', 'meta']);
+
+function paradisSanitizeStacktrace<S extends { frames?: IParadisSentryFrame[] }>(stacktrace: S | undefined): S | undefined {
+	return stacktrace ? { ...stacktrace, frames: stacktrace.frames?.map(frame => paradisSanitizeFrame(frame)) } : stacktrace;
+}
+
+/**
+ * One stack frame. Local variables (`vars`) are always dropped. A frame outside the app's own files
+ * (a user's file, an extension) loses its source lines and its `module` name, which the SDK derives
+ * from the path.
+ */
+function paradisSanitizeFrame(frame: IParadisSentryFrame): IParadisSentryFrame {
+	const { vars: _vars, module: frameModule, pre_context: preContext, context_line: contextLine, post_context: postContext, ...rest } = frame;
+	const filename = frame.filename ? paradisNormalizeSentryFramePath(frame.filename) : frame.filename;
+	const absPath = frame.abs_path ? paradisNormalizeSentryFramePath(frame.abs_path) : frame.abs_path;
+	const isAppFrame = (filename ?? absPath ?? '').startsWith('app:///');
+	return withoutUndefinedFields({
+		...rest,
+		filename,
+		abs_path: absPath,
+		// Native frames name the binary here (`/Users/<name>/.local/bin/x`, `C:\Users\<name>\...`).
+		package: frame.package ? paradisNormalizeSentryFramePath(frame.package) : frame.package,
+		function: frame.function ? paradisSanitizeSentryText(frame.function) : frame.function,
+		...(isAppFrame ? { module: frameModule, pre_context: preContext, context_line: contextLine, post_context: postContext } : {}),
+	});
+}
+
+/**
+ * Public services Para Code itself talks to. Any other host is a site the user visited in the built-in
+ * browser, their own server or a relay they run, so it becomes `[host]`. A name under one of these
+ * (`acme.visualstudio.com`, an organization) is reduced to the service's own domain, except for the
+ * service endpoints listed in {@link paradisKnownExactHosts}.
+ */
+const paradisKnownUrlHosts = ['github.com', 'githubusercontent.com', 'paradis.ltd', 'open-vsx.org', 'openai.com', 'chatgpt.com', 'anthropic.com', 'claude.ai', 'sentry.io', 'aka.ms', 'microsoft.com', 'visualstudio.com', 'vscode-cdn.net', 'npmjs.org', 'npmjs.com', 'gitlab.com', 'bitbucket.org', 'dev.azure.com'];
+const paradisKnownExactHosts = new Set(['api.github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'codeload.github.com', 'api.openai.com', 'api.anthropic.com', 'updates.paradis.ltd', 'paracode-updates.paradis.ltd', 'marketplace.visualstudio.com', 'registry.npmjs.org']);
+
+function paradisIsLoopbackHost(hostname: string): boolean {
+	const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+	return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || paradisIsLoopbackAddress(host);
+}
+
+function paradisIsKnownUrlHost(hostname: string): boolean {
+	return paradisKnownHostName(hostname) !== undefined;
+}
+
+/** The name kept for a known service host (the host itself, or the service's domain), `undefined` for any other host. */
+function paradisKnownHostName(hostname: string): string | undefined {
+	const host = hostname.toLowerCase().replace(/\.$/, '');
+	if (paradisKnownExactHosts.has(host)) {
+		return host;
+	}
+	return paradisKnownUrlHosts.find(known => host === known || host.endsWith(`.${known}`));
+}
+
+/** A host name found in text: loopback stays, a known service keeps its domain, anything else becomes `[host]`. */
+function paradisRedactHostName(host: string): string {
+	return paradisIsLoopbackHost(host) ? host : paradisKnownHostName(host) ?? '[host]';
+}
+
+/**
+ * Keeps the scheme, and the host when it is loopback or a known service, of a URL of any scheme. The
+ * path goes too: it names repositories (`github.com/<owner>/<repo>`), pages the user visited and
+ * pairing ids (`/device/<id>/ws`). `app:///` URLs (a place inside the app) stay as they are; `file:`
+ * URLs keep the file name like other paths.
+ */
+function paradisSanitizeAnyUrl(rawUrl: string, scheme: string): string {
+	if (scheme === 'app') {
+		return rawUrl;
+	}
+	if (scheme === 'file') {
+		const path = rawUrl.replace(/^file:\/\/[^/]*/i, '');
+		return `file:///${(paradisShortenPath(decodeURIComponentSafe(path)) ?? path).replace(/^\/+/, '')}`;
+	}
+	if (scheme === 'ws' || scheme === 'wss') {
+		return '[WebSocket URL]';
+	}
 	try {
 		const url = new URL(rawUrl);
-		if (url.protocol === 'ws:' || url.protocol === 'wss:') {
-			return '[WebSocket URL]';
-		}
-		return `${url.protocol}//${url.host}${url.pathname}`;
+		const host = paradisIsLoopbackHost(url.hostname) ? url.host : paradisKnownHostName(url.hostname) ?? (url.hostname ? '[host]' : '');
+		const path = url.pathname === '' || url.pathname === '/' ? '' : '/\u2026';
+		return `${url.protocol}//${host}${path}`;
 	} catch {
-		return '[URL]';
+		return `${scheme}://[URL]`;
+	}
+}
+
+function decodeURIComponentSafe(value: string): string {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
 	}
 }
 

@@ -4,7 +4,7 @@ import * as Sentry from '@sentry/react-native';
 import type { ErrorEvent, Event } from '@sentry/react-native';
 import Constants from 'expo-constants';
 import { configureMobileDiagnosticReporter, configureMobileDiagnosticTagSetter, configureMobileTimingRecorder } from './mobileDiagnostics.js';
-import { sanitizeMobileSentryEvent, sanitizeMobileSentryText } from './sentryPrivacy.js';
+import { isMobileSimulatorEvent, sanitizeMobileSentryEvent, sanitizeMobileSentryText, type MobileSentryEvent } from './sentryPrivacy.js';
 import { mobileSentryRelease } from './sentryRelease.js';
 import { mobileSentryRuntime } from './sentryRuntime.js';
 
@@ -32,6 +32,9 @@ try {
 		}),
 		dist: Constants.nativeBuildVersion ?? undefined,
 		sendDefaultPii: false,
+		// Do not add `sentry-trace` / `baggage` headers to outgoing requests: they would hand our trace id,
+		// release and DSN public key to every server Para Code talks to (GitHub, the user's own servers).
+		tracePropagationTargets: [],
 		enableNativeCrashHandling: true,
 		enableNdk: true,
 		enableTombstone: true,
@@ -55,31 +58,30 @@ try {
 				data: breadcrumb.data ? sanitizeMobileSentryEvent({ extra: breadcrumb.data }).extra : breadcrumb.data,
 			};
 		},
-		// 戻り値は ErrorEvent（beforeSend の契約）。sanitize は Event を返すので、
-		// 入力の型情報を保ったまま加工結果を被せる（Event へ落とすと transaction 型を
-		// 含む union になり ErrorEvent に代入できない）。
+		// 戻り値は ErrorEvent（beforeSend の契約）。元のイベントを先に展開して加工結果を被せてはいけない。
+		// sanitize は送らない項目（user・request など）を消すので、被せると元の値が残る。
 		beforeSend: event => {
-			const classified = {
+			if (isMobileSimulatorEvent(event)) {
+				return null;
+			}
+			const classified = sanitizeMobileSentryEvent({
 				...event,
-				...sanitizeMobileSentryEvent({
-					...event,
-					tags: {
-						...event.tags,
-						'para.scope': event.tags?.['para.scope'] ?? 'owned',
-						'process.type': 'mobile',
-					},
-				}),
-			} as ErrorEvent;
+				tags: {
+					...event.tags,
+					'para.scope': event.tags?.['para.scope'] ?? 'owned',
+					'process.type': 'mobile',
+				},
+			} as unknown as MobileSentryEvent) as unknown as ErrorEvent;
 			return consumeMobileErrorQuota(classified) ? classified : null;
 		},
-		beforeSendTransaction: event => sanitizeMobileSentryEvent({
+		beforeSendTransaction: event => isMobileSimulatorEvent(event) ? null : sanitizeMobileSentryEvent({
 			...event,
 			tags: {
 				...event.tags,
 				'para.scope': 'owned',
 				'process.type': 'mobile',
 			},
-		}) as typeof event,
+		} as unknown as MobileSentryEvent) as unknown as typeof event,
 	});
 
 	Sentry.setTags({
