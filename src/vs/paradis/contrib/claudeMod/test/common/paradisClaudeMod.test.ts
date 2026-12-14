@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisAddClaudePluginDir, paradisClaudeDraftState, paradisClaudeManagedSettingsBlockMods, paradisClaudeModApprovalWaitMs, paradisClaudeModShipsFile, paradisSupportsClaudeDraftMod } from '../../common/paradisClaudeMod.js';
+import { paradisAddClaudePluginDir, paradisClaudeDraftState, paradisClaudeHoldsPromptsForDraft, paradisClaudeManagedSettingsBlockMods, paradisClaudeModApprovalWaitMs, paradisClaudeModShipsFile, paradisSupportsClaudeDraftMod } from '../../common/paradisClaudeMod.js';
 
 suite('ParadisClaudeMod (common)', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -41,6 +41,11 @@ suite('ParadisClaudeMod (common)', () => {
 			versions: [false, true, true, true, false, false],
 			states: ['unknown', 'empty', 'text', 'cut'],
 		});
+	});
+
+	test('knows the Claude Code versions that hold questions and permission prompts while the prompt box has an unsent message (2.1.339 and later)', () => {
+		assert.deepStrictEqual(['2.1.337', '2.1.338 (Claude Code)', '2.1.339', '2.1.346 (Claude Code)', '2.2.0', 'garbage', undefined].map(paradisClaudeHoldsPromptsForDraft),
+			[false, false, true, true, true, false, false]);
 	});
 
 	test('reads the approval wait in minutes, clamped to 0..60, 10 by default', () => {

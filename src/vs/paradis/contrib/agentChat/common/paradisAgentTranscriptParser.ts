@@ -1336,6 +1336,8 @@ export function parseClaudeLine(obj: Record<string, unknown>, signals: IParseSig
 		signals.model = model;
 	}
 	const usage = paradisClaudeMessageUsage(message, model);
+	// API に失敗した行（`API Error: 529 …`）。Claude Code は失敗を本文の text にし、行に `isApiErrorMessage: true` を付ける
+	const apiError = obj.isApiErrorMessage === true;
 	if (Array.isArray(content)) {
 		for (const block of content) {
 			const b = rec(block);
@@ -1345,7 +1347,7 @@ export function parseClaudeLine(obj: Record<string, unknown>, signals: IParseSig
 			if (b.type === 'text') {
 				const text = str(b.text) ?? '';
 				if (text.trim().length > 0) {
-					out.push({ role: 'assistant', kind: 'text', text: truncateText(text, TEXT_LIMIT), ts, ...(usage !== undefined ? { usage } : {}) });
+					out.push({ role: 'assistant', kind: 'text', text: truncateText(text, TEXT_LIMIT), ts, ...(usage !== undefined ? { usage } : {}), ...(apiError ? { isError: true } : {}) });
 				}
 			} else if (b.type === 'thinking') {
 				const text = str(b.thinking) ?? '';
