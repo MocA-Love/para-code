@@ -41,7 +41,7 @@ import { paradisAgentChatTimeLabel, paradisAgentChatUsageCacheDetail, paradisAge
 import { paradisAppendAgentLogoSvg } from './paradisAgentChatFace.js';
 import { paradisAgentDescriptor } from '../common/paradisAgentDescriptor.js';
 import { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
-import { IParadisAgentChatEditDiff, paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsFileWriteTool, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisNormalizeAgentToolText, paradisPathBasename, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry, ParadisAgentChatItem } from '../common/paradisAgentChatTimeline.js';
+import { IParadisAgentChatEditDiff, paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisFileWritePaths, paradisGroupAgentChatItems, paradisIsFailedToolResult, paradisIsFileWriteTool, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisIsSubagentToolItem, paradisNormalizeAgentToolText, paradisPathBasename, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry, ParadisAgentChatItem } from '../common/paradisAgentChatTimeline.js';
 import { paradisAgentChatButton } from './paradisAgentChatButton.js';
 import { IParadisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { IParadisCodexPendingQuestion, IParadisCodexPlanMenuOption, paradisCodexPendingQuestion, paradisCodexPlanMenuLabel } from '../common/paradisCodexChoiceKeys.js';
@@ -142,8 +142,17 @@ const IMAGE_CACHE_CHARS = 24 * 1024 * 1024;
 /** 取り寄せた全文を覚えておく上限（中継の保持と同じ件数・大きさ）。 */
 const FULL_TEXT_CACHE_ENTRIES = 40;
 const FULL_TEXT_CACHE_CHARS = 2 * 1024 * 1024;
+/** 閉じたまとまりの下に出す増減を覚えておく、ツールの呼び出しの数。 */
+const EDIT_COUNT_CACHE_ENTRIES = 500;
 /** 差分の全文を自動で取り寄せるのは、最後からこの数の行まで。 */
 const RECENT_ITEM_COUNT = 20;
+
+/** 閉じたまとまりの下に出す、書き換えたファイル 1 つ（増えた行・減った行は、入力の全文が読めたときだけ）。 */
+interface IParadisAgentChatFileChange {
+	readonly path: string;
+	readonly added?: number;
+	readonly removed?: number;
+}
 
 interface IRenderedItem {
 	readonly element: HTMLElement;
@@ -193,6 +202,8 @@ export class ParadisAgentChatView extends Disposable {
 	readonly onDidRequestTerminalForChoice = this._onDidRequestTerminalForChoice.event;
 
 	readonly element: HTMLElement;
+	/** 見出しの顔（エージェントのロゴ。作業中・あなたの番で動く）。Bot の会話では出さない（発言ごとに Bot の顔を出す）。 */
+	private readonly headerFace: HTMLElement;
 	private readonly headerAgent: HTMLElement;
 	private readonly headerModel: HTMLElement;
 	private readonly headerStatus: HTMLElement;
@@ -207,6 +218,14 @@ export class ParadisAgentChatView extends Disposable {
 	private readonly list: HTMLElement;
 	private readonly notice: HTMLElement;
 	private readonly liveElement: HTMLElement;
+	/** 入力欄の真上の、答えを待っているカードの置き場（{@link updateTray}）。 */
+	private readonly tray: HTMLElement;
+	private readonly trayHeader: HTMLElement;
+	/** 会話の中の、待っている許可・質問のカード（会話の元の位置には 1 行の印だけを残す）。 */
+	private readonly trayPending: HTMLElement;
+	private readonly trayRendered = new Map<string, IRenderedItem>();
+	/** 前に見た台帳のカードの画面の上の位置（動いたらボタンを少しの間効かせない）。 */
+	private ledgerTop: number | undefined;
 	private readonly fallbackCard: HTMLElement;
 	/** 吹き出しで扱えない画面（Codex の選択画面）が出ている間の、入力欄の上の帯。 */
 	private readonly terminalBand: HTMLElement;
@@ -256,6 +275,8 @@ export class ParadisAgentChatView extends Disposable {
 	/** 描いた単位の、開閉の行（作り直したときにフォーカスを移す先）。 */
 	private readonly toggleRows = new WeakMap<HTMLElement, HTMLButtonElement>();
 	private readonly expanded = new Set<string>();
+	/** ファイルを書き換えたツールの、ファイルごとの増えた行・減った行（閉じたまとまりの下に出す）。鍵は fullTextKey。 */
+	private readonly editCounts = new Map<string, readonly IParadisAgentChatFileChange[]>();
 	private readonly fullTexts = new Map<string, string>();
 	private fullTextChars = 0;
 	private readonly pendingFullTexts = new Set<string>();
@@ -319,6 +340,10 @@ export class ParadisAgentChatView extends Disposable {
 				item.store.dispose();
 			}
 			this.rendered.clear();
+			for (const item of this.trayRendered.values()) {
+				item.store.dispose();
+			}
+			this.trayRendered.clear();
 		}));
 		// 本文をクリックしたときもエディタグループへフォーカスが移るよう、フォーカスを受けられるようにする
 		// （受けられないと、分割した隣のグループのシェルにフォーカスが残り、打った文字がそちらへ入る）。
@@ -348,6 +373,9 @@ export class ParadisAgentChatView extends Disposable {
 		this._register(addDisposableListener(this.element, EventType.DROP, (e: DragEvent) => this.onDrop(e)));
 
 		const header = append(this.element, $('.paradis-agent-chat-header'));
+		this.headerFace = append(header, $('span.paradis-agent-chat-header-face'));
+		this.headerFace.setAttribute('aria-hidden', 'true');
+		this.headerFace.style.display = 'none';
 		this.headerAgent = append(header, $('span.paradis-agent-chat-header-agent'));
 		this.headerModel = append(header, $('span.paradis-agent-chat-header-model'));
 		this.headerStatus = append(header, $('span.paradis-agent-chat-header-status'));
@@ -367,9 +395,6 @@ export class ParadisAgentChatView extends Disposable {
 		this.list.setAttribute('role', 'log');
 		this.list.setAttribute('aria-live', 'polite');
 		this.notice = append(this.list, $('.paradis-agent-chat-notice'));
-		this.fallbackCard = append(this.scroller, $('.paradis-agent-chat-list.paradis-agent-chat-fallback'));
-		this.asyncCard = append(this.scroller, $('.paradis-agent-chat-list.paradis-agent-chat-async'));
-		this.ledgerCard = append(this.scroller, $('.paradis-agent-chat-list.paradis-agent-chat-ledger'));
 		if (host.humanAsk !== undefined) {
 			this._register(host.humanAsk.onDidChange(() => this.renderScheduler.schedule()));
 		}
@@ -398,9 +423,23 @@ export class ParadisAgentChatView extends Disposable {
 			} else if (this.scroller.scrollTop === 0 && this.lastScrollTop > 0) {
 				this.scroller.scrollTop = this.lastScrollTop;
 			}
+			// 会話の欄の高さが変わった＝トレイの下の帯や入力欄が伸び縮みした。台帳のカードが動いたかを見る
+			this.checkLedgerShift();
 		});
 		resizeObserver.observe(this.scroller);
 		this._register(toDisposable(() => resizeObserver.disconnect()));
+
+		// 答えを待っているもの（許可・質問・会話に無い承認・Codex の非同期の質問・ボードと Bot の問い）は、会話の途中や
+		// 末尾に散らさず、入力欄の真上の 1 か所にまとめる（Q704 の決め 4）。会話のどこを読んでいても見える。
+		this.tray = append(this.element, $('.paradis-agent-chat-tray'));
+		this.tray.setAttribute('role', 'region');
+		this.tray.setAttribute('aria-label', localize('paradisAgentChat.trayAria', "あなたの番"));
+		this.tray.style.display = 'none';
+		this.trayHeader = append(this.tray, $('.paradis-agent-chat-tray-header'));
+		this.trayPending = append(this.tray, $('.paradis-agent-chat-tray-section.paradis-agent-chat-pending'));
+		this.fallbackCard = append(this.tray, $('.paradis-agent-chat-tray-section.paradis-agent-chat-fallback'));
+		this.asyncCard = append(this.tray, $('.paradis-agent-chat-tray-section.paradis-agent-chat-async'));
+		this.ledgerCard = append(this.tray, $('.paradis-agent-chat-tray-section.paradis-agent-chat-ledger'));
 
 		this.terminalBand = append(this.element, $('.paradis-agent-chat-terminal-band'));
 		this.terminalBand.setAttribute('role', 'status');
@@ -599,8 +638,10 @@ export class ParadisAgentChatView extends Disposable {
 			item.element.remove();
 		}
 		this.rendered.clear();
+		this.clearTrayPending();
 		this.renderedEpoch = undefined;
 		this.expanded.clear();
+		this.editCounts.clear();
 		this.fullTexts.clear();
 		this.fullTextChars = 0;
 		this.missingFullTexts.clear();
@@ -615,6 +656,7 @@ export class ParadisAgentChatView extends Disposable {
 		clearNode(this.liveElement);
 		this.fallbackStore.clear();
 		clearNode(this.fallbackCard);
+		this.fallbackCard.dataset.signature = '';
 		this.asyncStore.clear();
 		clearNode(this.asyncCard);
 		this.asyncCard.dataset.signature = '';
@@ -625,12 +667,8 @@ export class ParadisAgentChatView extends Disposable {
 	}
 
 	private scrollToBottom(): void {
-		const before = this.scroller.scrollTop;
+		// 台帳のカードはトレイ（スクロールの外）にあるので、会話のスクロールでは動かない。動くのはトレイの並びが変わったときだけ（updateTray）
 		this.scroller.scrollTop = this.scroller.scrollHeight;
-		// 台帳のカードが自動のスクロールで動いた。押そうとしていた所に別のボタンが来るので、少しの間効かせない
-		if (this.scroller.scrollTop !== before && this.ledgerCard.childElementCount > 0) {
-			this.ledgerGuardUntil = Date.now() + PARADIS_AGENT_CHAT_LEDGER_SHIFT_GUARD_MS;
-		}
 		this.stickToBottom = true;
 		this.jumpButton.classList.remove('visible');
 	}
@@ -643,6 +681,9 @@ export class ParadisAgentChatView extends Disposable {
 		}
 		const follow = this.stickToBottom;
 		const state = this.session.state;
+		this.element.classList.toggle('plain-replies', this.plainReplies());
+		// トレイのカードは見えている所で組む（台帳のカードは描いた後に高さを測って、はみ出すならモーダルへ回す）。空なら updateTray が隠す
+		this.tray.style.display = '';
 		this.renderHeader(state);
 		if (state === undefined) {
 			this.renderEmpty(this.session.loaded);
@@ -653,6 +694,7 @@ export class ParadisAgentChatView extends Disposable {
 		this.renderFallbackApproval(state);
 		this.renderAsyncQuestions(state);
 		this.renderLedgerAsks(state);
+		const trayCards = this.updateTray();
 		if (this.panelAskWhenLoaded && state !== undefined) {
 			this.askPanel();
 		}
@@ -666,7 +708,10 @@ export class ParadisAgentChatView extends Disposable {
 		const answeredHere = interaction?.kind === 'approval' && this.approvalStates.get(interaction.id)?.sent === true;
 		const readOnly = this.host.readOnly === true;
 		const codexQuestion = !readOnly && state?.agent === 'codex' && paradisPendingCodexQuestion(state.messages) !== undefined;
-		this.composer.setBlockedReason(state === undefined
+		// 見出しの顔: あなたの番（入力欄の真上のカード・Codex の質問・ターミナルで選ぶ画面）なら「?」、作業中なら点
+		const yourTurn = trayCards > 0 || codexQuestion || (!readOnly && state?.interaction !== null && state?.interaction !== undefined);
+		this.renderHeaderFace(state, yourTurn ? 'ask' : state?.busy === true ? 'work' : 'idle');
+		const otherReason = state === undefined
 			? this.noSessionBlockedReason()
 			: state.agentExited && !readOnly
 				? localize('paradisAgentChat.blockedExited', "エージェントは終了しました。ターミナルに戻って確かめてください")
@@ -676,13 +721,17 @@ export class ParadisAgentChatView extends Disposable {
 						? localize('paradisAgentChat.blockedChoiceMenu', "ターミナルで選んでから送ってください")
 						: this.panelShown
 							? localize('paradisAgentChat.blockedPanel', "ターミナルで開いている画面を閉じてから送ってください")
-							: answeredHere
-								? undefined
-								: state.interaction?.kind === 'question'
-									? localize('paradisAgentChat.blockedQuestion', "質問に答えてから送ってください")
-									: state.interaction?.kind === 'approval'
-										? localize('paradisAgentChat.blockedApproval', "許可の確認に答えてから送ってください")
-										: undefined);
+							: undefined;
+		const cardReason = otherReason !== undefined || state === undefined || answeredHere
+			? undefined
+			: state.interaction?.kind === 'question'
+				? localize('paradisAgentChat.blockedQuestion', "質問に答えてから送ってください")
+				: state.interaction?.kind === 'approval'
+					? localize('paradisAgentChat.blockedApproval', "許可の確認に答えてから送ってください")
+					: undefined;
+		// 質問・許可のカードがトレイ（入力欄の真上）に出ていれば、入力欄の上の一文は重ねて出さない（送れないことは変わらない）
+		// 台帳・Codex の非同期の質問のカードは、この質問・許可に答えるカードではないので数えない
+		this.composer.setBlockedReason(otherReason ?? cardReason, cardReason !== undefined && (this.trayRendered.size > 0 || this.fallbackCard.childElementCount > 0));
 		// 送れなかった理由は、会話の状態が変わったら消す（次に送るまで残ると、今も送れないように読める）。
 		const stateSignature = state === undefined ? '' : `${state.epoch}:${state.rev}:${state.interaction?.id ?? ''}:${state.busy}`;
 		if (this.errorStateSignature !== undefined && this.errorStateSignature !== stateSignature) {
@@ -708,6 +757,42 @@ export class ParadisAgentChatView extends Disposable {
 		this.headerStatus.classList.toggle('busy', header.busy);
 	}
 
+	/**
+	 * 見出しの顔（Q704 の決め 3）。返事ごとの顔の代わりに、エージェントのロゴを見出しに 1 つだけ置き、作業中は点が動き、
+	 * あなたの番（許可・質問）は「?」が跳ねる。Bot の会話は発言ごとの Bot の顔のままにするので出さない。
+	 */
+	private renderHeaderFace(state: IParadisAgentChatState | undefined, mood: 'ask' | 'work' | 'idle'): void {
+		const show = state !== undefined && this.plainReplies();
+		this.headerFace.style.display = show ? '' : 'none';
+		if (!show) {
+			return;
+		}
+		if (this.headerFace.dataset.agent !== state.agent || this.headerFace.dataset.mood !== mood) {
+			this.headerFace.dataset.agent = state.agent;
+			this.headerFace.dataset.mood = mood;
+			clearNode(this.headerFace);
+			const logo = paradisAgentDescriptor(state.agent)?.logo;
+			const disc = append(this.headerFace, $('span.paradis-agent-chat-header-face-logo'));
+			if (logo !== undefined) {
+				disc.classList.add(logo);
+				paradisAppendAgentLogoSvg(disc, logo);
+			} else {
+				disc.appendChild(renderIcon(Codicon.robot));
+			}
+			if (mood === 'work') {
+				const dots = append(this.headerFace, $('span.paradis-agent-chat-header-face-dots'));
+				dots.append($('i'), $('i'), $('i'));
+			} else if (mood === 'ask') {
+				append(this.headerFace, $('span.paradis-agent-chat-header-face-ask')).textContent = '?';
+			}
+		}
+	}
+
+	/** 返事を地の文にし、顔を見出しに 1 つだけ置く形か（Q704 案 A）。Bot の会話は吹き出しと発言ごとの顔のまま（決め 7）。 */
+	private plainReplies(): boolean {
+		return this.persona() === undefined;
+	}
+
 	/** 見出しを畳む（見出しの知らせは呼ぶ側が headerState で出す。Bot のタブの帯と 2 段にしないため）。 */
 	setHeaderHidden(hidden: boolean): void {
 		this.element.classList.toggle('header-hidden', hidden);
@@ -719,6 +804,7 @@ export class ParadisAgentChatView extends Disposable {
 			item.element.remove();
 		}
 		this.rendered.clear();
+		this.clearTrayPending();
 		// 呼ぶ側の案内（Bot の会話のペインの「起こしています…」など）があれば、それを出す
 		this.notice.textContent = this.guide()?.notice ?? (loaded
 			? localize('paradisAgentChat.empty', "このターミナルのエージェントの会話が見つかりません。エージェントが会話を始めると、ここに表示されます。")
@@ -740,6 +826,8 @@ export class ParadisAgentChatView extends Disposable {
 				rendered.element.remove();
 			}
 			this.rendered.clear();
+			this.clearTrayPending();
+			this.editCounts.clear();
 			this.renderedEpoch = state.epoch;
 			// 前の会話のまとまりの開いた状態は、もう使わない。
 			for (const key of [...this.openGroups]) {
@@ -784,9 +872,18 @@ export class ParadisAgentChatView extends Disposable {
 			pendingCodexQuestion: state.agent === 'codex' ? paradisPendingCodexQuestion(state.messages) : undefined,
 			expanded: this.expanded,
 			collapseSteps,
+			subagentCards: this.plainReplies(),
 		});
+		const waiting: ParadisAgentChatItem[] = [];
 		for (const entry of entries) {
 			if (entry.kind === 'item') {
+				if (paradisIsPendingApprovalItem(entry.item, state.interaction) || paradisIsPendingQuestionItem(entry.item, state.interaction)) {
+					// 答えを待っているカードはトレイへ出し、会話の元の位置には 1 行の印だけを残す
+					const item = entry.item;
+					waiting.push(item);
+					place(`${item.key}:waiting`, `waiting:${item.kind}`, () => this.renderWaitingMark(item.kind === 'questions'));
+					continue;
+				}
 				place(entry.item.key, this.itemSignature(entry.item, state.interaction, false), store => this.renderItem(entry.item, state, store));
 				continue;
 			}
@@ -810,6 +907,91 @@ export class ParadisAgentChatView extends Disposable {
 				this.rendered.delete(key);
 			}
 		}
+		this.renderTrayPending(waiting, state);
+	}
+
+	/** 会話の中で、答えを待っているカードがあった位置に残す 1 行（カードはトレイにある）。 */
+	private renderWaitingMark(question: boolean): HTMLElement {
+		const mark = $('.paradis-agent-chat-waiting-mark');
+		mark.setAttribute('role', 'note');
+		mark.append(renderIcon(question ? Codicon.question : Codicon.shield), $('span', undefined, question
+			? localize('paradisAgentChat.waitingQuestionMark', "質問に答えてください。入力欄の上のカードで答えられます")
+			: localize('paradisAgentChat.waitingApprovalMark', "許可を待っています。入力欄の上のカードで答えてください")));
+		return mark;
+	}
+
+	/**
+	 * 待っている許可・質問のカードをトレイに描く。描き直しは指紋が変わったものだけにする（「その他」に打っている途中の
+	 * フォーカスと変換を、ほかの描き直しで切らないため）。
+	 */
+	private renderTrayPending(items: readonly ParadisAgentChatItem[], state: IParadisAgentChatState): void {
+		const seen = new Set<string>();
+		let previous: HTMLElement | undefined;
+		for (const item of items) {
+			seen.add(item.key);
+			const signature = this.itemSignature(item, state.interaction, false);
+			let rendered = this.trayRendered.get(item.key);
+			if (rendered === undefined || rendered.signature !== signature) {
+				const store = new DisposableStore();
+				const element = this.renderItem(item, state, store);
+				if (rendered !== undefined) {
+					rendered.element.replaceWith(element);
+					rendered.store.dispose();
+				}
+				rendered = { element, signature, store };
+				this.trayRendered.set(item.key, rendered);
+			}
+			if (previous === undefined ? this.trayPending.firstChild !== rendered.element : previous.nextSibling !== rendered.element) {
+				if (previous === undefined) {
+					this.trayPending.prepend(rendered.element);
+				} else {
+					previous.after(rendered.element);
+				}
+			}
+			previous = rendered.element;
+		}
+		for (const [key, rendered] of [...this.trayRendered]) {
+			if (!seen.has(key)) {
+				rendered.store.dispose();
+				rendered.element.remove();
+				this.trayRendered.delete(key);
+			}
+		}
+	}
+
+	private clearTrayPending(): void {
+		for (const rendered of this.trayRendered.values()) {
+			rendered.store.dispose();
+			rendered.element.remove();
+		}
+		this.trayRendered.clear();
+	}
+
+	/** トレイを出す・隠す。見出しに待っているカードの数を出す。返り値はトレイのカードの数。 */
+	private updateTray(): number {
+		const count = [this.trayPending, this.fallbackCard, this.asyncCard, this.ledgerCard].reduce((sum, section) => sum + section.childElementCount, 0);
+		this.tray.style.display = count > 0 ? '' : 'none';
+		clearNode(this.trayHeader);
+		if (count > 0) {
+			this.trayHeader.append(renderIcon(Codicon.bell), $('span.paradis-agent-chat-tray-title', undefined, localize('paradisAgentChat.trayTitle', "あなたの番")));
+			const badge = append(this.trayHeader, $('span.paradis-agent-chat-tray-count'));
+			badge.textContent = String(count);
+			badge.setAttribute('aria-label', localize('paradisAgentChat.trayCount', "待っているもの {0} 件", count));
+		}
+		this.checkLedgerShift();
+		return count;
+	}
+
+	/**
+	 * 台帳のカードが画面の上で動いたら（上のカードの出入り、下の帯や入力欄の伸び縮み）、押そうとしていた所に別のボタンが
+	 * 来るので、少しの間ボタンを効かせない（受信箱と同じ守り）。会話のスクロールでは動かない（トレイはスクロールの外）。
+	 */
+	private checkLedgerShift(): void {
+		const top = this.ledgerCard.childElementCount > 0 && this.visible ? this.ledgerCard.getBoundingClientRect().top : undefined;
+		if (top !== undefined && this.ledgerTop !== undefined && Math.abs(top - this.ledgerTop) > 1) {
+			this.ledgerGuardUntil = Math.max(this.ledgerGuardUntil, Date.now() + PARADIS_AGENT_CHAT_LEDGER_SHIFT_GUARD_MS);
+		}
+		this.ledgerTop = top;
 	}
 
 	/** 描き直しが要るかを決める指紋。`grouped` はまとまりの中に描くか（字下げが変わる）。 */
@@ -825,16 +1007,16 @@ export class ParadisAgentChatView extends Disposable {
 				const key = item.use !== undefined ? this.fullTextKey(item.use.rev) : '';
 				// 結果の全文（「全文を読み込む」）も、読み込めたら描き直す
 				const resultKey = item.result !== undefined ? this.fullTextKey(item.result.rev) : '';
-				return JSON.stringify([item.kind, item.use?.rev, item.result?.rev, expanded, this.expanded.has(`${item.key}:diff`), this.expanded.has(`${item.key}:load`), this.recentKeys.has(item.key), this.fullTexts.has(key), this.missingFullTexts.has(key), this.pendingFullTexts.has(key), this.fullTexts.has(resultKey), this.missingFullTexts.has(resultKey), this.pendingFullTexts.has(resultKey), this.imageSignature(item.result)]);
+				return JSON.stringify([item.kind, item.use?.rev, item.result?.rev, expanded, this.expanded.has(`${item.key}:diff`), this.expanded.has(`${item.key}:load`), this.recentKeys.has(item.key), this.fullTexts.has(key), this.missingFullTexts.has(key), this.pendingFullTexts.has(key), this.fullTexts.has(resultKey), this.missingFullTexts.has(resultKey), this.pendingFullTexts.has(resultKey), this.imageSignature(item.result), this.plainReplies()]);
 			}
 			case 'questions': {
 				// 自由入力の文字は指紋に入れない（打つたびにカードを作り直すと、入力欄のフォーカスが外れる）。
 				const draft = this.questionDrafts.get(item.group);
 				const draftSignature = draft === undefined ? undefined : [draft.step, draft.sending, draft.sent, draft.error, draft.answers.map(answer => answer === undefined ? '' : answer.kind === 'option' ? `o${answer.index}` : answer.kind === 'multi' ? `m${answer.indices.join(',')}` : 't')];
-				return JSON.stringify([item.kind, item.questions.map(question => question.rev), item.answered, item.answer, paradisIsPendingQuestionItem(item, interaction), draftSignature]);
+				return JSON.stringify([item.kind, item.questions.map(question => question.rev), item.answered, item.answer, paradisIsPendingQuestionItem(item, interaction), draftSignature, this.plainReplies()]);
 			}
 			case 'approval':
-				return JSON.stringify([item.kind, item.message.rev, paradisIsPendingApprovalItem(item, interaction), interaction?.kind === 'approval' ? interaction.choices : undefined, this.approvalStates.get(item.message.toolUseId ?? '')]);
+				return JSON.stringify([item.kind, item.message.rev, item.message.toolUseId, paradisIsPendingApprovalItem(item, interaction), interaction?.kind === 'approval' ? interaction.choices : undefined, this.approvalStates.get(item.message.toolUseId ?? '')]);
 			default:
 				// 持ち主の顔が付いた・外れたときは、ロゴの顔と替えるので描き直す（様子の変化は redrawPersonaFaces が顔だけ描き直す）
 				return JSON.stringify([item.kind, item.message.rev, expanded, this.imageSignature(item.message), this.promptLabel(item), item.kind === 'assistant' && this.persona() !== undefined]);
@@ -884,11 +1066,19 @@ export class ParadisAgentChatView extends Disposable {
 					append(notice, $('span.paradis-agent-chat-system-text')).textContent = item.message.noticeSource === 'compact-summary' ? `${text}\n${item.message.text}` : text;
 					return notice;
 				}
+				if (item.message.isError === true) {
+					return this.renderErrorRow(item.message, store);
+				}
 				const { element, column, bubble } = this.renderAgentMessage(state);
 				const body = append(bubble, $('.paradis-agent-chat-markdown'));
 				const rendered = store.add(this.renderMarkdown(item.message.text, false));
 				body.appendChild(rendered.element);
 				this.appendImages(column, item.message, state, store);
+				if (this.plainReplies()) {
+					// 時刻はユーザーの発言にだけ出し、返事の時刻と使用量はホバーで見せる（Q704 の決め 5）
+					this.setupMessageHover(bubble, item.message, store);
+					return element;
+				}
 				this.appendTime(column, item.message.ts);
 				if (item.message.usage !== undefined) {
 					// 費用は出さない（手元に単価の表を持たない。使用量の画面の ccusage は外のツールが値段を付ける）
@@ -922,6 +1112,13 @@ export class ParadisAgentChatView extends Disposable {
 	 * 生成中の返答も同じ形で描き、確定したときに形が跳ねないようにする。
 	 */
 	private renderAgentMessage(state: IParadisAgentChatState | undefined, live = false): { element: HTMLElement; column: HTMLElement; bubble: HTMLElement } {
+		if (this.plainReplies()) {
+			// 返事は地の文（顔は見出しに 1 つ）。生成中の返答も同じ形で描き、確定したときに形が跳ねないようにする
+			const element = $('.paradis-agent-chat-message.assistant.plain');
+			const column = append(element, $('.paradis-agent-chat-message-column'));
+			const bubble = append(column, $('.paradis-agent-chat-reply'));
+			return { element, column, bubble };
+		}
 		const element = $('.paradis-agent-chat-message.assistant');
 		const face = append(element, $('.paradis-agent-chat-face'));
 		face.setAttribute('aria-hidden', 'true');
@@ -952,6 +1149,42 @@ export class ParadisAgentChatView extends Disposable {
 		const column = append(element, $('.paradis-agent-chat-message-column'));
 		const bubble = append(column, $('.paradis-agent-chat-bubble'));
 		return { element, column, bubble };
+	}
+
+	/**
+	 * エージェントが止まったエラー（Claude Code の API Error、Codex のターンの失敗、Antigravity CLI のエラー）。普通の返事の
+	 * 吹き出しと分け、専用の色の枠の行にする（Q705）。赤は許可・質問、黄は注意に使っているので、枠とアイコンは橙（テーマの
+	 * charts.orange）にし、文は普段の文字の色で読めるようにする。本文は届いたままの文（コードの言い換えはしない）。
+	 */
+	private renderErrorRow(message: IParadisAgentChatMessage, store: DisposableStore): HTMLElement {
+		const element = $('.paradis-agent-chat-error');
+		element.setAttribute('role', 'note');
+		const title = append(element, $('.paradis-agent-chat-error-title'));
+		title.append(renderIcon(Codicon.error), $('span', undefined, localize('paradisAgentChat.errorTitle', "エラーで止まりました")));
+		if (this.plainReplies()) {
+			this.setupMessageHover(element, message, store);
+		} else {
+			this.appendTime(title, message.ts);
+		}
+		append(element, $('.paradis-agent-chat-error-detail')).textContent = message.text;
+		return element;
+	}
+
+	/** 返事の時刻と使用量（モデル / 入力 · キャッシュ · 出力、キャッシュの内訳）をホバーで見せる。どちらも無ければ何もしない。 */
+	private setupMessageHover(target: HTMLElement, message: IParadisAgentChatMessage, store: DisposableStore): void {
+		const lines: string[] = [];
+		if (message.ts !== undefined) {
+			lines.push(paradisAgentChatTimeLabel(message.ts, Date.now()));
+		}
+		if (message.usage !== undefined) {
+			// 費用は出さない（手元に単価の表を持たない。使用量の画面の ccusage は外のツールが値段を付ける）
+			lines.push(paradisAgentChatUsageLabel(message.usage), paradisAgentChatUsageCacheDetail(message.usage));
+		}
+		if (lines.length > 0) {
+			store.add(this.hoverService.setupDelayedHover(target, { content: lines.join('\n') }));
+			// ホバーの届かない読み上げにも、時刻と使用量を添える
+			target.setAttribute('aria-description', lines.join(', '));
+		}
 	}
 
 	private persona(): IParadisAgentChatPersona | undefined {
@@ -1070,7 +1303,65 @@ export class ParadisAgentChatView extends Disposable {
 	}
 
 	private groupSignature(entry: Extract<ParadisAgentChatEntry, { kind: 'group' }>, open: boolean): string {
-		return JSON.stringify(['group', open, entry.running, entry.items.map(item => item.kind === 'tool' ? `${item.key}:${item.result?.rev ?? ''}` : item.key)]);
+		// 地の文の形では、閉じた見出しの下に書き換えたファイルを出す。切り詰められた入力の全文が届いたら、増減を出し直す
+		const plain = this.plainReplies();
+		return JSON.stringify(['group', open, plain, entry.running, entry.items.map(item => item.kind === 'tool'
+			? `${item.key}:${item.result?.rev ?? ''}:${plain && item.use?.truncated === true && this.fullTexts.has(this.fullTextKey(item.use.rev)) ? 'full' : ''}`
+			: item.key)]);
+	}
+
+	/**
+	 * まとまりの中で、成功した変更が書き換えたファイル（出てきた順、同じファイルは増減を足す）。増減は入力から作る差分で
+	 * 数え、ツールごとに覚えておく（作業中は最後のまとまりの見出しをツールごとに作り直すため）。入力が切り詰められて
+	 * いて全文が無ければ、ファイル名だけにする（最近の行なら全文を取り寄せる）。
+	 */
+	private groupFileChanges(items: readonly ParadisAgentChatItem[]): IParadisAgentChatFileChange[] {
+		const byPath = new Map<string, { added?: number; removed?: number }>();
+		for (const item of items) {
+			if (item.kind !== 'tool' || item.use === undefined || item.result === undefined || paradisIsFailedToolResult(item.result) || !(paradisIsFileWriteTool(item.use) || item.use.tool === 'NotebookEdit')) {
+				continue;
+			}
+			const use = item.use;
+			const key = this.fullTextKey(use.rev);
+			let changes = this.editCounts.get(key);
+			if (changes === undefined) {
+				const text = use.truncated ? (this.recentKeys.has(item.key) ? this.fullTextOf(use) : this.fullTexts.get(key)) : use.text;
+				// 取り寄せた全文は元の形（OpenCode・Antigravity CLI の引数の名前）なので、行と同じく Claude Code の形に読み替える
+				const diff = text !== undefined ? paradisAgentChatEditDiff(use.tool, paradisNormalizeAgentToolText(use, text)) : undefined;
+				if (diff !== undefined) {
+					changes = diff.files.map(file => ({ path: file.path, added: file.rows.filter(row => row.kind === 'add').length, removed: file.rows.filter(row => row.kind === 'del').length }));
+					this.rememberEditCounts(key, changes);
+				} else {
+					// 全文がまだ無い（覚えない。届いたら数え直す）か、差分を作れない入力
+					changes = paradisFileWritePaths(use).map(path => ({ path }));
+					if (text !== undefined) {
+						this.rememberEditCounts(key, changes);
+					}
+				}
+			}
+			for (const change of changes) {
+				const known = byPath.get(change.path);
+				if (known === undefined) {
+					byPath.set(change.path, { added: change.added, removed: change.removed });
+				} else if (known.added !== undefined && change.added !== undefined) {
+					known.added += change.added;
+					known.removed = (known.removed ?? 0) + (change.removed ?? 0);
+				} else {
+					known.added = undefined;
+					known.removed = undefined;
+				}
+			}
+		}
+		return [...byPath].map(([path, counts]) => ({ path, ...counts }));
+	}
+
+	/** ツールごとの増減を覚える。長い会話で溜まり続けないよう、古いものから捨てる。 */
+	private rememberEditCounts(key: string, changes: readonly IParadisAgentChatFileChange[]): void {
+		this.editCounts.delete(key);
+		this.editCounts.set(key, changes);
+		while (this.editCounts.size > EDIT_COUNT_CACHE_ENTRIES) {
+			this.editCounts.delete(this.editCounts.keys().next().value!);
+		}
 	}
 
 	/** まとまりの見出しの1行（押すと開閉する）。 */
@@ -1096,9 +1387,16 @@ export class ParadisAgentChatView extends Disposable {
 		}
 		row.setAttribute('aria-label', aria.join(localize('paradisAgentChat.groupAriaSeparator', "、")));
 		row.append(renderIcon(open ? Codicon.chevronDown : Codicon.chevronRight));
-		append(row, $('span.paradis-agent-chat-group-count')).textContent = localize('paradisAgentChat.groupSteps', "{0} 手順", summary.count);
-		append(row, $('span.paradis-agent-chat-group-names')).textContent = summary.names.join(', ');
-		if (summary.files.length > 0) {
+		const plain = this.plainReplies();
+		if (plain) {
+			// モバイルと同じ「6× Bash, Read, Edit」の 1 行（Q704 案 A）
+			append(row, $('span.paradis-agent-chat-group-count.run')).textContent = localize('paradisAgentChat.groupRunCount', "{0}×", summary.count);
+			append(row, $('span.paradis-agent-chat-group-names.run')).textContent = summary.names.join(', ');
+		} else {
+			append(row, $('span.paradis-agent-chat-group-count')).textContent = localize('paradisAgentChat.groupSteps', "{0} 手順", summary.count);
+			append(row, $('span.paradis-agent-chat-group-names')).textContent = summary.names.join(', ');
+		}
+		if (summary.files.length > 0 && !plain) {
 			// ファイル名は3件まで出し、それより多ければ2件と残りの件数にする。すべてのパスはホバーで見せる。
 			const shown = summary.files.length <= 3 ? summary.files : summary.files.slice(0, 2);
 			const names = shown.map(path => paradisPathBasename(path)).join(', ');
@@ -1116,6 +1414,20 @@ export class ParadisAgentChatView extends Disposable {
 			// 実行中のツールは閉じた見出しの下に出さないので、見出しで知らせる。
 			const running = append(row, $('span.paradis-agent-chat-group-meta.paradis-agent-chat-group-running'));
 			running.append(renderIcon(ThemeIcon.modify(Codicon.loading, 'spin')), $('span', undefined, localize('paradisAgentChat.groupRunning', "実行中")));
+		}
+		if (plain && !open) {
+			// 何を変えたかは閉じたままでも見せる（Q704 の決め 6）。ファイル名と +3 −1。全部のパスはホバーで
+			for (const change of this.groupFileChanges(entry.items)) {
+				const line = append(element, $('.paradis-agent-chat-group-file'));
+				line.appendChild(renderIcon(Codicon.edit));
+				// 末尾（ファイル名）が見えるよう右から省略する（差分カードの見出しと同じ）
+				append(line, $('span.paradis-agent-chat-group-file-path')).textContent = `\u200E${change.path}\u200E`;
+				if (change.added !== undefined && change.removed !== undefined) {
+					append(line, $('span.paradis-agent-chat-diff-added')).textContent = `+${change.added}`;
+					append(line, $('span.paradis-agent-chat-diff-removed')).textContent = `−${change.removed}`;
+				}
+				store.add(this.hoverService.setupDelayedHover(line, { content: change.path }));
+			}
 		}
 		store.add(addDisposableListener(row, EventType.CLICK, () => this.toggleGroup(entry, open)));
 		// ツリーと同じく、→ で開き ← で畳む（Enter / Space はボタンとして開閉する）。
@@ -1207,6 +1519,9 @@ export class ParadisAgentChatView extends Disposable {
 	}
 
 	private renderTool(item: Extract<ParadisAgentChatItem, { kind: 'tool' }>, state: IParadisAgentChatState, store: DisposableStore): HTMLElement {
+		if (item.use !== undefined && paradisIsSubagentToolItem(item) && this.plainReplies()) {
+			return this.renderSubagent(item, item.use, state, store);
+		}
 		const summary = paradisDescribeAgentChatTool(item.use, item.result);
 		const element = $('.paradis-agent-chat-step.tool');
 		element.classList.add(summary.state);
@@ -1274,6 +1589,59 @@ export class ParadisAgentChatView extends Disposable {
 				this.appendLongText(detail, item.result, store);
 				this.appendImages(detail, item.result, state, store);
 			}
+		}
+		return element;
+	}
+
+	/**
+	 * サブエージェントのカード（モバイルの SubagentCardRowView と同じ考え方）。何を頼んだか・種類・状態と、返ってきた結果を
+	 * 開かずに見せる。中で使ったツールは PC の会話の写しに無いので出さない。押すと入力と結果の全文を開く。
+	 */
+	private renderSubagent(item: Extract<ParadisAgentChatItem, { kind: 'tool' }>, use: IParadisAgentChatMessage, state: IParadisAgentChatState, store: DisposableStore): HTMLElement {
+		const summary = paradisDescribeAgentChatTool(use, item.result);
+		const element = $('.paradis-agent-chat-subagent');
+		element.classList.add(summary.state);
+		const row = append(element, $('button.paradis-agent-chat-subagent-header.paradis-focus-ring-inset')) as HTMLButtonElement;
+		row.type = 'button';
+		const expanded = this.expanded.has(item.key);
+		row.setAttribute('aria-expanded', String(expanded));
+		this.toggleRows.set(element, row);
+		// Claude の Agent / Task は中継が「説明 (種類)」に整えて届ける。Codex の spawn_agent は「名前: 頼んだこと (モデル 強さ)」
+		// なので種類の札にしない（モデルの名前が札に入るため）
+		const named = state.agent === 'claude' && !use.truncated ? /^(?<description>.*) \((?<type>[^()\s]+)\)$/s.exec(use.text.trim())?.groups : undefined;
+		row.append(renderIcon(Codicon.person), $('span.paradis-agent-chat-subagent-label', undefined, localize('paradisAgentChat.subagent', "サブエージェント")));
+		if (named?.type !== undefined) {
+			append(row, $('span.paradis-agent-chat-subagent-type')).textContent = named.type;
+		}
+		append(row, $('span.paradis-agent-chat-subagent-description')).textContent = (named?.description ?? use.text).replace(/\s+/g, ' ').trim();
+		const status = append(row, $('span.paradis-agent-chat-subagent-status'));
+		// 裏で動かすサブエージェント（Codex の spawn_agent、Claude Code の背景のエージェント）は、起動した時点で結果が返る
+		const launched = item.result !== undefined && summary.state !== 'failed' && /^(?:\u8D77\u52D5\u3057\u307E\u3057\u305F: |Async agent launched)/.test(item.result.text);
+		if (summary.state === 'running') {
+			// 結果の無い古い呼び出し（中断や履歴の切り詰め）は回し続けない
+			const live = state.busy && use.rev > paradisLastUserRev(state);
+			status.append(...(live ? [renderIcon(ThemeIcon.modify(Codicon.loading, 'spin'))] : []), $('span', undefined, live ? localize('paradisAgentChat.subagentRunning', "実行中") : localize('paradisAgentChat.subagentNoResult', "結果なし")));
+		} else if (launched) {
+			status.append(renderIcon(Codicon.play), $('span', undefined, localize('paradisAgentChat.subagentLaunched', "起動済み")));
+		} else if (summary.state === 'failed') {
+			status.append(renderIcon(Codicon.error), $('span', undefined, localize('paradisAgentChat.failed', "失敗")));
+		} else {
+			status.append(renderIcon(Codicon.check), $('span', undefined, summary.meta !== undefined ? localize('paradisAgentChat.subagentDoneIn', "完了 · {0}", summary.meta) : localize('paradisAgentChat.subagentDone', "完了")));
+		}
+		store.add(addDisposableListener(row, EventType.CLICK, () => this.toggleExpanded(item.key)));
+		if (expanded) {
+			const detail = append(element, $('.paradis-agent-chat-step-body'));
+			append(detail, $('.paradis-agent-chat-step-caption')).textContent = localize('paradisAgentChat.input', "入力");
+			this.appendLongText(detail, use, store);
+			if (item.result !== undefined) {
+				append(detail, $('.paradis-agent-chat-step-caption')).textContent = localize('paradisAgentChat.output', "結果");
+				this.appendLongText(detail, item.result, store);
+				this.appendImages(detail, item.result, state, store);
+			}
+		} else if (item.result !== undefined && item.result.text.trim().length > 0 && !launched) {
+			// 返ってきた結果は Markdown で、数行だけ見せる（全文は押して開く）
+			const result = append(element, $('.paradis-agent-chat-subagent-result.paradis-agent-chat-markdown'));
+			result.appendChild(store.add(this.renderMarkdown(item.result.text, false)).element);
 		}
 		return element;
 	}
@@ -1425,8 +1793,21 @@ export class ParadisAgentChatView extends Disposable {
 	// ---- 質問のカード --------------------------------------------------------------------------
 
 	private renderQuestions(item: Extract<ParadisAgentChatItem, { kind: 'questions' }>, state: IParadisAgentChatState, store: DisposableStore): HTMLElement {
-		const card = $('.paradis-agent-chat-card.question');
 		const pending = paradisIsPendingQuestionItem(item, state.interaction);
+		if (!pending && item.answered && this.plainReplies()) {
+			// 答えた質問は 1 行にする（モバイルと同じ。選んだ答えは続けて薄く出し、全文はホバーで）
+			const line = $('.paradis-agent-chat-message.system.paradis-agent-chat-answered');
+			line.setAttribute('role', 'note');
+			append(line, $('span.codicon.codicon-question'));
+			const questionText = item.questions.map(question => question.text).join(' / ');
+			append(line, $('span.paradis-agent-chat-system-text')).textContent = localize('paradisAgentChat.questionAnsweredLine', "質問「{0}」に答えました", questionText);
+			if (item.answer !== undefined) {
+				append(line, $('span.paradis-agent-chat-answered-text')).textContent = item.answer.replace(/\s+/g, ' ').trim();
+			}
+			store.add(this.hoverService.setupDelayedHover(line, { content: item.answer !== undefined ? `${questionText}\n${item.answer}` : questionText }));
+			return line;
+		}
+		const card = $('.paradis-agent-chat-card.question');
 		// 回答に使う質問は、中継が「いま待っている」と返したもの（TUI の質問順）を正にする。
 		const questions = pending && state.pendingQuestions !== undefined && state.pendingQuestions.length > 0 ? state.pendingQuestions : item.questions;
 		const title = append(card, $('.paradis-agent-chat-card-title'));
@@ -1905,8 +2286,9 @@ export class ParadisAgentChatView extends Disposable {
 	// ---- 生成中・実行中の様子 ----------------------------------------------------------------------
 
 	private renderLive(state: IParadisAgentChatState | undefined): void {
-		const live = state?.live ?? null;
-		const signature = live === null ? '' : JSON.stringify([live.phase, live.tool, live.detail, live.text, live.startedAt]);
+		// 許可・質問を待っている間は、会話の印と入力欄の真上のカードが知らせる（「許可を待っています」を 3 か所に重ねない）
+		const live = state?.live?.phase === 'permission' && state.interaction !== null ? null : state?.live ?? null;
+		const signature = live === null ? '' : JSON.stringify([live.phase, live.tool, live.detail, live.text, live.startedAt, this.plainReplies()]);
 		if (signature === this.lastLiveSignature) {
 			this.updateLiveClock();
 			return;
@@ -2221,6 +2603,17 @@ export class ParadisAgentChatView extends Disposable {
 			}
 		});
 	}
+}
+
+/** 会話の最後の利用者の発言の rev（それより後ろが今のターン）。無ければ -1。 */
+function paradisLastUserRev(state: IParadisAgentChatState): number {
+	for (let index = state.messages.length - 1; index >= 0; index--) {
+		const message = state.messages[index];
+		if (message.role === 'user' && message.kind === 'text') {
+			return message.rev;
+		}
+	}
+	return -1;
 }
 
 /**

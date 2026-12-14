@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisAgentChatMessage } from '../../common/paradisAgentChat.js';
-import { paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisNormalizeAgentToolText, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisLineDiffRows, paradisParseApplyPatch, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry } from '../../common/paradisAgentChatTimeline.js';
+import { paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisFileWritePaths, paradisNormalizeAgentToolText, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisLineDiffRows, paradisParseApplyPatch, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry } from '../../common/paradisAgentChatTimeline.js';
 
 function message(rev: number, fields: Omit<IParadisAgentChatMessage, 'rev'>): IParadisAgentChatMessage {
 	return { rev, ...fields };
@@ -342,5 +342,15 @@ suite('paradisAgentChatTimeline', () => {
 			['write_file', JSON.stringify({ path: '/repo/a', content: 'c' })],
 			['edit', JSON.stringify({ filePath: '/repo/a' })],
 		]);
+	});
+
+	test('reads the path of a file change whose input the relay cut off (the JSON no longer parses), and nothing from a cut that lost it', () => {
+		const long = JSON.stringify({ file_path: '/repo/src/a "b".ts', old_string: 'x'.repeat(2000), new_string: 'y' }).slice(0, 1500) + '…';
+		const message = (text: string, truncated: boolean): IParadisAgentChatMessage => ({ rev: 1, role: 'assistant', kind: 'tool_use', tool: 'Edit', text, ...(truncated ? { truncated: true } : {}) });
+		assert.deepStrictEqual([
+			paradisFileWritePaths(message(long, true)),
+			paradisFileWritePaths(message('{"old_string":"' + 'x'.repeat(1500) + '…', true)),
+			paradisFileWritePaths(message(long, false)),
+		], [['/repo/src/a "b".ts'], [], []]);
 	});
 });
