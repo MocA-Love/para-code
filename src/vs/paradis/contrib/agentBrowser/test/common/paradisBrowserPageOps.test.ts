@@ -241,4 +241,28 @@ suite('paradisBrowserPageOps', () => {
 			input,
 		]);
 	});
+
+	test('credential passwords are hidden when another tool wraps the call (Antigravity call_mcp_tool) or a script names it (Codex exec)', () => {
+		const args = { origin: 'https://example.com', username: 'u', password: 'secret' };
+		const script = 'await tools.mcp__para_browser__set_http_credentials({ origin: "https://example.com", username: "u", password: "secret" });';
+		assert.deepStrictEqual([
+			paradisRedactToolInputSecrets('call_mcp_tool', { ServerName: 'para-browser', ToolName: 'set_http_credentials', Arguments: args }),
+			paradisRedactToolInputSecrets('call_mcp_tool', { ServerName: 'para-browser', ToolName: 'set_http_credentials', Arguments: JSON.stringify(args) }),
+			paradisRedactToolInputSecrets('call_mcp_tool', { ServerName: 'para-browser', ToolName: 'take_snapshot', Arguments: { password: 'kept' } }),
+			paradisRedactToolArgumentsText('call_mcp_tool', JSON.stringify({ ServerName: 'para-browser', ToolName: 'set_http_credentials', Arguments: args })),
+			paradisRedactToolArgumentsText('exec', script),
+			paradisRedactToolArgumentsText('exec', JSON.stringify({ code: script })),
+			paradisRedactToolInputSecrets('exec_command', { cmd: script }),
+			paradisRedactToolArgumentsText('exec', 'const password = "not a call";'),
+		], [
+			{ ServerName: 'para-browser', ToolName: 'set_http_credentials', Arguments: { ...args, password: '[hidden]' } },
+			{ ServerName: 'para-browser', ToolName: 'set_http_credentials', Arguments: JSON.stringify({ ...args, password: '[hidden]' }) },
+			{ ServerName: 'para-browser', ToolName: 'take_snapshot', Arguments: { password: 'kept' } },
+			JSON.stringify({ ServerName: 'para-browser', ToolName: 'set_http_credentials', Arguments: { ...args, password: '[hidden]' } }),
+			'await tools.mcp__para_browser__set_http_credentials({ origin: "https://example.com", username: "u", password: "[hidden]" });',
+			JSON.stringify({ code: 'await tools.mcp__para_browser__set_http_credentials({ origin: "https://example.com", username: "u", password: "[hidden]" });' }),
+			{ cmd: 'await tools.mcp__para_browser__set_http_credentials({ origin: "https://example.com", username: "u", password: "[hidden]" });' },
+			'const password = "not a call";',
+		]);
+	});
 });
