@@ -2082,15 +2082,18 @@ export class ParadisAgentBrowserService extends Disposable {
 			return false;
 		}
 		this._claudeHookPaneProgramStates.set(token, { state: status.state, ...(status.kind !== undefined ? { kind: status.kind } : {}) });
-		if (previous?.state !== 'blocked' || previous.kind === 'question' || (status.state !== 'working' && status.state !== 'idle')) {
+		// 許可の確認（kind=permission）と、種類の無い確認画面（設定の見直しなど。Notification の permission_prompt で待ちに入る）だけ
+		if (previous?.state !== 'blocked' || (previous.kind !== undefined && previous.kind !== 'permission') || (status.state !== 'working' && status.state !== 'idle')) {
 			return false;
 		}
 		const entry = this._paneStatuses.get(token);
 		if (entry?.status !== 'permission' || this._elicitationWaits.has(token)) {
 			return false;
 		}
+		// 回答待ちの承認が 2 件以上（サブエージェント・チームメイトの許可が本会話の許可と重なった）なら解かない。OSC が書くのは
+		// 本会話の確認だけなので、閉じたのがどれか分からない。解くと、残った許可の待ちが hook の来ないまま消える
 		const activity = getParadisAgentPaneActivity(token);
-		if (activity.pendingQuestion) {
+		if (activity.pendingQuestion || (activity.pendingApprovalKeys?.size ?? 0) > 1) {
 			return false;
 		}
 		this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: false, ...(activity.pendingApprovalKeys !== undefined ? { approvalKeys: activity.pendingApprovalKeys } : {}) });

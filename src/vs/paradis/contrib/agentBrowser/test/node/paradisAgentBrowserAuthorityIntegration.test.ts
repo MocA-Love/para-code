@@ -1974,6 +1974,22 @@ suite('ParadisAgentBrowser authority integration', () => {
 			await osc('working');
 			await observe('question answered (left to the hooks)');
 			await claude('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_3' });
+			// 回答待ちの承認が 2 件（サブエージェントの許可と重なった）なら、どれが閉じたか分からないので解かない
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_5' });
+			await osc('blocked', 'permission');
+			await claude('PermissionRequest', { tool_name: 'Bash', tool_use_id: 'toolu_5' });
+			record(['toolu_5', 'toolu_sub']);
+			await osc('working');
+			await observe('allowed while a sub-agent permission also waits');
+			record([]);
+			await claude('PostToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_5' });
+			// 認証の確認（kind=auth）から抜けても許可待ちは解かない
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_6' });
+			await claude('PermissionRequest', { tool_name: 'Bash', tool_use_id: 'toolu_6' });
+			await osc('blocked', 'auth');
+			await osc('working');
+			await observe('an auth prompt closed');
+			await claude('PostToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_6' });
 			// 「要対応を消す」の後の OSC は何もしない
 			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_4' });
 			await osc('blocked', 'permission');
@@ -1992,6 +2008,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'refused in the terminal: idle (stopped for the user, Enter refused)',
 				'Interrupt after it: idle (stopped for the user)',
 				'question answered (left to the hooks): question',
+				'allowed while a sub-agent permission also waits: permission',
+				'an auth prompt closed: permission',
 				'allowed after the user cleared the mark: idle (stopped for the user, Enter refused)',
 			]);
 		} finally {
