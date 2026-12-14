@@ -138,7 +138,9 @@ suite('ParadisAgentChatView', () => {
 				{ rev: 2, role: 'user', kind: 'text', text: 'よろしく' },
 			],
 		}]);
+		// Bot でない間は、返事は地の文で、顔は見出しに 1 つだけ（発言ごとの顔は無い）
 		const before = [...container.querySelectorAll('.paradis-agent-chat-face')].map(face => face.className);
+		const headerFaceBefore = container.querySelector<HTMLElement>('.paradis-agent-chat-header-face')!.style.display;
 		const persona = (state: string): IParadisAgentChatPersona => ({
 			renderFace: (parent, current) => { parent.appendChild(mainWindow.document.createElement('i')).dataset.state = current ? state : 'still'; },
 			promptLabel: text => text === 'SENT BY PARA CODE' ? 'Bot に挨拶を頼みました' : undefined,
@@ -151,11 +153,18 @@ suite('ParadisAgentChatView', () => {
 		await new Promise(resolve => setTimeout(resolve, 0));
 		assert.deepStrictEqual({
 			before,
+			headerFaceBefore,
+			// Bot の会話は、発言ごとの Bot の顔と吹き出しのまま（見出しの顔は出さない）
+			headerFaceAfter: container.querySelector<HTMLElement>('.paradis-agent-chat-header-face')!.style.display,
+			bubbles: [...container.querySelectorAll('.paradis-agent-chat-message.assistant > .paradis-agent-chat-message-column > .paradis-agent-chat-bubble')].map(bubble => bubble.textContent),
 			faces: [...container.querySelectorAll('.paradis-agent-chat-face-persona > i')].map(face => (face as HTMLElement).dataset.state),
 			notes: [...container.querySelectorAll('.paradis-agent-chat-message.system')].map(note => note.textContent),
 			user: [...container.querySelectorAll('.paradis-agent-chat-message.user')].map(message => message.querySelector('.paradis-agent-chat-plain')?.textContent),
 		}, {
-			before: ['paradis-agent-chat-face claude'],
+			before: [],
+			headerFaceBefore: '',
+			headerFaceAfter: 'none',
+			bubbles: ['はじめまして'],
 			faces: ['work'],
 			notes: ['Bot に挨拶を頼みました'],
 			user: ['よろしく'],
@@ -279,9 +288,9 @@ suite('ParadisAgentChatView', () => {
 		});
 	});
 
-	test('draws the user on the right with the time and the agent as a face beside a bubble, keeping tool rows apart from the bubbles', async () => {
+	test('draws the user on the right with the time, the reply as plain text without a face or time (the face is in the header), and keeps the bubbles, faces and times for a Bot', async () => {
 		const ts = new Date().setHours(10, 2, 0, 0);
-		const { container } = await createView([{
+		const { container, host } = await createView([{
 			token: 'pane', agent: 'codex', epoch: 'e', rev: 6, reset: true, busy: false, live: null, interaction: null,
 			messages: [
 				{ rev: 0, role: 'user', kind: 'text', text: 'テストして', ts },
@@ -294,13 +303,28 @@ suite('ParadisAgentChatView', () => {
 		}]);
 		const list = container.querySelector<HTMLElement>('.paradis-agent-chat-list')!;
 		const shape = (element: Element): string => element.classList.contains('paradis-agent-chat-message')
-			? [...element.querySelectorAll(':scope > *, :scope > .paradis-agent-chat-message-column > *')].filter(child => !child.classList.contains('paradis-agent-chat-message-column')).map(child => child.classList.contains('paradis-agent-chat-face') ? `face:${[...child.classList].filter(name => name !== 'paradis-agent-chat-face').join('')}` : child.classList.contains('paradis-agent-chat-time') ? `time:${child.textContent}` : child.classList.contains('paradis-agent-chat-usage') ? `usage:${child.textContent}` : `bubble:${child.textContent}`).join(' ')
+			? [...element.querySelectorAll(':scope > *, :scope > .paradis-agent-chat-message-column > *')].filter(child => !child.classList.contains('paradis-agent-chat-message-column')).map(child => child.classList.contains('paradis-agent-chat-face') ? `face:${[...child.classList].filter(name => name !== 'paradis-agent-chat-face').join('')}` : child.classList.contains('paradis-agent-chat-time') ? `time:${child.textContent}` : child.classList.contains('paradis-agent-chat-usage') ? `usage:${child.textContent}` : child.classList.contains('paradis-agent-chat-reply') ? `reply:${child.textContent}` : `bubble:${child.textContent}`).join(' ')
 			: `group:${element.textContent}`;
-		assert.deepStrictEqual([...list.children].filter(child => !child.classList.contains('paradis-agent-chat-notice')).map(shape), [
-			'bubble:テストして time:10:02',
-			'group:2 手順Bash',
-			'face:codex bubble:通りました time:10:02 usage:gpt-5.5 / 入力 1,200 · キャッシュ 3,000 · 出力 34',
-		]);
+		const rows = () => [...list.children].filter(child => !child.classList.contains('paradis-agent-chat-notice')).map(shape);
+		const plain = { rows: rows(), headerFace: [...container.querySelectorAll('.paradis-agent-chat-header-face-logo')].map(face => face.classList.contains('codex')) };
+		host.persona = { renderFace: parent => { parent.appendChild(mainWindow.document.createElement('i')); }, promptLabel: () => undefined };
+		host.personaChanged.fire(1);
+		await new Promise(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ plain, bot: rows() }, {
+			plain: {
+				rows: [
+					'bubble:テストして time:10:02',
+					'group:2×Bash',
+					'reply:通りました',
+				],
+				headerFace: [true],
+			},
+			bot: [
+				'bubble:テストして time:10:02',
+				'group:2 手順Bash',
+				'face:paradis-agent-chat-face-persona bubble:通りました time:10:02 usage:gpt-5.5 / 入力 1,200 · キャッシュ 3,000 · 出力 34',
+			],
+		});
 	});
 
 	function ledgerFixture(initial: (paneKey: string) => IParadisHumanAskEntry[]) {
@@ -688,9 +712,9 @@ suite('ParadisAgentChatView', () => {
 		view.setTarget(1, 'pane');
 		const restored = snapshot();
 		assert.deepStrictEqual({ closed, opened, restored }, {
-			closed: { group: ['3 手順考えた内容, Bash'], expanded: 'false', steps: ['npm test'] },
-			opened: { group: ['3 手順考えた内容, Bash'], expanded: 'true', steps: ['考える', 'npm ci', 'npm test'], focused: true },
-			restored: { group: ['3 手順考えた内容, Bash'], expanded: 'true', steps: ['考える', 'npm ci', 'npm test'] },
+			closed: { group: ['3×考えた内容, Bash'], expanded: 'false', steps: ['npm test'] },
+			opened: { group: ['3×考えた内容, Bash'], expanded: 'true', steps: ['考える', 'npm ci', 'npm test'], focused: true },
+			restored: { group: ['3×考えた内容, Bash'], expanded: 'true', steps: ['考える', 'npm ci', 'npm test'] },
 		});
 	});
 
@@ -714,7 +738,7 @@ suite('ParadisAgentChatView', () => {
 			visibleArgs: text('.paradis-agent-chat-grouped .paradis-agent-chat-step-arg'),
 			openedOutput: text('.paradis-agent-chat-grouped .paradis-agent-chat-step-detail'),
 		}, {
-			group: ['2 手順Bash失敗 1 件'],
+			group: ['2×Bash失敗 1 件'],
 			visibleArgs: ['npm run build', 'npm run lint'],
 			openedOutput: ['{"command":"npm run build"}', 'error TS2304: Cannot find name'],
 		});
@@ -738,9 +762,9 @@ suite('ParadisAgentChatView', () => {
 		assert.deepStrictEqual([...list.children].filter(child => !child.classList.contains('paradis-agent-chat-notice')).map(child => child.classList.contains('paradis-agent-chat-group')
 			? `group:${child.textContent}`
 			: `card:${[...child.querySelectorAll('.monaco-button')].map(button => button.textContent).join('/')}`), [
-			'group:2 手順Bash',
+			'group:2×Bash',
 			'card:',
-			'group:2 手順Bash',
+			'group:2×Bash',
 		]);
 		// カードは入力欄の真上（トレイ）にあり、会話の元の位置には 1 行の印だけが残る
 		assert.deepStrictEqual({
@@ -783,6 +807,8 @@ suite('ParadisAgentChatView', () => {
 		const groupRow = (index: number) => [...list.querySelectorAll<HTMLButtonElement>('.paradis-agent-chat-group-row')][index];
 		const closed = shape();
 		const diffsWhileClosed = container.querySelectorAll('.paradis-agent-chat-diff').length;
+		// 何を変えたかは閉じたまま見出しの下に出す（ファイル名と増えた行・減った行）
+		const filesWhileClosed = [...list.querySelectorAll('.paradis-agent-chat-group-file')].map(line => line.textContent?.replace(/\u200E/g, ''));
 		await session.refresh();
 		await settle();
 		const approved = shape().slice(-1);
@@ -811,24 +837,25 @@ suite('ParadisAgentChatView', () => {
 		configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: (key: string) => key === PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING } as never);
 		await settle();
 		const legacyToggleHidden = (container.querySelector<HTMLElement>('.paradis-agent-chat-steps-toggle')!).style.display === 'none';
-		assert.deepStrictEqual({ closed, diffsWhileClosed, approved, opened, closedAgain, reopened, allOpen, allClosed, legacyToggleHidden, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
+		assert.deepStrictEqual({ closed, diffsWhileClosed, filesWhileClosed, approved, opened, closedAgain, reopened, allOpen, allClosed, legacyToggleHidden, legacyDiffs: container.querySelectorAll('.paradis-agent-chat-diff').length, legacyRunning: list.querySelectorAll('.paradis-agent-chat-group-running').length }, {
 			closed: [
 				'text:直して',
-				'group(false):1 手順考えた内容',
+				'group(false):1×考えた内容',
 				'text:見ます',
-				'group(false):1 手順Edita.ts',
+				'group(false):1×Edit',
 				'text:試します',
-				'group(false):2 手順Bash失敗 1 件',
+				'group(false):2×Bash失敗 1 件',
 				'text:許可を待っています。入力欄の上のカードで答えてください',
-				'group(false):1 手順Bash',
+				'group(false):1×Bash',
 			],
 			diffsWhileClosed: 0,
+			filesWhileClosed: ['/repo/a.ts+1−1'],
 			// 許可した後は、答え終えた許可と前後の手順が 1 つにまとまり、lint で「実行中」
-			approved: ['group(false):4 手順Bash, 許可の確認失敗 1 件実行中'],
-			opened: ['group(true):4 手順Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
+			approved: ['group(false):4×Bash, 許可の確認失敗 1 件実行中'],
+			opened: ['group(true):4×Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
 			// 見出しを閉じると、開いていた行も一緒に隠れる。開き直すと行は開いたまま
-			closedAgain: ['group(false):4 手順Bash, 許可の確認失敗 1 件実行中'],
-			reopened: ['group(true):4 手順Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
+			closedAgain: ['group(false):4×Bash, 許可の確認失敗 1 件実行中'],
+			reopened: ['group(true):4×Bash, 許可の確認失敗 1 件実行中', 'step(true):Bash', 'step(false):Bash', 'step(null):許可の確認', 'step(false):Bash'],
 			allOpen: { groups: ['true', 'true', 'true'], label: '手順をすべて閉じる' },
 			allClosed: ['false', 'false', 'false'],
 			legacyToggleHidden: true,
@@ -885,6 +912,66 @@ suite('ParadisAgentChatView', () => {
 			title: ['エラーで止まりました'],
 			detail: ['API Error: 529 Overloaded'],
 		});
+	});
+
+	test('draws a sub-agent as its own card with what it was asked, its type, its state and the start of its result, and opens the full input and result on click', async () => {
+		const { container } = await createView([{
+			token: 'pane', agent: 'claude', epoch: 'e', rev: 4, reset: true, busy: true, live: null, interaction: null,
+			messages: [
+				{ rev: 0, role: 'user', kind: 'text', text: '調べて' },
+				{ rev: 1, role: 'assistant', kind: 'tool_use', tool: 'Agent', toolUseId: 'a1', text: 'fixtures の作り方を調べる (Explore)', ts: 1_000 },
+				{ rev: 2, role: 'tool', kind: 'tool_result', toolUseId: 'a1', text: '`npm run fixtures` で作れます', ts: 43_000 },
+				{ rev: 3, role: 'assistant', kind: 'tool_use', tool: 'Task', toolUseId: 'a2', text: 'もう一つ調べる (general-purpose)' },
+			],
+		}]);
+		const text = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map(element => element.textContent);
+		const closed = { headers: text('.paradis-agent-chat-subagent-header'), results: text('.paradis-agent-chat-subagent-result code') };
+		container.querySelector<HTMLButtonElement>('.paradis-agent-chat-subagent-header')!.click();
+		await new Promise(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ closed, opened: text('.paradis-agent-chat-subagent .paradis-agent-chat-step-detail') }, {
+			closed: {
+				headers: ['サブエージェントExplorefixtures の作り方を調べる完了 · 42秒', 'サブエージェントgeneral-purposeもう一つ調べる実行中'],
+				results: ['npm run fixtures'],
+			},
+			opened: ['fixtures の作り方を調べる (Explore)', '`npm run fixtures` で作れます'],
+		});
+	});
+
+	test('shows a Codex sub-agent that has only been launched as launched (no type badge, no result), and a stale call without a result as having none', async () => {
+		const { container } = await createView([{
+			token: 'pane', agent: 'codex', epoch: 'e', rev: 5, reset: true, busy: false, live: null, interaction: null,
+			messages: [
+				{ rev: 0, role: 'assistant', kind: 'tool_use', tool: 'Agent', toolUseId: 'c0', text: 'old: 古い依頼 (gpt-5.5 high)' },
+				{ rev: 1, role: 'user', kind: 'text', text: '調べて' },
+				{ rev: 2, role: 'assistant', kind: 'tool_use', tool: 'Agent', toolUseId: 'c1', text: 'reviewer: 差分を見る (gpt-5.5 high)' },
+				{ rev: 3, role: 'tool', kind: 'tool_result', toolUseId: 'c1', text: '起動しました: /root/reviewer' },
+			],
+		}], undefined, false);
+		const text = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map(element => element.textContent);
+		assert.deepStrictEqual({ headers: text('.paradis-agent-chat-subagent-header'), types: text('.paradis-agent-chat-subagent-type'), results: text('.paradis-agent-chat-subagent-result'), grouped: container.querySelectorAll('.paradis-agent-chat-group').length }, {
+			headers: ['サブエージェントold: 古い依頼 (gpt-5.5 high)結果なし', 'サブエージェントreviewer: 差分を見る (gpt-5.5 high)起動済み'],
+			types: [],
+			results: [],
+			// 手順を閉じておかない設定でも、サブエージェントはまとまりに入れずカードにする
+			grouped: 0,
+		});
+	});
+
+	test('goes back to the plain replies and the header face when the conversation stops being a Bot\'s', async () => {
+		const { container, host } = await createView([{
+			token: 'pane', agent: 'claude', epoch: 'e', rev: 1, reset: true, busy: false, live: null, interaction: null,
+			messages: [{ rev: 0, role: 'assistant', kind: 'text', text: 'こんにちは' }],
+		}]);
+		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+		const shape = () => ({ bubbles: container.querySelectorAll('.paradis-agent-chat-bubble').length, replies: container.querySelectorAll('.paradis-agent-chat-reply').length, headerFace: container.querySelector<HTMLElement>('.paradis-agent-chat-header-face')!.style.display });
+		host.persona = { renderFace: parent => { parent.appendChild(mainWindow.document.createElement('i')); }, promptLabel: () => undefined };
+		host.personaChanged.fire(1);
+		await settle();
+		const bot = shape();
+		host.persona = undefined;
+		host.personaChanged.fire(1);
+		await settle();
+		assert.deepStrictEqual({ bot, plain: shape() }, { bot: { bubbles: 1, replies: 0, headerFace: 'none' }, plain: { bubbles: 0, replies: 1, headerFace: '' } });
 	});
 
 	test('shows why it cannot send only when the user tries to send while the waiting card sits above the input', async () => {
