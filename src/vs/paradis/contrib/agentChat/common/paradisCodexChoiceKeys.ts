@@ -42,7 +42,7 @@ const QUESTION_HEADER = /^\s*Question (?<index>\d+)\/(?<count>\d+)\b/;
 /** 質問の画面の最下行の操作説明（`tab to add notes | enter to submit answer | esc to interrupt`。最後の問いは `submit all`）。 */
 const QUESTION_HINT = /enter to submit (?:answer|all)/i;
 /** 選択肢の行（行頭のカーソル、番号、文言。説明の列とは空白 2 つ以上で分かれる）。 */
-const OPTION_LINE = /^\s*(?:[›❯>]\s*)?(?<number>\d+)\.\s+(?<label>\S.*)$/;
+const OPTION_LINE = /^\s*(?:[\u203a\u276f>]\s*)?(?<number>\d+)\.\s+(?<label>\S.*)$/;
 
 /** 画面に出る 1 つの問い。 */
 export interface IParadisCodexQuestion {

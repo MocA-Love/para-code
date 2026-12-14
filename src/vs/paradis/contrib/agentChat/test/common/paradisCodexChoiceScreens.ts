@@ -61,10 +61,12 @@ export const CODEX_174_PLAN_MENU_SCREEN = [
 ].join('\n');
 
 export const CODEX_ONE_QUESTION_ARGUMENTS = JSON.stringify({ questions: [{ id: 'env', header: 'Env', question: 'Which environment should I deploy to?', options: [{ label: 'Development (Recommended)', description: 'dev' }, { label: 'Staging', description: 'stage' }, { label: 'Production', description: 'prod' }] }] });
-export const CODEX_TWO_QUESTIONS_ARGUMENTS = JSON.stringify({ questions: [
-	{ id: 'color', header: 'Color', question: 'Pick a color for the badge', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] },
-	{ id: 'size', header: 'Size', question: 'Pick a size for the badge', options: [{ label: 'Small', description: 's' }, { label: 'Medium', description: 'm' }, { label: 'Large', description: 'l' }] },
-] });
+export const CODEX_TWO_QUESTIONS_ARGUMENTS = JSON.stringify({
+	questions: [
+		{ id: 'color', header: 'Color', question: 'Pick a color for the badge', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] },
+		{ id: 'size', header: 'Size', question: 'Pick a size for the badge', options: [{ label: 'Small', description: 's' }, { label: 'Medium', description: 'm' }, { label: 'Large', description: 'l' }] },
+	]
+});
 
 export function codexQuestionCall(text: string, callId = 'call_1', truncated = false): IParadisAgentChatMessage {
 	return { rev: 0, role: 'assistant', kind: 'tool_use', tool: 'request_user_input', text, toolUseId: callId, ...(truncated ? { truncated: true } : {}) };
