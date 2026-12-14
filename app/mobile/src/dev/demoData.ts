@@ -6,6 +6,8 @@ import type { MobileBot } from '../features/bots/bots.js';
 import { useHumanAsks } from '../features/humanAsks/humanAskStore.js';
 import type { HumanAsk } from '../features/humanAsks/humanAsks.js';
 import { useAppStore, usePcAgentSources } from '../appState.js';
+import { pcSourceKey } from '../features/usage/usageAggregate.js';
+import { useUsageStore } from '../features/usage/usageStore.js';
 import { countRunningAgents } from '../attentionCount.js';
 import type { AgentChatState, WorkspaceState } from '../store.js';
 
@@ -56,7 +58,8 @@ function demoWorkspace(): WorkspaceState {
 			terminal(3, 'demo-diff', 'Diff ビューの配色', 'ws-para-diff', 'working'),
 			terminal(4, 'demo-zsh', 'zsh', 'ws-para', undefined, false),
 			terminal(5, 'demo-types', '型エラーの修正', 'ws-web', 'working'),
-			terminal(6, 'demo-build', 'ビルド設定の整理', 'ws-web'),
+			// API のエラーで止まった会話（PC は失敗で終わった確認待ちを `error` で送る）
+			terminal(6, 'demo-build', 'ビルド設定の整理', 'ws-web', 'error'),
 			terminal(7, 'demo-readme', 'README の更新', 'ws-docs', 'done'),
 			terminal(8, 'demo-notes', '調査メモ', 'ws-docs'),
 			{ ...terminal(9, 'demo-bot-release', 'リリース係', 'ws-para'), botId: 'bot-release' },
@@ -141,6 +144,26 @@ export function installDemoData(): void {
 	const now = Date.now();
 	const workspace = demoWorkspace();
 	// 全 PC 横断の一覧（`/agents`）が読む PC ごとの元も、いま見ている PC のぶんだけ入れる。
+	// ホームの「アカウントの使用量」（Claude・Codex と、Antigravity CLI のモデルのグループごとの枠）
+	const window = (usedPercent: number) => ({ usedPercent, resetsAt: now + 3 * 3_600_000 });
+	useUsageStore.setState({
+		records: {
+			[pcSourceKey(MBP)]: {
+				kind: 'pc', pcId: MBP, pcName: 'MacBook Pro',
+				values: {
+					limits: {
+						value: {
+							claude: { accounts: [{ provider: 'claude', id: 'demo-claude', status: 'ok', email: 'demo@example.com', active: true, fiveHour: window(42), sevenDay: window(71) }] },
+							codex: { accounts: [{ provider: 'codex', id: 'demo-codex', status: 'ok', email: 'demo@example.com', active: true, fiveHour: window(18), sevenDay: window(35) }] },
+							antigravity: { accounts: [{ provider: 'antigravity', id: '/home/example/.gemini', homeLabel: '~/.gemini', status: 'ok', active: true, scoped: [{ ...window(64), label: 'Gemini' }, { ...window(22), label: 'Claude・GPT' }] }] },
+							fetchedAt: now,
+						},
+						at: now, receivedAt: now,
+					},
+				},
+			},
+		},
+	});
 	usePcAgentSources.setState({ byPc: { [MBP]: { terminals: workspace.terminals, spaces: workspace.workspaces, activeWs: workspace.activeWs, archived: [] } } });
 	useAppStore.setState({
 		ready: true,
