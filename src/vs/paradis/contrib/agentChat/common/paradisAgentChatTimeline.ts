@@ -113,7 +113,7 @@ function buildItems(messages: readonly IParadisAgentChatMessage[]): ParadisAgent
 				} else {
 					unresolvedTools.push(items.length);
 				}
-				items.push({ kind: 'tool', key: `m${message.rev}`, use: message });
+				items.push({ kind: 'tool', key: `m${message.rev}`, use: paradisNormalizeAgentToolUse(message) });
 				break;
 			case 'tool_result': {
 				// 質問への回答（AskUserQuestion の結果）は、質問のカードを「回答済み」にするだけで行にしない。
@@ -136,6 +136,108 @@ function buildItems(messages: readonly IParadisAgentChatMessage[]): ParadisAgent
 		}
 	}
 	return items;
+}
+
+// ---- OpenCode・Antigravity CLI のツールの読み替え ------------------------------------------------------
+
+/** 読み替える引数の名前（元の名前 → Claude Code の名前）。ここに無い引数はそのまま残す。 */
+type ParadisToolArgumentMap = Readonly<Record<string, string>>;
+
+/**
+ * OpenCode（2.x の `tool` 部品。名前は小文字、引数は camelCase）と Antigravity CLI（`tool_calls[]`。引数は PascalCase。
+ * 名前と引数は paradisAntigravityApproval.ts の paradisAntigravityApprovalCardInput と同じ読み方）のツールを、Claude Code の
+ * 名前と引数に読み替える表。PC のチャット表示の名前・引数・差分・書き換えたファイルを、Claude Code と同じ規則で出すため（計画 G）。
+ */
+const PARADIS_FOREIGN_TOOLS: ReadonlyMap<string, { readonly tool: string; readonly args: ParadisToolArgumentMap }> = new Map<string, { readonly tool: string; readonly args: ParadisToolArgumentMap }>([
+	// OpenCode
+	['bash', { tool: 'Bash', args: {} }],
+	['read', { tool: 'Read', args: { filePath: 'file_path' } }],
+	['write', { tool: 'Write', args: { filePath: 'file_path' } }],
+	['edit', { tool: 'Edit', args: { filePath: 'file_path', oldString: 'old_string', newString: 'new_string', replaceAll: 'replace_all' } }],
+	['glob', { tool: 'Glob', args: {} }],
+	['grep', { tool: 'Grep', args: { include: 'glob' } }],
+	['webfetch', { tool: 'WebFetch', args: {} }],
+	['todowrite', { tool: 'TodoWrite', args: {} }],
+	['task', { tool: 'Task', args: {} }],
+	// Antigravity CLI
+	['run_command', { tool: 'Bash', args: { CommandLine: 'command', toolSummary: 'description' } }],
+	['read_file', { tool: 'Read', args: { Path: 'file_path' } }],
+	['edit_file', { tool: 'Edit', args: { Path: 'file_path', Target: 'old_string', Replacement: 'new_string' } }],
+	['write_file', { tool: 'Write', args: { Path: 'file_path', Content: 'content' } }],
+]);
+
+/** 読み替えた呼び出しの、元のツールの名前（全文を取り寄せたときに同じ読み替えをするため）。 */
+const foreignToolNames = new WeakMap<IParadisAgentChatMessage, string>();
+const normalizedToolUses = new WeakMap<IParadisAgentChatMessage, IParadisAgentChatMessage>();
+
+function renameArguments(input: Record<string, unknown>, args: ParadisToolArgumentMap): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(input)) {
+		out[args[key] ?? key] = value;
+	}
+	return out;
+}
+
+/**
+ * ツールの入力の文（JSON）を、元のツールの名前から Claude Code の形へ読み替える。読み替えないツール・読めない文（中継の
+ * 切り詰めで壊れた JSON）は undefined。Antigravity CLI の MCP の呼び出し（`call_mcp_tool`）は `mcp__<server>__<tool>` にする。
+ */
+function normalizeForeignTool(tool: string, text: string): { readonly tool: string; readonly text?: string } | undefined {
+	const known = PARADIS_FOREIGN_TOOLS.get(tool);
+	const input = known !== undefined || tool === 'call_mcp_tool' || tool === 'task' ? paradisParseToolInput(text) : undefined;
+	if (tool === 'call_mcp_tool') {
+		const server = nonEmpty(input?.ServerName);
+		const name = nonEmpty(input?.ToolName);
+		if (server === undefined || name === undefined) {
+			return undefined;
+		}
+		const args = input?.Arguments;
+		return { tool: `mcp__${server}__${name}`, text: JSON.stringify(typeof args === 'object' && args !== null ? args : {}) };
+	}
+	if (known === undefined) {
+		return undefined;
+	}
+	if (input === undefined) {
+		return { tool: known.tool };
+	}
+	if (known.tool === 'Task') {
+		// Claude Code の Agent / Task は、中継が「説明 (種類)」に整えて届ける。同じ形にする
+		const description = nonEmpty(input.description);
+		const type = nonEmpty(input.subagent_type);
+		return description !== undefined ? { tool: known.tool, text: type !== undefined ? `${description} (${type})` : description } : { tool: known.tool };
+	}
+	return { tool: known.tool, text: JSON.stringify(renameArguments(input, known.args)) };
+}
+
+/**
+ * OpenCode・Antigravity CLI のツールの呼び出しを、Claude Code の名前と引数の呼び出しに読み替える（{@link PARADIS_FOREIGN_TOOLS}）。
+ * 読み替えないものはそのまま返す。同じ発言には同じ物を返す（描き直しのたびに JSON を読み直さない）。
+ */
+export function paradisNormalizeAgentToolUse(message: IParadisAgentChatMessage): IParadisAgentChatMessage {
+	const tool = message.tool;
+	if (tool === undefined || (!PARADIS_FOREIGN_TOOLS.has(tool) && tool !== 'call_mcp_tool')) {
+		return message;
+	}
+	const cached = normalizedToolUses.get(message);
+	if (cached !== undefined) {
+		return cached;
+	}
+	const normalized = normalizeForeignTool(tool, message.text);
+	const result = normalized === undefined ? message : { ...message, tool: normalized.tool, ...(normalized.text !== undefined ? { text: normalized.text } : {}) };
+	if (result !== message) {
+		foreignToolNames.set(result, tool);
+	}
+	normalizedToolUses.set(message, result);
+	return result;
+}
+
+/**
+ * 読み替えた呼び出しの入力の全文（中継から取り寄せた、元の形の文）を、同じく Claude Code の形に読み替える。読み替えて
+ * いない呼び出しなら、そのまま返す。
+ */
+export function paradisNormalizeAgentToolText(use: IParadisAgentChatMessage, text: string): string {
+	const tool = foreignToolNames.get(use);
+	return tool !== undefined ? normalizeForeignTool(tool, text)?.text ?? text : text;
 }
 
 /**
@@ -690,7 +792,8 @@ export function paradisApplyPatchText(text: string): string | undefined {
 		return text;
 	}
 	const input = paradisParseToolInput(text);
-	const candidate = nonEmpty(input?.input) ?? nonEmpty(input?.patch);
+	// Codex は `input`・`patch`、OpenCode の apply_patch は `patchText`
+	const candidate = nonEmpty(input?.input) ?? nonEmpty(input?.patch) ?? nonEmpty(input?.patchText);
 	if (candidate?.trimStart().startsWith('*** Begin Patch')) {
 		return candidate;
 	}

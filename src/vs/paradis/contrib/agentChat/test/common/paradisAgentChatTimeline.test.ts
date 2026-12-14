@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisAgentChatMessage } from '../../common/paradisAgentChat.js';
-import { paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisLineDiffRows, paradisParseApplyPatch, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry } from '../../common/paradisAgentChatTimeline.js';
+import { paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisNormalizeAgentToolText, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisLineDiffRows, paradisParseApplyPatch, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry } from '../../common/paradisAgentChatTimeline.js';
 
 function message(rev: number, fields: Omit<IParadisAgentChatMessage, 'rev'>): IParadisAgentChatMessage {
 	return { rev, ...fields };
@@ -292,6 +292,35 @@ suite('paradisAgentChatTimeline', () => {
 		];
 		assert.deepStrictEqual(paradisSummarizeAgentChatGroup(paradisBuildAgentChatItems(messages, null)), {
 			count: 5, names: ['Edit', 'Patch'], failed: 2, files: ['/repo/src/login.ts', 'src/a.ts', 'src/b.ts'],
+		});
+	});
+
+	test('reads OpenCode and Antigravity CLI tool calls with Claude Code names and arguments, so their rows, diffs and changed files look the same', () => {
+		let rev = 0;
+		const use = (tool: string, input: object, id: string): IParadisAgentChatMessage => ({ rev: rev++, role: 'assistant', kind: 'tool_use', tool, toolUseId: id, text: JSON.stringify(input) });
+		const ok = (id: string): IParadisAgentChatMessage => ({ rev: rev++, role: 'tool', kind: 'tool_result', toolUseId: id, text: 'ok' });
+		const messages = [
+			use('edit', { filePath: '/repo/a.ts', oldString: 'a', newString: 'b' }, 'o1'), ok('o1'),
+			use('bash', { command: 'npm test', description: 'Run tests' }, 'o2'), ok('o2'),
+			use('task', { description: 'fixtures を調べる', prompt: '…', subagent_type: 'explore' }, 'o3'), ok('o3'),
+			use('edit_file', { Path: '/repo/b.ts', Target: 'x', Replacement: 'y\nz' }, 'g1'), ok('g1'),
+			use('write_file', { Path: '/repo/c.md', Content: '# c' }, 'g2'), ok('g2'),
+			use('run_command', { CommandLine: 'ls', toolSummary: 'list' }, 'g3'), ok('g3'),
+			use('call_mcp_tool', { ServerName: 'para-browser', ToolName: 'take_snapshot', Arguments: { tab_id: 1 } }, 'g4'), ok('g4'),
+			use('list', { path: '/repo' }, 'o4'), ok('o4'),
+		];
+		const items = paradisBuildAgentChatItems(messages, null);
+		const rows = items.map(item => item.kind === 'tool' ? paradisDescribeAgentChatTool(item.use, item.result) : undefined).map(row => row && `${row.label}|${row.namespace ?? ''}|${row.arg ?? ''}|${row.meta ?? ''}`);
+		const edit = items[0].kind === 'tool' ? items[0].use! : undefined;
+		assert.deepStrictEqual({
+			rows,
+			files: paradisSummarizeAgentChatGroup(items).files,
+			// 取り寄せた全文（元の形）も同じく読み替える
+			fullText: paradisAgentChatEditDiff('Edit', paradisNormalizeAgentToolText(edit!, JSON.stringify({ filePath: '/repo/a.ts', oldString: 'a', newString: 'c' })))?.files.map(file => [file.path, file.rows.map(row => `${row.kind}:${row.text}`)]),
+		}, {
+			rows: ['Edit||a.ts|+1 −1', 'Bash||npm test|', 'サブエージェント||fixtures を調べる (explore)|', 'Edit||b.ts|+2 −1', 'Write||c.md|+1 −0', 'Bash||ls|', 'take_snapshot|para-browser|{"tab_id":1}|', 'list||{"path":"/repo"}|'],
+			files: ['/repo/a.ts', '/repo/b.ts', '/repo/c.md'],
+			fullText: [['/repo/a.ts', ['del:a', 'add:c']]],
 		});
 	});
 });

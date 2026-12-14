@@ -41,7 +41,7 @@ import { paradisAgentChatTimeLabel, paradisAgentChatUsageCacheDetail, paradisAge
 import { paradisAppendAgentLogoSvg } from './paradisAgentChatFace.js';
 import { paradisAgentDescriptor } from '../common/paradisAgentDescriptor.js';
 import { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
-import { IParadisAgentChatEditDiff, paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsFileWriteTool, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisPathBasename, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry, ParadisAgentChatItem } from '../common/paradisAgentChatTimeline.js';
+import { IParadisAgentChatEditDiff, paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisGroupAgentChatItems, paradisIsFileWriteTool, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisNormalizeAgentToolText, paradisPathBasename, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry, ParadisAgentChatItem } from '../common/paradisAgentChatTimeline.js';
 import { paradisAgentChatButton } from './paradisAgentChatButton.js';
 import { IParadisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { IParadisCodexPendingQuestion, IParadisCodexPlanMenuOption, paradisCodexPendingQuestion, paradisCodexPlanMenuLabel } from '../common/paradisCodexChoiceKeys.js';
@@ -1243,7 +1243,8 @@ export class ParadisAgentChatView extends Disposable {
 				// 切り詰められた入力の全文は、最近の行か「差分を読み込む」を押した行だけ取り寄せる
 				// （古い行まで一度に取りに行くと、長い会話を開いたときに IPC とメモリが膨らむ）。
 				const diffSource = !use.truncated || this.recentKeys.has(item.key) || this.expanded.has(`${item.key}:load`) || this.fullTexts.has(this.fullTextKey(use.rev)) ? this.fullTextOf(use) : undefined;
-				const diff = diffSource !== undefined ? paradisAgentChatEditDiff(use.tool, diffSource) : undefined;
+				// 取り寄せた全文は元の形（OpenCode・Antigravity CLI の引数の名前）なので、行と同じく Claude Code の形に読み替える
+				const diff = diffSource !== undefined ? paradisAgentChatEditDiff(use.tool, paradisNormalizeAgentToolText(use, diffSource)) : undefined;
 				if (diff !== undefined) {
 					element.appendChild(this.renderDiff(item.key, diff, store));
 				} else if (use.truncated && diffSource === undefined) {
