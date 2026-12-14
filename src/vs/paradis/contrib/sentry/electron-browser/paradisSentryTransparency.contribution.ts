@@ -34,7 +34,7 @@ const category = localize2('paradis.sentry.category', "Para Code");
 
 function explanation(): string[] {
 	return [
-		localize('paradis.sentry.record.line1', "この起動で Sentry に送った内容（outcome: sent）と、設定で送らなかった内容（outcome: blocked）の直近 {0} 件です。新しいものが上です。", PARADIS_SENTRY_RECORD_LIMIT),
+		localize('paradis.sentry.record.line1', "この起動で Sentry に送った内容（outcome: sent）と、設定で送らなかった内容（outcome: blocked）の直近 {0} 件です。新しいものが上です。確認用の取り込みモードでは、送る代わりにファイルへ書いたもの（captured）になります。", PARADIS_SENTRY_RECORD_LIMIT),
 		localize('paradis.sentry.record.line2', "中身は伏せた後の、実際に送る形です。この記録はアプリのメモリにだけあり、ファイルにも Sentry にも送りません。アプリを終了すると消えます。"),
 		localize('paradis.sentry.record.line3', "state は Sentry が動いているか（ready）、動いていない理由です。level は telemetry.telemetryLevel から決めた送る範囲です（off / crash / error / all）。"),
 	];
