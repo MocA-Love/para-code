@@ -1392,6 +1392,50 @@ suite('ParadisAgentBrowser authority integration', () => {
 		]);
 	});
 
+	// 作業中の Esc、許可・質問の Esc と「No」で Claude Code（2.1.335+）が送るのは Interrupt だけ（2.1.346 で実測）。待機へ
+	// 戻し、止まって次の指示を待つペインに数える（タブに完了の緑を付けない）。完了の後に届いた中断は完了の印を消さない
+	test('an Interrupt hook after work, a permission or a question returns the pane to idle as stopped for the user, and leaves a completed pane alone', async () => {
+		const { fixture, connection, send, status } = await codexPaneFixture();
+		const claude = (event: string, extra: Readonly<Record<string, unknown>> = {}) =>
+			send('claude-switch', 201, event, { session_id: 'claude-stop', transcript_path: '/Users/example/.claude/projects/work/claude-stop.jsonl', cwd: '/Users/example/work', ...extra });
+		const observed: string[] = [];
+		const observe = async (label: string) => {
+			const awaiting = (await fixture.service.listAgentStatusSnapshot(connection)).awaitingUserTokens?.includes('claude-switch') === true;
+			observed.push(`${label}: ${await status('claude-switch')}${awaiting ? ' (stopped for the user)' : ''}`);
+		};
+		await claude('UserPromptSubmit', { prompt: 'work' });
+		await claude('Interrupt', { source: 'user', reason: 'stop', via: 'terminal' });
+		await observe('Esc while working');
+		// Esc で止めたツールの失敗が遅れて届いても、作業中へ戻さない
+		await claude('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'toolu_0', is_interrupt: true });
+		await observe('late failure of the stopped tool');
+		await claude('UserPromptSubmit', { prompt: 'run it' });
+		await observe('next turn');
+		await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1' });
+		await claude('PermissionRequest', { tool_name: 'Bash' });
+		await claude('Interrupt', { source: 'user', reason: 'permission_denied', via: 'terminal' });
+		await observe('permission refused');
+		await claude('UserPromptSubmit', { prompt: 'ask me' });
+		await claude('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_2' });
+		await claude('PermissionRequest', { tool_name: 'AskUserQuestion' });
+		await observe('asks');
+		await claude('Interrupt', { source: 'user', reason: 'permission_denied', via: 'terminal' });
+		await observe('question cancelled');
+		await claude('UserPromptSubmit', { prompt: 'finish' });
+		await claude('Stop');
+		await claude('Interrupt', { source: 'user', reason: 'rewind', via: 'terminal' });
+		await observe('rewind after the turn ended');
+		assert.deepStrictEqual(observed, [
+			'Esc while working: idle (stopped for the user)',
+			'late failure of the stopped tool: idle (stopped for the user)',
+			'next turn: working',
+			'permission refused: idle (stopped for the user)',
+			'asks: question',
+			'question cancelled: idle (stopped for the user)',
+			'rewind after the turn ended: review',
+		]);
+	});
+
 	// 完了の通知を 1 ターン 1 回にする鍵はターンの開始時刻。時計が進まないうちに次のターンが始まっても（同じミリ秒・
 	// 時計の巻き戻り）、新しいターンの最初の完了は鳴らす。同じターンで重ねて止まった分だけ鳴らさない。
 	test('the first completion of a new user turn is announced even when the clock has not advanced since the turn before', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
@@ -1958,7 +2002,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const steps: string[] = [];
 		const step = async (label: string, run: () => Promise<unknown>) => {
 			await run();
-			steps.push(`${label}: ${(await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === 'agy')?.status ?? 'idle'}`);
+			// 止まって次の指示を待つ印（タブに完了の緑を付けない）
+			const stopped = (await fixture.service.listAgentStatusSnapshot(connection)).awaitingUserTokens?.includes('agy') === true;
+			steps.push(`${label}: ${(await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === 'agy')?.status ?? 'idle'}${stopped ? ' (stopped for the user)' : ''}`);
 		};
 		await step('osc idle at start', () => osc('idle'));
 		await step('SessionStart', () => hook('SessionStart'));
@@ -1999,11 +2045,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'PreToolUse ask_question: question',
 				'osc blocked question: question',
 				'osc working (answered): working',
-				'osc idle (Esc, no Stop hook): idle',
+				'osc idle (Esc, no Stop hook): idle (stopped for the user)',
 				'PreToolUse again: working',
 				'osc blocked permission again: permission',
-				'osc idle (denied, no Stop hook): idle',
-				'Stop with USER_CANCELED: idle',
+				'osc idle (denied, no Stop hook): idle (stopped for the user)',
+				'Stop with USER_CANCELED: idle (stopped for the user)',
 			],
 			paneSessions: false,
 		});

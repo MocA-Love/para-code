@@ -28,7 +28,7 @@ import { paradisWriteRollingBackupSync } from '../../../node/paradisRollingFileB
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { PARADIS_MCP_PORT_FILE_ENV_VAR, PARADIS_PANE_TOKEN_ENV_VAR } from '../common/paradisAgentBrowser.js';
 import { PARADIS_REMOTE_HOOK_PORTS_DIR_NAME } from '../common/paradisRemoteHookSource.js';
-import { IParadisManagedHookEvent, PARADIS_AGENT_HOOK_MAX_BODY_BYTES, PARADIS_AGENT_HOOK_REMOTE_HOST_PARAM, PARADIS_AGENT_HOOK_SCHEMA_VERSION, PARADIS_CLAUDE_ACTIVITY_HOOK_EVENTS, PARADIS_CLAUDE_ELICITATION_HOOK_EVENTS, PARADIS_CLAUDE_HOOK_EVENTS, PARADIS_CLAUDE_MESSAGE_DISPLAY_HOOK_EVENT, PARADIS_CLAUDE_MODEL_SWITCH_HOOK_EVENT, PARADIS_CODEX_HOOK_EVENTS, PARADIS_LEGACY_NOTIFY_HOOK_RELATIVE_PATHS, PARADIS_NOTIFY_HOOK_RELATIVE_PATH, PARADIS_NOTIFY_HOOK_RELATIVE_PATH_PS1, paradisIsAgentHookRemoteHostId, paradisManagedAgentHookCommand, paradisManagedAgentHookCommandWindows, paradisManagedHookDefinition } from '../common/paradisAgentHooks.js';
+import { IParadisManagedHookEvent, PARADIS_AGENT_HOOK_MAX_BODY_BYTES, PARADIS_AGENT_HOOK_REMOTE_HOST_PARAM, PARADIS_AGENT_HOOK_SCHEMA_VERSION, PARADIS_CLAUDE_ACTIVITY_HOOK_EVENTS, PARADIS_CLAUDE_ELICITATION_HOOK_EVENTS, PARADIS_CLAUDE_HOOK_EVENTS, PARADIS_CLAUDE_INTERRUPT_HOOK_EVENT, PARADIS_CLAUDE_MESSAGE_DISPLAY_HOOK_EVENT, PARADIS_CLAUDE_MODEL_SWITCH_HOOK_EVENT, PARADIS_CODEX_HOOK_EVENTS, PARADIS_LEGACY_NOTIFY_HOOK_RELATIVE_PATHS, PARADIS_NOTIFY_HOOK_RELATIVE_PATH, PARADIS_NOTIFY_HOOK_RELATIVE_PATH_PS1, paradisIsAgentHookRemoteHostId, paradisManagedAgentHookCommand, paradisManagedAgentHookCommandWindows, paradisManagedHookDefinition } from '../common/paradisAgentHooks.js';
 import { PARADIS_ANTIGRAVITY_CONFIG_RELATIVE_DIR, PARADIS_ANTIGRAVITY_HOOK_NAME, paradisAntigravityHookDefinition } from '../common/paradisAntigravityHooks.js';
 import { PARADIS_ANTIGRAVITY_APPROVAL_DENY_REASON, PARADIS_ANTIGRAVITY_APPROVAL_HOOK_NAME, PARADIS_ANTIGRAVITY_APPROVAL_HTTP_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_SCRIPT_RELATIVE_PATH, PARADIS_ANTIGRAVITY_APPROVAL_SCRIPT_VERSION, PARADIS_ANTIGRAVITY_APPROVAL_CURL_BELOW_HOOK_TIMEOUT_SECONDS, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_PREFIX, paradisAntigravityApprovalHookDefinition, paradisAntigravityApprovalScriptVersion, paradisAntigravityApprovalWaitMs } from '../common/paradisAntigravityApproval.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
@@ -1212,6 +1212,18 @@ export function paradisSupportsClaudeElicitationHooks(versionOutput: string): bo
 	return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 63)));
 }
 
+/** Interrupt hook（Claude Code 2.1.335 で追加）を受け付ける版か。 */
+export function paradisSupportsClaudeInterruptHook(versionOutput: string): boolean {
+	const match = /(\d+)\.(\d+)\.(\d+)/.exec(versionOutput);
+	if (!match) {
+		return false;
+	}
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+	const patch = Number(match[3]);
+	return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 335)));
+}
+
 export function paradisSupportsClaudeMessageDisplay(versionOutput: string): boolean {
 	const match = /(\d+)\.(\d+)\.(\d+)/.exec(versionOutput);
 	if (!match) {
@@ -1229,7 +1241,7 @@ export function paradisSupportsClaudeMessageDisplay(versionOutput: string): bool
  * する。外してしまうと、次に確かめられた起動で足し直すまで活動の表示が止まり、起動のたびに設定を書き換える。
  */
 export function paradisClaudeManagedHookEvents(versionOutput: string | undefined): IParadisManagedHookEvent[] {
-	const versionDependent = [...PARADIS_CLAUDE_ACTIVITY_HOOK_EVENTS, PARADIS_CLAUDE_MESSAGE_DISPLAY_HOOK_EVENT, PARADIS_CLAUDE_MODEL_SWITCH_HOOK_EVENT, ...PARADIS_CLAUDE_ELICITATION_HOOK_EVENTS];
+	const versionDependent = [...PARADIS_CLAUDE_ACTIVITY_HOOK_EVENTS, PARADIS_CLAUDE_MESSAGE_DISPLAY_HOOK_EVENT, PARADIS_CLAUDE_MODEL_SWITCH_HOOK_EVENT, ...PARADIS_CLAUDE_ELICITATION_HOOK_EVENTS, PARADIS_CLAUDE_INTERRUPT_HOOK_EVENT];
 	if (versionOutput === undefined) {
 		return [...PARADIS_CLAUDE_HOOK_EVENTS, ...versionDependent.map(event => ({ ...event, retainOnly: true }))];
 	}
@@ -1239,6 +1251,7 @@ export function paradisClaudeManagedHookEvents(versionOutput: string | undefined
 		...(paradisSupportsClaudeMessageDisplay(versionOutput) ? [PARADIS_CLAUDE_MESSAGE_DISPLAY_HOOK_EVENT] : []),
 		...(paradisSupportsClaudeModelSwitchHook(versionOutput) ? [PARADIS_CLAUDE_MODEL_SWITCH_HOOK_EVENT] : []),
 		...(paradisSupportsClaudeElicitationHooks(versionOutput) ? PARADIS_CLAUDE_ELICITATION_HOOK_EVENTS : []),
+		...(paradisSupportsClaudeInterruptHook(versionOutput) ? [PARADIS_CLAUDE_INTERRUPT_HOOK_EVENT] : []),
 	];
 }
 
