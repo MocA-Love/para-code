@@ -209,38 +209,98 @@ export function paradisSanitizeSentryText(value: string): string {
 	// 余白の境目に残ったトークンの断片は、末尾の `…` を手がかりに共有の規則が伏せる。
 	const head = value.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN ? value : `${value.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN)}…`;
 	const redacted = paradisRedactSecretsWithMarker(paradisRedactIdentityLiterals(head)
-		// URL は先にスキームとホストだけにする（パス・検索部分・`#` 以降・認証情報を落とす）。後のメールの規則が `user@host` を拾わないように
-		.replace(/\b(?:https?|wss?):\/\/[^\s'"`<>]+/gi, rawUrl => paradisSanitizeUrl(rawUrl))
-		// ファイル転送で SSH 直接開いたホストの URI は、ホスト名とパスごと伏せる
-		.replace(/\bparadis-sftp:\/\/[^\s'"]+/gi, 'paradis-sftp://[Filtered]'), '[Filtered]')
+		// URL は先にスキームとホストだけにする（パス・検索部分・`#` 以降・認証情報を落とす）。後のメールの規則が `user@host` を拾わないように。
+		// http(s)・ws だけでなく、ssh・smb・ftp・file・vscode-remote などすべてのスキームを対象にする（`app:///` はアプリの中の位置なので残す）
+		.replace(/(?<![A-Za-z0-9+.-])(?!(?:app|vscode-file):\/\/)([A-Za-z][A-Za-z0-9+.-]{1,31}):\/\/[^\s'"`<>]+/g, (rawUrl, scheme: string) => paradisSanitizeAnyUrl(rawUrl, scheme.toLowerCase())), '[Filtered]')
 		.replace(/\b(Bearer)\s+(?!(?:authentication|authorization|auth|realm|scheme|tokens?|header|credentials?|access|login|is|was|failed|error|required)\b(?![-._~+/=]))[A-Za-z0-9._~+/=-]+/gi, '$1 [Filtered]')
 		.replace(/\b([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|DSN)[A-Z0-9_]*)\s*=\s*[^\s,;]+/g, '$1=[Filtered]')
 		.replace(/\b(token|secret|password|passwd|api[_-]?key|authorization)\s*=\s*[^\s,;&#]+/gi, '$1=[Filtered]')
-		// SSH の接続先（`vscode-remote://ssh-remote+<host>/...`、`%2B` は URI に符号化された `+`）と、コンテナの接続先
-		// （`dev-container+<hex>`・`attached-container+<hex>`。hex を戻すと `{"hostPath":"/Users/<名前>"}` が読める）
-		.replace(/\b(ssh-remote|dev-container|attached-container)(\+|%2B)[^\s/\\'"`,;()[\]]+/gi, '$1$2[host]')
+		// リモートの接続先（`ssh-remote+<host>`、`%2B` は URI に符号化された `+`）と、コンテナ・トンネル・WSL の接続先
+		// （`dev-container+<hex>`。hex を戻すと `{"hostPath":"/Users/<名前>"}` が読める）
+		.replace(/\b(ssh-remote|dev-container|attached-container|k8s-container|codespaces|tunnel|wsl|exec)(\+|%2B)[^\s/\\'"`,;()[\]]+/gi, '$1$2[host]')
 		// WSL のパス（`\\wsl.localhost\<distro>\home\<user>`、JSON に書かれて二重になった区切り、`\` を `/` に直したもの）
 		.replace(/(?:\\{2,}|\/{2})wsl(?:\$|\.localhost)(?:\\+|\/)[^\\/\s'"]+(?:\\+|\/)home(?:\\+|\/)[^\\/\s'"]+/gi, '~')
-		// Windows のホーム（`C:\Users\<user>`、二重の区切りと `/` の区切りも）
-		.replace(/(?<![A-Za-z0-9+.-])[A-Za-z]:(?:\\+|\/)Users(?:\\+|\/)[^\\/\s'"]+/gi, '~')
-		.replace(/\\+(?:Users|home)\\+[^\\/\s'"]+/gi, '~')
+		// Windows のホーム（`C:\Users\<user>`、二重の区切りと `/` の区切りも）。名前に空白があっても、次の区切りまでを名前にする
+		.replace(/(?<![A-Za-z0-9+.-])[A-Za-z]:(?:\\+|\/)Users(?:\\+|\/)(?:[^\\/'"\n:]{1,64}(?=\\|\/)|[^\\/\s'"]+)/gi, '~')
+		.replace(/\\+(?:Users|home)\\+(?:[^\\/'"\n:]{1,64}(?=\\)|[^\\/\s'"]+)/gi, '~')
 		.replace(/\/Users\/[^/\\\s]+/g, '~')
 		.replace(/\/home\/[^/\\\s]+/g, '~')
-		// ホームの外のパス（外付けディスク・マウント先・C: 以外のドライブ）は、ファイル名か `out/vs/...` から先だけ残す
-		// 引用符で囲まれたもの（Node の ENOENT などの形）は、空白を含むフォルダ名（`/Volumes/My Passport/...`）ごと縮める
-		.replace(/(['"])((?:\/(?:Volumes|mnt|media|run\/media)\/|[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/)))[^'"\n]{0,1024})\1/gi, (_match, quote: string, path: string) => `${quote}${paradisShortenOutsideHomePath(path)}${quote}`)
-		.replace(/(?<![\w.~-])\/(?:Volumes|mnt|media|run\/media)\/[^\s'"`()<>,;]+/g, paradisShortenOutsideHomePath)
-		.replace(/(?<![A-Za-z0-9+.\\-])[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/))[^\s'"`()<>,;|*?]+/gi, paradisShortenOutsideHomePath)
+		// ネットワークの共有（UNC の `\\server\share\...`、`//server/share/...`）は、サーバーの名前とパスごと伏せる
+		.replace(/(?<![\w\\~\]:])\\{2}(?!wsl)[A-Za-z0-9._$-]+\\[^\s'"`]*/gi, '\\\\[host]\\…')
+		.replace(/(?<![\w:/~\]])\/\/(?!wsl)[A-Za-z0-9.-]+\/[^\s'"`]*/gi, '//[host]/…')
+		// 引用符で囲まれた絶対パス（Node の ENOENT などの形）は、空白を含むフォルダ名（`/Volumes/My Passport/...`）ごと縮める
+		.replace(/(['"])((?:~|\/|[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/)))[^'"\n]{0,1024})\1/gi, (match, quote: string, path: string) => {
+			const shortened = paradisShortenPath(path);
+			return shortened === undefined ? match : `${quote}${shortened}${quote}`;
+		})
+		// ホームの下のパスは、ホームの下であることと、ファイル名か `out/vs/...` から先だけを残す（フォルダの名前は顧客名やリポジトリ名になる）
+		.replace(/~((?:[\\/]+[^\\/\s'"`(),;|]+){2,})/g, match => paradisShortenPath(match) ?? match)
+		// ホームの外のパス（外付けディスク・マウント先・C: 以外のドライブ・ほかの絶対パス）も、ファイル名か `out/vs/...` から先だけ残す
+		.replace(/(?<![\w.~-])\/(?:Volumes|mnt|media|run\/media)\/(?:[^/\n'"]{1,64}\/)?[^\s'"`()<>,;]+/g, match => paradisShortenPath(match) ?? match)
+		.replace(/(?<![A-Za-z0-9+.\\-])[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/))(?:[^\\/\n'":*?<>|]{1,64}(?:\\+|\/))*[^\s'"`()<>,;|*?]+/gi, match => paradisShortenPath(match) ?? match)
+		.replace(/(?<![\w:./~\]@…>-])\/[A-Za-z0-9._-]+(?:\/[^\s'"`()<>,;]+)+/g, match => paradisShortenPath(match) ?? match)
+		// スキームの無い `github.com/<owner>/<repo>` も、リポジトリの名前を落とす
+		.replace(/\b((?:[A-Za-z0-9-]+\.)*(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com))\/[^\s'"`<>]+/gi, '$1/…')
 		// scp 形式の Git の宛先（`git@github.com:owner/repo.git`）は、宛先とリポジトリの名前をまとめて伏せる
 		.replace(/(?<![\w./-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9.-]{0,252}:(?!\d+\b)[^\s'"`,;()<>]+/g, '[email]:[repo]')
 		// メールアドレス（`git@github.com` のような SSH の宛先も、接続先の名前として同じに伏せる）
 		.replace(/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g, '[email]')
 		// ドメインの無い `user@host`（`ssh alice@devbox`）。`@scope/pkg@1.2.3` のような npm の版は `/` の後か数字なので残る
 		.replace(/(?<![\w./@-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9-]{0,62}\b(?![./@])/g, '[email]')
+		// 名前を引けなかった接続先（`getaddrinfo ENOTFOUND my-server.corp`、`Could not resolve hostname devbox`）
+		.replace(/\b(ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_FAIL|resolve hostname|resolve host)(\s+)([A-Za-z][A-Za-z0-9.-]*)/gi, (match, label: string, space: string, host: string) => paradisIsLoopbackHost(host) || paradisIsKnownUrlHost(host) ? match : `${label}${space}[host]`)
+		.replace(/\b(EHOSTUNREACH|EHOSTDOWN|ECONNREFUSED|ETIMEDOUT|ECONNRESET)(\s+)([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)/g, (match, label: string, space: string, host: string) => paradisIsLoopbackHost(host) || paradisIsKnownUrlHost(host) ? match : `${label}${space}[host]`)
+		// ほかのマシンの名前（よく使われるトップレベルドメインで終わる名前）。既知のサービスは登録ドメインだけ残す
+		.replace(/(?<![\w.@/-])((?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|dev|corp|local|internal|lan|home|intra|co|jp|ai|cloud|ltd|xyz|me|us|uk|de|fr|cn|kr|tw|biz|info|tech|site|online))(?![\w-]|\.[A-Za-z])/gi, host => paradisRedactHostName(host))
+		// MAC アドレス
+		.replace(/\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, '[mac]')
 		// IP アドレス（ループバックは残す）
 		.replace(/(?<![\w.@])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\w.])/g, ip => paradisIsLoopbackAddress(ip) ? ip : '[ip]')
 		.replace(/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/g, candidate => paradisIsRedactableIpv6(candidate) ? '[ip]' : candidate);
 	return redacted.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH ? redacted : `${redacted.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH)}…`;
+}
+
+/**
+ * Text inside quotes that contains whitespace, in an exception message: V8 quotes the input it failed
+ * on (`"deploy the acme merger" is not valid JSON`), which can be a piece of a conversation, a terminal
+ * line or a file. A quoted single word (`reading 'foo'`, an error code) and a quoted path (already
+ * shortened) stay.
+ */
+export function paradisRedactQuotedFreeText(value: string): string {
+	return value.replace(/(["'`])([^"'`\n]{1,2000})\1/g, (match, quote: string, inner: string) => /\s/.test(inner) && !/^\[path\]|^~/.test(inner) ? `${quote}…${quote}` : match);
+}
+
+/** System folders whose paths name no user, kept as they are. */
+const paradisSystemPathPrefix = /^\/(?:usr|bin|sbin|System|Library|Applications|dev|proc|sys|etc|opt\/homebrew|private\/var\/folders|var\/folders)(?:\/|$)/;
+
+/**
+ * A path with only its last part (the file name) or the part from `out/vs`, `src/vs` or `node_modules`
+ * on: `~/…/plan.md`, `[path]/plan.md`, `[path]/out/vs/...`. `undefined` for a path that stays (a
+ * system folder, a single segment).
+ */
+function paradisShortenPath(path: string): string | undefined {
+	const underHome = path.startsWith('~');
+	const normalized = path.replace(/\\+/g, '/');
+	if (!underHome && paradisSystemPathPrefix.test(normalized)) {
+		return undefined;
+	}
+	const segments = normalized.split('/').filter(segment => segment !== '' && segment !== '~');
+	if (segments.length < 2) {
+		return underHome ? undefined : `[path]/${segments[0] ?? ''}`;
+	}
+	const prefix = underHome ? '~/…' : '[path]';
+	// The SSH server's install folder names no user; keeping it keeps the issue keys of its frames.
+	const server = segments.findIndex(segment => segment === '.para-code-server' || segment === '.vscode-server');
+	if (underHome && server !== -1) {
+		return `~/${segments.slice(server).join('/')}`;
+	}
+	for (let index = 0; index < segments.length - 1; index++) {
+		const segment = segments[index];
+		if (segment === 'node_modules' || ((segment === 'out' || segment === 'src') && segments[index + 1] === 'vs')) {
+			return `${prefix}/${segments.slice(index).join('/')}`;
+		}
+	}
+	return `${prefix}/${segments[segments.length - 1]}`;
 }
 
 /**
@@ -314,18 +374,6 @@ function paradisIsRedactableIpv6(candidate: string): boolean {
 		return false;
 	}
 	return candidate.includes('::') || candidate.split(':').length === 8;
-}
-
-/** ホームの外のパスを、`out/vs/...`・`src/vs/...`・`node_modules/...` から先か、ファイル名だけにする。 */
-function paradisShortenOutsideHomePath(path: string): string {
-	const segments = path.split(/[\\/]+/);
-	for (let index = 0; index < segments.length - 1; index++) {
-		const segment = segments[index];
-		if (segment === 'node_modules' || ((segment === 'out' || segment === 'src') && segments[index + 1] === 'vs')) {
-			return `[path]/${segments.slice(index).join('/')}`;
-		}
-	}
-	return `[path]/${segments[segments.length - 1]}`;
 }
 
 /**
@@ -630,7 +678,7 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 
 	const sanitized: Record<string, unknown> = {
 		...Object.fromEntries(Object.entries(event).filter(([key]) => paradisEventFieldAllowList.has(key))),
-		message: event.message ? paradisSanitizeSentryText(event.message) : event.message,
+		message: event.message ? paradisRedactQuotedFreeText(paradisSanitizeSentryText(event.message)) : event.message,
 		logentry: event.logentry ? {
 			message: event.logentry.message ? paradisSanitizeSentryText(event.logentry.message) : event.logentry.message,
 		} : event.logentry,
@@ -657,9 +705,9 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 		threads,
 		stacktrace: paradisSanitizeStacktrace(event.stacktrace),
 		debug_meta: debugMeta,
-		// Child spans of a `para.` transaction: only our own spans. The SDK's automatic spans (`http.client`,
-		// `db`, `ui`) describe requests by URL and are not needed for anything we measure.
-		spans: event.spans?.filter(span => typeof span.op === 'string' && span.op.startsWith('para.')).map(span => ({
+		// Child spans of a `para.` transaction: only our own spans (and the mobile app-start phases). The SDK's
+		// automatic spans (`http.client`, `db`, `ui`) describe requests by URL and are not needed for anything we measure.
+		spans: event.spans?.filter(span => typeof span.op === 'string' && (span.op.startsWith('para.') || span.op.startsWith('app.start'))).map(span => ({
 			...span,
 			description: typeof span.description === 'string' ? paradisSanitizeSentryText(span.description) : span.description,
 			data: span.data ? paradisSanitizeRecord(span.data, isParadisSafeSpanDataKey) : span.data,
@@ -670,9 +718,14 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 
 function paradisSanitizeContext(key: string, value: Record<string, unknown>): Record<string, unknown> {
 	const sanitized = paradisSanitizeRecord(value, isParadisSafeContextKey);
+	// The device's own name (`<name>'s iPhone`, a computer name) names its owner; the boot time and the
+	// app's per-install hash are stable values that tie events of one machine together.
 	if (key === 'device') {
-		// The device's own name (`<name>'s iPhone`, a computer name) names its owner.
 		delete sanitized.name;
+		delete sanitized.boot_time;
+	}
+	if (key === 'app') {
+		delete sanitized.device_app_hash;
 	}
 	if (key === 'trace' && isRecord(value.data)) {
 		sanitized.data = paradisSanitizeRecord(value.data, isParadisSafeSpanDataKey);
@@ -687,7 +740,7 @@ function paradisSanitizeExceptionValue(value: IParadisSentryExceptionValue): IPa
 	return withoutUndefinedFields({
 		...rest,
 		type: value.type ? paradisSanitizeSentryText(value.type) : value.type,
-		value: value.value ? paradisSanitizeSentryText(value.value) : value.value,
+		value: value.value ? paradisRedactQuotedFreeText(paradisSanitizeSentryText(value.value)) : value.value,
 		// `mechanism.data` carries handler details (the function name of an event listener, a URL for
 		// some browser mechanisms); only the fields that classify the capture are kept.
 		mechanism: value.mechanism ? Object.fromEntries(Object.entries(value.mechanism).filter(([key]) => paradisMechanismFields.has(key))) : value.mechanism,
@@ -728,35 +781,69 @@ function paradisSanitizeFrame(frame: IParadisSentryFrame): IParadisSentryFrame {
 }
 
 /**
- * Hosts kept in a sanitized URL: loopback, and public services Para Code itself talks to. Any other host
- * is a site the user visited in the built-in browser, their own server or a relay they run, so it
- * becomes `[host]`. Suffix match on whole labels (`api.github.com` matches `github.com`).
+ * Public services Para Code itself talks to. Any other host is a site the user visited in the built-in
+ * browser, their own server or a relay they run, so it becomes `[host]`. A name under one of these
+ * (`acme.visualstudio.com`, an organization) is reduced to the service's own domain, except for the
+ * service endpoints listed in {@link paradisKnownExactHosts}.
  */
-const paradisKnownUrlHosts = ['localhost', 'github.com', 'githubusercontent.com', 'paradis.ltd', 'open-vsx.org', 'openai.com', 'chatgpt.com', 'anthropic.com', 'claude.ai', 'sentry.io', 'aka.ms', 'microsoft.com', 'visualstudio.com', 'vscode-cdn.net', 'npmjs.org', 'npmjs.com'];
+const paradisKnownUrlHosts = ['github.com', 'githubusercontent.com', 'paradis.ltd', 'open-vsx.org', 'openai.com', 'chatgpt.com', 'anthropic.com', 'claude.ai', 'sentry.io', 'aka.ms', 'microsoft.com', 'visualstudio.com', 'vscode-cdn.net', 'npmjs.org', 'npmjs.com', 'gitlab.com', 'bitbucket.org', 'dev.azure.com'];
+const paradisKnownExactHosts = new Set(['api.github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'codeload.github.com', 'api.openai.com', 'api.anthropic.com', 'updates.paradis.ltd', 'paracode-updates.paradis.ltd', 'marketplace.visualstudio.com', 'registry.npmjs.org']);
+
+function paradisIsLoopbackHost(hostname: string): boolean {
+	const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+	return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || paradisIsLoopbackAddress(host);
+}
 
 function paradisIsKnownUrlHost(hostname: string): boolean {
-	const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-	if (host === '::1' || paradisIsLoopbackAddress(host)) {
-		return true;
+	return paradisKnownHostName(hostname) !== undefined;
+}
+
+/** The name kept for a known service host (the host itself, or the service's domain), `undefined` for any other host. */
+function paradisKnownHostName(hostname: string): string | undefined {
+	const host = hostname.toLowerCase().replace(/\.$/, '');
+	if (paradisKnownExactHosts.has(host)) {
+		return host;
 	}
-	return paradisKnownUrlHosts.some(known => host === known || host.endsWith(`.${known}`));
+	return paradisKnownUrlHosts.find(known => host === known || host.endsWith(`.${known}`));
+}
+
+/** A host name found in text: loopback stays, a known service keeps its domain, anything else becomes `[host]`. */
+function paradisRedactHostName(host: string): string {
+	return paradisIsLoopbackHost(host) ? host : paradisKnownHostName(host) ?? '[host]';
 }
 
 /**
- * Keeps the scheme, and the host when it is a known service, of a URL. The path goes too: it names
- * repositories (`github.com/<owner>/<repo>`), pages the user visited and pairing ids (`/device/<id>/ws`).
+ * Keeps the scheme, and the host when it is loopback or a known service, of a URL of any scheme. The
+ * path goes too: it names repositories (`github.com/<owner>/<repo>`), pages the user visited and
+ * pairing ids (`/device/<id>/ws`). `app:///` URLs (a place inside the app) stay as they are; `file:`
+ * URLs keep the file name like other paths.
  */
-function paradisSanitizeUrl(rawUrl: string): string {
+function paradisSanitizeAnyUrl(rawUrl: string, scheme: string): string {
+	if (scheme === 'app') {
+		return rawUrl;
+	}
+	if (scheme === 'file') {
+		const path = rawUrl.replace(/^file:\/\/[^/]*/i, '');
+		return `file:///${(paradisShortenPath(decodeURIComponentSafe(path)) ?? path).replace(/^\/+/, '')}`;
+	}
+	if (scheme === 'ws' || scheme === 'wss') {
+		return '[WebSocket URL]';
+	}
 	try {
 		const url = new URL(rawUrl);
-		if (url.protocol === 'ws:' || url.protocol === 'wss:') {
-			return '[WebSocket URL]';
-		}
-		const host = paradisIsKnownUrlHost(url.hostname) ? url.host : '[host]';
+		const host = paradisIsLoopbackHost(url.hostname) ? url.host : paradisKnownHostName(url.hostname) ?? (url.hostname ? '[host]' : '');
 		const path = url.pathname === '' || url.pathname === '/' ? '' : '/…';
 		return `${url.protocol}//${host}${path}`;
 	} catch {
-		return '[URL]';
+		return `${scheme}://[URL]`;
+	}
+}
+
+function decodeURIComponentSafe(value: string): string {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
 	}
 }
 

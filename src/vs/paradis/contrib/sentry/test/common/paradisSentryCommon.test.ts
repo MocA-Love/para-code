@@ -41,7 +41,7 @@ suite('ParadisSentryCommon', () => {
 		assert.ok(!sanitized.includes('#fragment'));
 		assert.ok(sanitized.includes('Authorization: [Filtered] [Filtered]'));
 		assert.ok(sanitized.includes('OPENAI_API_KEY=[Filtered]'));
-		assert.ok(sanitized.includes('~/projects/private/file.ts'));
+		assert.ok(sanitized.includes('~/…/file.ts'));
 	});
 
 	test('redacts identity and secret shapes in every form they arrive in, and keeps what an investigation needs', () => {
@@ -93,11 +93,11 @@ suite('ParadisSentryCommon', () => {
 		];
 
 		assert.deepStrictEqual(rows.map(row => [row, paradisSanitizeSentryText(row)]), [
-			['open C:\\\\Users\\\\Alice\\\\repo\\\\a.ts', 'open ~\\\\repo\\\\a.ts'],
-			['open C:/Users/Alice/repo/a.ts', 'open ~/repo/a.ts'],
-			['open \\\\wsl.localhost\\Ubuntu\\home\\alice\\repo\\a.ts', 'open ~\\repo\\a.ts'],
+			['open C:\\\\Users\\\\Alice\\\\repo\\\\a.ts', 'open ~/…/a.ts'],
+			['open C:/Users/Alice/repo/a.ts', 'open ~/…/a.ts'],
+			['open \\\\wsl.localhost\\Ubuntu\\home\\alice\\repo\\a.ts', 'open ~/…/a.ts'],
 			['open \\\\\\\\wsl$\\\\Ubuntu\\\\home\\\\alice\\\\x.ts', 'open ~\\\\x.ts'],
-			['open //wsl.localhost/Ubuntu/home/alice/repo/a.ts', 'open ~/repo/a.ts'],
+			['open //wsl.localhost/Ubuntu/home/alice/repo/a.ts', 'open ~/…/a.ts'],
 			['open /mnt/c/Users/alice/a.ts', 'open [path]/a.ts'],
 			['push failed: ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'push failed: [Filtered]'],
 			['key sk-ant-api03-abcdefghijklmnopqrstuv rejected', 'key [Filtered] rejected'],
@@ -110,9 +110,9 @@ suite('ParadisSentryCommon', () => {
 			[`ENOENT: no such file or directory, scandir "D:\\My Folder\\acme\\docs"`, `ENOENT: no such file or directory, scandir "[path]/docs"`],
 			['D:\\work\\acme\\src\\x.ts:4:2', '[path]/x.ts:4:2'],
 			['file:///D:/work/acme/a.ts', 'file:///[path]/a.ts'],
-			['vscode-remote://ssh-remote+prod-db.internal/home/alice/x.ts', 'vscode-remote://ssh-remote+[host]~/x.ts'],
-			['vscode-remote://ssh-remote%2Bprod-db.internal/srv/app', 'vscode-remote://ssh-remote%2B[host]/srv/app'],
-			[`ENOENT: no such file or directory, open '/home/alice/x/package.json'`, `ENOENT: no such file or directory, open '~/x/package.json'`],
+			['vscode-remote://ssh-remote+prod-db.internal/home/alice/x.ts', 'vscode-remote://[host]/…'],
+			['vscode-remote://ssh-remote%2Bprod-db.internal/srv/app', 'vscode-remote://[host]/…'],
+			[`ENOENT: no such file or directory, open '/home/alice/x/package.json'`, `ENOENT: no such file or directory, open '~/…/package.json'`],
 			['SyntaxError: Unexpected token } in JSON at position 4', 'SyntaxError: Unexpected token } in JSON at position 4'],
 			['file-viewers', 'file-viewers'],
 			['at paradisWorktreeGitChannel.ts:1269:7', 'at paradisWorktreeGitChannel.ts:1269:7'],
@@ -121,8 +121,8 @@ suite('ParadisSentryCommon', () => {
 			['node:internal/fs/promises:12', 'node:internal/fs/promises:12'],
 			['typescript@5.4.2 @sentry/core@8.1.0', 'typescript@5.4.2 @sentry/core@8.1.0'],
 			['https://github.com/org/repo/pull/1?token=x#fragment', 'https://github.com/…'],
-			['vscode-remote://dev-container+7b22686f737450617468223a222f55736572732f616c696365227d/workspaces/app', 'vscode-remote://dev-container+[host]/workspaces/app'],
-			['vscode-remote://attached-container+7b22636f6e7461696e65724e616d65223a22617070227d/app', 'vscode-remote://attached-container+[host]/app'],
+			['vscode-remote://dev-container+7b22686f737450617468223a222f55736572732f616c696365227d/workspaces/app', 'vscode-remote://[host]/…'],
+			['vscode-remote://attached-container+7b22636f6e7461696e65724e616d65223a22617070227d/app', 'vscode-remote://[host]/…'],
 			['cancellationToken: undefined', 'cancellationToken: undefined'],
 			['tokenizer: textmate', 'tokenizer: textmate'],
 			['SyntaxError: Unexpected token: }', 'SyntaxError: Unexpected token: }'],
@@ -160,6 +160,61 @@ suite('ParadisSentryCommon', () => {
 		]);
 	});
 
+	test('keeps only the file name of any path and redacts other machines, shares and schemes', () => {
+		const rows = [
+			'open /Users/alice/projects/acme-client/contracts/plan.pdf',
+			'getaddrinfo ENOTFOUND my-server.corp',
+			'ssh: Could not resolve hostname devbox.acme.com: nodename nor servname provided',
+			'connect ETIMEDOUT db.acme.internal after 30s',
+			'ETIMEDOUT after 30s',
+			'read \\\\fileserver\\share\\clients\\acme\\plan.xlsx',
+			'read //fileserver/share/clients/acme/plan.xlsx',
+			'open /opt/work/acme-corp/secret-repo/src/index.ts',
+			'open /workspaces/acme-secret-repo/out/vs/a.js',
+			'smb://nas.local/share/acme',
+			'ssh://git@github.com/acme/secret.git',
+			'clone github.com/acme/secret failed',
+			'https://acme.visualstudio.com/Proj/_git/repo',
+			'C:\\Users\\Bob Smith\\Documents\\acme\\x.txt',
+			'D:\\Client Projects\\acme\\secret.docx',
+			'open /Volumes/My Passport/acme/plan.md',
+			'vscode-remote://tunnel+alice-desktop/home/x',
+			'mac aa:bb:cc:dd:ee:ff',
+			'at x (/usr/lib/node/x.js:1:2) and paradisSentryCommon.ts',
+		];
+		assert.deepStrictEqual(rows.map(paradisSanitizeSentryText), [
+			'open ~/…/plan.pdf',
+			'getaddrinfo ENOTFOUND [host]',
+			'ssh: Could not resolve hostname [host]: nodename nor servname provided',
+			'connect ETIMEDOUT [host] after 30s',
+			'ETIMEDOUT after 30s',
+			'read \\\\[host]\\…',
+			'read //[host]/…',
+			'open [path]/index.ts',
+			'open [path]/out/vs/a.js',
+			'smb://[host]/…',
+			'ssh://github.com/…',
+			'clone github.com/… failed',
+			'https://visualstudio.com/…',
+			'~/…/x.txt',
+			'[path]/secret.docx',
+			'open [path]/plan.md',
+			'vscode-remote://[host]/…',
+			'mac [mac]',
+			'at x (/usr/lib/node/x.js:1:2) and paradisSentryCommon.ts',
+		]);
+	});
+
+	test('drops quoted free text from exception messages but keeps quoted words and paths', () => {
+		const event = paradisSanitizeSentryEvent({
+			exception: { values: [{ type: 'SyntaxError', value: 'Unexpected token \'d\', "deploy the acme merger" is not valid JSON' }, { type: 'TypeError', value: 'Cannot read properties of undefined (reading \'foo\') at \'/Users/alice/My Docs/a.ts\'' }] },
+		});
+		assert.deepStrictEqual(event.exception?.values?.map(value => value.value), [
+			'Unexpected token \'d\', "…" is not valid JSON',
+			'Cannot read properties of undefined (reading \'foo\') at \'~/…/a.ts\'',
+		]);
+	});
+
 	test('redacts this machine\'s home, user name and host name wherever they appear', () => {
 		configureParadisSentryIdentityLiterals({ homes: ['/Volumes/Work/alice-home'], userNames: ['alice', 'ab'], hostNames: ['Alices-MacBook-Pro.local'] });
 		try {
@@ -168,7 +223,7 @@ suite('ParadisSentryCommon', () => {
 				'user alice on Alices-MacBook-Pro.local and Alices-MacBook-Pro',
 				'Malice and abc stay',
 			].map(paradisSanitizeSentryText), [
-				'open ~/repo/a.ts',
+				'open ~/…/a.ts',
 				'user [user] on [host] and [host]',
 				'Malice and abc stay',
 			]);
@@ -223,7 +278,7 @@ suite('ParadisSentryCommon', () => {
 					mechanism: { type: 'generic', handled: true },
 					stacktrace: {
 						frames: [
-							{ filename: '~/project/x.js' },
+							{ filename: '~/…/x.js' },
 							{ filename: 'app:///out/main.js', module: 'out:main', context_line: 'kept' },
 						],
 					},
@@ -255,7 +310,7 @@ suite('ParadisSentryCommon', () => {
 			fast: true,
 			bounded: true,
 			cut: [`${'x'.repeat(1_990)} [Filtered`.slice(0, 2_000) + '…', `${'x'.repeat(1_995)} [ema…`],
-			longCredential: ['git://[Filtered]@example.com/repo', 'git://***@example.com/repo'],
+			longCredential: ['git://[host]/…', 'git://***@example.com/repo'],
 		});
 	});
 
@@ -276,7 +331,7 @@ suite('ParadisSentryCommon', () => {
 	test('redacts the host and path of files opened directly over SSH', () => {
 		assert.strictEqual(
 			paradisSanitizeSentryText(`Unable to read file 'paradis-sftp://prod-db/var/lib/app.db' (Unavailable)`),
-			`Unable to read file 'paradis-sftp://[Filtered]' (Unavailable)`,
+			`Unable to read file 'paradis-sftp://[host]/…' (Unavailable)`,
 		);
 	});
 
@@ -349,7 +404,7 @@ suite('ParadisSentryCommon', () => {
 			serverName: sanitized.server_name,
 			extra: sanitized.extra,
 		}, {
-			message: 'utility process 4312 failed at ~/private/main.ts while calling https://[host]/…',
+			message: 'utility process 4312 failed at ~/…/main.ts while calling https://[host]/…',
 			request: undefined,
 			serverName: undefined,
 			extra: { process_type: 'utility', duration_ms: 42, safe_count: 3 },

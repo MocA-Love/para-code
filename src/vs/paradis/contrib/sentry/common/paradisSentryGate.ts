@@ -32,8 +32,8 @@ export interface IParadisSentryGateRecord {
  */
 const PARADIS_SENTRY_LEVEL_WAIT_MS = 60_000;
 
-/** The level used when the settings were never read: crash reports only, the least that was agreed to at startup. */
-const PARADIS_SENTRY_LEVEL_FALLBACK: ParadisSentryLevel = 'crash';
+/** The level used when the settings were never read: nothing, since the user may have just turned it off. */
+const PARADIS_SENTRY_LEVEL_FALLBACK: ParadisSentryLevel = 'off';
 
 /**
  * Holds the current level. Until {@link ParadisSentryGate.setLevel} is called the level is unknown and

@@ -67,9 +67,9 @@ suite('ParadisHangTelemetry', () => {
 		const frames = roots.map(root => toParadisSentrySafeError('window-hang', 'unresponsive-sample', unresponsiveSampleError(sampleStack(root))).stack?.split('\n').slice(1, 2)[0]);
 		assert.deepStrictEqual(frames, [
 			'    at spin (vscode-file://vscode-app/Applications/Para Code.app/Contents/Resources/app/out/vs/workbench/workbench.desktop.main.js:120:17)',
-			'    at spin (vscode-file://vscode-app~/Applications/Para Code.app/Contents/Resources/app/out/vs/workbench/workbench.desktop.main.js:120:17)',
-			'    at spin (vscode-file://vscode-app~/para-code/out/vs/workbench/workbench.desktop.main.js:120:17)',
-			'    at spin (vscode-file://vscode-app/~/AppData/Local/Programs/Para Code/resources/app/out/vs/workbench/workbench.desktop.main.js:120:17)',
+			'    at spin (vscode-file://vscode-app~/…/Para Code.app/Contents/Resources/app/out/vs/workbench/workbench.desktop.main.js:120:17)',
+			'    at spin (vscode-file://vscode-app~/…/out/vs/workbench/workbench.desktop.main.js:120:17)',
+			'    at spin (vscode-file://vscode-app/~/…/Para Code/resources/app/out/vs/workbench/workbench.desktop.main.js:120:17)',
 		]);
 		const stack = toParadisSentrySafeError('window-hang', 'unresponsive-sample', unresponsiveSampleError(sampleStack(roots[1]))).stack ?? '';
 		assert.deepStrictEqual({ user: stack.includes('example'), extension: stack.includes('acme') }, { user: false, extension: false });
