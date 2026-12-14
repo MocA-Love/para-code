@@ -150,6 +150,14 @@ export const PARADIS_CLAUDE_ELICITATION_HOOK_EVENTS: readonly IParadisManagedHoo
 	{ eventName: 'ElicitationResult', matcher: '*' },
 ];
 
+/**
+ * ターンが中断された（Claude Code 2.1.335 で追加。`reason` は stop・permission_denied・rewind・other）。作業中の Esc では
+ * これだけが届き、90 秒待っても次の hook は来ない（2.1.337・2.1.346 で実測）。許可・質問を Esc・「No」で断ったときも
+ * PermissionRequest の後にこれだけが届く。指示を添えて断ったとき（Tab to amend）は来ず、そのまま Stop まで続く。
+ * 受け口は待機（状態なし）へ戻し、完了の通知は出さない。旧版は未知のhookキーを拒否し得るので版を確かめられたときだけ置く。
+ */
+export const PARADIS_CLAUDE_INTERRUPT_HOOK_EVENT: IParadisManagedHookEvent = { eventName: 'Interrupt' };
+
 /** Claude Code 2.1.207でpayloadを確認し、モバイルactivityへ実際に写像する追加hook。 */
 export const PARADIS_CLAUDE_ACTIVITY_HOOK_EVENTS: readonly IParadisManagedHookEvent[] = [
 	{ eventName: 'SubagentStart' },

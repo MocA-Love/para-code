@@ -2035,7 +2035,8 @@ interface ITailerDelegate {
 	 * `startedAfter`: 同じ読み込みの中で、このターンの終わりより後に次のターンが始まっている（時系列で後ろの turnStart）。
 	 * そのときペインは作業中なので、終わりとしては扱わない。
 	 */
-	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean): void;
+	/** @param byUser 利用者が Esc で止めた中断（Codex の turn_aborted の reason が interrupted） */
+	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean, byUser?: boolean): void;
 	/**
 	 * rolloutに永続化されたCodex活動を順序どおりtrackerへ収束させる。`catchingUp` は SSH の写しが過去の会話を
 	 * 追記で届けている間の読み（ターンの始まり・終わりの合図は出さない）。
@@ -3966,7 +3967,7 @@ class TranscriptTailer {
 				}
 			}
 			const startedAfter = lastEnd >= 0 && timeline.slice(lastEnd + 1).some(event => event.type === 'turnStart');
-			this.delegate.onTurnEnded(signals.turnEnded, signals.turnErrorCode, startedAfter);
+			this.delegate.onTurnEnded(signals.turnEnded, signals.turnErrorCode, startedAfter, signals.turnInterruptedByUser === true);
 		}
 		if (signals.turnEnded !== undefined) {
 			this.approvalDeniedInTurn = false;
@@ -11240,8 +11241,11 @@ export class ParadisMobileAgentChat extends Disposable {
 						this.activeTurnTokens.delete(token);
 						// 承認が残ったままの中断（承認の拒否）は完了ではない（直後の onTurnEnded がペインを idle へ移す）。
 						// ここで完了の合図を出すと、答えた時点で作業中へ戻っていたペインが確認待ち（review）へ移り、
-						// 完了の通知が鳴る。
-						if (!(event.reason === 'interrupted' && tailer.stoppedOnApproval())) {
+						// 完了の通知が鳴る。利用者が Esc で止めた中断も完了ではないので、待機へ戻す（Interrupt の hook より
+						// rollout が先に読まれたときに、確認待ちと完了の通知を出さない）
+						if (event.reason === 'interrupted' && event.byUser === true && !tailer.stoppedOnApproval()) {
+							fireParadisAgentAwaitingUser(token);
+						} else if (!(event.reason === 'interrupted' && tailer.stoppedOnApproval())) {
 							fireParadisAgentTurnEnded(token);
 						}
 						changed = tracker.endTurn(event.at, event.reason) || changed;
@@ -11253,7 +11257,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			},
 			// ターン終了（Codex の task_complete / error / turn_aborted）: 考え中表示を解除し、
 			// ペイン実行状態（working）側の解除は hook バス経由で ParadisAgentBrowserService に任せる。
-			onTurnEnded: (reason, errorCode, startedAfter) => {
+			onTurnEnded: (reason, errorCode, startedAfter, byUser) => {
 				// 同じ読み込みの中で次のターンがもう始まっている。ペインは作業中なので、終わりとして状態を動かさない
 				// （ターンの始まり・終わりの合図は時系列の順に onCodexActivityTimeline が出し済み）。自動の continue も送らない
 				if (startedAfter === true) {
@@ -11282,8 +11286,11 @@ export class ParadisMobileAgentChat extends Disposable {
 				// 承認が残ったままターンが中断された（Codex の承認をカードやターミナルで拒否すると、ターンが
 				// 中断されて終わる。カードで答えた承認は「回答済み」で列に残っている）なら、承認を外し、ペインは
 				// 完了（review）ではなく状態なし（idle）へ移す（完了の通知を鳴らさない）。
+				// 利用者が Esc で止めた中断も、完了ではないので同じく待機へ移す
 				if (reason === 'interrupted' && tailer.stoppedOnApproval()) {
 					tailer.clearApprovalRequest(undefined, true, true);
+					fireParadisAgentAwaitingUser(token);
+				} else if (reason === 'interrupted' && byUser === true) {
 					fireParadisAgentAwaitingUser(token);
 				} else {
 					fireParadisAgentTurnEnded(token);

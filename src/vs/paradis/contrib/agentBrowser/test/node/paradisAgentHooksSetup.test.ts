@@ -86,6 +86,16 @@ suite('ParadisAgentHooksSetup', () => {
 		});
 	});
 
+	// 作業中の Esc で届く hook は Interrupt だけ（2.1.335 で追加。2.1.337・2.1.346 で実測）
+	test('adds the Interrupt hook only for Claude Code 2.1.335 and later, and keeps it while the version is unknown', () => {
+		const names = (versionOutput: string | undefined) => paradisClaudeManagedHookEvents(versionOutput).filter(event => event.eventName === 'Interrupt').map(event => ({ name: event.eventName, retainOnly: event.retainOnly === true }));
+		assert.deepStrictEqual({
+			older: names('2.1.334 (Claude Code)'),
+			supported: names('2.1.335 (Claude Code)'),
+			unknown: names(undefined),
+		}, { older: [], supported: [{ name: 'Interrupt', retainOnly: false }], unknown: [{ name: 'Interrupt', retainOnly: true }] });
+	});
+
 	test('marks managed commands with the current schema', () => {
 		assert.ok(paradisManagedAgentHookCommand().includes(`notify-v${PARADIS_AGENT_HOOK_SCHEMA_VERSION}.sh`));
 	});

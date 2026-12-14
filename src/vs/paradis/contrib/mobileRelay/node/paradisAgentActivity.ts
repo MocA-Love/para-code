@@ -395,6 +395,12 @@ export class ParadisAgentActivityTracker {
 				return false;
 			}
 			status = 'completed';
+		} else if (event === 'Interrupt') {
+			// 子のターンを Esc で止めた（Claude Code 2.1.335+・Codex 0.150+）。終わった表示にする
+			if (previous === undefined) {
+				return false;
+			}
+			status = 'interrupted';
 		} else if (event === 'SessionStart' || event === 'UserPromptSubmit') {
 			status = 'running';
 		} else if (previous !== undefined && terminal(previous.status)) {

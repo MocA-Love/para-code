@@ -32,6 +32,8 @@ import { IParadisHumanAskEntry, IParadisHumanAskService, ParadisHumanAskAnswer, 
 import { paradisInboxPaneKey } from '../../../notificationInbox/common/paradisNotificationInbox.js';
 import { fromNow } from '../../../../../base/common/date.js';
 import { IParadisAgentChoiceMenu } from '../../../agentIde/common/paradisAgentChoiceMenu.js';
+import type { IParadisCodexPlanMenuOption } from '../../common/paradisCodexChoiceKeys.js';
+import { CODEX_TWO_QUESTIONS_ARGUMENTS, codexQuestionCall } from '../common/paradisCodexChoiceScreens.js';
 
 class TestHost implements IParadisAgentChatViewHost {
 	humanAsk: IParadisHumanAskService | undefined;
@@ -56,6 +58,8 @@ class TestHost implements IParadisAgentChatViewHost {
 	async getImage(): Promise<IParadisAgentChatImageData | undefined> { return { mediaType: 'image/png', data: 'AAAA' }; }
 	getToggleKeybindingLabel(): string | undefined { return '⌘⇧J'; }
 	readChoiceMenu: ((instanceId: number) => IParadisAgentChoiceMenu | undefined) | undefined;
+	answerCodexQuestion: ((instanceId: number, token: string, callId: string, choices: readonly number[]) => Promise<string | undefined>) | undefined;
+	answerCodexPlanMenu: ((instanceId: number, token: string, option: IParadisCodexPlanMenuOption) => Promise<string | undefined>) | undefined;
 	isDialogOpen: ((token: string) => Promise<boolean | undefined>) | undefined;
 	guide: IParadisAgentChatGuide | undefined;
 	readOnly: boolean | undefined;
@@ -414,6 +418,40 @@ suite('ParadisAgentChatView', () => {
 			// 帯から開いたときだけ、選択画面が消えたらチャットへ戻してよい印の方を知らせる
 			requests: ['choice'],
 			closed: { visible: false, notice: null },
+		});
+	}));
+
+	test('lets the terminal band pick a Codex Implement this plan? choice and answer a Codex question one question at a time', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const picked: unknown[] = [];
+		const band = async (messages: IParadisAgentChatView['messages'], menu: IParadisAgentChoiceMenu | undefined, clicks: readonly number[]) => {
+			const { host, container, disposables } = await createView([{ token: 'pane', agent: 'codex', epoch: 'e', rev: 1, reset: true, busy: messages.length > 0, live: null, interaction: null, messages }]);
+			host.answerCodexPlanMenu = async (_instanceId, _token, option) => { picked.push(option); return undefined; };
+			host.answerCodexQuestion = async (_instanceId, _token, callId, choices) => { picked.push({ callId, choices }); return undefined; };
+			host.readChoiceMenu = () => menu;
+			await new Promise(resolve => setTimeout(resolve, 1000));
+			const element = container.querySelector<HTMLElement>('.paradis-agent-chat-terminal-band')!;
+			const shown: { text: string | null | undefined; labels: (string | null)[] }[] = [];
+			for (const click of clicks) {
+				const buttons = [...element.querySelectorAll<HTMLElement>('.paradis-agent-chat-terminal-band-choices .monaco-button')];
+				shown.push({ text: element.querySelector('.paradis-agent-chat-terminal-band-detail')?.textContent, labels: buttons.map(button => button.textContent) });
+				buttons[click].click();
+				await new Promise(resolve => setTimeout(resolve, 0));
+			}
+			disposables.dispose();
+			return shown;
+		};
+		const plan = await band([], { kind: 'plan_implement', title: 'Implement this plan?', options: ['Yes, implement this plan - Switch to Default and start coding', 'No, stay in Plan mode - Continue planning with the model'], enterWould: '' }, [1]);
+		const question = await band([{ ...codexQuestionCall(CODEX_TWO_QUESTIONS_ARGUMENTS, 'call_q'), rev: 1 }], undefined, [1, 0]);
+		assert.deepStrictEqual({ plan, question, picked }, {
+			plan: [{ text: 'Implement this plan?', labels: ['1. Yes, implement this plan', '2. No, stay in Plan mode'] }],
+			question: [
+				{ text: '1/2 Pick a color for the badge', labels: ['1. Red', '2. Blue'] },
+				{ text: '2/2 Pick a size for the badge', labels: ['1. Small', '2. Medium', '3. Large'] },
+			],
+			picked: [
+				{ n: 2, text: 'No, stay in Plan mode - Continue planning with the model' },
+				{ callId: 'call_q', choices: [1, 0] },
+			],
 		});
 	}));
 

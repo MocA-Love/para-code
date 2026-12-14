@@ -523,6 +523,44 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		}));
 	}
 
+	// Esc の Interrupt の hook より rollout の turn_aborted が先に読まれても、完了（review）と完了の通知にしない。
+	// 利用者の中断ではない理由（replaced など）は今までどおりターンの終わり
+	test('moves a Codex pane to idle, not to completion, when the user stops a turn with Esc and the rollout is read first', () => withCodexHome(async codexHome => {
+		const token = 'pane-desktop-codex-esc';
+		const rolloutPath = join(codexHome, 'sessions', '2026', '09', '27', 'rollout-2026-12-14T10-00-00-thread-esc.jsonl');
+		await writeFile(rolloutPath, line({ timestamp: '2026-12-14T10:00:00.000Z', type: 'session_meta', payload: { id: 'thread-esc', cwd: '/repo', originator: 'codex_cli_rs' } })
+			+ line({ timestamp: '2026-12-14T10:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'テストして' }] } }));
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		const signals = recordPaneSignals(token);
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			fireParadisAgentHookEvent({ token, event: 'SessionStart', sessionId: 'thread-esc', transcriptPath: rolloutPath, cwd: '/repo', at: Date.now() });
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			await appendFile(rolloutPath, line({ timestamp: '2026-12-14T10:00:02.000Z', type: 'event_msg', payload: { type: 'task_started' } })
+				+ line({ timestamp: '2026-12-14T10:00:05.000Z', type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 't1', reason: 'interrupted' } }));
+			await waitFor(() => signals.awaitingUser.length > 0, 'the pane was not moved to idle');
+			await settled();
+			const afterEsc = { stoppedForUser: signals.awaitingUser.length, turnEnded: signals.turnEnded.length };
+			await appendFile(rolloutPath, line({ timestamp: '2026-12-14T10:00:09.000Z', type: 'event_msg', payload: { type: 'task_started' } })
+				+ line({ timestamp: '2026-12-14T10:00:10.000Z', type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 't2', reason: 'replaced' } }));
+			await waitFor(() => signals.turnEnded.length > 0, 'the replaced turn was not signalled');
+			await settled();
+			assert.deepStrictEqual({ afterEsc, afterReplaced: { stoppedForUser: signals.awaitingUser.length, turnEnded: signals.turnEnded.length > 0 } }, {
+				afterEsc: { stoppedForUser: 2, turnEnded: 0 },
+				afterReplaced: { stoppedForUser: 2, turnEnded: true },
+			});
+		} finally {
+			signals.dispose();
+			chat.dispose();
+		}
+	}));
+
 	test('keeps the unanswered Codex async questions from the rollout apart from the interaction, takes hook questions early, and drops them when the reply is submitted', () => withCodexHome(async codexHome => {
 		const token = 'pane-desktop-codex-async';
 		const rolloutPath = join(codexHome, 'sessions', '2026', '09', '27', 'rollout-2026-10-28T22-56-49-thread-async.jsonl');

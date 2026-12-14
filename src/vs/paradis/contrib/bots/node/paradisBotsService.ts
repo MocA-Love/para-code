@@ -86,8 +86,11 @@ const CREATE_FOLDER_ATTEMPTS = 5;
 const IDLE_CHECK_INTERVAL_MS = 60_000;
 
 /** Bot へ渡す、持ち主の書き込み 1 項目ぶん。 */
-/** 会話のターンの終わりの hook（SessionEnd は数えない。終了でエージェントが止められたときにも来るので、途中の印を消さない）。 */
-const TURN_END_EVENTS: ReadonlySet<string> = new Set(['Stop', 'StopFailure', 'agent-turn-complete', 'task_complete']);
+/**
+ * 会話のターンの終わりの hook（SessionEnd は数えない。終了でエージェントが止められたときにも来るので、途中の印を消さない）。
+ * Interrupt（利用者が Esc で止めた）も終わりに数える。数えないと、再起動の後に止めたターンを続きとして起こす。
+ */
+const TURN_END_EVENTS: ReadonlySet<string> = new Set(['Stop', 'StopFailure', 'agent-turn-complete', 'task_complete', 'Interrupt']);
 
 /** 「止めて起こし直す」で、止まったのを確かめるまで待つ時間。 */
 const PARADIS_BOT_RESTART_TIMEOUT_MS = 10_000;
