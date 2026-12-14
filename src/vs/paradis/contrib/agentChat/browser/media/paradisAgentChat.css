@@ -103,6 +103,104 @@
 	flex: 1;
 }
 
+/*
+ * 見出しの顔（Q704 の決め 3、Bot 以外）。エージェントのロゴの丸に、作業中は 3 つの点、あなたの番は「?」を添えて動かす。
+ * 見出しの高さ（32）は変えない（右上の共有ドットとキャッシュの札がこの高さに合わせてある）。
+ */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face {
+	position: relative;
+	flex: none;
+	width: calc(var(--vscode-spacing-size200) + var(--vscode-spacing-size20));
+	height: calc(var(--vscode-spacing-size200) + var(--vscode-spacing-size20));
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-logo {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+	border-radius: var(--vscode-cornerRadius-circle);
+	color: var(--vscode-foreground);
+	background-color: var(--vscode-editorWidget-background);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-logo > svg {
+	width: calc(var(--vscode-spacing-size120) + var(--vscode-spacing-size20));
+	height: calc(var(--vscode-spacing-size120) + var(--vscode-spacing-size20));
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-logo > .codicon {
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-dots {
+	position: absolute;
+	right: calc(var(--vscode-spacing-size40) * -1);
+	bottom: calc(var(--vscode-spacing-size20) * -1);
+	display: flex;
+	gap: var(--vscode-spacing-size20);
+	padding: var(--vscode-spacing-size20) 3px;
+	border-radius: var(--vscode-cornerRadius-circle);
+	background-color: var(--vscode-terminal-background, var(--vscode-editor-background));
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-dots > i {
+	width: var(--vscode-spacing-size40);
+	height: var(--vscode-spacing-size40);
+	border-radius: var(--vscode-cornerRadius-circle);
+	background-color: var(--vscode-foreground);
+	opacity: 0.3;
+	animation: paradis-agent-chat-face-dot 1s ease-in-out infinite;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-dots > i:nth-child(2) {
+	animation-delay: 0.2s;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-dots > i:nth-child(3) {
+	animation-delay: 0.4s;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-ask {
+	position: absolute;
+	right: calc(var(--vscode-spacing-size40) * -1);
+	top: calc(var(--vscode-spacing-size40) * -1);
+	color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 1;
+	animation: paradis-agent-chat-face-hop 4s ease-in-out infinite;
+}
+
+@keyframes paradis-agent-chat-face-dot {
+	0%, 100% { opacity: 0.3; }
+	50% { opacity: 1; }
+}
+
+@keyframes paradis-agent-chat-face-hop {
+	0%, 86%, 100% { transform: translateY(0); }
+	90% { transform: translateY(-3px); }
+	94% { transform: translateY(0); }
+}
+
+/* 動きを減らす設定（Para Code の設定・OS の設定）では止めて、点は濃く、「?」はそのまま出す。 */
+.monaco-workbench.monaco-reduce-motion .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-dots > i,
+.monaco-workbench.monaco-reduce-motion .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-ask {
+	animation: none;
+	opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-dots > i,
+	.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-header-face-ask {
+		animation: none;
+		opacity: 1;
+	}
+}
+
 /* 見出しを畳んだ（Bot のタブの帯が同じ知らせを出す）。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor > .paradis-agent-chat.header-hidden > .paradis-agent-chat-header {
 	display: none;
@@ -194,7 +292,7 @@
 	color: var(--vscode-badge-foreground);
 	background-color: var(--vscode-badge-background);
 	font-size: var(--vscode-fontSize-label2);
-	font-weight: normal;
+	font-weight: var(--vscode-fontWeight-regular);
 	font-variant-numeric: tabular-nums;
 	line-height: calc(var(--vscode-spacing-size160) + var(--vscode-spacing-size20));
 }
@@ -259,7 +357,7 @@
 
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-title > .paradis-agent-chat-time {
 	margin-left: auto;
-	font-weight: normal;
+	font-weight: var(--vscode-fontWeight-regular);
 }
 
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-error-detail {
@@ -396,6 +494,15 @@
 	border-top-left-radius: var(--vscode-cornerRadius-small);
 }
 
+/* 返事の地の文（Q704 案 A、Bot 以外）。吹き出しも顔も付けず、ツールの行とは文字の濃さで分ける。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-reply {
+	max-width: 100%;
+	min-width: 0;
+	padding: 0 var(--vscode-spacing-size20);
+	color: var(--vscode-foreground);
+	overflow-wrap: anywhere;
+}
+
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-usage,
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-time {
 	padding: 0 var(--vscode-spacing-size20);
@@ -405,9 +512,12 @@
 	overflow-wrap: anywhere;
 }
 
-/* 顔の無い行（手順・考えた内容・カード・知らせ・生成中の行）は、吹き出しの左端（顔 24 と間 8 の右）にそろえる。 */
-.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-list > :not(.paradis-agent-chat-message.user):not(.paradis-agent-chat-message.assistant):not(.paradis-agent-chat-notice):not(.paradis-agent-chat-live):not(.paradis-agent-chat-grouped),
-.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-live-holder > .paradis-agent-chat-live:not(.with-face) {
+/*
+ * 顔の無い行（手順・考えた内容・カード・知らせ・生成中の行）は、吹き出しの左端（顔 24 と間 8 の右）にそろえる。
+ * 返事を地の文にする形（.plain-replies、Bot 以外）は発言ごとの顔が無いので、字下げしない。
+ */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat:not(.plain-replies) .paradis-agent-chat-list > :not(.paradis-agent-chat-message.user):not(.paradis-agent-chat-message.assistant):not(.paradis-agent-chat-notice):not(.paradis-agent-chat-live):not(.paradis-agent-chat-grouped),
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat:not(.plain-replies) .paradis-agent-chat-live-holder > .paradis-agent-chat-live:not(.with-face) {
 	margin-left: calc(var(--vscode-spacing-size240) + var(--vscode-spacing-size80));
 }
 
@@ -684,6 +794,158 @@
 /* まとまりの中の行は、見出しより一段下げる。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-list > .paradis-agent-chat-grouped {
 	margin-left: calc(var(--vscode-spacing-size240) + var(--vscode-spacing-size80) + var(--vscode-spacing-size200));
+}
+
+/*
+ * 地の文の形（Q704 案 A、モバイルの ToolRunRow と同じ）: 「6× Bash, Read, Edit」の 1 行。件数は緑の等幅、名前は等幅で薄く。
+ * 開いた中身は、見出しの開閉の印の下から縦の線を引いて一段下げる（行の間の隙間も線でつなぐ）。
+ */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-count.run {
+	color: var(--vscode-charts-green);
+	font-family: var(--monaco-monospace-font);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-names.run {
+	font-family: var(--monaco-monospace-font);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat.plain-replies .paradis-agent-chat-list > .paradis-agent-chat-grouped {
+	position: relative;
+	margin-left: calc(var(--vscode-spacing-size120) + var(--vscode-spacing-size20));
+	padding-left: var(--vscode-spacing-size80);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat.plain-replies .paradis-agent-chat-list > .paradis-agent-chat-grouped::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: calc(var(--vscode-spacing-size80) * -1);
+	bottom: 0;
+	width: calc(var(--vscode-strokeThickness) * 2);
+	background-color: var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+}
+
+/* 閉じたまとまりの下の、書き換えたファイルの 1 行（ファイル名と +3 −1）。名前の列の頭にそろえる。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-file {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+	min-height: calc(var(--vscode-spacing-size200) + var(--vscode-spacing-size20));
+	padding: 0 var(--vscode-spacing-size60) 0 calc(var(--vscode-spacing-size60) * 2 + var(--vscode-spacing-size160));
+	color: var(--vscode-foreground);
+	font-size: var(--vscode-fontSize-label1);
+	font-variant-numeric: tabular-nums;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-file > .codicon {
+	flex: none;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-file-path {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+	font-family: var(--monaco-monospace-font);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-file > .paradis-agent-chat-diff-added,
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-group-file > .paradis-agent-chat-diff-removed {
+	flex: none;
+}
+
+/* ---- サブエージェントのカード（地の文の形。モバイルの SubagentCardRowView と同じ考え方） ---- */
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	color: var(--vscode-foreground);
+	background-color: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
+	border-radius: var(--vscode-cornerRadius-xLarge);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-header {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	width: 100%;
+	min-width: 0;
+	min-height: calc(var(--vscode-spacing-size200) + var(--vscode-spacing-size20));
+	padding: 0;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	color: inherit;
+	background: none;
+	font: inherit;
+	font-size: var(--vscode-fontSize-label1);
+	text-align: left;
+	cursor: pointer;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-header > .codicon {
+	flex: none;
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-label {
+	flex: none;
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-type {
+	flex: none;
+	padding: 0 var(--vscode-spacing-size60);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+	border-radius: var(--vscode-cornerRadius-circle);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	white-space: nowrap;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-description {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-status {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size20);
+	color: var(--vscode-descriptionForeground);
+	font-variant-numeric: tabular-nums;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent.done .paradis-agent-chat-subagent-status > .codicon {
+	color: var(--vscode-charts-green);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent.failed .paradis-agent-chat-subagent-status {
+	color: var(--vscode-errorForeground);
+}
+
+/* 返ってきた結果は数行だけ見せる（全文はカードを押して開く）。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent-result {
+	max-height: calc(var(--vscode-fontSize-label1) * 1.5 * 6);
+	overflow: hidden;
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-subagent .paradis-agent-chat-step-body {
+	padding-left: 0;
 }
 
 .monaco-workbench.hc-black .terminal-overflow-guard.terminal-editor button.paradis-agent-chat-step-row:hover:not(:focus-visible),

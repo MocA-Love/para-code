@@ -345,8 +345,13 @@ export function paradisFileWritePaths(use: IParadisAgentChatMessage): string[] {
 	return [];
 }
 
-function toolFailed(result: IParadisAgentChatMessage): boolean {
+/** ツールの結果が失敗か（is_error か、エラーらしい本文）。 */
+export function paradisIsFailedToolResult(result: IParadisAgentChatMessage): boolean {
 	return result.isError === true || looksLikeError(result.text);
+}
+
+function toolFailed(result: IParadisAgentChatMessage): boolean {
+	return paradisIsFailedToolResult(result);
 }
 
 /** まとまりの見出しを作る。 */
