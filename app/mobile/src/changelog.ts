@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.41',
+		date: '2026-12-14',
+		items: [
+			{
+				icon: 'help-circle-outline',
+				title: 'Antigravity CLI の質問に、押しても送れない「その他」を出さないようにしました',
+				body: 'Antigravity CLI の質問には選択肢から答えてください。自分で書いて答えるときは PC の端末で答えます。',
+			},
+		],
+	},
+	{
 		version: '0.12.40',
 		date: '2026-12-11',
 		items: [
@@ -52,11 +63,6 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				icon: 'speedometer-outline',
 				title: 'OpenCode の会話で、使っているモデルとコンテキストの使用率が見られるようになりました',
 				body: 'PC で本家の OpenCode を起動した会話が対象です。キャッシュの残り時間は OpenCode では取れないので「取れません」と出ます。',
-			},
-			{
-				icon: 'help-circle-outline',
-				title: 'Antigravity CLI の質問に、押しても送れない「その他」を出さないようにしました',
-				body: 'Antigravity CLI の質問には選択肢から答えてください。自分で書いて答えるときは PC の端末で答えます。',
 			},
 		],
 	},
