@@ -33,6 +33,11 @@ export const PARADIS_DOC_COMMENTS_SET_PLACES_METHOD = 'setPlaces';
  * `deliverNow` は、入力欄の中身を確かめられないペインへ、次のターンの終わりを待たずに届ける頼み。
  */
 export const PARADIS_DOC_COMMENTS_ACT_METHOD = 'act';
+/**
+ * 差分の比べ元を書く。引数は `[hostId, path, IParadisDocCommentReview | null, onlyIfMissing?]`。null で消す。
+ * `onlyIfMissing` が true なら、比べ元がまだ無いときだけ書く（コメントを送ったとき。確かめていない変更の比べ元を残す）。
+ */
+export const PARADIS_DOC_COMMENTS_SET_REVIEW_METHOD = 'setReview';
 /** コメントが変わった資料の知らせ（`{ hostId, path }`）。 */
 export const PARADIS_DOC_COMMENTS_CHANGED_EVENT = 'onDidChange';
 
@@ -130,11 +135,53 @@ export interface IParadisDocCommentThread {
 	readonly delivery?: IParadisDocCommentDelivery;
 }
 
+/** 比べ元のブロックの数の上限。 */
+export const PARADIS_DOC_REVIEW_MAX_BLOCKS = 10_000;
+const REVIEW_HASH_PATTERN = /^[0-9a-f]{16}$/;
+
+/**
+ * プレビューの差分の比べ元。エージェントに頼んだ時点（コメントを送った時点）か、ユーザーが変更を確認した時点の、
+ * プレビューの本文のブロックごとのハッシュの並び（本文そのものは持たない）。プレビューはこれと今の本文を比べ、
+ * 変わったブロックに色を付ける。
+ */
+export interface IParadisDocCommentReview {
+	readonly blocks: readonly string[];
+	readonly at: number;
+}
+
 /** サイドカー 1 つの中身。 */
 export interface IParadisDocCommentSidecar {
 	readonly hostId: string;
 	readonly path: string;
 	readonly threads: readonly IParadisDocCommentThread[];
+	/** 差分の比べ元（無ければ差分を出さない）。 */
+	readonly review?: IParadisDocCommentReview;
+}
+
+/** ブロックのハッシュの並びを確かめる（形の違うもの・多すぎるものは undefined）。 */
+export function paradisReadDocReviewBlocks(value: unknown): readonly string[] | undefined {
+	if (!Array.isArray(value) || value.length > PARADIS_DOC_REVIEW_MAX_BLOCKS) {
+		return undefined;
+	}
+	for (const item of value) {
+		if (typeof item !== 'string' || !REVIEW_HASH_PATTERN.test(item)) {
+			return undefined;
+		}
+	}
+	return value as string[];
+}
+
+/** 比べ元を確かめる。 */
+export function paradisReadDocCommentReview(value: unknown): IParadisDocCommentReview | undefined {
+	if (typeof value !== 'object' || value === null) {
+		return undefined;
+	}
+	const review = value as Record<string, unknown>;
+	// サイドカーには 1 本の文字列（16 文字ずつ）で書く（1 件 1 行で膨らませないため）
+	const blocks = paradisReadDocReviewBlocks(typeof review.blocks === 'string' && review.blocks.length % 16 === 0
+		? review.blocks.match(/.{16}/g) ?? []
+		: review.blocks);
+	return blocks !== undefined && isTime(review.at) ? { blocks, at: review.at } : undefined;
 }
 
 /** ウィンドウが頼む、新しいコメント。 */
@@ -311,12 +358,13 @@ export function paradisParseDocCommentSidecar(text: string | undefined, hostId: 
 			threads.push(thread);
 		}
 	}
-	return { hostId, path, threads };
+	const review = paradisReadDocCommentReview(file.review);
+	return { hostId, path, threads, ...(review !== undefined ? { review } : {}) };
 }
 
 /** サイドカーへ書く中身。 */
 export function paradisSerializeDocCommentSidecar(sidecar: IParadisDocCommentSidecar): string {
-	return JSON.stringify({ version: 1, hostId: sidecar.hostId, path: sidecar.path, threads: sidecar.threads }, null, '\t');
+	return JSON.stringify({ version: 1, hostId: sidecar.hostId, path: sidecar.path, threads: sidecar.threads, ...(sidecar.review !== undefined ? { review: { blocks: sidecar.review.blocks.join(''), at: sidecar.review.at } } : {}) }, null, '\t');
 }
 
 /** 新しいスレッド（ユーザーが書いた 1 件）。 */

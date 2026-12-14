@@ -34,10 +34,12 @@ import {
 	PARADIS_DOC_COMMENTS_CHANGED_EVENT,
 	PARADIS_DOC_COMMENTS_GET_METHOD,
 	PARADIS_DOC_COMMENTS_SET_PLACES_METHOD,
+	PARADIS_DOC_COMMENTS_SET_REVIEW_METHOD,
 	PARADIS_DOC_COMMENT_TEXT_MAX,
 	ParadisDocCommentUserAction,
 	paradisReadDocCommentDraft,
 	paradisReadDocCommentPlaces,
+	paradisReadDocCommentReview,
 	paradisReadDocCommentTarget,
 	paradisWithDocCommentUserAction,
 } from '../common/paradisDocComments.js';
@@ -119,6 +121,14 @@ export class ParadisDocCommentsChannel implements IServerChannel<unknown> {
 			case PARADIS_DOC_COMMENTS_SET_PLACES_METHOD:
 				await this._store.setPlaces(target.hostId, target.path, paradisReadDocCommentPlaces(args[2]));
 				return undefined as T;
+			case PARADIS_DOC_COMMENTS_SET_REVIEW_METHOD: {
+				const review = args[2] === null ? undefined : paradisReadDocCommentReview(args[2]);
+				if (args[2] !== null && review === undefined) {
+					throw new Error('invalid review');
+				}
+				await this._store.setReview(target.hostId, target.path, review, args[3] === true);
+				return undefined as T;
+			}
 			case PARADIS_DOC_COMMENTS_ACT_METHOD:
 				await this._act(target.hostId, target.path, args[2], args[3], args[4]);
 				return undefined as T;

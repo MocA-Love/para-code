@@ -138,6 +138,7 @@ export class ParadisHtmlFileEditor extends ParadisRenderedFileEditor {
 			webview: () => this.webview,
 			openLink: link => this._openLink(link),
 			recordScroll: progress => this.recordScrollProgress(progress),
+			storage: storageService,
 		}, paradisDocCommentsBackend()));
 		// 信頼の状態が変わったら、スクリプトの可否を反映するため描き直す。
 		this._register(this._workspaceTrustManagementService.onDidChangeTrust(() => this.requestRerender()));

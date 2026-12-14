@@ -15,7 +15,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { IOverlayWebview, WebviewMessageReceivedEvent } from '../../../../../workbench/contrib/webview/browser/webview.js';
 import { IParadisDocCommentsBackend } from '../../browser/paradisDocCommentsBackend.js';
 import { ParadisDocCommentsController } from '../../browser/paradisDocCommentsController.js';
-import { IParadisDocCommentDraft, IParadisDocCommentThread } from '../../common/paradisDocComments.js';
+import { IParadisDocCommentDraft, IParadisDocCommentReview, IParadisDocCommentThread } from '../../common/paradisDocComments.js';
 import { IParadisDocEditingSource } from '../../browser/paradisDocEditingSource.js';
 import { IParadisDocEditingChange, IParadisDocEditingMark } from '../../common/paradisDocEditing.js';
 
@@ -23,13 +23,14 @@ suite('ParadisDocCommentsController', () => {
 
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(initial: IParadisDocCommentThread[] = [], editing?: IParadisDocEditingSource, owner?: unknown[][]) {
+	function setup(initial: IParadisDocCommentThread[] = [], editing?: IParadisDocEditingSource, owner?: unknown[][], initialReview?: IParadisDocCommentReview) {
 		const added: { hostId: string; path: string; draft: IParadisDocCommentDraft }[] = [];
 		const acts: unknown[][] = [];
+		const reviews: unknown[][] = [];
 		const threads: IParadisDocCommentThread[] = [...initial];
 		const backend: IParadisDocCommentsBackend = {
 			onDidChange: BaseEvent.None,
-			get: async (hostId, path) => ({ hostId, path, threads: [...threads] }),
+			get: async (hostId, path) => ({ hostId, path, threads: [...threads], ...(initialReview !== undefined ? { review: initialReview } : {}) }),
 			add: async (hostId, path, draft) => {
 				added.push({ hostId, path, draft });
 				const thread: IParadisDocCommentThread = { id: `c-00000000000${added.length}`, startedBy: 'user', anchor: draft.anchor, state: 'queued', messages: [{ by: 'user', text: draft.text, at: 1 }], createdAt: added.length };
@@ -37,6 +38,7 @@ suite('ParadisDocCommentsController', () => {
 				return thread;
 			},
 			setPlaces: async () => { },
+			setReview: async (_hostId, path, review, onlyIfMissing) => { reviews.push([path, review?.blocks, onlyIfMissing]); },
 			act: async (_hostId, _path, id, action, text) => { acts.push([id, action, text]); },
 			...(owner !== undefined ? {
 				wake: async (hostId: string, path: string) => { owner.push(['wake', hostId, path]); },
@@ -58,7 +60,7 @@ suite('ParadisDocCommentsController', () => {
 		const store = disposables.add(new DisposableStore());
 		controller.attach(webview, store);
 		const send = (message: object) => messages.fire({ message: { ...message, token: controller.token } } as WebviewMessageReceivedEvent);
-		return { controller, added, acts, posted, opened, content, send, messages };
+		return { controller, added, acts, reviews, posted, opened, content, toolbar, send, messages };
 	}
 
 	const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -210,6 +212,58 @@ suite('ParadisDocCommentsController', () => {
 			otherDocument: 'm-1',
 			rewriting: { id: 'm-3', label: 'Claude Code が書き直し中' },
 			cleared: undefined,
+		});
+	});
+
+	const H1 = '0123456789abcdef';
+	const H2 = 'fedcba9876543210';
+	const H3 = '00000000ffffffff';
+
+	test('keeps what the preview showed when a comment is sent as the base of the changes, and only when there is no base yet', async () => {
+		const { content, reviews, send } = setup();
+		await flush();
+		// ページが知らせた本文のブロック（ハッシュ）。形の違うものは比べ元にしない
+		send({ __paradisDocComment: 'blocks', blocks: [H1, H2], changes: 0 });
+		// 形の違う並び・数はどれも受けない（前に受けたものが残る）
+		send({ __paradisDocComment: 'blocks', blocks: ['not-a-hash'], changes: 0 });
+		send({ __paradisDocComment: 'blocks', blocks: [H3], changes: -1 });
+		send({ __paradisDocComment: 'blocks', blocks: [H3], changes: 1.5 });
+		send({ __paradisDocComment: 'blocks', blocks: [H3], changes: Number.MAX_SAFE_INTEGER });
+		send({ __paradisDocComment: 'compose', anchor: { quote: 'A' } });
+		const textarea = content.querySelector('textarea')!;
+		textarea.value = '直して';
+		textarea.dispatchEvent(new Event('input'));
+		content.querySelector<HTMLElement>('.paradis-doc-comment-footer .paradis-button-primary')!.click();
+		await flush();
+		await flush();
+		assert.deepStrictEqual(reviews, [['/w/note.md', [H1, H2], true]]);
+	});
+
+	test('shows "Changes N" and "Mark as Checked" only while the page reports changes from the base, and checking makes the current text the base', async () => {
+		const thread: IParadisDocCommentThread = { id: 'c-000000000001', startedBy: 'user', anchor: { quote: 'A' }, state: 'answered', createdAt: 1, messages: [{ by: 'user', text: 'x', at: 1 }] };
+		const { posted, reviews, toolbar, send } = setup([thread], undefined, undefined, { blocks: [H1, H2], at: 5 });
+		await flush();
+		const visible = () => [...toolbar.querySelectorAll<HTMLElement>('.paradis-viewer-toolbar-option')].filter(button => button.style.display !== 'none').map(button => button.textContent);
+		send({ __paradisDocComment: 'ready' });
+		const reviewMessages = () => posted.filter(message => (message as Record<string, unknown>).__paradisDocCommentReview !== undefined);
+		const beforeChanges = visible();
+		send({ __paradisDocComment: 'blocks', blocks: [H1, H3], changes: 1 });
+		const withChanges = visible();
+		toolbar.querySelector<HTMLElement>('.paradis-doc-comments-changes')!.click();
+		toolbar.querySelector<HTMLElement>('.paradis-doc-comments-confirm')!.click();
+		await flush();
+		assert.deepStrictEqual({ beforeChanges, withChanges, afterCheck: visible(), reviews, pushed: reviewMessages() }, {
+			beforeChanges: ['コメント 1'],
+			withChanges: ['変更 1', '確認済みにする', 'コメント 1'],
+			afterCheck: ['コメント 1'],
+			reviews: [['/w/note.md', [H1, H3], false]],
+			// 読み込んだとき・ページの準備ができたとき・オフにしたとき・確かめたとき
+			pushed: [
+				{ __paradisDocCommentReview: { blocks: [H1, H2], show: true } },
+				{ __paradisDocCommentReview: { blocks: [H1, H2], show: true } },
+				{ __paradisDocCommentReview: { blocks: [H1, H2], show: false } },
+				{ __paradisDocCommentReview: { blocks: [H1, H3], show: false } },
+			],
 		});
 	});
 });

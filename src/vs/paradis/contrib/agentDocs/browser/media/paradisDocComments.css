@@ -182,3 +182,30 @@
 		display: inline-flex;
 	}
 }
+
+/* "Changes N" and "Mark as Checked" make the bar about 190px longer while the document has unchecked changes. The
+ * Markdown bar folds its text width earlier, then the two buttons keep only their icons (the tooltips say what they
+ * do; the comment count stays), and on the narrowest bars the colour toggle goes, so the view toggle on the left stays visible. */
+@container paradis-viewer-toolbar (max-width: 780px) {
+	.monaco-workbench .paradis-viewer-toolbar:has(.paradis-doc-comments-has-changes):has(.paradis-markdown-width) .paradis-viewer-toolbar-end > .paradis-viewer-toolbar-unfolded,
+	.monaco-workbench .paradis-viewer-toolbar:has(.paradis-doc-comments-has-changes):has(.paradis-markdown-width) .paradis-viewer-toolbar-percent {
+		display: none;
+	}
+
+	.monaco-workbench .paradis-viewer-toolbar:has(.paradis-doc-comments-has-changes):has(.paradis-markdown-width) .paradis-viewer-toolbar-end > .paradis-viewer-toolbar-folded {
+		display: inline-flex;
+	}
+}
+
+@container paradis-viewer-toolbar (max-width: 560px) {
+	.monaco-workbench .paradis-doc-comments-has-changes > .paradis-doc-comments-changes > .paradis-viewer-toolbar-option-label,
+	.monaco-workbench .paradis-doc-comments-has-changes > .paradis-doc-comments-confirm > .paradis-viewer-toolbar-option-label {
+		display: none;
+	}
+}
+
+@container paradis-viewer-toolbar (max-width: 400px) {
+	.monaco-workbench .paradis-viewer-toolbar .paradis-doc-comments-has-changes > .paradis-doc-comments-changes {
+		display: none;
+	}
+}
