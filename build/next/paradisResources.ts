@@ -16,6 +16,8 @@ export const paradisDesktopResourcePatterns: readonly string[] = [
 	'vs/paradis/nls/*.json',
 	// Fork changelog shown by the paradis.showChangelog command
 	'vs/paradis/contrib/releaseNotes/electron-browser/media/*.md',
+	// What Para Code sends to Sentry, opened by the paradis.showSentryDataPolicy command
+	'vs/paradis/contrib/sentry/electron-browser/media/*.md',
 	// Vendored React DevTools extension loaded into built-in browser sessions
 	// (`**/*.*` instead of `**`: this glob impl matches directories too and copyFile would fail on them)
 	'vs/paradis/contrib/browserExtensions/electron-main/media/**/*.*',

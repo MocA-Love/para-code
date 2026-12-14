@@ -15,6 +15,7 @@
 // 器（上段の切り替え・左のナビ・見出しの行）は統合のモーダル（paradisHub）が持ち、ここは左のナビの項目と本文を描く。
 // 使用量と通知の行は、それぞれ統合のモーダルの「使用量」「通知」の領域へ移し、ここには入口（ほかの領域）だけを置く（Q537 の 35 A）。
 
+import { PARADIS_SHOW_SENTRY_DATA_POLICY_COMMAND_ID, PARADIS_SHOW_SENTRY_SENT_DATA_COMMAND_ID } from '../../sentry/common/paradisSentryRecordLog.js';
 import './media/paradisSettingsDialog.css';
 import * as dom from '../../../../base/browser/dom.js';
 import { status } from '../../../../base/browser/ui/aria/aria.js';
@@ -357,6 +358,8 @@ const GROUP_WINDOW_LOOK = localize('paradis.settings.groupWindowLook', "見た�
 const GROUP_WINDOW_BEHAVIOR = localize('paradis.settings.groupWindowBehavior', "動作");
 // allow-any-unicode-next-line
 const GROUP_WINDOW_UPDATES = localize('paradis.settings.groupWindowUpdates', "起動と更新");
+// allow-any-unicode-next-line
+const GROUP_WINDOW_DIAGNOSTICS = localize('paradis.settings.groupWindowDiagnostics', "エラーの報告（Sentry）");
 
 const ROWS: readonly IParadisSettingRowSpec[] = [
 	// --- スペース ---
@@ -2028,6 +2031,49 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.releaseNotes', "更新のあとに更新履歴を表示する"),
 		keywords: 'release notes changelog update',
+	},
+	{
+		sectionId: 'psd-sec-window',
+		group: GROUP_WINDOW_DIAGNOSTICS,
+		// 本家の設定をそのまま使う。Sentry への報告もこれに従う（paradisSentryGate.ts）
+		key: 'telemetry.telemetryLevel',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.telemetryLevel', "エラーとクラッシュの報告を送る範囲"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.telemetryLevelDesc', "Para Code が Sentry へ送る報告と、本家の診断データの範囲です。「送らない」にすると、その場で何も送らなくなります。送る前に、ファイルの場所・ユーザー名・URL・トークンなどは伏せます。"),
+		keywords: 'telemetry sentry crash error report privacy diagnostics telemetryLevel',
+		choiceLabels: {
+			// allow-any-unicode-next-line
+			all: localize('paradis.settings.telemetryLevelAll', "すべて（計測と使った回数も）"),
+			// allow-any-unicode-next-line
+			error: localize('paradis.settings.telemetryLevelError', "エラーとクラッシュ"),
+			// allow-any-unicode-next-line
+			crash: localize('paradis.settings.telemetryLevelCrash', "クラッシュだけ"),
+			// allow-any-unicode-next-line
+			off: localize('paradis.settings.telemetryLevelOff', "送らない"),
+		},
+	},
+	{
+		sectionId: 'psd-sec-window',
+		group: GROUP_WINDOW_DIAGNOSTICS,
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.sentryDataPolicy', "Sentry に送る内容"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.sentryDataPolicyDesc', "何を送り、何を送らないか、送る前に何を伏せるかの説明を開きます。"),
+		keywords: 'sentry privacy telemetry data policy',
+		// allow-any-unicode-next-line
+		action: { label: localize('paradis.settings.sentryDataPolicyOpen', "説明を開く"), commandId: PARADIS_SHOW_SENTRY_DATA_POLICY_COMMAND_ID },
+	},
+	{
+		sectionId: 'psd-sec-window',
+		group: GROUP_WINDOW_DIAGNOSTICS,
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.sentrySentData', "Sentry に送った内容"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.sentrySentDataDesc', "この起動で送った内容と、設定で送らなかった内容を、伏せた後の形で見られます。記録はこのアプリの中にだけあります。"),
+		keywords: 'sentry privacy telemetry sent data record',
+		// allow-any-unicode-next-line
+		action: { label: localize('paradis.settings.sentrySentDataOpen', "見る"), commandId: PARADIS_SHOW_SENTRY_SENT_DATA_COMMAND_ID },
 	},
 	{
 		sectionId: PARADIS_SETTINGS_TITLEBAR_SECTION_ID,

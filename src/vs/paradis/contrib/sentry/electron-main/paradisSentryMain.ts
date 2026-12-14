@@ -43,6 +43,11 @@ export function setParadisSentryLevel(level: ParadisSentryLevel): void {
 	sentryGate.setLevel(level);
 }
 
+/** The level the gate applies now, or `undefined` until the setting was read. */
+export function paradisSentryMainLevel(): ParadisSentryLevel | undefined {
+	return sentryGate.currentLevel;
+}
+
 /** Receives each gate decision, for the local "what was sent" record. */
 let gateRecordListener: ((record: IParadisSentryGateRecord) => void) | undefined;
 
