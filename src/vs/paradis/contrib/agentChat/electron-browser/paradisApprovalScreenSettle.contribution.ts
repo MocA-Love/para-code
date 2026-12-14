@@ -57,7 +57,8 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 	}
 
 	private async check(snapshot: IParadisAgentStatusSnapshot): Promise<void> {
-		// Codex だけ（Claude Code は許可したツールの PostToolUse がすぐ届き、mod の経路もある）
+		// Codex だけ（Claude Code は答えた直後に OSC 7501 が許可の確認から抜けるので、shared process がそれで解く。
+		// paradisAgentBrowserService の _noteClaudeHookPaneProgramStatus）
 		const codex = new Set((snapshot.paneSessions ?? []).filter(session => session.agent === 'codex').map(session => session.token));
 		let instances: readonly ITerminalInstance[] | undefined;
 		const waiting = snapshot.paneStatuses.filter(pane => pane.status === 'permission' && codex.has(pane.token)).flatMap(pane => {
