@@ -92,4 +92,57 @@ suite('Paradis doc comments: store', () => {
 			writes: storage.writes,
 		}, { notADocument: true, relative: true, emptyText: true, writes: 0 });
 	});
+
+	test('writes the base of the changes only for a document with comments, keeps an existing base when asked to, and reads it back', async () => {
+		const { store, storage } = create();
+		const base = { blocks: ['0123456789abcdef'], at: 1 };
+		await store.setReview('', '/w/a.md', base, true);
+		const writesWithoutComments = storage.writes;
+		await store.add('', '/w/a.md', { anchor: { quote: 'A' }, text: '1' });
+		await store.setReview('', '/w/a.md', base, true);
+		await store.setReview('', '/w/a.md', { blocks: ['fedcba9876543210'], at: 2 }, true);
+		const kept = (await store.get('', '/w/a.md')).review;
+		await store.setReview('', '/w/a.md', { blocks: ['fedcba9876543210'], at: 3 }, false);
+		const reread = new ParadisDocCommentsStore(storage, error => { throw error; });
+		disposables.add(reread);
+		const channel = new ParadisDocCommentsChannel(store);
+		let rejected = false;
+		try {
+			await channel.call(undefined, 'setReview', ['', '/w/a.md', { blocks: ['<script>'], at: 4 }, false]);
+		} catch {
+			rejected = true;
+		}
+		assert.deepStrictEqual({
+			writesWithoutComments,
+			kept,
+			reread: (await reread.get('', '/w/a.md')).review,
+			threads: (await reread.get('', '/w/a.md')).threads.length,
+			rejected,
+		}, {
+			writesWithoutComments: 0,
+			kept: base,
+			reread: { blocks: ['fedcba9876543210'], at: 3 },
+			threads: 1,
+			rejected: true,
+		});
+	});
+
+	test('moves the base of the changes with the comments and does not leave it at the old place', async () => {
+		const { store, storage } = create();
+		await store.add('', '/w/a.md', { anchor: { quote: 'A' }, text: '1' });
+		await store.setReview('', '/w/a.md', { blocks: ['0123456789abcdef', 'fedcba9876543210'], at: 1 }, false);
+		await store.move('', '/w/a.md', '/w/b.md');
+		await store.add('', '/w/a.md', { anchor: { quote: 'B' }, text: '2' });
+		assert.deepStrictEqual({
+			moved: (await store.get('', '/w/b.md')).review,
+			old: (await store.get('', '/w/a.md')).review,
+			// サイドカーには 1 本の文字列で書く
+			stored: JSON.parse(storage.files.get(paradisDocCommentSidecarName('', '/w/b.md'))!).review,
+		}, {
+			moved: { blocks: ['0123456789abcdef', 'fedcba9876543210'], at: 1 },
+			old: undefined,
+			stored: { blocks: '0123456789abcdeffedcba9876543210', at: 1 },
+		});
+	});
 });
+

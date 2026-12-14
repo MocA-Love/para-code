@@ -88,7 +88,7 @@ import { paradisClassifyPeer, paradisPeerIsOneOf, ParadisPeerUnknownReason } fro
 import { paradisIsOtherPaneCaller, paradisOtherPaneShellPids, paradisToolNeedsPaneCaller } from './paradisPaneCallerCheck.js';
 import { PARADIS_CONFINED_PANE_IMPERSONATION_MESSAGE, paradisCallerIsFromConfinedPane, paradisConfinedShellPids } from './paradisConfinedPaneCaller.js';
 import { IParadisCdpInputQueueDiagnostic, IParadisCdpInputQueueOperation, ParadisCdpInputQueue } from './paradisCdpInputQueue.js';
-import { PARADIS_PROGRAM_STATUS_MAX_CHANGES_PER_SECOND, ParadisProgramState, paradisAntigravityProgramStatusTransition, paradisCodexProgramStatusTransition, paradisCopyProgramStatus, paradisProgramStatusApplies, paradisProgramStatusToAgentStatus } from '../common/paradisProgramStatus.js';
+import { IParadisProgramStatus, PARADIS_PROGRAM_STATUS_MAX_CHANGES_PER_SECOND, ParadisProgramState, paradisAntigravityProgramStatusTransition, paradisCodexProgramStatusTransition, paradisCopyProgramStatus, paradisProgramStatusApplies, paradisProgramStatusToAgentStatus } from '../common/paradisProgramStatus.js';
 import { ParadisToolCallLanes } from '../common/paradisToolCallLanes.js';
 import { PARADIS_AGENT_VIEW_IDLE_THROTTLE_MS } from '../common/paradisAgentViewIdleThrottle.js';
 import { ParadisCursorPacingLedger, paradisCursorScrollDirectionForTool, paradisToolCursorRunKey, paradisWithToolCursorStatus } from './paradisCursorPacing.js';
@@ -262,6 +262,11 @@ interface IParadisListedTool {
 const MAX_LISTED_TOOL_SCHEMA_PANES = 256;
 /** 内蔵の道具を含められなかったスキーマの控えを使う時間（過ぎたら作り直す）。 */
 const PARTIAL_TOOL_SCHEMAS_TTL_MS = 30_000;
+
+/** 作業中・許可待ち・質問中か（そこから状態なしへ戻ったら、完了ではなく止まって次の指示を待っている）。 */
+function paradisIsActiveAgentStatus(status: ParadisAgentStatus | undefined): boolean {
+	return status === 'working' || status === 'permission' || status === 'question';
+}
 /** tools/list で接続先の一時フォルダを窓に聞くときの待ち時間の上限。 */
 const REMOTE_FILE_FOLDERS_TIMEOUT_MS = 3_000;
 /** Claude Code の mod の受付のペインあたりの上限（長いポーリングの上限 16 本 + 観測の送信）。 */
@@ -882,6 +887,11 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * （起動直後の working の後、idle より先に SessionStart が届くと、idle は hook 優先で捨てられ working が残るため）。
 	 */
 	private readonly _codexProgramStatusEntries = new Map<string, IParadisPaneStatusEntry>();
+	/**
+	 * hook の届く Claude Code のペインで、OSC 7501 が最後に書いた状態（{@link _noteClaudeHookPaneProgramStatus}）。状態の
+	 * 出どころにはせず、許可の確認（blocked）から抜けた変わり目を見つけるためだけに覚える。clear とペインの終了で消す。
+	 */
+	private readonly _claudeHookPaneProgramStates = new Map<string, { readonly state: ParadisProgramState; readonly kind?: string }>();
 	/**
 	 * 許可待ち・質問中が hook ではなく transcript から解かれ、その後に確かめた hook がまだ来ていないペイン。
 	 * transcript は同じユーザーの別プロセスが追記できるので、これで解かれた状態を IDE 操作ツールは
@@ -1966,6 +1976,10 @@ export class ParadisAgentBrowserService extends Disposable {
 		const clearedBackgroundWait = status?.state === 'clear' && ingressLease !== undefined && this._codexFrontSessions.clearBackgroundWaits(token);
 		// Antigravity CLI には承認待ちの hook が無く、断った・中断したときは Stop の hook も来ないので、hook の届くペインでも使う
 		const antigravity = status?.app === 'antigravity';
+		// hook の届く Claude Code のペインは、許可の確認から抜けた変わり目だけを見る（状態の出どころは hook のまま）
+		if (status !== undefined && ingressLease !== undefined && status.app === undefined && this._hookReportedTokens.has(token)) {
+			return this._noteClaudeHookPaneProgramStatus(token, status) || clearedBackgroundWait;
+		}
 		if (status === undefined || ingressLease === undefined || (!antigravity && !paradisProgramStatusApplies(this._hookReportedTokens.has(token)))) {
 			return clearedBackgroundWait;
 		}
@@ -1994,6 +2008,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			this._programStatusTokens.add(token);
 		}
 		if (next === 'idle') {
+			// 作業中・待ちから idle へ戻った（Claude Code は完了なら done を書くので、Esc で止めた・許可を断った）。完了ではない
+			// ので、止まって次の指示を待つペインに数える。clear（CLI の終わり）は数えない
+			if (status.state === 'idle' && paradisIsActiveAgentStatus(previous?.status)) {
+				this._awaitingUserTokens.add(token);
+			}
 			return this._paneStatuses.delete(token);
 		}
 		if (next === 'review') {
@@ -2038,6 +2057,13 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		if (next === 'idle') {
 			this._codexProgramStatusEntries.delete(token);
+			// 作業中・待ちから idle へ戻った（Esc で止めた・許可を断った。Codex 0.164 以降と Antigravity CLI は、完了なら
+			// done を書く）。完了ではないので、止まって次の指示を待つペインに数える（タブの緑の点・完了の通知を出さない）。
+			// clear（CLI の終わり）もここへ来るが、終わりを完了に数えないのは _settlePaneAwaitingUser と同じ。Codex 0.163 は
+			// 完了も idle で書くので、transcript の無いペインではその完了にも緑の点が付かない（0.163 だけの古い版）
+			if (paradisIsActiveAgentStatus(previous?.status)) {
+				this._awaitingUserTokens.add(token);
+			}
 			return this._paneStatuses.delete(token);
 		}
 		if (next === 'working' && (previous === undefined || previous.status === 'review')) {
@@ -2050,6 +2076,54 @@ export class ParadisAgentBrowserService extends Disposable {
 		const entry: IParadisPaneStatusEntry = { status: next, changedAt: now, ...(previous?.cwd !== undefined ? { cwd: previous.cwd } : {}) };
 		this._paneStatuses.set(token, entry);
 		this._codexProgramStatusEntries.set(token, entry);
+		return true;
+	}
+
+	/**
+	 * hook の届く Claude Code のペインの OSC 7501。Claude Code は許可に答えた後、許可したツールが終わる（PostToolUse）まで hook を
+	 * 出さないので、長いコマンドの間ずっと許可待ち（赤）が残っていた。OSC は答えた直後に blocked から working（許可した）・
+	 * idle（Esc・「No」で断った）へ移る（2.1.346 で実測: blocked の 1.3 秒後に working、PostToolUse は 8 秒後）。その変わり目で
+	 * だけ、今の許可待ちを解く。
+	 * - working というだけでは解かない（許可の確認の前にも working が出る）。直前の OSC が blocked のときだけ
+	 * - 質問中（AskUserQuestion は答えるとすぐ PostToolUse が来る）・MCP の入力の依頼（Elicitation の決着で戻す）は触らない
+	 * - 解いた待ちが会話の記録に残っているだけのとき（承認は PostToolUse まで回答待ちに数える）、作業中の hook と活動の更新が
+	 *   許可待ちへ書き戻さないよう、「要対応を消す」と同じく今の承認を覚える（{@link _dismissedWaits}）。新しい承認が来たら印を付ける
+	 * - 端末の出力は誰でも書けるので、確かめた hook が来るまで IDE 操作ツールの Enter を断る（{@link _unconfirmedReleaseTokens}）
+	 * 次の許可は前のツールが終わってから出る（並んだ 2 件の Bash で実測）ので、解いた後に別の許可要求が隠れることはない。
+	 * @returns ペインの状態を変えたか
+	 */
+	private _noteClaudeHookPaneProgramStatus(token: string, status: IParadisProgramStatus): boolean {
+		const previous = this._claudeHookPaneProgramStates.get(token);
+		if (status.state === 'clear') {
+			this._claudeHookPaneProgramStates.delete(token);
+			return false;
+		}
+		this._claudeHookPaneProgramStates.set(token, { state: status.state, ...(status.kind !== undefined ? { kind: status.kind } : {}) });
+		// 許可の確認（kind=permission）と、種類の無い確認画面（設定の見直しなど。Notification の permission_prompt で待ちに入る）だけ
+		if (previous?.state !== 'blocked' || (previous.kind !== undefined && previous.kind !== 'permission') || (status.state !== 'working' && status.state !== 'idle')) {
+			return false;
+		}
+		const entry = this._paneStatuses.get(token);
+		if (entry?.status !== 'permission' || this._elicitationWaits.has(token)) {
+			return false;
+		}
+		// 回答待ちの承認が 2 件以上（サブエージェント・チームメイトの許可が本会話の許可と重なった）なら解かない。OSC が書くのは
+		// 本会話の確認だけなので、閉じたのがどれか分からない。解くと、残った許可の待ちが hook の来ないまま消える
+		const activity = getParadisAgentPaneActivity(token);
+		if (activity.pendingQuestion || (activity.pendingApprovalKeys?.size ?? 0) > 1) {
+			return false;
+		}
+		this._dismissedWaits.set(token, { approval: activity.pendingApproval, question: false, ...(activity.pendingApprovalKeys !== undefined ? { approvalKeys: activity.pendingApprovalKeys } : {}) });
+		this._activityApprovalTokens.delete(token);
+		this._unconfirmedReleaseTokens.add(token);
+		if (status.state === 'working') {
+			this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+		} else {
+			// 断って止まった。完了ではないので、止まって次の指示を待つペインに数える（タブの緑の点・完了の通知を出さない）
+			this._paneStatuses.delete(token);
+			this._awaitingUserTokens.add(token);
+		}
+		this._runNonThrowingDiagnostic(() => this.logService.trace(`[ParadisAgentBrowser] the permission prompt left the screen (OSC 7501 ${status.state})`));
 		return true;
 	}
 
@@ -2586,6 +2660,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._programStatusTokens.delete(token);
 		this._programStatusTimes.delete(token);
 		this._codexProgramStatusEntries.delete(token);
+		this._claudeHookPaneProgramStates.delete(token);
 		this._replayedPrompts.delete(token);
 		this._hookSpoolCheckedTokens.delete(token);
 		this._unconfirmedReleaseTokens.delete(token);
@@ -5468,6 +5543,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			}
 
 			let normalized = paradisNormalizeAgentHookEvent(eventType, hookMessage, notificationType);
+			// Esc で止めたツールの失敗（Claude Code の `is_interrupt: true`）は、ターンの続きではない。Interrupt より遅れて
+			// 届いても作業中へ戻さない（2.1.337・2.1.346 では送られないことを実測。送る版のための備え）
+			if (eventType === 'PostToolUseFailure' && hookPayload?.is_interrupt === true) {
+				normalized = undefined;
+			}
 			// AskUserQuestion の PreToolUse は「選択式質問の回答待ち」の開始（permissionではなく
 			// question として扱う）。transcript には決着後まで現れないため、これが唯一のライブ検知点。
 			// PermissionRequest も同様: AskUserQuestion は PreToolUse と PermissionRequest の両方を
@@ -5575,7 +5655,16 @@ export class ParadisAgentBrowserService extends Disposable {
 			if (eventType === 'UserPromptSubmit' && !paradisIsHarnessNotificationPrompt(hookPayload?.prompt)) {
 				this._userTurnStarts.set(token, paradisNextUserTurn(this._userTurnStarts.get(token), Date.now()));
 			}
-			if (normalized === 'idle') {
+			if (normalized === 'idle' && eventType === 'Interrupt') {
+				// 利用者が止めた・断った（Esc・「No」）。完了ではないので待機へ戻し、止まって次の指示を待つペインに数える
+				// （タブの緑の点・完了の通知を出さない。許可を拒否したときの _settlePaneAwaitingUser と同じ扱い）。
+				// 完了（review）の後に届いた中断（会話の巻き戻しなど）は、完了の印を消さない
+				if (paradisIsActiveAgentStatus(this._paneStatuses.get(token)?.status)) {
+					this._paneStatuses.delete(token);
+					this._activityApprovalTokens.delete(token);
+					this._awaitingUserTokens.add(token);
+				}
+			} else if (normalized === 'idle') {
 				this._paneStatuses.delete(token);
 			} else if (normalized === 'review') {
 				const previous = this._paneStatuses.get(token);
@@ -9317,6 +9406,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._activityApprovalTokens.clear();
 		this._elicitationWaits.clear();
 		this._awaitingUserTokens.clear();
+		this._claudeHookPaneProgramStates.clear();
 		this._agentHookTokens.clear();
 		this._hookReportedTokens.clear();
 		this._replayedPrompts.clear();

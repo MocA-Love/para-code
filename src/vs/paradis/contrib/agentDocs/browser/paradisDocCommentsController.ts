@@ -32,10 +32,11 @@ import { localize } from '../../../../nls.js';
 import { IOverlayWebview } from '../../../../workbench/contrib/webview/browser/webview.js';
 import { createParadisChip, createParadisStatusDot, ParadisChipTone, ParadisStatusTone } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
-import { appendParadisViewerToolbarGroup, appendParadisViewerToolbarPanelToggle, appendParadisViewerToolbarSeparator, setParadisViewerToolbarOptionChecked } from '../../fileViewers/browser/paradisViewerToolbar.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { appendParadisViewerToolbarGroup, appendParadisViewerToolbarOption, appendParadisViewerToolbarPanelToggle, appendParadisViewerToolbarSeparator, setParadisViewerToolbarOptionChecked } from '../../fileViewers/browser/paradisViewerToolbar.js';
 import { IParadisDocAnchor } from '../common/paradisDocCommentAnchor.js';
-import { IParadisDocLayerKey, IParadisDocLayerLabels, IParadisDocLayerState, ParadisDocLayerMessage, paradisDocLayerRevealMessage, paradisDocLayerStateMessage, paradisReadDocLayerMessage } from '../common/paradisDocCommentLayer.js';
-import { IParadisDocCommentThread, IParadisDocCommentsChange, PARADIS_DOC_COMMENT_TEXT_MAX, ParadisDocCommentPlace, ParadisDocCommentUserAction } from '../common/paradisDocComments.js';
+import { IParadisDocLayerKey, IParadisDocLayerLabels, IParadisDocLayerState, ParadisDocLayerMessage, paradisDocLayerReviewMessage, paradisDocLayerRevealMessage, paradisDocLayerStateMessage, paradisReadDocLayerMessage } from '../common/paradisDocCommentLayer.js';
+import { IParadisDocCommentReview, IParadisDocCommentThread, IParadisDocCommentsChange, PARADIS_DOC_COMMENT_TEXT_MAX, ParadisDocCommentPlace, ParadisDocCommentUserAction } from '../common/paradisDocComments.js';
 import { IParadisDocCommentsBackend, paradisDocCommentTargetOf } from './paradisDocCommentsBackend.js';
 import { IParadisDocEditingMark } from '../common/paradisDocEditing.js';
 import { IParadisDocEditingSource, paradisDocEditingSource } from './paradisDocEditingSource.js';
@@ -49,6 +50,16 @@ export interface IParadisDocCommentsHost {
 	openLink(href: string): void;
 	/** 外枠（HTML）から届いたスクロール位置。Markdown では呼ばれない。 */
 	recordScroll(progress: number): void;
+	/** 差分の色を出すかを覚える場所（無ければ覚えず、いつも出す）。 */
+	readonly storage?: IStorageService;
+}
+
+/** 差分の色を出すか（全資料で 1 つ）。 */
+const SHOW_CHANGES_KEY = 'paradis.docComments.showChanges';
+
+/** 比べ元が同じものか（同じ時刻・同じ並び）。 */
+function sameReview(a: IParadisDocCommentReview | undefined, b: IParadisDocCommentReview | undefined): boolean {
+	return a === b || (a !== undefined && b !== undefined && a.at === b.at && a.blocks.length === b.blocks.length && a.blocks.every((block, index) => block === b.blocks[index]));
 }
 
 /** 列を出している間に webview の置き場へ付けるクラス（列の幅だけ狭める）。 */
@@ -170,6 +181,17 @@ export class ParadisDocCommentsController extends Disposable {
 	/** いまの資料の「編集中」の印。 */
 	private _editing: IParadisDocEditingMark | undefined;
 	private _editingGeneration = 0;
+	/** 差分の比べ元（サイドカーから読む）。 */
+	private _review: IParadisDocCommentReview | undefined;
+	/** ページが知らせた、いまの本文のブロックのハッシュの並び（コメントを送った・確かめた時点の比べ元にする）。 */
+	private _blocks: readonly string[] | undefined;
+	/** ページが知らせた、比べ元から変わったブロックの数。 */
+	private _changes = 0;
+	private _showChanges: boolean;
+	private _changesToggle: HTMLButtonElement | undefined;
+	private _changesLabel: HTMLElement | undefined;
+	private _confirm: HTMLButtonElement | undefined;
+	private _changesGroup: HTMLElement | undefined;
 
 	private _toggle: HTMLButtonElement | undefined;
 	private _content: HTMLElement | undefined;
@@ -192,6 +214,7 @@ export class ParadisDocCommentsController extends Disposable {
 		private readonly _editingSource: IParadisDocEditingSource | undefined = paradisDocEditingSource(),
 	) {
 		super();
+		this._showChanges = _host.storage?.getBoolean(SHOW_CHANGES_KEY, StorageScope.APPLICATION, true) ?? true;
 		if (this._editingSource) {
 			this._register(this._editingSource.onDidChange(change => {
 				if (this._target && change.hostId === this._target.hostId && change.path === this._target.path) {
@@ -257,12 +280,27 @@ export class ParadisDocCommentsController extends Disposable {
 		return this._token;
 	}
 
-	/** ツールバーに「コメント N」を置く。 */
+	/** ツールバーに「変更 N」「確認済みにする」（比べ元から変わったときだけ）と「コメント N」を置く。 */
 	createToolbarToggle(toolbar: HTMLElement): void {
 		if (!this._backend) {
 			return;
 		}
 		const group = appendParadisViewerToolbarGroup(toolbar, 'paradis-doc-comments-toolbar');
+		this._changesGroup = group;
+		this._changesToggle = appendParadisViewerToolbarOption(group, '', Codicon.diff);
+		this._changesToggle.classList.add('paradis-doc-comments-changes');
+		this._changesLabel = dom.isHTMLElement(this._changesToggle.lastElementChild) ? this._changesToggle.lastElementChild : undefined;
+		this._register(dom.addDisposableListener(this._changesToggle, dom.EventType.CLICK, () => {
+			this._showChanges = !this._showChanges;
+			this._host.storage?.store(SHOW_CHANGES_KEY, this._showChanges, StorageScope.APPLICATION, StorageTarget.USER);
+			this._pushReview();
+			this._update();
+		}));
+		this._confirm = appendParadisViewerToolbarOption(group, localize('paradis.docComments.confirmChanges', "確認済みにする"), Codicon.check);
+		this._confirm.removeAttribute('aria-pressed');
+		this._confirm.classList.add('paradis-doc-comments-confirm');
+		this._confirm.title = localize('paradis.docComments.confirmChangesTitle', "色を消します。次に本文が変わるまで出しません");
+		this._register(dom.addDisposableListener(this._confirm, dom.EventType.CLICK, () => this._confirmChanges()));
 		this._toggle = appendParadisViewerToolbarPanelToggle(group, '', Codicon.commentDiscussion);
 		this._toggleLabel = dom.isHTMLElement(this._toggle.lastElementChild) ? this._toggle.lastElementChild : undefined;
 		appendParadisViewerToolbarSeparator(toolbar);
@@ -309,6 +347,9 @@ export class ParadisDocCommentsController extends Disposable {
 		this._replyStore.clear();
 		this._pinned = false;
 		this._editing = undefined;
+		this._review = undefined;
+		this._blocks = undefined;
+		this._changes = 0;
 		this._update();
 		this._load();
 		this._loadEditing();
@@ -363,6 +404,14 @@ export class ParadisDocCommentsController extends Disposable {
 		switch (message.type) {
 			case 'ready':
 				this._push();
+				this._pushReview();
+				return;
+			case 'blocks':
+				this._blocks = message.blocks;
+				if (this._changes !== message.changes) {
+					this._changes = message.changes;
+					this._update();
+				}
 				return;
 			case 'compose':
 				this._compose(message.anchor);
@@ -456,6 +505,8 @@ export class ParadisDocCommentsController extends Disposable {
 		if (!target || !draft || !text || this._saving || !this._backend) {
 			return;
 		}
+		// 比べ元は送った時点の本文（保存の往復の間にエージェントが書き換えても、その変更に色が付くように）
+		const blocks = this._blocks;
 		this._saving = true;
 		this._update();
 		try {
@@ -464,6 +515,7 @@ export class ParadisDocCommentsController extends Disposable {
 				this._draft = undefined;
 				this._activeId = thread.id;
 				this._threads = [...this._threads.filter(candidate => candidate.id !== thread.id), thread];
+				this._keepReviewBase(target, blocks);
 			}
 		} catch (error) {
 			onUnexpectedError(error);
@@ -492,6 +544,10 @@ export class ParadisDocCommentsController extends Disposable {
 				return;
 			}
 			this._threads = sidecar.threads;
+			if (!sameReview(this._review, sidecar.review)) {
+				this._review = sidecar.review;
+				this._pushReview();
+			}
 			if (this._activeId !== undefined && !this._threads.some(thread => thread.id === this._activeId)) {
 				this._activeId = undefined;
 			}
@@ -499,6 +555,43 @@ export class ParadisDocCommentsController extends Disposable {
 			this._push();
 		} catch (error) {
 			onUnexpectedError(error);
+		}
+	}
+
+	/**
+	 * エージェントに頼んだ（コメントを送った・追記した）。比べ元がまだ無ければ、いまの本文を比べ元にする（確かめていない
+	 * 変更が残っている間は、前の比べ元のままにする）。
+	 */
+	private _keepReviewBase(target: IParadisDocCommentsChange, blocks: readonly string[] | undefined): void {
+		if (blocks !== undefined && this._review === undefined && this._backend) {
+			this._backend.setReview(target.hostId, target.path, { blocks, at: Date.now() }, true).catch(onUnexpectedError);
+		}
+	}
+
+	/** 「確認済みにする」。いまの本文を比べ元にして、次に本文が変わるまで色を出さない。 */
+	private _confirmChanges(): void {
+		const target = this._target;
+		const blocks = this._blocks;
+		if (!target || blocks === undefined || !this._backend) {
+			return;
+		}
+		// 押す前に始まった読み込みが、古い比べ元で上書きしないようにする
+		this._loadGeneration++;
+		this._review = { blocks, at: Date.now() };
+		this._changes = 0;
+		this._pushReview();
+		this._update();
+		this._backend.setReview(target.hostId, target.path, this._review, false).catch(error => {
+			onUnexpectedError(error);
+			// 書けなかったら保存した値に戻す
+			this._load();
+		});
+	}
+
+	/** ページへ差分の比べ元を送る（文書の HTML には焼かない。ページの準備ができた後と、比べ元が変わったとき）。 */
+	private _pushReview(): void {
+		if (this.enabled) {
+			void this._host.webview()?.postMessage(paradisDocLayerReviewMessage({ blocks: this._review?.blocks ?? null, show: this._showChanges }));
 		}
 	}
 
@@ -522,6 +615,18 @@ export class ParadisDocCommentsController extends Disposable {
 			}
 			setParadisViewerToolbarOptionChecked(this._toggle, visible);
 		}
+		// 本文が多すぎて今のブロックが分からないときは確かめようがないので出さない
+		const changes = this.enabled && this._rendered && this._review !== undefined && this._blocks !== undefined && this._changes > 0;
+		if (this._changesToggle && this._confirm) {
+			this._changesToggle.style.display = changes ? '' : 'none';
+			this._confirm.style.display = changes ? '' : 'none';
+			if (this._changesLabel) {
+				this._changesLabel.textContent = localize('paradis.docComments.changes', "変更 {0}", this._changes);
+			}
+			this._changesToggle.title = localize('paradis.docComments.changesTitle', "エージェントに頼んでから変わったところ（{0} か所）に色を付けます", this._changes);
+			setParadisViewerToolbarOptionChecked(this._changesToggle, this._showChanges);
+		}
+		this._changesGroup?.classList.toggle('paradis-doc-comments-has-changes', changes);
 		this._content?.classList.toggle(OPEN_CLASS, visible);
 		if (!this._column || !this._header || !this._list) {
 			return;
@@ -781,7 +886,11 @@ export class ParadisDocCommentsController extends Disposable {
 	private _act(id: string, action: ParadisDocCommentUserAction, text?: string): void {
 		const target = this._target;
 		if (target && this._backend) {
+			const blocks = this._blocks;
 			this._backend.act(target.hostId, target.path, id, action, text).catch(onUnexpectedError);
+			if (action === 'append') {
+				this._keepReviewBase(target, blocks);
+			}
 		}
 	}
 }
