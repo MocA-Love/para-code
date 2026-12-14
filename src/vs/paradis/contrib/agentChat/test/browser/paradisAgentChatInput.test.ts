@@ -103,6 +103,9 @@ const CODEX_PLAN_MENU_SCREEN = [
 /** agy 1.5.28 の許可の画面の下端（paradisAntigravityAnswerKeys.test.ts と同じ実画面）。 */
 const AGY_PERMISSION_SCREEN = 'Requesting permission for:\n   touch /tmp/agy-impl/marks/p1\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with \'touch\'\n  3. Yes, and always allow for commands that start with \'touch\' (Persist to settings.json)\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel                                                                                                           Gemini 3.1 Pro · low';
 
+/** agy 1.5.28 の質問の画面の下端（paradisAntigravityAnswerKeys.test.ts と同じ実画面）。 */
+const AGY_QUESTION_SCREEN = '────\n> q q1\n? Pick a color\nQuestion\n────\nQuestion 1/1: Pick a color\n> 1. Red\n  2. Green\n  3. Blue\n  4. Write-in...\n  ↑/↓ Navigate · enter Select · esc Skip\nesc to cancel                                    Gemini 3.1 Pro · low';
+
 suite('ParadisAgentChatInput', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
@@ -231,6 +234,28 @@ suite('ParadisAgentChatInput', () => {
 				'codex:call_3:no',
 				'codex:call_4:yes',
 			],
+		});
+	});
+
+	test('answers an Antigravity CLI question with the measured digits only on that question, and denies an approval the hook did not hold with Esc on its prompt', async () => {
+		const color = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'Pick a color', toolUseId: 'agy-q-0', questionGroup: 'agy-q', options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }] };
+		const fixture = setup({ agent: 'antigravity', sessionId: '00000000-0000-4000-8000-00000000a6ea', messages: [color], interaction: { kind: 'question', id: 'agy-q' }, pendingQuestions: [color] });
+		fixture.terminal.screen = AGY_QUESTION_SCREEN;
+		const writeIn = await fixture.input.answerQuestions(1, 't', 'agy-q', [{ kind: 'text', optionCount: 3, text: 'Teal' }]);
+		const picked = await fixture.input.answerQuestions(1, 't', 'agy-q', [{ kind: 'option', index: 1 }]);
+		const questionKeys = [...fixture.terminal.sent];
+		fixture.terminal.sent.length = 0;
+		// hook が待っていない許可（画面で見つけたカード）: hook の拒否は効かないので、許可の画面へ Esc を打つ
+		fixture.source.answerAgentChatApproval = async () => false;
+		fixture.setView({ messages: [], pendingQuestions: [], interaction: { kind: 'approval', id: 'call_6', detail: 'touch', request: { tool: 'run_command', kind: 'bash', command: 'touch /tmp/agy-impl/marks/p1' } } });
+		fixture.terminal.screen = AGY_PERMISSION_SCREEN;
+		const denied = await fixture.input.answerApproval(1, 't', 'call_6', 'no');
+		assert.deepStrictEqual({ writeInRefused: writeIn !== undefined, picked, questionKeys, denied, denyKeys: fixture.terminal.sent }, {
+			writeInRefused: true,
+			picked: undefined,
+			questionKeys: ['"2"'],
+			denied: undefined,
+			denyKeys: ['"\\u001b"'],
 		});
 	});
 
@@ -575,7 +600,8 @@ suite('ParadisAgentChatInput', () => {
 				send: { error: undefined, keys: ['paste:"hello"', '"\\r"'], calls: [] },
 				sendFromShell: { error: 'ターミナルで Antigravity CLI が動いていることを確かめられませんでした。ターミナルで確かめてください', keys: [], calls: [] },
 				sendWhileApprovalWaits: { error: 'Antigravity CLI が質問の回答を待っています。ターミナルで答えてから送ってください', keys: [], calls: [] },
-				question: { error: 'Antigravity CLI の質問・確認にはまだチャット欄から答えられません。ターミナルで答えてください', keys: [], calls: [] },
+				// 測ったキーで答える。画面にその質問が出ていなければ打たない
+				question: { error: 'ターミナルの画面で回答の選択肢を確かめられませんでした。ターミナルで答えてください', keys: [], calls: ['claim:question:g', 'release:question:g:false'] },
 				approval: { error: undefined, keys: [], calls: ['codex:approval:e:0:yes'] },
 				approvalAlways: { error: 'この確認にはここから答えられなくなりました。ターミナルで答えてください', keys: [], calls: [] },
 			},

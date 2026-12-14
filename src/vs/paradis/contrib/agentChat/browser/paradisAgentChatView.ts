@@ -1508,6 +1508,10 @@ export class ParadisAgentChatView extends Disposable {
 		});
 		// 自由入力（TUI の「Other」）。
 		const otherRow = append(block, $('.paradis-agent-chat-question-other'));
+		// 自分で書いた答えを渡す口が無い種類（Antigravity CLI）は「その他」を出さない（paradisAgentDescriptor.ts の questionFreeText）
+		if (paradisAgentDescriptor(state.agent)?.questionFreeText === false) {
+			otherRow.style.display = 'none';
+		}
 		const otherInput = append(otherRow, $('input.paradis-agent-chat-other-input')) as HTMLInputElement;
 		otherInput.type = 'text';
 		otherInput.placeholder = localize('paradisAgentChat.otherPlaceholder', "その他（自由に入力）");

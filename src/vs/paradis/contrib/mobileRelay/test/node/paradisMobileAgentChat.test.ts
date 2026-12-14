@@ -620,7 +620,8 @@ suite('ParadisMobileAgentChat', () => {
 				// hook は決めずに終わる（agy の既定のモードは allow でも自分の許可の画面を出す）。画面へは window が `1` を打つ
 				decision: undefined,
 				replies: [
-					{ requestId: 'approve-2', status: 'rejected', code: 'agent-unsupported' },
+					// 二度目の押下は、一度目の打鍵が反映されるのを待つ
+					{ requestId: 'approve-2', status: 'rejected', code: 'interaction-locked' },
 				],
 				// 画面で答えるまでカードは残る（ツールの PostToolUse で消える）
 				cardsLeft: ['call_1'],
@@ -682,6 +683,58 @@ suite('ParadisMobileAgentChat', () => {
 		} finally {
 			paradisAntigravityApprovalHold.setPresence(() => false);
 			paradisAntigravityApprovalHold.setGate(() => false);
+			chat.dispose();
+		}
+	}));
+
+	test('shows a card for an Antigravity CLI permission the hook did not hold once the window sees that prompt, and answers it with the measured keys', () => withFakeHome(async home => {
+		const token = 'pane-antigravity-approval-unheld';
+		// 偽の会話の id（手元の agy の会話とは重ならない）。記録のファイルは作らない
+		const conversationId = '00000000-0000-4000-8000-00000000a6e9';
+		const transcriptPath = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
+		const sent: Record<string, unknown>[] = [];
+		const actions: Record<string, unknown>[] = [];
+		const chat = createParadisTestAgentChat(
+			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
+			(_mobileId, _windowId, _windowSession, _generation, payload) => actions.push(JSON.parse(new TextDecoder().decode(payload))),
+			() => { }, new NullLogService(),
+		);
+		const access = chat as unknown as { tailers: Map<string, { readonly epoch: string; approvalInteractions(): readonly { readonly id: string; readonly request?: unknown }[] }> };
+		const inbound = (message: Record<string, unknown>) => chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify(message)));
+		// agy 1.5.28 の許可の画面の下端（paradisAntigravityAnswerKeys.test.ts と同じ実画面）
+		const prompt = (command: string) => `Requesting permission for:\n   ${command}\nRun this command?\n> 1. Yes, run command\n  4. No, cancel\nesc to cancel`;
+		await listAntigravityConversations(home, [{ id: conversationId }]);
+		try {
+			chat.setEagerTailing(true);
+			assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]), true);
+			fireParadisAgentHookEvent({ token, event: 'SessionStart', sessionId: conversationId, transcriptPath, cwd: '/workspace', agentKind: 'antigravity', at: Date.now() });
+			await waitFor(() => access.tailers.has(token), 'the Antigravity CLI conversation was not followed');
+			inbound({ t: 'attach', id: 1, token });
+			await waitFor(() => sent.some(message => message.t === 'snapshot'), 'the attach did not answer with a snapshot');
+			// 許可の hook は待たなかった（モバイルが前面でない等）。通知の hook の PreToolUse だけが届く
+			const beforeCall = chat.noteDesktopAntigravityPrompt(token, prompt('touch /tmp/agy-impl/marks/p1'));
+			fireParadisAgentHookEvent({
+				token, event: 'PreToolUse', sessionId: conversationId, transcriptPath, cwd: '/workspace', agentKind: 'antigravity', at: Date.now(),
+				toolName: 'run_command', toolInput: { CommandLine: 'touch /tmp/agy-impl/marks/p1' }, toolUseId: 'call_5',
+			});
+			await new Promise(resolve => setTimeout(resolve, 50));
+			const otherPrompt = chat.noteDesktopAntigravityPrompt(token, prompt('touch /tmp/agy-impl/marks/p2'));
+			const noted = chat.noteDesktopAntigravityPrompt(token, prompt('touch /tmp/agy-impl/marks/p1'));
+			await waitFor(() => access.tailers.get(token)!.approvalInteractions().some(card => card.id === 'call_5'), 'the approval card was not shown');
+			const again = chat.noteDesktopAntigravityPrompt(token, prompt('touch /tmp/agy-impl/marks/p1'));
+			const epoch = access.tailers.get(token)!.epoch;
+			sent.length = 0;
+			inbound({ t: 'action/answerApproval', id: 1, token, epoch, requestId: 'deny-1', interactionId: 'call_5', choice: 'no' });
+			await waitFor(() => actions.length >= 1, 'the deny was not passed to the window');
+			assert.deepStrictEqual({
+				beforeCall, otherPrompt, noted, again,
+				typed: actions.map(action => ({ t: action.t, parts: action.parts, agent: action.agent, approvalPiece: action.approvalPiece })),
+			}, {
+				beforeCall: undefined, otherPrompt: undefined, noted: 'call_5', again: undefined,
+				// 拒否は Esc（hook が待っていないので、画面へ打つ）
+				typed: [{ t: 'action/interaction', parts: ['\x1b'], agent: 'antigravity', approvalPiece: 'touch/tmp/agy-impl/marks/p1' }],
+			});
+		} finally {
 			chat.dispose();
 		}
 	}));

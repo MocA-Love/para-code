@@ -59,7 +59,7 @@ import { fireParadisAgentTranscriptEntries } from '../../agentBrowser/node/parad
 import { PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE, paradisClaudeWorkflowRunLastWrite, paradisDiscoverClaudeSubagentFiles, paradisFindClaudeSubagentTranscript, paradisParseClaudeSubagentTranscriptPath } from './paradisClaudeSubagentFiles.js';
 import { IParadisAgentQuestionKeyCheck, paradisAgentApprovalKeySequence, paradisAgentQuestionKeyPlan, paradisQuestionChecksMaxWaitMs } from '../common/paradisAgentQuestionKeys.js';
 import { PARADIS_AGENT_QUESTION_NOTES_LIMIT, PARADIS_AGENT_QUESTION_RESPONSE_LIMIT, paradisAgentQuestionClarifyDeny, paradisBuildModQuestionAnswer } from '../common/paradisAgentQuestionModAnswer.js';
-import { IParadisAntigravityQuestionScreen, PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityApprovalPiece, paradisAntigravityQuestionKeyPlan } from '../common/paradisAntigravityAnswerKeys.js';
+import { IParadisAntigravityQuestionScreen, PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan } from '../common/paradisAntigravityAnswerKeys.js';
 import { IParadisAgentApprovalOption, paradisApprovalScreenPiece, paradisApprovalSuggestionLabels, paradisParseApprovalOptionChoice } from '../common/paradisAgentApprovalOptions.js';
 import { IParadisAgentApprovalAgent, IParadisAgentApprovalRequest, PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT, PARADIS_APPROVAL_INSTRUCTION_MARKER, ParadisAgentApprovalSuggestionScope, paradisApprovalDenyMessage, paradisSanitizeApprovalInstruction, paradisApprovalSuggestionScope, paradisBuildAgentApprovalRequest } from '../common/paradisAgentApprovalRequest.js';
 import { PARADIS_CODEX_APPROVAL_HOLD_MS } from '../common/paradisCodexApprovalHold.js';
@@ -89,7 +89,7 @@ import { IParadisAgentApprovalChoice, IParadisAgentChatCommand, IParadisAgentCha
 import { newParadisAntigravityParseState, paradisAntigravityQuestionInput, parseAntigravityLine } from '../../agentChat/common/paradisAntigravityTranscript.js';
 import { PARADIS_AGENT_SETTINGS_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_APPROVAL_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_QUESTION_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAgentChatActionSupport } from '../../agentChat/common/paradisAgentChatActionSupport.js';
 import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
-import { paradisAntigravityApprovalCardInput } from '../../agentBrowser/common/paradisAntigravityApproval.js';
+import { PARADIS_ANTIGRAVITY_APPROVAL_TOOLS, paradisAntigravityApprovalCardInput } from '../../agentBrowser/common/paradisAntigravityApproval.js';
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
 import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { paradisIsStructuredAgentToken, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
@@ -5278,8 +5278,11 @@ export class ParadisMobileAgentChat extends Disposable {
 		const supported = msg.t === 'action/sendMessage' ? support.sendMessage
 			: msg.t === 'action/answerQuestion' || msg.t === 'action/clarifyQuestion' ? support.answerQuestion
 				: msg.t === 'action/claudeSetting' ? support.settings
-					// 許可の hook の答えとして返す種類（Antigravity CLI）は、hook が答えを待っている間だけ受ける（handleApprovalAction）
-					: support.answerApproval || (msg.t === 'action/answerApproval' && paradisAgentDescriptor(agent)?.answerApproval.includes('hook') === true && paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId));
+					// 許可の hook の答えとして返す種類（Antigravity CLI）は、hook が答えを待っている間か、画面で見つけた許可のカード（時間切れでない）
+					// だけ受ける（handleApprovalAction）
+					: support.answerApproval || (msg.t === 'action/answerApproval' && paradisAgentDescriptor(agent)?.answerApproval.includes('hook') === true
+						&& (paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId)
+							|| this.tailers.get(token)?.approvalInteractions().some(card => card.id === msg.interactionId && card.expired !== true) === true));
 		if (supported) {
 			return false;
 		}
@@ -6729,11 +6732,16 @@ export class ParadisMobileAgentChat extends Disposable {
 			const tailer = this.tailers.get(token);
 			// 画面に出るコマンドかファイル名の一片で、どの許可の画面かを確かめる（paradisAntigravityApprovalPiece）。一片が取れなければ
 			// 画面を確かめられないので、今までどおり hook の allow で返す
-			const piece = paradisAntigravityApprovalPiece(tailer?.approvalInteractions().find(card => card.id === msg.interactionId)?.request);
-			if (msg.choice === 'yes' && msg.message === undefined && piece !== undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
-				&& paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId)) {
+			const card = tailer?.approvalInteractions().find(candidate => candidate.id === msg.interactionId);
+			const piece = paradisAntigravityApprovalPiece(card?.request);
+			const waiting = paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId);
+			// hook が待っていない許可（モバイルが見ていない間に出た許可を、窓が画面で見つけてカードにしたもの）は、agy の許可の画面へ
+			// キーで答える。許可は `1`、拒否は Esc（agy の拒否はターンも止まる。paradisAntigravityAnswerKeys.ts）
+			const onScreen = !waiting && card !== undefined && card.expired !== true;
+			if ((msg.choice === 'yes' || (msg.choice === 'no' && onScreen)) && msg.message === undefined && piece !== undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
+				&& (waiting || onScreen)) {
 				// 打つ用意（持ち主・カード・二重の押下）が整ってから hook を手放す。手放した後に agy が許可の画面を出す
-				if (this.dispatchInteractionAction(mobileId, msg, { kind: 'approval', id: msg.interactionId }, [PARADIS_ANTIGRAVITY_ALLOW_KEY], undefined, undefined, { agent: 'antigravity', piece })) {
+				if (this.dispatchInteractionAction(mobileId, msg, { kind: 'approval', id: msg.interactionId }, [msg.choice === 'yes' ? PARADIS_ANTIGRAVITY_ALLOW_KEY : PARADIS_ANTIGRAVITY_DENY_KEY], undefined, undefined, { agent: 'antigravity', piece }) && waiting) {
 					paradisAntigravityApprovalHold.release(token, msg.interactionId);
 				}
 				return;
@@ -8356,6 +8364,52 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (this.paneSessions.get(token)?.agent === 'antigravity') {
 			this.tailers.get(token)?.markApprovalExpired(toolUseId);
 		}
+	}
+
+	/**
+	 * Antigravity CLI のペインの、許可を求めうるツールの始まったばかりの呼び出し（ペインの token → 呼び出し）。許可の hook が待たなかった
+	 * （モバイルが見ていない）許可は agy の TUI の許可の画面だけに出るので、画面にその許可が出たのを窓が見つけたら
+	 * （{@link noteDesktopAntigravityPrompt}）、これからカードを作る。PostToolUse・ターンの終わりで外す。
+	 */
+	private readonly antigravityPromptCandidates = new Map<string, { readonly toolUseId: string; readonly toolName: string; readonly toolInput: unknown }>();
+
+	private trackAntigravityPromptCandidate(event: IParadisAgentHookEvent): void {
+		if (paradisIsTurnEndHookEvent(event.event) || isMainSessionStart(event)) {
+			this.antigravityPromptCandidates.delete(event.token);
+		} else if (event.event === 'PreToolUse' && event.toolUseId !== undefined && event.toolName !== undefined && PARADIS_ANTIGRAVITY_APPROVAL_TOOLS.includes(event.toolName)) {
+			this.antigravityPromptCandidates.set(event.token, { toolUseId: event.toolUseId, toolName: event.toolName, toolInput: event.toolInput });
+		} else if ((event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') && this.antigravityPromptCandidates.get(event.token)?.toolUseId === event.toolUseId) {
+			this.antigravityPromptCandidates.delete(event.token);
+		}
+	}
+
+	/**
+	 * 窓が、Antigravity CLI のペインの画面に agy の許可の画面を見つけた（`screen` はその画面）。許可の hook が待っていない最後の
+	 * 呼び出しの対象が画面のその許可だと確かめられたら、その許可のカードを出す（答えは画面へのキー。{@link handleApprovalAction}・
+	 * デスクトップのチャット表示）。カードを出したら、その承認の id（呼び出しの id）。
+	 */
+	noteDesktopAntigravityPrompt(token: string, screen: string): string | undefined {
+		const session = this.paneSessions.get(token);
+		const candidate = this.antigravityPromptCandidates.get(token);
+		const tailer = this.tailers.get(token);
+		if (session?.agent !== 'antigravity' || candidate === undefined || paradisAntigravityApprovalHold.isWaiting(token, candidate.toolUseId)
+			|| tailer?.approvalInteractions().some(card => card.id === candidate.toolUseId) === true
+			|| getParadisAgentPaneActivity(token).pendingQuestion || (tailer?.pendingQuestions.size ?? 0) > 0) {
+			return undefined;
+		}
+		const card = paradisAntigravityApprovalCardInput(candidate.toolName, candidate.toolInput);
+		const input = typeof card.toolInput === 'object' && card.toolInput !== null ? card.toolInput as { readonly command?: unknown; readonly file_path?: unknown } : {};
+		const piece = paradisAntigravityApprovalPiece({
+			...(typeof input.command === 'string' ? { command: input.command } : {}),
+			...(typeof input.file_path === 'string' ? { path: input.file_path } : {}),
+		});
+		if (piece === undefined || !paradisAntigravityPermissionPromptShows(screen, piece)) {
+			return undefined;
+		}
+		const mobileWants = this.eagerTailing || this.subscribers.has(token);
+		this.ensureTailer(token, session).injectApprovalRequest(card.toolName, card.toolInput, candidate.toolUseId, !mobileWants);
+		this.antigravityPromptCandidates.delete(token);
+		return candidate.toolUseId;
 	}
 
 	/** デスクトップのチャット表示から、Antigravity CLI の許可の hook が待っている承認に答える。 */
@@ -10868,6 +10922,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// こちらも注入すると生JSONの承認カードが二重に出る（回答も質問カード側で完結する）。
 		// tool_name が取れない PermissionRequest（旧CLI・パース失敗）でも、質問回答待ち中は
 		// AskUserQuestion 由来とみなして注入しない（質問カードと承認カードの二重表示防止）。
+		if (info.agent === 'antigravity') {
+			this.trackAntigravityPromptCandidate(event);
+		}
 		const approvalTarget = this.trackToolUse(event);
 		if (event.event === 'PermissionRequest' && event.toolName !== 'AskUserQuestion'
 			// 構造化した会話（ペインを持たない子）の許可は制御の通り道（canUseTool）から来るカードだけにする。hook の許可は

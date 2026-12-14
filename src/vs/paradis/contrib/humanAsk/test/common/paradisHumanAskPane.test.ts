@@ -122,9 +122,11 @@ suite('Paradis human ask: pane asks', () => {
 			// Codex の MCP のツールの許可（4 択のフォーム）。同じ MCP の許可でも Claude Code は押せる
 			pressable(paradisHumanAskPaneInput(state({ ...APPROVAL, request: mcp }, { agent: 'codex' }), LABEL)),
 			pressable(paradisHumanAskPaneInput(state({ ...APPROVAL, request: mcp }), LABEL)),
-			// キーで答えられない種類（OpenCode・Antigravity CLI）
+			// キーで答えられない種類（OpenCode）
 			pressable(paradisHumanAskPaneInput(state(APPROVAL, { agent: 'opencode' }), LABEL)),
+			// Antigravity CLI は選択肢と許可・拒否だけ（自分で書く答えは渡せない）
 			pressable(paradisHumanAskPaneInput(state({ kind: 'question', id: 'g1' }, { agent: 'antigravity', questions: [question(0, 'どれ?', ['A', 'B'])] }), LABEL)),
+			pressable(paradisHumanAskPaneInput(state(APPROVAL, { agent: 'antigravity' }), LABEL)),
 			// 台帳の上限（選択肢 8 つ）を超える質問は、切らずに「ペインへ移動」だけにする
 			pressable(paradisHumanAskPaneInput(state({ kind: 'question', id: 'g1' }, { questions: [question(0, 'どれ?', ['1', '2', '3', '4', '5', '6', '7', '8', '9'])] }), LABEL)),
 			// preview のある質問は自分で書けない
@@ -137,7 +139,8 @@ suite('Paradis human ask: pane asks', () => {
 			'permission questions=[] actions=[]',
 			'permission questions=[] actions=[yes,no]',
 			'permission questions=[] actions=[]',
-			'question questions=[] actions=[]',
+			'question questions=[2] actions=[]',
+			'permission questions=[] actions=[yes,no]',
 			'question questions=[] actions=[]',
 			'question questions=[2] actions=[]',
 		]);

@@ -96,7 +96,7 @@ import { paradisRedactMobileReplyError } from '../common/paradisMobileOutputReda
 import { PARADIS_MOBILE_FILE_READ_DEADLINE_MS, PARADIS_MOBILE_HOST_NO_RESPONSE_CODE, PARADIS_MOBILE_READ_DEADLINE_MS, PARADIS_MOBILE_STATUS_OPTIONAL_GRACE_MS, PARADIS_MOBILE_USAGE_DEADLINE_MS, paradisIsMobileHostNoResponse, paradisMobileHostErrorReply, paradisMobileUsageErrorReply, paradisSettleWithin, paradisWithCancellableHostDeadline, paradisWithHostDeadline } from '../common/paradisMobileHostDeadline.js';
 import { IParadisAgentQuestionKeyCheck, paradisCodexMobileApprovalKeys, paradisConfirmQuestionChecks, paradisReadQuestionKeyChecks } from '../common/paradisAgentQuestionKeys.js';
 import { IParadisAgentApprovalOption, PARADIS_APPROVAL_OPTIONS_WAIT_MS, paradisApprovalOptionsForMobile, paradisClaudeApprovalAllowKey, paradisCodexApprovalFormShown, paradisMobileApprovalOptionKey, paradisParseApprovalOptions, paradisParsePermissionWarning, paradisReadExpectedApprovalOption } from '../common/paradisAgentApprovalOptions.js';
-import { PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionScreenShows, paradisReadAntigravityQuestionScreens } from '../common/paradisAntigravityAnswerKeys.js';
+import { PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionScreenShows, paradisReadAntigravityQuestionScreens } from '../common/paradisAntigravityAnswerKeys.js';
 import { PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_OTHER_CONVERSATION_MESSAGE, PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAntigravityPaneStatus, paradisAntigravitySendBlock } from '../../agentChat/common/paradisAgentChatActionSupport.js';
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { IParadisAntigravityPaneSession, paradisAntigravityPaneHoldsConversation } from '../common/paradisMobileAgentResume.js';
@@ -1888,7 +1888,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					const piece = typeof msg.approvalPiece === 'string' && msg.approvalPiece.length <= 500 ? msg.approvalPiece : undefined;
 					const screens = kind === 'question' ? paradisReadAntigravityQuestionScreens(msg.antigravityScreens, msg.parts.length) : undefined;
 					// 許可はどの許可の画面かを確かめる一片が要る（無ければ打たない）
-					const approval = kind === 'approval' && piece !== undefined && msg.parts.length === 1 && msg.parts[0] === PARADIS_ANTIGRAVITY_ALLOW_KEY;
+					const approval = kind === 'approval' && piece !== undefined && msg.parts.length === 1 && (msg.parts[0] === PARADIS_ANTIGRAVITY_ALLOW_KEY || msg.parts[0] === PARADIS_ANTIGRAVITY_DENY_KEY);
 					if (!approval && screens === undefined) {
 						result('rejected', 'agent-unsupported', PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE);
 						return;

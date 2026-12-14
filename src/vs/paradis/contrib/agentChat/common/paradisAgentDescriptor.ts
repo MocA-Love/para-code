@@ -130,7 +130,7 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		resume: { fork: false, bypassFlag: undefined, deliverPromptAfterResume: false, sendQueuedWithoutConfirm: false },
 		modelControl: 'none',
 		send: ['keys'],
-		// 質問は測ったキー（paradisAntigravityAnswerKeys.ts）で答える。PC のチャット欄からは答えない（paradisAgentChatInput.ts）
+		// 質問は測ったキー（paradisAntigravityAnswerKeys.ts）で、モバイルと PC のチャット欄から答える
 		answerQuestion: ['keys'],
 		// 自由入力の行（`Write-in...`）のキーは測っていない
 		questionFreeText: false,
