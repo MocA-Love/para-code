@@ -2247,7 +2247,8 @@ export class ParadisAgentChatView extends Disposable {
 	// ---- 生成中・実行中の様子 ----------------------------------------------------------------------
 
 	private renderLive(state: IParadisAgentChatState | undefined): void {
-		const live = state?.live ?? null;
+		// 許可・質問を待っている間は、会話の印と入力欄の真上のカードが知らせる（「許可を待っています」を 3 か所に重ねない）
+		const live = state?.live?.phase === 'permission' && state.interaction !== null ? null : state?.live ?? null;
 		const signature = live === null ? '' : JSON.stringify([live.phase, live.tool, live.detail, live.text, live.startedAt]);
 		if (signature === this.lastLiveSignature) {
 			this.updateLiveClock();

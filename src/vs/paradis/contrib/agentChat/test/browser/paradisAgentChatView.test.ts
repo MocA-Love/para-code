@@ -614,7 +614,7 @@ suite('ParadisAgentChatView', () => {
 		});
 	});
 
-	test('shows the approval card with its choices and the live bubble while the agent works', async () => {
+	test('shows the approval card with its choices, without repeating "waiting for approval" in a live line under the conversation', async () => {
 		const { host, container } = await createView([{
 			token: 'pane', agent: 'claude', epoch: 'e', rev: 1, reset: true, busy: true,
 			live: { phase: 'permission', source: 'hook', startedAt: Date.now(), updatedAt: Date.now(), tool: 'Bash' },
@@ -635,7 +635,8 @@ suite('ParadisAgentChatView', () => {
 				title: ['Bash の実行を許可しますか'],
 				detail: ['npm test -- auth'],
 				buttons: ['許可', '拒否'],
-				live: ['許可を待っています'],
+				// 待っていることは会話の印とトレイのカードが知らせる
+				live: [],
 			},
 			approvals: [{ id: 'toolu_9', choice: 'yes' }],
 		});

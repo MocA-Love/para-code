@@ -319,7 +319,8 @@
 /* 会話の中で、待っているカードがあった位置に残す 1 行（カードはトレイにある）。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-waiting-mark {
 	display: flex;
-	align-items: center;
+	/* 狭い幅で 2 行に折り返しても、印は 1 行目の高さにそろえる */
+	align-items: flex-start;
 	gap: var(--vscode-spacing-size60);
 	min-width: 0;
 	color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
@@ -329,6 +330,7 @@
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-waiting-mark > .codicon {
 	flex: none;
 	font-size: var(--vscode-codiconFontSize-compact);
+	line-height: inherit;
 }
 
 /*
