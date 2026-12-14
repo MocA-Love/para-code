@@ -88,7 +88,7 @@ import { paradisClassifyPeer, paradisPeerIsOneOf, ParadisPeerUnknownReason } fro
 import { paradisIsOtherPaneCaller, paradisOtherPaneShellPids, paradisToolNeedsPaneCaller } from './paradisPaneCallerCheck.js';
 import { PARADIS_CONFINED_PANE_IMPERSONATION_MESSAGE, paradisCallerIsFromConfinedPane, paradisConfinedShellPids } from './paradisConfinedPaneCaller.js';
 import { IParadisCdpInputQueueDiagnostic, IParadisCdpInputQueueOperation, ParadisCdpInputQueue } from './paradisCdpInputQueue.js';
-import { IParadisProgramStatus, PARADIS_PROGRAM_STATUS_MAX_CHANGES_PER_SECOND, ParadisProgramState, paradisAntigravityProgramStatusTransition, paradisCodexProgramStatusTransition, paradisCopyProgramStatus, paradisProgramStatusApplies, paradisProgramStatusToAgentStatus } from '../common/paradisProgramStatus.js';
+import { IParadisProgramStatus, PARADIS_PROGRAM_STATUS_MAX_CHANGES_PER_SECOND, ParadisProgramState, paradisAntigravityProgramStatusTransition, paradisOpenCodeProgramStatusTransition, paradisCodexProgramStatusTransition, paradisCopyProgramStatus, paradisProgramStatusApplies, paradisProgramStatusToAgentStatus } from '../common/paradisProgramStatus.js';
 import { ParadisToolCallLanes } from '../common/paradisToolCallLanes.js';
 import { PARADIS_AGENT_VIEW_IDLE_THROTTLE_MS } from '../common/paradisAgentViewIdleThrottle.js';
 import { ParadisCursorPacingLedger, paradisCursorScrollDirectionForTool, paradisToolCursorRunKey, paradisWithToolCursorStatus } from './paradisCursorPacing.js';
@@ -887,6 +887,11 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * （起動直後の working の後、idle より先に SessionStart が届くと、idle は hook 優先で捨てられ working が残るため）。
 	 */
 	private readonly _codexProgramStatusEntries = new Map<string, IParadisPaneStatusEntry>();
+	/**
+	 * 最後のターンが失敗で終わったペイン（StopFailure の hook）。確認待ち（review）は完了と同じ値なので、「終わったらタブを閉じる」は
+	 * これで失敗を見分けて閉じない（{@link paneBackgroundWork}）。次の hook の状態の変化で外す。
+	 */
+	private readonly _failedTurnTokens = new Set<string>();
 	/**
 	 * hook の届く Claude Code のペインで、OSC 7501 が最後に書いた状態（{@link _noteClaudeHookPaneProgramStatus}）。状態の
 	 * 出どころにはせず、許可の確認（blocked）から抜けた変わり目を見つけるためだけに覚える。clear とペインの終了で消す。
@@ -1995,6 +2000,11 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (status.app === 'codex') {
 			return this._noteCodexProgramStatus(token, status.state, status.kind, now);
 		}
+		// OpenCode が自分で書く状態は、Para Code のプラグインの hook が届かないペインでだけ使う（上の hook の確かめで外れる）。
+		// プラグインの hook が後から届けば、ここで書いた状態は消える（_forgetCodexProgramStatus）
+		if (status.app === 'opencode') {
+			return this._noteOscPaneStatus(token, paradisOpenCodeProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now);
+		}
 		if (antigravity) {
 			return this._noteOscPaneStatus(token, paradisAntigravityProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now, true);
 		}
@@ -2629,6 +2639,7 @@ export class ParadisAgentBrowserService extends Disposable {
 
 	private _cleanupTokenLocalState(token: string, generation?: number, preserveTerminalExit: boolean = false): void {
 		this._antigravityFinishedPermissionCalls?.delete(token);
+		this._failedTurnTokens?.delete(token);
 		// サイトメモを添え終えた控え（E4）
 		this._siteNotesShown?.delete(token);
 		this._siteNudges?.forget(token);
@@ -5566,6 +5577,11 @@ export class ParadisAgentBrowserService extends Disposable {
 				res.end(JSON.stringify({ ok: false, reason: 'ignored event' }));
 				return;
 			}
+			if (eventType === 'StopFailure') {
+				this._failedTurnTokens?.add(token);
+			} else {
+				this._failedTurnTokens?.delete(token);
+			}
 
 			// transcript由来のアクティビティ (ParadisMobileAgentChat の tailer が学習) で補正する:
 			//  - ターン終了(Stop)でもバックグラウンドのサブエージェント等が実行中なら「完了」ではなく
@@ -5936,6 +5952,11 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		if (paradisCountLiveBackgroundTasks(token, Date.now()) > 0) {
 			return { work: 'busy', reason: 'background-task' };
+		}
+		// 失敗で終わったターン（StopFailure）は、確認待ちでも閉じない（利用者が見るべきもの。OpenCode のように端末の状態が
+		// 完了と失敗を区別しない CLI もある）
+		if (this._failedTurnTokens?.has(token) === true) {
+			return { work: 'unknown', reason: 'turn-failed' };
 		}
 		const resolved = await this._hookOwnership.resolveHibernationTargets(token, pane?.shellPid);
 		return resolved.ok ? { work: 'none' } : { work: resolved.reason === 'background-shell' ? 'busy' : 'unknown', reason: resolved.reason };
