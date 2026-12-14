@@ -117,7 +117,8 @@ function trimLine(line: string): string {
  * 画面の最後の行がキーの案内で、その上に見出しがあれば、選択画面として返す。分からなければ undefined。
  *
  * 画面の文字はターミナルの中のプログラムが書けるので、「止めて人に任せる」側にだけ使う
- * （当たったら送らない。送ってよい根拠にはしない）。
+ * （当たったら送らない。送ってよい根拠にはしない）。例外は、人が PC のチャット表示の帯で「Implement this plan?」の
+ * 選択肢を押したとき（paradisCodexChoiceKeys.ts）で、そのときも会話の状態（Codex が入力を待っている）と合わせて確かめる。
  */
 export function paradisAgentChoiceMenu(screen: string | undefined): IParadisAgentChoiceMenu | undefined {
 	if (screen === undefined || screen.length === 0) {

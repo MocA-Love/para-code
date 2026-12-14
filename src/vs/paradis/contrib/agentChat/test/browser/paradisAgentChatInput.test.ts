@@ -17,6 +17,7 @@ import { PARADIS_AGENT_KINDS, ParadisAgentKind } from '../../common/paradisAgent
 import { IParadisAgentChatTerminal, ParadisAgentChatInput, paradisCodexApprovalFormOptions, paradisIsShellProcessName } from '../../browser/paradisAgentChatInput.js';
 import { paradisScreenShowsAgentPrompt, paradisScreenShowsPermissionPrompt } from '../../browser/paradisAgentTuiInput.js';
 import { ParadisAgentChatSession } from '../../browser/paradisAgentChatSession.js';
+import { CODEX_174_PLAN_MENU_SCREEN, CODEX_174_TWO_QUESTIONS_FIRST_SCREEN, CODEX_174_TWO_QUESTIONS_SECOND_SCREEN, CODEX_TWO_QUESTIONS_ARGUMENTS, codexQuestionCall } from '../common/paradisCodexChoiceScreens.js';
 import { CODEX_EXEC_APPROVAL_DETAIL, CODEX_EXEC_APPROVAL_SCREEN, CODEX_MCP_APPROVAL_DETAIL, CODEX_MCP_APPROVAL_SCREEN, CODEX_WORKING_SCREEN } from './paradisCodexPromptScreens.js';
 
 class FakeTerminal implements IParadisAgentChatTerminal {
@@ -184,6 +185,62 @@ suite('ParadisAgentChatInput', () => {
 			goneRefused: true,
 			claims: ['codex:call_1:yes'],
 			keys: [],
+		});
+	});
+
+	test('answers a Codex request_user_input with one digit per question, each only on that question, and never Enter', async () => {
+		const call = codexQuestionCall(CODEX_TWO_QUESTIONS_ARGUMENTS, 'call_q');
+		const fixture = setup({ agent: 'codex', messages: [call], busy: true });
+		fixture.terminal.screen = CODEX_174_TWO_QUESTIONS_FIRST_SCREEN;
+		fixture.terminal.onKey = key => {
+			fixture.terminal.screen = fixture.terminal.screen === CODEX_174_TWO_QUESTIONS_FIRST_SCREEN && key === '2' ? CODEX_174_TWO_QUESTIONS_SECOND_SCREEN : CODEX_WORKING_SCREEN;
+		};
+		const answered = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [1, 1]);
+		const answeredKeys = [...fixture.terminal.sent];
+		// 別の呼び出し・範囲の外・承認を待っている間・Codex が終わった後は打たない
+		fixture.terminal.sent.length = 0;
+		fixture.terminal.screen = CODEX_174_TWO_QUESTIONS_FIRST_SCREEN;
+		const otherCall = await fixture.input.answerCodexQuestion(1, 't', 'call_old', [0, 0]);
+		const outOfRange = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [2, 0]);
+		fixture.setView({ interaction: { kind: 'approval', id: 'call_x', detail: 'ls' } });
+		const duringApproval = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		fixture.setView({ interaction: null });
+		fixture.terminal.front = 'shell';
+		const exited = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		fixture.terminal.front = 'agent';
+		// 2 問目の画面が出ないまま（1 問目に残った）なら、2 つ目の数字は打たない
+		fixture.terminal.onKey = undefined;
+		const stuck = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		assert.deepStrictEqual({
+			answered, answeredKeys,
+			refused: [otherCall, outOfRange, duringApproval, exited].map(error => error !== undefined),
+			stuckRefused: stuck !== undefined,
+			keys: fixture.terminal.sent,
+		}, {
+			answered: undefined,
+			answeredKeys: ['"2"', '"2"'],
+			refused: [true, true, true, true],
+			stuckRefused: true,
+			keys: ['"1"'],
+		});
+	});
+
+	test('picks a Codex Implement this plan? choice only while Codex waits and the same choice is at that number', async () => {
+		const fixture = setup({ agent: 'codex', busy: false });
+		fixture.terminal.screen = CODEX_174_PLAN_MENU_SCREEN;
+		const implement = { n: 1, text: 'Yes, implement this plan - Switch to Default and start coding' };
+		fixture.setView({ busy: true });
+		const whileBusy = await fixture.input.answerCodexPlanMenu(1, 't', implement);
+		fixture.setView({ busy: false });
+		const moved = await fixture.input.answerCodexPlanMenu(1, 't', { n: 1, text: 'No, stay in Plan mode - Continue planning with the model' });
+		const movedKeys = [...fixture.terminal.sent];
+		const picked = await fixture.input.answerCodexPlanMenu(1, 't', implement);
+		assert.deepStrictEqual({ whileBusyRefused: whileBusy !== undefined, movedRefused: moved !== undefined, movedKeys, picked, keys: fixture.terminal.sent }, {
+			whileBusyRefused: true,
+			movedRefused: true,
+			movedKeys: [],
+			picked: undefined,
+			keys: ['"1"'],
 		});
 	});
 

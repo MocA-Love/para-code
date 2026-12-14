@@ -58,6 +58,7 @@ import { IParadisAgentChatCardStates, IParadisAgentChatViewHost, ParadisAgentCha
 import { paradisVisibleTerminalText } from '../browser/paradisAgentTuiInput.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { ParadisAgentChatChoiceReturn } from '../browser/paradisAgentChatChoiceReturn.js';
+import type { IParadisCodexPlanMenuOption } from '../common/paradisCodexChoiceKeys.js';
 import { IParadisAgentChatCommand, IParadisAgentChatGuide, IParadisAgentChatImageData, IParadisAgentChatSource, PARADIS_AGENT_CHAT_ENABLED_SETTING, PARADIS_AGENT_CHAT_SEND_KEY_SETTING } from '../common/paradisAgentChat.js';
 import { ParadisAgentChatDraftInsert, paradisInsertAgentChatDraft, paradisPushAgentChatHistory, paradisSendToAgentPane } from '../common/paradisAgentChatComposerLogic.js';
 import { ParadisAgentChatActiveTracker, paradisAgentChatActive, paradisAgentChatClosedOnDisable, paradisAgentChatUsable, paradisAgentChatWatchedTokens } from '../common/paradisAgentChatActive.js';
@@ -839,6 +840,14 @@ class ParadisAgentChatController extends Disposable implements IParadisAgentChat
 
 	answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string): Promise<string | undefined> {
 		return this.input.answerApproval(instanceId, token, interactionId, choiceId);
+	}
+
+	answerCodexQuestion(instanceId: number, token: string, callId: string, choices: readonly number[]): Promise<string | undefined> {
+		return this.input.answerCodexQuestion(instanceId, token, callId, choices);
+	}
+
+	answerCodexPlanMenu(instanceId: number, token: string, option: IParadisCodexPlanMenuOption): Promise<string | undefined> {
+		return this.input.answerCodexPlanMenu(instanceId, token, option);
 	}
 }
 

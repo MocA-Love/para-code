@@ -1036,6 +1036,26 @@
 	border-radius: var(--vscode-cornerRadius-circle);
 }
 
+/* 帯の中の選択肢（Codex の質問・「Implement this plan?」）。帯の幅いっぱいの行に並べ、狭いときは折り返す。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-terminal-band-choices {
+	flex: 1 1 100%;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-terminal-band-choices > .monaco-text-button {
+	flex: 0 1 auto;
+	width: auto;
+	max-width: 100%;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size120);
+	border-radius: var(--vscode-cornerRadius-circle);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 /* ＋・入力の丸い欄・丸い送信の 1 行（ParaDot の入力欄の形）。高さは 36、欄は複数行に伸びる。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-composer-row {
 	display: flex;
