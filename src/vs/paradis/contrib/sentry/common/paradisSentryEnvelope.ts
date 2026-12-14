@@ -108,7 +108,7 @@ function minimumLevel(type: string, nativeCrash: boolean): ParadisSentryLevel | 
 /** Release-health attributes that leave: the release and the environment. The IP and the user agent do not. */
 function sanitizeSessionAttributes(attrs: unknown): unknown {
 	if (!isRecord(attrs)) {
-		return attrs;
+		return undefined;
 	}
 	return Object.fromEntries(Object.entries(attrs).filter(([key, value]) => (key === 'release' || key === 'environment') && isParadisPlainSentryReleaseValue(value)));
 }
@@ -150,7 +150,7 @@ function sanitizeEnvelopeHeader(header: Record<string, unknown>): Record<string,
 	if (!trace) {
 		return header;
 	}
-	const kept = Object.fromEntries(Object.entries(trace).filter(([key, value]) => paradisTraceHeaderFields.has(key) && (key === 'transaction' || isParadisPlainSentryReleaseValue(value))));
+	const kept = Object.fromEntries(Object.entries(trace).filter(([key, value]) => paradisTraceHeaderFields.has(key) && (key === 'transaction' || typeof value === 'number' || typeof value === 'boolean' || isParadisPlainSentryReleaseValue(value))));
 	if (typeof kept.transaction === 'string') {
 		kept.transaction = paradisSanitizeSentryText(kept.transaction);
 	}
