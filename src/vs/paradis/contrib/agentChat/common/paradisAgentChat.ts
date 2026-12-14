@@ -467,7 +467,8 @@ export interface IParadisAgentChatSource {
 	/**
 	 * Antigravity CLI の許可の「許可」で、許可の hook の待ちを答えを決めずに終わらせる（agy が自分の許可の画面を出し、そこへ
 	 * 測ったキーを打つ。paradisAntigravityAnswerKeys.ts）。その承認の claim（{@link claimAgentChatInteraction}）を取った後に呼ぶ。
-	 * カードがまだ答えを待っていれば true（hook が待っていなかったときも）。古い shared process には無い。
+	 * カードがまだ答えを待っていれば true（hook が待っていなかったときも）。shared process のチャネル越しに呼ぶ（ProxyChannel の
+	 * 代理はどの名前も関数を返すので、古い shared process では呼んだときの失敗として返る。呼ぶ側は失敗を「答えられない」として扱う）。
 	 */
 	releaseAgentChatAntigravityApproval?(token: string, interactionId: string): Promise<boolean>;
 	/**

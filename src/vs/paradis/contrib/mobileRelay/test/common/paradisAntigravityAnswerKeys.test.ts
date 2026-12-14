@@ -28,22 +28,34 @@ suite('Para Mobile Antigravity CLI answer keys', () => {
 	});
 
 	test('takes the piece to look for from the command or the last name of the path, and nothing from a short or missing target', () => {
-		const piece = paradisAntigravityApprovalPiece({ command: 'touch /tmp/agy-impl/marks/p1 && echo done and more words' });
+		const long = 'touch /tmp/agy-impl/marks/p1 && echo done and more words';
 		assert.deepStrictEqual({
-			command: piece,
-			commandShows: piece !== undefined && paradisAntigravityPermissionPromptShows(PERMISSION_SCREEN, piece),
+			command: paradisAntigravityApprovalPiece({ command: 'touch /tmp/agy-impl/marks/p1' }),
+			long: paradisAntigravityApprovalPiece({ command: long }),
 			path: paradisAntigravityApprovalPiece({ path: '/tmp/agy-impl/notes/report.md' }),
 			windowsPath: paradisAntigravityApprovalPiece({ path: 'C:\\work\\report.md' }),
 			short: paradisAntigravityApprovalPiece({ command: 'ls' }),
 			none: [paradisAntigravityApprovalPiece({}), paradisAntigravityApprovalPiece(undefined)],
 		}, {
-			command: 'touch/tmp/agy-impl/marks',
-			commandShows: true,
+			command: 'touch/tmp/agy-impl/marks/p1',
+			long: 'touch/tmp/agy-impl/marks/p1&\nandmorewords',
 			path: 'report.md',
 			windowsPath: 'report.md',
 			short: undefined,
 			none: [undefined, undefined],
 		});
+	});
+
+	test('looks for the piece only just above the Yes line, so a command with the same start or text left above the prompt does not match', () => {
+		const piece = (command: string) => paradisAntigravityApprovalPiece({ command })!;
+		const echoedAbove = ['● Ran (touch /tmp/agy-impl/marks/p2)', ...Array.from({ length: 16 }, (_, index) => `  output line ${index}`), PERMISSION_SCREEN].join('\n');
+		assert.deepStrictEqual([
+			paradisAntigravityPermissionPromptShows(PERMISSION_SCREEN, piece('touch /tmp/agy-impl/marks/p1')),
+			paradisAntigravityPermissionPromptShows(PERMISSION_SCREEN, piece('touch /tmp/agy-impl/marks/p2')),
+			paradisAntigravityPermissionPromptShows(echoedAbove, piece('touch /tmp/agy-impl/marks/p2')),
+			paradisAntigravityPermissionPromptShows(PERMISSION_SCREEN, 'touch/tmp/agy-impl\nmarks/p1'),
+			paradisAntigravityPermissionPromptShows(PERMISSION_SCREEN, 'touch/tmp/agy-impl\nmarks/p9'),
+		], [true, false, false, true, false]);
 	});
 
 	test('sees the question that is in front by its number and the start of its text', () => {

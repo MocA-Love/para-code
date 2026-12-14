@@ -312,7 +312,9 @@ export class ParadisAgentChatInput {
 			if (piece !== undefined && source.releaseAgentChatAntigravityApproval !== undefined) {
 				const shows = (screen: string) => paradisAntigravityPermissionPromptShows(screen, piece);
 				const error = await this.sendInteractionKeys(instanceId, token, terminal, 'approval', interactionId, [PARADIS_ANTIGRAVITY_ALLOW_KEY], shows,
-					screen => shows(screen) ? 'continue' : 'stop', undefined,
+					screen => shows(screen) ? 'continue' : 'stop',
+					// 打つ直前の画面で確かめ直す（回答待ちの確かめの往復の間に、端末で答えられて画面が変わることがある）
+					screen => shows(screen) ? [PARADIS_ANTIGRAVITY_ALLOW_KEY] : [],
 					// claim を取ってから hook を手放す（手放した後に agy が許可の画面を描く。ready はその後で待つ）
 					async () => await source.releaseAgentChatAntigravityApproval?.(token, interactionId).catch(() => false) === true);
 				if (error === undefined) {
@@ -399,6 +401,7 @@ export class ParadisAgentChatInput {
 		let keysSent = 0;
 		if (afterClaim !== undefined && !(await afterClaim())) {
 			void source.releaseAgentChatInteraction(token, kind, id, false).catch(() => undefined);
+			void this.dependencies.session(token).refresh();
 			return localize('paradisAgentChat.errorAntigravityApprovalReleased', "この確認にはここから答えられなくなりました。ターミナルで答えてください");
 		}
 		// 送るキー（rekey で最初のキーの直前に決め直す。paradisSendAgentInteractionKeys はこの配列から順に送る）

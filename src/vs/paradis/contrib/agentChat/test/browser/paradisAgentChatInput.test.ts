@@ -202,9 +202,9 @@ suite('ParadisAgentChatInput', () => {
 		};
 		const allowed = await fixture.input.answerApproval(1, 't', 'call_2', 'yes');
 		const allowKeys = [...fixture.terminal.sent];
-		// 別の許可の画面（コマンドが違う）には打たない
+		// 別の許可の画面（先頭が同じで、最後だけ違うコマンド）には打たない
 		fixture.terminal.sent.length = 0;
-		fixture.setView({ interaction: { kind: 'approval', id: 'call_3', detail: 'rm', request: { ...request, command: 'rm -rf /tmp/agy-impl/marks' } } });
+		fixture.setView({ interaction: { kind: 'approval', id: 'call_3', detail: 'touch', request: { ...request, command: 'touch /tmp/agy-impl/marks/p2' } } });
 		const otherPrompt = await fixture.input.answerApproval(1, 't', 'call_3', 'yes');
 		const otherKeys = [...fixture.terminal.sent];
 		// カードが答えを待たなくなった（時間切れ等）ときは、hook を手放せず打たない
@@ -212,19 +212,24 @@ suite('ParadisAgentChatInput', () => {
 		const gone = await fixture.input.answerApproval(1, 't', 'call_3', 'yes');
 		// 拒否は今までどおり hook の deny（キーは打たない）
 		const denied = await fixture.input.answerApproval(1, 't', 'call_3', 'no');
-		assert.deepStrictEqual({ allowed, allowKeys, otherPromptRefused: otherPrompt !== undefined, otherKeys, goneRefused: gone !== undefined, denied, keys: fixture.terminal.sent, claims: fixture.claims }, {
+		// 画面で確かめる一片が取れない許可（短いコマンド）は、今までどおり hook の allow で返す
+		fixture.setView({ interaction: { kind: 'approval', id: 'call_4', detail: 'ls', request: { ...request, command: 'ls' } } });
+		const shortCommand = await fixture.input.answerApproval(1, 't', 'call_4', 'yes');
+		assert.deepStrictEqual({ allowed, allowKeys, otherPromptRefused: otherPrompt !== undefined, otherKeys, goneRefused: gone !== undefined, denied, shortCommand, keys: fixture.terminal.sent, claims: fixture.claims }, {
 			allowed: undefined,
 			allowKeys: ['"1"'],
 			otherPromptRefused: true,
 			otherKeys: [],
 			goneRefused: true,
 			denied: undefined,
+			shortCommand: undefined,
 			keys: [],
 			claims: [
 				'claim:approval:call_2', 'hook-release:call_2', 'release:approval:call_2:true',
 				'claim:approval:call_3', 'hook-release:call_3', 'release:approval:call_3:false',
 				'claim:approval:call_3', 'hook-release:call_3', 'release:approval:call_3:false',
 				'codex:call_3:no',
+				'codex:call_4:yes',
 			],
 		});
 	});
