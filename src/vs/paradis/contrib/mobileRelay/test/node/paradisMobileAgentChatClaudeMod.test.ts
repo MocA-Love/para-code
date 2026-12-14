@@ -364,8 +364,10 @@ suite('ParadisMobileAgentChat with the Claude Code mod', () => {
 		const answered = harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_pcq', [{ kind: 'multi', indices: [0, 1] }]);
 		const reply = await waiting;
 		const again = harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_pcq', [{ kind: 'multi', indices: [0] }]);
+		// mod で答えた直後は、カードが残っていてもチャット表示のキーの経路の claim を渡さない
+		const claimAfterMod = harness.chat.claimDesktopInteraction(harness.token, 'question', 'toolu_pcq');
 		assert.deepStrictEqual({
-			misfit, answered, reply, again,
+			misfit, answered, reply, again, claimAfterMod,
 			unknown: harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_other', [{ kind: 'option', index: 0 }]),
 			keys: harness.actions.filter(action => action.t === 'action/interaction').length,
 		}, {
@@ -373,6 +375,7 @@ suite('ParadisMobileAgentChat with the Claude Code mod', () => {
 			answered: 'answered',
 			reply: { state: 'answer', answers: { '色は？': '赤, 緑' } },
 			again: 'locked',
+			claimAfterMod: false,
 			unknown: 'none',
 			keys: 0,
 		});
@@ -400,12 +403,12 @@ suite('ParadisMobileAgentChat with the Claude Code mod', () => {
 		await waitFor(() => (harness.tailer()?.currentInteraction() as { readonly answerVia?: string } | null | undefined)?.answerVia === 'mod', 'the plan was not tied to the mod');
 		assert.deepStrictEqual({
 			refused, denied, reply,
-			planChoices: harness.tailer()?.currentInteraction()?.choices?.map(choice => choice.id),
+			planChoices: (harness.tailer()?.currentInteraction() as { readonly choices?: readonly { readonly id: string; readonly label: string }[] } | null | undefined)?.choices?.map(choice => `${choice.id}:${choice.label}`),
 		}, {
 			refused: [false, false],
 			denied: true,
 			reply: { state: 'answer', decision: 'deny', message: paradisApprovalDenyMessage('build は残して') },
-			planChoices: ['yes', 'no'],
+			planChoices: ['yes:許可', 'no:拒否'],
 		});
 	}));
 

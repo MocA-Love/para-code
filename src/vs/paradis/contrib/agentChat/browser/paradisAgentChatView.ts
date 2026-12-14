@@ -1697,9 +1697,12 @@ export class ParadisAgentChatView extends Disposable {
 			button.label = localize('paradisAgentChat.denyWithMessage', "指示して拒否");
 			button.enabled = approvalState?.sending !== true && approvalState?.sent !== true;
 			store.add(button.onDidClick(async () => {
-				const message = await this.host.askApprovalDenyMessage?.();
-				if (message !== undefined) {
-					this.submitApproval(interaction.id, 'no', message);
+				// 書いている間にペインを切り替えても、元のペインのこの確認へ送る
+				const instanceId = this.instanceId;
+				const token = this.token;
+				const message = await this.host.askApprovalDenyMessage?.().catch(() => undefined);
+				if (message !== undefined && instanceId !== undefined && token !== undefined) {
+					this.submitApproval(interaction.id, 'no', message, { instanceId, token });
 				}
 			}));
 		}
@@ -1715,9 +1718,9 @@ export class ParadisAgentChatView extends Disposable {
 		return card;
 	}
 
-	private submitApproval(interactionId: string, choiceId: string, denyMessage?: string): void {
-		const instanceId = this.instanceId;
-		const token = this.token;
+	private submitApproval(interactionId: string, choiceId: string, denyMessage?: string, target?: { readonly instanceId: number; readonly token: string }): void {
+		const instanceId = target?.instanceId ?? this.instanceId;
+		const token = target?.token ?? this.token;
 		if (instanceId === undefined || token === undefined) {
 			return;
 		}

@@ -849,6 +849,8 @@ class ParadisAgentChatController extends Disposable implements IParadisAgentChat
 		const message = await this.quickInputService.input({
 			title: localize('paradisAgentChat.denyWithMessageTitle', "指示して拒否"),
 			placeHolder: localize('paradisAgentChat.denyWithMessagePlaceholder', "代わりにどうしてほしいかを書いてください"),
+			// 長い指示を書いている途中でフォーカスが外れても、書いた文を消さない
+			ignoreFocusLost: true,
 			validateInput: async value => value.length > PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT
 				? localize('paradisAgentChat.denyWithMessageTooLong', "{0} 文字までにしてください", PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT)
 				: undefined,

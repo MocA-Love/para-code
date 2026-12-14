@@ -8051,9 +8051,8 @@ export class ParadisMobileAgentChat extends Disposable {
 				const permission = this.matchModPermission(interaction, pending, cards);
 				if (permission !== undefined) {
 					// mod の allow が届かない確認（計画の確定）は「以後は確認しない」も mod から返せない（キーの経路にも無い）。出さない
-					const choices = paradisModApprovalChoices(permission.suggestions);
 					return {
-						choices: CLAUDE_HOOK_ALLOW_UNHEARD_TOOLS.has(permission.toolName) ? choices.filter(choice => choice.id !== 'always') : choices,
+						choices: CLAUDE_HOOK_ALLOW_UNHEARD_TOOLS.has(permission.toolName) ? PARADIS_DEFAULT_APPROVAL_CHOICES : paradisModApprovalChoices(permission.suggestions),
 						denyMessage: permission.acceptsDenyMessage, personOnly: permission.personOnly, readOnly: permission.readOnly,
 					};
 				}
@@ -9303,7 +9302,8 @@ export class ParadisMobileAgentChat extends Disposable {
 			return false;
 		}
 		const key = `${token}\0${tailer.epoch}\0${kind}\0${id}`;
-		if (this.interactionClaims.has(key)) {
+		// mod で答えた直後（スマホ・PC のどちらからでも）は、カードが残っていてもキーで打ち直させない
+		if (this.interactionClaims.has(key) || this.isModAnswerLocked(`${token}\0${kind}\0${id}`)) {
 			return false;
 		}
 		const claim = `desktop\0${++this.desktopClaimSeq}`;

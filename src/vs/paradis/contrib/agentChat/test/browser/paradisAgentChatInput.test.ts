@@ -413,6 +413,16 @@ suite('ParadisAgentChatInput', () => {
 		modResult = 'none';
 		terminal.screen = ['どちらの案で進めますか?', '\u276f 1. Yes', '  2. No', 'Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel'].join('\n');
 		const byKeys = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 0 }]);
+		// mod へ答えた直後（反映待ち）は、キーへ落とさずに断る
+		modResult = 'locked';
+		const sentBeforeLocked = terminal.sent.length;
+		const locked = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 0 }]);
+		const lockedTyped = terminal.sent.length !== sentBeforeLocked;
+		// mod が手放した質問（answerVia: 'keys'）では mod を呼ばない
+		const modCalls = viaMod.length;
+		setView({ interaction: { kind: 'question', id: 'g', answerVia: 'keys' } });
+		await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 0 }]);
+		const keysOnlyCalledMod = viaMod.length !== modCalls;
 		const questionClaims = [...claims];
 		claims.length = 0;
 		const approval = { kind: 'approval' as const, id: 'toolu_b', detail: 'Bash: rm -rf build', answerVia: 'mod' as const, choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }, { id: 'no', label: '拒否', tone: 'deny' as const }] };
@@ -423,16 +433,24 @@ suite('ParadisAgentChatInput', () => {
 		// mod が待っていない承認には、指示を落として Esc で拒否しない
 		setView({ interaction: { ...approval, answerVia: undefined } });
 		const noMod = await input.answerApproval(1, 't', 'toolu_b', 'no', undefined, 'build は残して');
-		assert.deepStrictEqual({ answered, byKeys, viaMod, questionClaims, denied, noMod: noMod !== undefined, denyMessages, approvalClaims: claims, sent: terminal.sent }, {
+		assert.deepStrictEqual({ answered, byKeys, locked: locked !== undefined, lockedTyped, keysOnlyCalledMod, viaMod, questionClaims, denied, noMod: noMod !== undefined, denyMessages, approvalClaims: claims, sent: terminal.sent }, {
 			answered: undefined,
 			byKeys: undefined,
-			viaMod: ['g:[{"kind":"option","index":1}]', 'g:[{"kind":"option","index":0}]'],
-			questionClaims: ['claim:question:g', 'release:question:g:true', 'claim:question:g', 'release:question:g:false', 'claim:question:g', 'release:question:g:true'],
+			locked: true,
+			lockedTyped: false,
+			keysOnlyCalledMod: false,
+			viaMod: ['g:[{"kind":"option","index":1}]', 'g:[{"kind":"option","index":0}]', 'g:[{"kind":"option","index":0}]'],
+			questionClaims: [
+				'claim:question:g', 'release:question:g:true',
+				'claim:question:g', 'release:question:g:false', 'claim:question:g', 'release:question:g:true',
+				'claim:question:g', 'release:question:g:false',
+				'claim:question:g', 'release:question:g:true',
+			],
 			denied: undefined,
 			noMod: true,
 			denyMessages: ['toolu_b:no:build は残して'],
 			approvalClaims: ['claim:approval:toolu_b', 'release:approval:toolu_b:true'],
-			sent: ['"1"'],
+			sent: ['"1"', '"1"'],
 		});
 	});
 
