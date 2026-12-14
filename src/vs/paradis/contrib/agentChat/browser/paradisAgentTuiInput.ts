@@ -321,7 +321,18 @@ export function paradisScreenShowsClaudeYesNoPlanPrompt(screen: string): boolean
  * なり、`entertoselect` では見落とした（見落とすと、チャットの文を質問のメニューへ流し、チャット表示からの回答は選択肢を確かめられずに断る）。
  * 番号のキーは割り当てを変えても効く（同じ画面で `1`・`2` が次の質問へ進んだ）。
  */
-const CLAUDE_SELECT_FOOTER = /toselect\u00b7.{1,40}tonavigate/;
+const CLAUDE_SELECT_FOOTER = /to(?:select|toggle)\u00b7.{1,60}tonavigate|tonavigate\u00b7.{0,60}to(?:select|toggle)(?:\u00b7|$)/;
+// Claude Code 2.1.346 の実画面（2026-12-14、キー送りの台）では、操作説明の並びが変わった。
+// - 単一選択・多問: `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`（`entertoselect` で当たる）
+// - 割り当てを変えた単一選択: `↑/↓ to navigate · ←/→ to switch · ctrl+y to select · esc to cancel`（select が navigate の後になった）
+// - 複数選択: `↑/↓ to navigate · space to toggle · esc to cancel`（確定の文言が無い。2.1.337 は `Enter to select · ↑/↓ to navigate`）
+// どちらの順も受け、キーの名前は見ない。
+
+/**
+ * 「その他」の行に文を打っている間の操作説明（2.1.346 の実画面: `↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel`）。
+ * 送信の門（{@link paradisScreenShowsAgentPrompt}）でだけ見る。回答の打鍵の目印には使わない（打ちかけの文に数字が入るため）。
+ */
+const CLAUDE_QUESTION_TYPING_FOOTER = /tonavigate\u00b7.{0,40}tosubmit\u00b7/;
 
 /** 画面の下端に、質問の選択の画面（操作説明か回答の確認）が出ているか。 */
 export function paradisScreenShowsQuestionPrompt(screen: string): boolean {
@@ -330,14 +341,49 @@ export function paradisScreenShowsQuestionPrompt(screen: string): boolean {
 }
 
 /**
+ * 入力欄に送っていない文があるために、Claude Code が質問・許可の確認を止めている画面の操作説明（空白を除いた小文字）。
+ * Claude Code 2.1.339 から（更新履歴「Changed permission prompts and questions to wait while you have an unsent message」）。
+ * 2.1.346 の実画面: 選択肢のフォーカスが消え、選択肢の下に `Send or clear your message to answer · ctrl+s to stash`、
+ * その下の横線の下に入力欄（`❯ draft text here`）が出る。この間に打った数字は書きかけの末尾に入り、続く Enter で
+ * 書きかけごと発言として送られる。退避のキーの名前は見ない。
+ */
+const CLAUDE_DRAFT_HOLD_MARKER = 'sendorclearyourmessagetoanswer';
+/** 書きかけの入力欄の行（`❯ draft text here`。番号の選択肢の行も含めてよい。書きかけが数字で始まることがある）。 */
+const DRAFT_INPUT_LINE = /^\s*\u276F\s*\S/;
+
+/**
+ * 画面に、入力欄の書きかけのために Claude Code が質問・許可の回答を止めている画面が出ているか。
+ *
+ * 文言だけでは見ない（会話の本文にこの文が出ることがある）。文言の行の後ろに横線と、中身のある入力欄の行が続くときだけ。
+ * 書きかけが複数行だと操作説明が {@link PROMPT_REGION_LINES} 行より上へ押し出されるので、見えている範囲全体で探す。
+ * この画面にはキーを打たない（打つと書きかけにつながる）。送信の門では確認の画面として数える。
+ */
+export function paradisScreenShowsClaudeDraftHold(screen: string): boolean {
+	const lines = screenLines(screen);
+	for (let index = lines.length - 1; index >= 0; index--) {
+		const from = Math.max(0, index - 1);
+		if (!compact(lines.slice(from, index + 1).join('')).includes(CLAUDE_DRAFT_HOLD_MARKER) || compact(lines.slice(from, index).join('')).includes(CLAUDE_DRAFT_HOLD_MARKER)) {
+			continue;
+		}
+		const after = lines.slice(index + 1);
+		const rule = after.findIndex(line => HORIZONTAL_RULE_LINE.test(line));
+		return rule >= 0 && DRAFT_INPUT_LINE.test(after[rule + 1] ?? '');
+	}
+	return false;
+}
+
+/**
  * 画面に、エージェントの TUI が利用者の回答を待つ画面（許可の確認・質問の選択肢）が出ているか。
  * デスクトップのチャット表示が文を送る前に使う。送った文の Enter が許可の既定の「Yes」や、質問の
  * ハイライト中の選択肢を確定してしまうのを防ぐため。子エージェントの計画の承認（{@link paradisScreenShowsClaudeYesNoPlanPrompt}）は
  * Codex と分かっているとき以外は含める。`agent` が `'claude'` のときは、会話を開き直した直後の Claude Code の確認
  * （{@link paradisClaudeResumeScreenPrompt}）も含める（Codex の画面に同じ文言が出ても断らないよう、分からなければ見ない）。
+ * 書きかけのために止めている確認（{@link paradisScreenShowsClaudeDraftHold}）と、「その他」に文を打っている質問も、Codex と
+ * 分かっているとき以外は含める。
  */
 export function paradisScreenShowsAgentPrompt(screen: string, agent?: ParadisAgentKind): boolean {
 	return paradisScreenShowsPermissionPrompt(screen) || paradisScreenShowsQuestionPrompt(screen)
+		|| (agent !== 'codex' && (paradisScreenShowsClaudeDraftHold(screen) || CLAUDE_QUESTION_TYPING_FOOTER.test(compact(promptRegion(screen).join('\n')))))
 		|| (agent !== 'codex' && paradisScreenShowsClaudeYesNoPlanPrompt(screen))
 		|| (agent === 'claude' && paradisScreenShowsClaudeResumePrompt(screen));
 }
@@ -440,6 +486,11 @@ export interface IParadisAgentTuiReadyOptions {
 	readonly source: 'mobile' | 'desktop';
 	/** 目印を待つ上限（テストで短くする）。既定は INTERACTION_READY_TIMEOUT_MS。 */
 	readonly timeoutMs?: number;
+	/**
+	 * これが真の画面では打たずにやめる（入力欄の書きかけのために確認が止まっている画面など）。目印より先に見る。
+	 * `strict` でなくても流さない。
+	 */
+	readonly blocked?: (screen: string) => boolean;
 }
 
 /**
@@ -453,7 +504,7 @@ export interface IParadisAgentTuiReadyOptions {
  * 目印は質問自身の選択肢ラベル（paradisQuestionReadyMarker）。TUI のフッタ文言に
  * 頼ると、表示が変わったときに黙って壊れる。
  */
-export async function paradisWaitForAgentInteractionTarget(options: IParadisAgentTuiReadyOptions, partCount: number): Promise<boolean> {
+export async function paradisWaitForAgentInteractionTarget(options: IParadisAgentTuiReadyOptions, partCount: number): Promise<boolean | 'blocked'> {
 	const startedAt = Date.now();
 	const settle = () => new Promise<void>(resolve => setTimeout(resolve, INTERACTION_READY_SETTLE_MS));
 	// この待ちが効いているかは本番でしか分からない。目印を見つけられたのか、時間切れだったのか、
@@ -463,7 +514,7 @@ export async function paradisWaitForAgentInteractionTarget(options: IParadisAgen
 	// transaction が一度も観測できていない。原因は未特定）。レース説そのものの判定は
 	// PC側（shared process）の `agentQuestion.answer-settled` に載せた `safe_ms_since_question`
 	// で行う。こちらは届けば「目印の待ちが効いたか」という一段細かい話が読める、という位置づけ。
-	const record = (outcome: 'marker-seen' | 'timed-out' | 'no-marker') => {
+	const record = (outcome: 'marker-seen' | 'timed-out' | 'no-marker' | 'blocked') => {
 		runInParadisSpan('agentQuestion', 'inject-wait', {
 			safe_outcome: outcome,
 			safe_wait_ms: Date.now() - startedAt,
@@ -472,6 +523,11 @@ export async function paradisWaitForAgentInteractionTarget(options: IParadisAgen
 			safe_source: options.source,
 		}, () => { });
 	};
+	const blocked = options.blocked;
+	if (blocked !== undefined && blocked(options.readScreen())) {
+		record('blocked');
+		return 'blocked';
+	}
 	const ready = options.ready;
 	if (ready === undefined) {
 		record('no-marker');
@@ -487,7 +543,12 @@ export async function paradisWaitForAgentInteractionTarget(options: IParadisAgen
 	const matches = typeof ready === 'string' ? (screen: string) => paradisScreenShowsMarker(screen, ready) : ready;
 	const deadline = startedAt + (options.timeoutMs ?? INTERACTION_READY_TIMEOUT_MS);
 	while (Date.now() < deadline) {
-		if (matches(options.readScreen())) {
+		const screen = options.readScreen();
+		if (blocked !== undefined && blocked(screen)) {
+			record('blocked');
+			return 'blocked';
+		}
+		if (matches(screen)) {
 			// 描かれてからフォーカスが移るまでのわずかな隙間を越えるための一拍。
 			await settle();
 			record('marker-seen');
@@ -513,7 +574,8 @@ export async function paradisWaitForAgentInteractionTarget(options: IParadisAgen
  * 経路で答えられた／別の質問に変わった」窓がある。ここを飛ばすと、消えた質問の跡地へ数字を
  * 打ち込むことになり、続く Enter でそれがエージェントへのメッセージとして送信される。
  *
- * @returns 全部流せたら 'sent'、途中で止めたら 'stopped'、流し始める前に目印を確かめられなかったら 'not-ready'。
+ * @returns 全部流せたら 'sent'、途中で止めたら 'stopped'、流し始める前に目印を確かめられなかったら 'not-ready'、
+ * 打たずにやめる画面（{@link IParadisAgentTuiReadyOptions.blocked}）だったら 'blocked'。
  */
 export async function paradisSendAgentInteractionKeys(
 	target: IParadisAgentTuiTarget,
@@ -521,11 +583,15 @@ export async function paradisSendAgentInteractionKeys(
 	delayMs: number,
 	readyOptions: IParadisAgentTuiReadyOptions,
 	beforeEachKey: () => Promise<boolean>,
-): Promise<'sent' | 'stopped' | 'not-ready'> {
+): Promise<'sent' | 'stopped' | 'not-ready' | 'blocked'> {
 	// **最初の1打鍵を待たずに流さないこと。** TUI が選択肢リストへキーボードフォーカスを
 	// 移す前に届いたキーは、リストではなく入力欄へ吸われて消える（Claude Code 2.1.223 で
 	// 実測）。キー列が1つだけの回答は、これを落とすと拾い直す機会が無い。
-	if (!(await paradisWaitForAgentInteractionTarget(readyOptions, parts.length))) {
+	const ready = await paradisWaitForAgentInteractionTarget(readyOptions, parts.length);
+	if (ready === 'blocked') {
+		return 'blocked';
+	}
+	if (!ready) {
 		return 'not-ready';
 	}
 	for (let index = 0; index < parts.length; index++) {
@@ -534,6 +600,10 @@ export async function paradisSendAgentInteractionKeys(
 		}
 		if (!(await beforeEachKey())) {
 			return 'stopped';
+		}
+		// 確かめの往復の間に書きかけの待ちの画面へ変わっていれば打たない（数字が書きかけの末尾に入る）
+		if (readyOptions.blocked !== undefined && readyOptions.blocked(readyOptions.readScreen())) {
+			return 'blocked';
 		}
 		await target.sendText(parts[index], false);
 	}

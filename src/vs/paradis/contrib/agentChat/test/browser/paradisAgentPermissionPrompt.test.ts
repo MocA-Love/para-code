@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import type { ITerminalInstance } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
-import { paradisClaudeResumeScreenPrompt, paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeResumePrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisVisibleTerminalLogicalText } from '../../browser/paradisAgentTuiInput.js';
+import { paradisClaudeResumeScreenPrompt, paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsClaudeResumePrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisVisibleTerminalLogicalText } from '../../browser/paradisAgentTuiInput.js';
 import { paradisApprovalScreenPiece, paradisCodexApprovalFormShown, paradisCodexApprovalFormShows, paradisParseApprovalOptions, paradisParsePermissionWarning } from '../../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import { CODEX_EXEC_APPROVAL_DETAIL, CODEX_EXEC_APPROVAL_SCREEN, CODEX_MCP_APPROVAL_DETAIL, CODEX_MCP_APPROVAL_SCREEN, CODEX_WORKING_SCREEN } from './paradisCodexPromptScreens.js';
 
@@ -515,3 +515,61 @@ suite('Claude Code sub-agent plan approval on screen (Claude Code 2.1.326)', () 
 	});
 });
 
+
+suite('Claude Code 2.1.346 question footers and the unsent-message hold (2026-12-14)', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	// キー送りの台（代役の API）で取った 2.1.346 の実画面。上の 3 行は起動の見出しの代わり
+	const RULE = '\u2500'.repeat(60);
+	const head = ['\u276f q ZZASK2', RULE];
+	const options = ['  \u276f 1. Apple', '       desc Apple', '    2. Banana', '       desc Banana', '    3. Cherry', '       desc Cherry', '    4. Type something else'];
+	const single = [...head, '  Ask  Fruit   Color   Submit', '  Which fruit do you want?', ...options, '  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 enter to select \u00b7 esc to cancel'].join('\n');
+	const remapped = [...head, '  Ask  Fruit   Color   Submit', '  Which fruit do you want?', ...options, '  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 ctrl+y to select \u00b7 esc to cancel'].join('\n');
+	const remappedReview = [...head, '  Ask  Fruit \u2714   Color \u2714   Submit', '  Fruit:  Apple', '  Color:  Green', '  \u276f 1. Submit answers', '    2. Cancel', '  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 ctrl+y to select \u00b7 esc to cancel'].join('\n');
+	const multi = ['\u276f q ZZASKM', RULE, '  Ask \u00b7 Toppings', '  Which toppings do you want?', '  \u276f 1. [ ] Nuts', '           desc Nuts', '    2. [ ] Honey', '           desc Honey', '    3. [ ] Mint', '           desc Mint', '    4. [ ] Type something else', '       Submit', '  \u2191/\u2193 to navigate \u00b7 space to toggle \u00b7 esc to cancel'].join('\n');
+	const typingOther = [...head, '  Ask \u00b7 Fruit', '  Which fruit do you want?', '    1. Apple', '    2. Banana', '    3. Cherry', '  \u276f 4. hello', '  \u2191/\u2193 to navigate \u00b7 enter to submit \u00b7 ctrl+g to edit in Vim \u00b7 esc to cancel'].join('\n');
+	const idle = ['\u23fa MOCKDONE after tool', '\u273b Baked for 0s', RULE, '\u276f ', RULE, '  \u23f5\u23f5 auto mode on (shift+tab to cycle)'].join('\n');
+	// 入力欄に書きかけがあるときの質問と許可（選択肢のフォーカスが消え、操作説明が変わる）
+	const draftQuestion = ['\u276f q ZZSLOWASK', RULE, '  Ask \u00b7 Fruit', '  Which fruit do you want?', '    1. Apple', '       desc Apple', '    2. Banana', '       desc Banana', '    3. Cherry', '       desc Cherry', '    4. Type something else',
+		'  Send or clear your message to answer \u00b7 ctrl+s to stash', RULE, '\u276f draft text here', RULE, '  \u23f5\u23f5 auto mode on (shift+tab to cycle)'].join('\n');
+	const draftBash = ['\u276f q ZZSLOWBASH', '\u23fa Creating a slow marker', '  \u23bf  $ touch zz-slow.txt', RULE, ' Bash command', ' Create a slow marker', '\u254c'.repeat(60), ' touch zz-slow.txt', '\u254c'.repeat(60), ' Do you want to proceed?',
+		'   1. Yes', '   2. Yes, and always allow access to /Users/example/work from this project', '   3. Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you', '   4. No',
+		'  Send or clear your message to answer \u00b7 ctrl+s to stash', RULE, '\u276f draft text here', RULE, '  \u23f8 manual mode on'].join('\n');
+	// 書きかけが 14 行（操作説明が下端の 14 行より上へ押し出される）。書きかけは数字で始まってもよい
+	const longDraft = draftQuestion.replace('\u276f draft text here', ['\u276f 1. first line', ...Array.from({ length: 13 }, (_, index) => `  line ${index + 2}`)].join('\n'));
+	// 会話の本文に同じ文が出ているだけ（入力欄は空）
+	const quoted = ['\u23fa The footer reads "Send or clear your message to answer \u00b7 ctrl+s to stash".', RULE, '\u276f ', RULE, '  ? for shortcuts'].join('\n');
+	// 2.1.337 の書きかけのある質問（止めずにそのまま答えられる）
+	const draft337 = [...head, '  Which fruit do you want?', ...options, '  Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel', RULE, '\u276f draft text here', RULE].join('\n');
+
+	test('finds the reordered, remapped and multi-select question footers', () => {
+		assert.deepStrictEqual(
+			[single, remapped, remappedReview, multi, typingOther, idle, draftQuestion].map(paradisScreenShowsQuestionPrompt),
+			[true, true, true, true, false, false, false],
+		);
+	});
+
+	test('finds the hold for an unsent message only with the rule and a filled prompt box under it', () => {
+		assert.deepStrictEqual({
+			hold: [draftQuestion, draftBash, longDraft, quoted, idle, single, draft337].map(paradisScreenShowsClaudeDraftHold),
+			permission: paradisScreenShowsPermissionPrompt(draftBash),
+		}, {
+			hold: [true, true, true, false, false, false, false],
+			permission: false,
+		});
+	});
+
+	test('the send gate stops on the hold and while the user types into "Type something else", except for Codex', () => {
+		assert.deepStrictEqual(
+			[
+				paradisScreenShowsAgentPrompt(draftQuestion, 'claude'),
+				paradisScreenShowsAgentPrompt(draftBash),
+				paradisScreenShowsAgentPrompt(typingOther, 'claude'),
+				paradisScreenShowsAgentPrompt(multi, 'claude'),
+				paradisScreenShowsAgentPrompt(quoted, 'claude'),
+				paradisScreenShowsAgentPrompt(draftQuestion, 'codex'),
+			],
+			[true, true, true, true, false, false],
+		);
+	});
+});
