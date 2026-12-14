@@ -10,11 +10,15 @@
 // `protocol` API (utility/shared process) would throw at import time, not at first call.
 
 import { app, protocol } from 'electron';
+import { promises as fsPromises } from 'fs';
 import type * as SentryMain from '@sentry/electron/main';
 import type { IProductConfiguration } from '../../../../base/common/product.js';
 import { ParadisPrivilegedSchemeRecorder } from '../common/paradisPrivilegedSchemes.js';
 import { IParadisCrashReportingInputs, isParadisSentryOptedOut, setParadisSentryDisabledEnv } from '../../../../platform/environment/common/paradisSentryOptOut.js';
-import { isParadisSentryDevelopmentBuild, PARADIS_SENTRY_DESKTOP_DSN, paradisSentryEnvironment, paradisSentryRelease } from '../common/paradisSentryConfiguration.js';
+import { isParadisSentryDevelopmentBuild, isParadisSentryTaggedRelease, PARADIS_SENTRY_CAPTURE_DSN, PARADIS_SENTRY_DESKTOP_DSN, paradisSentryCaptureFile, paradisSentryEnvironment, paradisSentryRelease } from '../common/paradisSentryConfiguration.js';
+import { configureParadisSentryIdentityFromOs } from '../node/paradisSentryIdentity.js';
+import { paradisSummarizeSentryEnvelope, ParadisSentryLevel } from '../common/paradisSentryEnvelope.js';
+import { createParadisGatedTransport, IParadisSentryGateRecord, IParadisSentryTransport, ParadisSentryGate } from '../common/paradisSentryGate.js';
 import { configureParadisDiagnosticEventSink, configureParadisDiagnosticReporter, configureParadisDiagnosticTagSetter, configureParadisUsageSpanSender, ParadisDiagnosticSeverity, paradisDedupeFingerprint, paradisSafeErrorExtra, paradisSafeErrorTags, toParadisSentrySafeError } from '../common/paradisSentryDiagnostics.js';
 import { paradisPrepareSentryBreadcrumb, paradisPrepareSentryEvent, paradisPrepareSentryTransaction } from '../common/paradisSentryEvent.js';
 import { registerParadisProcessGoneDiagnostics } from './paradisProcessGoneDiagnostics.js';
@@ -26,7 +30,25 @@ let sentry: typeof SentryMain | undefined;
  * leaves no minidump and no event, so the run marker (paradisRunMarkerMain.ts) writes this to the
  * main log and keeps it for the next startup's report.
  */
-export type ParadisSentryMainState = 'pending' | 'ready' | 'opted-out-argv' | 'opted-out-flag' | 'dev-build' | 'load-failed';
+export type ParadisSentryMainState = 'pending' | 'ready' | 'opted-out-argv' | 'opted-out-flag' | 'dev-build' | 'untagged-build' | 'load-failed';
+
+/**
+ * The level of `telemetry.telemetryLevel` the gate applies to everything leaving this app. Unknown
+ * (envelopes wait) until the main-process contribution reads the setting; see paradisSentryConsentMain.ts.
+ */
+const sentryGate = new ParadisSentryGate();
+
+/** Applies the user's `telemetry.telemetryLevel`. Takes effect for the next envelope, without a restart. */
+export function setParadisSentryLevel(level: ParadisSentryLevel): void {
+	sentryGate.setLevel(level);
+}
+
+/** Receives each gate decision, for the local "what was sent" record. */
+let gateRecordListener: ((record: IParadisSentryGateRecord) => void) | undefined;
+
+export function setParadisSentryGateRecordListener(listener: ((record: IParadisSentryGateRecord) => void) | undefined): void {
+	gateRecordListener = listener;
+}
 
 let sentryState: ParadisSentryMainState = 'pending';
 let sentryLoadErrorCode: string | undefined;
@@ -89,22 +111,29 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 	// クラッシュレポートを切っている（argv.json の enable-crash-reporter: false。telemetryLevel=off は
 	// upstream がここへ書き戻す。--disable-crash-reporter）なら送らない。
 	// 判定は後から起動する shared process と window にも渡し、どのプロセスも Sentry を起こさない。
+	// 起動した後に telemetryLevel を変えたときは、transport の関門（sentryGate）が次の送信から効かせる。
 	const optedOut = isParadisSentryOptedOut(crashReporting);
-	setParadisSentryDisabledEnv(process.env, optedOut);
-	if (optedOut) {
-		settleParadisSentryMain(crashReporting.enableCrashReporter === false ? 'opted-out-argv' : 'opted-out-flag');
+	const captureFile = paradisSentryCaptureFile(process.env);
+	// ソースから起動した開発ビルドと、リリースのタグから作っていないビルド（ブランチやワークツリーで作った配布版、
+	// 試験のビルド）は送らない。renderer と shared process も同じ判定で止まる（下の環境変数を読む）。
+	// 送る内容を手元で確かめる取り込みモード（captureFile）だけは、網に出さないので起動する。
+	const skipped: ParadisSentryMainState | undefined = optedOut
+		? (crashReporting.enableCrashReporter === false ? 'opted-out-argv' : 'opted-out-flag')
+		: captureFile ? undefined
+			: isParadisSentryDevelopmentBuild(process.env) ? 'dev-build'
+				: !isParadisSentryTaggedRelease(product.paradisSentryRelease) ? 'untagged-build'
+					: undefined;
+	setParadisSentryDisabledEnv(process.env, skipped !== undefined);
+	if (skipped !== undefined) {
+		// クラッシュレポーターは Sentry が無かった頃の upstream の扱い（--crash-reporter-directory 等の指定時だけ
+		// ローカルに保存）へ戻す。
+		settleParadisSentryMain(skipped);
 		onUnavailable();
 		return;
 	}
 
-	// ソースから起動した開発ビルドは送らない（isParadisSentryDevelopmentBuild）。renderer と shared
-	// process も同じ判定で止まる。クラッシュレポーターは Sentry が無かった頃の upstream の扱い
-	// （--crash-reporter-directory 等の指定時だけローカルに保存）へ戻す。
-	if (isParadisSentryDevelopmentBuild(process.env)) {
-		settleParadisSentryMain('dev-build');
-		onUnavailable();
-		return;
-	}
+	// 送る文から、この端末のホームのパス・ユーザー名・ホスト名をそのまま伏せる（paradisSanitizeSentryText）。
+	configureParadisSentryIdentityFromOs(process.env);
 
 	// Sentry の準備を待たずに登録する。ここで落ちるのは起動直後が多く、待つとその分を取りこぼす。
 	registerParadisProcessGoneDiagnostics();
@@ -119,17 +148,29 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 	// from the archive.
 	import('@sentry/electron/main').then(Sentry => {
 		Sentry.init({
-			dsn: PARADIS_SENTRY_DESKTOP_DSN,
+			dsn: captureFile ? PARADIS_SENTRY_CAPTURE_DSN : PARADIS_SENTRY_DESKTOP_DSN,
 			// パッケージ版に対する CI のスモークテストは VSCODE_DEV を立てずに送ってくるので、
 			// local に分けないと自動テストのクラッシュが実ユーザーと同じ production に混ざる。
-			environment: paradisSentryEnvironment(process.env),
+			environment: captureFile ? 'local' : paradisSentryEnvironment(process.env),
 			release: paradisSentryRelease(app.getVersion(), product.commit, product.paradisSentryRelease),
 			dist: `${process.platform}-${process.arch}`,
 			sendDefaultPii: false,
 			attachScreenshot: false,
 			includeLocalVariables: false,
 			enableLogs: false,
+			// main・renderer・shared process のどこから出る envelope も、網に出る直前にここ（関門）を通る。
+			// 外側の offline transport がディスクに残して次の起動で送り直す分も、内側のここを通る。
+			transport: Sentry.makeElectronOfflineTransport(transportOptions => createParadisGatedTransport({
+				gate: sentryGate,
+				// 取り込みモードでは網の transport を作らない。
+				network: captureFile ? undefined : Sentry.makeElectronTransport(transportOptions) as unknown as IParadisSentryTransport,
+				capture: captureFile ? record => appendParadisSentryCapture(captureFile, record) : undefined,
+				record: record => gateRecordListener?.(record),
+			}) as unknown as ReturnType<typeof Sentry.makeElectronTransport>),
 			tracesSampler: context => context.name.startsWith('para.') ? 1 : 0,
+			// Do not add `sentry-trace` / `baggage` headers to outgoing requests: they would hand our trace id,
+			// release and DSN public key to every server Para Code talks to (GitHub, the user's own servers).
+			tracePropagationTargets: [],
 			beforeBreadcrumb: breadcrumb => paradisPrepareSentryBreadcrumb(breadcrumb),
 			// The hint carries the minidump attachment, the only place a native crash names its process
 			// before Sentry symbolicates it (see paradisMinidumpModules.ts).
@@ -185,6 +226,17 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 		console.error('[Para Code] Failed to initialize Sentry; using the existing crash reporter fallback.', error);
 		onUnavailable();
 	});
+}
+
+async function appendParadisSentryCapture(file: string, record: IParadisSentryGateRecord): Promise<void> {
+	if (!record.decision.envelope) {
+		return;
+	}
+	try {
+		await fsPromises.appendFile(file, JSON.stringify({ time: record.time, level: record.level, dropped: record.decision.dropped, envelope: paradisSummarizeSentryEnvelope(record.decision.envelope) }) + '\n');
+	} catch (error) {
+		console.error('[Para Code] Failed to write the Sentry capture file.', error);
+	}
 }
 
 /**

@@ -51,6 +51,9 @@ function initializeParadisRendererSentry(): void {
 	try {
 		Sentry.init({
 			sendDefaultPii: false,
+			// Do not add `sentry-trace` / `baggage` headers to outgoing requests: they would hand our trace id,
+			// release and DSN public key to every server Para Code talks to (GitHub, the user's own servers).
+			tracePropagationTargets: [],
 			enableLogs: false,
 			tracesSampler: context => {
 				if (!context.name.startsWith('para.')) {

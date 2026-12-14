@@ -3826,8 +3826,9 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			// 含めるのは、fingerprintがoperation単位で、混ぜるとレアなcodeが10分3件の制限に埋もれるため。
 			this.handleDisconnected(`unexpected-close-${event.code}`, `Desktop relay connection closed (code ${event.code})`, {
 				close_code: event.code,
-				safe_close_reason: event.reason ? event.reason.slice(0, 64) : '',
-				safe_socket_error: socketErrorMessage,
+				// どちらも相手やOSが作る文で、接続先のホスト名やIPが入りうる。決まった形の語だけを送る。
+				safe_close_reason: event.reason ? paradisRelayCloseReasonWord(event.reason) : '',
+				safe_socket_error: socketErrorMessage ? paradisRelaySocketErrorWord(socketErrorMessage) : '',
 			});
 		};
 	}
@@ -4587,4 +4588,22 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		}
 		return false;
 	}
+}
+
+/** The relay's close reason when it is one word (`superseded`, `revoked`), `other` otherwise. */
+function paradisRelayCloseReasonWord(reason: string): string {
+	return /^[A-Za-z0-9_.:-]{1,64}$/.test(reason) ? reason : 'other';
+}
+
+/**
+ * The part of a socket error message that identifies the failure without naming where it connected:
+ * a Node error code (`ECONNREFUSED`, `ENOTFOUND`), an HTTP status of the upgrade, or `other`.
+ */
+function paradisRelaySocketErrorWord(message: string): string {
+	const code = /\b(?:E[A-Z0-9]{2,}|ERR_[A-Z0-9_]+)\b/.exec(message)?.[0];
+	if (code) {
+		return code;
+	}
+	const status = /\bUnexpected server response: (\d{3})\b/.exec(message)?.[1];
+	return status ? `http-${status}` : message === 'error' ? 'error' : 'other';
 }

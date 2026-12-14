@@ -51,6 +51,7 @@ import { paradisRegisterBrowserLoadStall } from './contrib/browserLoadStall/elec
 import { ParadisBrowserViewFreezer } from './contrib/browserFreeze/electron-main/paradisBrowserViewFreezer.js';
 import { PARADIS_BROWSER_FREEZE_HIDDEN_TABS_SETTING } from './contrib/browserFreeze/common/paradisBrowserFreeze.js';
 import { paradisRegisterWindowHangReporter } from './contrib/sentry/electron-main/paradisWindowHangReporter.js';
+import { paradisRegisterSentryConsent } from './contrib/sentry/electron-main/paradisSentryConsentMain.js';
 import { paradisRegisterProcessDetails } from './contrib/processSnapshot/electron-main/paradisProcessDetailsMain.js';
 
 /** `app.ts` の `CodeApplication` が持っている main プロセスのサービス。 */
@@ -119,6 +120,8 @@ export function registerParadisMainProcessContributions(
 
 	// send the stacks upstream samples from a window that stopped responding to Sentry; upstream only logs them in main (see paradis/contrib/sentry)
 	disposables.add(paradisRegisterWindowHangReporter(accessor.get(IWindowsMainService)));
+	// telemetry.telemetryLevel を Sentry の関門へ渡す。読むまでは何も送らない（paradisSentryGate.ts）
+	paradisRegisterSentryConsent(configurationService, disposables);
 
 	// process explorer: renderer kinds (window / integrated browser tab / webview) and accurate memory (RSS, macOS footprint) (see paradis/contrib/processSnapshot)
 	disposables.add(paradisRegisterProcessDetails(mainProcessElectronServer, accessor.get(IWindowsMainService), accessor.get(IBrowserViewMainService)));

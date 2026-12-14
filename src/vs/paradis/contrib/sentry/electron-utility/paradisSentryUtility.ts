@@ -7,7 +7,8 @@
 
 import type * as SentryUtility from '@sentry/electron/utility';
 import { isParadisSentryDisabledByEnv } from '../../../../platform/environment/common/paradisSentryOptOut.js';
-import { isParadisSentryDevelopmentBuild } from '../common/paradisSentryConfiguration.js';
+import { isParadisSentryDevelopmentBuild, paradisSentryCaptureFile } from '../common/paradisSentryConfiguration.js';
+import { configureParadisSentryIdentityFromOs } from '../node/paradisSentryIdentity.js';
 import { configureParadisDiagnosticReporter, configureParadisDiagnosticTagSetter, configureParadisSpanAttributeSetter, configureParadisSpanRunner, IParadisSpanOptions, ParadisDiagnosticSeverity, ParadisSpanAttributes, paradisDedupeFingerprint, paradisSafeErrorExtra, paradisSafeErrorTags, toParadisSentrySafeError } from '../common/paradisSentryDiagnostics.js';
 import { paradisPrepareSentryBreadcrumb, paradisPrepareSentryEvent, paradisPrepareSentryTransaction } from '../common/paradisSentryEvent.js';
 
@@ -16,8 +17,11 @@ let sentry: typeof SentryUtility | undefined;
 // Builds run out of sources do not report (see isParadisSentryDevelopmentBuild); the shared process
 // inherits VSCODE_DEV from main, which skips its own init under the same test. Without the SDK, the
 // capture and span functions below fall through (`sentry` stays undefined). The same goes when the
-// user turned crash reporting off: main decides that and passes it down in the environment.
-if (!isParadisSentryDevelopmentBuild(process.env) && !isParadisSentryDisabledByEnv(process.env)) {
+// user turned crash reporting off, and for builds not made from a release tag: main decides that and
+// passes it down in the environment. Capture mode (paradisSentryCaptureFile) starts it in a build out
+// of sources too; nothing leaves the machine then, because the envelopes go out through main's transport.
+if ((!isParadisSentryDevelopmentBuild(process.env) || paradisSentryCaptureFile(process.env)) && !isParadisSentryDisabledByEnv(process.env)) {
+	configureParadisSentryIdentityFromOs(process.env);
 	// '@sentry/electron/utility' is loaded with a dynamic import so the bundler keeps it
 	// external and it resolves from node_modules.asar at runtime via the bootstrap loader
 	// hooks (a static import would get inlined into the shared-process bundle by the
@@ -29,6 +33,9 @@ if (!isParadisSentryDevelopmentBuild(process.env) && !isParadisSentryDisabledByE
 			includeLocalVariables: false,
 			enableLogs: false,
 			tracesSampler: context => context.name.startsWith('para.') ? 1 : 0,
+			// Do not add `sentry-trace` / `baggage` headers to outgoing requests: they would hand our trace id,
+			// release and DSN public key to every server Para Code talks to (GitHub, the user's own servers).
+			tracePropagationTargets: [],
 			beforeBreadcrumb: breadcrumb => paradisPrepareSentryBreadcrumb(breadcrumb),
 			beforeSend: event => paradisPrepareSentryEvent(event, 'utility'),
 			beforeSendTransaction: event => paradisPrepareSentryTransaction(event, 'utility'),
