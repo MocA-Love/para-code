@@ -207,7 +207,7 @@ export function paradisSanitizeSentryText(value: string): string {
 	// 余白を付けて先に切ってから伏せ、伏せた後に 2,000 字へ切る。送るのは先頭の 2,000 字だけなので、それより後ろを読む
 	// 理由が無い。余白を付けるのは、2,000 字の境目にかかったメールやトークン（`alice@exa…`）を、切る前の形で伏せるため。
 	// 余白の境目に残ったトークンの断片は、末尾の `…` を手がかりに共有の規則が伏せる。
-	const head = value.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN ? value : `${value.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN)}…`;
+	const head = value.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN ? value : `${value.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH + PARADIS_SENTRY_REDACTION_MARGIN)}\u2026`;
 	const redacted = paradisRedactSecretsWithMarker(paradisRedactIdentityLiterals(head)
 		// URL は先にスキームとホストだけにする（パス・検索部分・`#` 以降・認証情報を落とす）。後のメールの規則が `user@host` を拾わないように。
 		// http(s)・ws だけでなく、ssh・smb・ftp・file・vscode-remote などすべてのスキームを対象にする（`app:///` はアプリの中の位置なので残す）
@@ -226,8 +226,8 @@ export function paradisSanitizeSentryText(value: string): string {
 		.replace(/\/Users\/[^/\\\s]+/g, '~')
 		.replace(/\/home\/[^/\\\s]+/g, '~')
 		// ネットワークの共有（UNC の `\\server\share\...`、`//server/share/...`）は、サーバーの名前とパスごと伏せる
-		.replace(/(?<![\w\\~\]:])\\{2}(?!wsl)[A-Za-z0-9._$-]+\\[^\s'"`]*/gi, '\\\\[host]\\…')
-		.replace(/(?<![\w:/~\]])\/\/(?!wsl)[A-Za-z0-9.-]+\/[^\s'"`]*/gi, '//[host]/…')
+		.replace(/(?<![\w\\~\]:])\\{2}(?!wsl)[A-Za-z0-9._$-]+\\[^\s'"`]*/gi, '\\\\[host]\\\u2026')
+		.replace(/(?<![\w:/~\]])\/\/(?!wsl)[A-Za-z0-9.-]+\/[^\s'"`]*/gi, '//[host]/\u2026')
 		// 引用符で囲まれた絶対パス（Node の ENOENT などの形）は、空白を含むフォルダ名（`/Volumes/My Passport/...`）ごと縮める
 		.replace(/(['"])((?:~|\/|[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/)))[^'"\n]{0,1024})\1/gi, (match, quote: string, path: string) => {
 			const shortened = paradisShortenPath(path);
@@ -238,9 +238,9 @@ export function paradisSanitizeSentryText(value: string): string {
 		// ホームの外のパス（外付けディスク・マウント先・C: 以外のドライブ・ほかの絶対パス）も、ファイル名か `out/vs/...` から先だけ残す
 		.replace(/(?<![\w.~-])\/(?:Volumes|mnt|media|run\/media)\/(?:[^/\n'"]{1,64}\/)?[^\s'"`()<>,;]+/g, match => paradisShortenPath(match) ?? match)
 		.replace(/(?<![A-Za-z0-9+.\\-])[A-Za-z]:(?:\\+|\/)(?!(?:Windows|Program Files|Program Files \(x86\)|ProgramData)(?:\\|\/))(?:[^\\/\n'":*?<>|]{1,64}(?:\\+|\/))*[^\s'"`()<>,;|*?]+/gi, match => paradisShortenPath(match) ?? match)
-		.replace(/(?<![\w:./~\]@…>-])\/[A-Za-z0-9._-]+(?:\/[^\s'"`()<>,;]+)+/g, match => paradisShortenPath(match) ?? match)
+		.replace(/(?<![\w:./~\]@\u2026>-])\/[A-Za-z0-9._-]+(?:\/[^\s'"`()<>,;]+)+/g, match => paradisShortenPath(match) ?? match)
 		// スキームの無い `github.com/<owner>/<repo>` も、リポジトリの名前を落とす
-		.replace(/\b((?:[A-Za-z0-9-]+\.)*(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com))\/[^\s'"`<>]+/gi, '$1/…')
+		.replace(/\b((?:[A-Za-z0-9-]+\.)*(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com))\/[^\s'"`<>]+/gi, '$1/\u2026')
 		// scp 形式の Git の宛先（`git@github.com:owner/repo.git`）は、宛先とリポジトリの名前をまとめて伏せる
 		.replace(/(?<![\w./-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z][A-Za-z0-9.-]{0,252}:(?!\d+\b)[^\s'"`,;()<>]+/g, '[email]:[repo]')
 		// メールアドレス（`git@github.com` のような SSH の宛先も、接続先の名前として同じに伏せる）
@@ -257,7 +257,7 @@ export function paradisSanitizeSentryText(value: string): string {
 		// IP アドレス（ループバックは残す）
 		.replace(/(?<![\w.@])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\w.])/g, ip => paradisIsLoopbackAddress(ip) ? ip : '[ip]')
 		.replace(/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/g, candidate => paradisIsRedactableIpv6(candidate) ? '[ip]' : candidate);
-	return redacted.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH ? redacted : `${redacted.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH)}…`;
+	return redacted.length <= PARADIS_SENTRY_MAX_TEXT_LENGTH ? redacted : `${redacted.slice(0, PARADIS_SENTRY_MAX_TEXT_LENGTH)}\u2026`;
 }
 
 /**
@@ -267,7 +267,7 @@ export function paradisSanitizeSentryText(value: string): string {
  * shortened) stay.
  */
 export function paradisRedactQuotedFreeText(value: string): string {
-	return value.replace(/(["'`])([^"'`\n]{1,2000})\1/g, (match, quote: string, inner: string) => /\s/.test(inner) && !/^\[path\]|^~/.test(inner) ? `${quote}…${quote}` : match);
+	return value.replace(/(["'`])([^"'`\n]{1,2000})\1/g, (match, quote: string, inner: string) => /\s/.test(inner) && !/^\[path\]|^~/.test(inner) ? `${quote}\u2026${quote}` : match);
 }
 
 /** System folders whose paths name no user, kept as they are. */
@@ -288,7 +288,7 @@ function paradisShortenPath(path: string): string | undefined {
 	if (segments.length < 2) {
 		return underHome ? undefined : `[path]/${segments[0] ?? ''}`;
 	}
-	const prefix = underHome ? '~/…' : '[path]';
+	const prefix = underHome ? '~/\u2026' : '[path]';
 	// The SSH server's install folder names no user; keeping it keeps the issue keys of its frames.
 	const server = segments.findIndex(segment => segment === '.para-code-server' || segment === '.vscode-server');
 	if (underHome && server !== -1) {
@@ -479,8 +479,9 @@ function paradisFingerprintFrame(event: IParadisSentryEvent, frames: IParadisSen
 	}
 	if (event.tags?.['para.error_name'] !== undefined) {
 		for (let index = frames.length - 1; index >= 0; index--) {
-			if (!isParadisForeignKeptFrame(frames[index])) {
-				return frames[index];
+			const frame = frames[index];
+			if (frame !== undefined && !isParadisForeignKeptFrame(frame)) {
+				return frame;
 			}
 		}
 	}
@@ -832,7 +833,7 @@ function paradisSanitizeAnyUrl(rawUrl: string, scheme: string): string {
 	try {
 		const url = new URL(rawUrl);
 		const host = paradisIsLoopbackHost(url.hostname) ? url.host : paradisKnownHostName(url.hostname) ?? (url.hostname ? '[host]' : '');
-		const path = url.pathname === '' || url.pathname === '/' ? '' : '/…';
+		const path = url.pathname === '' || url.pathname === '/' ? '' : '/\u2026';
 		return `${url.protocol}//${host}${path}`;
 	} catch {
 		return `${scheme}://[URL]`;
