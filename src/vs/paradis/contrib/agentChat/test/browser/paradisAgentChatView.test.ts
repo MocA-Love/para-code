@@ -937,6 +937,43 @@ suite('ParadisAgentChatView', () => {
 		});
 	});
 
+	test('shows a Codex sub-agent that has only been launched as launched (no type badge, no result), and a stale call without a result as having none', async () => {
+		const { container } = await createView([{
+			token: 'pane', agent: 'codex', epoch: 'e', rev: 5, reset: true, busy: false, live: null, interaction: null,
+			messages: [
+				{ rev: 0, role: 'assistant', kind: 'tool_use', tool: 'Agent', toolUseId: 'c0', text: 'old: 古い依頼 (gpt-5.5 high)' },
+				{ rev: 1, role: 'user', kind: 'text', text: '調べて' },
+				{ rev: 2, role: 'assistant', kind: 'tool_use', tool: 'Agent', toolUseId: 'c1', text: 'reviewer: 差分を見る (gpt-5.5 high)' },
+				{ rev: 3, role: 'tool', kind: 'tool_result', toolUseId: 'c1', text: '起動しました: /root/reviewer' },
+			],
+		}], undefined, false);
+		const text = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map(element => element.textContent);
+		assert.deepStrictEqual({ headers: text('.paradis-agent-chat-subagent-header'), types: text('.paradis-agent-chat-subagent-type'), results: text('.paradis-agent-chat-subagent-result'), grouped: container.querySelectorAll('.paradis-agent-chat-group').length }, {
+			headers: ['サブエージェントold: 古い依頼 (gpt-5.5 high)結果なし', 'サブエージェントreviewer: 差分を見る (gpt-5.5 high)起動済み'],
+			types: [],
+			results: [],
+			// 手順を閉じておかない設定でも、サブエージェントはまとまりに入れずカードにする
+			grouped: 0,
+		});
+	});
+
+	test('goes back to the plain replies and the header face when the conversation stops being a Bot\'s', async () => {
+		const { container, host } = await createView([{
+			token: 'pane', agent: 'claude', epoch: 'e', rev: 1, reset: true, busy: false, live: null, interaction: null,
+			messages: [{ rev: 0, role: 'assistant', kind: 'text', text: 'こんにちは' }],
+		}]);
+		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+		const shape = () => ({ bubbles: container.querySelectorAll('.paradis-agent-chat-bubble').length, replies: container.querySelectorAll('.paradis-agent-chat-reply').length, headerFace: container.querySelector<HTMLElement>('.paradis-agent-chat-header-face')!.style.display });
+		host.persona = { renderFace: parent => { parent.appendChild(mainWindow.document.createElement('i')); }, promptLabel: () => undefined };
+		host.personaChanged.fire(1);
+		await settle();
+		const bot = shape();
+		host.persona = undefined;
+		host.personaChanged.fire(1);
+		await settle();
+		assert.deepStrictEqual({ bot, plain: shape() }, { bot: { bubbles: 1, replies: 0, headerFace: 'none' }, plain: { bubbles: 0, replies: 1, headerFace: '' } });
+	});
+
 	test('shows why it cannot send only when the user tries to send while the waiting card sits above the input', async () => {
 		const { container } = await createView([{
 			token: 'pane', agent: 'claude', epoch: 'e', rev: 2, reset: true, busy: true, live: null,
