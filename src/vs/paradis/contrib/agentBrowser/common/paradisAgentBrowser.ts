@@ -1070,6 +1070,11 @@ export interface IParadisAgentPaneStatus {
 	 * 止まる。paradisIsRepeatedReview）。印は出すが、完了の通知（音・モバイルのプッシュ）は出さない。status が review のときだけ付く。
 	 */
 	readonly quiet?: true;
+	/**
+	 * 失敗で終わった確認待ち（API のエラーなどで止まった。hook の StopFailure・OSC 7501 の error）。完了の緑ではなくエラーの色の点で
+	 * 出す。status が review のときだけ付く。
+	 */
+	readonly failed?: true;
 }
 
 /**

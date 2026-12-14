@@ -82,11 +82,14 @@ export function paradisNextAttentionOnBell(latched: ParadisTerminalAttention | u
 	return isWatching ? latched : stronger(latched, 'bell');
 }
 
-/** タブの見出しに付ける色（テーマ色 ID）。スペース一覧のドットと同じ語彙に揃える。 */
-export function paradisAttentionColor(attention: ParadisTerminalAttention): string {
+/**
+ * タブの見出しに付ける色（テーマ色 ID）。スペース一覧のドットと同じ語彙に揃える。`failed`（失敗で終わった完了）は、チャット表示の
+ * エラーの枠と同じ橙（赤は許可待ち・質問に使っている）。
+ */
+export function paradisAttentionColor(attention: ParadisTerminalAttention, failed = false): string {
 	switch (attention) {
 		case 'waiting': return 'charts.red';
-		case 'done': return 'charts.green';
+		case 'done': return failed ? 'charts.orange' : 'charts.green';
 		case 'bell': return 'charts.yellow';
 	}
 }
@@ -95,19 +98,20 @@ export function paradisAttentionColor(attention: ParadisTerminalAttention): stri
 export type ParadisTerminalTabAgent = Extract<ParadisAgentKind, 'claude' | 'codex' | 'antigravity'>;
 
 /** エディタのターミナルタブ左に出すアイコンの種類。 */
-export type ParadisTerminalTabIconKind = 'working' | 'permission' | 'question' | 'done' | ParadisTerminalTabAgent;
+export type ParadisTerminalTabIconKind = 'working' | 'permission' | 'question' | 'done' | 'error' | ParadisTerminalTabAgent;
 
 /**
  * タブ左のアイコン。状態があれば状態、無ければそのタブで動いているエージェントのロゴ、
  * エージェントでなければ upstream のアイコンのまま（undefined）。
  *
  * 「完了」はユーザーがまだそのタブを触っていないもの（呼んでいる印の `done`、または既読に
- * なっていない `review`）だけ。見終わった完了はロゴへ戻す。
+ * なっていない `review`）だけ。見終わった完了はロゴへ戻す。`failed`（失敗で終わった完了）は `error`。
  */
 export function paradisTerminalTabIconKind(
 	status: ParadisAgentStatus | undefined,
 	attention: ParadisTerminalAttention | undefined,
 	agentKind: ParadisTerminalTabAgent | undefined,
+	failed = false,
 ): ParadisTerminalTabIconKind | undefined {
 	switch (status) {
 		case 'permission': return 'permission';
@@ -115,7 +119,7 @@ export function paradisTerminalTabIconKind(
 		case 'working': return 'working';
 	}
 	if (attention === 'done' || status === 'review') {
-		return 'done';
+		return failed ? 'error' : 'done';
 	}
 	return agentKind;
 }

@@ -49,6 +49,9 @@ export class ParadisAgentStatusStore extends Disposable implements IParadisAgent
 	private _issueUrls = new Map<string, readonly string[]>();
 	/** スコープ → 許可待ち・質問中のペインのトークン（「要対応を消す」用）。 */
 	private _waitTokens = new Map<string, readonly string[]>();
+	/** 失敗で終わった確認待ちのインスタンスと、スコープごとの数。 */
+	private _failedInstances = new Set<number>();
+	private _failedCounts = new Map<string, number>();
 
 	/** batchUpdates の入れ子の深さと、その間に出そうとした変化通知。 */
 	private _batchDepth = 0;
@@ -114,6 +117,26 @@ export class ParadisAgentStatusStore extends Disposable implements IParadisAgent
 
 	wasStoppedForUser(instanceId: number): boolean {
 		return this._stoppedForUser.has(instanceId);
+	}
+
+	isInstanceFailed(instanceId: number): boolean {
+		return this._failedInstances.has(instanceId);
+	}
+
+	getScopeFailedCount(stateKey: string): number {
+		return this._failedCounts.get(stateKey) ?? 0;
+	}
+
+	setFailedStates(instanceIds: ReadonlySet<number>, scopeCounts: ReadonlyMap<string, number>): void {
+		const counts = new Map([...scopeCounts].filter(([, count]) => count > 0));
+		const unchanged = this._failedInstances.size === instanceIds.size && [...instanceIds].every(id => this._failedInstances.has(id))
+			&& this._failedCounts.size === counts.size && [...counts].every(([key, count]) => this._failedCounts.get(key) === count);
+		if (unchanged) {
+			return;
+		}
+		this._failedInstances = new Set(instanceIds);
+		this._failedCounts = counts;
+		this._fireChanged();
 	}
 
 	isAgentInstance(instanceId: number): boolean {

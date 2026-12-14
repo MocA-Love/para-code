@@ -61,6 +61,10 @@ suite('paradisCloseWhenDone', () => {
 		]), ['error', 'blocked', 'working', 'unconfirmed', 'unconfirmed']);
 	});
 
+	test('keeps a tab whose turn the hook reported as failed, even when the terminal state says idle (OpenCode writes idle for both)', () => {
+		assert.deepStrictEqual(play([[0, { failed: true, programState: 'idle' }], [2 * Q, { failed: true, programState: 'done' }]]), ['error', 'error']);
+	});
+
 	test('accepts idle (Codex 0.163, Claude Code after a key) as a normal end', () => {
 		assert.deepStrictEqual(play([[0, { programState: 'idle' }], [Q, { programState: 'idle' }]]), ['quiet', 'close']);
 	});

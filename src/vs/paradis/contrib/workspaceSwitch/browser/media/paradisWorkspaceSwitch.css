@@ -145,6 +145,12 @@
 	animation: paradis-status-pulse 1s ease-in-out infinite;
 }
 
+/* 失敗で終わった確認待ち（API のエラーなど）。赤は許可待ち・質問、黄は作業中なので、チャット表示のエラーの枠と同じ橙（Q705）。
+	静止させて「人の対応待ち」（赤の脈動）と形でも分ける。charts.orange はテーマによって半透明・未定義なので警告色へ落とす。 */
+.paradis-workspaces-list .paradis-status-error {
+	color: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground));
+}
+
 @keyframes paradis-status-pulse {
 	0%, 100% { opacity: 1; }
 	50% { opacity: 0.25; }

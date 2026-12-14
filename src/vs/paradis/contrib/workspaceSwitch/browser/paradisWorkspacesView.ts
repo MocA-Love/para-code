@@ -230,12 +230,18 @@ function syncStatusBlinkPhase(element: HTMLElement, animationName: string): void
 	element.style.animationDelay = `${-Math.round(timelineTime % periodMs)}ms`;
 }
 
-/** ドット1個を、既にある要素を使い回して更新する (無ければ作る)。 */
-function updateStatusDot(container: HTMLElement, index: number, status: ParadisAgentStatus): void {
+/** ドット1個を、既にある要素を使い回して更新する (無ければ作る)。`failed` は失敗で終わった確認待ち（エラーの色）。 */
+function updateStatusDot(container: HTMLElement, index: number, status: ParadisAgentStatus, failed: boolean): void {
 	const existing = container.children.item(index);
 	const dot = DOM.isHTMLElement(existing) ? existing : DOM.append(container, DOM.$('.paradis-agent-dot'));
-	dot.className = `paradis-agent-dot ${statusColorClass(status)}`;
+	dot.className = `paradis-agent-dot ${failed ? PARADIS_STATUS_ERROR_CLASS : statusColorClass(status)}`;
 }
+
+/**
+ * 失敗で終わった確認待ち（API のエラーなどで止まった）の点の色クラス。赤は許可待ち・質問、黄は作業中に使っているので、
+ * チャット表示のエラーの枠と同じ橙（charts.orange）。明滅させない。
+ */
+const PARADIS_STATUS_ERROR_CLASS = 'paradis-status-error';
 
 /**
  * スコープ内の各エージェントの状態を、1体につき1つのドットとして描く。
@@ -246,11 +252,13 @@ function updateStatusDot(container: HTMLElement, index: number, status: ParadisA
  * 明滅アニメーションが先頭へ巻き戻り、無関係なスペースの状態が変わるだけで
  * 一覧全体のドットが明るさを飛ばしてしまう (落ち着いた明滅という狙いと逆になる)。
  */
-function renderStatusDots(container: HTMLElement, statuses: readonly ParadisAgentStatus[]): void {
+function renderStatusDots(container: HTMLElement, statuses: readonly ParadisAgentStatus[], failedCount = 0): void {
 	container.classList.toggle('hidden', statuses.length === 0);
 	const shown = Math.min(statuses.length, MAX_STATUS_DOTS);
+	// 確認待ち（review）のうち先頭の failedCount 個を、失敗で終わったものとしてエラーの色にする
+	const firstReview = statuses.indexOf('review');
 	for (let index = 0; index < shown; index++) {
-		updateStatusDot(container, index, statuses[index]);
+		updateStatusDot(container, index, statuses[index], firstReview >= 0 && index >= firstReview && index < firstReview + failedCount && statuses[index] === 'review');
 	}
 	// 余った分 (ドット / 「+n」ラベル) だけを取り除く
 	while (container.childElementCount > shown) {
@@ -270,10 +278,16 @@ function statusCounts(statuses: readonly ParadisAgentStatus[]): [ParadisAgentSta
 	return [...counts];
 }
 
-/** ドット列・見出し要約のホバー説明 (「動作中 2 / 完了 1」)。 */
-function agentStatusSummaryTooltip(statuses: readonly ParadisAgentStatus[]): string {
-	const parts = statusCounts(statuses).map(([status, count]) =>
-		localize('paradis.agentStatus.countEntry', "{0} {1}", statusLabel(status), count));
+/** ドット列・見出し要約のホバー説明 (「動作中 2 / 完了 1」)。`failedCount` は完了のうち失敗で終わった数（「エラー n」に分ける）。 */
+function agentStatusSummaryTooltip(statuses: readonly ParadisAgentStatus[], failedCount = 0): string {
+	const parts = statusCounts(statuses).flatMap(([status, count]) => {
+		const failed = status === 'review' ? Math.min(failedCount, count) : 0;
+		return [
+			// allow-any-unicode-next-line
+			...(failed > 0 ? [localize('paradis.agentStatus.countEntry', "{0} {1}", localize('paradis.agentStatus.error', "エラー"), failed)] : []),
+			...(count - failed > 0 ? [localize('paradis.agentStatus.countEntry', "{0} {1}", statusLabel(status), count - failed)] : []),
+		];
+	});
 	return parts.join(localize('paradis.agentStatus.separator', " / "));
 }
 
@@ -1117,6 +1131,8 @@ class SpaceSectionEmptyRenderer implements ITreeRenderer<ISpaceSectionEmptyEleme
 interface IWorktreeRowDelegate {
 	isActive(worktree: IParadisWorktree): boolean;
 	getBreakdown(stateKey: string): readonly ParadisAgentStatus[];
+	/** スコープの確認待ちのうち、失敗で終わったものの数。 */
+	getFailedCount(stateKey: string): number;
 	getDiffStat(worktree: IParadisWorktree): IParadisDiffStat | undefined;
 	getPrStatus(worktree: IParadisWorktree): IParadisPrStatus | undefined;
 	/** そのスペースのペインでエージェントが対話から検出した Issue URL (未検出なら空配列)。 */
@@ -1289,8 +1305,9 @@ class WorktreeRenderer implements ITreeRenderer<IParadisWorktree, FuzzyScore, IW
 		// (回転を避けている理由は applyStatusIcon のコメント参照)
 		applyStatusIcon(templateData.icon, undefined, switching ? Codicon.loading : fallback);
 		templateData.icon.classList.toggle('codicon-modifier-spin', switching);
-		renderStatusDots(templateData.dots, breakdown);
-		const dotsTooltip = agentStatusSummaryTooltip(breakdown);
+		const failedCount = worktree.missing || pendingStage !== undefined ? 0 : this.delegate.getFailedCount(worktreeStateKeyFor(worktree));
+		renderStatusDots(templateData.dots, breakdown, failedCount);
+		const dotsTooltip = agentStatusSummaryTooltip(breakdown, failedCount);
 		// サブエージェントはホバーしたときだけ一覧で出す (常時表示はしない)。中身は出す直前に組み立てる
 		const stateKey = worktreeStateKeyFor(worktree);
 		templateData.dotsHover.update(worktree.missing || breakdown.length === 0 ? dotsTooltip : {
@@ -1866,6 +1883,7 @@ export class ParadisWorkspacesView extends ViewPane {
 			// 前のスペースにチェックが付いたまま**になり、もう切り替わったものとして操作されてしまう
 			isActive: worktree => (this.workspaceSwitchService.pendingSwitchTargetKey ?? this.workspaceSwitchService.activeStateKey) === worktreeStateKeyFor(worktree),
 			getBreakdown,
+			getFailedCount: stateKey => this.agentStatusStore.getScopeFailedCount?.(stateKey) ?? 0,
 			getDiffStat: worktree => this._diffStats.get(worktree.uri.fsPath),
 			getPrStatus: worktree => this._prStatuses.get(worktree.uri.fsPath),
 			getIssueUrls: worktree => this.detectedIssueUrls(worktree),
@@ -1932,7 +1950,7 @@ export class ParadisWorkspacesView extends ViewPane {
 						if (isCreating(element)) {
 							return creatingElementLabel(element);
 						}
-						const summary = isWorktree(element) && !element.missing ? agentStatusSummaryTooltip(getBreakdown(worktreeStateKeyFor(element))) : '';
+						const summary = isWorktree(element) && !element.missing ? agentStatusSummaryTooltip(getBreakdown(worktreeStateKeyFor(element)), this.agentStatusStore.getScopeFailedCount?.(worktreeStateKeyFor(element)) ?? 0) : '';
 						const label = summary ? localize('paradis.workspaceSwitch.worktreeAriaLabel', "{0}、{1}", element.name, summary) : element.name;
 						// 2 段目とメタ段に見えているもの（ブランチ・PR・差分・メモ）も、見えている順に後ろへ足す
 						return isWorktree(element) ? this.worktreeMetaAriaParts(element).reduce((head, part) => localize('paradis.workspaceSwitch.worktreeAriaLabel', "{0}、{1}", head, part), label) : label;
