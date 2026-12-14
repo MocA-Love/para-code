@@ -222,6 +222,50 @@ export class ParadisAgentChatInput {
 		return undefined;
 	}
 
+	/**
+	 * Claude Code の mod が待っている質問へ値で答える。claim を取ってから渡し、渡せたら送った扱いで返す。mod が待っていない・
+	 * 渡せない回答なら 'none'（claim は送っていない扱いで返し、呼び出し側はキーの経路へ）。答えられたら undefined、断るなら理由。
+	 */
+	private async answerQuestionViaMod(token: string, group: string, answers: readonly ParadisAgentQuestionAnswer[]): Promise<string | undefined | 'none'> {
+		const source = this.dependencies.source;
+		if (source.answerAgentChatQuestionViaMod === undefined) {
+			return 'none';
+		}
+		if (!(await source.claimAgentChatInteraction(token, 'question', group).catch(() => false))) {
+			return localize('paradisAgentChat.errorLocked', "送った回答がターミナルに反映されるのを待っています。変わらない場合はターミナルで確かめてください");
+		}
+		const result = await source.answerAgentChatQuestionViaMod(token, group, answers).catch(() => 'none' as const);
+		void source.releaseAgentChatInteraction(token, 'question', group, result === 'answered').catch(() => undefined);
+		void this.dependencies.session(token).refresh();
+		return result === 'answered' ? undefined
+			: result === 'locked' ? localize('paradisAgentChat.errorLocked', "送った回答がターミナルに反映されるのを待っています。変わらない場合はターミナルで確かめてください")
+				: 'none';
+	}
+
+	/**
+	 * 指示を添えて拒否する（mod が待っている Claude Code の承認だけ）。渡せなければ、指示を落として Esc で拒否せずに断る
+	 * （指示を書いた人には伝わったように見えてしまうため。モバイルと同じ）。
+	 */
+	private async denyApprovalWithMessage(token: string, interactionId: string, choiceId: string, denyMessage: string): Promise<string | undefined> {
+		const state = this.dependencies.session(token).state;
+		const interaction = state?.interaction;
+		const cannot = localize('paradisAgentChat.errorDenyMessage', "指示を添えて拒否できませんでした。拒否だけを送るか、ターミナルで答えてください");
+		if (choiceId !== 'no' || denyMessage.trim().length === 0 || state?.agent !== 'claude' || interaction?.kind !== 'approval' || interaction.id !== interactionId || interaction.answerVia !== 'mod') {
+			return cannot;
+		}
+		const source = this.dependencies.source;
+		if (!(await source.claimAgentChatInteraction(token, 'approval', interactionId).catch(() => false))) {
+			return localize('paradisAgentChat.errorLocked', "送った回答がターミナルに反映されるのを待っています。変わらない場合はターミナルで確かめてください");
+		}
+		const answered = await source.answerAgentChatApproval(token, interactionId, 'no', denyMessage).catch(() => false);
+		void source.releaseAgentChatInteraction(token, 'approval', interactionId, answered).catch(() => undefined);
+		void this.dependencies.session(token).refresh();
+		if (answered) {
+			this.answeredApprovals.add(`${token}\0${interactionId}`);
+		}
+		return answered ? undefined : cannot;
+	}
+
 	/** 待っている interaction がまだ同じか（中継から取り直して確かめる）。 */
 	private async interactionStillPending(token: string, kind: 'question' | 'approval', id: string): Promise<boolean> {
 		const session = this.dependencies.session(token);
@@ -255,6 +299,7 @@ export class ParadisAgentChatInput {
 			return localize('paradisAgentChat.errorQuestionChanged', "質問の選択肢が変わりました。もう一度選んでください");
 		}
 		const state = this.dependencies.session(token).state;
+		const interaction = state?.interaction;
 		if (descriptorOf(state?.agent).answerQuestion.length === 0) {
 			return localize('paradisAgentChat.errorAntigravityAnswerNotReady', "Antigravity CLI の質問・確認にはまだチャット欄から答えられません。ターミナルで答えてください");
 		}
@@ -282,6 +327,13 @@ export class ParadisAgentChatInput {
 			}
 			return answered ? undefined : localize('paradisAgentChat.errorOpenCodeAnswer', "OpenCode へ回答を送れませんでした。接続を確かめてください");
 		}
+		// Claude Code の mod が質問を待っていれば、キーを打たずに値で答える（モバイルと同じ。待っていなければキーの経路）
+		if (state?.agent === 'claude' && interaction?.kind === 'question' && interaction.answerVia !== 'keys') {
+			const viaMod = await this.answerQuestionViaMod(token, group, answers);
+			if (viaMod !== 'none') {
+				return viaMod;
+			}
+		}
 		// 選択肢が画面に出ていると確かめられない質問（選択肢が欠けて届いた・偽の hook 等）には打鍵しない。
 		const marker = paradisQuestionReadyMarker(questions[0]);
 		if (marker === undefined) {
@@ -305,14 +357,18 @@ export class ParadisAgentChatInput {
 	/**
 	 * 許可の確認に答える。`choiceId` は `yes` / `no`、または画面の番号の選択肢 `opt:<n>`（そのときは、選んだときに見せた
 	 * 文言 `expectOptionLabel` が要る。送る直前に、画面のその番号が同じ文言のままかを確かめる）。
+	 * `denyMessage` は拒否に添える指示で、Claude Code の mod が待っている承認だけに渡せる（キーの経路には落とさない）。
 	 */
-	async answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string, expectOptionLabel?: string): Promise<string | undefined> {
+	async answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string, expectOptionLabel?: string, denyMessage?: string): Promise<string | undefined> {
 		const terminal = this.dependencies.terminal(instanceId, token);
 		if (terminal === undefined) {
 			return localize('paradisAgentChat.errorNoTerminal', "送り先のターミナルが見つかりません");
 		}
 		if (!(await this.interactionStillPending(token, 'approval', interactionId))) {
 			return localize('paradisAgentChat.errorApprovalGone', "この確認はもう回答を待っていません");
+		}
+		if (denyMessage !== undefined) {
+			return this.denyApprovalWithMessage(token, interactionId, choiceId, denyMessage);
 		}
 		const openCode = this.dependencies.session(token).state;
 		if (openCode !== undefined && descriptorOf(openCode.agent).answerApproval.includes('api')) {

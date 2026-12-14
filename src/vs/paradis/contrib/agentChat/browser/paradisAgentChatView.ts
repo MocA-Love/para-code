@@ -63,7 +63,9 @@ export interface IParadisAgentChatViewHost extends IParadisAgentChatComposerHost
 	session(token: string): ParadisAgentChatSession;
 	sendMessage(instanceId: number, token: string, text: string): Promise<string | undefined>;
 	answerQuestions(instanceId: number, token: string, group: string, answers: readonly ParadisAgentQuestionAnswer[]): Promise<string | undefined>;
-	answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string): Promise<string | undefined>;
+	answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string, denyMessage?: string): Promise<string | undefined>;
+	/** 拒否に添える指示を利用者に書いてもらう（取り消したら undefined）。無ければ「指示して拒否」を出さない。 */
+	askApprovalDenyMessage?(): Promise<string | undefined>;
 	showTerminal(instanceId: number): void;
 	getFullText(token: string, epoch: string, rev: number): Promise<string | undefined>;
 	getImage(token: string, epoch: string, rev: number, index: number): Promise<IParadisAgentChatImageData | undefined>;
@@ -2071,6 +2073,21 @@ export class ParadisAgentChatView extends Disposable {
 			button.enabled = approvalState?.sending !== true && approvalState?.sent !== true;
 			store.add(button.onDidClick(() => this.submitApproval(interaction.id, choice.id)));
 		}
+		// Claude Code の mod が待っている承認は、拒否に指示を添えられる（モバイルと同じ）
+		if (interaction.answerVia === 'mod' && this.host.askApprovalDenyMessage !== undefined && choices.some(choice => choice.id === 'no')) {
+			const button = paradisAgentChatButton(footer, 'secondary', store);
+			button.label = localize('paradisAgentChat.denyWithMessage', "指示して拒否");
+			button.enabled = approvalState?.sending !== true && approvalState?.sent !== true;
+			store.add(button.onDidClick(async () => {
+				// 書いている間にペインを切り替えても、元のペインのこの確認へ送る
+				const instanceId = this.instanceId;
+				const token = this.token;
+				const message = await this.host.askApprovalDenyMessage?.().catch(() => undefined);
+				if (message !== undefined && instanceId !== undefined && token !== undefined) {
+					this.submitApproval(interaction.id, 'no', message, { instanceId, token });
+				}
+			}));
+		}
 		const note = append(footer, $('span.paradis-agent-chat-card-note'));
 		note.textContent = approvalState?.error ?? (approvalState?.sending
 			? localize('paradisAgentChat.sending', "送っています…")
@@ -2083,9 +2100,9 @@ export class ParadisAgentChatView extends Disposable {
 		return card;
 	}
 
-	private submitApproval(interactionId: string, choiceId: string): void {
-		const instanceId = this.instanceId;
-		const token = this.token;
+	private submitApproval(interactionId: string, choiceId: string, denyMessage?: string, target?: { readonly instanceId: number; readonly token: string }): void {
+		const instanceId = target?.instanceId ?? this.instanceId;
+		const token = target?.token ?? this.token;
 		if (instanceId === undefined || token === undefined) {
 			return;
 		}
@@ -2097,7 +2114,7 @@ export class ParadisAgentChatView extends Disposable {
 		}
 		states.set(interactionId, { sending: true });
 		this.rerenderQuestionCard();
-		this.host.answerApproval(instanceId, token, interactionId, choiceId).then(error => {
+		this.host.answerApproval(instanceId, token, interactionId, choiceId, denyMessage).then(error => {
 			// 送れたら、TUI が消費して承認が消えるまで押せないままにする（押し直した `1`+Enter が入力欄へ流れるため）。
 			states.set(interactionId, error !== undefined ? { sending: false, error } : { sending: false, sent: true });
 			if (this.token === token && !this._store.isDisposed) {

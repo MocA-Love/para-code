@@ -8073,7 +8073,11 @@ export class ParadisMobileAgentChat extends Disposable {
 			tailer.updateModApprovals(interaction => {
 				const permission = this.matchModPermission(interaction, pending, cards);
 				if (permission !== undefined) {
-					return { choices: paradisModApprovalChoices(permission.suggestions), denyMessage: permission.acceptsDenyMessage, personOnly: permission.personOnly, readOnly: permission.readOnly };
+					// mod の allow が届かない確認（計画の確定）は「以後は確認しない」も mod から返せない（キーの経路にも無い）。出さない
+					return {
+						choices: CLAUDE_HOOK_ALLOW_UNHEARD_TOOLS.has(permission.toolName) ? PARADIS_DEFAULT_APPROVAL_CHOICES : paradisModApprovalChoices(permission.suggestions),
+						denyMessage: permission.acceptsDenyMessage, personOnly: permission.personOnly, readOnly: permission.readOnly,
+					};
 				}
 				// mod が待たなかった（モバイルが繋がっていない・待つ設定が 0）承認も、印と許可の断りには使う
 				const unwaited = this.matchModPermission(interaction, traits, cards);
@@ -8522,9 +8526,48 @@ export class ParadisMobileAgentChat extends Disposable {
 			&& !getParadisAgentPaneActivity(token).pendingQuestion && (this.tailers.get(token)?.pendingQuestions.size ?? 0) === 0;
 	}
 
-	/** デスクトップのチャット表示の「以後は確認しない」（キーでは答えられないので mod へ渡す）。 */
-	answerDesktopApprovalViaMod(token: string, interactionId: string, choice: string): boolean {
-		return this.tryAnswerApprovalViaMod(token, interactionId, choice, undefined) === 'answered';
+	/**
+	 * デスクトップのチャット表示の「以後は確認しない」と、指示を添えた拒否（`denyMessage`。拒否のときだけ）。どちらもキーでは
+	 * 答えられないので mod へ渡す。
+	 */
+	answerDesktopApprovalViaMod(token: string, interactionId: string, choice: string, denyMessage?: string): boolean {
+		if (denyMessage !== undefined && (choice !== 'no' || paradisSanitizeApprovalInstruction(denyMessage).length === 0 || denyMessage.length > PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT)) {
+			return false;
+		}
+		return this.tryAnswerApprovalViaMod(token, interactionId, choice, undefined, undefined, denyMessage) === 'answered';
+	}
+
+	/**
+	 * デスクトップのチャット表示の質問の回答を、mod（Claude Mods）が待っていれば値で渡す（モバイルの {@link tryAnswerQuestionViaMod}
+	 * と同じ形。キーを打たないので、PC の入力欄に書きかけがあっても答えられる）。mod が待っていない・回答が質問の形に合わなければ
+	 * 'none'（呼び出し側はキーの経路へ）、同じ質問へ mod で答えた直後なら 'locked'。
+	 */
+	answerDesktopQuestionViaMod(token: string, interactionId: string, answers: readonly AgentQuestionAnswer[]): 'answered' | 'locked' | 'none' {
+		// 鍵を先に見る（mod が受け取って回答待ちを解いた直後の二度目も、反映待ちとして断る）
+		const lockKey = `${token}\0question\0${interactionId}`;
+		if (this.isModAnswerLocked(lockKey)) {
+			return 'locked';
+		}
+		const tailer = this.tailers.get(token);
+		if (tailer === undefined || this.paneSessions.get(token)?.agent !== 'claude' || !tailer.hasPendingInteraction({ kind: 'question', id: interactionId })) {
+			return 'none';
+		}
+		const questions = tailer.pendingQuestionMessages(interactionId);
+		if (questions.length !== answers.length || !answers.every((answer, index) => isValidAgentQuestionAnswer(answer) && paradisQuestionAnswerFits(questions[index], answer))) {
+			return 'none';
+		}
+		const target = this.matchModQuestion(token, interactionId, questions);
+		const built = target !== undefined ? paradisBuildModQuestionAnswer(target.questions, questions.map(paradisShownOptionLabels), answers, paradisTruncateOptionLabel) : undefined;
+		if (target === undefined || built === undefined) {
+			return 'none';
+		}
+		this.rememberModQuestionAnswer(target.id, token, tailer.epoch, interactionId);
+		if (!this.claudeModBridge.answerQuestion(token, target.id, built.answers, built.annotations)) {
+			this.modQuestionAnswers.delete(target.id);
+			return 'none';
+		}
+		this.lockModAnswer(lockKey);
+		return 'answered';
 	}
 
 	/**
@@ -9282,7 +9325,8 @@ export class ParadisMobileAgentChat extends Disposable {
 			return false;
 		}
 		const key = `${token}\0${tailer.epoch}\0${kind}\0${id}`;
-		if (this.interactionClaims.has(key)) {
+		// mod で答えた直後（スマホ・PC のどちらからでも）は、カードが残っていてもキーで打ち直させない
+		if (this.interactionClaims.has(key) || this.isModAnswerLocked(`${token}\0${kind}\0${id}`)) {
 			return false;
 		}
 		const claim = `desktop\0${++this.desktopClaimSeq}`;
