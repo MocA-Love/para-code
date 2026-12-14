@@ -702,6 +702,7 @@ suite('Para Browser Claude Code / Codex program status (OSC 7501)', () => {
 			['idle', 'idle', undefined],
 			['clear', 'clear', undefined],
 			['done', 'done', undefined],
+			['error', 'error', undefined],
 		] as const) {
 			table[label] = statuses.map(previous => paradisOpenCodeProgramStatusTransition(previous, state, kind));
 		}
@@ -714,6 +715,7 @@ suite('Para Browser Claude Code / Codex program status (OSC 7501)', () => {
 			'idle': [undefined, 'idle', 'idle', 'idle', undefined],
 			'clear': [undefined, 'idle', 'idle', 'idle', undefined],
 			'done': [undefined, 'review', 'review', 'review', undefined],
+			'error': [undefined, 'review', 'review', 'review', undefined],
 		});
 	});
 
@@ -741,6 +743,8 @@ suite('Para Browser Claude Code / Codex program status (OSC 7501)', () => {
 		feed('OpenCode idle after the answer', 'state=idle:app=opencode', 'opencode', 'opencode');
 		const closed = tracker.foregroundChanged('zsh', true);
 		feed('OpenCode over ssh', 'state=working:app=opencode', 'ssh dev-box', 'ssh');
+		// Over ssh, Claude Code started later on the far side is followed too (the gate does not stay OpenCode's for 12 hours)
+		feed('Claude Code over the same ssh', 'state=working:app=claude-code', 'ssh dev-box', 'ssh');
 		assert.deepStrictEqual({
 			passed,
 			closed,
@@ -757,6 +761,7 @@ suite('Para Browser Claude Code / Codex program status (OSC 7501)', () => {
 				'OpenCode asks: answered',
 				'OpenCode idle after the answer: {"state":"idle","app":"opencode"}',
 				'OpenCode over ssh: {"state":"working","app":"opencode"} (opened)',
+				'Claude Code over the same ssh: {"state":"working"}',
 			],
 			closed: 'clear',
 			foreground: ['opencode', 'opencode'],

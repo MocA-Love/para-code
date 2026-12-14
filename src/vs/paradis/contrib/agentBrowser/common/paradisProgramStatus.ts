@@ -502,13 +502,15 @@ export class ParadisProgramStatusGate {
 
 	/**
 	 * 問い合わせ無しで Codex・OpenCode の状態が届いた。受け付けが開いていなくて、前面がその相手か ssh などなら（`foreground`）、
-	 * その相手用に開いて true。開いている間は開き直さない。
+	 * その相手用に開いて true。開いている間は開き直さない。`passthrough`（前面が ssh・WSL など）なら、問い合わせで開いたときと
+	 * 同じく、その先で後から動いた Claude Code・Antigravity CLI・OpenCode の状態にも合わせる。
 	 */
-	openUnqueried(app: 'codex' | 'opencode', foreground: boolean): boolean {
+	openUnqueried(app: 'codex' | 'opencode', foreground: boolean, passthrough = false): boolean {
 		if (!foreground || this.isOpen) {
 			return false;
 		}
 		this.open(app);
+		this.passthrough = passthrough;
 		return true;
 	}
 
@@ -672,7 +674,8 @@ export class ParadisProgramStatusTracker {
 
 	/** 問い合わせ無しで OpenCode の状態が届いた（答えなくても書く）。受け付けを OpenCode 用に開いたら true。 */
 	openCodeStatus(trustedCommandLine: string | undefined, processTitle: string | undefined): boolean {
-		if (!this.gate.openUnqueried('opencode', paradisOpenCodeProgramStatusForeground(trustedCommandLine, processTitle))) {
+		const passthrough = paradisProgramStatusForeground(trustedCommandLine, processTitle) === 'passthrough';
+		if (!this.gate.openUnqueried('opencode', paradisOpenCodeProgramStatusForeground(trustedCommandLine, processTitle), passthrough)) {
 			return false;
 		}
 		this.openedBy = undefined;
@@ -680,7 +683,7 @@ export class ParadisProgramStatusTracker {
 	}
 
 	/**
-	 * 状態が届いた。Codex の状態なら、受け付けを確かめる前に Codex 用に開けるかを見る（問い合わせが無いので、
+	 * 状態が届いた。Codex・OpenCode の状態なら、受け付けを確かめる前にその相手用に開けるかを見る（問い合わせが無いので、
 	 * 先に開かないと最初の状態を捨てる）。clear は受け付けで閉じる前に相手を読み、Codex のものなら印を付けて渡す。
 	 */
 	receive(status: IParadisProgramStatus, trustedCommandLine: string | undefined, processTitle: string | undefined): IParadisProgramStatusReceipt {

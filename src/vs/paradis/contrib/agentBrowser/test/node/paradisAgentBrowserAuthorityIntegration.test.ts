@@ -202,6 +202,7 @@ function createFixture(): {
 		_programStatusTokens: new Set<string>(),
 		_programStatusTimes: new Map<string, number[]>(),
 		_codexProgramStatusEntries: new Map(),
+		_failedTurnTokens: new Set<string>(),
 		_claudeHookPaneProgramStates: new Map(),
 		_unconfirmedReleaseTokens: new Set<string>(),
 		_unconfirmableTokens: new Set<string>(),
@@ -1838,10 +1839,20 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await sendHook(fixture.service, 'plugin', 'SessionStart');
 		const afterHook = await status('plugin');
 		const later = await note('plugin', 'blocked', 'permission');
+		const laterIdle = await note('plugin', 'idle');
+		// The plugin reports a failed run as StopFailure: the review looks the same as a finished one, and OpenCode's OSC writes idle for
+		// both, so close-when-done asks for the background work and is told not to close. The next turn clears it
+		await sendHook(fixture.service, 'plugin', 'StopFailure');
+		const failed = await fixture.service.paneBackgroundWork(connection, 'plugin');
+		await sendHook(fixture.service, 'plugin', 'UserPromptSubmit');
+		const nextTurn = await fixture.service.paneBackgroundWork(connection, 'plugin');
 		assert.deepStrictEqual({
 			steps,
-			plugin: { before, afterHook, later, status: await status('plugin') },
+			plugin: { before, afterHook, later, laterIdle, status: await status('plugin') },
 			awaitingUser: Reflect.get(fixture.service, '_awaitingUserTokens').has('osc-only'),
+			pluginAwaitingUser: Reflect.get(fixture.service, '_awaitingUserTokens').has('plugin'),
+			failed,
+			nextTurnFailed: nextTurn.reason === 'turn-failed',
 		}, {
 			steps: [
 				'start: kept idle',
@@ -1852,8 +1863,12 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'esc: changed idle',
 				'exit: kept idle',
 			],
-			plugin: { before: true, afterHook: 'idle', later: false, status: 'idle' },
+			// The plugin's own hooks set the status (the last one is the UserPromptSubmit of the next turn)
+			plugin: { before: true, afterHook: 'idle', later: false, laterIdle: false, status: 'working' },
 			awaitingUser: true,
+			pluginAwaitingUser: false,
+			failed: { work: 'unknown', reason: 'turn-failed' },
+			nextTurnFailed: false,
 		});
 	});
 
