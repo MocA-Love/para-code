@@ -164,8 +164,13 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 				gate: sentryGate,
 				// 取り込みモードでは網の transport を作らない。
 				network: captureFile ? undefined : Sentry.makeElectronTransport(transportOptions) as unknown as IParadisSentryTransport,
-				capture: captureFile ? record => appendParadisSentryCapture(captureFile, record) : undefined,
-				record: record => gateRecordListener?.(record),
+				// 取り込みモードでは、送らなかった（関門で止めた）ものも含めて全部をファイルに書く。
+				record: record => {
+					gateRecordListener?.(record);
+					if (captureFile) {
+						void appendParadisSentryCapture(captureFile, record);
+					}
+				},
 			}) as unknown as ReturnType<typeof Sentry.makeElectronTransport>),
 			tracesSampler: context => context.name.startsWith('para.') ? 1 : 0,
 			// Do not add `sentry-trace` / `baggage` headers to outgoing requests: they would hand our trace id,
@@ -229,11 +234,9 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 }
 
 async function appendParadisSentryCapture(file: string, record: IParadisSentryGateRecord): Promise<void> {
-	if (!record.decision.envelope) {
-		return;
-	}
 	try {
-		await fsPromises.appendFile(file, JSON.stringify({ time: record.time, level: record.level, dropped: record.decision.dropped, envelope: paradisSummarizeSentryEnvelope(record.decision.envelope) }) + '\n');
+		const envelope = record.decision.envelope ? paradisSummarizeSentryEnvelope(record.decision.envelope) : undefined;
+		await fsPromises.appendFile(file, JSON.stringify({ time: record.time, outcome: record.outcome, level: record.level, dropped: record.decision.dropped, envelope }) + '\n');
 	} catch (error) {
 		console.error('[Para Code] Failed to write the Sentry capture file.', error);
 	}
