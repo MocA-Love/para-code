@@ -32,7 +32,7 @@
 // ワークベンチでコマンドやファイルを開く操作になるので、ページが作った（印を知らない）ものを通さないため。
 
 import { PARADIS_DOC_ANCHOR_FUNCTIONS, IParadisDocAnchor, PARADIS_DOC_CONTEXT_CHARS } from './paradisDocCommentAnchor.js';
-import { ParadisDocCommentPlace, paradisReadDocAnchor, paradisReadDocCommentPlaces } from './paradisDocComments.js';
+import { PARADIS_DOC_REVIEW_MAX_BLOCKS, ParadisDocCommentPlace, paradisReadDocAnchor, paradisReadDocCommentPlaces, paradisReadDocReviewBlocks } from './paradisDocComments.js';
 
 /** ページ → ワークベンチ。 */
 const LAYER_MESSAGE_KEY = '__paradisDocComment';
@@ -40,6 +40,8 @@ const LAYER_MESSAGE_KEY = '__paradisDocComment';
 const LAYER_STATE_KEY = '__paradisDocCommentState';
 /** ワークベンチ → ページ（そのコメントの場所へスクロールする）。 */
 const LAYER_REVEAL_KEY = '__paradisDocCommentReveal';
+/** ワークベンチ → ページ（差分の比べ元と、差分の色を出すか）。 */
+const LAYER_REVIEW_KEY = '__paradisDocCommentReview';
 /** 拡大のメッセージ（paradisViewerZoom.ts と同じ印）。 */
 const ZOOM_MESSAGE_KEY = '__paradisZoom';
 /** 本文の差し替えのメッセージ（paradisViewerBodySwap.ts と同じ印）。外枠では中のページを入れ替える。 */
@@ -101,7 +103,12 @@ export type ParadisDocLayerMessage =
 	| { readonly type: 'focus'; readonly id: string }
 	| { readonly type: 'link'; readonly href: string }
 	| { readonly type: 'scroll'; readonly progress: number }
-	| { readonly type: 'key'; readonly event: IParadisDocLayerKey };
+	| { readonly type: 'key'; readonly event: IParadisDocLayerKey }
+	/**
+	 * いまの本文のブロックのハッシュの並び（多すぎれば undefined）と、比べ元から変わったブロックの数。本文は運ばない。
+	 * ページが作れても困らない（色の付き方と「確認済みにする」の出し入れが変わるだけ）。
+	 */
+	| { readonly type: 'blocks'; readonly blocks: readonly string[] | undefined; readonly changes: number };
 
 const ID_PATTERN = /^c-[a-z0-9]{6,32}$/;
 
@@ -140,6 +147,18 @@ export function paradisReadDocLayerMessage(message: unknown, token: string | und
 			const event = paradisReadDocLayerKey(data.event);
 			return event ? { type: 'key', event } : undefined;
 		}
+		case 'blocks': {
+			const changes = data.changes;
+			if (typeof changes !== 'number' || !Number.isSafeInteger(changes) || changes < 0 || changes > PARADIS_DOC_REVIEW_MAX_BLOCKS) {
+				return undefined;
+			}
+			// 並びが無いのは本文が多すぎるとき。形の違う並びは丸ごと捨てる
+			const blocks = data.blocks === undefined ? undefined : paradisReadDocReviewBlocks(data.blocks);
+			if (data.blocks !== undefined && blocks === undefined) {
+				return undefined;
+			}
+			return { type: 'blocks', blocks, changes };
+		}
 	}
 	return undefined;
 }
@@ -164,19 +183,37 @@ export function paradisDocLayerStateMessage(state: IParadisDocLayerState): { rea
 	return { [LAYER_STATE_KEY]: state };
 }
 
+/** ページへ送る差分の比べ元。 */
+export interface IParadisDocLayerReview {
+	/** 比べ元のブロックのハッシュの並び。null なら差分を出さない。 */
+	readonly blocks: readonly string[] | null;
+	/** 差分の色を出すか（オフでも変わったブロックの数は数えて知らせる）。 */
+	readonly show: boolean;
+}
+
+/**
+ * ページへ送る、差分の比べ元。文書の HTML には焼かず、ページの準備ができた後にだけ送る（古い HTML が貼り直されたときに
+ * 確認済みの差分が出ないように）。
+ */
+export function paradisDocLayerReviewMessage(review: IParadisDocLayerReview): { readonly [LAYER_REVIEW_KEY]: IParadisDocLayerReview } {
+	return { [LAYER_REVIEW_KEY]: review };
+}
+
 /** ページへ送る、そのコメントの場所へスクロールする頼み。 */
 export function paradisDocLayerRevealMessage(id: string): { readonly [LAYER_REVEAL_KEY]: string } {
 	return { [LAYER_REVEAL_KEY]: id };
 }
 
 /**
- * Markdown の本文を差し替えた後に動かす JavaScript（`paradisViewerBodySwapScript` の `afterSwap` に足す）。差し替えの前後の
- * ブロックを比べて、変わったブロックに差分の色を付ける（拡大・読み込み・表示の更新では比べない）。
+ * Markdown の本文を差し替えた後に動かす JavaScript（`paradisViewerBodySwapScript` の `afterSwap` に足す）。本文を読み直して、
+ * 比べ元から変わったブロックに差分の色を付け直す。差し替えの前後で足された節が画面より下なら知らせを出す。
  */
 export const PARADIS_DOC_LAYER_RERUN_SCRIPT = `if(window.__paradisDocLayerSwapped){window.__paradisDocLayerSwapped();}`;
 
-/** 描き直しで変わったブロックがこれより多ければ（書き直し）、差分の色も知らせも出さない。 */
-const DIFF_MAX_BLOCKS = 60;
+/** 差し替えの前後で変わったブロックがこれより多ければ（書き直し）、「下に新しい節」の知らせを出さない。 */
+const PILL_MAX_BLOCKS = 60;
+/** 差分の色を付けるブロックの上限（描く枠の数を抑える）。 */
+const DIFF_MAX_DRAWN = 2000;
 
 /** `<script>` の中に置く JSON。 */
 function scriptJson(value: unknown): string {
@@ -210,8 +247,12 @@ const LAYER_BODY = `function (O, A, env) {
 
 	var layer = null, boxes = null, fixed = null, index = null, bound = null, button = null, pending = null;
 	var hits = [], reported = {};
-	// 差分: 前の差し替えのときのブロックの文字の並び（snap。前の文書の要素は持たない）と、変わったブロックの要素。知らせ（pill）は足された節が画面より下のとき
-	var snap = null, changedEls = [], pill = null, pillTarget = null;
+	// 差分: 比べ元（review。ワークベンチが送るブロックのハッシュの並び）と、いまのブロック（cur。要素とハッシュ）、
+	// 比べ元から変わったブロックの要素（changedEls）。dirty の間は描く前に本文を読み直す。
+	// 知らせ（pill）は、差し替えの前後で足された節が画面より下のとき
+	var review = null, showChanges = true, cur = null, dirty = true, changedEls = [], pill = null, pillTarget = null, sentBlocks = null, sentChanges = -1;
+	// 知らせ用: 差し替えの直後に測ったハッシュの並び（後から描かれる図の文字と混ぜないよう、差し替え直後どうしで比べる）
+	var swapSnap = null;
 	// 「編集中」の印: 同じ番号の印のまま本文が差し替わったか（差し替わった後は、そのままの文が見つかるときだけ枠を出す）
 	var editingSeen = null, editRect = null;
 	function zoomOf() { var d = env.doc(), z = d && d.documentElement && d.documentElement.currentCSSZoom; return z && z > 0 ? z : 1; }
@@ -437,19 +478,35 @@ const LAYER_BODY = `function (O, A, env) {
 		var out = [];
 		for (var i = 0; i < idx.blocks.length; i++) {
 			var b = idx.blocks[i], t = idx.text.slice(b.start, b.end).trim();
-			if (t) { out.push({ el: b.el, text: t }); }
+			if (t) { out.push({ el: b.el, hash: hashText(t) }); }
 		}
 		return out;
 	}
-	function texts(list) { var out = []; for (var i = 0; i < list.length; i++) { out.push(list[i].text); } return out; }
+	function hex8(n) { return ('0000000' + (n >>> 0).toString(16)).slice(-8); }
+	/** ブロックの文字のハッシュ（64 ビット。比べ元には本文を持たないため）。 */
+	function hashText(t) {
+		var a = 0x811c9dc5 | 0, b = 0x9747b28c | 0;
+		for (var i = 0; i < t.length; i++) {
+			var c = t.charCodeAt(i);
+			a = Math.imul(a ^ c, 16777619);
+			b = Math.imul(b ^ c, 0x5bd1e995); b ^= b >>> 15;
+		}
+		return hex8(a) + hex8(b);
+	}
+	function hashes(list) { var out = []; for (var i = 0; i < list.length; i++) { out.push(list[i].hash); } return out; }
 	/**
 	 * 本文のブロックの大きさが変わったら描き直す（Mermaid の図や画像が後から描かれると、下のブロックの位置がずれる。
 	 * 本文が画面より短いと body の大きさは変わらないので、body だけを見ていては気づかない）。
 	 */
-	var blockObserver = null;
+	var blockObserver = null, textObserver = null;
 	function observeBlocks(idx) {
 		var w = env.win();
 		if (blockObserver) { blockObserver.disconnect(); blockObserver = null; }
+		if (textObserver) { textObserver.disconnect(); textObserver = null; }
+		// 文字の変化（Mermaid の図・コードの色付けが後から描かれる）だけ本文を読み直す。大きさの変化は描き直すだけ
+		if (idx && w && typeof w.MutationObserver === 'function') {
+			try { textObserver = new w.MutationObserver(function () { invalidate(); }); textObserver.observe(idx.root, { childList: true, characterData: true, subtree: true }); } catch (e) { textObserver = null; }
+		}
 		if (!idx || !w || typeof w.ResizeObserver !== 'function') { return; }
 		try {
 			blockObserver = new w.ResizeObserver(function () { schedule(); });
@@ -457,36 +514,53 @@ const LAYER_BODY = `function (O, A, env) {
 			for (var i = 0; i < kids.length && i < 2000; i++) { blockObserver.observe(kids[i]); }
 		} catch (e) { blockObserver = null; }
 	}
-	function takeSnapshot() {
-		var idx = buildIndex();
-		observeBlocks(idx);
-		snap = idx ? texts(blockList(idx)) : null;
-		changedEls = []; pillTarget = null;
+	/** 本文や大きさが変わった（Mermaid の図・画像が後から描かれた）。次に描く前に本文を読み直す。 */
+	function invalidate() { dirty = true; schedule(); }
+	/** 比べ元から変わったブロックを選び直す。 */
+	function diffReview() {
+		changedEls = [];
+		if (!review || !cur) { return 0; }
+		var r = A.diffBlocks(review, hashes(cur));
+		for (var i = 0; i < r.changed.length; i++) {
+			var e = cur[r.changed[i]].el;
+			if (changedEls.indexOf(e) === -1) { changedEls.push(e); }
+		}
+		return changedEls.length;
 	}
-	/** 本文が差し替わった（Markdown の本文の差し替え・HTML の中のページの入れ替え）。変わったブロックに差分の色を付ける。 */
+	/** 本文を読み直し、いまのブロックと、比べ元から変わった数をワークベンチへ知らせる（前に知らせたものと違うときだけ）。 */
+	function measure() {
+		dirty = false;
+		var idx = buildIndex();
+		if (idx) { index = idx; }
+		cur = idx ? blockList(idx) : null;
+		var changes = diffReview();
+		var list = cur && cur.length <= ${PARADIS_DOC_REVIEW_MAX_BLOCKS} ? hashes(cur) : null, key = list ? list.join(',') : '';
+		if (key !== sentBlocks || changes !== sentChanges) {
+			sentBlocks = key; sentChanges = changes;
+			var m = { ${LAYER_MESSAGE_KEY}: 'blocks', changes: changes };
+			if (list) { m.blocks = list; }
+			env.post(m);
+		}
+	}
+	/** 本文が差し替わった（Markdown の本文の差し替え・HTML の中のページの入れ替え）。比べ元との差分を付け直す。 */
 	function swapped() {
 		reported = {};
 		if (editingSeen) { editingSeen.swapped = true; }
-		var idx = buildIndex(), next = idx ? blockList(idx) : null;
-		observeBlocks(idx);
-		changedEls = []; pillTarget = null;
-		// 空の文書から描いたとき（初めの書き込み・空にした後の書き戻し）は全部が変わったことになるので色を付けない
-		if (snap && snap.length && next) {
-			var r = A.diffBlocks(snap, texts(next));
-			if (r.changed.length <= ${DIFF_MAX_BLOCKS}) {
-				for (var i = 0; i < r.changed.length; i++) {
-					var e = next[r.changed[i]].el;
-					if (changedEls.indexOf(e) === -1) { changedEls.push(e); }
-				}
-				if (r.added && changedEls.length) { pillTarget = changedEls[0]; }
-			}
+		var before = swapSnap;
+		measure();
+		observeBlocks(index);
+		pillTarget = null;
+		swapSnap = cur ? hashes(cur) : null;
+		// 差し替えの前後で節が足され、それが画面より下なら知らせる（書き直し・空の文書からの描画では出さない）
+		if (before && before.length && cur) {
+			var r = A.diffBlocks(before, swapSnap);
+			if (r.added && r.changed.length && r.changed.length <= ${PILL_MAX_BLOCKS}) { pillTarget = cur[r.changed[0]].el; }
 		}
-		snap = next ? texts(next) : null;
 		draw();
 		// 差し替えの後に描かれるもの（Mermaid の図・画像）で位置がずれても追いつく。大きさの見張りは描画の拍に
 		// 合わせて届くので、拍が止まっている間にも間に合うよう時間でも描き直す
-		setTimeout(schedule, 200);
-		setTimeout(schedule, 800);
+		setTimeout(invalidate, 200);
+		setTimeout(invalidate, 800);
 	}
 	/** 足された節が画面より下にあれば知らせを出す。見える所まで来たら外す。 */
 	function checkPill() {
@@ -532,10 +606,17 @@ const LAYER_BODY = `function (O, A, env) {
 		}
 		return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
 	}
+	/**
+	 * 比べ元から変わったブロックに色を付ける。見えていないブロック（閉じた <details> の中など。配置は計算できても
+	 * 画面には出ていない）と、大きさの無いブロックには付けない。
+	 */
 	function drawDiff() {
-		for (var i = 0; i < changedEls.length; i++) {
-			var r = unionRect([changedEls[i]]);
-			if (r) { box(r, { background: ADDED, 'box-shadow': '0 0 0 2px ' + ADDED }); }
+		if (!showChanges) { return; }
+		for (var i = 0, drawn = 0; i < changedEls.length && drawn < ${DIFF_MAX_DRAWN}; i++) {
+			var e = changedEls[i];
+			if (!e.isConnected || (typeof e.checkVisibility === 'function' && !e.checkVisibility({ visibilityProperty: true }))) { continue; }
+			var r = unionRect([e]);
+			if (r && r.w >= 1 && r.h >= 1) { box(r, { background: ADDED, 'box-shadow': '0 0 0 2px ' + ADDED }); drawn++; }
 		}
 	}
 	function tag(text, css) {
@@ -575,6 +656,8 @@ const LAYER_BODY = `function (O, A, env) {
 	}
 	function draw() {
 		if (!ensureLayer()) { return; }
+		var measured = dirty;
+		if (dirty) { measure(); }
 		var comments = state.comments || [];
 		var keepButton = button; button = null;
 		clear(boxes);
@@ -583,7 +666,7 @@ const LAYER_BODY = `function (O, A, env) {
 		hits = [];
 		// 本文を読み直すのは、当てるもの（コメント・書きかけ・編集中の場所）があるときだけ
 		var needIndex = comments.length > 0 || !!state.draft || !!(state.editing && state.editing.source);
-		if (needIndex) { index = buildIndex(); }
+		if (needIndex && !measured) { index = buildIndex(); }
 		var places = {}, changed = false;
 		if (needIndex && index) {
 			for (var k = 0; k < comments.length; k++) {
@@ -623,11 +706,18 @@ const LAYER_BODY = `function (O, A, env) {
 	}
 	env.listen(function (d) {
 		if (d && d.${LAYER_STATE_KEY}) { state = d.${LAYER_STATE_KEY}; draw(); }
+		if (d && d.${LAYER_REVIEW_KEY}) {
+			var v = d.${LAYER_REVIEW_KEY};
+			review = Array.isArray(v.blocks) ? v.blocks : null;
+			showChanges = v.show !== false;
+			dirty = true;
+			draw();
+		}
 		if (d && typeof d.${LAYER_REVEAL_KEY} === 'string') { reveal(d.${LAYER_REVEAL_KEY}); }
 	});
 	return {
-		refresh: function () { reported = {}; draw(); },
-		start: function () { reported = {}; takeSnapshot(); draw(); env.post({ ${LAYER_MESSAGE_KEY}: 'ready' }); },
+		refresh: function () { reported = {}; dirty = true; draw(); },
+		start: function () { reported = {}; cur = null; pillTarget = null; measure(); swapSnap = cur ? hashes(cur) : null; observeBlocks(index); draw(); env.post({ ${LAYER_MESSAGE_KEY}: 'ready' }); },
 		swapped: swapped,
 		// 「編集中」の枠の矩形（層の座標）。カーソルの演出（Q663-6、今は無し）を足すときはここへ
 		// paradisCursorOverlay.ts の press・status を置く

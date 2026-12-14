@@ -18,6 +18,7 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { paradisDocKey } from '../common/paradisAgentDocs.js';
 import {
 	IParadisDocCommentDraft,
+	IParadisDocCommentReview,
 	IParadisDocCommentSidecar,
 	IParadisDocCommentThread,
 	IParadisDocCommentsChange,
@@ -177,9 +178,12 @@ export class ParadisDocCommentsStore extends Disposable {
 			}
 			await this._enqueue(hostId, to, async () => {
 				const target = await this._read(hostId, to);
-				await this._write({ ...target, threads: [...target.threads, ...source.threads].slice(0, PARADIS_DOC_COMMENT_MAX_THREADS) });
+				// 差分の比べ元も移す（移動先に既にあればそれを残す）。移動元には残さない（後で同じ場所に付けたコメントで古い比べ元が生き返らないように）
+				const review = target.review ?? source.review;
+				await this._write({ ...target, threads: [...target.threads, ...source.threads].slice(0, PARADIS_DOC_COMMENT_MAX_THREADS), ...(review !== undefined ? { review } : {}) });
 			});
-			await this._write({ ...source, threads: [] });
+			const { review: _review, ...rest } = source;
+			await this._write({ ...rest, threads: [] });
 		});
 	}
 
@@ -194,6 +198,21 @@ export class ParadisDocCommentsStore extends Disposable {
 			if (next !== sidecar) {
 				await this._write(next);
 			}
+		});
+	}
+
+	/**
+	 * 差分の比べ元を書く（undefined で消す）。`onlyIfMissing` なら、比べ元がまだ無いときだけ書く。コメントの無い資料には
+	 * 書かない（比べ元はコメントを送った後にだけ要る）。
+	 */
+	setReview(hostId: string, path: string, review: IParadisDocCommentReview | undefined, onlyIfMissing: boolean): Promise<void> {
+		return this._enqueue(hostId, path, async () => {
+			const sidecar = await this._read(hostId, path);
+			if (sidecar.threads.length === 0 || (onlyIfMissing && sidecar.review !== undefined) || (review === undefined && sidecar.review === undefined)) {
+				return;
+			}
+			const { review: _previous, ...rest } = sidecar;
+			await this._write(review !== undefined ? { ...rest, review } : rest);
 		});
 	}
 
