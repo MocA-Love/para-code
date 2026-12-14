@@ -80,6 +80,23 @@ suite('ParadisSentryEnvelope', () => {
 		]);
 	});
 
+	test('sends only the known fields of a session, and no release or environment of another shape', () => {
+		const envelope: ParadisSentryEnvelope = [
+			{ trace: { trace_id: 't', release: '/Users/alice/acme', environment: 'production' } },
+			[
+				[{ type: 'session' }, { sid: 's', did: 'd', status: 'abnormal', abnormal_mechanism: 'anr_foreground', user: { id: 'alice' }, future_field: '/Users/alice/acme', attrs: { release: 'r', environment: 'alice@example.test', user_agent: 'UA' } }],
+				[{ type: 'sessions' }, { aggregates: [{ started: 't', exited: 1, did: 'd', future: 'x' }], attrs: { release: 'r' }, future: 'x' }],
+			],
+		];
+		assert.deepStrictEqual(paradisFilterSentryEnvelope(envelope, 'all').envelope, [
+			{ trace: { trace_id: 't', environment: 'production' } },
+			[
+				[{ type: 'session' }, { sid: 's', status: 'abnormal', abnormal_mechanism: 'anr_foreground', attrs: { release: 'r' } }],
+				[{ type: 'sessions' }, { attrs: { release: 'r' }, aggregates: [{ started: 't', exited: 1 }] }],
+			],
+		]);
+	});
+
 	test('reads payloads that arrive serialized, and drops ones it cannot read', () => {
 		const envelope: ParadisSentryEnvelope = [{}, [
 			[{ type: 'event', length: 99 }, JSON.stringify({ message: 'x@example.test' })],
