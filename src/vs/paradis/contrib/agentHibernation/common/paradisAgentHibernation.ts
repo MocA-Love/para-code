@@ -248,6 +248,26 @@ export function paradisIsShellCommandLine(commandLine: string): boolean {
 	return SHELL_NAMES.has(base);
 }
 
+const GIT_FSMONITOR_DAEMON = /(?:^|\s)(?:\S*[\\/])?git(?:\.exe)?\s(?:.*\s)?fsmonitor--daemon(?:\s|$)/;
+
+/**
+ * Claude Code（2.1.34x で確認）が会話の間ずっと直に起こしている、git の fsmonitor の常駐を包むシェル
+ * （`sh -c 'exec 3<&0; "$@" & … kill 0 …' sh git … fsmonitor--daemon run`）か。Claude Code の標準入力が閉じると
+ * 一緒に終わる見張りで、Bash ツールのコマンドでも裏の作業でもない。これを裏のシェルと数えると、git の
+ * リポジトリで動く Claude Code はいつまでも「裏の作業が残っている」になり、閉じる・休止するが一切効かない。
+ * 包む中身が git の fsmonitor--daemon のときだけ当てはめる（同じ包み方の別のコマンドは裏の作業のまま数える）。
+ */
+export function paradisIsGitFsmonitorWatchdogCommandLine(commandLine: string): boolean {
+	return paradisIsShellCommandLine(commandLine) && commandLine.includes('exec 3<&0;') && commandLine.includes('kill 0') && GIT_FSMONITOR_DAEMON.test(commandLine);
+}
+
+/** git の fsmonitor の常駐そのものか（上の見張りのシェルの配下に居る）。 */
+export function paradisIsGitFsmonitorDaemonCommandLine(commandLine: string): boolean {
+	const first = commandLine.trim().split(/\s+/, 1)[0] ?? '';
+	const base = first.split(/[\\/]/).pop()?.toLowerCase().replace(/\.exe$/, '') ?? '';
+	return base === 'git' && GIT_FSMONITOR_DAEMON.test(commandLine);
+}
+
 /** 起動行に、権限の確認を省く指定があるか（再開も同じにする）。 */
 export function paradisCommandLineBypassesPermissions(commandLine: string): boolean {
 	return /(?:^|\s)(?:--dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--yolo)(?:\s|=|$)/.test(commandLine)
@@ -269,6 +289,27 @@ const REFUSALS: ReadonlySet<string> = new Set<ParadisHibernationRefusal>([
 	'not-eligible', 'remote', 'no-session', 'session-changed', 'status-changed', 'awaiting-user',
 	'no-owner', 'owner-not-alive', 'daemon-hosted', 'outside-pane', 'background-shell', 'no-snapshot', 'kill-failed',
 ]);
+
+/**
+ * 「終わったらタブを閉じる」が閉じる前に聞く、ペインの配下の裏の作業（shared process の `paneBackgroundWork`）。
+ * `none` は何も無い、`busy` は裏の作業が残っている、`unknown` は確かめられない。`reason` は閉じない理由（ログに出す）。
+ */
+export interface IParadisPaneBackgroundWork {
+	readonly work: 'none' | 'busy' | 'unknown';
+	readonly reason?: string;
+}
+
+/** チャネル越しに受けた値を読む。形が違えば確かめられない扱い（閉じない）。 */
+export function paradisParsePaneBackgroundWork(value: unknown): IParadisPaneBackgroundWork {
+	if (typeof value === 'object' && value !== null) {
+		const work = Reflect.get(value, 'work');
+		const reason = Reflect.get(value, 'reason');
+		if (work === 'none' || work === 'busy' || work === 'unknown') {
+			return typeof reason === 'string' && /^[a-z-]{1,40}$/.test(reason) ? { work, reason } : { work };
+		}
+	}
+	return { work: 'unknown', reason: 'unreadable' };
+}
 
 /** チャネル越しに受けた値を結果として読む。形が違えば断られた扱い。 */
 export function paradisParseHibernationResult(value: unknown): ParadisHibernationResult {

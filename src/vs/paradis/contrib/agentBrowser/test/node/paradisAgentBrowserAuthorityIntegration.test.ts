@@ -1297,7 +1297,18 @@ suite('ParadisAgentBrowser authority integration', () => {
 			observed.push(`other conversation: ${JSON.stringify(await fixture.service.hibernatePane(connection, 'claude-switch', 'another'))}`);
 			processes.set(301, { pid: 301, ppid: 201, command: '/bin/zsh -c sleep 600', startKey: 'bg' });
 			observed.push(`background command: ${JSON.stringify(await fixture.service.hibernatePane(connection, 'claude-switch', 'claude-hib'))}`);
+			observed.push(`background command (close when done): ${JSON.stringify(await fixture.service.paneBackgroundWork(connection, 'claude-switch'))}`);
 			processes.delete(301);
+			// Claude Code が会話の間ずっと起こしている git の fsmonitor の見張り（実機の形）は裏の作業ではない。配下に別のものが
+			// 居れば裏の作業として断る
+			const watchdog = `/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh /opt/homebrew/bin/git -c protocol.ext.allow=never -c gc.auto=0 -c core.fsmonitor= fsmonitor--daemon run`;
+			processes.set(501, { pid: 501, ppid: 201, command: watchdog, startKey: 'watchdog' });
+			processes.set(502, { pid: 502, ppid: 501, command: '/opt/homebrew/bin/git -c protocol.ext.allow=never -c gc.auto=0 -c core.fsmonitor= fsmonitor--daemon run', startKey: 'fsmonitor' });
+			processes.set(503, { pid: 503, ppid: 502, command: watchdog, startKey: 'stopper' });
+			processes.set(504, { pid: 504, ppid: 501, command: 'sleep 600', startKey: 'other' });
+			observed.push(`fsmonitor with something else: ${JSON.stringify(await fixture.service.paneBackgroundWork(connection, 'claude-switch'))}`);
+			processes.delete(504);
+			observed.push(`fsmonitor only (close when done): ${JSON.stringify(await fixture.service.paneBackgroundWork(connection, 'claude-switch'))}`);
 			// MCP の起動役（npm exec）の下のシェルは裏のコマンドではない
 			processes.set(401, { pid: 401, ppid: 201, command: 'npm exec aivis-mcp@latest', startKey: 'npm' });
 			processes.set(402, { pid: 402, ppid: 401, command: 'sh -c aivis-mcp', startKey: 'mcp' });
@@ -1314,6 +1325,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'while working: {"ok":false,"reason":"status-changed"}',
 				'other conversation: {"ok":false,"reason":"session-changed"}',
 				'background command: {"ok":false,"reason":"background-shell"}',
+				'background command (close when done): {"work":"busy","reason":"background-shell"}',
+				'fsmonitor with something else: {"work":"busy","reason":"background-shell"}',
+				'fsmonitor only (close when done): {"work":"none"}',
 				'idle: {"ok":true,"bypass":true,"killed":false}',
 				'after: status=idle session=none published=none signals=SIGTERM 201',
 				'resumed: status=review session=claude-hib published=SessionStart,UserPromptSubmit,Stop',

@@ -55,7 +55,7 @@ import { paradisNotifyPreviewFileOpened } from './paradisPreviewFileObservers.js
 import { paradisSetPaneAgentStatusSource } from './paradisPaneAgentStatusSource.js';
 import { ParadisHookAgentKind, ParadisAgentHookOwnership, paradisHookAgentKindForTranscript } from './paradisAgentHookOwnership.js';
 import { paradisStructuredAgentPanes } from './paradisStructuredAgentPanes.js';
-import { PARADIS_AGENT_HIBERNATION_HOOK_SUPPRESS_MS, PARADIS_AGENT_HIBERNATION_KILL_GRACE_MS, ParadisHibernationResult } from '../../agentHibernation/common/paradisAgentHibernation.js';
+import { IParadisPaneBackgroundWork, PARADIS_AGENT_HIBERNATION_HOOK_SUPPRESS_MS, PARADIS_AGENT_HIBERNATION_KILL_GRACE_MS, ParadisHibernationResult } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import { ParadisCodexFrontSessions } from '../common/paradisCodexFrontSession.js';
 import { paradisCodexRolloutIsSideChat } from './paradisCodexSideChat.js';
 import { paradisOpenCodeBridge } from './paradisOpenCodeBridge.js';
@@ -5835,21 +5835,21 @@ export class ParadisAgentBrowserService extends Disposable {
 	/**
 	 * 「終わったらタブを閉じる」（scheduledRuns の paradisCloseWhenDone）: ペインのエージェントの配下に、裏の作業（Bash ツール・
 	 * 裏で動かしているコマンド・Codex の exec・数えている背景タスク）が残っているか。休止と同じ確かめ方で、所有者を pid で
-	 * 確かめられないときは `unknown`（ウィンドウ側は閉じない）。
+	 * 確かめられないときは `unknown`（ウィンドウ側は閉じない）。`reason` は閉じない理由（ウィンドウ側がログに出す）。
 	 */
-	async paneBackgroundWork(connection: object, token: string): Promise<'none' | 'busy' | 'unknown'> {
+	async paneBackgroundWork(connection: object, token: string): Promise<IParadisPaneBackgroundWork> {
 		if (!this._isEligibleToken(connection, token)) {
-			return 'unknown';
+			return { work: 'unknown', reason: 'not-eligible' };
 		}
 		const pane = this._paneShells.get(token);
 		if (pane?.remoteAuthority !== undefined || this._paneRemoteAuthorities.has(token)) {
-			return 'unknown';
+			return { work: 'unknown', reason: 'remote' };
 		}
 		if (paradisCountLiveBackgroundTasks(token, Date.now()) > 0) {
-			return 'busy';
+			return { work: 'busy', reason: 'background-task' };
 		}
 		const resolved = await this._hookOwnership.resolveHibernationTargets(token, pane?.shellPid);
-		return resolved.ok ? 'none' : resolved.reason === 'background-shell' ? 'busy' : 'unknown';
+		return resolved.ok ? { work: 'none' } : { work: resolved.reason === 'background-shell' ? 'busy' : 'unknown', reason: resolved.reason };
 	}
 
 	/**

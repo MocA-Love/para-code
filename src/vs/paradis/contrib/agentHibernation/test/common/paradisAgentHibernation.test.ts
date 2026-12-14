@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisHibernationComposerBuffer, IParadisHibernationPaneFacts, paradisAgentHibernationIdleMs, paradisClaudeComposerState, paradisCommandLineBypassesPermissions, paradisHibernationVerdict, paradisIsShellCommandLine, paradisIsUserTypedInput, paradisNextPendingDraft, paradisParseHibernationResult } from '../../common/paradisAgentHibernation.js';
+import { IParadisHibernationComposerBuffer, IParadisHibernationPaneFacts, paradisAgentHibernationIdleMs, paradisClaudeComposerState, paradisCommandLineBypassesPermissions, paradisHibernationVerdict, paradisIsGitFsmonitorDaemonCommandLine, paradisIsGitFsmonitorWatchdogCommandLine, paradisIsShellCommandLine, paradisIsUserTypedInput, paradisNextPendingDraft, paradisParseHibernationResult, paradisParsePaneBackgroundWork } from '../../common/paradisAgentHibernation.js';
 
 suite('paradisAgentHibernation', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -139,6 +139,14 @@ suite('paradisAgentHibernation', () => {
 			shells: ['/bin/zsh -c sleep 10', '-bash', 'bash', 'node /opt/mcp/server.js', 'claude', '/usr/bin/python3 -m server', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -c x'].map(paradisIsShellCommandLine),
 			bypass: ['claude --dangerously-skip-permissions', 'codex --dangerously-bypass-approvals-and-sandbox resume x', 'codex --yolo', 'claude --permission-mode bypassPermissions', 'claude --permission-mode=bypassPermissions', 'claude --permission-mode default', 'claude'].map(paradisCommandLineBypassesPermissions),
 			results: [{ ok: true, bypass: true, killed: false }, { ok: false, reason: 'background-shell' }, { ok: false, reason: 'made-up' }, undefined].map(paradisParseHibernationResult),
+			watchdog: [
+				`/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh /opt/homebrew/bin/git -c gc.auto=0 fsmonitor--daemon run`,
+				`/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh npm run build`,
+				'/bin/zsh -c git fsmonitor--daemon run',
+				'/opt/homebrew/bin/git -c gc.auto=0 fsmonitor--daemon run',
+			].map(paradisIsGitFsmonitorWatchdogCommandLine),
+			fsmonitor: ['/opt/homebrew/bin/git -c gc.auto=0 fsmonitor--daemon run', 'git status', '/bin/sh -c git fsmonitor--daemon run'].map(paradisIsGitFsmonitorDaemonCommandLine),
+			backgroundWork: [{ work: 'none' }, { work: 'busy', reason: 'background-shell' }, { work: 'unknown', reason: 'Has Spaces' }, 'none', undefined].map(paradisParsePaneBackgroundWork),
 		}, {
 			idle: [30, 30, 1, 30, 1440, 30, 30],
 			draft: { typedOnly: true, submitted: false, pastedAndSubmitted: false, arrowsAfterSubmit: false, clearedWithBackspace: true, pastedOnly: true, pastedThenSubmitted: false, pastedWithEnter: false },
@@ -146,6 +154,9 @@ suite('paradisAgentHibernation', () => {
 			shells: [true, true, true, false, false, false, true],
 			bypass: [true, true, true, true, true, false, false],
 			results: [{ ok: true, bypass: true, killed: false }, { ok: false, reason: 'background-shell' }, { ok: false, reason: 'not-eligible' }, { ok: false, reason: 'not-eligible' }],
+			watchdog: [true, false, false, false],
+			fsmonitor: [true, false, false],
+			backgroundWork: [{ work: 'none' }, { work: 'busy', reason: 'background-shell' }, { work: 'unknown' }, { work: 'unknown', reason: 'unreadable' }, { work: 'unknown', reason: 'unreadable' }],
 		});
 	});
 });
