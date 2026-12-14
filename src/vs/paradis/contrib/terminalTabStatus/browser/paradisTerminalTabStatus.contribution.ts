@@ -54,6 +54,7 @@ const TAB_ICONS: Record<ParadisTerminalTabIconKind, IParadisTerminalTabIcon> = {
 	permission: { icon: Codicon.bell, extraClasses: ['paradis-terminal-tab-state', 'paradis-terminal-tab-waiting'] },
 	question: { icon: Codicon.question, extraClasses: ['paradis-terminal-tab-state', 'paradis-terminal-tab-waiting'] },
 	done: { icon: Codicon.circleFilled, extraClasses: ['paradis-terminal-tab-state', 'paradis-terminal-tab-done'] },
+	error: { icon: Codicon.error, extraClasses: ['paradis-terminal-tab-state', 'paradis-terminal-tab-error'] },
 	claude: { icon: Codicon.terminal, extraClasses: ['paradis-terminal-tab-logo', 'paradis-terminal-tab-logo-claude'] },
 	codex: { icon: Codicon.terminal, extraClasses: ['paradis-terminal-tab-logo', 'paradis-terminal-tab-logo-codex'] },
 	antigravity: { icon: Codicon.terminal, extraClasses: ['paradis-terminal-tab-logo', 'paradis-terminal-tab-logo-antigravity'] },
@@ -95,6 +96,8 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 	private readonly _attention = new Map<number, ParadisTerminalAttention>();
 	/** instanceId → 直前に見たエージェントの状態（遷移を見分けるため）。 */
 	private readonly _lastStatus = new Map<number, ParadisAgentStatus>();
+	/** 最後に見た、失敗で終わったインスタンス（変わったら印を描き直す）。 */
+	private readonly _failed = new Set<number>();
 	private readonly _instanceListeners = this._register(new DisposableMap<number, DisposableStore>());
 	private readonly _onDidChangeDecorations = this._register(new Emitter<URI[]>());
 	/** instanceId → 動いているエージェント（コマンドラインから分かったもの）。 */
@@ -163,7 +166,13 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 			this.agentStatusStore.getInstanceStatus(instanceId),
 			this._attention.get(instanceId),
 			this.agentKind(instanceId),
+			this.isFailed(instanceId),
 		);
+	}
+
+	/** 最後のターンが失敗で終わったか（既読で状態が消えても、次の状態が付くまで shared process が覚えている）。 */
+	private isFailed(instanceId: number): boolean {
+		return this.agentStatusStore.isInstanceFailed?.(instanceId) === true;
 	}
 
 	/**
@@ -229,14 +238,17 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 		}
 		// upstream のベル表示が出ている間は、同じベルをもう1つ並べない（色だけ付ける）。
 		const upstreamBellShown = attention === 'bell' && instance?.statusList.statuses.some(status => status.id === UPSTREAM_BELL_STATUS_ID) === true;
+		const failed = attention === 'done' && instance !== undefined && this.isFailed(instance.instanceId);
 		return {
-			color: paradisAttentionColor(attention),
+			color: paradisAttentionColor(attention, failed),
 			letter: upstreamBellShown ? undefined : attention === 'bell' ? Codicon.bell : DOT,
 			tooltip: attention === 'waiting'
 				? localize('paradis.terminalTabStatus.waiting', "確認を待っています")
-				: attention === 'done'
-					? localize('paradis.terminalTabStatus.done', "作業が終わりました")
-					: localize('paradis.terminalTabStatus.bell', "ベルが鳴りました"),
+				: failed
+					? localize('paradis.terminalTabStatus.failed', "エラーで止まりました")
+					: attention === 'done'
+						? localize('paradis.terminalTabStatus.done', "作業が終わりました")
+						: localize('paradis.terminalTabStatus.bell', "ベルが鳴りました"),
 			// 一覧の親（フォルダ）へは伝えない。ターミナルの URI に親は無い。
 			bubble: false,
 		};
@@ -257,11 +269,13 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 			} else {
 				this._lastStatus.set(instance.instanceId, current);
 			}
-			if (current === previous && !this._attention.has(instance.instanceId)) {
+			// 失敗で終わったかが変わったら、印とアイコンを描き直す
+			const failedChanged = this.noteFailed(instance.instanceId);
+			if (current === previous && !this._attention.has(instance.instanceId) && !failedChanged) {
 				continue;
 			}
 			const stoppedForUser = current === undefined && this.agentStatusStore.wasStoppedForUser?.(instance.instanceId) === true;
-			this.setAttention(instance, paradisNextAttentionOnStatus(previous, current, this._attention.get(instance.instanceId), this.isWatching(instance), stoppedForUser));
+			this.setAttention(instance, paradisNextAttentionOnStatus(previous, current, this._attention.get(instance.instanceId), this.isWatching(instance), stoppedForUser), failedChanged);
 			this.refreshTabIcon(instance);
 		}
 	}
@@ -289,9 +303,24 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 		}, () => { /* xterm を作れなかったターミナルはベルも鳴らない */ });
 	}
 
+	/** 失敗で終わったかが前の回から変わったか（変わったら印を描き直す）。 */
+	private noteFailed(instanceId: number): boolean {
+		const failed = this.isFailed(instanceId);
+		if (failed === this._failed.has(instanceId)) {
+			return false;
+		}
+		if (failed) {
+			this._failed.add(instanceId);
+		} else {
+			this._failed.delete(instanceId);
+		}
+		return true;
+	}
+
 	private forgetInstance(instance: ITerminalInstance): void {
 		this._instanceListeners.deleteAndDispose(instance.instanceId);
 		this._lastStatus.delete(instance.instanceId);
+		this._failed.delete(instance.instanceId);
 		this._attention.delete(instance.instanceId);
 		this._agentKinds.delete(instance.instanceId);
 		this._tabIconKinds.delete(instance.instanceId);
@@ -301,8 +330,8 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 		this.setAttention(instance, undefined);
 	}
 
-	private setAttention(instance: ITerminalInstance, attention: ParadisTerminalAttention | undefined): void {
-		if (this._attention.get(instance.instanceId) === attention) {
+	private setAttention(instance: ITerminalInstance, attention: ParadisTerminalAttention | undefined, failedChanged = false): void {
+		if (this._attention.get(instance.instanceId) === attention && !failedChanged) {
 			return;
 		}
 		if (attention === undefined) {

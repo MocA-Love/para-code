@@ -677,6 +677,14 @@ export interface IParadisAgentStatusStore {
 	 */
 	wasStoppedForUser?(instanceId: number): boolean;
 	/**
+	 * 確認待ち（review）のうち、失敗で終わった（API のエラーなど）インスタンスか。点をエラーの色にするのに使う。
+	 */
+	isInstanceFailed?(instanceId: number): boolean;
+	/** スコープ内の確認待ちのうち、失敗で終わったものの数（内訳の review のうち何個をエラーの色にするか）。 */
+	getScopeFailedCount?(stateKey: string): number;
+	/** ポーラー専用（失敗で終わった確認待ちのインスタンスと、スコープごとの数の一括更新）。 */
+	setFailedStates?(instanceIds: ReadonlySet<number>, scopeCounts: ReadonlyMap<string, number>): void;
+	/**
 	 * ポーラー専用（ペイン単位の状態とエージェント実績インスタンスの一括更新）。
 	 * `acknowledgedInstanceIds` はこの回に review を既読にして状態から外したインスタンス。
 	 * `stoppedForUserInstanceIds` は、止まって次の指示を待っているために状態が消えているインスタンス（毎回の全量）。

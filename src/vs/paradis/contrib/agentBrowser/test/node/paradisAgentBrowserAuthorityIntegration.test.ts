@@ -1438,6 +1438,39 @@ suite('ParadisAgentBrowser authority integration', () => {
 		]);
 	});
 
+	test('a turn that ends with StopFailure is a review marked as failed, and the next turn or a normal Stop drops the mark', async () => {
+		const { fixture, connection, send } = await codexPaneFixture();
+		const claude = (event: string, extra: Readonly<Record<string, unknown>> = {}) =>
+			send('claude-switch', 201, event, { session_id: 'claude-fail', transcript_path: '/Users/example/.claude/projects/work/claude-fail.jsonl', cwd: '/Users/example/work', ...extra });
+		const observed: string[] = [];
+		const observe = async (label: string) => {
+			const entry = (await fixture.service.listPaneStatuses(connection)).find(candidate => candidate.token === 'claude-switch');
+			const marked = (await fixture.service.listAgentStatusSnapshot(connection)).failedTokens?.includes('claude-switch') === true;
+			observed.push(`${label}: ${entry?.status ?? 'idle'}${entry?.failed === true ? ' (failed)' : ''}${marked ? ' (marked)' : ''}`);
+		};
+		await claude('UserPromptSubmit', { prompt: 'work' });
+		await claude('StopFailure', { error: 'rate_limit' });
+		await observe('API error');
+		// 今いるスペースで既読になって状態が消えても、失敗の印は次の状態まで残る
+		await fixture.service.acknowledgePaneStatus(connection, 'claude-switch');
+		await observe('acknowledged');
+		await claude('StopFailure', { error: 'rate_limit' });
+		// 確認待ちのまま届いた Stop は、終わり方を知らせ直したので失敗の印を外す
+		await claude('Stop');
+		await observe('a Stop after the failure');
+		await claude('UserPromptSubmit', { prompt: 'again' });
+		await observe('next turn');
+		await claude('Stop');
+		await observe('finished');
+		assert.deepStrictEqual(observed, [
+			'API error: review (failed) (marked)',
+			'acknowledged: idle (marked)',
+			'a Stop after the failure: review',
+			'next turn: working',
+			'finished: review',
+		]);
+	});
+
 	// 完了の通知を 1 ターン 1 回にする鍵はターンの開始時刻。時計が進まないうちに次のターンが始まっても（同じミリ秒・
 	// 時計の巻き戻り）、新しいターンの最初の完了は鳴らす。同じターンで重ねて止まった分だけ鳴らさない。
 	test('the first completion of a new user turn is announced even when the clock has not advanced since the turn before', () => runWithFakedTimers({ useFakeTimers: true }, async () => {

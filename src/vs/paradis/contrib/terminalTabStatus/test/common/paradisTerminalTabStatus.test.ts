@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisGuessAgentKindFromTitle, paradisNextAttentionOnBell, paradisNextAttentionOnStatus, paradisTerminalTabIconKind } from '../../common/paradisTerminalTabStatus.js';
+import { paradisAttentionColor, paradisGuessAgentKindFromTitle, paradisNextAttentionOnBell, paradisNextAttentionOnStatus, paradisTerminalTabIconKind } from '../../common/paradisTerminalTabStatus.js';
 
 suite('paradisTerminalTabStatus', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -109,6 +109,21 @@ suite('paradisTerminalTabStatus', () => {
 			titleClaude: 'claude',
 			titleCodex: 'codex',
 			titleShell: undefined,
+		});
+	});
+
+	test('a turn that ended in an error shows the error icon and the orange mark, not the green done', () => {
+		assert.deepStrictEqual({
+			review: paradisTerminalTabIconKind('review', undefined, 'claude', true),
+			unseen: paradisTerminalTabIconKind(undefined, 'done', 'codex', true),
+			// 作業や待ちが始まれば、失敗の覚えよりそちら
+			working: paradisTerminalTabIconKind('working', 'done', 'claude', true),
+			colors: [paradisAttentionColor('done', true), paradisAttentionColor('done'), paradisAttentionColor('waiting', true)],
+		}, {
+			review: 'error',
+			unseen: 'error',
+			working: 'working',
+			colors: ['charts.orange', 'charts.green', 'charts.red'],
 		});
 	});
 });

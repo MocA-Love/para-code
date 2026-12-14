@@ -57,6 +57,17 @@ suite('ParadisAgentStatusStore', () => {
 		});
 	});
 
+	test('keeps the reviews that ended in an error by instance and scope, and fires only when they change', () => {
+		const { store, fired } = createStore();
+		store.setFailedStates(new Set([7]), new Map([['space-a', 1], ['space-b', 0]]));
+		store.setFailedStates(new Set([7]), new Map([['space-a', 1]]));
+		assert.deepStrictEqual({
+			fired: fired(),
+			failed: [store.isInstanceFailed(7), store.isInstanceFailed(8)],
+			counts: [store.getScopeFailedCount('space-a'), store.getScopeFailedCount('space-b')],
+		}, { fired: 1, failed: [true, false], counts: [1, 0] });
+	});
+
 	test('keeps the waiting panes of each scope and fires only when they change', () => {
 		const { store, fired } = createStore();
 		const counts: number[] = [];

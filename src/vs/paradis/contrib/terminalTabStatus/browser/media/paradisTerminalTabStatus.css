@@ -43,6 +43,14 @@
 	}
 }
 
+/*
+ * 失敗で終わった完了（API のエラーなど）。赤は許可待ち・質問なので、チャット表示のエラーの枠と同じ橙で、エラーの形（codicon の error）。
+ * タブの見出しの点も同じ charts.orange（paradisAttentionColor）。
+ */
+.monaco-workbench.file-icons-enabled .monaco-icon-label.terminal-tab.paradis-terminal-tab-error[class*='codicon-']::before {
+	color: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)) !important;
+}
+
 /* 見ていない完了。色は付けず、形（●）だけで伝える。 */
 .monaco-workbench.file-icons-enabled .monaco-icon-label.terminal-tab.paradis-terminal-tab-done[class*='codicon-']::before {
 	transform: scale(0.75);

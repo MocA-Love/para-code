@@ -85,6 +85,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 				this._options.statusStore.setInstanceStates(new Map(), new Set());
 				this._options.statusStore.setScopeIssueUrls(new Map());
 				this._options.statusStore.setScopeWaitTokens?.(new Map());
+				this._options.statusStore.setFailedStates?.(new Set(), new Map());
 			};
 			if (this._options.statusStore.batchUpdates !== undefined) {
 				this._options.statusStore.batchUpdates(clear);
@@ -129,6 +130,8 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 		const scopeBreakdowns = new Map<string, ParadisAgentStatus[]>();
 		/** スコープ → 許可待ち・質問中のペインのトークン（「要対応を消す」で消す相手。内訳と同じ数え方）。 */
 		const scopeWaitTokens = new Map<string, string[]>();
+		const scopeFailedCounts = new Map<string, number>();
+		const failedInstances = new Set<number>();
 		const instanceStatuses = new Map<number, ParadisAgentStatus>();
 		/** この回に review を既読にして状態から外したインスタンス（取得失敗で消えたのと見分けるため）。 */
 		const acknowledgedInstances = new Set<number>();
@@ -213,6 +216,10 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			} else {
 				scopeBreakdowns.set(stateKey, [paneStatus.status]);
 			}
+			// 失敗で終わった確認待ち（スペースの一覧のエラーの色の点。既読にしたものは点が無いので数えない）
+			if (paneStatus.status === 'review' && paneStatus.failed === true) {
+				scopeFailedCounts.set(stateKey, (scopeFailedCounts.get(stateKey) ?? 0) + 1);
+			}
 			if (paneStatus.status === 'permission' || paneStatus.status === 'question') {
 				const waits = scopeWaitTokens.get(stateKey);
 				if (waits) {
@@ -223,6 +230,13 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			}
 		}
 
+		// 失敗で終わったペイン（既読で状態が消えても、次の状態が付くまで載る。タブの印の色と「終わったらタブを閉じる」が見る）
+		for (const token of snapshot.failedTokens ?? []) {
+			const instanceId = this._options.paneTokenService.getInstanceForToken(token);
+			if (instanceId !== undefined) {
+				failedInstances.add(instanceId);
+			}
+		}
 		// 止まって次の指示を待っているために状態を消したペイン（許可の拒否）。状態の消滅を完了と数えないのに使う
 		const stoppedForUserInstances = new Set<number>();
 		for (const token of snapshot.awaitingUserTokens ?? []) {
@@ -238,6 +252,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			this._options.statusStore.setInstanceStates(instanceStatuses, agentInstanceIds, acknowledgedInstances, stoppedForUserInstances);
 			this._options.statusStore.setScopeIssueUrls(scopeIssueUrls);
 			this._options.statusStore.setScopeWaitTokens?.(scopeWaitTokens);
+			this._options.statusStore.setFailedStates?.(failedInstances, scopeFailedCounts);
 		};
 		if (this._options.statusStore.batchUpdates !== undefined) {
 			this._options.statusStore.batchUpdates(apply);

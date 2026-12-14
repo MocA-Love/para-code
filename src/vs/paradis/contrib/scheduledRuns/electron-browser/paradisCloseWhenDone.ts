@@ -197,6 +197,7 @@ export class ParadisCloseWhenDoneService extends Disposable implements IParadisC
 			status: this.statusStore.getInstanceStatus(instance.instanceId),
 			acknowledged: this.statusStore.wasReviewAcknowledged?.(instance.instanceId) === true,
 			stoppedForUser: this.statusStore.wasStoppedForUser?.(instance.instanceId) === true,
+			failed: this.statusStore.isInstanceFailed?.(instance.instanceId) === true,
 			programState: paradisLatestProgramStatus(instance.instanceId)?.state,
 			visible: instance.isVisible || visible.has(instance.instanceId),
 			focused: instance.hasFocus,

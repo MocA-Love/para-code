@@ -45,6 +45,8 @@ export interface IParadisCloseWhenDoneFacts {
 	readonly acknowledged: boolean;
 	/** 許可を断られて、利用者の指示を待って止まっている。 */
 	readonly stoppedForUser: boolean;
+	/** 確認待ちが失敗で終わったもの（hook の StopFailure・OSC 7501 の error）。 */
+	readonly failed?: boolean;
 	/** 端末が受け付けた最後の OSC 7501 の状態（Claude Code 2.1.295 以降・Codex 0.163 以降・OpenCode 2.5 が書く）。 */
 	readonly programState: ParadisProgramState | undefined;
 	/** いま画面に出ている（エディタのタブ・パネルとして見えている）。 */
@@ -95,6 +97,10 @@ export function paradisCloseWhenDoneStep(state: IParadisCloseWhenDoneState, fact
 	const ended = facts.status === 'review' || (facts.status === undefined && (facts.acknowledged || state.lastStatus === 'review'));
 	if (!ended) {
 		return wait('notStarted');
+	}
+	// 失敗で終わったと hook が知らせた（端末の状態が完了と失敗を区別しない CLI でも残す）
+	if (facts.failed === true) {
+		return wait('error');
 	}
 	// hook の確認待ちは、API のエラーで止まった（StopFailure）ときも同じ値になる。端末の状態で正常に終わったと確かめる
 	switch (facts.programState) {

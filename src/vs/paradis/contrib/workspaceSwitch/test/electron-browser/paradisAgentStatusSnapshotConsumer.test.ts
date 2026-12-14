@@ -109,6 +109,34 @@ suite('ParadisAgentStatusSnapshotConsumer', () => {
 		assert.deepStrictEqual([...fixture.statusStore.agentInstanceIds], [1, 2]);
 	});
 
+	test('marks the failed panes even when their review is acknowledged in the active space, and counts the dots of the others', () => {
+		const fixture = createFixture();
+		fixture.instanceByToken.set('local-failed', 1);
+		fixture.instanceByToken.set('failed', 2);
+		fixture.instanceByToken.set('done', 3);
+		fixture.scopeByInstance.set(1, { kind: 'managed', stateKey: 'space-a' });
+		fixture.scopeByInstance.set(2, { kind: 'managed', stateKey: 'space-b' });
+		fixture.scopeByInstance.set(3, { kind: 'managed', stateKey: 'space-b' });
+
+		const outcome = success(1, [
+			{ ...pane('local-failed', 'review'), failed: true },
+			{ ...pane('failed', 'review'), failed: true },
+			pane('done', 'review'),
+		], ['local-failed', 'failed', 'done']);
+		fixture.producer.publish({ ...outcome, snapshot: { ...outcome.snapshot!, failedTokens: ['local-failed', 'failed'] } });
+
+		assert.deepStrictEqual({
+			acknowledged: fixture.acknowledged,
+			instances: [...fixture.statusStore.failedInstanceIds].sort(),
+			scopes: entries(fixture.statusStore.scopeFailedCounts),
+		}, {
+			// 今いるスペースで既読になった失敗も、タブの印の色と「終わったらタブを閉じる」のために残す（スペースの点は既読で消える）
+			acknowledged: ['local-failed'],
+			instances: [1, 2],
+			scopes: [['space-b', 1]],
+		});
+	});
+
 	// 「要対応を消す」で消す相手。点・見出しの数と同じく、スコープごとに許可待ち・質問中のペインだけを並べる
 	test('lists the panes waiting for a permission or an answer by scope', () => {
 		const fixture = createFixture();
@@ -415,6 +443,12 @@ class TestStatusStore implements IParadisAgentStatusStore {
 		this.agentInstanceIds = new Set(agentInstanceIds);
 		this.acknowledgedInstanceIds = new Set(acknowledgedInstanceIds);
 		this.stoppedForUserInstanceIds = new Set(stoppedForUserInstanceIds);
+	}
+	failedInstanceIds = new Set<number>();
+	scopeFailedCounts = new Map<string, number>();
+	setFailedStates(instanceIds: ReadonlySet<number>, scopeCounts: ReadonlyMap<string, number>): void {
+		this.failedInstanceIds = new Set(instanceIds);
+		this.scopeFailedCounts = new Map(scopeCounts);
 	}
 	scopeWaitTokens = new Map<string, readonly string[]>();
 	setScopeWaitTokens(tokens: ReadonlyMap<string, readonly string[]>): void {

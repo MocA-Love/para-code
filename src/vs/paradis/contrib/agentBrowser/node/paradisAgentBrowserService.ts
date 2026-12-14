@@ -306,6 +306,11 @@ interface IParadisPaneStatusEntry {
 	 * このときだけ、確かめられない解除の hook を受け付ける。書き換える側はこの項目を持ち越さない。
 	 */
 	readonly waitEntryUnverified?: true;
+	/**
+	 * 失敗で終わった確認待ち（hook の StopFailure、OSC 7501 の error）。点をエラーの色にし、「終わったらタブを閉じる」は閉じない。
+	 * status が review のときだけ付く。書き換える側はこの項目を持ち越さない。
+	 */
+	readonly failed?: true;
 }
 
 /** 観測しながら呼んだ道具が、呼ぶ直前にタブが替わって別の列へ並ぼうとしたときの文。 */
@@ -2006,7 +2011,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			return this._noteOscPaneStatus(token, paradisOpenCodeProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now);
 		}
 		if (antigravity) {
-			return this._noteOscPaneStatus(token, paradisAntigravityProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now, true);
+			return this._noteOscPaneStatus(token, paradisAntigravityProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now, true, status.state === 'error');
 		}
 		const next = paradisProgramStatusToAgentStatus(status);
 		const previous = this._paneStatuses.get(token);
@@ -2029,7 +2034,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			if (previous?.status === 'review') {
 				return false;
 			}
-			this._paneStatuses.set(token, this._reviewEntry(token, now, previous?.cwd));
+			this._paneStatuses.set(token, this._reviewEntry(token, now, previous?.cwd, status.state === 'error'));
+			this._noteFailedTurn(token, status.state === 'error');
 			return true;
 		}
 		if (previous?.status === next) {
@@ -2049,7 +2055,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * ペイン（`_agentHookTokens`）では、許可待ちとその解除にだけ使う（paradisCodexProgramStatusTransition）。
 	 */
 	private _noteCodexProgramStatus(token: string, state: ParadisProgramState, kind: string | undefined, now: number): boolean {
-		return this._noteOscPaneStatus(token, paradisCodexProgramStatusTransition(this._paneStatuses.get(token)?.status, state, this._agentHookTokens.has(token), kind), now);
+		return this._noteOscPaneStatus(token, paradisCodexProgramStatusTransition(this._paneStatuses.get(token)?.status, state, this._agentHookTokens.has(token), kind), now, false, state === 'error');
 	}
 
 	/**
@@ -2060,7 +2066,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 同じターンで二度鳴らさない）にし、hook が届いたときに消す記録（_forgetCodexProgramStatus。Codex の OSC は hook が
 	 * 届くと使わなくなるので、その時点で残っている状態を消す）には載せない
 	 */
-	private _noteOscPaneStatus(token: string, next: ParadisAgentStatus | 'idle' | undefined, now: number, withHooks = false): boolean {
+	private _noteOscPaneStatus(token: string, next: ParadisAgentStatus | 'idle' | undefined, now: number, withHooks = false, failed = false): boolean {
 		const previous = this._paneStatuses.get(token);
 		if (next === undefined || next === previous?.status) {
 			return false;
@@ -2079,11 +2085,12 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (next === 'working' && (previous === undefined || previous.status === 'review')) {
 			this._userTurnStarts.set(token, paradisNextUserTurn(this._userTurnStarts.get(token), now));
 		}
+		this._noteFailedTurn(token, next === 'review' && failed);
 		if (withHooks) {
-			this._paneStatuses.set(token, next === 'review' ? this._reviewEntry(token, now, previous?.cwd) : { status: next, changedAt: now, ...(previous?.cwd !== undefined ? { cwd: previous.cwd } : {}) });
+			this._paneStatuses.set(token, next === 'review' ? this._reviewEntry(token, now, previous?.cwd, failed) : { status: next, changedAt: now, ...(previous?.cwd !== undefined ? { cwd: previous.cwd } : {}) });
 			return true;
 		}
-		const entry: IParadisPaneStatusEntry = { status: next, changedAt: now, ...(previous?.cwd !== undefined ? { cwd: previous.cwd } : {}) };
+		const entry: IParadisPaneStatusEntry = { status: next, changedAt: now, ...(previous?.cwd !== undefined ? { cwd: previous.cwd } : {}), ...(failed && next === 'review' ? { failed: true } : {}) };
 		this._paneStatuses.set(token, entry);
 		this._codexProgramStatusEntries.set(token, entry);
 		return true;
@@ -2135,6 +2142,15 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		this._runNonThrowingDiagnostic(() => this.logService.trace(`[ParadisAgentBrowser] the permission prompt left the screen (OSC 7501 ${status.state})`));
 		return true;
+	}
+
+	/** OSC 7501 で状態が変わった。失敗で終わった確認待ちなら印を付け、ほかの状態へ移ったら外す（既読で状態が消えても印は残す）。 */
+	private _noteFailedTurn(token: string, failed: boolean): void {
+		if (failed) {
+			this._failedTurnTokens?.add(token);
+		} else {
+			this._failedTurnTokens?.delete(token);
+		}
 	}
 
 	/** hook が届いた。Codex の OSC が書いた状態がまだ残っていれば消す（hook が正本になるので、OSC の idle はもう来ない）。 */
@@ -5684,7 +5700,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				this._paneStatuses.delete(token);
 			} else if (normalized === 'review') {
 				const previous = this._paneStatuses.get(token);
-				this._paneStatuses.set(token, this._reviewEntry(token, Date.now(), cwd ?? previous?.cwd));
+				this._paneStatuses.set(token, this._reviewEntry(token, Date.now(), cwd ?? previous?.cwd, eventType === 'StopFailure'));
 			} else {
 				// cwd はhookが報告した最新値を保持する (今回のイベントに無ければ既知の値を維持)。
 				const previous = this._paneStatuses.get(token);
@@ -5715,11 +5731,15 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 規則は paradisIsRepeatedReview）。長いバックグラウンドタスクで親が何度も止まる（完了の知らせで起きては Stop する）
 	 * たびに完了の通知が出ていた。
 	 */
-	private _reviewEntry(token: string, at: number, cwd: string | undefined): IParadisPaneStatusEntry {
+	/**
+	 * @param failed 失敗で終わったか。hook・OSC がターンの終わり方を知らせたときは true / false を渡す。渡さない（transcript から
+	 * 読んだ終わりなど、終わり方を知らない）ときは、確認待ちのままなら前の印を保つ
+	 */
+	private _reviewEntry(token: string, at: number, cwd: string | undefined, failed?: boolean): IParadisPaneStatusEntry {
 		// 確認待ちのまま重ねて届いた Stop は、前の判定のまま（まだ画面が拾っていない初回の通知を消さない）
 		const current = this._paneStatuses.get(token);
 		if (current?.status === 'review') {
-			return { status: 'review', changedAt: at, ...(cwd !== undefined ? { cwd } : {}), ...(current.quiet ? { quiet: true } : {}) };
+			return { status: 'review', changedAt: at, ...(cwd !== undefined ? { cwd } : {}), ...(current.quiet ? { quiet: true } : {}), ...((failed ?? current.failed === true) ? { failed: true } : {}) };
 		}
 		const turn = this._userTurnStarts.get(token);
 		const certain = getParadisAgentPaneActivity(token).backgroundTasks.size === 0;
@@ -5727,7 +5747,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (turn !== undefined && !quiet) {
 			this._announcedReviews.set(token, { turn, certain });
 		}
-		return { status: 'review', changedAt: at, ...(cwd !== undefined ? { cwd } : {}), ...(quiet ? { quiet: true } : {}) };
+		return { status: 'review', changedAt: at, ...(cwd !== undefined ? { cwd } : {}), ...(quiet ? { quiet: true } : {}), ...(failed === true ? { failed: true } : {}) };
 	}
 
 	/**
@@ -5805,7 +5825,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._sweepStalePaneStatuses(eligibleTokens);
 		return [...this._paneStatusesWithBackgroundWaits()]
 			.filter(([token]) => eligibleTokens.has(token))
-			.map(([token, entry]) => ({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}) }));
+			.map(([token, entry]) => ({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}), ...(entry.failed && entry.status === 'review' ? { failed: true as const } : {}) }));
 	}
 
 	/** workbench の共有producer用: statusとhook実績を同じowner同期点で返す。 */
@@ -5825,7 +5845,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._sweepStalePaneStatuses(eligibleTokens);
 		const paneStatuses = [...this._paneStatusesWithBackgroundWaits()]
 			.filter(([token]) => eligibleTokens.has(token))
-			.map(([token, entry]) => Object.freeze({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}) }));
+			.map(([token, entry]) => Object.freeze({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}), ...(entry.failed && entry.status === 'review' ? { failed: true as const } : {}) }));
 		const agentHookTokens = [...this._agentHookTokens].filter(token => eligibleTokens.has(token));
 		// hook実績のある全ペインぶんの Issue URL を同梱する。getParadisAgentPaneIssueUrls は
 		// アイドル化しても消えない (paneToken 終了時のみ) ため、ワークスペース一覧側で
@@ -5851,6 +5871,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			}
 		}
 		const awaitingUserTokens = [...this._awaitingUserTokens].filter(token => eligibleTokens.has(token));
+		// 失敗で終わったペイン（既読で状態が消えても、次の状態が付くまで残す。タブの印の色と「終わったらタブを閉じる」が見る）
+		const failedTokens = [...this._failedTurnTokens ?? []].filter(token => eligibleTokens.has(token));
 		// 画面の確認を待っている、控えから流し直した許可要求・質問（W2-20）。古くなったものはここで捨てる。
 		const replayedPrompts: IParadisReplayedAgentPrompt[] = [];
 		for (const [token, pending] of [...this._replayedPrompts]) {
@@ -5866,6 +5888,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			...(paneSessions.length > 0 ? { paneSessions: Object.freeze(paneSessions) } : {}),
 			...(openCodeCommands.length > 0 ? { openCodeCommands: Object.freeze([...openCodeCommands]) } : {}),
 			...(awaitingUserTokens.length > 0 ? { awaitingUserTokens: Object.freeze(awaitingUserTokens) } : {}),
+			...(failedTokens.length > 0 ? { failedTokens: Object.freeze(failedTokens) } : {}),
 			...(replayedPrompts.length > 0 ? { replayedPrompts: Object.freeze(replayedPrompts) } : {}),
 			...(agentHookTokenIssueUrls.length > 0 ? { agentHookTokenIssueUrls: Object.freeze(agentHookTokenIssueUrls) } : {}),
 		});

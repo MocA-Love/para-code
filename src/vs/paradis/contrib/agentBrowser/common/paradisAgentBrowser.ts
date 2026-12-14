@@ -1070,6 +1070,11 @@ export interface IParadisAgentPaneStatus {
 	 * 止まる。paradisIsRepeatedReview）。印は出すが、完了の通知（音・モバイルのプッシュ）は出さない。status が review のときだけ付く。
 	 */
 	readonly quiet?: true;
+	/**
+	 * 失敗で終わった確認待ち（API のエラーなどで止まった。hook の StopFailure・OSC 7501 の error）。完了の緑ではなくエラーの色の点で
+	 * 出す。status が review のときだけ付く。
+	 */
+	readonly failed?: true;
 }
 
 /**
@@ -1124,6 +1129,11 @@ export interface IParadisAgentStatusSnapshot {
 	 * 古い shared process は送らないので省略可能にしてある。
 	 */
 	readonly awaitingUserTokens?: readonly string[];
+	/**
+	 * 最後のターンが失敗で終わった（API のエラーなど）ペイン。確認待ちを既読にして状態が消えた後も、次の状態が付くまで載る
+	 * （タブの印の色と「終わったらタブを閉じる」が見る）。
+	 */
+	readonly failedTokens?: readonly string[];
 	/**
 	 * Para Code が止まっている間に届かなかった許可要求・質問を控えから流し直したもののうち、画面にその確認が
 	 * 今も出ているかをウィンドウ側で確かめてほしいペイン（W2-20）。確かめたら `confirmReplayedPrompt` を呼ぶ。
