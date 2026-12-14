@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan, paradisAntigravityQuestionScreenShows, paradisReadAntigravityQuestionScreens } from '../../common/paradisAntigravityAnswerKeys.js';
+import { paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan, paradisAntigravityQuestionScreenShows, paradisReadAntigravityQuestionScreens } from '../../common/paradisAntigravityAnswerKeys.js';
 
 /** agy 1.5.28 の画面の下端（HOME を分けた PTY で写したもの）。 */
 const PERMISSION_SCREEN = 'Requesting permission for:\n   touch /tmp/agy-impl/marks/p1\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with \'touch\'\n  3. Yes, and always allow for commands that start with \'touch\' (Persist to settings.json)\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel                                                                                                           Gemini 3.1 Pro · low';
@@ -25,6 +25,25 @@ suite('Para Mobile Antigravity CLI answer keys', () => {
 			paradisAntigravityPermissionPromptShows(QUESTION_SCREEN),
 			paradisAntigravityPermissionPromptShows('> perm p1\n  Finished p1.\n? for shortcuts'),
 		], [true, true, false, false, false]);
+	});
+
+	test('takes the piece to look for from the command or the last name of the path, and nothing from a short or missing target', () => {
+		const piece = paradisAntigravityApprovalPiece({ command: 'touch /tmp/agy-impl/marks/p1 && echo done and more words' });
+		assert.deepStrictEqual({
+			command: piece,
+			commandShows: piece !== undefined && paradisAntigravityPermissionPromptShows(PERMISSION_SCREEN, piece),
+			path: paradisAntigravityApprovalPiece({ path: '/tmp/agy-impl/notes/report.md' }),
+			windowsPath: paradisAntigravityApprovalPiece({ path: 'C:\\work\\report.md' }),
+			short: paradisAntigravityApprovalPiece({ command: 'ls' }),
+			none: [paradisAntigravityApprovalPiece({}), paradisAntigravityApprovalPiece(undefined)],
+		}, {
+			command: 'touch/tmp/agy-impl/marks',
+			commandShows: true,
+			path: 'report.md',
+			windowsPath: 'report.md',
+			short: undefined,
+			none: [undefined, undefined],
+		});
 	});
 
 	test('sees the question that is in front by its number and the start of its text', () => {

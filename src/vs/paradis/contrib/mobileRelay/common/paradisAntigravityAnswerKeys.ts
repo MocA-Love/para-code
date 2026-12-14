@@ -65,6 +65,17 @@ export function paradisAntigravityPermissionPromptShows(screen: string, piece?: 
 	return piece === undefined || squash(lines.join('')).includes(squash(piece));
 }
 
+/**
+ * 許可のカードの中身から、agy の許可の画面に出ているはずの一片（{@link paradisAntigravityPermissionPromptShows} の `piece`）を作る。
+ * 画面に出るのはコマンドかファイルのパス（説明は出ない）。パスは agy が実体のパス（macOS の /tmp は /private/tmp）で出すので、
+ * 最後の名前だけを使う。空白を除いて 3 文字に満たなければ undefined（画面を確かめられないので、キーを打たない）。
+ * モバイルとデスクトップのチャット欄の両方が使う。
+ */
+export function paradisAntigravityApprovalPiece(request: { readonly command?: string; readonly path?: string } | undefined): string | undefined {
+	const target = (request?.command ?? request?.path?.split(/[\\/]/).filter(part => part.length > 0).pop())?.replace(/\s+/g, '');
+	return target !== undefined && target.length >= 3 ? target.slice(0, 24) : undefined;
+}
+
 /** 質問の画面で、どの問いが前に出ているかを照らす目印。 */
 export interface IParadisAntigravityQuestionScreen {
 	/** 1 起点の問いの番号。 */

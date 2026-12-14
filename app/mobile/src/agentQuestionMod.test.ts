@@ -23,14 +23,30 @@ describe('agentQuestionMod', () => {
 		}).toEqual({
 			hasPreview: [true, false, false, true],
 			features: [
-				{ notes: true, chat: true, viaMod: true },
-				{ notes: false, chat: false, viaMod: false },
-				{ notes: false, chat: false, viaMod: false },
-				{ notes: false, chat: true, viaMod: true },
+				{ notes: true, chat: true, viaMod: true, freeText: true },
+				{ notes: false, chat: false, viaMod: false, freeText: true },
+				{ notes: false, chat: false, viaMod: false, freeText: true },
+				{ notes: false, chat: true, viaMod: true, freeText: true },
 			],
 			other: [true, false, true, false],
 			notes: [true, false, false],
 		});
+	});
+
+	it('書いた答えを渡す口が無い種類（Antigravity CLI）の質問には「その他」を出さない。知らない種類・届いていない種類は今までどおり出す', () => {
+		const features = (agent: string | undefined) => askQuestionFeatures({ kind: 'question', answerVia: 'keys' }, true, true, agent);
+		expect(['claude', 'codex', 'opencode', 'antigravity', 'future-agent', undefined].map(agent => ({
+			agent,
+			freeText: features(agent).freeText,
+			other: showOtherOption(plain, features(agent)),
+		}))).toEqual([
+			{ agent: 'claude', freeText: true, other: true },
+			{ agent: 'codex', freeText: true, other: true },
+			{ agent: 'opencode', freeText: true, other: true },
+			{ agent: 'antigravity', freeText: false, other: false },
+			{ agent: 'future-agent', freeText: true, other: true },
+			{ agent: undefined, freeText: true, other: true },
+		]);
 	});
 
 	it('メモを回答に添え、選んでいなければメモだけの回答にする。取り下げには途中までの回答を null 混じりで添える', () => {

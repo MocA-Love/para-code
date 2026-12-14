@@ -465,6 +465,12 @@ export interface IParadisAgentChatSource {
 	 */
 	answerAgentChatApproval(token: string, interactionId: string, choiceId: string): Promise<boolean>;
 	/**
+	 * Antigravity CLI の許可の「許可」で、許可の hook の待ちを答えを決めずに終わらせる（agy が自分の許可の画面を出し、そこへ
+	 * 測ったキーを打つ。paradisAntigravityAnswerKeys.ts）。その承認の claim（{@link claimAgentChatInteraction}）を取った後に呼ぶ。
+	 * カードがまだ答えを待っていれば true（hook が待っていなかったときも）。古い shared process には無い。
+	 */
+	releaseAgentChatAntigravityApproval?(token: string, interactionId: string): Promise<boolean>;
+	/**
 	 * 質問・承認へ打鍵で答える前に、モバイルと同じ claim を取る（同じ interaction へ2か所から同時に
 	 * 打鍵しないため）。取れなければ false。
 	 */

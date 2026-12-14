@@ -1,5 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { agentQuestionTakesFreeText } from './agentKind.js';
 import type { AgentInteraction, AgentQuestionAnswer, AgentQuestionOption } from './store.js';
 
 /**
@@ -41,19 +42,27 @@ export interface AskQuestionFeatures {
 	readonly chat: boolean;
 	/** mod で答える（キー注入ではない）。 */
 	readonly viaMod: boolean;
+	/** 自分で書いて答えられる（その種類のエージェントへ書いた答えを渡す口がある。`agentQuestionTakesFreeText`）。 */
+	readonly freeText: boolean;
 }
 
-export const NO_QUESTION_FEATURES: AskQuestionFeatures = { notes: false, chat: false, viaMod: false };
+export const NO_QUESTION_FEATURES: AskQuestionFeatures = { notes: false, chat: false, viaMod: false, freeText: true };
 
-/** interaction と PC の広告から、カードで使えるものを決める。古い PC（広告も `answerVia` も無い）は何も出さない。 */
-export function askQuestionFeatures(interaction: Pick<AgentInteraction, 'kind' | 'answerVia'> | undefined, hasNotes: boolean, hasChat: boolean): AskQuestionFeatures {
+/**
+ * interaction と PC の広告から、カードで使えるものを決める。古い PC（広告も `answerVia` も無い）は何も出さない。
+ * `agent` は会話のエージェントの種類（届いていなければ undefined）。
+ */
+export function askQuestionFeatures(interaction: Pick<AgentInteraction, 'kind' | 'answerVia'> | undefined, hasNotes: boolean, hasChat: boolean, agent?: string): AskQuestionFeatures {
 	const viaMod = interaction?.kind === 'question' && interaction.answerVia === 'mod';
-	return { notes: viaMod && hasNotes, chat: viaMod && hasChat, viaMod };
+	return { notes: viaMod && hasNotes, chat: viaMod && hasChat, viaMod, freeText: agentQuestionTakesFreeText(agent) };
 }
 
-/** 「その他（入力して回答）」を出すか。preview のある質問はキー注入では答えられない（TUI にその行が無い）。 */
+/**
+ * 「その他（入力して回答）」を出すか。preview のある質問はキー注入では答えられない（TUI にその行が無い）。書いた答えを渡す口が
+ * 無い種類（Antigravity CLI。PC が断る）でも出さない。
+ */
 export function showOtherOption(question: { readonly multiSelect?: boolean; readonly options?: readonly AgentQuestionOption[] }, features: AskQuestionFeatures): boolean {
-	return features.viaMod || !questionHasPreview(question);
+	return features.freeText && (features.viaMod || !questionHasPreview(question));
 }
 
 /** その質問にメモを付けられるか。 */

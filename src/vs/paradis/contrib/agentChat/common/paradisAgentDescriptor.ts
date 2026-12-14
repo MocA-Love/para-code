@@ -51,6 +51,11 @@ export interface IParadisAgentDescriptor {
 	readonly send: readonly ParadisAgentRoute[];
 	/** 質問のカードに答える経路（候補の順）。空は答えられない。 */
 	readonly answerQuestion: readonly ParadisAgentRoute[];
+	/**
+	 * 質問のカードで、選択肢の代わりに自分で書いて答えられる（「その他」）か。`false` は書いた答えを渡す口が無い種類で、
+	 * アプリの質問のカードに「その他」を出さない。
+	 */
+	readonly questionFreeText: boolean;
 	/** 許可の確認に答える経路（候補の順）。空は答えられない。 */
 	readonly answerApproval: readonly ParadisAgentRoute[];
 	/** 中断の渡し方。`ctrl-c` は端末への Ctrl+C、`api` は連携の API。 */
@@ -84,6 +89,7 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		modelControl: 'mod-or-keys',
 		send: ['mod', 'keys'],
 		answerQuestion: ['mod', 'keys'],
+		questionFreeText: true,
 		answerApproval: ['mod', 'keys'],
 		interrupt: 'ctrl-c',
 		commandCatalog: 'mod-or-files',
@@ -97,6 +103,7 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		modelControl: 'none',
 		send: ['keys'],
 		answerQuestion: ['keys'],
+		questionFreeText: true,
 		answerApproval: ['keys'],
 		interrupt: 'ctrl-c',
 		commandCatalog: 'files',
@@ -110,6 +117,7 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		modelControl: 'none',
 		send: ['api'],
 		answerQuestion: ['api'],
+		questionFreeText: true,
 		answerApproval: ['api'],
 		interrupt: 'api',
 		commandCatalog: 'api',
@@ -124,6 +132,8 @@ export const PARADIS_AGENT_DESCRIPTORS: Readonly<Record<ParadisAgentKind, IParad
 		send: ['keys'],
 		// 質問は測ったキー（paradisAntigravityAnswerKeys.ts）で答える。PC のチャット欄からは答えない（paradisAgentChatInput.ts）
 		answerQuestion: ['keys'],
+		// 自由入力の行（`Write-in...`）のキーは測っていない
+		questionFreeText: false,
 		answerApproval: ['hook'],
 		interrupt: 'ctrl-c',
 		commandCatalog: 'none',

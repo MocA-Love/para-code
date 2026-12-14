@@ -1730,6 +1730,11 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		return (choiceId === 'yes' || choiceId === 'no') && this.agentChat.answerDesktopAntigravityApproval(token, interactionId, choiceId);
 	}
 
+	async releaseAgentChatAntigravityApproval(token: string, interactionId: string): Promise<boolean> {
+		return paradisIsAgentChatToken(token) && typeof interactionId === 'string' && interactionId.length <= 500
+			&& this.agentChat.releaseDesktopAntigravityApproval(token, interactionId);
+	}
+
 	async claimAgentAction(mobileId: string, requestId: string, token: string, epoch: string, lease: IParadisMobileWindowLease): Promise<'claimed' | 'stale' | 'expired'> {
 		return await this.withCurrentRegisteredLease(lease, async () => this.agentChat.claimSendMessageAction(mobileId, requestId, token, epoch, lease.windowId, lease.windowSession)) ?? 'stale';
 	}
