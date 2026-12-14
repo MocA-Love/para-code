@@ -161,7 +161,8 @@ export type ICodexTranscriptActivityEvent =
 	| { readonly type: 'subagent'; readonly id: string; readonly agentPath?: string; readonly kind: 'started' | 'interacted' | 'interrupted' | 'completed'; readonly at: number; readonly detail?: string; readonly via?: string; readonly callId?: string }
 	| ({ readonly type: 'goal'; readonly at: number } & IParadisCodexGoal)
 	| { readonly type: 'plan'; readonly steps: readonly IParadisCodexPlanStep[]; readonly explanation?: string; readonly at: number }
-	| { readonly type: 'turnEnd'; readonly reason: 'completed' | 'failed' | 'interrupted'; readonly at: number };
+	/** `byUser`: 利用者が Esc で止めた（turn_aborted の reason が interrupted。replaced・review_ended・budget_limited は付けない）。 */
+	| { readonly type: 'turnEnd'; readonly reason: 'completed' | 'failed' | 'interrupted'; readonly at: number; readonly byUser?: true };
 
 /**
  * Codex の `/goal`（rollout の event_msg `thread_goal_updated`）。`cleared` はゴールが外された
@@ -428,6 +429,11 @@ export interface IParseSignals {
 	turnEnded: 'completed' | 'failed' | 'interrupted' | undefined;
 	/** 失敗で終わったターンの理由のコード（Codex の `codex_error_info`。例 `usage_limit_exceeded`）。モバイルのエラーの通知に出す。 */
 	turnErrorCode?: string;
+	/**
+	 * 中断で終わったターンを、利用者が Esc で止めた（Codex の turn_aborted の `reason` が `interrupted`）。完了ではないので、
+	 * ペインを確認待ちではなく待機へ戻す。ほかの理由（replaced・review_ended・budget_limited）では付けない。
+	 */
+	turnInterruptedByUser?: boolean;
 	readonly codexActivityTimeline: ICodexTranscriptActivityEvent[];
 	/**
 	 * この読み取りの塊で見た Codex の spawn_agent の call_id → 平文の指示。直後の SubAgentActivity（started）の
@@ -1655,7 +1661,10 @@ export function parseCodexLine(obj: Record<string, unknown>, signals: IParseSign
 		if (eventType === 'task_complete' || eventType === 'error' || eventType === 'turn_aborted') {
 			signals.turnEnded = eventType === 'task_complete' && turnError === undefined ? 'completed' : eventType === 'turn_aborted' ? 'interrupted' : 'failed';
 			signals.turnErrorCode = signals.turnEnded === 'failed' ? paradisCodexErrorCode(turnError?.codex_error_info ?? eventPayload?.codex_error_info) : undefined;
-			if (Number.isFinite(lineAt)) { signals.codexActivityTimeline.push({ type: 'turnEnd', reason: signals.turnEnded, at: lineAt }); }
+			// 利用者の Esc は `reason: "interrupted"`（codex-rs の TurnAbortReason。理由の無い古い行も利用者の中断とみなす）
+			const abortReason = eventType === 'turn_aborted' ? str(eventPayload?.reason) : undefined;
+			signals.turnInterruptedByUser = eventType === 'turn_aborted' && (abortReason === undefined || abortReason === 'interrupted');
+			if (Number.isFinite(lineAt)) { signals.codexActivityTimeline.push({ type: 'turnEnd', reason: signals.turnEnded, at: lineAt, ...(signals.turnInterruptedByUser ? { byUser: true as const } : {}) }); }
 		}
 		if (turnError !== undefined || eventType === 'error') {
 			// 失敗したことと理由を会話に残す（Claude Code の `API Error: …` と同じく、エージェントの発言として出す）。

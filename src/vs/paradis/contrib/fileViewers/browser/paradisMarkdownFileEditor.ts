@@ -144,7 +144,7 @@ export class ParadisMarkdownFileEditor extends ParadisRenderedFileEditor {
 		// 拡大縮小はページ内のスクリプトで反映する（Markdown はスクリプトを常に許可している）。
 		this._zoom = this._register(new ParadisViewerZoomControls(() => void this.webview?.postMessage(paradisViewerZoomMessage(this._zoom.factor))));
 		// リンクとスクロール位置は webview の基盤が知らせる（文書の中に層を置くので外枠は無い）
-		this._comments = this._register(new ParadisDocCommentsController({ webview: () => this.webview, openLink: () => { }, recordScroll: () => { } }, paradisDocCommentsBackend()));
+		this._comments = this._register(new ParadisDocCommentsController({ webview: () => this.webview, openLink: () => { }, recordScroll: () => { }, storage: storageService }, paradisDocCommentsBackend()));
 		this._register(this._configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration(PARADIS_MARKDOWN_WIDTH_SETTING)) {
 				this._showWidth();

@@ -191,6 +191,31 @@ suite('ParadisOpenCodePlugin', () => {
 		]);
 	});
 
+	// Esc（user）・断った許可や質問（OpenCode が自分の実行を止め、shutdown で届く）は、完了（Stop）ではなく中断（Interrupt）。
+	// 時間切れ（inactivity）は失敗（StopFailure）。新しい実行に替わった（superseded）ときは、その実行が自分の終わりを知らせるので何も送らない
+	test('reports an interrupted run as Interrupt, not Stop, and nothing when a newer run took over', async () => {
+		const plugin = await loadPlugin();
+		const posted: string[] = [];
+		const bridge = new plugin.ParaCodeOpenCodeBridge({ session: { get: async ({ sessionID }: { sessionID: string }) => ({ id: sessionID }) } }, {
+			pid: 4242, dbPath: '/db/opencode.db', cwd: '/project', openDatabase: () => memoryDatabase(),
+			transport: async (path: string, body: Record<string, unknown>) => {
+				if (path.startsWith('/agent-hook')) {
+					posted.push(`${path.split('event=')[1].split('&')[0]}${typeof body.reason === 'string' ? `(${body.reason})` : ''}`);
+				}
+				return { status: 200, json: path.includes('event=SessionStart') ? { ok: false, reason: 'ignored event' } : { ok: true } };
+			},
+		});
+		await bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'Hi' } } } });
+		for (const reason of ['user', 'shutdown', 'inactivity', 'superseded', undefined]) {
+			await bridge.onEvent({ type: 'session.execution.interrupted', data: { sessionID: 'ses_root', ...(reason !== undefined ? { reason } : {}) } });
+		}
+		// 別のセッション（子のエージェントなど）の中断は送らない
+		await bridge.onEvent({ type: 'session.execution.interrupted', data: { sessionID: 'ses_child', reason: 'user' } });
+		await bridge.onEvent({ type: 'session.execution.succeeded', data: { sessionID: 'ses_root' } });
+		await bridge.onEvent({ type: 'session.execution.failed', data: { sessionID: 'ses_root', error: { type: 'provider.unknown', message: 'x' } } });
+		assert.deepStrictEqual(posted, ['SessionStart', 'UserPromptSubmit', 'Interrupt(user)', 'Interrupt(shutdown)', 'StopFailure', 'Interrupt', 'Stop', 'StopFailure']);
+	});
+
 	test('keeps the newest messages that fit in one bridge result, with tool text cut short', async () => {
 		const plugin = await loadPlugin() as IPluginModule & { readMessages(database: IQueryable, sessionId: string): { id: string; tool?: { input?: string; output?: string } }[] };
 		const database = memoryDatabase();
