@@ -363,7 +363,12 @@ const PROMPT_PATTERNS: readonly RegExp[] = [
 	/Entertoselect/i,
 	// Claude Code 2.1.329 から操作説明は keybindings.json に従う（2.1.332 の実画面: `ctrl+y to select · Tab/Arrow keys to navigate`、
 	// `ctrl+y to confirm · ctrl+g to cancel`）。キーの名前は見ない
-	/toselect\u00b7.{1,40}tonavigate/i,
+	/to(?:select|toggle)\u00b7.{1,60}tonavigate/i,
+	// Claude Code 2.1.346 の実画面（2026-12-14）: `↑/↓ to navigate · ←/→ to switch · ctrl+y to select`（割り当てを変えたとき）、
+	// 複数選択の `↑/↓ to navigate · space to toggle`、「その他」に打っている間の `↑/↓ to navigate · enter to submit`
+	/tonavigate\u00b7.{0,60}to(?:select|toggle|submit)/i,
+	// 入力欄に書きかけがあるときの質問・許可（2.1.339 から。2.1.346 の実画面: `Send or clear your message to answer · ctrl+s to stash`）
+	/Sendorclearyourmessagetoanswer/i,
 	/toconfirm\u00b7.{1,20}tocancel/i,
 	// 会話を開き直した直後の「Resume this conversation?」（2.1.332 のバイナリ: `Enter to confirm · <confirm:no のキー> to resume`。使っていない間は `to dismiss`）
 	/toconfirm\u00b7.{1,20}to(?:resume|dismiss)/i,
