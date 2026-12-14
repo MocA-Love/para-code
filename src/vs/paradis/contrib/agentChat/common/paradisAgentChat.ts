@@ -462,8 +462,14 @@ export interface IParadisAgentChatSource {
 	/**
 	 * Codex の app-server 経由の承認（id が `codex:` で始まるもの）に答える。キーを打つ承認は
 	 * 画面側が TUI へ打鍵するので、ここは通らない。答えられたら true。
+	 * `denyMessage` は拒否（`no`）に添える指示（Claude Code の mod が待っている承認だけ。キーの経路には落とさない）。
 	 */
-	answerAgentChatApproval(token: string, interactionId: string, choiceId: string): Promise<boolean>;
+	answerAgentChatApproval(token: string, interactionId: string, choiceId: string, denyMessage?: string): Promise<boolean>;
+	/**
+	 * Claude Code の質問に、mod（Claude Mods）が待っていれば値で答える（キーを打たない）。'none' なら mod が待っていないので、
+	 * 呼び出し側はキーの経路へ。その質問の claim を取った後に呼ぶ。
+	 */
+	answerAgentChatQuestionViaMod?(token: string, interactionId: string, answers: readonly ParadisAgentQuestionAnswer[]): Promise<'answered' | 'locked' | 'none'>;
 	/**
 	 * Antigravity CLI の許可の「許可」で、許可の hook の待ちを答えを決めずに終わらせる（agy が自分の許可の画面を出し、そこへ
 	 * 測ったキーを打つ。paradisAntigravityAnswerKeys.ts）。その承認の claim（{@link claimAgentChatInteraction}）を取った後に呼ぶ。

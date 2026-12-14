@@ -401,6 +401,41 @@ suite('ParadisAgentChatInput', () => {
 		});
 	});
 
+	test('answers a Claude Code question through the mod when it waits, falls back to keys when it does not, and denies with an instruction only through the mod', async () => {
+		const question = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'どちらの案で進めますか?', toolUseId: 'q1', questionGroup: 'g', options: [{ label: 'Yes' }, { label: 'No' }] };
+		const { input, terminal, source, claims, setView } = setup({ interaction: { kind: 'question', id: 'g', answerVia: 'mod' }, pendingQuestions: [question] });
+		const viaMod: string[] = [];
+		let modResult: 'answered' | 'locked' | 'none' = 'answered';
+		source.answerAgentChatQuestionViaMod = async (_token, id, answers) => { viaMod.push(`${id}:${JSON.stringify(answers)}`); return modResult; };
+		// 画面には何も出ていない（キーを打つ経路なら選択肢を確かめられずに断る）。mod が受け取れば答えられる
+		terminal.screen = '';
+		const answered = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 1 }]);
+		modResult = 'none';
+		terminal.screen = ['どちらの案で進めますか?', '\u276f 1. Yes', '  2. No', 'Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel'].join('\n');
+		const byKeys = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 0 }]);
+		const questionClaims = [...claims];
+		claims.length = 0;
+		const approval = { kind: 'approval' as const, id: 'toolu_b', detail: 'Bash: rm -rf build', answerVia: 'mod' as const, choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }, { id: 'no', label: '拒否', tone: 'deny' as const }] };
+		setView({ interaction: approval });
+		const denyMessages: string[] = [];
+		source.answerAgentChatApproval = async (_token, id, choice, message) => { denyMessages.push(`${id}:${choice}:${message}`); return true; };
+		const denied = await input.answerApproval(1, 't', 'toolu_b', 'no', undefined, 'build は残して');
+		// mod が待っていない承認には、指示を落として Esc で拒否しない
+		setView({ interaction: { ...approval, answerVia: undefined } });
+		const noMod = await input.answerApproval(1, 't', 'toolu_b', 'no', undefined, 'build は残して');
+		assert.deepStrictEqual({ answered, byKeys, viaMod, questionClaims, denied, noMod: noMod !== undefined, denyMessages, approvalClaims: claims, sent: terminal.sent }, {
+			answered: undefined,
+			byKeys: undefined,
+			viaMod: ['g:[{"kind":"option","index":1}]', 'g:[{"kind":"option","index":0}]'],
+			questionClaims: ['claim:question:g', 'release:question:g:true', 'claim:question:g', 'release:question:g:false', 'claim:question:g', 'release:question:g:true'],
+			denied: undefined,
+			noMod: true,
+			denyMessages: ['toolu_b:no:build は残して'],
+			approvalClaims: ['claim:approval:toolu_b', 'release:approval:toolu_b:true'],
+			sent: ['"1"'],
+		});
+	});
+
 	test('answers a question with a preview with its number and Enter, keeps plain questions on the number alone, and refuses "Other" on a preview question', async () => {
 		// Claude Code 2.1.288（tmux で実測）: preview のある質問の数字キーは選ぶだけで確定しない。Enter で確定し、単問は送信、多問は次の質問へ
 		const preview = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'エラーはどう見せますか?', toolUseId: 'q1', questionGroup: 'g', questionIndex: 0, options: [{ label: 'Toast', preview: '# Toast' }, { label: 'Inline', preview: '# Inline' }] };

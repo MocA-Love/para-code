@@ -1713,12 +1713,15 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		return this.agentChat.settleApprovalsOffScreen(token, interactionIds);
 	}
 
-	async answerAgentChatApproval(token: string, interactionId: string, choiceId: string): Promise<boolean> {
+	async answerAgentChatApproval(token: string, interactionId: string, choiceId: string, denyMessage?: string): Promise<boolean> {
 		// 選択肢付きの承認は Codex のペイン専用 app-server から来ていた（それはやめた）。いま答えられるのは、
-		// Claude Code の mod（Claude Mods）が待っている承認の「以後は確認しない」と、Antigravity CLI の許可の hook が
-		// 待っている承認（許可・拒否）だけ（どちらもキーでは渡せない）
+		// Claude Code の mod（Claude Mods）が待っている承認の「以後は確認しない」と指示を添えた拒否、Antigravity CLI の許可の hook が
+		// 待っている承認（許可・拒否）だけ（どれもキーでは渡せない）
 		if (!paradisIsAgentChatToken(token) || typeof interactionId !== 'string') {
 			return false;
+		}
+		if (denyMessage !== undefined) {
+			return typeof denyMessage === 'string' && choiceId === 'no' && this.agentChat.answerDesktopApprovalViaMod(token, interactionId, choiceId, denyMessage);
 		}
 		// 構造化した会話（ペインを持たない子）の許可・計画の確認は、制御の通り道の要求 id へ返す（paradisStructuredAgentRequests.ts）
 		if (paradisStructuredAgentRequests.isStructuredId(interactionId) || paradisStructuredAgentRequests.isPending(token, interactionId)) {
@@ -1728,6 +1731,17 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			return this.agentChat.answerDesktopApprovalViaMod(token, interactionId, choiceId);
 		}
 		return (choiceId === 'yes' || choiceId === 'no') && this.agentChat.answerDesktopAntigravityApproval(token, interactionId, choiceId);
+	}
+
+	/**
+	 * デスクトップのチャット表示の質問の回答を、Claude Code の mod が待っていれば値で渡す。'none' ならキーの経路へ。その質問の
+	 * claim（{@link claimAgentChatInteraction}）を取った後に呼ぶ。
+	 */
+	async answerAgentChatQuestionViaMod(token: string, interactionId: string, answers: unknown): Promise<'answered' | 'locked' | 'none'> {
+		if (!paradisIsAgentChatToken(token) || typeof interactionId !== 'string' || interactionId.length > 500 || !Array.isArray(answers) || answers.length > 20) {
+			return 'none';
+		}
+		return this.agentChat.answerDesktopQuestionViaMod(token, interactionId, answers);
 	}
 
 	async noteAgentChatAntigravityPrompt(token: string, screen: string): Promise<{ readonly id: string; readonly piece: string } | undefined> {

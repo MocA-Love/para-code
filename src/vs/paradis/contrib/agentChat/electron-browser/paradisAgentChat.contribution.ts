@@ -65,6 +65,8 @@ import { ParadisAgentChatActiveTracker, paradisAgentChatActive, paradisAgentChat
 import { IParadisAgentChatHeaderState, ParadisAgentChatHeaderHides, ParadisAgentChatHeaderWatch, paradisAgentChatHeaderState } from '../common/paradisAgentChatHeader.js';
 import { paradisAgentChatAttachDialogOptions, paradisAgentChatAttachPaths } from '../common/paradisAgentChatAttach.js';
 import { paradisParseCodexAsyncReply } from '../../mobileRelay/common/paradisCodexAsyncQuestions.js';
+import { PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT } from '../../mobileRelay/common/paradisAgentApprovalRequest.js';
+import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { ParadisAgentChatDictation } from './paradisAgentChatDictation.js';
 import type { ParadisAgentStatus } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { IParadisAgentStatusStore } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -229,6 +231,7 @@ class ParadisAgentChatController extends Disposable implements IParadisAgentChat
 		@IParadisHumanAskService public readonly humanAsk: IParadisHumanAskService,
 		@IFileDialogService private readonly fileDialogService: IFileDialogService,
 		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
+		@IQuickInputService private readonly quickInputService: IQuickInputService,
 	) {
 		super();
 		this.source = ProxyChannel.toService<IParadisAgentChatSource>(sharedProcessService.getChannel(PARADIS_MOBILE_RELAY_CHANNEL));
@@ -838,8 +841,19 @@ class ParadisAgentChatController extends Disposable implements IParadisAgentChat
 		return this.input.answerQuestions(instanceId, token, group, answers);
 	}
 
-	answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string): Promise<string | undefined> {
-		return this.input.answerApproval(instanceId, token, interactionId, choiceId);
+	answerApproval(instanceId: number, token: string, interactionId: string, choiceId: string, denyMessage?: string): Promise<string | undefined> {
+		return this.input.answerApproval(instanceId, token, interactionId, choiceId, undefined, denyMessage);
+	}
+
+	async askApprovalDenyMessage(): Promise<string | undefined> {
+		const message = await this.quickInputService.input({
+			title: localize('paradisAgentChat.denyWithMessageTitle', "指示して拒否"),
+			placeHolder: localize('paradisAgentChat.denyWithMessagePlaceholder', "代わりにどうしてほしいかを書いてください"),
+			validateInput: async value => value.length > PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT
+				? localize('paradisAgentChat.denyWithMessageTooLong', "{0} 文字までにしてください", PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT)
+				: undefined,
+		});
+		return message !== undefined && message.trim().length > 0 ? message : undefined;
 	}
 
 	answerCodexQuestion(instanceId: number, token: string, callId: string, choices: readonly number[]): Promise<string | undefined> {

@@ -353,6 +353,62 @@ suite('ParadisMobileAgentChat with the Claude Code mod', () => {
 		});
 	}));
 
+	test('answers a question from the PC chat view with values through the mod, and leaves it to the keys when the mod does not wait', () => withHarness(async harness => {
+		const questions = [{ question: '色は？', header: '色', multiSelect: true, options: [{ label: '赤', description: '' }, { label: '緑', description: '' }] }];
+		const registered = await harness.mod('question', { toolUseId: 'toolu_pcq', questions });
+		await harness.mod('event', { events: [{ type: 'row', uuid: 'u-pcq', door: 'response', message: { type: 'assistant', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_pcq', name: 'AskUserQuestion', input: { questions } }] } }] });
+		await waitFor(() => harness.tailer()?.currentInteraction()?.kind === 'question', 'the question card was not shown');
+		// 形の合わない回答（複数選択の問いに 1 つだけ選ぶ形）は mod へ渡さない
+		const misfit = harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_pcq', [{ kind: 'option', index: 0 }]);
+		const waiting = harness.mod('wait', { id: registered.id });
+		const answered = harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_pcq', [{ kind: 'multi', indices: [0, 1] }]);
+		const reply = await waiting;
+		const again = harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_pcq', [{ kind: 'multi', indices: [0] }]);
+		assert.deepStrictEqual({
+			misfit, answered, reply, again,
+			unknown: harness.chat.answerDesktopQuestionViaMod(harness.token, 'toolu_other', [{ kind: 'option', index: 0 }]),
+			keys: harness.actions.filter(action => action.t === 'action/interaction').length,
+		}, {
+			misfit: 'none',
+			answered: 'answered',
+			reply: { state: 'answer', answers: { '色は？': '赤, 緑' } },
+			again: 'locked',
+			unknown: 'none',
+			keys: 0,
+		});
+	}));
+
+	test('denies from the PC chat view with an instruction only through a mod that takes one, and never offers "always" on a plan', () => withHarness(async harness => {
+		const input = { command: 'rm -rf build', description: 'Clean the build' };
+		harness.hook('PreToolUse', { toolName: 'Bash', toolUseId: 'toolu_pcd', toolInput: input });
+		harness.hook('PermissionRequest', { toolName: 'Bash', toolInput: input });
+		await waitFor(() => harness.tailer()?.currentInteraction()?.kind === 'approval', 'the approval card was not shown');
+		const registered = await harness.mod('permission', { toolUseId: 'toolu_pcd', toolName: 'Bash', toolInput: input, suggestions: [], denyMessage: true });
+		await waitFor(() => (harness.tailer()?.currentInteraction() as { readonly answerVia?: string } | null | undefined)?.answerVia === 'mod', 'the approval was not tied to the mod');
+		const refused = [
+			harness.chat.answerDesktopApprovalViaMod(harness.token, 'toolu_pcd', 'yes', 'do something else'),
+			harness.chat.answerDesktopApprovalViaMod(harness.token, 'toolu_pcd', 'no', '   '),
+		];
+		const waiting = harness.mod('wait', { id: registered.id });
+		const denied = harness.chat.answerDesktopApprovalViaMod(harness.token, 'toolu_pcd', 'no', 'build は残して');
+		const reply = await waiting;
+		// 計画の確定は、mod の提案があっても「以後は確認しない」を出さない（mod の allow が届かない）
+		harness.hook('PreToolUse', { toolName: 'ExitPlanMode', toolUseId: 'toolu_pcplan', toolInput: {} });
+		harness.hook('PermissionRequest', { toolName: 'ExitPlanMode', toolInput: {} });
+		await waitFor(() => harness.tailer()?.currentInteraction()?.id === 'toolu_pcplan', 'the plan card was not shown');
+		await harness.mod('permission', { toolUseId: 'toolu_pcplan', toolName: 'ExitPlanMode', toolInput: {}, suggestions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }], denyMessage: true });
+		await waitFor(() => (harness.tailer()?.currentInteraction() as { readonly answerVia?: string } | null | undefined)?.answerVia === 'mod', 'the plan was not tied to the mod');
+		assert.deepStrictEqual({
+			refused, denied, reply,
+			planChoices: harness.tailer()?.currentInteraction()?.choices?.map(choice => choice.id),
+		}, {
+			refused: [false, false],
+			denied: true,
+			reply: { state: 'answer', decision: 'deny', message: paradisApprovalDenyMessage('build は残して') },
+			planChoices: ['yes', 'no'],
+		});
+	}));
+
 	test('answers a question with a preview through the mod with the preview and the notes, and marks the card as answerable by the mod', () => withHarness(async harness => {
 		const questions = [
 			{ question: '見せ方は？', header: '表示', multiSelect: false, options: [{ label: 'トースト', description: '', preview: '# Toast\n+---+' }, { label: 'インライン', description: '', preview: '# Inline' }] },
