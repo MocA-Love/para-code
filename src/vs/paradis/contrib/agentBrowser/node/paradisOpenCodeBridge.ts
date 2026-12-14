@@ -6,7 +6,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'http';
 import { generateUuid } from '../../../../base/common/uuid.js';
-import { paradisRedactToolInputSecrets } from '../common/paradisBrowserPageOps.js';
+import { paradisRedactToolArgumentsText, paradisRedactToolInputSecrets } from '../common/paradisBrowserPageOps.js';
 import type { IParadisOpenCodeMessage } from '../../sessionResume/node/paradisOpenCodeHistory.js';
 
 export interface IParadisOpenCodeRegistration {
@@ -70,7 +70,7 @@ function parseMessageRow(value: unknown): IParadisOpenCodeMessage | undefined {
 		}
 		// 入力は文字列でもオブジェクトでも受ける（オブジェクトは資格情報を伏せてから文字列にする）
 		const rawInput = value!.input;
-		const input = typeof rawInput === 'string' ? rawInput.slice(0, MAX_ROW_TEXT)
+		const input = typeof rawInput === 'string' ? paradisRedactToolArgumentsText(name, rawInput).slice(0, MAX_ROW_TEXT)
 			: rawInput !== null && typeof rawInput === 'object' ? JSON.stringify(paradisRedactToolInputSecrets(name, rawInput)).slice(0, MAX_ROW_TEXT) : undefined;
 		const output = boundedString(value!.output, MAX_ROW_TEXT);
 		const status = boundedString(value!.status, 32);

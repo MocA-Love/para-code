@@ -1438,7 +1438,8 @@ export class ParadisSessionResumeChannel<TContext = string> implements IServerCh
 			case 'agentLaunchProfile': return this.service.launchLedger.profile(args[0], args[1]) as Promise<T>;
 			case 'linkCodexSession': return this.service.linkCodexSession(typeof args[0] === 'string' ? args[0] : '', typeof args[1] === 'string' ? args[1] : undefined) as Promise<T>;
 			case 'preview': return this.service.preview(typeof args[0] === 'string' ? args[0] : '', typeof args[1] === 'string' ? args[1] : undefined) as Promise<T>;
-			case 'search': return this.service.search(clientIdFrom(ctx), typeof args[0] === 'string' ? args[0] : '', Array.isArray(args[1]) ? args[1].filter((value): value is string => typeof value === 'string') : []) as Promise<T>;
+			// 3 つ目は呼び出し元の印（パレット・スマホ）。同じウィンドウの別の呼び出し元の検索を打ち切らないよう、新しいものだけを生かす単位を分ける
+			case 'search': return this.service.search(typeof args[2] === 'string' && /^[a-z-]{1,20}$/.test(args[2]) ? `${clientIdFrom(ctx)}\0${args[2]}` : clientIdFrom(ctx), typeof args[0] === 'string' ? args[0] : '', Array.isArray(args[1]) ? args[1].filter((value): value is string => typeof value === 'string') : []) as Promise<T>;
 			// ブリッジ対応の OpenCode 互換 CLI の名乗りを、このマシン（SSH の接続先なら REH サーバー）で確かめる
 			case 'verifyOpenCodeCli': {
 				const input = args[0] as { pid?: unknown; command?: unknown; databasePath?: unknown } | undefined;

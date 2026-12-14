@@ -184,7 +184,8 @@ export interface IParadisSessionResumeService {
 	list(request: IParadisResumeListRequest): Promise<readonly IParadisResumeSession[]>;
 	preview(catalogId: string, query?: string): Promise<IParadisResumePreview>;
 	details(catalogId: string): Promise<IParadisResumeSessionDetails>;
-	search(query: string, catalogIds: readonly string[]): Promise<readonly IParadisResumeSearchResult[]>;
+	/** `caller` は呼び出し元の印（同じウィンドウの別の呼び出し元の検索を打ち切らないため）。 */
+	search(query: string, catalogIds: readonly string[], caller?: string): Promise<readonly IParadisResumeSearchResult[]>;
 }
 
 /**

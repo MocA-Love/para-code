@@ -202,6 +202,7 @@ function createFixture(): {
 		_programStatusTokens: new Set<string>(),
 		_programStatusTimes: new Map<string, number[]>(),
 		_codexProgramStatusEntries: new Map(),
+		_failedTurnTokens: new Set<string>(),
 		_claudeHookPaneProgramStates: new Map(),
 		_unconfirmedReleaseTokens: new Set<string>(),
 		_unconfirmableTokens: new Set<string>(),
@@ -1813,6 +1814,61 @@ suite('ParadisAgentBrowser authority integration', () => {
 			},
 			hooked: { changed: false, status: 'working' },
 			readingOsc: [],
+		});
+	});
+
+	test('uses the OpenCode OSC 7501 state only where the Para Code plugin reports nothing, and the plugin takes over once it does', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'osc-only' }, { token: 'plugin' }]));
+		const note = (token: string, state: string, kind?: string) => { Reflect.get(fixture.service, '_programStatusTimes').clear(); return fixture.service.notePaneProgramStatus(connection, token, { state, app: 'opencode', ...(kind !== undefined ? { kind } : {}) }); };
+		const status = async (token: string) => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === token)?.status ?? 'idle';
+		const steps: string[] = [];
+		const record = async (step: string, changed: boolean) => { steps.push(`${step}: ${changed ? 'changed' : 'kept'} ${await status('osc-only')}`); };
+		// What OpenCode 2.5.1 wrote (2026-12-14): idle on start, a turn, a turn with a permission, Esc, then exit
+		await record('start', await note('osc-only', 'idle'));
+		await record('turn', await note('osc-only', 'working'));
+		await record('turn ends', await note('osc-only', 'idle'));
+		await record('permission', (await note('osc-only', 'working')) && (await note('osc-only', 'blocked', 'permission')));
+		await record('allowed', await note('osc-only', 'working'));
+		await record('esc', await note('osc-only', 'idle'));
+		await record('exit', await note('osc-only', 'clear'));
+		// The plugin's pane: the OSC working is dropped by the plugin's first hook, and later OSC states change nothing
+		const before = await note('plugin', 'working');
+		await sendHook(fixture.service, 'plugin', 'SessionStart');
+		const afterHook = await status('plugin');
+		const later = await note('plugin', 'blocked', 'permission');
+		const laterIdle = await note('plugin', 'idle');
+		// The plugin reports a failed run as StopFailure: the review looks the same as a finished one, and OpenCode's OSC writes idle for
+		// both, so close-when-done asks for the background work and is told not to close. The next turn clears it
+		await sendHook(fixture.service, 'plugin', 'StopFailure');
+		const failed = await fixture.service.paneBackgroundWork(connection, 'plugin');
+		await sendHook(fixture.service, 'plugin', 'UserPromptSubmit');
+		const nextTurn = await fixture.service.paneBackgroundWork(connection, 'plugin');
+		assert.deepStrictEqual({
+			steps,
+			plugin: { before, afterHook, later, laterIdle, status: await status('plugin') },
+			awaitingUser: Reflect.get(fixture.service, '_awaitingUserTokens').has('osc-only'),
+			pluginAwaitingUser: Reflect.get(fixture.service, '_awaitingUserTokens').has('plugin'),
+			failed,
+			nextTurnFailed: nextTurn.reason === 'turn-failed',
+		}, {
+			steps: [
+				'start: kept idle',
+				'turn: changed working',
+				'turn ends: changed idle',
+				'permission: changed permission',
+				'allowed: changed working',
+				'esc: changed idle',
+				'exit: kept idle',
+			],
+			// The plugin's own hooks set the status (the last one is the UserPromptSubmit of the next turn)
+			plugin: { before: true, afterHook: 'idle', later: false, laterIdle: false, status: 'working' },
+			awaitingUser: true,
+			pluginAwaitingUser: false,
+			failed: { work: 'unknown', reason: 'turn-failed' },
+			nextTurnFailed: false,
 		});
 	});
 

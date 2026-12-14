@@ -209,6 +209,8 @@ export interface IParadisAgentChatGroupOptions {
 	 * 続いたところだけをまとめ、実行中のツールは畳んでも見せる。
 	 */
 	readonly collapseSteps?: boolean;
+	/** サブエージェントの呼び出しをカードにする（返事を地の文にする形）。手順を閉じておかないときも、まとまりに入れない。 */
+	readonly subagentCards?: boolean;
 }
 
 /** サブエージェントを起動する呼び出しか（Claude の Agent / Task。Codex の spawn_agent も Agent に直して届く）。 */
@@ -234,7 +236,7 @@ export function paradisIsFoldableAgentChatItem(item: ParadisAgentChatItem, optio
 			// 手順を閉じておくときは、サブエージェントの呼び出し（Agent / Task）もモバイルと同じく独立した行にする
 			// （何を頼んだかを開かずに見せる。長く動くので「実行中」の 1 行に埋もれさせない）。
 			return item.use?.tool !== 'web_search' && (item.use === undefined || item.use !== options.pendingCodexQuestion)
-				&& !(options.collapseSteps === true && paradisIsSubagentToolItem(item));
+				&& !((options.collapseSteps === true || options.subagentCards === true) && paradisIsSubagentToolItem(item));
 		case 'approval':
 			return !paradisIsPendingApprovalItem(item, options.interaction);
 		default:
@@ -325,7 +327,7 @@ export function paradisFileWritePaths(use: IParadisAgentChatMessage): string[] {
 	const tool = use.tool ?? '';
 	if (tool === 'Edit' || tool === 'MultiEdit' || tool === 'Write' || tool === 'NotebookEdit') {
 		const input = paradisParseToolInput(use.text);
-		const path = nonEmpty(input?.file_path) ?? nonEmpty(input?.notebook_path);
+		const path = nonEmpty(input?.file_path) ?? nonEmpty(input?.notebook_path) ?? truncatedInputPath(use);
 		return path !== undefined ? [path] : [];
 	}
 	if (tool === 'apply_patch' || use.text.includes('*** Begin Patch')) {
@@ -345,8 +347,29 @@ export function paradisFileWritePaths(use: IParadisAgentChatMessage): string[] {
 	return [];
 }
 
-function toolFailed(result: IParadisAgentChatMessage): boolean {
+/** ツールの結果が失敗か（is_error か、エラーらしい本文）。 */
+export function paradisIsFailedToolResult(result: IParadisAgentChatMessage): boolean {
 	return result.isError === true || looksLikeError(result.text);
+}
+
+/**
+ * 中継が長い入力を切り詰めた（JSON として読めない）ときに、頭にあるパスの項目だけを拾う。Claude Code は `file_path` を
+ * 本文より前に書くので、切り詰められても残る。
+ */
+function truncatedInputPath(use: IParadisAgentChatMessage): string | undefined {
+	if (use.truncated !== true) {
+		return undefined;
+	}
+	const value = /"(?:file_path|notebook_path)"\s*:\s*"(?<path>(?:[^"\\]|\\.)*)"/.exec(use.text)?.groups?.path;
+	if (value === undefined) {
+		return undefined;
+	}
+	try {
+		const path: unknown = JSON.parse(`"${value}"`);
+		return nonEmpty(path);
+	} catch {
+		return undefined;
+	}
 }
 
 /** まとまりの見出しを作る。 */
@@ -371,7 +394,7 @@ export function paradisSummarizeAgentChatGroup(items: readonly ParadisAgentChatI
 				// 見出しには名前だけが要る。入力の解析や差分（describeTool / describeMeta）は作らない
 				// （作業中は最後のまとまりの見出しをツールごとに作り直すため）。
 				addOnce(names, item.use !== undefined ? toolLabel(item.use.tool ?? 'tool') : toolResultLabel());
-				const itemFailed = item.result !== undefined && toolFailed(item.result);
+				const itemFailed = item.result !== undefined && paradisIsFailedToolResult(item.result);
 				if (itemFailed) {
 					failed++;
 				}
@@ -475,7 +498,7 @@ function commandArg(input: Record<string, unknown> | undefined, raw: string): st
 
 /** ツールの行の見出しを決める。 */
 export function paradisDescribeAgentChatTool(use: IParadisAgentChatMessage | undefined, result: IParadisAgentChatMessage | undefined): IParadisAgentChatToolSummary {
-	const failed = result !== undefined && toolFailed(result);
+	const failed = result !== undefined && paradisIsFailedToolResult(result);
 	const state: IParadisAgentChatToolSummary['state'] = result === undefined ? 'running' : failed ? 'failed' : 'done';
 	if (use === undefined) {
 		return { label: toolResultLabel(), icon: 'output', arg: oneLine(result?.text ?? ''), state };

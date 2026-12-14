@@ -3335,6 +3335,8 @@ class TranscriptTailer {
 	 */
 	injectApprovalRequest(toolName: string | undefined, toolInput: unknown, toolUseId?: string, desktopOnly = false, waitKey?: string, sameContentLimit = 1, suggestions?: readonly string[],
 		extra?: { readonly agent?: IParadisAgentApprovalAgent; readonly suggestionScope?: ParadisAgentApprovalSuggestionScope; readonly choices?: readonly IParadisAgentApprovalChoice[]; readonly holdMs?: number }): void {
+		// 出口で 1 度伏せる（hook・構造化した会話の Bot・Codex の承認など、どの経路から来ても）
+		toolInput = paradisRedactToolInputSecrets(toolName, toolInput);
 		this.enqueue(async () => {
 			// ここで pendingQuestions を見て注入自体を捨ててはいけない。PermissionRequest hook は
 			// 1プロンプトにつき1回しか来ないため、落とすと承認要求が永久に復元されない。
