@@ -534,7 +534,7 @@ export class ParadisAgentChatInput {
 				}
 				return true;
 			});
-			if (outcome === 'not-ready') {
+			if (outcome === 'not-ready' || outcome === 'blocked') {
 				return localize('paradisAgentChat.errorNotReady', "ターミナルの画面で回答の選択肢を確かめられませんでした。ターミナルで答えてください");
 			}
 			return outcome === 'sent' ? undefined : stopReason;
@@ -583,8 +583,15 @@ export class ParadisAgentChatInput {
 		}
 		// 送るキー（rekey で最初のキーの直前に決め直す。paradisSendAgentInteractionKeys はこの配列から順に送る）
 		const keys = [...parts];
+		// 実際に端末へ送った数（各キーの直前の確かめの後でも、打たずにやめることがある。打っていないのに打った扱いで claim を返さない）
+		const counting = {
+			sendText: async (text: string, shouldExecute: boolean) => {
+				await terminal.sendText(text, shouldExecute);
+				keysSent++;
+			},
+		};
 		try {
-			const outcome = await paradisSendAgentInteractionKeys(terminal, keys, this.keyDelay, {
+			const outcome = await paradisSendAgentInteractionKeys(counting, keys, this.keyDelay, {
 				readScreen: () => terminal.readScreen(),
 				ready,
 				strict: true,
@@ -625,7 +632,6 @@ export class ParadisAgentChatInput {
 					}
 					keys.splice(0, keys.length, ...next);
 				}
-				keysSent++;
 				return true;
 			});
 			if (outcome === 'blocked') {

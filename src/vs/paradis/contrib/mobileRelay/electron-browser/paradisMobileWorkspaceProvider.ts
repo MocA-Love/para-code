@@ -2060,8 +2060,10 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					// 答える相手がまだこの質問だと確かめてから、画面のチェックを見る（打ち直しが別の画面へ落ちないように）
 					const check = questionChecks.find(candidate => candidate.beforePart === keyIndex);
 					if (check !== undefined) {
+						// 書きかけの待ちの画面へ変わったら、チェックを打ち直さない（数字が書きかけに入る）
 						const stillCurrent = async () => this.findAuthoritativePaneInstance(msg.id, msg.token) === instance
-							&& await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId) === 'valid';
+							&& await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId) === 'valid'
+							&& !(draftHold?.(paradisVisibleTerminalText(instance)) ?? false);
 						const confirmed = await this.confirmQuestionChecks(instance, check, msg.delayMs, stillCurrent);
 						if (confirmed === 'stale') {
 							stopped.reason = { code: 'stale-interaction', message: '回答対象の質問または承認要求が変わりました' };

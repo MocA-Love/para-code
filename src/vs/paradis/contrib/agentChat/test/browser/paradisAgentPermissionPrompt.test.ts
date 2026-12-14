@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import type { ITerminalInstance } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
-import { paradisClaudeResumeScreenPrompt, paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsClaudeResumePrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisVisibleTerminalLogicalText } from '../../browser/paradisAgentTuiInput.js';
+import { paradisClaudeResumeScreenPrompt, paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromptRegionShows, paradisClaudeDraftHoldKind, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsClaudeResumePrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisVisibleTerminalLogicalText } from '../../browser/paradisAgentTuiInput.js';
 import { paradisApprovalScreenPiece, paradisCodexApprovalFormShown, paradisCodexApprovalFormShows, paradisParseApprovalOptions, paradisParsePermissionWarning } from '../../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import { CODEX_EXEC_APPROVAL_DETAIL, CODEX_EXEC_APPROVAL_SCREEN, CODEX_MCP_APPROVAL_DETAIL, CODEX_MCP_APPROVAL_SCREEN, CODEX_WORKING_SCREEN } from './paradisCodexPromptScreens.js';
 
@@ -535,6 +535,7 @@ suite('Claude Code 2.1.346 question footers and the unsent-message hold (2026-12
 	const draftBash = ['\u276f q ZZSLOWBASH', '\u23fa Creating a slow marker', '  \u23bf  $ touch zz-slow.txt', RULE, ' Bash command', ' Create a slow marker', '\u254c'.repeat(60), ' touch zz-slow.txt', '\u254c'.repeat(60), ' Do you want to proceed?',
 		'   1. Yes', '   2. Yes, and always allow access to /Users/example/work from this project', '   3. Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you', '   4. No',
 		'  Send or clear your message to answer \u00b7 ctrl+s to stash', RULE, '\u276f draft text here', RULE, '  \u23f8 manual mode on'].join('\n');
+	// ここから下は実画面を組み替えた合成の画面（実画面の記録は 120 桁・1 行の書きかけだけ）
 	// 書きかけが 14 行（操作説明が下端の 14 行より上へ押し出される）。書きかけは数字で始まってもよい
 	const longDraft = draftQuestion.replace('\u276f draft text here', ['\u276f 1. first line', ...Array.from({ length: 13 }, (_, index) => `  line ${index + 2}`)].join('\n'));
 	// 会話の本文に同じ文が出ているだけ（入力欄は空）
@@ -549,12 +550,19 @@ suite('Claude Code 2.1.346 question footers and the unsent-message hold (2026-12
 		);
 	});
 
+	// 狭いペインで操作説明が 3 行に折り返す・bash モードの書きかけ・1 行目が空の書きかけ
+	const narrow = draftQuestion.replace('  Send or clear your message to answer \u00b7 ctrl+s to stash', '  Send or clear your\n  message to answer \u00b7\n  ctrl+s to stash');
+	const bashMode = draftBash.replace('\u276f draft text here', '! git status');
+	const emptyFirstLine = draftQuestion.replace('\u276f draft text here', '\u276f \n  second line');
+
 	test('finds the hold for an unsent message only with the rule and a filled prompt box under it', () => {
 		assert.deepStrictEqual({
-			hold: [draftQuestion, draftBash, longDraft, quoted, idle, single, draft337].map(paradisScreenShowsClaudeDraftHold),
+			hold: [draftQuestion, draftBash, longDraft, narrow, bashMode, emptyFirstLine, quoted, idle, single, draft337].map(paradisScreenShowsClaudeDraftHold),
+			kind: [draftQuestion, draftBash, longDraft, bashMode, idle].map(paradisClaudeDraftHoldKind),
 			permission: paradisScreenShowsPermissionPrompt(draftBash),
 		}, {
-			hold: [true, true, true, false, false, false, false],
+			hold: [true, true, true, true, true, true, false, false, false, false],
+			kind: ['question', 'permission', 'question', 'permission', undefined],
 			permission: false,
 		});
 	});

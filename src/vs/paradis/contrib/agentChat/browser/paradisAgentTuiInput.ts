@@ -320,13 +320,13 @@ export function paradisScreenShowsClaudeYesNoPlanPrompt(screen: string): boolean
  * `ctrl+y` に `select:accept` を割り当てると、質問の操作説明が `ctrl+y to select · Tab/Arrow keys to navigate · Esc to cancel` に
  * なり、`entertoselect` では見落とした（見落とすと、チャットの文を質問のメニューへ流し、チャット表示からの回答は選択肢を確かめられずに断る）。
  * 番号のキーは割り当てを変えても効く（同じ画面で `1`・`2` が次の質問へ進んだ）。
+ *
+ * Claude Code 2.1.346 の実画面（2026-12-14、キー送りの台）では、操作説明の並びが変わった。どちらの順も受け、キーの名前は見ない。
+ * - 単一選択・多問: `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`（`entertoselect` で当たる）
+ * - 割り当てを変えた単一選択: `↑/↓ to navigate · ←/→ to switch · ctrl+y to select · esc to cancel`（select が navigate の後になった）
+ * - 複数選択: `↑/↓ to navigate · space to toggle · esc to cancel`（確定の文言が無い。2.1.337 は `Enter to select · ↑/↓ to navigate`）
  */
 const CLAUDE_SELECT_FOOTER = /to(?:select|toggle)\u00b7.{1,60}tonavigate|tonavigate\u00b7.{0,60}to(?:select|toggle)(?:\u00b7|$)/;
-// Claude Code 2.1.346 の実画面（2026-12-14、キー送りの台）では、操作説明の並びが変わった。
-// - 単一選択・多問: `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`（`entertoselect` で当たる）
-// - 割り当てを変えた単一選択: `↑/↓ to navigate · ←/→ to switch · ctrl+y to select · esc to cancel`（select が navigate の後になった）
-// - 複数選択: `↑/↓ to navigate · space to toggle · esc to cancel`（確定の文言が無い。2.1.337 は `Enter to select · ↑/↓ to navigate`）
-// どちらの順も受け、キーの名前は見ない。
 
 /**
  * 「その他」の行に文を打っている間の操作説明（2.1.346 の実画面: `↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel`）。
@@ -348,8 +348,33 @@ export function paradisScreenShowsQuestionPrompt(screen: string): boolean {
  * 書きかけごと発言として送られる。退避のキーの名前は見ない。
  */
 const CLAUDE_DRAFT_HOLD_MARKER = 'sendorclearyourmessagetoanswer';
-/** 書きかけの入力欄の行（`❯ draft text here`。番号の選択肢の行も含めてよい。書きかけが数字で始まることがある）。 */
-const DRAFT_INPUT_LINE = /^\s*\u276F\s*\S/;
+/**
+ * 書きかけの入力欄の行の頭（`❯ draft text here`。bash モードは `!`）。書きかけは数字で始まることも、1 行目が空のこともある。
+ */
+const DRAFT_INPUT_LINE = /^\s*[\u276F!]/;
+/** 操作説明の文言が狭いペインで折り返す行数の上限。 */
+const DRAFT_HOLD_FOOTER_SPAN_LINES = 4;
+/** 操作説明から上へ、許可の確認の見出しを探す行数（Claude Code の確認は横線から見出しまで十数行）。 */
+const DRAFT_HOLD_HEADING_LINES = 24;
+
+/** 下書き待ちの操作説明の行（{@link CLAUDE_DRAFT_HOLD_MARKER}）。入力欄が後ろに続かなければ -1。 */
+function claudeDraftHoldFooterIndex(screen: string): { readonly lines: readonly string[]; readonly index: number } {
+	const lines = screenLines(screen);
+	for (let index = lines.length - 1; index >= 0; index--) {
+		const from = Math.max(0, index - DRAFT_HOLD_FOOTER_SPAN_LINES + 1);
+		if (!compact(lines.slice(from, index + 1).join('')).includes(CLAUDE_DRAFT_HOLD_MARKER) || compact(lines.slice(from, index).join('')).includes(CLAUDE_DRAFT_HOLD_MARKER)) {
+			continue;
+		}
+		const after = lines.slice(index + 1);
+		const rule = after.findIndex(line => HORIZONTAL_RULE_LINE.test(line));
+		const input = after[rule + 1] ?? '';
+		// 入力欄に中身がある（1 行目が空なら次の行に中身がある）。空の入力欄の上に本文の引用があるだけの画面は当てない
+		const filled = DRAFT_INPUT_LINE.test(input)
+			&& (input.replace(/^\s*[\u276F!]/, '').trim().length > 0 || ((after[rule + 2] ?? '').trim().length > 0 && !HORIZONTAL_RULE_LINE.test(after[rule + 2] ?? '')));
+		return { lines, index: rule >= 0 && filled ? index : -1 };
+	}
+	return { lines, index: -1 };
+}
 
 /**
  * 画面に、入力欄の書きかけのために Claude Code が質問・許可の回答を止めている画面が出ているか。
@@ -359,17 +384,20 @@ const DRAFT_INPUT_LINE = /^\s*\u276F\s*\S/;
  * この画面にはキーを打たない（打つと書きかけにつながる）。送信の門では確認の画面として数える。
  */
 export function paradisScreenShowsClaudeDraftHold(screen: string): boolean {
-	const lines = screenLines(screen);
-	for (let index = lines.length - 1; index >= 0; index--) {
-		const from = Math.max(0, index - 1);
-		if (!compact(lines.slice(from, index + 1).join('')).includes(CLAUDE_DRAFT_HOLD_MARKER) || compact(lines.slice(from, index).join('')).includes(CLAUDE_DRAFT_HOLD_MARKER)) {
-			continue;
-		}
-		const after = lines.slice(index + 1);
-		const rule = after.findIndex(line => HORIZONTAL_RULE_LINE.test(line));
-		return rule >= 0 && DRAFT_INPUT_LINE.test(after[rule + 1] ?? '');
+	return claudeDraftHoldFooterIndex(screen).index >= 0;
+}
+
+/**
+ * 書きかけのために止まっている確認（{@link paradisScreenShowsClaudeDraftHold}）の種類。操作説明より上に許可の確認の見出しが
+ * あれば 'permission'、無ければ 'question'。止まっていなければ undefined。
+ */
+export function paradisClaudeDraftHoldKind(screen: string): 'permission' | 'question' | undefined {
+	const { lines, index } = claudeDraftHoldFooterIndex(screen);
+	if (index < 0) {
+		return undefined;
 	}
-	return false;
+	const above = compact(lines.slice(Math.max(0, index - DRAFT_HOLD_HEADING_LINES), index).join(''));
+	return PERMISSION_PROMPT_MARKERS.some(marker => above.includes(marker)) ? 'permission' : 'question';
 }
 
 /**
@@ -494,7 +522,7 @@ export interface IParadisAgentTuiReadyOptions {
 }
 
 /**
- * 打鍵を流し始めてよい状態になるまで待つ。流してよければ true。
+ * 打鍵を流し始めてよい状態になるまで待つ。流してよければ 'ready'、流さないなら 'not-ready'、打たずにやめる画面なら 'blocked'。
  *
  * TUI は「質問を描く」のと「選択肢リストがキーボードフォーカスを取る」のが同時ではない。
  * その隙間に届いたキーは**入力欄へ吸われて消える**（Claude Code 2.1.223 で実測。待たずに
@@ -504,7 +532,7 @@ export interface IParadisAgentTuiReadyOptions {
  * 目印は質問自身の選択肢ラベル（paradisQuestionReadyMarker）。TUI のフッタ文言に
  * 頼ると、表示が変わったときに黙って壊れる。
  */
-export async function paradisWaitForAgentInteractionTarget(options: IParadisAgentTuiReadyOptions, partCount: number): Promise<boolean | 'blocked'> {
+export async function paradisWaitForAgentInteractionTarget(options: IParadisAgentTuiReadyOptions, partCount: number): Promise<'ready' | 'not-ready' | 'blocked'> {
 	const startedAt = Date.now();
 	const settle = () => new Promise<void>(resolve => setTimeout(resolve, INTERACTION_READY_SETTLE_MS));
 	// この待ちが効いているかは本番でしか分からない。目印を見つけられたのか、時間切れだったのか、
@@ -532,13 +560,13 @@ export async function paradisWaitForAgentInteractionTarget(options: IParadisAgen
 	if (ready === undefined) {
 		record('no-marker');
 		if (options.strict) {
-			return false;
+			return 'not-ready';
 		}
 		// 目印を作れない回答（承認など）は、少なくとも先頭を0msで叩かない。
 		// 承認の「はい」は `1` に続けて Enter を送るので、先頭が入力欄へ吸われると
 		// **Enterがその `1` をエージェントへのメッセージとして送信してしまう**。
 		await settle();
-		return true;
+		return 'ready';
 	}
 	const matches = typeof ready === 'string' ? (screen: string) => paradisScreenShowsMarker(screen, ready) : ready;
 	const deadline = startedAt + (options.timeoutMs ?? INTERACTION_READY_TIMEOUT_MS);
@@ -552,18 +580,18 @@ export async function paradisWaitForAgentInteractionTarget(options: IParadisAgen
 			// 描かれてからフォーカスが移るまでのわずかな隙間を越えるための一拍。
 			await settle();
 			record('marker-seen');
-			return true;
+			return 'ready';
 		}
 		await new Promise<void>(resolve => setTimeout(resolve, INTERACTION_READY_POLL_MS));
 	}
 	record('timed-out');
 	if (options.strict) {
-		return false;
+		return 'not-ready';
 	}
 	// 目印が見つからないまま時間切れ。モバイルではそのまま流す（画面の読み取りに失敗して回答できなく
 	// なる方が悪い）。
 	await settle();
-	return true;
+	return 'ready';
 }
 
 /**
@@ -588,11 +616,8 @@ export async function paradisSendAgentInteractionKeys(
 	// 移す前に届いたキーは、リストではなく入力欄へ吸われて消える（Claude Code 2.1.223 で
 	// 実測）。キー列が1つだけの回答は、これを落とすと拾い直す機会が無い。
 	const ready = await paradisWaitForAgentInteractionTarget(readyOptions, parts.length);
-	if (ready === 'blocked') {
-		return 'blocked';
-	}
-	if (!ready) {
-		return 'not-ready';
+	if (ready !== 'ready') {
+		return ready;
 	}
 	for (let index = 0; index < parts.length; index++) {
 		if (index > 0) {

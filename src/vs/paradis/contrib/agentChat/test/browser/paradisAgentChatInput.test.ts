@@ -408,7 +408,7 @@ suite('ParadisAgentChatInput', () => {
 		const multiScreen = ['  Which toppings do you want?', '  \u276f 1. [ ] Nuts', '    2. [ ] Honey', '    3. [ ] Mint', '    4. [ ] Type something else', '       Submit', '  \u2191/\u2193 to navigate \u00b7 space to toggle \u00b7 esc to cancel'].join('\n');
 		terminal.screen = multiScreen;
 		const multiAnswer = await input.answerQuestions(1, 't', 'g', [{ kind: 'multi', indices: [0] }]);
-		const multiSent = terminal.sent.length > 0;
+		const multiSent = [...terminal.sent];
 		terminal.sent.length = 0;
 		const single = { rev: 0, role: 'assistant' as const, kind: 'question' as const, text: 'Which fruit do you want?', toolUseId: 'q2', questionGroup: 'g', options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Cherry' }] };
 		setView({ pendingQuestions: [single] });
@@ -426,19 +426,39 @@ suite('ParadisAgentChatInput', () => {
 		const heldDeny = await input.answerApproval(1, 't', 'approval:e:0', 'no');
 		setView({ interaction: null });
 		const heldSend = await input.sendMessage(1, 't', 'next');
+		const heldClaims = [...claims];
+		// 打つ前の確かめの後で書きかけの待ちに変わる: 目印を待つ間（2 回目の読み取りから）と、最初のキーの直前（4 回目から）
+		setView({ interaction: { kind: 'question', id: 'g' }, pendingQuestions: [single] });
+		const questionScreen = ['  Which fruit do you want?', '  \u276f 1. Apple', '    2. Banana', '    3. Cherry', '  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 enter to select \u00b7 esc to cancel'].join('\n');
+		const heldScreen = terminal.screen.replace(' Bash command\n touch zz-slow.txt\n Do you want to proceed?', '  Which fruit do you want?');
+		const lateHold = async (from: number) => {
+			let reads = 0;
+			terminal.readScreen = () => ++reads >= from ? heldScreen : questionScreen;
+			claims.length = 0;
+			const reason = await input.answerQuestions(1, 't', 'g', [{ kind: 'option', index: 1 }]);
+			return { held: reason?.includes('書きかけ'), claims: [...claims] };
+		};
+		const duringWait = await lateHold(2);
+		const beforeKey = await lateHold(4);
 		assert.deepStrictEqual({
 			multiAnswer, multiSent, remapped, remappedSent,
 			held: [heldQuestion, heldApproval, heldDeny, heldSend].map(reason => reason?.includes('書きかけ')),
 			heldSent: terminal.sent,
-			heldClaims: claims,
+			heldClaims,
+			duringWait,
+			beforeKey,
 		}, {
 			multiAnswer: undefined,
-			multiSent: true,
+			// 1 で Nuts を付け、下矢印 4 つで送信の行へ降りて Enter、確認の画面を Enter
+			multiSent: ['"1"', '"\\u001b[B"', '"\\u001b[B"', '"\\u001b[B"', '"\\u001b[B"', '"\\r"', '"\\r"'],
 			remapped: undefined,
 			remappedSent: ['"2"'],
 			held: [true, true, true, true],
 			heldSent: [],
 			heldClaims: [],
+			// claim は返すが、打っていないので「送った」扱いにしない
+			duringWait: { held: true, claims: ['claim:question:g', 'release:question:g:false'] },
+			beforeKey: { held: true, claims: ['claim:question:g', 'release:question:g:false'] },
 		});
 	});
 
