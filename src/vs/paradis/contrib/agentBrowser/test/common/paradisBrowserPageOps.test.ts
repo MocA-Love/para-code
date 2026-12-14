@@ -265,4 +265,26 @@ suite('paradisBrowserPageOps', () => {
 			'const password = "not a call";',
 		]);
 	});
+
+	test('credential passwords are hidden in para CLI commands and unusual script forms, while file edits and unrelated inputs keep the same object', () => {
+		const unrelated = { command: 'ls', password: 'kept' };
+		const edit = { file_path: '/repo/a.md', old_string: 'set_http_credentials({ password: "x" })', new_string: 'y' };
+		assert.deepStrictEqual([
+			paradisRedactToolInputSecrets('Bash', { command: 'para browser set-http-credentials --origin https://e.com --username u --password s3' }),
+			paradisRedactToolInputSecrets('Bash', { command: 'para browser set-http-credentials --password=s3' }),
+			paradisRedactToolInputSecrets('Bash', { command: 'para browser set_http_credentials --json "{\\"password\\":\\"s3\\"}"' }),
+			paradisRedactToolArgumentsText('exec', 'const password = "s3"; await tools.set_http_credentials({ origin, password });'),
+			paradisRedactToolArgumentsText('exec', 'await tools.set_http_credentials({ password: "s3'),
+			paradisRedactToolInputSecrets('Bash', unrelated) === unrelated,
+			paradisRedactToolInputSecrets('Edit', edit) === edit,
+		], [
+			{ command: 'para browser set-http-credentials --origin https://e.com --username u --password "[hidden]"' },
+			{ command: 'para browser set-http-credentials --password="[hidden]"' },
+			{ command: 'para browser set_http_credentials --json "{\\"password\\":\\"[hidden]\\"}"' },
+			'[hidden]',
+			'await tools.set_http_credentials({ password: "[hidden]"',
+			true,
+			true,
+		]);
+	});
 });

@@ -1019,39 +1019,75 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 
 /** 別のツールを呼ぶ包みのツール（Antigravity CLI の MCP の呼び出し `call_mcp_tool`。`ToolName` と `Arguments` を持つ）。 */
 const PARADIS_TOOL_CALL_WRAPPER = /(?:^|[_./:-])call_mcp_tool$/;
-/** 資格情報を引数に持つツールの名前が中に書かれているか（Codex の `exec` のスクリプトの `tools.…set_http_credentials(…)` など）。 */
-const PARADIS_SECRET_BEARING_MENTION = /set_http_credentials/;
-/** スクリプトや文の中の `password: "…"` / `"password": '…'` の値。 */
-const PARADIS_PASSWORD_LITERAL = /(["'`]?\bpassword["'`]?\s*:\s*)(["'`])(?:(?!\2)[^\\]|\\.)*\2/g;
+/**
+ * 資格情報を引数に持つツールの名前が中に書かれているか。Codex の `exec` のスクリプトの `tools.…set_http_credentials(…)` と、
+ * `para browser set-http-credentials --password …`（CLI はハイフンでつなぐ）。
+ */
+const PARADIS_SECRET_BEARING_MENTION = /set[_-]http[_-]credentials/;
+/** ファイルの中身を書くツール。中身に名前が書かれていても呼び出しではないので伏せない（許可のカードと実際の変更をずらさない）。 */
+const PARADIS_FILE_CONTENT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'edit', 'write', 'multiedit', 'edit_file', 'write_file', 'apply_patch']);
+/** 文の中の `password: "…"`・`password="…"`・`\"password\":\"…\"`（エスケープされた JSON）の値。閉じていない値も末尾まで。 */
+const PARADIS_PASSWORD_LITERAL = /((?:\\?["'`])?\bpassword(?:\\?["'`])?\s*[:=]\s*)(\\?["'`])(?:(?!\2)[^\\]|\\.)*?(?:\2|$)/g;
+/** CLI の `--password value` / `--password=value`。 */
+const PARADIS_PASSWORD_FLAG = /(--password(?:=|\s+))(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g;
+/** 伏せた後の印（これを除いても password が残れば、伏せきれていない）。 */
+const PARADIS_MASKED_PASSWORD = /(?:--password(?:=|\s+)|(?:\\?["'`])?\bpassword(?:\\?["'`])?\s*[:=]\s*)\\?"\[hidden\]\\?"/g;
 
 function hidePassword(input: Record<string, unknown>): Record<string, unknown> {
 	return input.password === undefined ? input : { ...input, password: PARADIS_HIDDEN_SECRET };
 }
 
-/** 文の中の password の値を伏せる。変わらなければ同じ文を返す。 */
+/**
+ * 文の中の password の値を伏せる。変わらなければ同じ文を返す。伏せた後にも password が残る（省略記法の `{ password }`、
+ * 変数渡しの `password: pw` など、値を見分けられない書き方）なら、文全体を伏せる。
+ */
 function hidePasswordLiterals(text: string): string {
-	return text.replace(PARADIS_PASSWORD_LITERAL, (_match, head: string) => `${head}"${PARADIS_HIDDEN_SECRET}"`);
+	if (!/password/i.test(text)) {
+		return text;
+	}
+	const masked = text
+		.replace(PARADIS_PASSWORD_LITERAL, (_match, head: string, quote: string) => `${head}${quote.startsWith('\\') ? '\\"' : '"'}${PARADIS_HIDDEN_SECRET}${quote.startsWith('\\') ? '\\"' : '"'}`)
+		.replace(PARADIS_PASSWORD_FLAG, (_match, head: string) => `${head}"${PARADIS_HIDDEN_SECRET}"`);
+	return /password/i.test(masked.replace(PARADIS_MASKED_PASSWORD, '')) ? PARADIS_HIDDEN_SECRET : masked;
+}
+
+/** 値の中に資格情報のツールの名前が書かれているか（文字列を作らずにたどる）。 */
+function mentionsSecretBearingTool(value: unknown, depth: number): boolean {
+	if (typeof value === 'string') {
+		return PARADIS_SECRET_BEARING_MENTION.test(value);
+	}
+	if (depth >= 32 || typeof value !== 'object' || value === null) {
+		return false;
+	}
+	return Object.entries(value).some(([key, item]) => PARADIS_SECRET_BEARING_MENTION.test(key) || mentionsSecretBearingTool(item, depth + 1));
 }
 
 /**
  * 資格情報の名前が中に書かれている入力（スクリプトを渡すツールなど）から、password の項目と、文の中の password の値を
- * 伏せる。深さは 8 まで。
+ * 伏せる。変わらなければ同じ物を返す。深すぎる値は丸ごと伏せる。
  */
 function hideMentionedPasswords(value: unknown, depth: number): unknown {
 	if (typeof value === 'string') {
 		return hidePasswordLiterals(value);
 	}
-	if (depth >= 8 || typeof value !== 'object' || value === null) {
+	if (typeof value !== 'object' || value === null) {
 		return value;
 	}
-	if (Array.isArray(value)) {
-		return value.map(item => hideMentionedPasswords(item, depth + 1));
+	if (depth >= 32) {
+		return PARADIS_HIDDEN_SECRET;
 	}
+	if (Array.isArray(value)) {
+		const items = value.map(item => hideMentionedPasswords(item, depth + 1));
+		return items.every((item, index) => item === value[index]) ? value : items;
+	}
+	let changed = false;
 	const out: Record<string, unknown> = {};
 	for (const [key, item] of Object.entries(value)) {
-		out[key] = key === 'password' && item !== undefined ? PARADIS_HIDDEN_SECRET : hideMentionedPasswords(item, depth + 1);
+		const next = key === 'password' && item !== undefined ? PARADIS_HIDDEN_SECRET : hideMentionedPasswords(item, depth + 1);
+		changed ||= next !== item;
+		Object.defineProperty(out, key, { value: next, enumerable: true, writable: true, configurable: true });
 	}
-	return out;
+	return changed ? out : value;
 }
 
 /**
@@ -1064,7 +1100,7 @@ function hideMentionedPasswords(value: unknown, depth: number): unknown {
  */
 export function paradisRedactToolInputSecrets(toolName: unknown, input: unknown): unknown {
 	if (typeof toolName === 'string' && PARADIS_SECRET_BEARING_TOOL.test(toolName)) {
-		return isObjectRecord(input) ? hidePassword(input) : input;
+		return isObjectRecord(input) ? hidePassword(input) : typeof input === 'string' ? paradisRedactToolArgumentsText(toolName, input) : input;
 	}
 	if (typeof toolName === 'string' && PARADIS_TOOL_CALL_WRAPPER.test(toolName) && isObjectRecord(input) && typeof input.ToolName === 'string' && PARADIS_SECRET_BEARING_TOOL.test(input.ToolName)) {
 		const args = input.Arguments;
@@ -1076,19 +1112,16 @@ export function paradisRedactToolInputSecrets(toolName: unknown, input: unknown)
 		}
 		return input;
 	}
-	let mentioned = false;
-	try {
-		mentioned = input !== undefined && PARADIS_SECRET_BEARING_MENTION.test(JSON.stringify(input) ?? '');
-	} catch {
-		mentioned = false;
+	if (typeof toolName === 'string' && PARADIS_FILE_CONTENT_TOOLS.has(toolName)) {
+		return input;
 	}
-	return mentioned ? hideMentionedPasswords(input, 0) : input;
+	return mentionsSecretBearingTool(input, 0) ? hideMentionedPasswords(input, 0) : input;
 }
 
 /** JSON 文字列のツールの引数（Codex の function_call など）から資格情報を伏せる。資格情報のツールで読めなければ全体を伏せる。 */
 export function paradisRedactToolArgumentsText(toolName: unknown, argumentsText: string): string {
 	const bearing = typeof toolName === 'string' && PARADIS_SECRET_BEARING_TOOL.test(toolName);
-	if (!bearing && !PARADIS_SECRET_BEARING_MENTION.test(argumentsText)) {
+	if (!bearing && (!PARADIS_SECRET_BEARING_MENTION.test(argumentsText) || (typeof toolName === 'string' && PARADIS_FILE_CONTENT_TOOLS.has(toolName)))) {
 		return argumentsText;
 	}
 	let parsed: unknown;
