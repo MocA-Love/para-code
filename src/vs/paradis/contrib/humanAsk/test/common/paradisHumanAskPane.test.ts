@@ -126,6 +126,8 @@ suite('Paradis human ask: pane asks', () => {
 			pressable(paradisHumanAskPaneInput(state(APPROVAL, { agent: 'opencode' }), LABEL)),
 			// Antigravity CLI は選択肢と許可・拒否だけ（自分で書く答えは渡せない）
 			pressable(paradisHumanAskPaneInput(state({ kind: 'question', id: 'g1' }, { agent: 'antigravity', questions: [question(0, 'どれ?', ['A', 'B'])] }), LABEL)),
+			pressable(paradisHumanAskPaneInput(state({ ...APPROVAL, request: { tool: 'run_command', kind: 'bash', command: 'npm test' } }, { agent: 'antigravity' }), LABEL)),
+			// 画面で照らす一片の取れない Antigravity CLI の許可は押させない
 			pressable(paradisHumanAskPaneInput(state(APPROVAL, { agent: 'antigravity' }), LABEL)),
 			// 台帳の上限（選択肢 8 つ）を超える質問は、切らずに「ペインへ移動」だけにする
 			pressable(paradisHumanAskPaneInput(state({ kind: 'question', id: 'g1' }, { questions: [question(0, 'どれ?', ['1', '2', '3', '4', '5', '6', '7', '8', '9'])] }), LABEL)),
@@ -141,6 +143,7 @@ suite('Paradis human ask: pane asks', () => {
 			'permission questions=[] actions=[]',
 			'question questions=[2] actions=[]',
 			'permission questions=[] actions=[yes,no]',
+			'permission questions=[] actions=[]',
 			'question questions=[] actions=[]',
 			'question questions=[2] actions=[]',
 		]);

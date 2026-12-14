@@ -13,8 +13,9 @@
 // 求めうるツールの最後の呼び出しの対象（コマンド・ファイル名）が画面のその許可に出ているときだけカードを作る
 // （ParadisMobileAgentChat.noteDesktopAntigravityPrompt）。カードの答えは画面へのキー（許可は `1`、拒否は Esc）。
 //
-// agy は Esc で拒否しても hook を出さないので、カードを作ったペインで許可の画面が消えたのを 2 回続けて見たら、表の承認に
-// 答えた印を付ける（settleAgentChatApprovalsOffScreen）。
+// agy は Esc で拒否しても hook を出さないので、カードを作ったペインでその許可の画面が消えたのを 2 回続けて見たとき・ペインが
+// 許可待ちでも作業中でもなくなったとき・次の許可のカードを作ったときに、表の承認に答えた印を付ける（settleAgentChatApprovalsOffScreen）。
+// shared process も、次の発言とターンの終わりで、画面から作ったカードに印を付ける。
 
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -34,14 +35,16 @@ import { paradisTerminalRunsAntigravity } from '../../agentIde/browser/paradisAg
 
 /** 許可の画面が消えたと見なすまでに、続けて見る回数。 */
 const GONE_CHECKS = 2;
+/** shared process へ渡す画面の下端の行数。 */
+const PROMPT_LINES = 40;
 
 class ParadisAntigravityPromptCardContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'paradis.antigravityPromptCard';
 
 	private readonly source: IParadisAgentChatSource;
-	/** カードを作ったペイン（token → その承認の id と、許可の画面が見えなかった回数）。 */
-	private readonly carded = new Map<string, { readonly id: string; misses: number }>();
+	/** カードを作ったペイン（token → その承認の id・画面で照らす一片と、その許可の画面が見えなかった回数）。 */
+	private readonly carded = new Map<string, { readonly id: string; readonly piece: string; misses: number }>();
 	private checking = false;
 
 	constructor(
@@ -78,34 +81,46 @@ class ParadisAntigravityPromptCardContribution extends Disposable implements IWo
 			return instance !== undefined && !instance.isDisposed && (instance.processName.trim() === 'agy' || paradisTerminalRunsAntigravity(instance)) ? [{ token: pane.token, instance }] : [];
 		});
 		const seen = new Set(panes.map(pane => pane.token));
-		for (const token of [...this.carded.keys()]) {
+		for (const [token, carded] of [...this.carded]) {
 			if (!seen.has(token)) {
+				// 許可待ちでも作業中でもなくなった（Esc で拒否してターンが止まった等）
 				this.carded.delete(token);
+				await this.settle(token, carded.id);
 			}
 		}
 		for (const { token, instance } of panes) {
 			const screen = paradisVisibleTerminalText(instance);
-			if (paradisAntigravityPermissionPromptShows(screen)) {
-				const id = await this.source.noteAgentChatAntigravityPrompt?.(token, screen).catch(() => undefined);
-				const carded = this.carded.get(token);
-				if (typeof id === 'string') {
-					this.carded.set(token, { id, misses: 0 });
-				} else if (carded !== undefined) {
-					carded.misses = 0;
-				}
-				continue;
+			if (screen.trim().length === 0) {
+				continue; // 画面を読めない（描かれる前・待避中）。消えたとは数えない
 			}
 			const carded = this.carded.get(token);
-			if (carded === undefined) {
+			if (carded !== undefined && paradisAntigravityPermissionPromptShows(screen, carded.piece)) {
+				carded.misses = 0;
 				continue;
 			}
-			if (++carded.misses < GONE_CHECKS) {
+			if (paradisAntigravityPermissionPromptShows(screen)) {
+				// 下端だけを渡す（許可の画面は常に最下部に出る）
+				const created = await this.source.noteAgentChatAntigravityPrompt?.(token, screen.split('\n').slice(-PROMPT_LINES).join('\n')).catch(() => undefined);
+				if (created !== undefined && typeof created.id === 'string' && typeof created.piece === 'string') {
+					if (carded !== undefined) {
+						// 前のカードの許可の画面はもう出ていない（端末で答えた後に次の許可が出た）
+						await this.settle(token, carded.id);
+					}
+					this.carded.set(token, { id: created.id, piece: created.piece, misses: 0 });
+					continue;
+				}
+			}
+			if (carded === undefined || ++carded.misses < GONE_CHECKS) {
 				continue;
 			}
 			// 端末で答えた（Esc の拒否は hook が来ない）。その承認に答えた印を付ける（答え済みなら何も変わらない）
 			this.carded.delete(token);
-			await this.source.settleAgentChatApprovalsOffScreen?.(token, [carded.id]).catch(error => this.logService.warn('[paradisAntigravityPromptCard] could not settle the approval answered in the terminal', error));
+			await this.settle(token, carded.id);
 		}
+	}
+
+	private async settle(token: string, id: string): Promise<void> {
+		await this.source.settleAgentChatApprovalsOffScreen?.(token, [id]).catch(error => this.logService.warn('[paradisAntigravityPromptCard] could not settle the approval answered in the terminal', error));
 	}
 }
 

@@ -19,6 +19,7 @@ import { IParadisAgentChatMessage, IParadisAgentInteraction, paradisAgentQuestio
 import { paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
 import type { IParadisAgentApprovalRequest } from '../../mobileRelay/common/paradisAgentApprovalRequest.js';
 import type { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
+import { paradisAntigravityApprovalPiece } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
 import { IParadisHumanAskInput, ParadisHumanAskAnswer, paradisSanitizeHumanAskInput } from './paradisHumanAsk.js';
 
 export const PARADIS_HUMAN_ASK_PANES_CHANNEL = 'paradisHumanAskPanes';
@@ -122,8 +123,9 @@ export function paradisHumanAskPaneInput(state: IParadisHumanAskPaneState, label
 		return paradisSanitizeHumanAskInput({ ...input, questions: [], ...(preface.length > 0 ? { preface } : {}) });
 	}
 	const mcpOnCodex = state.agent === 'codex' && (interaction.request?.mcpServer !== undefined || interaction.request?.tool.startsWith('mcp__') === true);
-	// Antigravity CLI の許可は、hook が待っていれば hook へ、待っていなければ画面へのキーで答える（PC のチャット欄の経路。ParadisAgentChatInput）
-	const pressable = (routeHasKeys(descriptor?.answerApproval) || state.agent === 'antigravity') && !state.personOnly && interaction.answerOn !== 'pc' && interaction.readOnly !== true
+	// Antigravity CLI の許可は、hook が待っていれば hook へ、待っていなければ画面へのキーで答える（PC のチャット欄の経路。ParadisAgentChatInput）。
+	// 画面で照らす一片の取れない許可（MCP のツールなど）は、許可を押しても agy の画面が残るので押させない
+	const pressable = (routeHasKeys(descriptor?.answerApproval) || (state.agent === 'antigravity' && paradisAntigravityApprovalPiece(interaction.request) !== undefined)) && !state.personOnly && interaction.answerOn !== 'pc' && interaction.readOnly !== true
 		&& interaction.expired !== true && !paradisIsCodexDaemonApprovalInteraction(interaction.id) && !mcpOnCodex;
 	const allow = interaction.choices?.find(choice => choice.id === 'yes');
 	const deny = interaction.choices?.find(choice => choice.id === 'no');

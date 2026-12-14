@@ -5278,11 +5278,10 @@ export class ParadisMobileAgentChat extends Disposable {
 		const supported = msg.t === 'action/sendMessage' ? support.sendMessage
 			: msg.t === 'action/answerQuestion' || msg.t === 'action/clarifyQuestion' ? support.answerQuestion
 				: msg.t === 'action/claudeSetting' ? support.settings
-					// 許可の hook の答えとして返す種類（Antigravity CLI）は、hook が答えを待っている間か、画面で見つけた許可のカード（時間切れでない）
-					// だけ受ける（handleApprovalAction）
+					// 許可の hook の答えとして返す種類（Antigravity CLI）は、hook が答えを待っている間か、画面で見つけた許可のカードだけ受ける
+					// （handleApprovalAction）
 					: support.answerApproval || (msg.t === 'action/answerApproval' && paradisAgentDescriptor(agent)?.answerApproval.includes('hook') === true
-						&& (paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId)
-							|| this.tailers.get(token)?.approvalInteractions().some(card => card.id === msg.interactionId && card.expired !== true) === true));
+						&& (paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId) || this.isAntigravityScreenCard(token, msg.interactionId)));
 		if (supported) {
 			return false;
 		}
@@ -6737,7 +6736,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			const waiting = paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId);
 			// hook が待っていない許可（モバイルが見ていない間に出た許可を、窓が画面で見つけてカードにしたもの）は、agy の許可の画面へ
 			// キーで答える。許可は `1`、拒否は Esc（agy の拒否はターンも止まる。paradisAntigravityAnswerKeys.ts）
-			const onScreen = !waiting && card !== undefined && card.expired !== true;
+			const onScreen = !waiting && this.isAntigravityScreenCard(token, msg.interactionId);
 			if ((msg.choice === 'yes' || (msg.choice === 'no' && onScreen)) && msg.message === undefined && piece !== undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
 				&& (waiting || onScreen)) {
 				// 打つ用意（持ち主・カード・二重の押下）が整ってから hook を手放す。手放した後に agy が許可の画面を出す
@@ -8367,49 +8366,100 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/**
-	 * Antigravity CLI のペインの、許可を求めうるツールの始まったばかりの呼び出し（ペインの token → 呼び出し）。許可の hook が待たなかった
-	 * （モバイルが見ていない）許可は agy の TUI の許可の画面だけに出るので、画面にその許可が出たのを窓が見つけたら
-	 * （{@link noteDesktopAntigravityPrompt}）、これからカードを作る。PostToolUse・ターンの終わりで外す。
+	 * Antigravity CLI のペインの、許可を求めうるツールのまだ終わっていない呼び出し（ペインの token → 呼び出しの id → 中身）。許可の
+	 * hook が待たなかった（モバイルが見ていない）許可は agy の TUI の許可の画面だけに出るので、画面にその許可が出たのを窓が
+	 * 見つけたら（{@link noteDesktopAntigravityPrompt}）、ここからカードを作る。PostToolUse・ターンの終わりで外す。
 	 */
-	private readonly antigravityPromptCandidates = new Map<string, { readonly toolUseId: string; readonly toolName: string; readonly toolInput: unknown }>();
+	private readonly antigravityPromptCandidates = new Map<string, Map<string, { readonly toolName: string; readonly toolInput: unknown }>>();
+	/** 画面で見つけて作った許可のカード（ペインの token → 承認の id）。答えは画面へのキーだけで、hook は待っていない。 */
+	private readonly antigravityScreenCards = new Map<string, Set<string>>();
 
-	private trackAntigravityPromptCandidate(event: IParadisAgentHookEvent): void {
-		if (paradisIsTurnEndHookEvent(event.event) || isMainSessionStart(event)) {
-			this.antigravityPromptCandidates.delete(event.token);
-		} else if (event.event === 'PreToolUse' && event.toolUseId !== undefined && event.toolName !== undefined && PARADIS_ANTIGRAVITY_APPROVAL_TOOLS.includes(event.toolName)) {
-			this.antigravityPromptCandidates.set(event.token, { toolUseId: event.toolUseId, toolName: event.toolName, toolInput: event.toolInput });
-		} else if ((event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') && this.antigravityPromptCandidates.get(event.token)?.toolUseId === event.toolUseId) {
-			this.antigravityPromptCandidates.delete(event.token);
+	private trackAntigravityPromptCandidate(event: IParadisAgentHookEvent, sessionId: string | undefined): void {
+		const token = event.token;
+		if (paradisIsTurnEndHookEvent(event.event) || isMainSessionStart(event) || event.event === 'UserPromptSubmit') {
+			this.antigravityPromptCandidates.delete(token);
+			// agy は Esc の拒否に hook を出さない。画面で作ったカードが残っていれば、次の発言・ターンの終わりで答えた印を付ける
+			const cards = this.antigravityScreenCards.get(token);
+			this.antigravityScreenCards.delete(token);
+			if (cards !== undefined && cards.size > 0) {
+				void this.settleApprovalsOffScreen(token, [...cards]);
+			}
+			return;
+		}
+		// 子の会話（invoke_subagent）の呼び出しは、このペインの許可の画面の候補にしない
+		if (event.sessionId !== undefined && sessionId !== undefined && event.sessionId !== sessionId) {
+			return;
+		}
+		if (event.event === 'PreToolUse' && event.toolUseId !== undefined && event.toolName !== undefined && PARADIS_ANTIGRAVITY_APPROVAL_TOOLS.includes(event.toolName)) {
+			let open = this.antigravityPromptCandidates.get(token);
+			if (open === undefined) {
+				open = new Map();
+				this.antigravityPromptCandidates.set(token, open);
+			}
+			if (open.size >= 32) {
+				open.delete(open.keys().next().value!);
+			}
+			open.set(event.toolUseId, { toolName: event.toolName, toolInput: event.toolInput });
+		} else if ((event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') && event.toolUseId !== undefined) {
+			this.antigravityPromptCandidates.get(token)?.delete(event.toolUseId);
+			this.antigravityScreenCards.get(token)?.delete(event.toolUseId);
 		}
 	}
 
+	/** デスクトップのチャット表示が聞く: 画面で見つけて作った、まだ答えていない許可のカードか（拒否は画面への Esc）。 */
+	isDesktopAntigravityScreenCard(token: string, interactionId: string): boolean {
+		return this.isAntigravityScreenCard(token, interactionId);
+	}
+
+	/** 画面で見つけて作った、まだ答えていない許可のカードか（答えは画面へのキー）。 */
+	private isAntigravityScreenCard(token: string, interactionId: string): boolean {
+		return this.antigravityScreenCards.get(token)?.has(interactionId) === true
+			&& this.tailers.get(token)?.approvalInteractions().some(card => card.id === interactionId && card.expired !== true) === true;
+	}
+
 	/**
-	 * 窓が、Antigravity CLI のペインの画面に agy の許可の画面を見つけた（`screen` はその画面）。許可の hook が待っていない最後の
-	 * 呼び出しの対象が画面のその許可だと確かめられたら、その許可のカードを出す（答えは画面へのキー。{@link handleApprovalAction}・
-	 * デスクトップのチャット表示）。カードを出したら、その承認の id（呼び出しの id）。
+	 * 窓が、Antigravity CLI のペインの画面に agy の許可の画面を見つけた（`screen` はその画面の下端）。許可の hook が待っていない
+	 * まだ終わっていない呼び出しのうち、対象（コマンド・ファイル名）が画面のその許可に出ているものがちょうど 1 つなら、その許可の
+	 * カードを出す（答えは画面へのキー。{@link handleApprovalAction}・デスクトップのチャット表示）。対象はコマンドの全文が見えれば
+	 * 全文で、見えなければ先頭（{@link paradisAntigravityApprovalPiece}）で照らす。当てはまるものが 2 つ以上なら、取り違えないよう
+	 * 作らない。カードを出したら、その承認の id（呼び出しの id）と、画面で照らす一片。
 	 */
-	noteDesktopAntigravityPrompt(token: string, screen: string): string | undefined {
+	noteDesktopAntigravityPrompt(token: string, screen: string): { readonly id: string; readonly piece: string } | undefined {
 		const session = this.paneSessions.get(token);
-		const candidate = this.antigravityPromptCandidates.get(token);
 		const tailer = this.tailers.get(token);
-		if (session?.agent !== 'antigravity' || candidate === undefined || paradisAntigravityApprovalHold.isWaiting(token, candidate.toolUseId)
-			|| tailer?.approvalInteractions().some(card => card.id === candidate.toolUseId) === true
+		const open = this.antigravityPromptCandidates.get(token);
+		if (session?.agent !== 'antigravity' || open === undefined || open.size === 0
 			|| getParadisAgentPaneActivity(token).pendingQuestion || (tailer?.pendingQuestions.size ?? 0) > 0) {
 			return undefined;
 		}
-		const card = paradisAntigravityApprovalCardInput(candidate.toolName, candidate.toolInput);
-		const input = typeof card.toolInput === 'object' && card.toolInput !== null ? card.toolInput as { readonly command?: unknown; readonly file_path?: unknown } : {};
-		const piece = paradisAntigravityApprovalPiece({
-			...(typeof input.command === 'string' ? { command: input.command } : {}),
-			...(typeof input.file_path === 'string' ? { path: input.file_path } : {}),
+		const shown = [...open].flatMap(([toolUseId, candidate]) => {
+			const card = paradisAntigravityApprovalCardInput(candidate.toolName, candidate.toolInput);
+			const input = typeof card.toolInput === 'object' && card.toolInput !== null ? card.toolInput as { readonly command?: unknown; readonly file_path?: unknown } : {};
+			const target = { ...(typeof input.command === 'string' ? { command: input.command } : {}), ...(typeof input.file_path === 'string' ? { path: input.file_path } : {}) };
+			const piece = paradisAntigravityApprovalPiece(target);
+			if (piece === undefined || !paradisAntigravityPermissionPromptShows(screen, piece)) {
+				return [];
+			}
+			const full = typeof input.command === 'string' ? input.command.replace(/\s+/g, '') : undefined;
+			return [{ toolUseId, card, piece, full: full !== undefined && paradisAntigravityPermissionPromptShows(screen, full) }];
 		});
-		if (piece === undefined || !paradisAntigravityPermissionPromptShows(screen, piece)) {
+		// 全文で見えるものを先に採る。それでも 1 つに決まらなければ作らない
+		const fullMatches = shown.filter(match => match.full);
+		const chosen = fullMatches.length === 1 ? fullMatches[0] : shown.length === 1 ? shown[0] : undefined;
+		if (chosen === undefined || paradisAntigravityApprovalHold.isWaiting(token, chosen.toolUseId)
+			|| tailer?.approvalInteractions().some(card => card.id === chosen.toolUseId) === true) {
 			return undefined;
 		}
 		const mobileWants = this.eagerTailing || this.subscribers.has(token);
-		this.ensureTailer(token, session).injectApprovalRequest(card.toolName, card.toolInput, candidate.toolUseId, !mobileWants);
-		this.antigravityPromptCandidates.delete(token);
-		return candidate.toolUseId;
+		this.ensureTailer(token, session).injectApprovalRequest(chosen.card.toolName, chosen.card.toolInput, chosen.toolUseId, !mobileWants);
+		open.delete(chosen.toolUseId);
+		let cards = this.antigravityScreenCards.get(token);
+		if (cards === undefined) {
+			cards = new Set();
+			this.antigravityScreenCards.set(token, cards);
+		}
+		cards.add(chosen.toolUseId);
+		return { id: chosen.toolUseId, piece: chosen.piece };
 	}
 
 	/** デスクトップのチャット表示から、Antigravity CLI の許可の hook が待っている承認に答える。 */
@@ -10923,7 +10973,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		// tool_name が取れない PermissionRequest（旧CLI・パース失敗）でも、質問回答待ち中は
 		// AskUserQuestion 由来とみなして注入しない（質問カードと承認カードの二重表示防止）。
 		if (info.agent === 'antigravity') {
-			this.trackAntigravityPromptCandidate(event);
+			this.trackAntigravityPromptCandidate(event, this.paneSessions.get(event.token)?.sessionId ?? info.sessionId);
 		}
 		const approvalTarget = this.trackToolUse(event);
 		if (event.event === 'PermissionRequest' && event.toolName !== 'AskUserQuestion'

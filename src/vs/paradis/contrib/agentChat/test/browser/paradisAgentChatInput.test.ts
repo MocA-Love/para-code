@@ -247,6 +247,7 @@ suite('ParadisAgentChatInput', () => {
 		fixture.terminal.sent.length = 0;
 		// hook が待っていない許可（画面で見つけたカード）: hook の拒否は効かないので、許可の画面へ Esc を打つ
 		fixture.source.answerAgentChatApproval = async () => false;
+		fixture.source.isAgentChatAntigravityScreenCard = async () => true;
 		fixture.setView({ messages: [], pendingQuestions: [], interaction: { kind: 'approval', id: 'call_6', detail: 'touch', request: { tool: 'run_command', kind: 'bash', command: 'touch /tmp/agy-impl/marks/p1' } } });
 		fixture.terminal.screen = AGY_PERMISSION_SCREEN;
 		const denied = await fixture.input.answerApproval(1, 't', 'call_6', 'no');

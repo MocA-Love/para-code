@@ -337,8 +337,9 @@ export class ParadisAgentChatInput {
 			// 拒否は hook の deny が効く（画面は出ず、ターンは続く）。一片が取れない許可は、画面を確かめられないので hook の allow で返す
 			const answered = (choiceId === 'yes' || choiceId === 'no') && await this.dependencies.source.answerAgentChatApproval(token, interactionId, choiceId).catch(() => false);
 			void this.dependencies.session(token).refresh();
-			// hook が待っていない拒否（画面で見つけた許可のカード）は、agy の許可の画面へ Esc を打つ（拒否するとターンも止まる）
+			// 画面で見つけた許可のカード（hook が待っていない）の拒否は、agy の許可の画面へ Esc を打つ（拒否するとターンも止まる）
 			const denyPiece = !answered && choiceId === 'no' && interaction?.kind === 'approval' && interaction.id === interactionId && interaction.expired !== true
+				&& await this.dependencies.source.isAgentChatAntigravityScreenCard?.(token, interactionId).catch(() => false) === true
 				? paradisAntigravityApprovalPiece(interaction.request) : undefined;
 			if (denyPiece !== undefined) {
 				const shows = (screen: string) => paradisAntigravityPermissionPromptShows(screen, denyPiece);
