@@ -75,6 +75,19 @@ export function paradisSupportsClaudeDraftMod(versionOutput: string | undefined)
 }
 
 /**
+ * 入力欄に書きかけがあると、質問・許可の確認を止める Claude Code か（2.1.339 から。更新履歴「Changed permission prompts and
+ * questions to wait while you have an unsent message」）。その間にキーで答えると、数字が書きかけに入る。版が分からなければ false。
+ */
+export function paradisClaudeHoldsPromptsForDraft(versionOutput: string | undefined): boolean {
+	const match = versionOutput !== undefined ? /(\d+)\.(\d+)\.(\d+)/.exec(versionOutput) : null;
+	if (!match) {
+		return false;
+	}
+	const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
+	return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 339)));
+}
+
+/**
  * mod の会話の行のうち、表示にしか効かないものか。応答（assistant）の文章と思考だけからなる行に限る。
  * ツールの呼び出し・結果・添付や発言（prompt）は、質問のカード・回答待ち・サブエージェント・Monitor・送った発言の
  * 受理を作ったり消したりするので、送り主をその便で確かめたときにだけ使う（paradisClaudeModBridge.ts）。
