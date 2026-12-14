@@ -1570,7 +1570,8 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				...(agent && paneToken !== undefined ? { agentToken: paneToken } : {}),
 				// エージェントと確かめる前も、shared process が Bot のペインを引けるようにトークンを渡す（モバイルへは送られない）
 				...(!agent && paneToken !== undefined ? { paneToken } : {}),
-				...(agentStatus ? { agentStatus } : {}),
+				// 失敗で終わった確認待ちは `error`（アプリ 0.12.42 からエラーの色の点。古いアプリは知らない値を「未確認」として出す）
+				...(agentStatus ? { agentStatus: agentStatus === 'review' && this.agentStatusStore.isInstanceFailed?.(inst.instanceId) === true ? 'error' : agentStatus } : {}),
 				...(inst.cols > 0 && inst.rows > 0 ? { cols: inst.cols, rows: inst.rows } : {}),
 			};
 		});
