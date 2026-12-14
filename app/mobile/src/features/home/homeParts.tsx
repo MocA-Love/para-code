@@ -143,10 +143,12 @@ function QuickAction({ icon, label, onPress, disabled = false }: { icon: ReactNo
  * 全 PC の合計: アカウントごとに1行（同じアカウントを複数の PC で使っていても1行）で、PC が2台以上なら
  * どの PC から見えているかをチップで添える。オフラインの PC の最後の値は薄く出す。
  */
-export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, numbers, onPress }: {
+export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, showChips, now, numbers, onPress }: {
 	/** カードに出す順に並べたアカウント（`homeAccounts`）。provider ごとに先頭の数件だけ出し、残りは「ほか N 件」。 */
 	claude: readonly AggregatedAccount[];
 	codex: readonly AggregatedAccount[];
+	/** Antigravity CLI のアカウント。空なら行を出さない（使っていない人に「アカウントがありません」を出さない）。 */
+	antigravity?: readonly AggregatedAccount[];
 	anyLimits: boolean;
 	showChips: boolean;
 	now: number;
@@ -154,8 +156,11 @@ export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, num
 	numbers?: AccountNumbers;
 	onPress: () => void;
 }) {
-	const rows: { key: string; provider: 'claude' | 'codex'; item: AggregatedAccount | undefined; more: number }[] = [];
-	for (const [provider, list] of [['claude', claude], ['codex', codex]] as const) {
+	const rows: { key: string; provider: 'claude' | 'codex' | 'antigravity'; item: AggregatedAccount | undefined; more: number }[] = [];
+	for (const [provider, list] of [['claude', claude], ['codex', codex], ['antigravity', antigravity]] as const) {
+		if (list.length === 0 && provider === 'antigravity') {
+			continue;
+		}
 		if (list.length === 0) {
 			rows.push({ key: provider, provider, item: undefined, more: 0 });
 		}
@@ -173,10 +178,19 @@ export function AccountUsageCard({ claude, codex, anyLimits, showChips, now, num
 						<Text style={styles.usageName} numberOfLines={1}>
 							{row.item !== undefined ? accountName(row.item.account, numbers) : !anyLimits ? '読み込み中…' : 'アカウントがありません'}
 						</Text>
-						<MeterRow>
-							<Meter label="5時間" percent={windowPercent(currentWindows(row.item)?.fiveHour, now)} reset={isWindowExpired(currentWindows(row.item)?.fiveHour, now) ? EXPIRED_LABEL : undefined} />
-							<Meter label="7日" percent={windowPercent(currentWindows(row.item)?.sevenDay, now)} reset={isWindowExpired(currentWindows(row.item)?.sevenDay, now) ? EXPIRED_LABEL : undefined} />
-						</MeterRow>
+						{row.provider === 'antigravity' ? (
+							// agy の枠は 5時間・7日ではなく、モデルのグループごと（先頭の 2 つだけ。全部は使用量の画面で見る）
+							<MeterRow>
+								{(currentWindows(row.item)?.scoped ?? []).slice(0, 2).map((window, index) => (
+									<Meter key={index} label={window.label ?? 'モデル'} percent={windowPercent(window, now)} reset={isWindowExpired(window, now) ? EXPIRED_LABEL : undefined} />
+								))}
+							</MeterRow>
+						) : (
+							<MeterRow>
+								<Meter label="5時間" percent={windowPercent(currentWindows(row.item)?.fiveHour, now)} reset={isWindowExpired(currentWindows(row.item)?.fiveHour, now) ? EXPIRED_LABEL : undefined} />
+								<Meter label="7日" percent={windowPercent(currentWindows(row.item)?.sevenDay, now)} reset={isWindowExpired(currentWindows(row.item)?.sevenDay, now) ? EXPIRED_LABEL : undefined} />
+							</MeterRow>
+						)}
 						{showChips && row.item !== undefined ? <SeenOnChips chips={row.item.seenOn} /> : null}
 						{row.more > 0 ? <Text style={styles.usageMore}>{`ほか ${row.more} 件`}</Text> : null}
 					</View>

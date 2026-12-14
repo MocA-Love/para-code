@@ -133,12 +133,13 @@ export function nextLiveMemory(previous: LiveMemory, input: {
 			finished.delete(key);
 			continue;
 		}
-		if (kind === 'review' && before !== undefined) {
+		// エラーで止まったものも、作業を終えたものとして数える（終わり方は状態の色で分かる）
+		if ((kind === 'review' || kind === 'error') && before !== undefined) {
 			const at = sinceOf(input.statusSince, terminal) ?? input.now;
 			finished.set(key, { at, ...(before.start !== undefined ? { took: Math.max(0, at - before.start) } : {}) });
 			continue;
 		}
-		if (kind !== 'review') {
+		if (kind !== 'review' && kind !== 'error') {
 			finished.delete(key);
 		}
 	}
@@ -248,7 +249,7 @@ export function buildLiveActivityState(input: {
 	const running = byNewest(agents
 		.filter(terminal => agentStatusKind(terminal.agentStatus) === 'running')
 		.map(terminal => ({ terminal, since: sinceOf(input.statusSince, terminal) })));
-	const reviewKeys = new Set(agents.filter(terminal => agentStatusKind(terminal.agentStatus) === 'review').map(terminal => terminal.terminalKey));
+	const reviewKeys = new Set(agents.filter(terminal => ['review', 'error'].includes(agentStatusKind(terminal.agentStatus))).map(terminal => terminal.terminalKey));
 	const byKey = new Map(agents.map(terminal => [terminal.terminalKey, terminal]));
 	const finished = [...input.memory.finished.entries()]
 		.filter(([key]) => reviewKeys.has(key))

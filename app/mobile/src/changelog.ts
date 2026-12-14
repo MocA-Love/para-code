@@ -40,6 +40,27 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.42',
+		date: '2026-12-15',
+		items: [
+			{
+				icon: 'alert-circle-outline',
+				title: 'エージェントがエラーで止まったとき、状態の点を橙で出すようにしました',
+				body: 'API のエラーなどで止まった会話は、完了の緑ではなく橙の「エラー」になります。赤は今までどおり、許可や質問を待っている会話です。',
+				tone: 'yellow',
+			},
+			{
+				icon: 'speedometer-outline',
+				title: 'ホームのアカウントの使用量に、Antigravity CLI の分も出すようにしました',
+				body: 'Antigravity CLI を使っている PC があるときだけ、モデルのグループごとの使用率が出ます。',
+			},
+			{
+				icon: 'chatbubbles-outline',
+				title: 'OpenCode の会話がまだ無いときの案内を、今の動きに合わせました',
+			},
+		],
+	},
+	{
 		version: '0.12.41',
 		date: '2026-12-14',
 		items: [

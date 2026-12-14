@@ -7,7 +7,7 @@ import { alpha, colors, radius, tint, type, type StatusKey } from '../theme.js';
 import { monoFamily } from '../monoFont.js';
 import { useThemeColors } from '../ui/themeColorsStore.js';
 
-export type BadgeTone = 'neutral' | 'accent' | 'red' | 'amber' | 'green' | 'yellow' | 'purple';
+export type BadgeTone = 'neutral' | 'accent' | 'red' | 'amber' | 'green' | 'yellow' | 'purple' | 'orange';
 
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
@@ -19,6 +19,7 @@ const TONE: Record<BadgeTone, { bg: string; fg: string }> = {
 	green: { bg: tint(colors.green, alpha.wash), fg: colors.green },
 	yellow: { bg: tint(colors.yellow, alpha.wash), fg: colors.yellow },
 	purple: { bg: tint(colors.purple, alpha.wash), fg: colors.purple },
+	orange: { bg: tint(colors.errorOrange, alpha.wash), fg: colors.errorOrange },
 };
 
 /** エージェントの状態（`src/agentStatus.ts` の kind）に対応するバッジの色。 */
@@ -27,7 +28,7 @@ export const STATUS_TONE: Record<StatusKey, BadgeTone> = {
 	running: 'amber',
 	review: 'green',
 	idle: 'neutral',
-	error: 'red',
+	error: 'orange',
 };
 
 /** バッジの高さ（既定の文字サイズのとき）。行の中に置いても行の高さを揺らさない。 */

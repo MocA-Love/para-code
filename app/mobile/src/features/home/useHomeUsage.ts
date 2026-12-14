@@ -11,6 +11,8 @@ export interface HomeUsage {
 	/** Claude のアカウント（全 PC で束ね、カードに出す順に並べたもの。カードは先頭の数件だけ出す）。 */
 	readonly claude: readonly AggregatedAccount[];
 	readonly codex: readonly AggregatedAccount[];
+	/** Antigravity CLI（agy）のアカウント。枠はモデルのグループごと（`scoped`）だけ。無ければ空（カードに行を出さない）。 */
+	readonly antigravity: readonly AggregatedAccount[];
 	/** どこかの PC から上限を1度でも取れたか（取れるまでは「読み込み中」）。 */
 	readonly anyLimits: boolean;
 	/** 今日のコスト（今日取れた PC の合計）。どこからも取れていなければ undefined。 */
@@ -41,13 +43,15 @@ export function useHomeUsage(): HomeUsage {
 		const entries = overview.entries;
 		const claude = aggregateAccounts(entries, 'claude', now);
 		const codex = aggregateAccounts(entries, 'codex', now);
+		const antigravity = aggregateAccounts(entries, 'antigravity', now);
 		return {
 			claude: homeAccounts(claude, now),
 			codex: homeAccounts(codex, now),
+			antigravity: homeAccounts(antigravity, now),
 			anyLimits: hasAnyLimits(entries),
 			cost: todayCostTotal(entries, now),
 			multiple: entries.length > 1,
-			numbers: accountNumbers([...claude, ...codex].map(item => item.account)),
+			numbers: accountNumbers([...claude, ...codex, ...antigravity].map(item => item.account)),
 		};
 	}, [overview, now]);
 }

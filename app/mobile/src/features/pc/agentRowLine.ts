@@ -171,6 +171,9 @@ export function agentRowLine(terminal: { readonly agent?: boolean; readonly agen
 	if (kind === 'review') {
 		return { text: last ?? '完了', emphasized: true, at };
 	}
+	if (kind === 'error') {
+		return { text: last ?? 'エラーで止まりました', emphasized: true, at };
+	}
 	return { text: last ?? '待機中', emphasized: false, at };
 }
 

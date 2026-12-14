@@ -62,7 +62,12 @@ export const colors = {
 	/** 接続中の手前（再接続中など）・注意（Orca の statusAmber）。 */
 	amber: '#f59e0b',
 	orange: '#d99a6c',
-	/** 要対応・破壊的な操作・エラー（Orca の statusRed）。 */
+	/**
+	 * エージェントが止まったエラー（API のエラーなど）・サブエージェントの失敗。赤は許可待ち・質問に使っているので、PC の状態の点と
+	 * チャット表示のエラーの枠（charts.orange）と同じ橙にする（Q705）。
+	 */
+	errorOrange: '#d18616',
+	/** 要対応・破壊的な操作（Orca の statusRed）。 */
 	red: '#ef4444',
 	/** 危険な面（赤）の上の文字。 */
 	onRed: '#ffffff',
@@ -271,7 +276,7 @@ export function tint(color: ThemeColor, opacity: number): string {
  * 画面ごとに色や文言を割り当てない（判定は `src/agentStatus.ts`）。
  *
  * 色は Orca の AgentSpinner / AgentStateDot と同じ: 要対応（赤）→ 実行中（黄、回転する輪）→
- * 未確認（緑）→ 待機（灰）。エラーも赤だが、要対応とはアイコン・文言で区別する。
+ * 未確認（緑）→ 待機（灰）。エラーは橙（`errorOrange`。赤は要対応だけ）。
  * 待機の「点」は `colors.idleDot`（40% に薄めた灰）で描く（`src/ui/statusColors.ts`）。
  */
 export const status = {
@@ -281,7 +286,7 @@ export const status = {
 	/** 作業を終えて、まだ人が確認していない。 */
 	review: { color: colors.emerald, label: '未確認' },
 	idle: { color: colors.idle, label: '待機' },
-	error: { color: colors.red, label: 'エラー' },
+	error: { color: colors.errorOrange, label: 'エラー' },
 } as const;
 
 export type StatusKey = keyof typeof status;

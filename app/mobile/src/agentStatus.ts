@@ -7,12 +7,15 @@ import { status, type StatusKey, type ThemeColor } from './theme.js';
  * エージェントの状態の判定と呼び名。ホームの行・バッジ・ドロワー・PC切替・ターミナル切替・
  * 通知まで、同じ状態を同じ語と色で出すための一箇所。
  *
- * PC から届く `agentStatus` は 'permission' | 'question' | 'working' | その他（作業を終えた
- * 未確認の状態）| undefined（エージェントが動いていない）。
+ * PC から届く `agentStatus` は 'permission' | 'question' | 'working' | 'error'（API のエラーなどで止まった。
+ * 0.12.42 から）| その他（作業を終えた未確認の状態）| undefined（エージェントが動いていない）。
  */
 export function agentStatusKind(agentStatus: string | undefined): StatusKey {
 	if (agentStatus === 'permission' || agentStatus === 'question') {
 		return 'attention';
+	}
+	if (agentStatus === 'error') {
+		return 'error';
 	}
 	if (agentStatus === 'working') {
 		return 'running';

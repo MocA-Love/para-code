@@ -131,7 +131,8 @@ export function selectSettledByState(presented: readonly TrayNotification[], sna
 			if (terminal === undefined) {
 				return false;
 			}
-			return terminal.agentStatus !== 'review';
+			// エラーで止まったもの（0.12.42 から `error`）も、見ていない完了と同じく残す
+			return terminal.agentStatus !== 'review' && terminal.agentStatus !== 'error';
 		})
 		.map(notification => notification.identifier);
 }
