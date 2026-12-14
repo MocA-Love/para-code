@@ -1816,6 +1816,47 @@ suite('ParadisAgentBrowser authority integration', () => {
 		});
 	});
 
+	test('uses the OpenCode OSC 7501 state only where the Para Code plugin reports nothing, and the plugin takes over once it does', async () => {
+		const fixture = createFixture();
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'osc-only' }, { token: 'plugin' }]));
+		const note = (token: string, state: string, kind?: string) => { Reflect.get(fixture.service, '_programStatusTimes').clear(); return fixture.service.notePaneProgramStatus(connection, token, { state, app: 'opencode', ...(kind !== undefined ? { kind } : {}) }); };
+		const status = async (token: string) => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === token)?.status ?? 'idle';
+		const steps: string[] = [];
+		const record = async (step: string, changed: boolean) => { steps.push(`${step}: ${changed ? 'changed' : 'kept'} ${await status('osc-only')}`); };
+		// What OpenCode 2.5.1 wrote (2026-12-14): idle on start, a turn, a turn with a permission, Esc, then exit
+		await record('start', await note('osc-only', 'idle'));
+		await record('turn', await note('osc-only', 'working'));
+		await record('turn ends', await note('osc-only', 'idle'));
+		await record('permission', (await note('osc-only', 'working')) && (await note('osc-only', 'blocked', 'permission')));
+		await record('allowed', await note('osc-only', 'working'));
+		await record('esc', await note('osc-only', 'idle'));
+		await record('exit', await note('osc-only', 'clear'));
+		// The plugin's pane: the OSC working is dropped by the plugin's first hook, and later OSC states change nothing
+		const before = await note('plugin', 'working');
+		await sendHook(fixture.service, 'plugin', 'SessionStart');
+		const afterHook = await status('plugin');
+		const later = await note('plugin', 'blocked', 'permission');
+		assert.deepStrictEqual({
+			steps,
+			plugin: { before, afterHook, later, status: await status('plugin') },
+			awaitingUser: Reflect.get(fixture.service, '_awaitingUserTokens').has('osc-only'),
+		}, {
+			steps: [
+				'start: kept idle',
+				'turn: changed working',
+				'turn ends: changed idle',
+				'permission: changed permission',
+				'allowed: changed working',
+				'esc: changed idle',
+				'exit: kept idle',
+			],
+			plugin: { before: true, afterHook: 'idle', later: false, status: 'idle' },
+			awaitingUser: true,
+		});
+	});
+
 	test('the first hook of a Codex pane drops the working its OSC 7501 wrote, so the idle it then ignores does not leave the pane working', async () => {
 		const fixture = createFixture();
 		const connection = {};

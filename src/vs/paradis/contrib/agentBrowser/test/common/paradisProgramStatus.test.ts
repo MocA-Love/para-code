@@ -7,7 +7,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisProgramStatus, paradisAntigravityProgramStatusTransition, paradisClaudeProcessIdentity, paradisCodexProgramStatusForeground, paradisCodexProgramStatusTransition, paradisIsSuspendedExitCode, PARADIS_PROGRAM_STATUS_MUTE_MS, PARADIS_PROGRAM_STATUS_WINDOW_MS, ParadisProgramStatusGate, ParadisProgramStatusTracker, paradisCopyProgramStatus, paradisParseProgramStatus, paradisProgramStatusApplies, paradisProgramStatusClosesOnForeground, paradisProgramStatusForeground, paradisProgramStatusToAgentStatus, paradisTrustedCommandLine } from '../../common/paradisProgramStatus.js';
+import { IParadisProgramStatus, paradisAntigravityProgramStatusTransition, paradisClaudeProcessIdentity, paradisCodexProgramStatusForeground, paradisCodexProgramStatusTransition, paradisIsSuspendedExitCode, paradisOpenCodeProgramStatusForeground, paradisOpenCodeProgramStatusTransition, PARADIS_PROGRAM_STATUS_MUTE_MS, PARADIS_PROGRAM_STATUS_WINDOW_MS, ParadisProgramStatusGate, ParadisProgramStatusTracker, paradisCopyProgramStatus, paradisParseProgramStatus, paradisProgramStatusApplies, paradisProgramStatusClosesOnForeground, paradisProgramStatusForeground, paradisProgramStatusToAgentStatus, paradisTrustedCommandLine } from '../../common/paradisProgramStatus.js';
 import { ParadisAgentStatus } from '../../common/paradisAgentBrowser.js';
 
 suite('Para Browser Claude Code / Codex program status (OSC 7501)', () => {
@@ -663,6 +663,104 @@ suite('Para Browser Claude Code / Codex program status (OSC 7501)', () => {
 			closed: 'clear',
 			app: 'antigravity',
 			foreground: 'antigravity',
+		});
+	});
+
+	test('reads the sequences OpenCode 2.5.1 wrote without an answer to its query, and drops its per-session rows', () => {
+		// Measured on OpenCode 2.5.1 (2026-12-14, a PTY and a stand-in API). title and msg are base64 and not read
+		const inputs = {
+			query: '?',
+			idle: 'state=idle:app=opencode',
+			working: 'state=working:app=opencode:title=R3JlZXRpbmc=',
+			session: 'state=working:id=ses_d8b8a4be2ffeCwh3dG3rwCFODu:app=opencode:title=R3JlZXRpbmc=',
+			permission: 'state=blocked:kind=permission:app=opencode:title=TU9DS0RPTkUgSA==:msg=UGVybWlzc2lvbiBuZWVkcyBpbnB1dA==',
+			sessionClear: 'state=clear:id=ses_d8b8a4be2ffeCwh3dG3rwCFODu',
+		};
+		assert.deepStrictEqual({
+			parsed: Object.fromEntries(Object.entries(inputs).map(([name, data]) => [name, paradisParseProgramStatus(data)])),
+			overIpc: paradisCopyProgramStatus({ state: 'idle', app: 'opencode' }),
+		}, {
+			parsed: {
+				query: 'query',
+				idle: { state: 'idle', app: 'opencode' },
+				working: { state: 'working', app: 'opencode' },
+				session: undefined,
+				permission: { state: 'blocked', kind: 'permission', app: 'opencode' },
+				sessionClear: undefined,
+			},
+			overIpc: { state: 'idle', app: 'opencode' },
+		});
+	});
+
+	test('the OpenCode state only helps: its waits, the work after them, and an idle that is not counted as done', () => {
+		const statuses: (ParadisAgentStatus | undefined)[] = [undefined, 'working', 'permission', 'question', 'review'];
+		const table: Record<string, (ParadisAgentStatus | 'idle' | undefined)[]> = {};
+		for (const [label, state, kind] of [
+			['blocked permission', 'blocked', 'permission'],
+			['blocked question', 'blocked', 'question'],
+			['working', 'working', undefined],
+			['idle', 'idle', undefined],
+			['clear', 'clear', undefined],
+			['done', 'done', undefined],
+		] as const) {
+			table[label] = statuses.map(previous => paradisOpenCodeProgramStatusTransition(previous, state, kind));
+		}
+		// Columns: no state, working, permission, question, review
+		assert.deepStrictEqual(table, {
+			'blocked permission': ['permission', 'permission', undefined, 'permission', 'permission'],
+			'blocked question': ['question', 'question', 'question', undefined, 'question'],
+			'working': ['working', undefined, 'working', 'working', 'working'],
+			// 2.5.1 writes idle both after a finished turn and after Esc or a denied permission: not a green done
+			'idle': [undefined, 'idle', 'idle', 'idle', undefined],
+			'clear': [undefined, 'idle', 'idle', 'idle', undefined],
+			'done': [undefined, 'review', 'review', 'review', undefined],
+		});
+	});
+
+	test('an OpenCode state opens the gate without a query only while OpenCode, or a command whose far side cannot be seen, runs in front', () => {
+		let now = 1_000_000;
+		const tracker = new ParadisProgramStatusTracker(new ParadisProgramStatusGate(() => now));
+		const passed: string[] = [];
+		const feed = (label: string, sequence: string, commandLine: string | undefined, processTitle: string | undefined) => {
+			const parsed = paradisParseProgramStatus(sequence);
+			if (parsed === 'query') {
+				passed.push(`${label}: ${tracker.query(commandLine, processTitle) ? 'answered' : 'not answered'}`);
+			} else if (parsed !== undefined) {
+				const receipt = tracker.receive(parsed, commandLine, processTitle);
+				passed.push(`${label}: ${receipt.send !== undefined ? JSON.stringify(receipt.send) : 'dropped'}${receipt.reopened ? ' (opened)' : ''}`);
+			}
+			now += 300;
+		};
+		feed('cat of an OpenCode state', 'state=blocked:kind=permission:app=opencode', 'cat log.txt', 'cat');
+		feed('OpenCode idle without a query', 'state=idle:app=opencode', undefined, 'opencode');
+		feed('a Claude Code state under OpenCode', 'state=working:app=claude-code', undefined, 'opencode');
+		feed('OpenCode works', 'state=working:app=opencode', undefined, 'opencode');
+		feed('the same state with a new title', 'state=working:app=opencode', undefined, 'opencode');
+		feed('OpenCode ends', 'state=clear', undefined, 'opencode');
+		feed('OpenCode asks', '?', 'opencode', 'opencode');
+		feed('OpenCode idle after the answer', 'state=idle:app=opencode', 'opencode', 'opencode');
+		const closed = tracker.foregroundChanged('zsh', true);
+		feed('OpenCode over ssh', 'state=working:app=opencode', 'ssh dev-box', 'ssh');
+		assert.deepStrictEqual({
+			passed,
+			closed,
+			foreground: [paradisProgramStatusForeground('opencode --continue', undefined), paradisProgramStatusForeground(undefined, 'opencode.exe')],
+			unqueried: [paradisOpenCodeProgramStatusForeground(undefined, 'opencode'), paradisOpenCodeProgramStatusForeground(undefined, 'ssh'), paradisOpenCodeProgramStatusForeground('cat x', 'cat')],
+		}, {
+			passed: [
+				'cat of an OpenCode state: dropped',
+				'OpenCode idle without a query: {"state":"idle","app":"opencode"} (opened)',
+				'a Claude Code state under OpenCode: dropped',
+				'OpenCode works: {"state":"working","app":"opencode"}',
+				'the same state with a new title: dropped',
+				'OpenCode ends: {"state":"clear","app":"opencode"}',
+				'OpenCode asks: answered',
+				'OpenCode idle after the answer: {"state":"idle","app":"opencode"}',
+				'OpenCode over ssh: {"state":"working","app":"opencode"} (opened)',
+			],
+			closed: 'clear',
+			foreground: ['opencode', 'opencode'],
+			unqueried: [true, true, false],
 		});
 	});
 });

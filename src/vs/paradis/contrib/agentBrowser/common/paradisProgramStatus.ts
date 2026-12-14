@@ -57,6 +57,20 @@
 //   Esc で中断   → state=idle（直後に done → idle が続くことがある。Stop の hook は来ない）
 // agy には承認待ちを知らせる hook が無く、断った・中断したときは Stop の hook も来ないので、hook の届くペインでも
 // この状態を使う（{@link paradisAntigravityProgramStatusTransition}）。
+//
+// OpenCode（2.5.1）も問い合わせ（`?`）を送るが、答えなくても `app=opencode` で書く（Codex と同じく、届いた状態で受け付けを
+// 開く）。書くのは会話そのもの（id 無し。開いている会話をまとめた行）と、会話ごとの行（`id=ses_…`。読まない）。2026-12-14 に
+// 2.5.1 を PTY と代役の API で実測した値（id 無しの行）:
+//   起動         → state=idle
+//   作業中       → state=working（題名が変わるたびに同じ state を書き直す）
+//   許可待ち     → state=blocked:kind=permission:msg=「Permission needs input」
+//   許可した     → state=working
+//   ターン完了   → state=idle（done は書かない）
+//   許可を断った・Esc で中断 → state=working の後 state=idle
+//   終了         → state=clear（app 無し）
+// 完了と中断を区別できないので、Para Code のプラグイン（resources/paradis/opencode-plugin）が状態を知らせないペインの
+// 作業中・許可待ちの補助にだけ使う（{@link paradisOpenCodeProgramStatusTransition}）。プラグインの hook が届いたペインでは
+// 状態の出どころにしない。「終わったらタブを閉じる」は、端末が受け付けた最後の状態（idle）を見る。
 
 import { paradisIsClaudeProcessName } from '../../../../platform/terminal/common/paradisClaudeProcessName.js';
 import { ParadisAgentStatus } from './paradisAgentBrowser.js';
@@ -78,14 +92,14 @@ export interface IParadisProgramStatus {
 	/** blocked の理由（permission / question / auth）。 */
 	readonly kind?: string;
 	/**
-	 * Codex・Antigravity CLI が書いた状態（`app=codex`・`app=antigravity`。その受け付けで届いた clear にも付ける）。
+	 * Codex・Antigravity CLI・OpenCode が書いた状態（`app=codex`・`app=antigravity`・`app=opencode`。その受け付けで届いた clear にも付ける）。
 	 * Claude Code の状態には付けない。
 	 */
-	readonly app?: 'codex' | 'antigravity';
+	readonly app?: 'codex' | 'antigravity' | 'opencode';
 }
 
 /** 受け付けを開いた相手。 */
-export type ParadisProgramStatusApp = 'claude-code' | 'codex' | 'antigravity';
+export type ParadisProgramStatusApp = 'claude-code' | 'codex' | 'antigravity' | 'opencode';
 
 const PROGRAM_STATES: ReadonlySet<string> = new Set<ParadisProgramState>(['working', 'blocked', 'done', 'idle', 'error', 'clear']);
 
@@ -123,11 +137,11 @@ export function paradisParseProgramStatus(data: string): IParadisProgramStatus |
 		return fields.has('id') ? undefined : { state: 'clear' };
 	}
 	const app = fields.get('app');
-	if ((app !== 'claude-code' && app !== 'codex' && app !== 'antigravity') || fields.has('id')) {
+	if ((app !== 'claude-code' && app !== 'codex' && app !== 'antigravity' && app !== 'opencode') || fields.has('id')) {
 		return undefined;
 	}
 	const kind = fields.get('kind');
-	return { state: state as ParadisProgramState, ...(kind !== undefined && kind.length > 0 ? { kind } : {}), ...(app === 'codex' || app === 'antigravity' ? { app } : {}) };
+	return { state: state as ParadisProgramState, ...(kind !== undefined && kind.length > 0 ? { kind } : {}), ...(app === 'codex' || app === 'antigravity' || app === 'opencode' ? { app } : {}) };
 }
 
 /** {@link paradisParseProgramStatus} が読まなかった理由。 */
@@ -140,7 +154,7 @@ export type ParadisProgramStatusDropReason =
 	| 'unknown-state'
 	/** サブエージェントの行（`id=` 付き）。 */
 	| 'subagent'
-	/** Claude Code・Codex・Antigravity CLI 以外のアプリが書いたもの。 */
+	/** Claude Code・Codex・Antigravity CLI・OpenCode 以外のアプリが書いたもの。 */
 	| 'other-app';
 
 /**
@@ -176,7 +190,7 @@ export function paradisCopyProgramStatus(value: unknown): IParadisProgramStatus 
 		return undefined;
 	}
 	const safeKind = typeof kind === 'string' && /^[a-z_-]{1,32}$/.test(kind) ? kind : undefined;
-	return { state: state as ParadisProgramState, ...(safeKind !== undefined ? { kind: safeKind } : {}), ...(app === 'codex' || app === 'antigravity' ? { app } : {}) };
+	return { state: state as ParadisProgramState, ...(safeKind !== undefined ? { kind: safeKind } : {}), ...(app === 'codex' || app === 'antigravity' || app === 'opencode' ? { app } : {}) };
 }
 
 /**
@@ -259,6 +273,33 @@ export function paradisAntigravityProgramStatusTransition(previous: ParadisAgent
 }
 
 /**
+ * OpenCode の OSC の状態で、ペインの状態をどう変えるか（変えないなら undefined、'idle' は状態を消す）。Para Code のプラグインの
+ * hook が届いたペインでは呼ばない（プラグインが正本。{@link paradisProgramStatusApplies}）。2.5.1 は done を書かず、完了も
+ * 中断・拒否も idle になる（作業中の後の idle を完了と区別できない）ので、補助にとどめる:
+ * - blocked は、`kind=question` なら質問中、それ以外は許可待ち
+ * - working は、作業中でなければ作業中（許可に答えた後もこれで戻る）
+ * - idle・clear は、作業中・許可待ち・質問中なら状態を消す（完了の緑にはしない。止まって次の指示を待つペインに数える）
+ * - done・error（今の版は書かない）は、作業中・許可待ち・質問中から確認待ち（review）
+ */
+export function paradisOpenCodeProgramStatusTransition(previous: ParadisAgentStatus | undefined, state: ParadisProgramState, kind?: string): ParadisAgentStatus | 'idle' | undefined {
+	const active = previous === 'working' || previous === 'permission' || previous === 'question';
+	switch (state) {
+		case 'blocked': {
+			const next = kind === 'question' ? 'question' : 'permission';
+			return previous === next ? undefined : next;
+		}
+		case 'working':
+			return previous === 'working' ? undefined : 'working';
+		case 'done':
+		case 'error':
+			return active ? 'review' : undefined;
+		case 'idle':
+		case 'clear':
+			return active ? 'idle' : undefined;
+	}
+}
+
+/**
  * OSC の状態をペインの状態に使ってよいか。そのペインに hook が一度でも届いていれば使わない（hook が
  * 正本。両方を使うと同じ遷移を二度数え、届く順の差で状態が行き来する）。
  */
@@ -267,7 +308,7 @@ export function paradisProgramStatusApplies(hookReported: boolean): boolean {
 }
 
 /** 前面のコマンドが何か（{@link paradisProgramStatusForeground}）。 */
-export type ParadisProgramStatusForeground = 'claude' | 'antigravity' | 'passthrough';
+export type ParadisProgramStatusForeground = 'claude' | 'antigravity' | 'opencode' | 'passthrough';
 
 /** 中身を確かめられない、別の機械やコンテナへ入るコマンド。この先の Claude Code の問い合わせにも答える。 */
 const PASSTHROUGH_COMMANDS: ReadonlySet<string> = new Set(['ssh', 'autossh', 'mosh', 'et', 'wsl', 'wsl.exe', 'docker', 'podman', 'kubectl', 'gcloud', 'tmux', 'screen', 'zellij']);
@@ -288,6 +329,20 @@ function isCodexName(name: string | undefined): boolean {
 /** Antigravity CLI（`agy`。Go の単一の実行ファイルなので、プロセス名がそのまま `agy` になる）。 */
 function isAntigravityName(name: string | undefined): boolean {
 	return name === 'agy' || name === 'agy.exe';
+}
+
+/** OpenCode（2.x は Bun でまとめた単一の実行ファイルなので、プロセス名が `opencode` になる。Para Code のランチャーも exec する）。 */
+function isOpenCodeName(name: string | undefined): boolean {
+	return name === 'opencode' || name === 'opencode.exe';
+}
+
+/**
+ * 問い合わせ無しで届いた OpenCode の状態で、受け付けを開いてよいか。コマンド行かプロセス名が OpenCode か、中身を確かめられない
+ * ssh・WSL などなら開く。`trustedCommandLine` の約束は {@link paradisProgramStatusForeground} と同じ。
+ */
+export function paradisOpenCodeProgramStatusForeground(trustedCommandLine: string | undefined, processName: string | undefined): boolean {
+	const names = [trustedCommandLine !== undefined ? commandName(trustedCommandLine) : undefined, processName !== undefined ? commandName(processName) : undefined];
+	return names.some(name => isOpenCodeName(name) || (name !== undefined && PASSTHROUGH_COMMANDS.has(name)));
 }
 
 /**
@@ -315,6 +370,9 @@ export function paradisProgramStatusForeground(trustedCommandLine: string | unde
 	}
 	if (names.some(isAntigravityName)) {
 		return 'antigravity';
+	}
+	if (names.some(isOpenCodeName)) {
+		return 'opencode';
 	}
 	if (names.some(name => name !== undefined && PASSTHROUGH_COMMANDS.has(name))) {
 		return 'passthrough';
@@ -422,14 +480,14 @@ export class ParadisProgramStatusGate {
 	}
 
 	/**
-	 * 問い合わせが来た。答えてよければ受け付けを開いて true。前面が Antigravity CLI なら Antigravity CLI 用、それ以外は
+	 * 問い合わせが来た。答えてよければ受け付けを開いて true。前面が Antigravity CLI・OpenCode ならその相手用、それ以外は
 	 * Claude Code 用に開く（ssh・WSL などの先は、届いた状態の app に合わせる）。
 	 */
 	query(foreground: ParadisProgramStatusForeground | undefined): boolean {
 		if (foreground === undefined) {
 			return false;
 		}
-		this.open(foreground === 'antigravity' ? 'antigravity' : 'claude-code');
+		this.open(foreground === 'antigravity' ? 'antigravity' : foreground === 'opencode' ? 'opencode' : 'claude-code');
 		this.passthrough = foreground === 'passthrough';
 		return true;
 	}
@@ -439,10 +497,18 @@ export class ParadisProgramStatusGate {
 	 * Codex 用に開いて true。Claude Code 用に開いている間は開き直さない（Claude Code の受け付けは clear で閉じる）。
 	 */
 	openForCodex(foreground: boolean): boolean {
+		return this.openUnqueried('codex', foreground);
+	}
+
+	/**
+	 * 問い合わせ無しで Codex・OpenCode の状態が届いた。受け付けが開いていなくて、前面がその相手か ssh などなら（`foreground`）、
+	 * その相手用に開いて true。開いている間は開き直さない。
+	 */
+	openUnqueried(app: 'codex' | 'opencode', foreground: boolean): boolean {
 		if (!foreground || this.isOpen) {
 			return false;
 		}
-		this.open('codex');
+		this.open(app);
 		return true;
 	}
 
@@ -559,11 +625,11 @@ export class ParadisProgramStatusGate {
 
 /** {@link ParadisProgramStatusTracker.receive} の結果。 */
 export interface IParadisProgramStatusReceipt {
-	/** 問い合わせ無しの Codex の状態で、受け付けを Codex 用に開いた。 */
+	/** 問い合わせ無しの Codex・OpenCode の状態で、受け付けをその相手用に開いた。 */
 	readonly reopened: boolean;
 	/** 状態を受ける直前に受け付けが開いていたか（開き直した分を含む）。 */
 	readonly wasOpen: boolean;
-	/** shared process へ渡す状態。渡さないなら undefined。Codex・Antigravity CLI の受け付けで届いた clear には `app` を付ける。 */
+	/** shared process へ渡す状態。渡さないなら undefined。Codex・Antigravity CLI・OpenCode の受け付けで届いた clear には `app` を付ける。 */
 	readonly send: IParadisProgramStatus | undefined;
 }
 
@@ -604,15 +670,25 @@ export class ParadisProgramStatusTracker {
 		return true;
 	}
 
+	/** 問い合わせ無しで OpenCode の状態が届いた（答えなくても書く）。受け付けを OpenCode 用に開いたら true。 */
+	openCodeStatus(trustedCommandLine: string | undefined, processTitle: string | undefined): boolean {
+		if (!this.gate.openUnqueried('opencode', paradisOpenCodeProgramStatusForeground(trustedCommandLine, processTitle))) {
+			return false;
+		}
+		this.openedBy = undefined;
+		return true;
+	}
+
 	/**
 	 * 状態が届いた。Codex の状態なら、受け付けを確かめる前に Codex 用に開けるかを見る（問い合わせが無いので、
 	 * 先に開かないと最初の状態を捨てる）。clear は受け付けで閉じる前に相手を読み、Codex のものなら印を付けて渡す。
 	 */
 	receive(status: IParadisProgramStatus, trustedCommandLine: string | undefined, processTitle: string | undefined): IParadisProgramStatusReceipt {
-		const reopened = status.app === 'codex' && !this.gate.isOpen && this.codexStatus(trustedCommandLine, processTitle);
+		const reopened = !this.gate.isOpen && (status.app === 'codex' ? this.codexStatus(trustedCommandLine, processTitle)
+			: status.app === 'opencode' ? this.openCodeStatus(trustedCommandLine, processTitle) : false);
 		const wasOpen = this.gate.isOpen;
 		const openedApp = this.gate.app;
-		const taggedClear = status.state === 'clear' && (openedApp === 'codex' || openedApp === 'antigravity') ? openedApp : undefined;
+		const taggedClear = status.state === 'clear' && (openedApp === 'codex' || openedApp === 'antigravity' || openedApp === 'opencode') ? openedApp : undefined;
 		if (!this.gate.accept(status)) {
 			return { reopened, wasOpen, send: undefined };
 		}

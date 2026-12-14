@@ -88,7 +88,7 @@ import { paradisClassifyPeer, paradisPeerIsOneOf, ParadisPeerUnknownReason } fro
 import { paradisIsOtherPaneCaller, paradisOtherPaneShellPids, paradisToolNeedsPaneCaller } from './paradisPaneCallerCheck.js';
 import { PARADIS_CONFINED_PANE_IMPERSONATION_MESSAGE, paradisCallerIsFromConfinedPane, paradisConfinedShellPids } from './paradisConfinedPaneCaller.js';
 import { IParadisCdpInputQueueDiagnostic, IParadisCdpInputQueueOperation, ParadisCdpInputQueue } from './paradisCdpInputQueue.js';
-import { IParadisProgramStatus, PARADIS_PROGRAM_STATUS_MAX_CHANGES_PER_SECOND, ParadisProgramState, paradisAntigravityProgramStatusTransition, paradisCodexProgramStatusTransition, paradisCopyProgramStatus, paradisProgramStatusApplies, paradisProgramStatusToAgentStatus } from '../common/paradisProgramStatus.js';
+import { IParadisProgramStatus, PARADIS_PROGRAM_STATUS_MAX_CHANGES_PER_SECOND, ParadisProgramState, paradisAntigravityProgramStatusTransition, paradisOpenCodeProgramStatusTransition, paradisCodexProgramStatusTransition, paradisCopyProgramStatus, paradisProgramStatusApplies, paradisProgramStatusToAgentStatus } from '../common/paradisProgramStatus.js';
 import { ParadisToolCallLanes } from '../common/paradisToolCallLanes.js';
 import { PARADIS_AGENT_VIEW_IDLE_THROTTLE_MS } from '../common/paradisAgentViewIdleThrottle.js';
 import { ParadisCursorPacingLedger, paradisCursorScrollDirectionForTool, paradisToolCursorRunKey, paradisWithToolCursorStatus } from './paradisCursorPacing.js';
@@ -1994,6 +1994,11 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._programStatusTimes.set(token, times);
 		if (status.app === 'codex') {
 			return this._noteCodexProgramStatus(token, status.state, status.kind, now);
+		}
+		// OpenCode が自分で書く状態は、Para Code のプラグインの hook が届かないペインでだけ使う（上の hook の確かめで外れる）。
+		// プラグインの hook が後から届けば、ここで書いた状態は消える（_forgetCodexProgramStatus）
+		if (status.app === 'opencode') {
+			return this._noteOscPaneStatus(token, paradisOpenCodeProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now);
 		}
 		if (antigravity) {
 			return this._noteOscPaneStatus(token, paradisAntigravityProgramStatusTransition(this._paneStatuses.get(token)?.status, status.state, status.kind), now, true);
