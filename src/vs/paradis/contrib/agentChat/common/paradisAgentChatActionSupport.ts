@@ -31,8 +31,8 @@ const ALL: IParadisAgentChatActionSupport = { sendMessage: true, answerQuestion:
  * エージェントごとの対応の表（種類ごとの記述 {@link PARADIS_AGENT_DESCRIPTORS} から導く）。
  * - Claude Code・Codex: キーの列を実機で確かめてある（paradisAgentQuestionKeys.ts・paradisAgentApprovalOptions.ts）
  * - OpenCode: キーではなく連携の API で渡す
- * - Antigravity CLI: 質問は 1.5.23・1.5.28 で測ったキーで答える（paradisAntigravityAnswerKeys.ts。モバイルからだけ）。許可は
- *   許可の hook が待っている間だけ（hook の拒否と、画面への `1`）。発言は、入力を待っていると確かめられるときだけ送る
+ * - Antigravity CLI: 質問は 1.5.23・1.5.28 で測ったキーで答える（paradisAntigravityAnswerKeys.ts）。許可は
+ *   許可の hook が待っている間（hook の拒否と、画面への `1`）と、画面で見つけた許可のカード（画面への `1` と Esc）だけ。発言は、入力を待っていると確かめられるときだけ送る
  *   （{@link paradisAntigravitySendBlock}）
  */
 const SUPPORT: Readonly<Record<ParadisAgentKind, IParadisAgentChatActionSupport>> = {

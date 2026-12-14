@@ -12,13 +12,14 @@
 // 受信箱から押せるものは、スマホの許可カードより緩くしない:
 //  - 許可のボタンは id が `yes`・`no` の 2 つだけを載せる（「以後は確認しない」はペインで答える）
 //  - 端末の確認の画面でしか許可できない承認・読むだけの印の付いた承認・時間切れの承認・Codex の MCP のツールの許可・
-//    キーで答えられない種類（OpenCode・Antigravity CLI）は、問いもボタンも空にする（「ペインへ移動」だけになる）
+//    キーで答えられない種類（OpenCode）は、問いもボタンも空にする（「ペインへ移動」だけになる）
 //  - 質問は全問に答えたときだけ届ける（ターミナルの質問の画面は 1 問だけを飛ばせない）
 
 import { IParadisAgentChatMessage, IParadisAgentInteraction, paradisAgentQuestionHasPreview, paradisIsCodexDaemonApprovalInteraction } from '../../agentChat/common/paradisAgentChat.js';
 import { paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
 import type { IParadisAgentApprovalRequest } from '../../mobileRelay/common/paradisAgentApprovalRequest.js';
 import type { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
+import { paradisAntigravityApprovalPiece } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
 import { IParadisHumanAskInput, ParadisHumanAskAnswer, paradisSanitizeHumanAskInput } from './paradisHumanAsk.js';
 
 export const PARADIS_HUMAN_ASK_PANES_CHANNEL = 'paradisHumanAskPanes';
@@ -103,13 +104,12 @@ export function paradisHumanAskPaneInput(state: IParadisHumanAskPaneState, label
 	};
 	if (interaction.kind === 'question') {
 		const first = state.questions[0];
-		// Antigravity CLI の質問は、スマホの会話のカードからだけ測ったキーで答える（受信箱の回答は PC のチャット欄の経路を通り、断られる）
-		const questions = routeHasKeys(descriptor?.answerQuestion) && state.agent !== 'antigravity' ? state.questions.map((question, index) => ({
+		const questions = routeHasKeys(descriptor?.answerQuestion) ? state.questions.map((question, index) => ({
 			id: String(index),
 			text: question.text,
 			options: (question.options ?? []).map((option, optionIndex) => ({ id: String(optionIndex), label: option.label, ...(option.description ? { detail: option.description } : {}) })),
-			// preview のある質問には「その他」の行が無く、自由入力はキーで渡せない
-			allowText: !paradisAgentQuestionHasPreview(question),
+			// preview のある質問には「その他」の行が無く、自由入力はキーで渡せない。書いた答えを渡す口の無い種類（Antigravity CLI）も同じ
+			allowText: !paradisAgentQuestionHasPreview(question) && descriptor?.questionFreeText !== false,
 			...(question.multiSelect === true ? { multiSelect: true } : {}),
 		})) : [];
 		const askedAt = first?.ts;
@@ -123,7 +123,9 @@ export function paradisHumanAskPaneInput(state: IParadisHumanAskPaneState, label
 		return paradisSanitizeHumanAskInput({ ...input, questions: [], ...(preface.length > 0 ? { preface } : {}) });
 	}
 	const mcpOnCodex = state.agent === 'codex' && (interaction.request?.mcpServer !== undefined || interaction.request?.tool.startsWith('mcp__') === true);
-	const pressable = routeHasKeys(descriptor?.answerApproval) && !state.personOnly && interaction.answerOn !== 'pc' && interaction.readOnly !== true
+	// Antigravity CLI の許可は、hook が待っていれば hook へ、待っていなければ画面へのキーで答える（PC のチャット欄の経路。ParadisAgentChatInput）。
+	// 画面で照らす一片の取れない許可（MCP のツールなど）は、許可を押しても agy の画面が残るので押させない
+	const pressable = (routeHasKeys(descriptor?.answerApproval) || (state.agent === 'antigravity' && paradisAntigravityApprovalPiece(interaction.request) !== undefined)) && !state.personOnly && interaction.answerOn !== 'pc' && interaction.readOnly !== true
 		&& interaction.expired !== true && !paradisIsCodexDaemonApprovalInteraction(interaction.id) && !mcpOnCodex;
 	const allow = interaction.choices?.find(choice => choice.id === 'yes');
 	const deny = interaction.choices?.find(choice => choice.id === 'no');

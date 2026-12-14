@@ -472,6 +472,13 @@ export interface IParadisAgentChatSource {
 	 */
 	releaseAgentChatAntigravityApproval?(token: string, interactionId: string): Promise<boolean>;
 	/**
+	 * Antigravity CLI のペインの画面に agy の許可の画面が出ているのを窓が見つけた（`screen` はその画面）。許可の hook が待たなかった
+	 * 許可なら、画面のその許可だと確かめてカードを出す（答えは画面へのキー）。カードを出したら、その承認の id と画面で照らす一片。
+	 */
+	noteAgentChatAntigravityPrompt?(token: string, screen: string): Promise<{ readonly id: string; readonly piece: string } | undefined>;
+	/** 画面で見つけて作った Antigravity CLI の許可のカード（hook が待っていない。拒否は画面への Esc）か。 */
+	isAgentChatAntigravityScreenCard?(token: string, interactionId: string): Promise<boolean>;
+	/**
 	 * 質問・承認へ打鍵で答える前に、モバイルと同じ claim を取る（同じ interaction へ2か所から同時に
 	 * 打鍵しないため）。取れなければ false。
 	 */

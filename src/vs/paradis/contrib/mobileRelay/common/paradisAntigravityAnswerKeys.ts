@@ -29,6 +29,8 @@
 
 /** 許可の画面で「許可」を選ぶキー（コマンド・ファイルのどちらの画面も 1 番が許可）。 */
 export const PARADIS_ANTIGRAVITY_ALLOW_KEY = '1';
+/** 許可の画面で拒否するキー（Esc。番号はコマンドとファイルの画面で違うので使わない。拒否するとターンも止まる）。 */
+export const PARADIS_ANTIGRAVITY_DENY_KEY = '\x1b';
 
 /** 画面の下端から探す行数（許可・質問の画面は常に最下部に出る）。 */
 const REGION_LINES = 30;

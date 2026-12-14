@@ -26,7 +26,7 @@ import { IParadisAgentDescriptor, PARADIS_AGENT_DESCRIPTORS, ParadisAgentKind, p
 import { ParadisAgentChatSession } from './paradisAgentChatSession.js';
 import { paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsMarker, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisSendAgentInteractionKeys } from './paradisAgentTuiInput.js';
 import { paradisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
-import { PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
+import { PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan, paradisAntigravityQuestionScreenShows } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
 import type { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
 import { IParadisCodexPlanMenuOption, paradisCodexPendingQuestion, paradisCodexPlanMenuShows, paradisCodexQuestionKeyPlan, paradisCodexQuestionScreenShows } from '../common/paradisCodexChoiceKeys.js';
 
@@ -251,9 +251,21 @@ export class ParadisAgentChatInput {
 			return localize('paradisAgentChat.errorQuestionChanged', "質問の選択肢が変わりました。もう一度選んでください");
 		}
 		const state = this.dependencies.session(token).state;
-		// Antigravity CLI の質問のキーは Claude Code と違う（モバイルからの回答だけが測ったキーを打つ）
-		if (descriptorOf(state?.agent).answerQuestion.length === 0 || state?.agent === 'antigravity') {
+		if (descriptorOf(state?.agent).answerQuestion.length === 0) {
 			return localize('paradisAgentChat.errorAntigravityAnswerNotReady', "Antigravity CLI の質問・確認にはまだチャット欄から答えられません。ターミナルで答えてください");
+		}
+		// Antigravity CLI の質問は、モバイルと同じ測ったキー（数字・複数選択の Enter）を、画面がその問いだと確かめてから打つ
+		// （paradisAntigravityAnswerKeys.ts）。自由入力は渡せない（キーを測っていない）
+		if (state?.agent === 'antigravity') {
+			const plan = paradisAntigravityQuestionKeyPlan(
+				questions.map(question => ({ text: question.text, optionCount: question.options?.length ?? 0, multiSelect: question.multiSelect === true })),
+				answers.map(answer => answer.kind === 'option' ? { kind: 'option' as const, index: answer.index } : answer.kind === 'multi' ? { kind: 'multi' as const, indices: answer.indices } : { kind: 'text' as const }));
+			if (plan === undefined) {
+				return localize('paradisAgentChat.errorAntigravityQuestionKeys', "この回答はここからは送れません。自分で書く答えは、ターミナルで答えてください");
+			}
+			return this.sendInteractionKeys(instanceId, token, terminal, 'question', group, plan.parts,
+				screen => paradisAntigravityQuestionScreenShows(screen, plan.screens[0]),
+				(screen, keysSent) => keysSent < plan.screens.length && paradisAntigravityQuestionScreenShows(screen, plan.screens[keysSent]) ? 'continue' : 'stop');
 		}
 		if (state !== undefined && descriptorOf(state.agent).answerQuestion.includes('api')) {
 			if (!state.sessionId || this.dependencies.terminal(instanceId, token) !== terminal) {
@@ -332,6 +344,20 @@ export class ParadisAgentChatInput {
 			// 拒否は hook の deny が効く（画面は出ず、ターンは続く）。一片が取れない許可は、画面を確かめられないので hook の allow で返す
 			const answered = (choiceId === 'yes' || choiceId === 'no') && await this.dependencies.source.answerAgentChatApproval(token, interactionId, choiceId).catch(() => false);
 			void this.dependencies.session(token).refresh();
+			// 画面で見つけた許可のカード（hook が待っていない）の拒否は、agy の許可の画面へ Esc を打つ（拒否するとターンも止まる）
+			const denyPiece = !answered && choiceId === 'no' && interaction?.kind === 'approval' && interaction.id === interactionId && interaction.expired !== true
+				&& await this.dependencies.source.isAgentChatAntigravityScreenCard?.(token, interactionId).catch(() => false) === true
+				? paradisAntigravityApprovalPiece(interaction.request) : undefined;
+			if (denyPiece !== undefined) {
+				const shows = (screen: string) => paradisAntigravityPermissionPromptShows(screen, denyPiece);
+				const error = await this.sendInteractionKeys(instanceId, token, terminal, 'approval', interactionId, [PARADIS_ANTIGRAVITY_DENY_KEY], shows,
+					screen => shows(screen) ? 'continue' : 'stop',
+					screen => shows(screen) ? [PARADIS_ANTIGRAVITY_DENY_KEY] : []);
+				if (error === undefined) {
+					this.answeredApprovals.add(`${token}\0${interactionId}`);
+				}
+				return error;
+			}
 			return answered ? undefined : localize('paradisAgentChat.errorAntigravityApprovalOnTerminal', "この確認にはここから答えられなくなりました。ターミナルで答えてください");
 		}
 		if (paradisIsCodexDaemonApprovalInteraction(interactionId) || choiceId === 'always') {
