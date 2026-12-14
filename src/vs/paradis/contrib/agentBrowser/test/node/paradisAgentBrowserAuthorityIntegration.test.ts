@@ -202,6 +202,7 @@ function createFixture(): {
 		_programStatusTokens: new Set<string>(),
 		_programStatusTimes: new Map<string, number[]>(),
 		_codexProgramStatusEntries: new Map(),
+		_claudeHookPaneProgramStates: new Map(),
 		_unconfirmedReleaseTokens: new Set<string>(),
 		_unconfirmableTokens: new Set<string>(),
 		_callerClassifications: new WeakMap<object, Map<string, string>>(),
@@ -1951,6 +1952,112 @@ suite('ParadisAgentBrowser authority integration', () => {
 			});
 		} finally {
 			clearParadisAgentPaneActivity('perm');
+			activityListener.dispose();
+			guard.dispose();
+		}
+	});
+
+	// Claude Code は許可に答えた後、許可したツールが終わるまで hook を出さない。OSC 7501 が許可の確認（blocked）から working・
+	// idle へ移った変わり目で許可待ちを解く（2.1.346 で実測した並び: working → blocked → PermissionRequest → 答える → working）。
+	// 会話の記録の承認は PostToolUse まで残るので、作業中の hook と活動の更新で許可待ちへ書き戻さない。
+	test('a Claude Code pane with hooks leaves the permission wait when OSC 7501 leaves the prompt, and is not put back by the still-recorded approval', async () => {
+		const { fixture, connection, send, status } = await codexPaneFixture();
+		const claude = (event: string, extra: Readonly<Record<string, unknown>> = {}) =>
+			send('claude-switch', 201, event, { session_id: 'claude-osc', transcript_path: '/Users/example/.claude/projects/work/claude-osc.jsonl', cwd: '/Users/example/work', ...extra });
+		const osc = (state: string, kind?: string) => {
+			Reflect.get(fixture.service, '_programStatusTimes').clear();
+			return fixture.service.notePaneProgramStatus(connection, 'claude-switch', { state, ...(kind !== undefined ? { kind } : {}) });
+		};
+		const record = (keys: string[], question = false) => setParadisAgentPaneActivity('claude-switch', { backgroundTasks: new Map(), pendingQuestion: question, pendingApproval: keys.length > 0, pendingApprovalKeys: new Set(keys) });
+		const observed: string[] = [];
+		const observe = async (label: string) => {
+			const snapshot = await fixture.service.listAgentStatusSnapshot(connection);
+			const marks = [
+				...(snapshot.awaitingUserTokens?.includes('claude-switch') ? ['stopped for the user'] : []),
+				...(Reflect.get(fixture.service, '_unconfirmedReleaseTokens').has('claude-switch') ? ['Enter refused'] : []),
+			];
+			observed.push(`${label}: ${await status('claude-switch')}${marks.length > 0 ? ` (${marks.join(', ')})` : ''}`);
+		};
+		const guard = registerParadisAgentPaneActivityGuard(() => true);
+		const activityListener = onParadisAgentPaneActivity(({ token, activity }) => Reflect.get(fixture.service, '_applyPaneActivity').call(fixture.service, token, activity));
+		try {
+			await claude('UserPromptSubmit', { prompt: 'run it' });
+			await osc('working');
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1' });
+			// working はまだ確認の前（blocked を見ていない）
+			await claude('PermissionRequest', { tool_name: 'Bash' });
+			record(['toolu_1']);
+			await osc('working');
+			await observe('working before the prompt is drawn');
+			await osc('blocked', 'permission');
+			await observe('prompt shown');
+			await osc('working');
+			await observe('allowed in the terminal');
+			// 許可したツールが動いている間、会話の記録の承認は残っている
+			record(['toolu_1']);
+			await claude('PreToolUse', { tool_name: 'Read', tool_use_id: 'toolu_side' });
+			await observe('activity and hooks while the allowed tool runs');
+			await claude('PostToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1' });
+			record([]);
+			await observe('the tool ends');
+			// 新しい許可要求はまた許可待ち。断ると待機（止まって待つ）
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_2' });
+			await osc('blocked', 'permission');
+			await claude('PermissionRequest', { tool_name: 'Bash' });
+			record(['toolu_2']);
+			await observe('a new permission request');
+			await osc('idle');
+			await observe('refused in the terminal');
+			await claude('Interrupt', { source: 'user', reason: 'permission_denied', via: 'terminal' });
+			await observe('Interrupt after it');
+			record([]);
+			// 質問は OSC で解かない（答えると PostToolUse がすぐ来る）
+			await claude('UserPromptSubmit', { prompt: 'ask' });
+			await claude('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_3' });
+			await osc('blocked', 'question');
+			await osc('working');
+			await observe('question answered (left to the hooks)');
+			await claude('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_3' });
+			// 回答待ちの承認が 2 件（サブエージェントの許可と重なった）なら、どれが閉じたか分からないので解かない
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_5' });
+			await osc('blocked', 'permission');
+			await claude('PermissionRequest', { tool_name: 'Bash', tool_use_id: 'toolu_5' });
+			record(['toolu_5', 'toolu_sub']);
+			await osc('working');
+			await observe('allowed while a sub-agent permission also waits');
+			record([]);
+			await claude('PostToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_5' });
+			// 認証の確認（kind=auth）から抜けても許可待ちは解かない
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_6' });
+			await claude('PermissionRequest', { tool_name: 'Bash', tool_use_id: 'toolu_6' });
+			await osc('blocked', 'auth');
+			await osc('working');
+			await observe('an auth prompt closed');
+			await claude('PostToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_6' });
+			// 「要対応を消す」の後の OSC は何もしない
+			await claude('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_4' });
+			await osc('blocked', 'permission');
+			await claude('PermissionRequest', { tool_name: 'Bash' });
+			await fixture.service.clearPaneWait(connection, 'claude-switch');
+			await osc('working');
+			await observe('allowed after the user cleared the mark');
+			assert.deepStrictEqual(observed, [
+				'working before the prompt is drawn: permission',
+				'prompt shown: permission',
+				'allowed in the terminal: working (Enter refused)',
+				// 確かめた hook が来たので Enter を断る印は外れる。許可待ちへは戻らない
+				'activity and hooks while the allowed tool runs: working',
+				'the tool ends: working',
+				'a new permission request: permission',
+				'refused in the terminal: idle (stopped for the user, Enter refused)',
+				'Interrupt after it: idle (stopped for the user)',
+				'question answered (left to the hooks): question',
+				'allowed while a sub-agent permission also waits: permission',
+				'an auth prompt closed: permission',
+				'allowed after the user cleared the mark: idle (stopped for the user, Enter refused)',
+			]);
+		} finally {
+			clearParadisAgentPaneActivity('claude-switch');
 			activityListener.dispose();
 			guard.dispose();
 		}
