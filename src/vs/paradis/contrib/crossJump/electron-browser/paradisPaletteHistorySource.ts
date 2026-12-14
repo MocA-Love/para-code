@@ -199,7 +199,16 @@ export class ParadisPaletteHistorySource extends Disposable {
 		}
 		// 索引がオンのときだけ探す（打つたびに全部の会話を読まない）。索引に入っていない会話（OpenCode・Antigravity CLI の会話、
 		// 保存日数より古いものなど）は、セッション履歴の画面と同じく従来の方法で探す
-		const result = await paradisSearchResumeSessions(this.indexController, snapshot.client, snapshot.sessions, query, { indexOnly: true }).catch(() => undefined);
+		const result = await paradisSearchResumeSessions(this.indexController, snapshot.client, snapshot.sessions, query, {
+			indexOnly: true,
+			// 索引が扱わない種類の会話だけを読む（保存日数より古い Claude Code・Codex の会話まで打つたびに読まない）
+			legacyFilter: session => session.agent === 'opencode' || session.agent === 'antigravity',
+			caller: 'palette',
+			onLegacyError: error => this.logService.warn('[ParadisPalette] unable to search the bodies outside the index', error),
+		}).catch(error => {
+			this.logService.warn('[ParadisPalette] unable to search the session bodies', error);
+			return undefined;
+		});
 		if (this._store.isDisposed || sequence !== this.bodySequence || !result) {
 			return;
 		}

@@ -212,8 +212,9 @@ async function listSessions(tools: IAgentSessionTools, space: IParadisResumeSpac
 async function searchSessionBodies(tools: IAgentSessionTools, client: ParadisSessionResumeClient, sessions: readonly IParadisResumeSession[], query: string): Promise<ReadonlySet<string>> {
 	const index = tools.instantiationService.createInstance(ParadisSessionIndexController);
 	try {
-		const matches = await paradisSearchResumeSessions(index, client, sessions, query);
-		return new Set((matches ?? []).map(match => match.catalogId));
+		const matches = await paradisSearchResumeSessions(index, client, sessions, query, { caller: 'mobile' });
+		// 本文で当たったものだけ（スペース名・パスの語は、1 スペースの一覧では全件に当たる。題名などは呼び出し側が見る）
+		return new Set((matches ?? []).filter(match => match.source === 'conversation').map(match => match.catalogId));
 	} catch {
 		return new Set();
 	} finally {

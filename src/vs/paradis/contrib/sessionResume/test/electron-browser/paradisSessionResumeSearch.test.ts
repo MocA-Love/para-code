@@ -47,4 +47,27 @@ suite('paradisSearchResumeSessions', () => {
 			paletteCalls: [],
 		});
 	});
+
+	test('does not read every conversation for the palette while the index is not built, keeps the index matches when the old way fails, and passes the caller', async () => {
+		const calls: string[] = [];
+		const legacy = {
+			search: async (_query: string, catalogIds: readonly string[], caller?: string): Promise<readonly IParadisResumeSearchResult[]> => {
+				calls.push(`${caller}:${catalogIds.join(',')}`);
+				throw new Error('read failed');
+			},
+		};
+		// 索引がまだ無い（語が返らず、全部が入っていない）
+		const notBuilt = await paradisSearchResumeSessions({ search: async () => ({ terms: [], uncovered: sessions.map(value => value.catalogId), matches: [] }) }, legacy, sessions, 'timeout', { indexOnly: true });
+		const errors: string[] = [];
+		const indexed: IParadisSessionIndexSearchResult = { terms: ['timeout'], uncovered: ['c-opencode', 'c-agy'], matches: [{ catalogId: 'c-claude', terms: [0], matchCount: 2, snippet: 'timeout を直す' }] };
+		const failed = await paradisSearchResumeSessions({ search: async () => indexed }, legacy, sessions, 'timeout', {
+			indexOnly: true, caller: 'palette', legacyFilter: value => value.agent === 'opencode', onLegacyError: error => errors.push(String(error)),
+		});
+		assert.deepStrictEqual({ notBuilt, failed: failed?.map(match => match.catalogId), calls, errors }, {
+			notBuilt: undefined,
+			failed: ['c-claude'],
+			calls: ['palette:c-opencode'],
+			errors: ['Error: read failed'],
+		});
+	});
 });

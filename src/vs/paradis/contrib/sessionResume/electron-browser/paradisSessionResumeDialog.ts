@@ -769,7 +769,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 	 * ものを一致とする。語ごとにセッション情報か本文かを判定するので、スペース名と会話の語を混ぜても見つかる。
 	 */
 	private async searchSessions(query: string): Promise<readonly IParadisResumeSearchResult[]> {
-		return await paradisSearchResumeSessions(this.indexController, this.client, this.sessions, query) ?? [];
+		return await paradisSearchResumeSessions(this.indexController, this.client, this.sessions, query, {
+			onLegacyError: error => reportParadisDiagnosticError('owned', 'session-resume', 'transcript-search-failed', error, undefined, 'warning'),
+		}) ?? [];
 	}
 
 	private render(): void {
