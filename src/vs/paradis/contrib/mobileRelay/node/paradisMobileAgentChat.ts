@@ -59,7 +59,7 @@ import { fireParadisAgentTranscriptEntries } from '../../agentBrowser/node/parad
 import { PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE, paradisClaudeWorkflowRunLastWrite, paradisDiscoverClaudeSubagentFiles, paradisFindClaudeSubagentTranscript, paradisParseClaudeSubagentTranscriptPath } from './paradisClaudeSubagentFiles.js';
 import { IParadisAgentQuestionKeyCheck, paradisAgentApprovalKeySequence, paradisAgentQuestionKeyPlan, paradisQuestionChecksMaxWaitMs } from '../common/paradisAgentQuestionKeys.js';
 import { PARADIS_AGENT_QUESTION_NOTES_LIMIT, PARADIS_AGENT_QUESTION_RESPONSE_LIMIT, paradisAgentQuestionClarifyDeny, paradisBuildModQuestionAnswer } from '../common/paradisAgentQuestionModAnswer.js';
-import { IParadisAntigravityQuestionScreen, PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityQuestionKeyPlan } from '../common/paradisAntigravityAnswerKeys.js';
+import { IParadisAntigravityQuestionScreen, PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityApprovalPiece, paradisAntigravityQuestionKeyPlan } from '../common/paradisAntigravityAnswerKeys.js';
 import { IParadisAgentApprovalOption, paradisApprovalScreenPiece, paradisApprovalSuggestionLabels, paradisParseApprovalOptionChoice } from '../common/paradisAgentApprovalOptions.js';
 import { IParadisAgentApprovalAgent, IParadisAgentApprovalRequest, PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT, PARADIS_APPROVAL_INSTRUCTION_MARKER, ParadisAgentApprovalSuggestionScope, paradisApprovalDenyMessage, paradisSanitizeApprovalInstruction, paradisApprovalSuggestionScope, paradisBuildAgentApprovalRequest } from '../common/paradisAgentApprovalRequest.js';
 import { PARADIS_CODEX_APPROVAL_HOLD_MS } from '../common/paradisCodexApprovalHold.js';
@@ -6728,12 +6728,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 出てきた許可の画面へ `1` を打つ（画面がその許可の画面だと確かめられたときだけ）。拒否は hook の deny が効く
 		if (token !== undefined && session?.agent === 'antigravity') {
 			const tailer = this.tailers.get(token);
-			// 画面に出るのはコマンドかファイルのパス（説明の toolSummary は出ない）。その一片で、どの許可の画面かを確かめる。
-			// パスは agy が実体のパス（macOS の /tmp は /private/tmp）で出すので、最後の名前だけを見る。一片が取れなければ
+			// 画面に出るコマンドかファイル名の一片で、どの許可の画面かを確かめる（paradisAntigravityApprovalPiece）。一片が取れなければ
 			// 画面を確かめられないので、今までどおり hook の allow で返す
-			const request = tailer?.approvalInteractions().find(card => card.id === msg.interactionId)?.request;
-			const target = (request?.command ?? request?.path?.split(/[\\/]/).filter(part => part.length > 0).pop())?.replace(/\s+/g, '');
-			const piece = target !== undefined && target.length >= 3 ? target.slice(0, 24) : undefined;
+			const piece = paradisAntigravityApprovalPiece(tailer?.approvalInteractions().find(card => card.id === msg.interactionId)?.request);
 			if (msg.choice === 'yes' && msg.message === undefined && piece !== undefined && tailer !== undefined && tailer.epoch === msg.epoch && this.hasSubscriber(token, mobileId)
 				&& paradisAntigravityApprovalHold.isWaiting(token, msg.interactionId)) {
 				// 打つ用意（持ち主・カード・二重の押下）が整ってから hook を手放す。手放した後に agy が許可の画面を出す
@@ -8365,6 +8362,24 @@ export class ParadisMobileAgentChat extends Disposable {
 	/** デスクトップのチャット表示から、Antigravity CLI の許可の hook が待っている承認に答える。 */
 	answerDesktopAntigravityApproval(token: string, interactionId: string, choice: string): boolean {
 		return this.tryAnswerAntigravityApproval(token, interactionId, choice);
+	}
+
+	/**
+	 * デスクトップのチャット表示の「許可」で、Antigravity CLI の許可の hook の待ちを答えを決めずに終わらせる（agy は自分の許可の
+	 * 画面を出し、チャット表示がそこへ `1` を打つ。モバイルの「許可」と同じ。paradisAntigravityAnswerKeys.ts）。カードは時間切れに
+	 * しない。呼ぶのは、チャット表示がその承認の claim を取った後だけ。hook が待っていなくても（前に手放した後の押し直し）、
+	 * そのカードがまだ答えを待っていれば true（画面を確かめてから打つのは呼ぶ側）。
+	 */
+	releaseDesktopAntigravityApproval(token: string, interactionId: string): boolean {
+		const tailer = this.tailers.get(token);
+		const card = tailer?.approvalInteractions().find(candidate => candidate.id === interactionId);
+		// claim を取っていない呼び出し（別の場所から同時に答えている）では手放さない
+		if (this.paneSessions.get(token)?.agent !== 'antigravity' || card === undefined || card.expired === true
+			|| !this.desktopInteractionClaims.has(`${token}\0approval\0${interactionId}`)) {
+			return false;
+		}
+		paradisAntigravityApprovalHold.release(token, interactionId);
+		return true;
 	}
 
 	/**

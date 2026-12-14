@@ -633,6 +633,59 @@ suite('ParadisMobileAgentChat', () => {
 		}
 	}));
 
+	test('lets the desktop chat end an Antigravity CLI approval hook without a decision only after it holds the claim, and keeps the card for the keys', () => withFakeHome(async home => {
+		const token = 'pane-antigravity-approval-desktop';
+		// 偽の会話の id（手元の agy の会話とは重ならない）。記録のファイルは作らない
+		const conversationId = '00000000-0000-4000-8000-00000000a6e8';
+		const transcriptPath = join(paradisAntigravityBrainRoot(home), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
+		const sent: Record<string, unknown>[] = [];
+		const chat = createParadisTestAgentChat(
+			(_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))),
+			() => { }, () => { }, new NullLogService(),
+		);
+		const access = chat as unknown as { tailers: Map<string, { approvalInteractions(): readonly { readonly id: string; readonly expired?: true }[] }> };
+		paradisAntigravityApprovalHold.setPresence(() => true);
+		paradisAntigravityApprovalHold.setGate((candidate, sessionId) => chat.canHoldAntigravityApproval(candidate, sessionId));
+		await listAntigravityConversations(home, [{ id: conversationId }]);
+		try {
+			chat.setEagerTailing(true);
+			assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]), true);
+			fireParadisAgentHookEvent({ token, event: 'SessionStart', sessionId: conversationId, transcriptPath, cwd: '/workspace', agentKind: 'antigravity', at: Date.now() });
+			await waitFor(() => access.tailers.has(token), 'the Antigravity CLI conversation was not followed');
+			chat.handleInbound('mobile-1', new TextEncoder().encode(JSON.stringify({ t: 'attach', id: 1, token })));
+			await waitFor(() => sent.some(message => message.t === 'snapshot'), 'the attach did not answer with a snapshot');
+			const decision = paradisAntigravityApprovalHold.wait(token, paradisAntigravityApprovalHold.register(token, { sessionId: conversationId, toolUseId: 'call_1', toolName: 'run_command' })!);
+			fireParadisAgentHookEvent({
+				token, event: 'PermissionRequest', sessionId: conversationId, transcriptPath, cwd: '/workspace', agentKind: 'antigravity', at: Date.now(),
+				toolName: 'run_command', toolInput: { CommandLine: 'npm test' }, toolUseId: 'call_1',
+			});
+			await waitFor(() => access.tailers.get(token)!.approvalInteractions().some(card => card.id === 'call_1'), 'the approval card was not shown');
+			const withoutClaim = chat.releaseDesktopAntigravityApproval(token, 'call_1');
+			const waitingBefore = paradisAntigravityApprovalHold.isWaiting(token, 'call_1');
+			const claimed = chat.claimDesktopInteraction(token, 'approval', 'call_1');
+			const released = chat.releaseDesktopAntigravityApproval(token, 'call_1');
+			// 前に手放した後の押し直し（hook はもう待っていない）も、カードが待っていれば打ってよい
+			const again = chat.releaseDesktopAntigravityApproval(token, 'call_1');
+			const unknownCard = chat.releaseDesktopAntigravityApproval(token, 'call_9');
+			assert.deepStrictEqual({
+				withoutClaim, waitingBefore, claimed, released, again, unknownCard,
+				decision: await decision,
+				waitingAfter: paradisAntigravityApprovalHold.isWaiting(token, 'call_1'),
+				cards: access.tailers.get(token)!.approvalInteractions().map(card => ({ id: card.id, expired: card.expired })),
+			}, {
+				withoutClaim: false, waitingBefore: true, claimed: true, released: true, again: true, unknownCard: false,
+				// hook は決めずに終わる（agy が自分の許可の画面を出し、チャット表示が `1` を打つ）
+				decision: undefined,
+				waitingAfter: false,
+				cards: [{ id: 'call_1', expired: undefined }],
+			});
+		} finally {
+			paradisAntigravityApprovalHold.setPresence(() => false);
+			paradisAntigravityApprovalHold.setGate(() => false);
+			chat.dispose();
+		}
+	}));
+
 	test('turns an Antigravity CLI approval card into a timed-out card that cannot be pressed when the hold ends without an answer', () => withFakeHome(async home => {
 		const token = 'pane-antigravity-approval-expired';
 		// 偽の会話の id（手元の agy の会話とは重ならない）。記録のファイルは作らない

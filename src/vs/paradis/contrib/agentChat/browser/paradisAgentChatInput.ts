@@ -26,6 +26,7 @@ import { IParadisAgentDescriptor, PARADIS_AGENT_DESCRIPTORS, ParadisAgentKind, p
 import { ParadisAgentChatSession } from './paradisAgentChatSession.js';
 import { paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsMarker, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisSendAgentInteractionKeys } from './paradisAgentTuiInput.js';
 import { paradisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
+import { PARADIS_ANTIGRAVITY_ALLOW_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
 import type { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
 import { IParadisCodexPlanMenuOption, paradisCodexPendingQuestion, paradisCodexPlanMenuShows, paradisCodexQuestionKeyPlan, paradisCodexQuestionScreenShows } from '../common/paradisCodexChoiceKeys.js';
 
@@ -310,7 +311,25 @@ export class ParadisAgentChatInput {
 			return answered ? undefined : localize('paradisAgentChat.errorOpenCodeAnswer', "OpenCode へ回答を送れませんでした。接続を確かめてください");
 		}
 		if (openCode !== undefined && descriptorOf(openCode.agent).answerApproval.includes('hook')) {
-			// Antigravity CLI の許可は、許可の hook が答えを待っている間だけ値で返す（キーは打たない。モバイルと同じ経路）
+			// Antigravity CLI の「許可」は、hook の allow では agy の許可の画面が消えない（paradisAntigravityAnswerKeys.ts）。
+			// モバイルと同じく、hook を答えずに終わらせ、出てきた許可の画面がこの許可だと確かめてから測ったキーを打つ
+			const interaction = openCode.interaction;
+			const piece = choiceId === 'yes' && interaction?.kind === 'approval' && interaction.id === interactionId ? paradisAntigravityApprovalPiece(interaction.request) : undefined;
+			const source = this.dependencies.source;
+			if (piece !== undefined && source.releaseAgentChatAntigravityApproval !== undefined) {
+				const shows = (screen: string) => paradisAntigravityPermissionPromptShows(screen, piece);
+				const error = await this.sendInteractionKeys(instanceId, token, terminal, 'approval', interactionId, [PARADIS_ANTIGRAVITY_ALLOW_KEY], shows,
+					screen => shows(screen) ? 'continue' : 'stop',
+					// 打つ直前の画面で確かめ直す（回答待ちの確かめの往復の間に、端末で答えられて画面が変わることがある）
+					screen => shows(screen) ? [PARADIS_ANTIGRAVITY_ALLOW_KEY] : [],
+					// claim を取ってから hook を手放す（手放した後に agy が許可の画面を描く。ready はその後で待つ）
+					async () => await source.releaseAgentChatAntigravityApproval?.(token, interactionId).catch(() => false) === true);
+				if (error === undefined) {
+					this.answeredApprovals.add(`${token}\0${interactionId}`);
+				}
+				return error;
+			}
+			// 拒否は hook の deny が効く（画面は出ず、ターンは続く）。一片が取れない許可は、画面を確かめられないので hook の allow で返す
 			const answered = (choiceId === 'yes' || choiceId === 'no') && await this.dependencies.source.answerAgentChatApproval(token, interactionId, choiceId).catch(() => false);
 			void this.dependencies.session(token).refresh();
 			return answered ? undefined : localize('paradisAgentChat.errorAntigravityApprovalOnTerminal', "この確認にはここから答えられなくなりました。ターミナルで答えてください");
@@ -509,6 +528,8 @@ export class ParadisAgentChatInput {
 		checkScreen: (screen: string, keysSent: number) => 'continue' | 'done' | 'stop',
 		/** 最初のキーの直前に、確かめた画面でキー列を決め直す（数が変わったら送らない）。 */
 		rekey?: (screen: string) => readonly string[],
+		/** claim を取った直後、画面を待つ前に呼ぶ。false なら打たずに断る。 */
+		afterClaim?: () => Promise<boolean>,
 	): Promise<string | undefined> {
 		if (parts.length === 0) {
 			return localize('paradisAgentChat.errorNoKeys', "送る内容がありません");
@@ -521,6 +542,11 @@ export class ParadisAgentChatInput {
 		let stopReason: string | undefined;
 		let finishedEarly = false;
 		let keysSent = 0;
+		if (afterClaim !== undefined && !(await afterClaim())) {
+			void source.releaseAgentChatInteraction(token, kind, id, false).catch(() => undefined);
+			void this.dependencies.session(token).refresh();
+			return localize('paradisAgentChat.errorAntigravityApprovalReleased', "この確認にはここから答えられなくなりました。ターミナルで答えてください");
+		}
 		// 送るキー（rekey で最初のキーの直前に決め直す。paradisSendAgentInteractionKeys はこの配列から順に送る）
 		const keys = [...parts];
 		try {

@@ -315,7 +315,7 @@ export function AgentChatPane({ terminal, latest, active, bottomInset }: {
 	// 指示を添えた拒否は、PC の mod が待っている承認だけ（agent.approval.detail.v1）
 	const hasApprovalDetail = usePcCapability(PcCapability.AgentApprovalDetail);
 	const canDenyWithMessage = hasApprovalDetail && approval?.answerVia === 'mod' && approval.expired !== true;
-	const questionFeatures = useMemo(() => askQuestionFeatures(chat?.interaction, hasQuestionNotes, hasQuestionChat), [chat?.interaction, hasQuestionNotes, hasQuestionChat]);
+	const questionFeatures = useMemo(() => askQuestionFeatures(chat?.interaction, hasQuestionNotes, hasQuestionChat, chat?.agent), [chat?.interaction, hasQuestionNotes, hasQuestionChat, chat?.agent]);
 	const pinnedHasPreview = pinned !== undefined && (pinned.type === 'question' ? [pinned.m] : pinned.msgs).some(questionHasPreview);
 	// キーボードが出ているとき（質問へのメモの入力など）はカードの上限を下げ、入力欄をカードの中で見える位置へ送る
 	const keyboardCoverage = useKeyboardCoverage();

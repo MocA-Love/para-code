@@ -77,3 +77,11 @@ export function agentQueuedSendNeedsConfirm(agent: string | undefined): boolean 
 export function agentLeavesPromptAfterResume(agent: string | undefined): boolean {
 	return paradisAgentDescriptor(agent)?.resume.deliverPromptAfterResume === false;
 }
+
+/**
+ * 質問のカードで「その他」（自分で書いて答える）を出してよい種類か。書いた答えを渡す口が無い種類（Antigravity CLI）は
+ * false。種類が分からない・届いていないときは true（今までどおり）。
+ */
+export function agentQuestionTakesFreeText(agent: string | undefined): boolean {
+	return paradisAgentDescriptor(agent)?.questionFreeText !== false;
+}
