@@ -190,7 +190,7 @@ export class ParadisSessionResumeClient {
 		return channel.call('preview', [catalogId, query]);
 	}
 
-	async search(query: string, catalogIds: readonly string[]): Promise<readonly IParadisResumeSearchResult[]> {
+	async search(query: string, catalogIds: readonly string[], caller?: string): Promise<readonly IParadisResumeSearchResult[]> {
 		const grouped = new Map<IChannel, string[]>();
 		for (const catalogId of catalogIds) {
 			const channel = this.catalogHost.get(catalogId);
@@ -205,7 +205,7 @@ export class ParadisSessionResumeClient {
 			}
 		}
 		// list() と同じく、1 台（落ちた SSH 先など）の失敗で、答えたマシンの一致まで捨てない。全部が失敗したときだけ投げる
-		const results = await Promise.allSettled([...grouped.entries()].map(([channel, ids]) => channel.call<readonly IParadisResumeSearchResult[]>('search', [query, ids])));
+		const results = await Promise.allSettled([...grouped.entries()].map(([channel, ids]) => channel.call<readonly IParadisResumeSearchResult[]>('search', caller !== undefined ? [query, ids, caller] : [query, ids])));
 		const matches: IParadisResumeSearchResult[] = [];
 		const rejections: Error[] = [];
 		for (const result of results) {

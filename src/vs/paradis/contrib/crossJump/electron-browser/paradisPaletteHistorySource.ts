@@ -21,9 +21,9 @@ import { IInstantiationService } from '../../../../platform/instantiation/common
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { ParadisSessionIndexController } from '../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisResumeSession } from '../../sessionResume/common/paradisSessionResume.js';
-import { paradisCombineIndexedSearch } from '../../sessionResume/common/paradisSessionResumeListOptions.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from '../../sessionResume/electron-browser/paradisSessionResumeClient.js';
 import { paradisCollectResumeSpaces } from '../../sessionResume/electron-browser/paradisSessionResumeLaunch.js';
+import { paradisSearchResumeSessions } from '../../sessionResume/electron-browser/paradisSessionResumeSearch.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 
 /** 取った一覧を、取り直さずに使う時間。 */
@@ -197,20 +197,25 @@ export class ParadisPaletteHistorySource extends Disposable {
 		if (!query || !snapshot) {
 			return;
 		}
-		const result = await this.indexController.search(query, snapshot.sessions.map(session => session.catalogId));
+		// 索引がオンのときだけ探す（打つたびに全部の会話を読まない）。索引に入っていない会話（OpenCode・Antigravity CLI の会話、
+		// 保存日数より古いものなど）は、セッション履歴の画面と同じく従来の方法で探す
+		const result = await paradisSearchResumeSessions(this.indexController, snapshot.client, snapshot.sessions, query, {
+			indexOnly: true,
+			// 索引が扱わない種類の会話だけを読む（保存日数より古い Claude Code・Codex の会話まで打つたびに読まない）
+			legacyFilter: session => session.agent === 'opencode' || session.agent === 'antigravity',
+			caller: 'palette',
+			onLegacyError: error => this.logService.warn('[ParadisPalette] unable to search the bodies outside the index', error),
+		}).catch(error => {
+			this.logService.warn('[ParadisPalette] unable to search the session bodies', error);
+			return undefined;
+		});
 		if (this._store.isDisposed || sequence !== this.bodySequence || !result) {
 			return;
 		}
-		const bodies = new Map(result.matches.map(match => [match.catalogId, match]));
 		const matches = new Map<string, IParadisPaletteHistoryBodyMatch>();
-		for (const session of snapshot.sessions) {
-			const body = bodies.get(session.catalogId);
-			if (!body) {
-				continue;
-			}
-			const combined = paradisCombineIndexedSearch(session, result.terms, body);
-			if (combined?.source === 'conversation') {
-				matches.set(session.catalogId, { snippet: combined.snippet });
+		for (const match of result) {
+			if (match.source === 'conversation') {
+				matches.set(match.catalogId, { snippet: match.snippet });
 			}
 		}
 		this.body = { query, matches };

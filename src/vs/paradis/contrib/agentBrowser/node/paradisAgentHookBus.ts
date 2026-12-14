@@ -118,11 +118,11 @@ export function paradisSanitizeAgentHookPayload(value: unknown): Readonly<Record
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		return undefined;
 	}
-	const sanitized = sanitizeHookValue(value, 0) as Readonly<Record<string, unknown>>;
 	// 資格情報を引数に持つツール（set_http_credentials）の password は、モバイルの承認カードや
-	// デスクトップの表示へ流さない。
-	const redacted = paradisRedactToolInputSecrets(sanitized.tool_name, sanitized.tool_input);
-	return redacted === sanitized.tool_input ? sanitized : Object.freeze({ ...sanitized, tool_input: redacted });
+	// デスクトップの表示へ流さない。長い文の切り詰めより先に伏せる（途中で切れた値を取りこぼさない）
+	const record = value as Record<string, unknown>;
+	const redacted = paradisRedactToolInputSecrets(record.tool_name, record.tool_input);
+	return sanitizeHookValue(redacted === record.tool_input ? record : { ...record, tool_input: redacted }, 0) as Readonly<Record<string, unknown>>;
 }
 
 const emitter = new Emitter<IParadisAgentHookEvent>();

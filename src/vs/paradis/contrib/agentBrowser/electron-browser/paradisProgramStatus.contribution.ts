@@ -142,7 +142,7 @@ class ParadisProgramStatusContribution extends Disposable implements ITerminalCo
 				if (reopened) {
 					// 前の受け付けの後に数えた件数を先に送ってから数え直す
 					this.endRun('reopened');
-					this.runStats.opened(undefined, 'codex');
+					this.runStats.opened(undefined, this.gate.app);
 				}
 				if (send !== undefined) {
 					this.send(send);
@@ -174,7 +174,7 @@ class ParadisProgramStatusContribution extends Disposable implements ITerminalCo
 	private apply(effect: ParadisProgramStatusEffect, endedBy: ParadisProgramStatusRunEnd): void {
 		if (effect === 'clear') {
 			const app = this.gate.app;
-			this.send({ state: 'clear', ...(app === 'codex' || app === 'antigravity' ? { app } : {}) });
+			this.send({ state: 'clear', ...(app === 'codex' || app === 'antigravity' || app === 'opencode' ? { app } : {}) });
 			this.endRun(endedBy);
 		}
 	}

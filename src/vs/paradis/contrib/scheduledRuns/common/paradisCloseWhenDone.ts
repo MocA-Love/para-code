@@ -47,7 +47,7 @@ export interface IParadisCloseWhenDoneFacts {
 	readonly stoppedForUser: boolean;
 	/** 確認待ちが失敗で終わったもの（hook の StopFailure・OSC 7501 の error）。 */
 	readonly failed?: boolean;
-	/** 端末が受け付けた最後の OSC 7501 の状態（Claude Code 2.1.295 以降・Codex 0.163 以降が書く）。 */
+	/** 端末が受け付けた最後の OSC 7501 の状態（Claude Code 2.1.295 以降・Codex 0.163 以降・OpenCode 2.5 が書く）。 */
 	readonly programState: ParadisProgramState | undefined;
 	/** いま画面に出ている（エディタのタブ・パネルとして見えている）。 */
 	readonly visible: boolean;
