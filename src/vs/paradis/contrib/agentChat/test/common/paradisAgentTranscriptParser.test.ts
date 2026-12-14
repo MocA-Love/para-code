@@ -337,6 +337,25 @@ suite('paradisAgentTranscriptParser', () => {
 		});
 	});
 
+	// 利用者の Esc（reason が interrupted）だけを、完了ではなく待機へ戻す中断として印を付ける
+	test('marks only a Codex turn the user stopped (turn_aborted with reason interrupted) as interrupted by the user', () => {
+		const aborted = (reason: string | undefined, at: string) => JSON.stringify({ timestamp: at, type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 't1', ...(reason !== undefined ? { reason } : {}) } });
+		const timelineOf = (reason: string | undefined) => paradisParseCodexRolloutForTest([aborted(reason, '2026-12-14T01:00:00.000Z')]).timeline;
+		assert.deepStrictEqual({
+			interrupted: timelineOf('interrupted'),
+			noReason: timelineOf(undefined),
+			replaced: timelineOf('replaced'),
+			reviewEnded: timelineOf('review_ended'),
+			budgetLimited: timelineOf('budget_limited'),
+		}, {
+			interrupted: [{ type: 'turnEnd', reason: 'interrupted', at: Date.parse('2026-12-14T01:00:00.000Z'), byUser: true }],
+			noReason: [{ type: 'turnEnd', reason: 'interrupted', at: Date.parse('2026-12-14T01:00:00.000Z'), byUser: true }],
+			replaced: [{ type: 'turnEnd', reason: 'interrupted', at: Date.parse('2026-12-14T01:00:00.000Z') }],
+			reviewEnded: [{ type: 'turnEnd', reason: 'interrupted', at: Date.parse('2026-12-14T01:00:00.000Z') }],
+			budgetLimited: [{ type: 'turnEnd', reason: 'interrupted', at: Date.parse('2026-12-14T01:00:00.000Z') }],
+		});
+	});
+
 	test('shows a Codex child rollout without the injected instructions or its exchanges with the parent', () => {
 		const parsed = paradisParseCodexRolloutForTest(CODEX_FIXTURE_CHILD_ROLLOUT);
 		assert.deepStrictEqual({

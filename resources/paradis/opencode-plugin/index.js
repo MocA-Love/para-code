@@ -344,10 +344,19 @@ export class ParaCodeOpenCodeBridge {
 				return;
 			}
 			case 'session.execution.succeeded':
-			case 'session.execution.failed':
-			case 'session.execution.interrupted': {
+			case 'session.execution.failed': {
 				if (data.sessionID === this.sessionId) {
 					await this.hook(type === 'session.execution.failed' ? 'StopFailure' : 'Stop', this.sessionId);
+				}
+				return;
+			}
+			// Stopped, not finished: Esc (`user`), a declined permission or question (OpenCode interrupts the run itself, which
+			// reports `shutdown`), or the run timed out (`inactivity`). Para Code shows the pane as idle with no completion
+			// notice, as for Claude Code's and Codex's Interrupt hook. `superseded` means a newer run took over and reports its
+			// own end, so it changes nothing here.
+			case 'session.execution.interrupted': {
+				if (data.sessionID === this.sessionId && data.reason !== 'superseded') {
+					await this.hook('Interrupt', this.sessionId, typeof data.reason === 'string' ? { reason: data.reason } : {});
 				}
 				return;
 			}

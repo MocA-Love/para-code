@@ -262,6 +262,11 @@ interface IParadisListedTool {
 const MAX_LISTED_TOOL_SCHEMA_PANES = 256;
 /** 内蔵の道具を含められなかったスキーマの控えを使う時間（過ぎたら作り直す）。 */
 const PARTIAL_TOOL_SCHEMAS_TTL_MS = 30_000;
+
+/** 作業中・許可待ち・質問中か（そこから状態なしへ戻ったら、完了ではなく止まって次の指示を待っている）。 */
+function paradisIsActiveAgentStatus(status: ParadisAgentStatus | undefined): boolean {
+	return status === 'working' || status === 'permission' || status === 'question';
+}
 /** tools/list で接続先の一時フォルダを窓に聞くときの待ち時間の上限。 */
 const REMOTE_FILE_FOLDERS_TIMEOUT_MS = 3_000;
 /** Claude Code の mod の受付のペインあたりの上限（長いポーリングの上限 16 本 + 観測の送信）。 */
@@ -1994,6 +1999,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			this._programStatusTokens.add(token);
 		}
 		if (next === 'idle') {
+			// 作業中・待ちから idle へ戻った（Claude Code は完了なら done を書くので、Esc で止めた・許可を断った）。完了ではない
+			// ので、止まって次の指示を待つペインに数える。clear（CLI の終わり）は数えない
+			if (status.state === 'idle' && paradisIsActiveAgentStatus(previous?.status)) {
+				this._awaitingUserTokens.add(token);
+			}
 			return this._paneStatuses.delete(token);
 		}
 		if (next === 'review') {
@@ -2038,6 +2048,11 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		if (next === 'idle') {
 			this._codexProgramStatusEntries.delete(token);
+			// 作業中・待ちから idle へ戻った（Esc で止めた・許可を断った。Codex 0.164 以降と Antigravity CLI は、完了なら
+			// done を書く）。完了ではないので、止まって次の指示を待つペインに数える（タブの緑の点・完了の通知を出さない）
+			if (paradisIsActiveAgentStatus(previous?.status)) {
+				this._awaitingUserTokens.add(token);
+			}
 			return this._paneStatuses.delete(token);
 		}
 		if (next === 'working' && (previous === undefined || previous.status === 'review')) {
@@ -5575,7 +5590,16 @@ export class ParadisAgentBrowserService extends Disposable {
 			if (eventType === 'UserPromptSubmit' && !paradisIsHarnessNotificationPrompt(hookPayload?.prompt)) {
 				this._userTurnStarts.set(token, paradisNextUserTurn(this._userTurnStarts.get(token), Date.now()));
 			}
-			if (normalized === 'idle') {
+			if (normalized === 'idle' && eventType === 'Interrupt') {
+				// 利用者が止めた・断った（Esc・「No」）。完了ではないので待機へ戻し、止まって次の指示を待つペインに数える
+				// （タブの緑の点・完了の通知を出さない。許可を拒否したときの _settlePaneAwaitingUser と同じ扱い）。
+				// 完了（review）の後に届いた中断（会話の巻き戻しなど）は、完了の印を消さない
+				if (paradisIsActiveAgentStatus(this._paneStatuses.get(token)?.status)) {
+					this._paneStatuses.delete(token);
+					this._activityApprovalTokens.delete(token);
+					this._awaitingUserTokens.add(token);
+				}
+			} else if (normalized === 'idle') {
 				this._paneStatuses.delete(token);
 			} else if (normalized === 'review') {
 				const previous = this._paneStatuses.get(token);
