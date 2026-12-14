@@ -99,6 +99,9 @@ export interface IParadisAgentChatViewHost extends IParadisAgentChatComposerHost
 	readonly answersWithoutTerminal?: boolean;
 }
 
+/** 帯から Codex へ送れなかった（呼び出しが失敗した）ときの文。 */
+const CODEX_CHOICE_SEND_ERROR = () => localize('paradisAgentChat.errorSend', "ターミナルへ送れませんでした");
+
 /** 帯で答えている Codex の質問の、問いごとの選択と、送っている最中か。 */
 interface IParadisCodexQuestionDraft {
 	readonly callId: string;
@@ -210,8 +213,10 @@ export class ParadisAgentChatView extends Disposable {
 	private terminalBandSignature = '';
 	/** 帯で答えている Codex の質問の、問いごとの選択（呼び出しの id ごと）と送っている最中か。 */
 	private codexQuestionDraft: IParadisCodexQuestionDraft | undefined;
-	/** 帯で「Implement this plan?」を選んで送っている最中か。 */
-	private codexPlanMenuSending = false;
+	/** 帯で「Implement this plan?」を選んで送っている最中のペイン。 */
+	private codexPlanMenuSendingToken: string | undefined;
+	/** 帯から送れなかった Codex の質問（途中まで打った問いは画面で進んでいることがあるので、選び直させずにターミナルへ案内する）。 */
+	private codexQuestionFailedCallId: string | undefined;
 	private choiceMenu: IParadisAgentChoiceMenu | undefined;
 	/** PC の Claude Code で開いている画面（mod に聞いた答え）。分からない・閉じているなら undefined。 */
 	private panel: { readonly command?: string } | undefined;
@@ -1964,17 +1969,19 @@ export class ParadisAgentChatView extends Disposable {
 		// 同じ帯から開けるようにする（勝手にターミナルへは切り替えない）
 		const other = menu === undefined && panel === undefined && this.visible && this.host.readOnly !== true ? this.otherTerminalBand(state, codexQuestion) : undefined;
 		// Codex の質問と「Implement this plan?」は、画面を確かめて数字を打てるものだけ帯の中で選べるようにする（paradisCodexChoiceKeys.ts）
-		const codexPending = codexQuestion && other !== undefined && this.host.answerCodexQuestion !== undefined ? paradisCodexPendingQuestion(paradisPendingCodexQuestion(state.messages)) : undefined;
+		const readable = codexQuestion && other !== undefined && this.host.answerCodexQuestion !== undefined ? paradisCodexPendingQuestion(paradisPendingCodexQuestion(state.messages)) : undefined;
+		const codexPending = readable !== undefined && readable.callId !== this.codexQuestionFailedCallId ? readable : undefined;
 		if (codexPending === undefined || this.codexQuestionDraft?.callId !== codexPending.callId) {
 			this.codexQuestionDraft = codexPending !== undefined ? { callId: codexPending.callId, choices: codexPending.questions.map(() => undefined), step: 0, sending: false } : undefined;
 		}
-		const planOptions = menu?.kind === 'plan_implement' && this.host.answerCodexPlanMenu !== undefined ? menu.options.map((text, index) => ({ n: index + 1, text })) : undefined;
+		const planOptions = menu?.kind === 'plan_implement' && this.host.answerCodexPlanMenu !== undefined && menu.options.length <= 9 ? menu.options.map((text, index) => ({ n: index + 1, text })) : undefined;
+		const planSending = this.codexPlanMenuSendingToken !== undefined && this.codexPlanMenuSendingToken === this.token;
 		const draft = this.codexQuestionDraft;
 		const currentQuestion = codexPending !== undefined && draft !== undefined ? codexPending.questions[draft.step] : undefined;
 		const detail = currentQuestion !== undefined
 			? (codexPending!.questions.length > 1 ? `${draft!.step + 1}/${codexPending!.questions.length} ${currentQuestion.text}` : currentQuestion.text)
 			: menu !== undefined ? menu.title : panel?.command !== undefined ? `/${panel.command}` : other?.detail;
-		const signature = menu !== undefined ? JSON.stringify(['menu', menu.kind, detail ?? '', planOptions?.map(option => option.text) ?? [], this.codexPlanMenuSending])
+		const signature = menu !== undefined ? JSON.stringify(['menu', menu.kind, detail ?? '', planOptions?.map(option => option.text) ?? [], planSending])
 			: panel !== undefined ? JSON.stringify(['panel', detail ?? ''])
 				: other !== undefined ? JSON.stringify(['other', other.title, detail ?? '', draft?.callId ?? '', draft?.step ?? 0, draft?.sending ?? false]) : '';
 		if (signature === this.terminalBandSignature) {
@@ -1994,7 +2001,7 @@ export class ParadisAgentChatView extends Disposable {
 				append(text, $('span.paradis-agent-chat-terminal-band-detail')).textContent = detail;
 			}
 			if (planOptions !== undefined && planOptions.length > 0) {
-				this.renderCodexPlanMenuChoices(planOptions);
+				this.renderCodexPlanMenuChoices(planOptions, planSending);
 			} else if (codexPending !== undefined && currentQuestion !== undefined && draft !== undefined) {
 				this.renderCodexQuestionChoices(codexPending, draft);
 			}
@@ -2007,24 +2014,24 @@ export class ParadisAgentChatView extends Disposable {
 	}
 
 	/** 帯の中の「Implement this plan?」の選択肢（数字を 1 つ打つ）。 */
-	private renderCodexPlanMenuChoices(options: readonly IParadisCodexPlanMenuOption[]): void {
+	private renderCodexPlanMenuChoices(options: readonly IParadisCodexPlanMenuOption[], sending: boolean): void {
 		const choices = append(this.terminalBand, $('.paradis-agent-chat-terminal-band-choices'));
 		for (const option of options) {
 			const button = paradisAgentChatButton(choices, 'secondary', this.terminalBandStore);
 			button.label = `${option.n}. ${paradisCodexPlanMenuLabel(option)}`;
-			button.setTitle(option.text);
-			button.enabled = !this.codexPlanMenuSending;
+			button.setTitle(`${option.n}. ${option.text}`);
+			button.enabled = !sending;
 			this.terminalBandStore.add(button.onDidClick(() => {
 				const instanceId = this.instanceId;
 				const token = this.token;
-				if (instanceId === undefined || token === undefined || this.codexPlanMenuSending || this.host.answerCodexPlanMenu === undefined) {
+				if (instanceId === undefined || token === undefined || this.codexPlanMenuSendingToken !== undefined || this.host.answerCodexPlanMenu === undefined) {
 					return;
 				}
-				this.codexPlanMenuSending = true;
+				this.codexPlanMenuSendingToken = token;
 				this.updateChoiceMenu(this.session?.state);
-				this.host.answerCodexPlanMenu(instanceId, token, option).then(error => this.finishCodexChoice(token, error), () => this.finishCodexChoice(token, undefined))
+				this.host.answerCodexPlanMenu(instanceId, token, option).then(error => this.finishCodexChoice(token, error), () => this.finishCodexChoice(token, CODEX_CHOICE_SEND_ERROR()))
 					.finally(() => {
-						this.codexPlanMenuSending = false;
+						this.codexPlanMenuSendingToken = undefined;
 						this.updateChoiceMenu(this.session?.state);
 					});
 			}));
@@ -2038,9 +2045,7 @@ export class ParadisAgentChatView extends Disposable {
 		current.options.forEach((option, index) => {
 			const button = paradisAgentChatButton(choices, 'secondary', this.terminalBandStore);
 			button.label = `${index + 1}. ${option.label}`;
-			if (option.description !== undefined) {
-				button.setTitle(option.description);
-			}
+			button.setTitle(option.description !== undefined ? `${index + 1}. ${option.label}\n${option.description}` : `${index + 1}. ${option.label}`);
 			button.enabled = !draft.sending;
 			this.terminalBandStore.add(button.onDidClick(() => {
 				const instanceId = this.instanceId;
@@ -2057,14 +2062,19 @@ export class ParadisAgentChatView extends Disposable {
 				draft.sending = true;
 				this.updateChoiceMenu(this.session?.state);
 				const picked = draft.choices.map(choice => choice ?? -1);
-				this.host.answerCodexQuestion(instanceId, token, draft.callId, picked).then(error => this.finishCodexChoice(token, error), () => this.finishCodexChoice(token, undefined))
-					.finally(() => {
-						// 送れなかったときは最初の問いから選び直してもらう（途中まで打った問いは画面で進んでいることがある）
+				const settle = (error: string | undefined) => {
+					this.finishCodexChoice(token, error);
+					// 送れたら、会話の記録に答えが届いて質問が待ちから外れるまでボタンを押せないままにする。送れなかったら、
+					// 途中まで打った問いが画面で進んでいることがあるので、選び直させずにターミナルへ案内する
+					if (error !== undefined) {
+						this.codexQuestionFailedCallId = draft.callId;
 						if (this.codexQuestionDraft === draft) {
 							this.codexQuestionDraft = undefined;
 						}
-						this.updateChoiceMenu(this.session?.state);
-					});
+					}
+					this.updateChoiceMenu(this.session?.state);
+				};
+				this.host.answerCodexQuestion(instanceId, token, draft.callId, picked).then(settle, () => settle(CODEX_CHOICE_SEND_ERROR()));
 			}));
 		});
 	}

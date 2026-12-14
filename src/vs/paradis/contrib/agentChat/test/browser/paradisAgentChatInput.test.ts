@@ -197,29 +197,33 @@ suite('ParadisAgentChatInput', () => {
 		};
 		const answered = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [1, 1]);
 		const answeredKeys = [...fixture.terminal.sent];
+		// 会話の記録に答えが届くまで質問は待っているように見える。その間に同じ質問へ打ち直さない
+		fixture.terminal.screen = CODEX_174_TWO_QUESTIONS_FIRST_SCREEN;
+		const again = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		fixture.setView({ messages: [codexQuestionCall(CODEX_TWO_QUESTIONS_ARGUMENTS, 'call_r')] });
 		// 別の呼び出し・範囲の外・承認を待っている間・Codex が終わった後は打たない
 		fixture.terminal.sent.length = 0;
 		fixture.terminal.screen = CODEX_174_TWO_QUESTIONS_FIRST_SCREEN;
 		const otherCall = await fixture.input.answerCodexQuestion(1, 't', 'call_old', [0, 0]);
-		const outOfRange = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [2, 0]);
+		const outOfRange = await fixture.input.answerCodexQuestion(1, 't', 'call_r', [2, 0]);
 		fixture.setView({ interaction: { kind: 'approval', id: 'call_x', detail: 'ls' } });
-		const duringApproval = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		const duringApproval = await fixture.input.answerCodexQuestion(1, 't', 'call_r', [0, 0]);
 		fixture.setView({ interaction: null });
 		fixture.terminal.front = 'shell';
-		const exited = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		const exited = await fixture.input.answerCodexQuestion(1, 't', 'call_r', [0, 0]);
 		fixture.terminal.front = 'agent';
 		// 2 問目の画面が出ないまま（1 問目に残った）なら、2 つ目の数字は打たない
 		fixture.terminal.onKey = undefined;
-		const stuck = await fixture.input.answerCodexQuestion(1, 't', 'call_q', [0, 0]);
+		const stuck = await fixture.input.answerCodexQuestion(1, 't', 'call_r', [0, 0]);
 		assert.deepStrictEqual({
 			answered, answeredKeys,
-			refused: [otherCall, outOfRange, duringApproval, exited].map(error => error !== undefined),
+			refused: [again, otherCall, outOfRange, duringApproval, exited].map(error => error !== undefined),
 			stuckRefused: stuck !== undefined,
 			keys: fixture.terminal.sent,
 		}, {
 			answered: undefined,
 			answeredKeys: ['"2"', '"2"'],
-			refused: [true, true, true, true],
+			refused: [true, true, true, true, true],
 			stuckRefused: true,
 			keys: ['"1"'],
 		});

@@ -1051,9 +1051,12 @@
 	max-width: 100%;
 	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size120);
 	border-radius: var(--vscode-cornerRadius-circle);
+	/* ボタンは中央寄せの flex なので、そのままでは省略記号が付かず左右が切れる。行の箱にして先頭（番号）から見せる */
+	display: block;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	text-align: start;
 }
 
 /* ＋・入力の丸い欄・丸い送信の 1 行（ParaDot の入力欄の形）。高さは 36、欄は複数行に伸びる。 */

@@ -41,6 +41,8 @@ suite('paradisCodexChoiceKeys', () => {
 			otherLabel: paradisCodexQuestionScreenShows(CODEX_174_TWO_QUESTIONS_SECOND_SCREEN, { ...plan.screens[1], label: 'Huge' }),
 			oneQuestion: paradisCodexQuestionScreenShows(CODEX_174_QUESTION_SCREEN, paradisCodexQuestionKeyPlan(paradisCodexPendingQuestion(codexQuestionCall(ONE))!, [2])!.screens[0]),
 			onPlanMenu: paradisCodexQuestionScreenShows(CODEX_174_PLAN_MENU_SCREEN, plan.screens[0]),
+			// 答えた後・中断した後に、質問の文言が会話の中に残っているだけ（最後の行が操作説明でない）
+			leftAbove: paradisCodexQuestionScreenShows(`${CODEX_174_TWO_QUESTIONS_FIRST_SCREEN}\n\n\u203a Ask Codex to do anything`, plan.screens[0]),
 			// 「None of the above」（Codex が足す行）とメモは打たない
 			noneOfTheAbove: paradisCodexQuestionKeyPlan(two, [2, 0]),
 			countMismatch: paradisCodexQuestionKeyPlan(two, [0]),
@@ -53,6 +55,7 @@ suite('paradisCodexChoiceKeys', () => {
 			otherLabel: false,
 			oneQuestion: true,
 			onPlanMenu: false,
+			leftAbove: false,
 			noneOfTheAbove: undefined,
 			countMismatch: undefined,
 		});

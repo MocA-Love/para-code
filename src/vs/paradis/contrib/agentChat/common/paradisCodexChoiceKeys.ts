@@ -125,8 +125,9 @@ export function paradisCodexQuestionScreenShows(screen: string, expected: IParad
 		return false;
 	}
 	const below = lines.slice(headerIndex + 1);
-	// 見出しのすぐ下が問いの文（長い問いは折り返す）。操作説明の行は選択肢の下にある
-	if (!squash(below.slice(0, 4).join('')).startsWith(squash(expected.textHead)) || !below.some(line => QUESTION_HINT.test(line))) {
+	// 見出しのすぐ下が問いの文（長い問いは折り返す）。操作説明は画面の最後の行（答えた後・中断した後に残った文言には当てない）
+	const lastLine = [...lines].reverse().find(line => line.trim().length > 0) ?? '';
+	if (!squash(below.slice(0, 4).join('')).startsWith(squash(expected.textHead)) || !QUESTION_HINT.test(lastLine)) {
 		return false;
 	}
 	return below.some(line => {

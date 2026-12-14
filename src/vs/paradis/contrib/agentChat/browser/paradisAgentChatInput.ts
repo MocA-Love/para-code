@@ -68,6 +68,11 @@ export interface IParadisAgentChatInputDependencies {
 	session(token: string): ParadisAgentChatSession;
 }
 
+/** 打ち終えた Codex の質問へ打ち直させない間（会話の記録に結果が届けば、その前に質問は待ちから外れる）。 */
+const CODEX_ANSWER_SETTLE_MS = 60_000;
+/** Codex の質問の 2 問目以降で、前の数字で次の問いが描かれるのを待つ上限。 */
+const CODEX_NEXT_SCREEN_WAIT_MS = 2_000;
+
 /** 質問・承認の打鍵の間隔（モバイルと同じ）。 */
 const DEFAULT_KEY_DELAY = 300;
 
@@ -358,6 +363,11 @@ export class ParadisAgentChatInput {
 
 	/** Codex の質問・「Implement this plan?」へ打鍵中のペイン（中継の claim の外の画面なので、この画面の中だけで重ねない）。 */
 	private readonly codexChoiceInFlight = new Set<string>();
+	/**
+	 * 打ち終えた Codex の質問（`token\0callId` → 打ち終えた時刻）。会話の記録に結果が届くまで質問は待っているように見えるので、
+	 * その間に同じ質問へ打ち直さない。
+	 */
+	private readonly codexAnsweredCalls = new Map<string, number>();
 
 	/**
 	 * Codex の TUI の質問（`request_user_input`）に、問いごとに選んだ選択肢（0 起点）で答える。数字だけを打ち、Enter は送らない
@@ -368,7 +378,12 @@ export class ParadisAgentChatInput {
 			const state = await this.codexChoiceState(instanceId, token);
 			return state !== undefined ? paradisCodexPendingQuestion(paradisPendingCodexQuestion(state.messages)) : undefined;
 		};
-		const question = await pending();
+		const answeredKey = `${token}\0${callId}`;
+		const answeredAt = this.codexAnsweredCalls.get(answeredKey);
+		if (answeredAt !== undefined && Date.now() - answeredAt < CODEX_ANSWER_SETTLE_MS) {
+			return localize('paradisAgentChat.errorLocked', "送った回答がターミナルに反映されるのを待っています。変わらない場合はターミナルで確かめてください");
+		}
+		const question = await pending().catch(() => undefined);
 		if (question === undefined || question.callId !== callId) {
 			return localize('paradisAgentChat.errorCodexQuestionGone', "この質問はもう回答を待っていないか、ここからは答えられません。ターミナルで確かめてください");
 		}
@@ -376,9 +391,18 @@ export class ParadisAgentChatInput {
 		if (plan === undefined) {
 			return localize('paradisAgentChat.errorQuestionChanged', "質問の選択肢が変わりました。もう一度選んでください");
 		}
-		return this.sendCodexChoiceKeys(instanceId, token, plan.parts,
+		const error = await this.sendCodexChoiceKeys(instanceId, token, plan.parts,
 			(screen, index) => paradisCodexQuestionScreenShows(screen, plan.screens[index]),
 			async () => (await pending())?.callId === callId);
+		if (error === undefined) {
+			for (const [key, at] of this.codexAnsweredCalls) {
+				if (Date.now() - at >= CODEX_ANSWER_SETTLE_MS) {
+					this.codexAnsweredCalls.delete(key);
+				}
+			}
+			this.codexAnsweredCalls.set(answeredKey, Date.now());
+		}
+		return error;
 	}
 
 	/**
@@ -390,7 +414,7 @@ export class ParadisAgentChatInput {
 			const state = await this.codexChoiceState(instanceId, token);
 			return state !== undefined && state.busy !== true && paradisPendingCodexQuestion(state.messages) === undefined;
 		};
-		if (!Number.isInteger(option.n) || option.n < 1 || option.n > 9 || !(await idle())) {
+		if (!Number.isInteger(option.n) || option.n < 1 || option.n > 9 || !(await idle().catch(() => false))) {
 			return localize('paradisAgentChat.errorCodexPlanMenuGone', "この選択の画面はもう出ていないか、ここからは選べません。ターミナルで確かめてください");
 		}
 		return this.sendCodexChoiceKeys(instanceId, token, [String(option.n)], screen => paradisCodexPlanMenuShows(screen, option), idle);
@@ -404,6 +428,18 @@ export class ParadisAgentChatInput {
 		const state = session.state;
 		return terminal !== undefined && state !== undefined && state.agent === 'codex' && !state.agentExited && state.interaction === null
 			&& terminal.foreground() === 'agent' ? state : undefined;
+	}
+
+	/** `shows` が真になるまで画面を読み直す（上限 `waitMs`。0 なら 1 回だけ読む）。 */
+	private async waitForCodexScreen(terminal: IParadisAgentChatTerminal, shows: (screen: string) => boolean, waitMs: number): Promise<boolean> {
+		const deadline = Date.now() + waitMs;
+		while (!shows(terminal.readScreen())) {
+			if (Date.now() >= deadline) {
+				return false;
+			}
+			await new Promise<void>(resolve => setTimeout(resolve, 100));
+		}
+		return true;
 	}
 
 	private async sendCodexChoiceKeys(
@@ -442,8 +478,8 @@ export class ParadisAgentChatInput {
 					stopReason = localize('paradisAgentChat.errorInteractionChanged', "途中で回答待ちが終わったため、残りのキーを送りませんでした");
 					return false;
 				}
-				// 待ちの往復の後、打つ直前の画面で確かめる
-				if (!shows(terminal.readScreen(), index)) {
+				// 待ちの往復の後、打つ直前の画面で確かめる。2 つ目からは前のキーで次の問いが描かれるのを少し待つ
+				if (!(await this.waitForCodexScreen(terminal, screen => shows(screen, index), index === 0 ? 0 : CODEX_NEXT_SCREEN_WAIT_MS))) {
 					stopReason = localize('paradisAgentChat.errorScreenChanged', "ターミナルの画面が変わったため、残りのキーを送りませんでした。ターミナルで確かめてください");
 					return false;
 				}
