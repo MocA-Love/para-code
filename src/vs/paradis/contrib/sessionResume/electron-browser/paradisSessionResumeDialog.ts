@@ -51,7 +51,6 @@ import {
 	PARADIS_RESUME_LIST_OPTIONS_STORAGE_KEY,
 	ParadisResumeGrouping,
 	ParadisResumeSortOrder,
-	paradisCombineIndexedSearch,
 	paradisGroupResumeSessions,
 	paradisParseResumeListOptions,
 	paradisResumeGroupLabel,
@@ -64,6 +63,7 @@ import { IParadisSessionResumeEditorOptions, paradisSessionResumeEditorActionOpt
 import { paradisCollectResumeSpaces, paradisLaunchResumeSession, paradisResumeSpaceMissingMessage } from './paradisSessionResumeLaunch.js';
 import { ParadisSessionResumeRefreshController } from './paradisSessionResumeRefreshController.js';
 import { ParadisSessionResumeRowMenu } from './paradisSessionResumeRowMenu.js';
+import { paradisSearchResumeSessions } from './paradisSessionResumeSearch.js';
 
 const $ = dom.$;
 // allow-any-unicode-next-line
@@ -769,29 +769,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 	 * ものを一致とする。語ごとにセッション情報か本文かを判定するので、スペース名と会話の語を混ぜても見つかる。
 	 */
 	private async searchSessions(query: string): Promise<readonly IParadisResumeSearchResult[]> {
-		const catalogIds = this.sessions.map(session => session.catalogId);
-		const indexed = await this.indexController.search(query, catalogIds);
-		if (!indexed) {
-			return this.client.search(query, catalogIds);
-		}
-		const uncovered = new Set(indexed.uncovered);
-		const bodyMatches = new Map(indexed.matches.map(match => [match.catalogId, match]));
-		const results = new Map<string, IParadisResumeSearchResult>();
-		for (const session of this.sessions) {
-			if (uncovered.has(session.catalogId)) {
-				continue;
-			}
-			const result = paradisCombineIndexedSearch(session, indexed.terms, bodyMatches.get(session.catalogId));
-			if (result) {
-				results.set(session.catalogId, result);
-			}
-		}
-		if (uncovered.size > 0) {
-			for (const match of await this.client.search(query, [...uncovered])) {
-				results.set(match.catalogId, match);
-			}
-		}
-		return [...results.values()];
+		return await paradisSearchResumeSessions(this.indexController, this.client, this.sessions, query, {
+			onLegacyError: error => reportParadisDiagnosticError('owned', 'session-resume', 'transcript-search-failed', error, undefined, 'warning'),
+		}) ?? [];
 	}
 
 	private render(): void {

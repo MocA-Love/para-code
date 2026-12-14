@@ -40,6 +40,8 @@ import { IParadisAgentStatusSnapshotService } from '../../agentBrowser/electron-
 import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAgentStartupScreen.js';
 import { IParadisResumeSession } from '../../sessionResume/common/paradisSessionResume.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from '../../sessionResume/electron-browser/paradisSessionResumeClient.js';
+import { paradisSearchResumeSessions } from '../../sessionResume/electron-browser/paradisSessionResumeSearch.js';
+import { ParadisSessionIndexController } from '../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisIsSettledOnSpace, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisResumeAgentInWorkspace } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisTerminalIdentityService } from '../browser/paradisTerminalIdentityService.js';
@@ -206,6 +208,20 @@ async function listSessions(tools: IAgentSessionTools, space: IParadisResumeSpac
 	return sessions.filter(session => session.spaceStateKey === space.stateKey && session.empty !== true);
 }
 
+/** 会話の中身でも `query` に当たる会話の catalogId。探せなければ空（題名などの絞り込みだけになる）。 */
+async function searchSessionBodies(tools: IAgentSessionTools, client: ParadisSessionResumeClient, sessions: readonly IParadisResumeSession[], query: string): Promise<ReadonlySet<string>> {
+	const index = tools.instantiationService.createInstance(ParadisSessionIndexController);
+	try {
+		const matches = await paradisSearchResumeSessions(index, client, sessions, query, { caller: 'mobile' });
+		// 本文で当たったものだけ（スペース名・パスの語は、1 スペースの一覧では全件に当たる。題名などは呼び出し側が見る）
+		return new Set((matches ?? []).filter(match => match.source === 'conversation').map(match => match.catalogId));
+	} catch {
+		return new Set();
+	} finally {
+		index.dispose();
+	}
+}
+
 function requireString(value: unknown, name: string, limit: number): string {
 	if (typeof value !== 'string' || value.length === 0 || value.length > limit) {
 		throw new Error(`invalid ${name}`);
@@ -260,11 +276,16 @@ registerParadisMobileRequestHandler('scm', 'agentSessions', {
 		const offset = typeof request.offset === 'number' && Number.isInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
 		const limit = typeof request.limit === 'number' && Number.isInteger(request.limit) && request.limit > 0 ? Math.min(request.limit, PARADIS_AGENT_SESSIONS_PAGE_LIMIT) : PARADIS_AGENT_SESSIONS_PAGE_LIMIT;
 		const query = typeof request.query === 'string' ? request.query.slice(0, 200) : undefined;
-		return Promise.all([listSessions(tools, space), antigravityPaneSessions(tools)]).then(([sessions, antigravity]) => {
+		const client = tools.instantiationService.createInstance(ParadisSessionResumeClient);
+		return Promise.all([listSessions(tools, space, client), antigravityPaneSessions(tools)]).then(async ([sessions, antigravity]) => {
 			const live = liveSessionTerminals(tools, antigravity ?? []);
+			// 題名・最後の発言・ブランチに加えて、会話の中身でも探す（セッション履歴の画面と同じ探し方。索引がオンなら索引、
+			// 入っていない会話は会話の先頭と末尾を読む）
+			const bodyMatches = query !== undefined && query.trim().length > 0 ? await searchSessionBodies(tools, client, sessions, query) : new Set<string>();
 			const views = sessions
-				.map(session => paradisMobileAgentSessionView(session, live.get(paradisAgentSessionKey(session.agent, session.id))))
-				.filter(session => paradisMobileAgentSessionMatches(session, query));
+				.map(session => ({ session, view: paradisMobileAgentSessionView(session, live.get(paradisAgentSessionKey(session.agent, session.id))) }))
+				.filter(({ session, view }) => bodyMatches.has(session.catalogId) || paradisMobileAgentSessionMatches(view, query))
+				.map(({ view }) => view);
 			const page = views.slice(offset, offset + limit);
 			context.reply({ t: 'agentSessions', sessions: page, total: views.length, ...(offset + page.length < views.length ? { nextOffset: offset + page.length } : {}) });
 		});
