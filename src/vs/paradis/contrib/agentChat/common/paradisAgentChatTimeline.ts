@@ -44,8 +44,9 @@ function questionGroupOf(message: IParadisAgentChatMessage): string | undefined 
  * メッセージ列を画面の単位へ組み直す。tool_use と tool_result は toolUseId で対応付け、
  * ID の無い経路（Codex の一部）は直前の未解決の呼び出しへ順番に割り当てる。
  */
-export function paradisBuildAgentChatItems(messages: readonly IParadisAgentChatMessage[], interaction?: IParadisAgentInteraction | null): ParadisAgentChatItem[] {
-	return paradisMergeDuplicateQuestions(buildItems(messages), interaction ?? null);
+export function paradisBuildAgentChatItems(messages: readonly IParadisAgentChatMessage[], interaction?: IParadisAgentInteraction | null, agent?: string): ParadisAgentChatItem[] {
+	// ツールの名前と引数の読み替えは、OpenCode と Antigravity CLI の会話だけ（ほかのエージェントの同じ名前の MCP などを化けさせない）
+	return paradisMergeDuplicateQuestions(buildItems(messages, agent === 'opencode' || agent === 'antigravity'), interaction ?? null);
 }
 
 /**
@@ -67,7 +68,7 @@ function paradisMergeDuplicateQuestions(items: ParadisAgentChatItem[], interacti
 	return items.filter(item => item.kind !== 'questions' || item.answered || isPending(item) || !liveByContent.has(contentOf(item)));
 }
 
-function buildItems(messages: readonly IParadisAgentChatMessage[]): ParadisAgentChatItem[] {
+function buildItems(messages: readonly IParadisAgentChatMessage[], foreignTools: boolean): ParadisAgentChatItem[] {
 	const items: ParadisAgentChatItem[] = [];
 	const toolIndexById = new Map<string, number>();
 	const unresolvedTools: number[] = [];
@@ -113,7 +114,7 @@ function buildItems(messages: readonly IParadisAgentChatMessage[]): ParadisAgent
 				} else {
 					unresolvedTools.push(items.length);
 				}
-				items.push({ kind: 'tool', key: `m${message.rev}`, use: paradisNormalizeAgentToolUse(message) });
+				items.push({ kind: 'tool', key: `m${message.rev}`, use: foreignTools ? paradisNormalizeAgentToolUse(message) : message });
 				break;
 			case 'tool_result': {
 				// 質問への回答（AskUserQuestion の結果）は、質問のカードを「回答済み」にするだけで行にしない。
@@ -171,9 +172,18 @@ const foreignToolNames = new WeakMap<IParadisAgentChatMessage, string>();
 const normalizedToolUses = new WeakMap<IParadisAgentChatMessage, IParadisAgentChatMessage>();
 
 function renameArguments(input: Record<string, unknown>, args: ParadisToolArgumentMap): Record<string, unknown> {
+	// 写し先の名前が元から入っていても、写した値を勝たせる（paradisAntigravityApprovalCardInput と同じ）
+	const targets = new Set(Object.values(args));
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(input)) {
-		out[args[key] ?? key] = value;
+		if (!Object.hasOwn(args, key) && !targets.has(key)) {
+			out[key] = value;
+		}
+	}
+	for (const [key, value] of Object.entries(input)) {
+		if (Object.hasOwn(args, key)) {
+			out[args[key]] = value;
+		}
 	}
 	return out;
 }
@@ -184,7 +194,7 @@ function renameArguments(input: Record<string, unknown>, args: ParadisToolArgume
  */
 function normalizeForeignTool(tool: string, text: string): { readonly tool: string; readonly text?: string } | undefined {
 	const known = PARADIS_FOREIGN_TOOLS.get(tool);
-	const input = known !== undefined || tool === 'call_mcp_tool' || tool === 'task' ? paradisParseToolInput(text) : undefined;
+	const input = known !== undefined || tool === 'call_mcp_tool' ? paradisParseToolInput(text) : undefined;
 	if (tool === 'call_mcp_tool') {
 		const server = nonEmpty(input?.ServerName);
 		const name = nonEmpty(input?.ToolName);
@@ -198,7 +208,9 @@ function normalizeForeignTool(tool: string, text: string): { readonly tool: stri
 		return undefined;
 	}
 	if (input === undefined) {
-		return { tool: known.tool };
+		// 読めない入力（中継の切り詰めで壊れた JSON。OpenCode は切り詰めの印も付かない）は読み替えず、生の行のまま
+		// 残す（名前だけ変えると、引数もファイル名も消える）
+		return undefined;
 	}
 	if (known.tool === 'Task') {
 		// Claude Code の Agent / Task は、中継が「説明 (種類)」に整えて届ける。同じ形にする

@@ -748,7 +748,7 @@ export class ParadisAgentChatView extends Disposable {
 				}
 			}
 		}
-		const items = paradisBuildAgentChatItems(state.messages, state.interaction);
+		const items = paradisBuildAgentChatItems(state.messages, state.interaction, state.agent);
 		this.recentKeys = new Set(items.slice(-RECENT_ITEM_COUNT).map(item => item.key));
 		const seen = new Set<string>();
 		let previous: HTMLElement = this.notice;

@@ -309,7 +309,7 @@ suite('paradisAgentChatTimeline', () => {
 			use('call_mcp_tool', { ServerName: 'para-browser', ToolName: 'take_snapshot', Arguments: { tab_id: 1 } }, 'g4'), ok('g4'),
 			use('list', { path: '/repo' }, 'o4'), ok('o4'),
 		];
-		const items = paradisBuildAgentChatItems(messages, null);
+		const items = paradisBuildAgentChatItems(messages, null, 'opencode');
 		const rows = items.map(item => item.kind === 'tool' ? paradisDescribeAgentChatTool(item.use, item.result) : undefined).map(row => row && `${row.label}|${row.namespace ?? ''}|${row.arg ?? ''}|${row.meta ?? ''}`);
 		const edit = items[0].kind === 'tool' ? items[0].use! : undefined;
 		assert.deepStrictEqual({
@@ -322,5 +322,25 @@ suite('paradisAgentChatTimeline', () => {
 			files: ['/repo/a.ts', '/repo/b.ts', '/repo/c.md'],
 			fullText: [['/repo/a.ts', ['del:a', 'add:c']]],
 		});
+	});
+
+	test('keeps a cut-off OpenCode call as its raw row, prefers the mapped value over a same-named argument, and leaves other agents alone', () => {
+		const use = (tool: string, text: string): IParadisAgentChatMessage => ({ rev: 0, role: 'assistant', kind: 'tool_use', tool, toolUseId: 't', text });
+		const tool = (agent: string | undefined, message: IParadisAgentChatMessage) => {
+			const item = paradisBuildAgentChatItems([message], null, agent)[0];
+			return item.kind === 'tool' ? [item.use?.tool, item.use?.text] : undefined;
+		};
+		const cut = '{"filePath":"/repo/a.ts","oldString":"' + 'x'.repeat(1500);
+		assert.deepStrictEqual([
+			tool('opencode', use('write', cut)),
+			tool('antigravity', use('write_file', JSON.stringify({ file_path: '/wrong', Path: '/right', Content: 'c' }))),
+			tool('codex', use('write_file', JSON.stringify({ path: '/repo/a', content: 'c' }))),
+			tool(undefined, use('edit', JSON.stringify({ filePath: '/repo/a' }))),
+		], [
+			['write', cut],
+			['Write', JSON.stringify({ file_path: '/right', content: 'c' })],
+			['write_file', JSON.stringify({ path: '/repo/a', content: 'c' })],
+			['edit', JSON.stringify({ filePath: '/repo/a' })],
+		]);
 	});
 });
