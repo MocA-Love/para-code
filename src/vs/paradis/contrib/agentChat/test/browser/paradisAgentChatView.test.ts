@@ -974,6 +974,18 @@ suite('ParadisAgentChatView', () => {
 		assert.deepStrictEqual({ bot, plain: shape() }, { bot: { bubbles: 1, replies: 0, headerFace: 'none' }, plain: { bubbles: 0, replies: 1, headerFace: '' } });
 	});
 
+	test('lists an OpenCode or Antigravity CLI file change under the closed run with its counts, as for Claude Code', async () => {
+		const { container } = await createView([{
+			token: 'pane', agent: 'opencode', epoch: 'e', rev: 3, reset: true, busy: false, live: null, interaction: null,
+			messages: [
+				{ rev: 0, role: 'user', kind: 'text', text: '直して' },
+				{ rev: 1, role: 'assistant', kind: 'tool_use', tool: 'edit', toolUseId: 'o1', text: JSON.stringify({ filePath: '/repo/a.ts', oldString: 'a', newString: 'b' }) },
+				{ rev: 2, role: 'tool', kind: 'tool_result', toolUseId: 'o1', text: 'ok' },
+			],
+		}]);
+		assert.deepStrictEqual([...container.querySelectorAll('.paradis-agent-chat-group-file')].map(line => line.textContent?.replace(/\u200E/g, '')), ['/repo/a.ts+1−1']);
+	});
+
 	test('shows why it cannot send only when the user tries to send while the waiting card sits above the input', async () => {
 		const { container } = await createView([{
 			token: 'pane', agent: 'claude', epoch: 'e', rev: 2, reset: true, busy: true, live: null,
