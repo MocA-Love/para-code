@@ -24,7 +24,7 @@ import type { ParadisAgentStatus } from '../../agentBrowser/common/paradisAgentB
 import { ParadisAntigravitySendBlock, paradisAntigravitySendBlock } from '../common/paradisAgentChatActionSupport.js';
 import { IParadisAgentDescriptor, PARADIS_AGENT_DESCRIPTORS, ParadisAgentKind, paradisAgentDescriptor } from '../common/paradisAgentDescriptor.js';
 import { ParadisAgentChatSession } from './paradisAgentChatSession.js';
-import { paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsMarker, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisSendAgentInteractionKeys } from './paradisAgentTuiInput.js';
+import { paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsMarker, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisSendAgentInteractionKeys } from './paradisAgentTuiInput.js';
 import { paradisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan, paradisAntigravityQuestionScreenShows } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
 import type { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
@@ -153,6 +153,10 @@ export class ParadisAgentChatInput {
 		// hook も会話の記録も知らせないので、画面で見て打たない
 		if (state.agent === 'codex' && paradisAgentChoiceMenu(terminal.readScreen()) !== undefined) {
 			return localize('paradisAgentChat.errorChoiceMenu', "ターミナルに選択の画面が出ています。ターミナルで選んでから送ってください");
+		}
+		// 入力欄の書きかけのために Claude Code が質問・許可を止めている。貼ると書きかけにつながって送られる
+		if (state.agent !== 'codex' && paradisScreenShowsClaudeDraftHold(terminal.readScreen())) {
+			return paradisDraftHoldMessage();
 		}
 		// hook が届かない構成・中継が見落とした確認画面にも Enter を送らない。
 		if (paradisScreenShowsAgentPrompt(terminal.readScreen(), state.agent)) {
@@ -586,7 +590,7 @@ export class ParadisAgentChatInput {
 				}
 				return true;
 			});
-			if (outcome === 'not-ready') {
+			if (outcome === 'not-ready' || outcome === 'blocked') {
 				return localize('paradisAgentChat.errorNotReady', "ターミナルの画面で回答の選択肢を確かめられませんでした。ターミナルで答えてください");
 			}
 			return outcome === 'sent' ? undefined : stopReason;
@@ -616,6 +620,10 @@ export class ParadisAgentChatInput {
 		if (parts.length === 0) {
 			return localize('paradisAgentChat.errorNoKeys', "送る内容がありません");
 		}
+		// 入力欄の書きかけのために確認が止まっている（Claude Code 2.1.339 から）。打つと数字が書きかけに入るので打たない
+		if (paradisScreenShowsClaudeDraftHold(terminal.readScreen())) {
+			return paradisDraftHoldMessage();
+		}
 		const source = this.dependencies.source;
 		// モバイルと同じ claim を取る。取れなければ、別の場所（スマホ・この画面）から送った回答が反映待ち。
 		if (!(await source.claimAgentChatInteraction(token, kind, id).catch(() => false))) {
@@ -631,12 +639,20 @@ export class ParadisAgentChatInput {
 		}
 		// 送るキー（rekey で最初のキーの直前に決め直す。paradisSendAgentInteractionKeys はこの配列から順に送る）
 		const keys = [...parts];
+		// 実際に端末へ送った数（各キーの直前の確かめの後でも、打たずにやめることがある。打っていないのに打った扱いで claim を返さない）
+		const counting = {
+			sendText: async (text: string, shouldExecute: boolean) => {
+				await terminal.sendText(text, shouldExecute);
+				keysSent++;
+			},
+		};
 		try {
-			const outcome = await paradisSendAgentInteractionKeys(terminal, keys, this.keyDelay, {
+			const outcome = await paradisSendAgentInteractionKeys(counting, keys, this.keyDelay, {
 				readScreen: () => terminal.readScreen(),
 				ready,
 				strict: true,
 				source: 'desktop',
+				blocked: paradisScreenShowsClaudeDraftHold,
 				...(this.readyTimeout !== undefined ? { timeoutMs: this.readyTimeout } : {}),
 			}, async () => {
 				if (this.dependencies.terminal(instanceId, token) !== terminal) {
@@ -672,9 +688,11 @@ export class ParadisAgentChatInput {
 					}
 					keys.splice(0, keys.length, ...next);
 				}
-				keysSent++;
 				return true;
 			});
+			if (outcome === 'blocked') {
+				return paradisDraftHoldMessage();
+			}
 			if (outcome === 'not-ready') {
 				return localize('paradisAgentChat.errorNotReady', "ターミナルの画面で回答の選択肢を確かめられませんでした。ターミナルで答えてください");
 			}
@@ -687,6 +705,11 @@ export class ParadisAgentChatInput {
 			void this.dependencies.session(token).refresh();
 		}
 	}
+}
+
+/** 入力欄の書きかけのために、Claude Code が質問・許可の確認を止めているときの断り。 */
+function paradisDraftHoldMessage(): string {
+	return localize('paradisAgentChat.errorDraftHold', "ターミナルの入力欄に書きかけの文があります。質問・許可の確認はその文を送るか消すまで答えられません。ターミナルで送るか消してから答えてください");
 }
 
 /** 質問文の先頭の一片（空白を除いた10文字）。画面に見えているかの確認に使う。短すぎれば undefined。 */
