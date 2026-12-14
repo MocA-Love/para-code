@@ -55,15 +55,16 @@ function squash(text: string): string {
 
 /** 許可の対象の一片を探す、`1. Yes` の行から上の行数（許可の画面の枠の中だけを見る。上に残った本文やコマンドの出力を拾わない）。 */
 const PIECE_LINES_ABOVE_ALLOW = 15;
-/** 許可の対象をそのまま照らす長さの上限。超えたら先頭と末尾を照らす（同じ接頭辞の別のコマンドと見分けるため）。 */
-const PIECE_FULL_MAX = 40;
-const PIECE_HEAD = 28;
-const PIECE_TAIL = 12;
+/**
+ * 許可の対象を照らす長さ（先頭から）。`touch /tmp/a/p1` と `touch /tmp/a/p2` のような同じ接頭辞の別のコマンドを見分けられる
+ * 長さにする。agy が長いコマンドを畳んで出すかは測っていないので、末尾は照らさない（畳まれると末尾が見えず、打てなくなる）。
+ */
+const PIECE_LENGTH = 32;
 
 /**
  * 画面の下端に agy の許可の画面が出ていて、1 番が「Yes」で始まり、（`piece` があれば）その許可の対象の一片が `1. Yes` の行の
- * すぐ上に見えるか。`piece` は空白を除いて照らす（長いコマンドの折り返しを跨いでも合うように）。改行で区切った一片
- * （{@link paradisAntigravityApprovalPiece} の先頭と末尾）は、どれも見えていることを条件にする。
+ * すぐ上に見えるか。`piece` は空白を除いて照らす（長いコマンドの折り返しを跨いでも合うように）。改行で区切った一片は、
+ * どれも見えていることを条件にする。
  */
 export function paradisAntigravityPermissionPromptShows(screen: string, piece?: string): boolean {
 	const lines = region(screen);
@@ -83,7 +84,7 @@ export function paradisAntigravityPermissionPromptShows(screen: string, piece?: 
  * 許可のカードの中身から、agy の許可の画面に出ているはずの一片（{@link paradisAntigravityPermissionPromptShows} の `piece`）を作る。
  * 画面に出るのはコマンドかファイルのパス（説明は出ない）。パスは agy が実体のパス（macOS の /tmp は /private/tmp）で出すので、
  * 最後の名前だけを使う。空白を除いて 3 文字に満たなければ undefined（画面を確かめられないので、キーを打たない）。長い対象は
- * 先頭と末尾を改行でつなぐ（`touch /tmp/a/p1` と `touch /tmp/a/p2` のように先頭だけでは見分けられないため）。
+ * 先頭の {@link PIECE_LENGTH} 文字にする。
  * モバイルとデスクトップのチャット欄の両方が使う。
  */
 export function paradisAntigravityApprovalPiece(request: { readonly command?: string; readonly path?: string } | undefined): string | undefined {
@@ -91,7 +92,7 @@ export function paradisAntigravityApprovalPiece(request: { readonly command?: st
 	if (target === undefined || target.length < 3) {
 		return undefined;
 	}
-	return target.length <= PIECE_FULL_MAX ? target : `${target.slice(0, PIECE_HEAD)}\n${target.slice(-PIECE_TAIL)}`;
+	return target.slice(0, PIECE_LENGTH);
 }
 
 /** 質問の画面で、どの問いが前に出ているかを照らす目印。 */

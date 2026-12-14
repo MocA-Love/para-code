@@ -38,7 +38,7 @@ suite('Para Mobile Antigravity CLI answer keys', () => {
 			none: [paradisAntigravityApprovalPiece({}), paradisAntigravityApprovalPiece(undefined)],
 		}, {
 			command: 'touch/tmp/agy-impl/marks/p1',
-			long: 'touch/tmp/agy-impl/marks/p1&\nandmorewords',
+			long: 'touch/tmp/agy-impl/marks/p1&&ech',
 			path: 'report.md',
 			windowsPath: 'report.md',
 			short: undefined,
