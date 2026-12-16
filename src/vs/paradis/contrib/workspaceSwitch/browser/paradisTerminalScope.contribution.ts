@@ -40,6 +40,7 @@ import { ParadisTerminalInstanceRecords } from './paradisTerminalInstanceRecords
 import { paradisTerminalIdentityNonce } from '../../mobileRelay/common/paradisTerminalPersistence.js';
 import { setParadisSpanAttributes } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisParseTerminalActiveGroups, paradisTerminalGroupIdentity, paradisUpdateTerminalActiveGroup } from '../common/paradisTerminalActiveGroup.js';
+import { paradisUnplacedReopenLogLine } from '../common/paradisSwitchTraceLog.js';
 import { IParadisTerminalEditorPlacement, PARADIS_TERMINAL_EDITOR_PLACEMENTS_STORAGE_KEY, ParadisTerminalEditorPlacements, paradisOrderTerminalEditorPlacements, paradisParseTerminalEditorPlacements, paradisUpdateTerminalEditorPlacements } from '../common/paradisTerminalEditorPlacement.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { paradisForgetSharedPanelNonce, paradisIsIdleEmptyShell, paradisIsSharedPanelShell, paradisParseSharedPanelNonces, paradisRememberSharedPanelNonce, paradisSharedPanelEnabledAtStartup, paradisShouldReviveSharedPanelOrphan } from '../../terminalSharedPanel/common/paradisTerminalSharedPanel.js';
@@ -2499,6 +2500,17 @@ export class ParadisTerminalWorkspaceScope extends Disposable implements IParadi
 				onUnexpectedError(error);
 			}
 		};
+		// 今のグループへ開く端末 (控えが無い・控えのグループが無い) を記録する。別のスペースの端末が紛れ込む入口なので、
+		// どの切り替えで誰を開いたかを後から並べられるようにする (nonce とキーとグループの番号だけ)。
+		const unplacedLog = paradisUnplacedReopenLogLine(
+			targetStateKey,
+			unplaced.map(instance => instance.shellIntegrationNonce),
+			placed.filter(({ placement }) => this.editorGroupsService.mainPart.getGroup(placement.groupId) === undefined)
+				.map(({ instance, placement }) => ({ nonce: instance.shellIntegrationNonce, groupId: placement.groupId })),
+		);
+		if (unplacedLog !== undefined) {
+			this.logService.info(unplacedLog);
+		}
 		for (const instance of unplaced) {
 			await open(instance, undefined);
 		}
