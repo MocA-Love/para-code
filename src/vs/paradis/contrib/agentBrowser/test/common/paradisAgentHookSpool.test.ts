@@ -74,4 +74,20 @@ suite('paradisAgentHookSpool', () => {
 			{ kind: 'none' },
 		]);
 	});
+
+	test('a CLI that ended while Para Code was down leaves no completion mark on the shell that comes back', () => {
+		// Para Code の終了・PC の再起動で、エージェントは SessionEnd を送って消える（受け口が無いので控えに入る）
+		assert.deepStrictEqual([
+			paradisPlanAgentHookReplay([hook('SessionEnd', 5_000)], NOW),
+			paradisPlanAgentHookReplay([hook('Stop', 60_000), hook('SessionEnd', 5_000)], NOW),
+			paradisPlanAgentHookReplay([hook('PermissionRequest', 60_000, { tool_name: 'Bash' }), hook('SessionEnd', 5_000)], NOW),
+			// 終わった後に同じペインで起動し直して、ターンまで終えた
+			paradisPlanAgentHookReplay([hook('SessionEnd', 60_000), hook('SessionStart', 50_000), hook('Stop', 10_000)], NOW),
+		], [
+			{ kind: 'none' },
+			{ kind: 'none' },
+			{ kind: 'none' },
+			{ kind: 'status', status: 'review', at: NOW - 10_000, quiet: true },
+		]);
+	});
 });

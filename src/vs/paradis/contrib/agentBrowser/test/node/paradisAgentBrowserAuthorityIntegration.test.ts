@@ -1518,6 +1518,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 			await spool('asking', [{ event: 'PermissionRequest', t: now - 10, payload: { tool_name: 'Bash', tool_input: { command: 'ls' } } }]);
 			await spool('stale', [{ event: 'PermissionRequest', t: now - 3_600, payload: null }]);
 			await spool('live', [{ event: 'Stop', t: now - 5, payload: null }]);
+			// Para Code の終了・PC の再起動で CLI ごと終わった（SessionEnd）ペインは、素のシェルで戻るので印を付けない
+			await spool('ended', [{ event: 'Stop', t: now - 40, payload: { session_id: 's-ended' } }, { event: 'SessionEnd', t: now - 35, payload: { session_id: 's-ended' } }]);
 			Reflect.get(fixture.service, '_hookReportedTokens').add('live');
 			// 前の Para Code が生きていた間（返事が遅れて控えた重複の恐れ）と、この起動で既に届いた ID は流さない。
 			await spool('before-exit', [{ event: 'Stop', t: now - 50, payload: null }]);
@@ -1526,7 +1528,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			Reflect.get(fixture.service, '_recentHookIds').add('already-seen');
 			const connection = {};
 			fixture.service.registerRendererConnection('window:1', connection);
-			await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'done' }, { token: 'asking' }, { token: 'stale' }, { token: 'live' }, { token: 'before-exit' }, { token: 'duplicate' }]));
+			await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'done' }, { token: 'asking' }, { token: 'stale' }, { token: 'live' }, { token: 'before-exit' }, { token: 'duplicate' }, { token: 'ended' }]));
 			for (let attempt = 0; attempt < 100 && (await fs.readdir(dir)).length > 0; attempt++) {
 				await new Promise(resolve => setTimeout(resolve, 20));
 			}
