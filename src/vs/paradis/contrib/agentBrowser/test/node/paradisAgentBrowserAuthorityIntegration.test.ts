@@ -1541,6 +1541,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			assert.deepStrictEqual({
 				left: await fs.readdir(dir),
 				statusesBefore: before.paneStatuses,
+				hookPanesBefore: [...before.agentHookTokens].sort(),
 				promptsBefore: before.replayedPrompts,
 				confirmedUnknown,
 				confirmed,
@@ -1550,6 +1551,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 			}, {
 				left: [],
 				statusesBefore: [{ token: 'done', status: 'review', changedAt: (now - 30) * 1000, cwd: '/repo', quiet: true }],
+				// 控えを読んだペインは hook の届くペインに数える。CLI ごと終わった ended は数えない
+				hookPanesBefore: ['asking', 'done'],
 				promptsBefore: [{ token: 'asking', status: 'permission' }],
 				confirmedUnknown: false,
 				confirmed: true,

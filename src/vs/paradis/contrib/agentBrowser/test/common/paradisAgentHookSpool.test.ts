@@ -83,11 +83,14 @@ suite('paradisAgentHookSpool', () => {
 			paradisPlanAgentHookReplay([hook('PermissionRequest', 60_000, { tool_name: 'Bash' }), hook('SessionEnd', 5_000)], NOW),
 			// 終わった後に同じペインで起動し直して、ターンまで終えた
 			paradisPlanAgentHookReplay([hook('SessionEnd', 60_000), hook('SessionStart', 50_000), hook('Stop', 10_000)], NOW),
+			// /clear（Stop → SessionEnd → SessionStart）。新しい会話はまだターンを終えていない
+			paradisPlanAgentHookReplay([hook('Stop', 60_000), hook('SessionEnd', 50_000), hook('SessionStart', 49_000)], NOW),
 		], [
 			{ kind: 'none' },
 			{ kind: 'none' },
 			{ kind: 'none' },
 			{ kind: 'status', status: 'review', at: NOW - 10_000, quiet: true },
+			{ kind: 'none' },
 		]);
 	});
 });

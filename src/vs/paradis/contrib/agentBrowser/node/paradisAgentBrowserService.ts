@@ -1866,6 +1866,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * - 状態を触るのは、まだ状態が付いていないペインだけ（transcript から分かった状態を上書きしない）。
 	 * - hook のバスへは流さない。完了は鳴らさずに印だけを付け、許可要求・質問は画面を確かめて
 	 *   もらってから（`confirmReplayedPrompt`）ライブと同じ経路へ出す。
+	 * - 最後が SessionEnd（止まっている間に CLI ごと終わった）なら、印も付けず、エージェントのペインとしても数えない。
 	 */
 	private async _replayAgentHookSpool(token: string): Promise<void> {
 		await this._hookSpoolPruned;
@@ -1921,7 +1922,11 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (accepted.length === 0) {
 			return;
 		}
-		this._agentHookTokens.add(token);
+		// 最後が SessionEnd なら、止まっている間に CLI ごと終わっている（終了・再起動）。戻ってきたのは素のシェルなので、
+		// hook の届くエージェントのペインとしては数えない
+		if (accepted[accepted.length - 1].event !== 'SessionEnd') {
+			this._agentHookTokens.add(token);
+		}
 		const plan = paradisPlanAgentHookReplay(accepted, Date.now());
 		const alreadyKnown = this._paneStatuses.has(token);
 		if (!alreadyKnown && plan.kind === 'status' && plan.status !== 'idle') {

@@ -145,7 +145,8 @@ export function paradisReplayedHookStatus(record: IParadisSpooledAgentHook): Par
  * 控えから、流し直した後の状態を 1 つ決める。状態を変える最後の 1 件だけを見る。
  * 完了（review）は鳴らさない印（quiet）として返す。許可要求・質問は 10 分以内のときだけ返す
  * （それより古いものは、今も待っているかを控えからは言えないので何もしない）。作業中（working）は
- * 流し直さない（控えの後にもう終わっているかもしれず、確かめる手段が無い）。
+ * 流し直さない（控えの後にもう終わっているかもしれず、確かめる手段が無い）。最後が SessionEnd なら何もしない
+ * （止まっている間に CLI ごと終わったので、戻ってきたペインは素のシェル）。
  */
 export function paradisPlanAgentHookReplay(records: readonly IParadisSpooledAgentHook[], now: number): ParadisAgentHookReplayState {
 	for (let index = records.length - 1; index >= 0; index--) {
