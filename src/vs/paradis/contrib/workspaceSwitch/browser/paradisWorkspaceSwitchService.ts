@@ -46,7 +46,7 @@ import { paradisIsSpaceFreeEditor, paradisIsTerminalSpaceFree } from './paradisS
 import { paradisAreAllParkedForScope, paradisParkTerminalEditorInstance, paradisRegisterParkedTerminalEditorEndedListener, paradisRegisterTerminalEditorRevealGuard, paradisRetireParkedTerminalEditorInstances, paradisTerminalEditorOpening, paradisTerminalEditorOwnerScope } from './paradisTerminalEditorPark.js';
 import { paradisTerminalIdentityNonce } from '../../mobileRelay/common/paradisTerminalPersistence.js';
 import { IParadisTerminalEditorPlacement, PARADIS_TERMINAL_EDITOR_PLACEMENTS_STORAGE_KEY, paradisUpdateTerminalEditorPlacements } from '../common/paradisTerminalEditorPlacement.js';
-import { ParadisRevealAllowedReason, paradisParkLogEntry, paradisRevealAllowedLogLine } from '../common/paradisSwitchTraceLog.js';
+import { ParadisRevealAllowedReason, paradisLogSpaceKey, paradisParkLogEntry, paradisRevealAllowedLogLine } from '../common/paradisSwitchTraceLog.js';
 import { paradisRefreshTerminalReviveIndex } from './paradisTerminalEditorRevive.js';
 import { runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisTimeBoundedTeardownStep } from '../../sentry/common/paradisTeardownTiming.js';
@@ -582,7 +582,10 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 		}
 		if (owner === undefined) {
 			// 持ち主が分からない (または持ち主のスペースがもう無い) 端末は今までどおり出す。今のスペースへ
-			// 紛れ込む入口になりうるので、どちらだったかを残す。
+			// 紛れ込む入口になりうるので、どちらだったかを残す。どのスペースにも属さない端末 (Bot) は記録しない。
+			if (paradisIsTerminalSpaceFree(instance.instanceId)) {
+				return false;
+			}
 			const rawOwner = paradisTerminalEditorOwnerScope(instance);
 			this.logRevealAllowed(instance, displayed, rawOwner, rawOwner === undefined ? 'owner-unknown' : 'owner-unavailable');
 			return false;
@@ -1870,7 +1873,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 				try {
 					// 切り替えの記録。スペースのキーだけを出す (パス・名前は出さない)。別のスペースのターミナルが
 					// 紛れ込んだときに、どの切り替えの後だったかを並べるため。
-					this.logService.info(`[ParadisWorkspaceSwitch] switching spaces: from ${previousKey ?? 'none'} to ${stateKey}`);
+					this.logService.info(`[ParadisWorkspaceSwitch] switching spaces: from ${paradisLogSpaceKey(previousKey)} to ${paradisLogSpaceKey(stateKey)}`);
 					this._onWillSwitchScope.fire(previousKey);
 
 					// 切り替え先フォルダの stat を先に投げておく。updateFolders はこの確認を内部で
@@ -2825,7 +2828,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 			}
 		}
 		if (parked.length > 0) {
-			this.logService.info(`[ParadisWorkspaceSwitch] parked ${parked.length} terminal editor(s) leaving ${stateKey} (${pass} pass): ${parked.join(', ')}`);
+			this.logService.info(`[ParadisWorkspaceSwitch] parked ${parked.length} terminal editor(s) leaving ${paradisLogSpaceKey(stateKey)} (${pass} pass): ${parked.join(', ')}`);
 		}
 	}
 
