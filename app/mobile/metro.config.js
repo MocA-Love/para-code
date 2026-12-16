@@ -26,6 +26,9 @@ const OWN_CODE_ROOTS = [
 	path.join(__dirname, 'src'),
 	path.join(__dirname, 'app'),
 	path.join(__dirname, '..', 'protocol', 'src'),
+	// PC と共有する src/vs/paradis の中のコード（watchFolders に載せたもの）も、`.js` の相対importで互いを読む
+	// （例: paradisSentryCommon.ts → ../../../common/paradisSecretRedaction.js）。ここに無いと Release の bundle が解決に失敗する。
+	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis'),
 ];
 
 function isOwnCode(originModulePath) {
