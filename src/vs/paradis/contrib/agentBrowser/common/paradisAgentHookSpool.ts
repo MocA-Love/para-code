@@ -21,7 +21,8 @@
 //    それより前のものは、受け口の返事が遅れて控えてしまった重複の恐れがある。同じ hook の ID が
 //    この起動で既に届いていれば流さない。
 //  - 状態は、控えのうち最後の 1 件で決める。「作業中」は流し直さない（今も作業中かは控えから言えない）。
-//  - 完了は「確認待ち」の印だけを付け、鳴らさない。
+//  - 完了は「確認待ち」の印だけを付け、鳴らさない。ただし最後が SessionEnd（止まっている間に CLI ごと
+//    終わった）なら印を付けない。終了・再起動で消えたエージェントの印が素のシェルに残るため。
 //  - 許可要求と質問は、最後の 1 件で、しかも 10 分以内のものだけを扱う。承認カードは、画面に
 //    その確認が今も出ていることをウィンドウ側で確かめてから出す（再起動の後の画面を見ずに答えると、
 //    別の確認に答えてしまう恐れがあるため）。
@@ -144,7 +145,8 @@ export function paradisReplayedHookStatus(record: IParadisSpooledAgentHook): Par
  * 控えから、流し直した後の状態を 1 つ決める。状態を変える最後の 1 件だけを見る。
  * 完了（review）は鳴らさない印（quiet）として返す。許可要求・質問は 10 分以内のときだけ返す
  * （それより古いものは、今も待っているかを控えからは言えないので何もしない）。作業中（working）は
- * 流し直さない（控えの後にもう終わっているかもしれず、確かめる手段が無い）。
+ * 流し直さない（控えの後にもう終わっているかもしれず、確かめる手段が無い）。最後が SessionEnd なら何もしない
+ * （止まっている間に CLI ごと終わったので、戻ってきたペインは素のシェル）。
  */
 export function paradisPlanAgentHookReplay(records: readonly IParadisSpooledAgentHook[], now: number): ParadisAgentHookReplayState {
 	for (let index = records.length - 1; index >= 0; index--) {
@@ -159,6 +161,11 @@ export function paradisPlanAgentHookReplay(records: readonly IParadisSpooledAgen
 				: { kind: 'none' };
 		}
 		if (status === 'working') {
+			return { kind: 'none' };
+		}
+		// 止まっている間に CLI ごと終わった（SessionEnd）。Para Code の終了・PC の再起動では、エージェントはこれを送って
+		// 消え、ペインは素のシェルとして戻る。完了の印を付けると、居ないエージェントの緑の点がシェルに残る
+		if (record.event === 'SessionEnd') {
 			return { kind: 'none' };
 		}
 		return { kind: 'status', status, at: record.at, quiet: status === 'review' };
