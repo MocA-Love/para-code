@@ -46,6 +46,7 @@ import { paradisIsSpaceFreeEditor, paradisIsTerminalSpaceFree } from './paradisS
 import { paradisAreAllParkedForScope, paradisParkTerminalEditorInstance, paradisRegisterParkedTerminalEditorEndedListener, paradisRegisterTerminalEditorRevealGuard, paradisRetireParkedTerminalEditorInstances, paradisTerminalEditorOpening, paradisTerminalEditorOwnerScope } from './paradisTerminalEditorPark.js';
 import { paradisTerminalIdentityNonce } from '../../mobileRelay/common/paradisTerminalPersistence.js';
 import { IParadisTerminalEditorPlacement, PARADIS_TERMINAL_EDITOR_PLACEMENTS_STORAGE_KEY, paradisUpdateTerminalEditorPlacements } from '../common/paradisTerminalEditorPlacement.js';
+import { ParadisRevealAllowedReason, paradisParkLogEntry, paradisRevealAllowedLogLine } from '../common/paradisSwitchTraceLog.js';
 import { paradisRefreshTerminalReviveIndex } from './paradisTerminalEditorRevive.js';
 import { runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisTimeBoundedTeardownStep } from '../../sentry/common/paradisTeardownTiming.js';
@@ -225,6 +226,8 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 	 * 適用で閉じられる。
 	 */
 	private static readonly LATE_TERMINAL_PTY_ID_TIMEOUT_MS = 1500;
+	/** 止めずに出した端末の判定の記録を、端末ごとに覚えておく上限 (同じ判定を繰り返し出さないため)。 */
+	private static readonly MAX_REVEAL_ALLOWED_LOG_ENTRIES = 256;
 
 	/**
 	 * 切り替えが終わらないとユーザーに知らせるまでの待ち。**ロールバックはしない** (下記参照)。
@@ -270,6 +273,8 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 	 * 同じ場所に作り直した等)。
 	 */
 	private readonly _retiredScopeKeys = new Set<string>();
+	/** 止めずに出した端末ごとの、最後に記録した判定の行 (`logRevealAllowed`)。 */
+	private readonly _lastRevealAllowedLog = new Map<number, string>();
 
 	private readonly _onWillSwitchScope = this._register(new Emitter<string | undefined>());
 	readonly onWillSwitchScope = this._onWillSwitchScope.event;
@@ -572,16 +577,40 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 			return false;
 		}
 		const owner = this.availableOwnerScope(instance);
-		if (owner === undefined || owner === displayed) {
+		if (owner === displayed) {
+			return false;
+		}
+		if (owner === undefined) {
+			// 持ち主が分からない (または持ち主のスペースがもう無い) 端末は今までどおり出す。今のスペースへ
+			// 紛れ込む入口になりうるので、どちらだったかを残す。
+			const rawOwner = paradisTerminalEditorOwnerScope(instance);
+			this.logRevealAllowed(instance, displayed, rawOwner, rawOwner === undefined ? 'owner-unknown' : 'owner-unavailable');
 			return false;
 		}
 		// 既にどこかのグループ (スペースに固定した補助ウィンドウを含む) で開いている端末は、前に出すだけで
 		// 今のスペースへ新しく持ち込むわけではないので止めない。
 		if (this.isTerminalEditorOpenInAnyGroup(instance)) {
+			this.logRevealAllowed(instance, displayed, owner, 'already-open');
 			return false;
 		}
 		this.logService.warn(`[ParadisWorkspaceSwitch] Did not open terminal ${instance.instanceId} in this space because it belongs to another space; switch to that space to see it`);
 		return true;
+	}
+
+	/**
+	 * 止めずに出した、持ち主が今のスペースでない端末の判定を記録する。フォーカスのたびに呼ばれるので、
+	 * 同じ端末で同じ判定が続く間は 1 回だけ出す。
+	 */
+	private logRevealAllowed(instance: ITerminalInstance, displayed: string, owner: string | undefined, reason: ParadisRevealAllowedReason): void {
+		const line = paradisRevealAllowedLogLine(instance.shellIntegrationNonce, displayed, owner, reason);
+		if (this._lastRevealAllowedLog.get(instance.instanceId) === line) {
+			return;
+		}
+		if (this._lastRevealAllowedLog.size >= ParadisWorkspaceSwitchService.MAX_REVEAL_ALLOWED_LOG_ENTRIES) {
+			this._lastRevealAllowedLog.clear();
+		}
+		this._lastRevealAllowedLog.set(instance.instanceId, line);
+		this.logService.info(line);
 	}
 
 	/**
@@ -1839,6 +1868,9 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 				switchEventListeners.add(this.configurationService.onDidChangeConfiguration(() => { switchEventCounts.configEvents++; }));
 				const statRoundTrip = this.probeMainStat(mainLoadProbe, uri);
 				try {
+					// 切り替えの記録。スペースのキーだけを出す (パス・名前は出さない)。別のスペースのターミナルが
+					// 紛れ込んだときに、どの切り替えの後だったかを並べるため。
+					this.logService.info(`[ParadisWorkspaceSwitch] switching spaces: from ${previousKey ?? 'none'} to ${stateKey}`);
 					this._onWillSwitchScope.fire(previousKey);
 
 					// 切り替え先フォルダの stat を先に投げておく。updateFolders はこの確認を内部で
@@ -1876,7 +1908,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 							// **端末数に比例する区間**。`safe_terminal_editors` を一緒に送っているのは、
 							// ここの伸びと突き合わせるため。
 							const parkedNonces = new Set<string>();
-							timeSyncPhase('park_terminals', () => this.parkTerminalEditorsFor(previousKey, instance => {
+							timeSyncPhase('park_terminals', () => this.parkTerminalEditorsFor('first', previousKey, instance => {
 								// 実際に park できた nonce だけを控える。復元時に「この顔ぶれが
 								// そのまま台帳に残っているか」を名指しで確かめるための唯一の材料。
 								// park に失敗した入力（PTY ID 未確定・nonce 不正）は載らないので、
@@ -1999,7 +2031,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 					});
 					// 索引の待ち（最大 500ms）の間に開かれた端末を、適用の直前にもう一度拾う。ここでは待たない。
 					if (previousKey !== undefined) {
-						timeSyncPhase('park_last_term_editors', () => this.parkTerminalEditorsFor(previousKey, undefined, instance => this.ownerParkScope(instance, previousKey)));
+						timeSyncPhase('park_last_term_editors', () => this.parkTerminalEditorsFor('last', previousKey, undefined, instance => this.ownerParkScope(instance, previousKey)));
 					}
 					try {
 						await timePhase('apply_working_set', () => this.applyWorkingSetFor(stateKey));
@@ -2776,15 +2808,24 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 	 * そのまま復帰する。ここで detachInstance すると retain 中の入力を dispose してしまい
 	 * 復元経路が壊れる上、park 台帳と一覧の二重管理になる。
 	 */
-	private parkTerminalEditorsFor(stateKey: string, onParked?: (instance: ITerminalInstance) => void, scopeFor?: (instance: ITerminalInstance) => string, skip?: (instance: ITerminalInstance) => boolean): void {
+	private parkTerminalEditorsFor(pass: 'first' | 'late' | 'last', stateKey: string, onParked?: (instance: ITerminalInstance) => void, scopeFor?: (instance: ITerminalInstance) => string, skip?: (instance: ITerminalInstance) => boolean): void {
+		const parked: string[] = [];
 		for (const instance of this.parkableTerminalEditors()) {
 			if (skip?.(instance)) {
 				continue;
 			}
-			if (paradisParkTerminalEditorInstance(instance, scopeFor?.(instance) ?? stateKey)) {
+			const parkKey = scopeFor?.(instance) ?? stateKey;
+			// 持ち主が分からず切り替え元へ落ちたかどうかも控える (`ownerParkScope` の `?? previousKey`)。
+			// 持ち主の判定は park の前に取る (park した後は所属の引き方が変わりうる)。
+			const ownerUnknown = scopeFor !== undefined && this.availableOwnerScope(instance) === undefined;
+			if (paradisParkTerminalEditorInstance(instance, parkKey)) {
 				onParked?.(instance);
 				this.terminalEditorService.detachInstance(instance);
+				parked.push(paradisParkLogEntry(instance.shellIntegrationNonce, parkKey, stateKey, ownerUnknown));
 			}
+		}
+		if (parked.length > 0) {
+			this.logService.info(`[ParadisWorkspaceSwitch] parked ${parked.length} terminal editor(s) leaving ${stateKey} (${pass} pass): ${parked.join(', ')}`);
 		}
 	}
 
@@ -2838,7 +2879,7 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 		if (waits.length > 0) {
 			await raceTimeout(Promise.allSettled(waits), ParadisWorkspaceSwitchService.LATE_TERMINAL_PTY_ID_TIMEOUT_MS);
 		}
-		this.parkTerminalEditorsFor(previousKey, undefined, instance => this.ownerParkScope(instance, previousKey));
+		this.parkTerminalEditorsFor('late', previousKey, undefined, instance => this.ownerParkScope(instance, previousKey));
 	}
 
 	/**
