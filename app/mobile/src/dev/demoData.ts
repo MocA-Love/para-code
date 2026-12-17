@@ -9,7 +9,8 @@ import { useAppStore, usePcAgentSources } from '../appState.js';
 import { pcSourceKey } from '../features/usage/usageAggregate.js';
 import { useUsageStore } from '../features/usage/usageStore.js';
 import { countRunningAgents } from '../attentionCount.js';
-import type { AgentChatState, WorkspaceState } from '../store.js';
+import type { AgentChatState, UsageDashboardResult, WorkspaceState } from '../store.js';
+import { localDateKey } from '../usageFormat.js';
 
 /**
  * 開発ビルド専用: PC とペアリングしていないシミュレータで画面を確かめるための見本のデータ。
@@ -136,6 +137,57 @@ function demoChats(): Map<string, AgentChatState> {
 	]);
 }
 
+/** コストの画面の見本（90日ぶんの日別・モデル別、進行中の5時間ブロック、worktree を含むプロジェクト）。 */
+function demoCost(now: number): UsageDashboardResult {
+	const models = [
+		{ model: 'claude-opus-5-5', agent: 'claude' as const, base: 420 },
+		{ model: 'claude-fable-5-2', agent: 'claude' as const, base: 140 },
+		{ model: 'claude-sonnet-5-5', agent: 'claude' as const, base: 65 },
+		{ model: 'gpt-6.3-astra', agent: 'codex' as const, base: 58 },
+		{ model: 'claude-haiku-5', agent: 'claude' as const, base: 4 },
+		{ model: 'gemini-4-pro', agent: 'gemini' as const, base: 3 },
+		{ model: 'qwen4-35b-local', agent: 'other' as const, base: 0 },
+	];
+	const days: UsageDashboardResult['days'] = [];
+	for (let i = 89; i >= 0; i--) {
+		const date = localDateKey(new Date(now - i * 86_400_000));
+		// 日ごとに揺らす（週末は少なめ、ときどき山）
+		const wave = 0.4 + 0.6 * Math.abs(Math.sin(i * 0.7)) + (i % 13 === 4 ? 1.8 : 0);
+		days.push({
+			date,
+			models: models.map(({ model, agent, base }) => {
+				const cost = base * wave;
+				const tokens = Math.round((base > 0 ? cost : 2) * 2_700_000);
+				return { model, agent, cost, inputTokens: Math.round(tokens * 0.006), outputTokens: Math.round(tokens * 0.0024), cacheCreationTokens: Math.round(tokens * 0.02), cacheReadTokens: Math.round(tokens * 0.97) };
+			}),
+		});
+	}
+	const project = (rawName: string, share: number) => ({
+		name: rawName, rawName,
+		dailyCosts: days.map(day => ({ date: day.date, cost: day.models.reduce((sum, slice) => sum + slice.cost, 0) * share })),
+	});
+	return {
+		days,
+		block: { startTime: now - 49 * 60_000, endTime: now + 251 * 60_000, costUSD: 8.97, projectedCost: 203.42, projectedTokens: 681_000_000, costPerHour: 40.65, tokensPerMinute: 2_266_000 },
+		sessions: [
+			{ project: 'sample-app-2', rawProject: '-Volumes-SSD-github-sample-app-2', lastActivity: now - 36 * 60_000, models: ['claude-opus-5-5', 'claude-haiku-5'], totalTokens: 50_400_000_000, totalCost: 15_438.2 },
+			{ project: 'sample-app', rawProject: '-Volumes-SSD-github-sample-app', lastActivity: now - 38 * 60_000, models: ['claude-opus-5-5'], totalTokens: 1_800_000_000, totalCost: 660.37 },
+			{ project: 'para-code', rawProject: '-Users-example-github-para-code', lastActivity: now - 54 * 60_000, models: ['gpt-6.3-astra'], totalTokens: 5_800_000_000, totalCost: 2_785.1 },
+		],
+		projects: [
+			project('-Volumes-SSD-github-sample-app-2', 0.18),
+			project('-Volumes-SSD-github-sample-app-4', 0.09),
+			project('-Volumes-SSD-github-sample-app-9', 0.07),
+			project('-Volumes-SSD-github-sample-app', 0.07),
+			project('-Users-example-github-para-code', 0.16),
+			project('-Users-example-github-para-code--claude-worktrees-fix-cost', 0.03),
+			project('-Volumes-SSD-github-docs-site', 0.05),
+		],
+		failedReports: [],
+		fetchedAt: now - 2 * 60_000,
+	};
+}
+
 /** 見本のデータを入れる（開発ビルドだけ）。 */
 export function installDemoData(): void {
 	if (!__DEV__) {
@@ -160,6 +212,7 @@ export function installDemoData(): void {
 						},
 						at: now, receivedAt: now,
 					},
+					cost: { value: demoCost(now), at: now - 2 * 60_000, receivedAt: now },
 				},
 			},
 		},
