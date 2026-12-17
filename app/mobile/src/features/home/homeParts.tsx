@@ -185,7 +185,7 @@ export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, o
 					<View style={styles.usageIcon}><ProviderLogo provider={row.provider} size={iconSize.lg} /></View>
 					<View style={[styles.usageInfo, row.item?.old === true ? styles.usageOld : undefined]}>
 						<Text style={styles.usageName} numberOfLines={1}>
-							{row.item !== undefined ? accountName(row.item.account, numbers) : !anyLimits ? (offline ? '未取得（PC がオフラインです）' : '読み込み中…') : 'アカウントがありません'}
+							{row.item !== undefined ? accountName(row.item.account, numbers) : !anyLimits ? (offline ? '未取得（つながっていません）' : '読み込み中…') : 'アカウントがありません'}
 						</Text>
 						{row.provider === 'antigravity' ? (
 							// agy の枠は 5時間・7日ではなく、モデルのグループごと（先頭の 2 つだけ。全部は使用量の画面で見る）

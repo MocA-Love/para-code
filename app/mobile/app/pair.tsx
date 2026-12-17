@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCameraPermissions } from 'expo-camera';
 import { Clipboard, QrCode } from 'lucide-react-native';
@@ -79,6 +79,13 @@ export default function PairScreen() {
 	};
 
 	const phase = flow.phase;
+	// 確認コードの画面に移ったら、PC の承認を待っていることを VoiceOver に伝える（accessibilityLiveRegion は iOS では効かない）。
+	const sasShown = phase.kind === 'sas';
+	useEffect(() => {
+		if (sasShown) {
+			AccessibilityInfo.announceForAccessibility('確認コードを PC と照らし合わせてください。PC での承認を待っています');
+		}
+	}, [sasShown]);
 	const confirmingLink = linkUri !== undefined && !linkHandled && phase.kind === 'idle';
 
 	return (
@@ -109,7 +116,7 @@ export default function PairScreen() {
 						<Text style={styles.subtitle}>PC に表示されている 6 桁と同じか確かめてください。</Text>
 						<Text style={styles.sas} accessibilityLabel={`確認コード ${phase.code.split('').join(' ')}`}>{formatSasCode(phase.code)}</Text>
 						<Text style={styles.subtitle}>同じなら、PC で「接続を承認」を押すと完了します。通信は端末どうしで暗号化されます。</Text>
-						<View style={styles.waiting} accessibilityLiveRegion="polite">
+						<View style={styles.waiting}>
 							<ActivityIndicator size="small" color={colors.textDim} />
 							<Text style={styles.waitingText}>PC での承認を待っています…</Text>
 						</View>

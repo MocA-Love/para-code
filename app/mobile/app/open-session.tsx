@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useEffect, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useNavigationContainerRef, useRouter } from 'expo-router';
 import { useShallow } from 'zustand/react/shallow';
 import { createAgentLatestEntryToken } from '../src/agentNavigation.js';
@@ -100,6 +100,11 @@ export default function OpenSessionScreen() {
 		return () => clearTimeout(timer);
 	}, [router]);
 
+	// VoiceOver に待っていることを伝える（accessibilityLiveRegion は iOS では効かない）。
+	useEffect(() => {
+		AccessibilityInfo.announceForAccessibility('セッションを開いています');
+	}, []);
+
 	const cancel = () => {
 		if (doneRef.current) {
 			return;
@@ -111,7 +116,7 @@ export default function OpenSessionScreen() {
 
 	return (
 		<Screen>
-			<View style={styles.center} accessibilityLiveRegion="polite">
+			<View style={styles.center}>
 				<ActivityIndicator color={colors.textDim} />
 				<Text style={styles.text}>セッションを開いています…</Text>
 				<Button label="キャンセル" variant="ghost" onPress={cancel} />

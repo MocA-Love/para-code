@@ -78,8 +78,12 @@ export default function HomeScreen() {
 		pairingRejected: isPairingRejected(activePc),
 		updateRequired: activePc.updateRequired,
 	} : undefined);
-	// どの PC ともつながっていなければ、使用量は取りに行けない（「読み込み中…」のまま止めない）。
-	const anyConnected = pcs.some(pc => connectionKind(pc.connection, pc.pcOnline) === 'connected');
+	// どの PC ともつながっておらず、つなごうともしていなければ、使用量は取りに行けない（「読み込み中…」のまま止めない）。
+	// 起動直後のつなぎ中は「読み込み中…」のままにする。
+	const allOffline = pcs.length > 0 && pcs.every(pc => {
+		const kind = connectionKind(pc.connection, pc.pcOnline);
+		return kind === 'offline' || kind === 'pcOffline';
+	});
 	// 「選択中」の印は PC が2台以上のときだけ出す（1台なら選ぶ余地が無い）。
 	const showSelected = pcs.length > 1;
 	const resumePc = lastSession !== undefined ? pcs.find(pc => pc.id === lastSession.pcId) : undefined;
@@ -157,7 +161,7 @@ export default function HomeScreen() {
 						codex={usage.codex}
 						antigravity={usage.antigravity}
 						anyLimits={usage.anyLimits}
-						offline={!anyConnected}
+						offline={allOffline}
 						showChips={usage.multiple}
 						numbers={emailMasked ? usage.numbers : undefined}
 						now={now}

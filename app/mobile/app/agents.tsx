@@ -73,6 +73,7 @@ export default function AgentsScreen() {
 	const hasRows = list.sections.some(section => section.kind === 'live') || (state === 'waiting' && askCount > 0);
 	// つながっている PC が1台も無いのに「いません」と言い切ると、見えていないだけなのに片付いたと読める（HM-06）。
 	const anyConnected = pcs.some(pc => connectionKind(pc.connection, pc.pcOnline) === 'connected');
+	const anyConnecting = pcs.some(pc => connectionKind(pc.connection, pc.pcOnline) === 'connecting');
 	const segments = AGENTS_ACROSS_STATES.map(key => ({ key, label: `${agentsAcrossStateLabel(key)} ${list.counts[key] + (key === 'waiting' ? askCount : 0)}` }));
 
 	return (
@@ -94,7 +95,7 @@ export default function AgentsScreen() {
 				) : (
 					<EmptyState
 						icon={CloudOff}
-						title="つながっている PC がありません"
+						title={anyConnecting ? 'PC に接続中…' : 'つながっている PC がありません'}
 						body="PC の Para Code とつながると、ここにエージェントが出ます。下の PC を押すと、その PC の画面を開きます。"
 						style={styles.empty}
 					/>
@@ -257,7 +258,9 @@ const styles = StyleSheet.create({
 	faded: {
 		opacity: alpha.strong,
 	},
+	// 押している間は薄めず、地を変えて押したことを見せる。
 	pressed: {
+		opacity: 1,
 		backgroundColor: colors.raised,
 	},
 	note: {
