@@ -57,7 +57,7 @@ interface DetailLink {
  * 上にカードの無い詳細の画面への入り口（コスト・読み上げ・GitHub・PC の状態はカードを押して開くので、ここには
  * 並べない。同じ画面への入り口を2か所に置かない）。
  */
-const RTK_LINK: DetailLink = { page: 'rtk', label: 'RTK の節約', hint: 'コマンドの出力から削ったトークン', icon: Scissors };
+const RTK_LINK: DetailLink = { page: 'rtk', label: 'RTK の節約', hint: '出力から削ったトークン', icon: Scissors };
 const SYSTEM_LINK: DetailLink = { page: 'system', label: 'システム', hint: 'CPU・メモリ・ディスクと、何が使っているか', icon: Cuboid };
 
 const KINDS: readonly UsageKind[] = ['limits', 'cost', 'github', 'voice'];

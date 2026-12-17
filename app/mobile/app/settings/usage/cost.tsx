@@ -310,7 +310,7 @@ export default function CostScreen() {
 						legend={legend}
 						firstLabel={stacks[0] !== undefined ? voiceShortDate(stacks[0].date) : undefined}
 						lastLabel={stacks.length > 0 ? voiceShortDate(stacks[stacks.length - 1]!.date) : undefined}
-						emptyHint="棒をタップすると、その日の合計といちばん使ったモデルを出します"
+						emptyHint="棒をタップするとその日の内訳を出します"
 						// 日付が変わると同じ位置が別の日を指すので、最初の日も選択を外す条件に入れる
 						selectionKey={`${period}:${agentFilter}:${stacks[0]?.date ?? ''}`}
 					/>
