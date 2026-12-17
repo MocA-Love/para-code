@@ -210,7 +210,7 @@ export default function AgentHistorySessionScreen() {
 									<TextInput
 										ref={inputRef}
 										style={textStyles.input}
-										defaultValue={textRef.current}
+										defaultValue=""
 										onChangeText={updateText}
 										placeholder="続きの依頼を書く"
 										placeholderTextColor={colors.textMuted}
@@ -248,21 +248,29 @@ const HistoryMessages = memo(function HistoryMessages({ preview, chatFontSize, c
 	const textStyles = scaleChatStyles(styles, useChatTextScaleFor(chatFontSize));
 	const session = preview.session;
 	// 新しい発言から見せる（続きを頼む画面なので、最後のやり取りが入力欄のすぐ上に来るようにする）。
-	// 逆さの一覧にするので、並びも新しい順にし、「省略しています」は一番上（＝逆さの一覧の末尾）に置く
-	const newestFirst = [...preview.messages].map((message, index) => ({ message, index })).reverse();
+	// 逆さの一覧（inverted）にはしない。発言の長押しメニューのプレビューや文字の選択が、上下を反転したセルの中で崩れるおそれがあるため。
+	// 代わりに、中身の高さが初めて分かったとき 1 回だけ末尾へ送る（読み直しで発言が増えても、読んでいる位置は動かさない）
+	const listRef = useRef<FlatList<AgentPastSessionPreview['messages'][number]>>(null);
+	const scrolledToEnd = useRef(false);
 	return (
 		<FlatList
-			inverted
-			data={newestFirst}
-			keyExtractor={item => String(item.index)}
+			ref={listRef}
+			data={preview.messages}
+			keyExtractor={(_message, index) => String(index)}
 			contentContainerStyle={[styles.content, column]}
 			keyboardShouldPersistTaps="handled"
-			keyboardDismissMode="interactive"
-			initialNumToRender={8}
-			windowSize={7}
+			keyboardDismissMode="on-drag"
+			// 末尾から見せるので、はじめに描く件数を末尾まで届く数にする（途中までしか描かないと末尾へ送れない）
+			initialNumToRender={preview.messages.length}
 			ItemSeparatorComponent={MessageGap}
-			ListFooterComponent={preview.truncated ? <Text style={textStyles.truncated}>古い発言は省略しています</Text> : null}
-			renderItem={({ item: { message } }) => (
+			ListHeaderComponent={preview.truncated ? <Text style={textStyles.truncated}>古い発言は省略しています</Text> : null}
+			onContentSizeChange={() => {
+				if (!scrolledToEnd.current && preview.messages.length > 0) {
+					scrolledToEnd.current = true;
+					listRef.current?.scrollToEnd({ animated: false });
+				}
+			}}
+			renderItem={({ item: message }) => (
 				<View style={[textStyles.message, message.role === 'user' ? styles.user : undefined]}>
 					<Text style={textStyles.role}>{message.role === 'user' ? 'あなた' : providerLabel(session.agent)}{message.ts !== undefined ? ` · ${formatRelativeTime(message.ts, now)}` : ''}</Text>
 					{/* 長押しで会話と同じ発言のメニュー（コピー・範囲を選んでコピー・共有）。ここには入力欄への引用は無い */}

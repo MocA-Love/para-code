@@ -94,10 +94,10 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 					<Icon icon={ChevronDown} size={iconSize.sm} color={colors.textDim} />
 				</Key>
 			) : null}
-			{/* アイコンだけでは何のキーか分からないので、短い名前を添える。幅は「いまの表示」を出す */}
-			<Key onPress={() => { haptic('tick'); onToggleDisplay(); }} label={phoneWidth ? 'いまは端末の幅。PC の幅の表示に切り替え' : 'いまは PC の幅。端末の幅の表示に切り替え'}>
-				<Icon icon={phoneWidth ? Smartphone : Monitor} size={iconSize.sm} color={colors.textDim} />
-				<Text style={styles.keyText}>{phoneWidth ? '端末幅' : 'PC幅'}</Text>
+			{/* アイコンだけでは何のキーか分からないので、短い名前を添える。タブのメニューと同じく「切り替え先」を出す */}
+			<Key onPress={() => { haptic('tick'); onToggleDisplay(); }} label={phoneWidth ? 'デスクトップ表示に切り替え' : 'スマホ表示に切り替え'}>
+				<Icon icon={phoneWidth ? Monitor : Smartphone} size={iconSize.sm} color={colors.textDim} />
+				<Text style={styles.keyText}>{phoneWidth ? 'デスクトップ' : 'スマホ'}</Text>
 			</Key>
 			<Key on={live} role="togglebutton" onPress={() => { haptic('tick'); onToggleLive(); }} label="直接入力（打った文字をそのまま PC へ送る）の切り替え">
 				<Icon icon={ChevronsRight} size={iconSize.sm} color={live ? colors.bg : colors.textDim} />

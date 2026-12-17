@@ -155,12 +155,12 @@ export function ContextBreakdownView({ terminalKey, refreshKey }: { terminalKey:
 }
 
 function RowsSection({ title, rows, section }: { title: string; rows: readonly ContextRow[]; section: 'memory' | 'mcp' | 'agent' | 'skill' }) {
+	// 「ほか N 件」を押すと全部を出す（もう一度押すと畳む）。hooks は早期 return より前に呼ぶ（件数が 0 と 1 以上を行き来しても数が変わらないように）
+	const [expanded, setExpanded] = useState(false);
+	const theme = useThemeColors();
 	if (rows.length === 0) {
 		return null;
 	}
-	// 「ほか N 件」を押すと全部を出す（もう一度押すと畳む）
-	const [expanded, setExpanded] = useState(false);
-	const theme = useThemeColors();
 	const { shown: head, rest } = shownRows(rows);
 	const shown = expanded ? rows : head;
 	return (

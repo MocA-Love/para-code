@@ -94,6 +94,10 @@ export function IOBlock({ label, message, terminalKey, lines, text }: { label: s
 	// 全体を大きく読むシート。会話の中の枠は縦の一覧の中で縦・横にスクロールするので指が取り合いになる。
 	// 長い出力はシートで開いて読むのを主な入口にする（シートの中なら一覧と取り合わない）
 	const [sheetOpen, setSheetOpen] = useState(false);
+	// シートは開いている間（と閉じる動きが終わるまで）だけ木に置く。会話には枠がたくさん並ぶので、閉じたシートの分まで描かない
+	const [sheetMounted, setSheetMounted] = useState(false);
+	// シートの中は既定で折り返す（大きく読むためのもの。桁をそろえたいときは「折り返し」を外す）
+	const [sheetWrap, setSheetWrap] = useState(true);
 	const { full, loading, error, load, fetchFull, available } = useFullText(message, terminalKey);
 	const theme = useThemeColors();
 	const styles = useChatStyles(baseStyles);
@@ -103,20 +107,28 @@ export function IOBlock({ label, message, terminalKey, lines, text }: { label: s
 	const lineCount = body.length === 0 ? 0 : body.split('\n').length;
 	// 表示は上限ぶんだけ測らせる（Yogaの測定コストは全文サイズに比例する）。コピーは全文。
 	const { text: displayBody, omittedLines } = clipForDisplay(body);
+	const copyText = message.truncated === true && full === undefined && available ? fetchFull : body;
+	const onCopied = (copiedText: string) => {
+		if (message.truncated === true && isFullTextCapped(copiedText)) {
+			useParaToast.getState().show({ key: 'io-copy-capped', text: '途中までをコピーしました', sub: `PC から届く全文は ${PC_FULL_TEXT_LIMIT / 1024}K 字までです`, icon: 'alert-circle', tone: 'warn' }, COPY_TOAST_MS);
+		}
+	};
+	const truncatedFoot = message.truncated === true && full === undefined ? (
+		<Pressable style={styles.ioFoot} onPress={load} disabled={!available || loading} accessibilityRole="button" accessibilityLabel="全文を表示">
+			<Text style={styles.ioFootText}>{loading ? '全文を取得しています…' : error ?? 'PC側で切り詰め済み'}</Text>
+			{error === undefined && !loading ? <Text style={[styles.fullLink, { color: theme.accent }]}>{available ? '全文を表示' : 'PCに接続が必要'}</Text> : null}
+		</Pressable>
+	) : null;
 	return (
 		<View style={styles.io}>
 			<IOBar
 				label={lines === true && lineCount > 0 ? `${label} · ${lineCount}行` : label}
 				wrap={wrap}
 				onToggleWrap={() => setWrap(value => !value)}
-				onExpand={() => setSheetOpen(true)}
+				onExpand={() => { setSheetMounted(true); setSheetOpen(true); }}
 				// PC 側で切り詰められているときは、届いた分ではなく全文を取り寄せてから写す（Q549 U10 案 A）
-				copyText={message.truncated === true && full === undefined && available ? fetchFull : body}
-				onCopied={copiedText => {
-					if (message.truncated === true && isFullTextCapped(copiedText)) {
-						useParaToast.getState().show({ key: 'io-copy-capped', text: '途中までをコピーしました', sub: `PC から届く全文は ${PC_FULL_TEXT_LIMIT / 1024}K 字までです`, icon: 'alert-circle', tone: 'warn' }, COPY_TOAST_MS);
-					}
-				}}
+				copyText={copyText}
+				onCopied={onCopied}
 			/>
 			<ScrollView style={styles.ioScroll} nestedScrollEnabled contentContainerStyle={styles.ioScrollContent}>
 				{wrap
@@ -128,25 +140,26 @@ export function IOBlock({ label, message, terminalKey, lines, text }: { label: s
 					)}
 			</ScrollView>
 			{omittedLines > 0 ? <Text style={styles.ioFootText}>ほか {omittedLines} 行を省略しています（コピーは全体が対象）</Text> : null}
-			{message.truncated === true && full === undefined ? (
-				<Pressable style={styles.ioFoot} onPress={load} disabled={!available || loading} accessibilityRole="button" accessibilityLabel="全文を表示">
-					<Text style={styles.ioFootText}>{loading ? '全文を取得しています…' : error ?? 'PC側で切り詰め済み'}</Text>
-					{error === undefined && !loading ? <Text style={[styles.fullLink, { color: theme.accent }]}>{available ? '全文を表示' : 'PCに接続が必要'}</Text> : null}
-				</Pressable>
+			{truncatedFoot}
+			{sheetMounted ? (
+				<BottomDrawer visible={sheetOpen} onClose={() => setSheetOpen(false)} onAfterClose={() => setSheetMounted(false)} accessibilityLabel={label} allowLandscape>
+					<DrawerTitle title={label} />
+					<View style={[styles.io, styles.sheetBody]}>
+						<IOBar label={lineCount > 0 ? `${lineCount}行` : label} wrap={sheetWrap} onToggleWrap={() => setSheetWrap(value => !value)} copyText={copyText} onCopied={onCopied} />
+						<View style={styles.ioScrollContent}>
+							{sheetWrap
+								? <Text style={[styles.ioText, styles.ioWrapText]} selectable>{displayBody}</Text>
+								: (
+									<ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.ioWide}>
+										<Text style={styles.ioText} selectable>{displayBody}</Text>
+									</ScrollView>
+								)}
+						</View>
+						{omittedLines > 0 ? <Text style={styles.sheetNote}>ほか {omittedLines} 行を省略しています（コピーは全体が対象）</Text> : null}
+						{truncatedFoot}
+					</View>
+				</BottomDrawer>
 			) : null}
-			<BottomDrawer visible={sheetOpen} onClose={() => setSheetOpen(false)} accessibilityLabel={label} allowLandscape>
-				<DrawerTitle title={label} />
-				<View style={styles.sheetBody}>
-					{wrap
-						? <Text style={[styles.ioText, styles.ioWrapText]} selectable>{displayBody}</Text>
-						: (
-							<ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.ioWide}>
-								<Text style={styles.ioText} selectable>{displayBody}</Text>
-							</ScrollView>
-						)}
-					{omittedLines > 0 ? <Text style={styles.sheetNote}>ほか {omittedLines} 行を省略しています（コピーは全体が対象）</Text> : null}
-				</View>
-			</BottomDrawer>
 		</View>
 	);
 }
@@ -299,6 +312,6 @@ const baseStyles = StyleSheet.create({
 	ioFootText: { color: colors.textDim, fontSize: type.badge },
 	fullLink: { color: colors.accent, fontSize: type.badge, fontWeight: '700' },
 	plainNote: { color: colors.accent, fontSize: type.caption, paddingLeft: 12, paddingTop: 4 },
-	sheetBody: { marginHorizontal: 16, paddingVertical: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.control, ...squircle, backgroundColor: colors.codeBg },
-	sheetNote: { color: colors.textDim, fontSize: type.badge, paddingHorizontal: 10, paddingTop: 8 },
+	sheetBody: { marginHorizontal: 16 },
+	sheetNote: { color: colors.textDim, fontSize: type.badge, paddingHorizontal: 10, paddingBottom: 8 },
 });

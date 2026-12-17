@@ -921,7 +921,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 						style={({ pressed }) => [styles.glass, styles.fab, { right: (phoneFullscreen ? rawInsets.right : 0) + 12, bottom: (phoneFullscreen ? rawInsets.bottom : 0) + 12 }, pressed && styles.capsulePressed, !live && styles.disabled]}
 						onPress={() => { haptic('move'); dispatchKeyboard({ kind: 'open' }); }}
 						// 見た目は 40pt のまま、当たり判定を 44pt に広げる
-						hitSlop={hitSlopToMinimum(FAB_SIZE)}
+						hitSlop={hitSlopToMinimum(FAB_SIZE, FAB_SIZE)}
 						accessibilityRole="button"
 						accessibilityLabel="ページに文字を入力"
 					>

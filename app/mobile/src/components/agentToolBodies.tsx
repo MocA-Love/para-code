@@ -411,12 +411,12 @@ function EditDiff({ oldText, newText }: { oldText: string; newText: string }) {
 			</View>
 			<View style={styles.diff}>
 				{wrap ? lines : (
-					<ScrollView horizontal showsHorizontalScrollIndicator={false}>
-						<View>{lines}</View>
+					<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.diffWide}>
+						<View style={styles.diffWideInner}>{lines}</View>
 					</ScrollView>
 				)}
 				{hidden > 0 || showAll ? (
-					<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
+					<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} hitSlop={MORE_HIT_SLOP} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
 						<Text style={[ioStyles.listMore, { color: theme.accent }]}>{showAll ? (hidden > 0 ? `ほか ${hidden} 行（長すぎるため省略）・畳む` : '畳む') : `ほか ${hidden} 行を表示`}</Text>
 					</Pressable>
 				) : null}
@@ -428,8 +428,8 @@ function EditDiff({ oldText, newText }: { oldText: string; newText: string }) {
 /** Edit の差分で、はじめに出す行数（消した行・足した行それぞれ）と、「ほか N 行を表示」で広げる上限。 */
 const EDIT_DIFF_LINES = 40;
 const EDIT_DIFF_ALL_LINES = 400;
-/** 差分の「折り返し」の当たり判定を 44pt まで広げる（下は本文なので広げない）。 */
-const DIFF_TOGGLE_HIT_SLOP = { top: 12, bottom: 0, left: 8, right: 8 };
+/** 差分の「折り返し」（見た目 20pt）の当たり判定。上へ 24pt 広げて 44pt にする（下は本文なので広げない）。 */
+const DIFF_TOGGLE_HIT_SLOP = { top: 24, bottom: 0, left: 8, right: 8 };
 
 /** Glob / Grep の結果。1行1パスに見えるならリスト、そうでなければ素のテキスト枠。 */
 function HitList({ message, terminalKey }: { message: AgentChatMessage; terminalKey?: string }) {
@@ -452,7 +452,7 @@ function HitList({ message, terminalKey }: { message: AgentChatMessage; terminal
 				</View>
 			))}
 			{lines.length > HIT_LIST_LINES ? (
-				<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
+				<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} hitSlop={MORE_HIT_SLOP} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
 					<Text style={[ioStyles.listMore, { color: theme.accent }]}>
 						{!showAll ? `ほか ${lines.length - shown.length} 件を表示` : lines.length > shown.length ? `ほか ${lines.length - shown.length} 件（長すぎるため省略）・畳む` : '畳む'}
 					</Text>
@@ -461,6 +461,9 @@ function HitList({ message, terminalKey }: { message: AgentChatMessage; terminal
 		</View>
 	);
 }
+
+/** 「ほか N 件を表示」（見た目は文字 1 行と上下 6pt）の当たり判定を上下に広げる。 */
+const MORE_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 0 };
 
 /** Glob / Grep の結果ではじめに出す件数と、「ほか N 件を表示」で広げる上限。 */
 const HIT_LIST_LINES = 12;
@@ -524,6 +527,9 @@ const baseStyles = StyleSheet.create({
 	quoteText: { color: colors.textSoft, fontSize: type.meta, lineHeight: 19 },
 	statSpacing: { marginBottom: 5 },
 	statFill: { flex: 1 },
+	// 横スクロールのとき、短い行でも +/- の地の色を枠の右端まで届かせる
+	diffWide: { flexGrow: 1 },
+	diffWideInner: { flexGrow: 1 },
 	diffToggle: { minHeight: 20, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.key, ...squircle, paddingHorizontal: 7, paddingVertical: 2 },
 	diffToggleText: { color: colors.textDim, fontSize: type.badge },
 	diff: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.control, ...squircle, backgroundColor: colors.codeBg, paddingVertical: 6, overflow: 'hidden' },
