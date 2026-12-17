@@ -40,6 +40,27 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.43',
+		date: '2026-12-18',
+		items: [
+			{
+				icon: 'stats-chart-outline',
+				title: 'コストの画面を、PC の AI コストと同じ形にしました',
+				body: '最上部で選んだ期間とエージェントが、コスト・合計トークン・キャッシュ読み取り率・消費ペースの4枚、日別のモデル別のグラフ、モデル別、リポジトリ別のすべてに効きます。進行中の5時間ブロックの残り時間と予測も出ます。',
+			},
+			{
+				icon: 'pricetag-outline',
+				title: '金額を3桁ごとのカンマで、トークン数を B（10億）まで短く出すようにしました',
+				body: 'モデル名は Opus 5.5 のような読みやすい名前になり、リポジトリ別は外付けドライブの場所を除いた名前で、同じリポジトリの worktree をまとめて出します。',
+			},
+			{
+				icon: 'grid-outline',
+				title: '使用量の画面の下にあった「詳しく見る」の重複をなくしました',
+				body: 'コスト・読み上げ・GitHub・PC の状態はカードを押して開きます。カードの無い RTK の節約とシステムは、下のタイルから開きます。',
+			},
+		],
+	},
+	{
 		version: '0.12.42',
 		date: '2026-12-15',
 		items: [

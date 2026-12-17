@@ -118,6 +118,14 @@ export const colors = {
 	shadow: '#000000',
 } as const;
 
+/**
+ * グラフの系列（モデルなど、順番に色を割り当てるカテゴリ）の色。PC の AI コストのタブ（`PARADIS_CCUSAGE_SERIES_DARK`）と
+ * 同じ並びで、隣り合う色の差が大きくなる順になっている。並べ替えない。
+ */
+export const chartSeries: readonly string[] = ['#3987e5', '#199e70', '#c98500', '#9085e9', '#e66767', '#d95926', '#d55181', '#008300'];
+/** グラフで「その他」に畳んだ系列の色（PC の `PARADIS_CCUSAGE_OTHER_COLOR`）。 */
+export const chartOther = '#898781';
+
 export const mono = { ios: 'Menlo', default: 'monospace' } as const;
 
 /**
