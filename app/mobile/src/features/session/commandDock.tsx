@@ -99,9 +99,9 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 				<Icon icon={phoneWidth ? Monitor : Smartphone} size={iconSize.sm} color={colors.textDim} />
 				<Text style={styles.keyText}>{phoneWidth ? 'デスクトップ' : 'スマホ'}</Text>
 			</Key>
-			<Key on={live} role="togglebutton" onPress={() => { haptic('tick'); onToggleLive(); }} label="直接入力（打った文字をそのまま PC へ送る）の切り替え">
+			<Key on={live} role="togglebutton" onPress={() => { haptic('tick'); onToggleLive(); }} label="ライブ入力（打った文字をそのまま PC へ送る）の切り替え">
 				<Icon icon={ChevronsRight} size={iconSize.sm} color={live ? colors.bg : colors.textDim} />
-				<Text style={[styles.keyText, live ? styles.keyTextOn : undefined]}>直接入力</Text>
+				<Text style={[styles.keyText, live ? styles.keyTextOn : undefined]}>ライブ入力</Text>
 			</Key>
 			<Key onPress={() => { onPaste(); }} label="クリップボードを貼り付け">
 				<Text style={styles.keyText}>貼付</Text>

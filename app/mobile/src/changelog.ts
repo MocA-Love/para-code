@@ -88,7 +88,7 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 			},
 			{
 				icon: 'keypad-outline',
-				title: 'ターミナルの補助キーの「幅」と「直接入力」に名前を付け、ブラウザの文字入力ボタンを押しやすくしました',
+				title: 'ターミナルの補助キーの表示の幅とライブ入力の切り替えに名前を付け、ブラウザの文字入力ボタンを押しやすくしました',
 			},
 		],
 	},
