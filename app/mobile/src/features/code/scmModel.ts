@@ -70,6 +70,67 @@ export function groupScmEntries(entries: readonly ScmEntry[]): { readonly group:
 		.filter(section => section.entries.length > 0);
 }
 
+/**
+ * ソース管理の一覧に並べる区分（{@link groupScmEntries} に、一部だけステージした `MM` などの写しを「ステージ済み」に足したもの）。
+ * 一部だけステージしたファイルは「変更」（作業ツリー側。押すとステージ）と「ステージ済み」（インデックス側。押すと外す）の
+ * 両方に出す。BranchCard のステージ済みの数（{@link scmCounts}）と、ステージ済みの欄の件数を揃えるため。
+ *
+ * **差分レビューの前後の移動・件数（`orderedScmEntries`・`scmCounts`）には使わない**（1 パス 1 件の前提が崩れる）。
+ * 行の key は `group:path` にする（同じパスが 2 回出る）。
+ */
+export function scmPanelSections(entries: readonly ScmEntry[]): { readonly group: ScmGroup; readonly title: string; readonly entries: readonly ScmEntry[] }[] {
+	// 写しの行は押すと同じファイルの差分（作業ツリー側）を開くので、一部だけステージしたものだと分かる呼び名にする
+	const partial = entries.filter(entry => entry.partiallyStaged).map(entry => ({ ...entry, group: 'staged' as const, staged: true, meta: { ...entry.meta, label: `${entry.meta.label}（一部ステージ済み）` } }));
+	return SCM_GROUPS
+		.map(({ group, title }) => ({
+			group,
+			title,
+			entries: group === 'staged' ? [...entries.filter(entry => entry.group === 'staged'), ...partial] : entries.filter(entry => entry.group === group),
+		}))
+		.filter(section => section.entries.length > 0);
+}
+
+/** 一括のステージ・解除の計画。 */
+export interface ScmBulkStagePlan {
+	/** 対象（衝突と、PC が受け付けないパスを除いたもの）。 */
+	readonly targets: readonly ScmEntry[];
+	/** PC へ送る単位（1 回の要求に入れられる数で区切ったパス）。 */
+	readonly batches: readonly (readonly string[])[];
+	/** PC が受け付けない形のパス（`/` や `"` で始まるもの）で、送らなかった件数。 */
+	readonly excluded: number;
+}
+
+/**
+ * 区分の見出しの「すべてステージ」「すべて外す」で送るもの。PC の `stage` / `unstage` は 1 回に `maxPaths` 件までで、
+ * 形の悪いパスが 1 件でもあると要求全体を断るので、ここで除いて区切る。
+ *  - ステージ: まだステージしていない変更があるもの（「ステージ済み」以外。一部だけステージしたものを含む）
+ *  - 外す: ステージした変更があるもの（一部だけステージしたものを含む）
+ * どちらも衝突は対象にしない（行の「+」「−」と同じ）。
+ */
+export function scmBulkStagePlan(entries: readonly ScmEntry[], operation: 'stage' | 'unstage', maxPaths: number): ScmBulkStagePlan {
+	const wanted = entries.filter(entry => entry.kind !== 'conflict' && (operation === 'stage' ? entry.group !== 'staged' : entry.staged || entry.partiallyStaged));
+	const seen = new Set<string>();
+	const targets: ScmEntry[] = [];
+	let excluded = 0;
+	for (const entry of wanted) {
+		if (seen.has(entry.path)) {
+			continue;
+		}
+		seen.add(entry.path);
+		if (entry.path.startsWith('/') || entry.path.startsWith('"')) {
+			excluded++;
+			continue;
+		}
+		targets.push(entry);
+	}
+	const size = Math.max(1, maxPaths);
+	const batches: string[][] = [];
+	for (let start = 0; start < targets.length; start += size) {
+		batches.push(targets.slice(start, start + size).map(entry => entry.path));
+	}
+	return { targets, batches, excluded };
+}
+
 /** 画面に出す順（区分の順）に並べ直した一覧。差分レビューの前後の移動もこの順で行う。 */
 export function orderedScmEntries(entries: readonly ScmEntry[]): ScmEntry[] {
 	return groupScmEntries(entries).flatMap(section => section.entries);

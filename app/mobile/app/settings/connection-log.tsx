@@ -91,7 +91,7 @@ export default function ConnectionLogScreen() {
 			// 報告では PC の名前を「PC 1」などに置き換える（診断の見出しに入っている名前も外す）。
 			diagnostics: (diagnostics ?? []).map(item => ({ label: anonymizeLabel(item, pcs.map(pc => pc.id)), status: STATUS_WORD[item.status], detail: item.detail })),
 			pcs: pcs.map(pc => ({
-				summary: `${connectionKindWord(connectionKind(pc.connection, pc.pcOnline))}${pc.pairingRejected ? '・資格の拒否' : ''}`,
+				summary: `${connectionKindWord(connectionKind(pc.connection, pc.pcOnline))}${pc.pairingRejected ? '・認証の拒否' : ''}`,
 				entries: connectionLog.list(pc.id),
 			})),
 		});
@@ -128,7 +128,7 @@ export default function ConnectionLogScreen() {
 					<ListGroup>
 						<ListRow icon={Copy} label="報告をコピー" onPress={() => { void copyReport(); }} />
 					</ListGroup>
-					<GroupNote after>診断と記録を文章にしてクリップボードへ写します。PC の名前・リレーの場所・識別子は含めません。</GroupNote>
+					<GroupNote after>診断と記録を文章にしてクリップボードにコピーします。PC の名前・リレーの場所・識別子は含めません。</GroupNote>
 				</>
 			) : null}
 
@@ -168,7 +168,7 @@ export default function ConnectionLogScreen() {
 }
 
 function connectionKindWord(kind: ReturnType<typeof connectionKind>): string {
-	return kind === 'connected' ? '接続中' : kind === 'connecting' ? '接続しています' : kind === 'pcOffline' ? 'PC オフライン' : 'オフライン';
+	return kind === 'connected' ? 'オンライン' : kind === 'connecting' ? '接続中…' : kind === 'pcOffline' ? 'PC オフライン' : 'オフライン';
 }
 
 /** 報告の見出しから PC の名前を外す（PC の項目は台帳の順で「PC n」と呼ぶ）。 */

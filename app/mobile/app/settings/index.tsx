@@ -94,7 +94,7 @@ export default function SettingsScreenRoute() {
 					trailing={<SettingsSwitch value={hapticsEnabled} onValueChange={setHapticsEnabled} accessibilityLabel="触覚フィードバック" />}
 				/>
 			</ListGroup>
-			<GroupNote after>送信・長押し・画面の移動などで端末を軽く震わせます。iPad では鳴りません。</GroupNote>
+			<GroupNote after>送信・長押し・画面の移動などで端末を軽く震わせます。iPad では動作しません。</GroupNote>
 		</SettingsScreen>
 	);
 }
