@@ -61,3 +61,7 @@ unshipped maps from `out-vscode-min` under the release stamped into product.json
 build scripts map the ignored repository-root `.env` value `SENTRY_PAT` to `SENTRY_AUTH_TOKEN` only
 for the Expo child process so Hermes maps and native symbols can be uploaded without storing the
 token in source or an artifact.
+
+## Local copies of crash dumps
+
+Every minidump is also kept in `<userData>/paradis-crash-dumps/` on this machine only (never uploaded), so a crash can be inspected even after Sentry has sent and deleted it, and for users who turned reporting off. When Sentry runs, `beforeSend` writes the attachment before the event leaves (`electron-main/paradisLocalMinidumpsMain.ts`). When Sentry does not run because crash reporting is off (`enable-crash-reporter: false`, written when `telemetry.telemetryLevel` is `off`), `src/mainImpl.ts` starts Crashpad with `uploadToServer: false` and the next launch moves its dumps into the folder. `--disable-crash-reporter` and `--crash-reporter-directory` keep their upstream meaning. The folder keeps the newest 3 dumps, at most 64 MiB each and 128 MiB in total (`common/paradisLocalMinidumps.ts`).

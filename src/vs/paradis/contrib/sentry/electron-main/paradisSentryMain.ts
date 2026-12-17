@@ -22,6 +22,10 @@ import { createParadisGatedTransport, IParadisSentryGateRecord, IParadisSentryTr
 import { configureParadisDiagnosticEventSink, configureParadisDiagnosticReporter, configureParadisDiagnosticTagSetter, configureParadisUsageSpanSender, ParadisDiagnosticSeverity, paradisDedupeFingerprint, paradisSafeErrorExtra, paradisSafeErrorTags, toParadisSentrySafeError } from '../common/paradisSentryDiagnostics.js';
 import { paradisPrepareSentryBreadcrumb, paradisPrepareSentryEvent, paradisPrepareSentryTransaction } from '../common/paradisSentryEvent.js';
 import { registerParadisProcessGoneDiagnostics } from './paradisProcessGoneDiagnostics.js';
+import { paradisKeepSentryMinidump } from './paradisLocalMinidumpsMain.js';
+
+// src/mainImpl.ts may import only this file from electron-main, so the local-only crash reporter is re-exported here.
+export { paradisStartLocalOnlyCrashReporter } from './paradisLocalMinidumpsMain.js';
 
 let sentry: typeof SentryMain | undefined;
 
@@ -179,7 +183,11 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 			beforeBreadcrumb: breadcrumb => paradisPrepareSentryBreadcrumb(breadcrumb),
 			// The hint carries the minidump attachment, the only place a native crash names its process
 			// before Sentry symbolicates it (see paradisMinidumpModules.ts).
-			beforeSend: (event, hint) => paradisPrepareSentryEvent(event, 'main', hint),
+			// 送る前の dump を、この端末のユーザーデータの中にも控える（Sentry は送った後で手元から消すため）
+			beforeSend: (event, hint) => {
+				paradisKeepSentryMinidump(hint);
+				return paradisPrepareSentryEvent(event, 'main', hint);
+			},
 			beforeSendTransaction: event => paradisPrepareSentryTransaction(event, 'main'),
 		});
 

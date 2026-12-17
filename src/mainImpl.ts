@@ -23,7 +23,7 @@ import { NativeParsedArgs } from './vs/platform/environment/common/argv.js';
 // PARA-PATCH: Initialize Para Code Sentry before Electron's crash reporter is configured. Keep this
 // import ahead of the protocol.registerSchemesAsPrivileged() call below: evaluating the module wraps
 // that API so privileged schemes registered here survive Sentry's own later registration.
-import { initializeParadisSentryMain } from './vs/paradis/contrib/sentry/electron-main/paradisSentryMain.js';
+import { initializeParadisSentryMain, paradisStartLocalOnlyCrashReporter } from './vs/paradis/contrib/sentry/electron-main/paradisSentryMain.js';
 
 perf.mark('code/didStartMain');
 
@@ -106,6 +106,9 @@ perf.mark('code/willStartCrashReporter');
 initializeParadisSentryMain(product, { enableCrashReporter: argvConfig['enable-crash-reporter'], disableCrashReporter: args['disable-crash-reporter'] }, () => {
 	if (args['crash-reporter-directory'] || (argvConfig['enable-crash-reporter'] && !args['disable-crash-reporter'])) {
 		configureCrashReporter();
+	} else if (!args['disable-crash-reporter']) {
+		// PARA-PATCH: with reporting off, still keep crash dumps in the user data folder only (never uploaded; paradisLocalMinidumpsMain.ts)
+		paradisStartLocalOnlyCrashReporter(product.crashReporter?.productName || product.nameShort, product.crashReporter?.companyName || 'Microsoft');
 	}
 });
 perf.mark('code/didStartCrashReporter');
