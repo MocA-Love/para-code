@@ -137,7 +137,8 @@ export const CostDailyChart = memo(function CostDailyChart({ bars, legend, first
 						<View key={bar.key} style={styles.slot} pointerEvents="none">
 							<View style={[styles.bar, { height: `${height}%` }, faded ? styles.barFaded : undefined]}>
 								{bar.total > 0 ? [...bar.segments].reverse().map(segment => (
-									<View key={segment.key} style={{ flex: segment.cost, backgroundColor: segment.color }} />
+									// 合計が 1 未満の日でも棒の高さを埋めるよう、比率で配る（flexGrow の和が 1 未満だと余りが残る）
+									<View key={segment.key} style={{ flex: segment.cost / bar.total, backgroundColor: segment.color }} />
 								)) : <View style={styles.zero} />}
 							</View>
 						</View>

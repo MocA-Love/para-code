@@ -15,7 +15,7 @@ import {
 	type UsageAgent,
 	type UsageDashboardResult,
 } from '../../store.js';
-import { dayCost, localDateKey } from '../../usageFormat.js';
+import { localDateKey } from '../../usageFormat.js';
 
 /**
  * 使用量の詳細4画面（`/settings/usage/cost`・`rtk`・`github`・`system`）の表示の算出。
@@ -84,11 +84,6 @@ export const AGENT_LABEL: Record<UsageAgent, string> = {
 	gemini: 'Gemini',
 	other: 'その他',
 };
-
-/** トークン数を短く書く（`formatTokens` と同じ。コストの画面の名前）。 */
-export function formatCompactTokens(tokens: number): string {
-	return formatTokens(tokens);
-}
 
 /**
  * モデルの表示名（`claude-opus-5-5` → `Opus 5.5`、`gpt-6.3-astra` → `GPT-6.3-astra`、`gemini-3-pro` → `Gemini 3 Pro`）。
@@ -177,17 +172,6 @@ export function aggregateProjects(data: UsageDashboardResult, windowDays: number
 		}))
 		.filter(project => project.cost > 0)
 		.sort((a, b) => b.cost - a.cost);
-}
-
-/** 直近 windowDays 日の日別のコスト（新しい日が先頭、記録の無い日は 0）。 */
-export function recentDailyCosts(data: UsageDashboardResult, windowDays: number, agent: AgentFilter, now: number = Date.now()): { date: string; cost: number }[] {
-	const byDate = new Map(data.days.map(day => [day.date, dayCost(day, agent)]));
-	const out: { date: string; cost: number }[] = [];
-	for (let i = 0; i < windowDays; i++) {
-		const date = localDateKey(new Date(now - i * DAY_MS));
-		out.push({ date, cost: byDate.get(date) ?? 0 });
-	}
-	return out;
 }
 
 // ---------------------------------------------------------------------------

@@ -440,11 +440,11 @@ describe('mergeUsageDashboards', () => {
 		expect(mergeUsageDashboards([], NOW)).toBeUndefined();
 	});
 
-	it('進行中のブロックが2台にあれば、予測と消費ペースも足す', () => {
+	it('進行中のブロックが2台にあれば予測も足し、トークンの予測と消費ペースは両方にあるときだけ足す', () => {
 		const a = dashboard([], { block: { startTime: NOW - HOUR, endTime: NOW + 4 * HOUR, costUSD: 2, costPerHour: 2, projectedCost: 10, projectedTokens: 100, tokensPerMinute: 5 } });
 		const b = dashboard([], { block: { startTime: NOW - 2 * HOUR, endTime: NOW + 3 * HOUR, costUSD: 1, projectedCost: 4 } });
 		const merged = mergeUsageDashboards([{ value: a, at: NOW, receivedAt: NOW }, { value: b, at: NOW, receivedAt: NOW }], NOW)!;
-		expect(merged.block).toEqual({ startTime: NOW - 2 * HOUR, endTime: NOW + 4 * HOUR, costUSD: 3, costPerHour: 2, projectedCost: 14, projectedTokens: 100, tokensPerMinute: 5 });
+		expect(merged.block).toEqual({ startTime: NOW - 2 * HOUR, endTime: NOW + 4 * HOUR, costUSD: 3, costPerHour: 2, projectedCost: 14 });
 	});
 });
 

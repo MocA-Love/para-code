@@ -136,6 +136,10 @@ describe('リポジトリ別', () => {
 			{ name: 'x', rawName: '-Users-example-github-tool--claude-worktrees-fix-a', cost: 3 },
 			{ name: 'x', rawName: '-Users-example-github-app-2', cost: 5 },
 			{ name: 'legacy', rawName: 'legacy', cost: 0.5 },
+			{ name: 'x', rawName: '-Users-example-github-git-worktrees-manager', cost: 0.4 },
+			// 表示名の規則が古い PC と新しい PC から同じ rawName が別の名前で届く
+			{ name: 'docs', rawName: '-Volumes-SSD-github-docs', cost: 0.2 },
+			{ name: '-Volumes-SSD-github-docs', rawName: '-Volumes-SSD-github-docs', cost: 0.1 },
 		]);
 		expect(groups.map(group => [group.name, group.parent, group.cost, group.children.map(child => child.label)])).toEqual([
 			['ai-zyusetu', '/Volumes/SSD/github', 14, ['ai-zyusetu-2', 'ai-zyusetu-4', 'ai-zyusetu']],
@@ -143,6 +147,8 @@ describe('リポジトリ別', () => {
 			['app-2', '~/github', 5, ['app-2']],
 			['tool', '~/github', 3, ['fix-a']],
 			['legacy', undefined, 0.5, ['legacy']],
+			['git-worktrees-manager', '~/github', 0.4, ['git-worktrees-manager']],
+			['docs', '/Volumes/SSD/github', expect.closeTo(0.3), ['docs']],
 		]);
 	});
 });

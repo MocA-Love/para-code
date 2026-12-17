@@ -308,7 +308,7 @@ export function projectParentLabel(rawName: string, displayName: string): string
 
 interface WorktreeBase {
 	readonly base: string;
-	/** worktree と言い切れる形（`.claude/worktrees/`・`-worktrees-`）。 */
+	/** worktree と言い切れる形（Claude Code の `.claude/worktrees/`）。 */
 	readonly definite: boolean;
 	/** 束ねたときに子の行に出す短い名前。 */
 	readonly label: string;
@@ -321,7 +321,8 @@ function worktreeBase(name: string): WorktreeBase {
 	}
 	const worktrees = /^(?<base>.+?)-worktrees-(?<rest>.+)$/.exec(name);
 	if (worktrees?.groups !== undefined) {
-		return { base: worktrees.groups['base'] ?? name, definite: true, label: worktrees.groups['rest'] ?? name };
+		// `git-worktrees-manager` のような名前もあるので、本体か別の worktree があるときだけ束ねる
+		return { base: worktrees.groups['base'] ?? name, definite: false, label: worktrees.groups['rest'] ?? name };
 	}
 	const numbered = /^(?<base>.+)-\d+$/.exec(name);
 	if (numbered?.groups !== undefined) {
@@ -348,13 +349,19 @@ export interface ProjectGroup {
 }
 
 /**
- * 同じリポジトリの worktree を1行に束ねる（タップで開く）。束ねるのは、worktree と言い切れる形
- * （`<repo>/.claude/worktrees/<名前>`・`<repo>-worktrees-<名前>`）と、末尾の `-数字` を除いた名前が同じものが
- * 2つ以上あるとき（`ai-zyusetu`・`ai-zyusetu-2`・`ai-zyusetu-4`）。区切りが `-` に潰れた名前からの推定なので、
+ * 同じリポジトリの worktree を1行に束ねる（タップで開く）。束ねるのは、Claude Code の worktree
+ * （`<repo>/.claude/worktrees/<名前>`）と、`<repo>-worktrees-<名前>` や末尾の `-数字` を除いた名前が同じものが
+ * 2つ以上あるとき（`sample-app`・`sample-app-2`・`sample-app-4`）。区切りが `-` に潰れた名前からの推定なので、
  * 末尾が数字の別のリポジトリ（`app-2` だけ）は1つなら束ねない。並びはコストの多い順。
+ * 同じ `rawName` が別の名前で届く（表示名の規則が古い PC と新しい PC の合計）ことがあるので、先に `rawName` で足す。
  */
 export function groupProjects(projects: readonly { readonly name: string; readonly rawName: string; readonly cost: number }[]): ProjectGroup[] {
-	const named = projects.map(project => {
+	const byRaw = new Map<string, { name: string; rawName: string; cost: number }>();
+	for (const project of projects) {
+		const existing = byRaw.get(project.rawName);
+		byRaw.set(project.rawName, existing === undefined ? { ...project } : { ...existing, cost: existing.cost + project.cost });
+	}
+	const named = [...byRaw.values()].map(project => {
 		const display = project.rawName.startsWith('-') ? projectDisplayName(project.rawName) : project.name;
 		return { ...project, display, base: worktreeBase(display) };
 	});
@@ -395,7 +402,7 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 // ---------------------------------------------------------------------------
 
 /**
- * 期間内に動いたセッション（最後の動きが期間の最初の日より後）。最後の動きの時刻が届いていないものは残す
+ * 期間内に動いたセッション（最後の動きが期間の最初の日かそれより後）。金額はセッションの通算（期間内だけの額ではない）。最後の動きの時刻が届いていないものは残す
  * （PC が「直近のもの」として選んで送ってくるため）。
  */
 export function sessionsInPeriod(sessions: readonly UsageSessionData[], windowDays: number, now: number): UsageSessionData[] {

@@ -11,14 +11,12 @@ import {
 	aggregateModels,
 	aggregateProjects,
 	barPercent,
-	formatCompactTokens,
 	formatTokens,
 	prettyModelName,
 	githubCallerRows,
 	githubResetLabel,
 	githubSpaceLabel,
 	githubSpaceRows,
-	recentDailyCosts,
 	recentRtkDays,
 	savingsPercent,
 	unpricedModelNote,
@@ -70,11 +68,6 @@ describe('コスト', () => {
 		expect(aggregateProjects(DASHBOARD, 30, NOW)).toEqual([{ name: 'b', rawName: 'b', cost: 4 }, { name: 'a', rawName: 'a', cost: 1 }]);
 	});
 
-	it('日別は新しい日から並べ、記録の無い日は 0', () => {
-		const days = recentDailyCosts(DASHBOARD, 3, 'all', NOW);
-		expect(days).toEqual([{ date: '2026-09-26', cost: 4 }, { date: '2026-09-25', cost: 0 }, { date: '2026-09-24', cost: 2 }]);
-	});
-
 	it('トークンがあるのに金額が 0 のモデルだけを注記に出す', () => {
 		expect(unpricedModelNote([
 			{ model: 'claude-opus-5', agent: 'claude', cost: 5, tokens: 30 },
@@ -86,11 +79,11 @@ describe('コスト', () => {
 	});
 
 	it('トークン数を短く書く', () => {
-		expect(formatCompactTokens(999)).toBe('999');
-		expect(formatCompactTokens(1_500)).toBe('1.5K');
-		expect(formatCompactTokens(2_500_000)).toBe('2.5M');
+		expect(formatTokens(999)).toBe('999');
+		expect(formatTokens(1_500)).toBe('1.5K');
+		expect(formatTokens(2_500_000)).toBe('2.5M');
 		// 10 以上の桁は小数を省き、10 億を超えたら B にする（`81985.2M` と書かない）
-		expect([formatCompactTokens(12_345), formatCompactTokens(81_985_200_000), formatCompactTokens(4_970_200_000)]).toEqual(['12K', '82B', '5.0B']);
+		expect([formatTokens(12_345), formatTokens(81_985_200_000), formatTokens(4_970_200_000)]).toEqual(['12K', '82B', '5.0B']);
 	});
 
 	it('モデル名を PC と同じ表示名にする', () => {

@@ -205,7 +205,7 @@ export const staleStyle: ViewStyle = { opacity: alpha.strong };
 
 /** 見た目のチップの高さ（pt）。 */
 const CHIP_HEIGHT = 32;
-/** 日別の行のラベルの幅と、値の最低の幅（pt）。 */
+/** 日別の行のラベルと値の幅（pt）。 */
 const INLINE_LABEL_WIDTH = 44;
 const INLINE_VALUE_WIDTH = 60;
 const TRACK_HEIGHT = 6;
@@ -280,8 +280,7 @@ const styles = StyleSheet.create({
 		flex: 1,
 	},
 	inlineValue: {
-		// 値の桁が増えても「…」で切らない（最低の幅だけ揃える）
-		minWidth: INLINE_VALUE_WIDTH,
+		width: INLINE_VALUE_WIDTH,
 		fontSize: type.meta,
 		color: colors.textDim,
 		textAlign: 'right',

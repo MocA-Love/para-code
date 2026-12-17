@@ -530,10 +530,11 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 				endTime: Math.max(block.endTime, data.block.endTime),
 				costUSD: block.costUSD + data.block.costUSD,
 				...(block.costPerHour !== undefined || data.block.costPerHour !== undefined ? { costPerHour: (block.costPerHour ?? 0) + (data.block.costPerHour ?? 0) } : {}),
-				// 予測と消費ペースも出どころごとの和（残り時間は画面が endTime と今の時刻から出し直す）。
+				// 予測も出どころごとの和（残り時間は画面が endTime と今の時刻から出し直す）。コストの予測が無い PC は今のコストで補う。
 				...(block.projectedCost !== undefined || data.block.projectedCost !== undefined ? { projectedCost: (block.projectedCost ?? block.costUSD) + (data.block.projectedCost ?? data.block.costUSD) } : {}),
-				...(block.projectedTokens !== undefined || data.block.projectedTokens !== undefined ? { projectedTokens: (block.projectedTokens ?? 0) + (data.block.projectedTokens ?? 0) } : {}),
-				...(block.tokensPerMinute !== undefined || data.block.tokensPerMinute !== undefined ? { tokensPerMinute: (block.tokensPerMinute ?? 0) + (data.block.tokensPerMinute ?? 0) } : {}),
+				// トークンの予測と消費ペースは、片方の PC に無いと少なく出るので、両方にあるときだけ足す。
+				...(block.projectedTokens !== undefined && data.block.projectedTokens !== undefined ? { projectedTokens: block.projectedTokens + data.block.projectedTokens } : {}),
+				...(block.tokensPerMinute !== undefined && data.block.tokensPerMinute !== undefined ? { tokensPerMinute: block.tokensPerMinute + data.block.tokensPerMinute } : {}),
 			};
 		}
 	}

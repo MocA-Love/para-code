@@ -196,6 +196,10 @@ export default function CostScreen() {
 	const sessions = data !== undefined ? sessionsInPeriod(data.sessions, windowDays, now).slice(0, TOP_SESSIONS) : [];
 	// 5時間ブロックは Claude Code のもの。終わったブロックは出さない（取得から時間が経っていることがある）。
 	const block = activeBlock(data?.block, now);
+	// 全 PC の合計で進行中のブロックが2台以上にあると、時刻の範囲は PC ごとに違う（足した範囲は5時間を超える）。
+	const blockSources = scope.kind === 'all'
+		? overview.entries.filter(entry => activeBlock(entry.values.cost?.value.block, now) !== undefined).length
+		: 1;
 	const blockApplies = agentFilter === 'all' || agentFilter === 'claude';
 	const agentSplit = !agentFiltered && totals !== undefined && totals.agentCosts.length > 1
 		? totals.agentCosts.map(item => `${AGENT_LABEL[item.agent]} ${formatUsd(item.cost)}`).join(' · ')
@@ -282,7 +286,7 @@ export default function CostScreen() {
 					</View>
 					{unpricedNote !== undefined ? <DetailMessage tone="note">{unpricedNote}</DetailMessage> : null}
 
-					{block !== undefined && blockApplies ? <BlockCard block={block} now={now} /> : null}
+					{block !== undefined && blockApplies ? <BlockCard block={block} now={now} sources={blockSources} /> : null}
 
 					{summary !== undefined && overview.entries.length > 1 ? (
 						<>
@@ -306,8 +310,9 @@ export default function CostScreen() {
 						legend={legend}
 						firstLabel={stacks[0] !== undefined ? voiceShortDate(stacks[0].date) : undefined}
 						lastLabel={stacks.length > 0 ? voiceShortDate(stacks[stacks.length - 1]!.date) : undefined}
-						emptyHint="棒をタップすると、その日の内訳を出します"
-						selectionKey={`${period}:${agentFilter}`}
+						emptyHint="棒をタップすると、その日の合計といちばん使ったモデルを出します"
+						// 日付が変わると同じ位置が別の日を指すので、最初の日も選択を外す条件に入れる
+						selectionKey={`${period}:${agentFilter}:${stacks[0]?.date ?? ''}`}
 					/>
 
 					<GroupHeader title={`モデル別（${periodLabel}）`} />
@@ -368,19 +373,26 @@ export default function CostScreen() {
 	);
 }
 
-/** 進行中の5時間ブロック（Claude Code）。進み具合と残り時間は今の時刻から出し直す。 */
-function BlockCard({ block, now }: { block: UsageBlockData; now: number }) {
+/**
+ * 進行中の5時間ブロック（Claude Code）。進み具合と残り時間は今の時刻から出し直す。
+ * 2台以上の PC のブロックを足したとき（`sources > 1`）は、時刻の範囲と進み具合が PC ごとに違うので出さず、
+ * コストと予測の合計だけを出す。
+ */
+function BlockCard({ block, now, sources }: { block: UsageBlockData; now: number; sources: number }) {
 	const progress = blockProgress(block, now);
+	const combined = sources > 1;
 	return (
 		<>
-			<GroupHeader title="今の5時間ブロック（Claude Code）" />
+			<GroupHeader title={combined ? `今の5時間ブロック（Claude Code・PC ${sources} 台の合計）` : '今の5時間ブロック（Claude Code）'} />
 			<DetailCard>
 				<View style={styles.block}>
-					<View style={styles.blockHead}>
+					<View style={[styles.blockHead, combined ? styles.hidden : undefined]}>
 						<Text style={styles.blockRange}>{`${formatClock(block.startTime)} – ${formatClock(block.endTime)}`}</Text>
 						<Text style={styles.blockRemaining}>{`残り ${formatDurationMinutes(progress.remainingMinutes)}`}</Text>
 					</View>
-					<Bar segments={[{ percent: progress.ratio * 100, color: colors.blue }]} />
+					<View style={combined ? styles.hidden : undefined}>
+						<Bar segments={[{ percent: progress.ratio * 100, color: colors.blue }]} />
+					</View>
 					<View style={styles.blockStats}>
 						<BlockStat label="今のコスト" value={formatUsd(block.costUSD)} />
 						{block.projectedCost !== undefined ? <BlockStat label="予測コスト" value={formatUsd(block.projectedCost)} /> : null}
@@ -431,8 +443,8 @@ function ProjectGroupItem({ group, percent, expanded, onToggle }: { group: Proje
 			</Pressable>
 			{expanded ? (
 				<View style={styles.children}>
-					{group.children.map(child => (
-						<View key={child.rawName} style={styles.childRow}>
+					{group.children.map((child, index) => (
+						<View key={`${child.rawName}:${index}`} style={styles.childRow}>
 							<Text style={styles.childName} numberOfLines={1}>{child.label}</Text>
 							<Text style={styles.childValue} numberOfLines={1}>{formatUsd(child.cost)}</Text>
 						</View>
@@ -494,6 +506,10 @@ const styles = StyleSheet.create({
 	},
 	pressed: {
 		opacity: 0.7,
+	},
+	// 木の形を変えずに隠す（条件で要素を出し入れしない）
+	hidden: {
+		display: 'none',
 	},
 	children: {
 		paddingBottom: space.row,
