@@ -271,6 +271,15 @@ export function resetInLabel(resetsAt: number | undefined, now: number): string 
 }
 
 /**
+ * メーターの下に出すリセットまでの時間（「残り 2時間10分」「残り 3日」）。2つ並べたメーターの幅でも切れないよう、
+ * {@link resetInLabel} の「後にリセット」を「残り」に縮めたもの。過ぎている・時刻が無いときは undefined。
+ */
+export function resetRemainingLabel(resetsAt: number | undefined, now: number): string | undefined {
+	const label = resetInLabel(resetsAt, now);
+	return label !== undefined ? `残り ${label.slice(0, -'後にリセット'.length)}` : undefined;
+}
+
+/**
  * 「10/4 11:12」（端末の時刻）。`now` と年が違うときだけ「2027/3/9 16:59」のように年を添える
  * （Claude のリミットリセットは翌年まで持つことがある）。
  */

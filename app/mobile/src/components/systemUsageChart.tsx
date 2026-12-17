@@ -1,8 +1,11 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { memo, useMemo, useState } from 'react';
-import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
+import { haptic } from '../haptics.js';
+import { chartTimeLabels, formatChartClock, nearestSampleIndex, timeAtX } from '../features/settings/systemChartModel.js';
+import { isHorizontalScrub, isTap } from '../features/usage/voiceChartGesture.js';
 import {
 	axisMax,
 	chartPaths,
@@ -54,17 +57,88 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 	const fields = spec.series.map(series => series.field);
 	const max = maxOf(samples, fields);
 	const showLines = !unsupported && !legacy && samples.length >= 2 && width > 0;
+	const yMax = axisMax(spec.unit, max, spec.id === 'swap' ? swapTotal : undefined);
 	const paths = useMemo(() => {
 		if (!showLines) {
 			return [];
 		}
 		const maxPoints = Math.max(30, Math.floor(width * POINTS_PER_PT));
 		const points = downsampleSamples(samples, maxPoints);
-		const yMax = axisMax(spec.unit, max, spec.id === 'swap' ? swapTotal : undefined);
 		// 間引いた 1 点の幅の 3 倍より空いていたら、測っていなかった（スリープ等）とみなして線を切る
 		const gapMs = Math.max(stepMs, windowMs / maxPoints) * 3;
 		return spec.series.map(series => chartPaths(points, series.field, windowStart, windowEnd, yMax, gapMs, width, CHART_HEIGHT));
-	}, [showLines, width, samples, spec, max, swapTotal, stepMs, windowMs, windowStart, windowEnd]);
+	}, [showLines, width, samples, spec, yMax, stepMs, windowMs, windowStart, windowEnd]);
+
+	// 指を置いた時点（時刻で持つ。点が増えても同じ時点を指し続ける）。範囲を変えたら外す。
+	const [selectedAt, setSelectedAt] = useState<number | undefined>(undefined);
+	useEffect(() => {
+		setSelectedAt(undefined);
+	}, [windowMs]);
+	// PanResponder は一度だけ作るので、いまの幅と範囲は ref で読む
+	const geometry = useRef({ width, windowStart, windowEnd });
+	useEffect(() => {
+		geometry.current = { width, windowStart, windowEnd };
+	}, [width, windowStart, windowEnd]);
+	const selectAtX = useCallback((x: number) => {
+		const { width: w, windowStart: start, windowEnd: end } = geometry.current;
+		const t = timeAtX(x, w, start, end);
+		if (t !== undefined) {
+			setSelectedAt(prev => {
+				if (prev === undefined || Math.abs(prev - t) > 1000) {
+					haptic('tick');
+				}
+				return t;
+			});
+		}
+	}, []);
+	const responder = useMemo(() => {
+		let startX = 0;
+		let scrubbing = false;
+		return PanResponder.create({
+			// 触れた時点では選ばない（縦のスクロールの始まりかもしれない）
+			onStartShouldSetPanResponder: () => true,
+			onMoveShouldSetPanResponder: (_event, gesture) => isHorizontalScrub(gesture.dx, gesture.dy),
+			onPanResponderGrant: event => {
+				startX = event.nativeEvent.locationX;
+				scrubbing = false;
+			},
+			onPanResponderMove: (_event, gesture) => {
+				if (!scrubbing && isHorizontalScrub(gesture.dx, gesture.dy)) {
+					scrubbing = true;
+				}
+				if (scrubbing) {
+					selectAtX(startX + gesture.dx);
+				}
+			},
+			onPanResponderTerminationRequest: () => !scrubbing,
+			onPanResponderRelease: (_event, gesture) => {
+				if (!scrubbing && isTap(gesture.dx, gesture.dy)) {
+					selectAtX(startX);
+				}
+				scrubbing = false;
+			},
+			onPanResponderTerminate: () => {
+				scrubbing = false;
+			},
+		});
+	}, [selectAtX]);
+	// 選んだ時刻にいちばん近い点（測っていない区間なら無し）
+	const selectedIndex = showLines && selectedAt !== undefined ? nearestSampleIndex(samples, selectedAt, Math.max(stepMs * 3, windowMs / 120)) : undefined;
+	const selectedSample = selectedIndex !== undefined ? samples[selectedIndex] : undefined;
+	const selectedX = selectedSample !== undefined && windowEnd > windowStart ? ((selectedSample.t - windowStart) / (windowEnd - windowStart)) * width : undefined;
+	const tip = selectedSample !== undefined
+		? `${formatChartClock(selectedSample.t)}　${spec.series.map(series => `${spec.series.length > 1 ? `${series.label} ` : ''}${formatUsageValue(selectedSample[series.field], spec.unit)}`).join('　')}`
+		: undefined;
+	const timeLabels = chartTimeLabels(windowStart, windowEnd);
+	const onAccessibilityAction = useCallback((event: AccessibilityActionEvent) => {
+		const span = windowEnd - windowStart;
+		const step = span / 12;
+		const current = selectedAt ?? windowEnd;
+		const next = event.nativeEvent.actionName === 'increment' ? current + step : event.nativeEvent.actionName === 'decrement' ? current - step : current;
+		const clamped = Math.max(windowStart, Math.min(windowEnd, next));
+		haptic('tick');
+		setSelectedAt(clamped);
+	}, [selectedAt, windowStart, windowEnd]);
 
 	const current = spec.series.map(series => (unsupported ? '—' : formatUsageValue(latest?.[series.field], spec.unit)));
 	const note = unsupported
@@ -75,12 +149,14 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 	const accessibilityLabel = `${spec.label} ${spec.series.map((series, index) => (spec.series.length > 1 ? `${series.label} ${current[index]}` : current[index])).join('、')}${detail !== undefined ? `、${detail}` : ''}${max !== undefined && !unsupported ? `、最大 ${formatUsageValue(max, spec.unit)}` : ''}`;
 
 	return (
-		<View style={styles.card} accessible accessibilityLabel={accessibilityLabel}>
-			<View style={styles.head}>
+		// 読み上げはグラフ（調整できる要素）にまとめる。カードを1つの要素にすると、グラフの時点を動かせない
+		<View style={styles.card}>
+			{/* 見出しと補足はグラフの読み上げに含めているので、二重に読ませない */}
+			<View style={styles.head} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 				<Text style={styles.label} numberOfLines={1}>{spec.label}</Text>
 				{spec.series.length === 1 ? <Text style={styles.value}>{current[0]}</Text> : null}
 			</View>
-			<View style={styles.sub}>
+			<View style={styles.sub} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 				{spec.series.length > 1 ? spec.series.map((series, index) => (
 					<View key={series.field} style={styles.legend}>
 						<View style={[styles.dot, { backgroundColor: SYSTEM_USAGE_SERIES_COLORS[index] ?? colors.blue }]} />
@@ -90,9 +166,23 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 				{detail !== undefined ? <Text style={styles.subText}>{detail}</Text> : null}
 				{max !== undefined && !unsupported && !legacy ? <Text style={styles.subText}>最大 {formatUsageValue(max, spec.unit)}</Text> : null}
 			</View>
-			<View style={styles.chart} onLayout={onLayout}>
+			{/* 選んだ時点の値。選んでいないときは使い方を出す（高さを変えない）。履歴の無いときは出さない */}
+			<Text style={[styles.tip, tip === undefined ? styles.tipHint : undefined, !showLines ? styles.hidden : undefined]} numberOfLines={1}>
+				{tip ?? 'グラフをタップすると、その時点の値を出します'}
+			</Text>
+			<View
+				style={styles.chart}
+				onLayout={onLayout}
+				{...responder.panHandlers}
+				accessible
+				accessibilityRole={showLines ? 'adjustable' : undefined}
+				accessibilityLabel={accessibilityLabel}
+				accessibilityValue={{ text: tip ?? `${timeLabels.start} から ${timeLabels.end}` }}
+				accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+				onAccessibilityAction={onAccessibilityAction}
+			>
 				{width > 0 ? (
-					<Svg width={width} height={CHART_HEIGHT}>
+					<Svg width={width} height={CHART_HEIGHT} pointerEvents="none">
 						{[0.25, 0.5, 0.75].map(fraction => (
 							<Line key={fraction} x1={0} x2={width} y1={CHART_HEIGHT * fraction} y2={CHART_HEIGHT * fraction} stroke={colors.border} strokeWidth={StyleSheet.hairlineWidth} strokeDasharray="2 3" />
 						))}
@@ -100,8 +190,16 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 						{paths.map((path, index) => (path.line.length > 0 ? (
 							<Path key={index} d={path.line} fill="none" stroke={SYSTEM_USAGE_SERIES_COLORS[index] ?? colors.blue} strokeWidth={1.5} strokeLinejoin="round" />
 						) : null))}
+						{selectedX !== undefined ? <Line x1={selectedX} x2={selectedX} y1={0} y2={CHART_HEIGHT} stroke={colors.textDim} strokeWidth={1} /> : null}
 					</Svg>
 				) : null}
+				{/* 縦の目盛（上端が軸の最大、下端が 0） */}
+				<Text style={[styles.axisLabel, styles.axisTop, !showLines ? styles.hidden : undefined]} pointerEvents="none">{formatUsageValue(yMax, spec.unit)}</Text>
+				<Text style={[styles.axisLabel, styles.axisBottom, !showLines ? styles.hidden : undefined]} pointerEvents="none">{formatUsageValue(0, spec.unit)}</Text>
+			</View>
+			<View style={[styles.timeAxis, !showLines ? styles.hidden : undefined]}>
+				<Text style={styles.axisText}>{timeLabels.start}</Text>
+				<Text style={styles.axisText}>{timeLabels.end}</Text>
 			</View>
 			{note !== undefined ? <Text style={styles.note}>{note}</Text> : null}
 		</View>
@@ -174,6 +272,43 @@ const styles = StyleSheet.create({
 	chart: {
 		height: CHART_HEIGHT,
 		marginTop: space.xs,
+	},
+	tip: {
+		marginTop: space.xs,
+		fontSize: type.caption,
+		color: colors.text,
+		fontVariant: ['tabular-nums'],
+	},
+	tipHint: {
+		color: colors.textMuted,
+	},
+	hidden: {
+		display: 'none',
+	},
+	axisLabel: {
+		position: 'absolute',
+		right: 0,
+		fontSize: type.badge,
+		color: colors.textMuted,
+		fontVariant: ['tabular-nums'],
+		backgroundColor: colors.panel,
+		paddingHorizontal: 2,
+	},
+	axisTop: {
+		top: 0,
+	},
+	axisBottom: {
+		bottom: 0,
+	},
+	timeAxis: {
+		flexDirection: 'row',
+		justifyContent: 'space-between',
+		marginTop: 2,
+	},
+	axisText: {
+		fontSize: type.badge,
+		color: colors.textMuted,
+		fontVariant: ['tabular-nums'],
 	},
 	note: {
 		marginTop: space.xs,

@@ -398,6 +398,23 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 }
 
 // ---------------------------------------------------------------------------
+// 取得できなかったレポート
+// ---------------------------------------------------------------------------
+
+const REPORT_LABEL: Readonly<Record<string, string>> = {
+	daily: '日別',
+	today: '今日',
+	blocks: '5時間ブロック',
+	session: 'セッション',
+	projects: 'プロジェクト',
+};
+
+/** PC が返す取得できなかったレポートの名前（`daily, blocks`）を日本語にして「・」でつなぐ。知らない名前はそのまま。 */
+export function failedReportsLabel(reports: readonly string[]): string {
+	return reports.map(report => REPORT_LABEL[report] ?? report).join('・');
+}
+
+// ---------------------------------------------------------------------------
 // セッション
 // ---------------------------------------------------------------------------
 

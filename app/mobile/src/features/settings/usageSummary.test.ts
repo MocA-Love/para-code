@@ -26,6 +26,7 @@ import {
 	resetCreditsFacts,
 	resetCreditsSummary,
 	resetInLabel,
+	resetRemainingLabel,
 	usageFootNote,
 	withEmailMaskNote,
 } from './usageSummary.js';
@@ -53,6 +54,7 @@ function dashboard(days: { date: string; cost: number; agent?: 'claude' | 'codex
 describe('resetInLabel', () => {
 	it('1時間未満は分で', () => {
 		expect(resetInLabel(NOW + 35 * MINUTE, NOW)).toBe('35分後にリセット');
+		expect([resetRemainingLabel(NOW + 130 * MINUTE, NOW), resetRemainingLabel(NOW + 3 * 24 * 60 * MINUTE, NOW), resetRemainingLabel(NOW - 1, NOW)]).toEqual(['残り 2時間10分', '残り 3日', undefined]);
 	});
 
 	it('1日未満は時間と分で（分が0なら時間だけ）', () => {

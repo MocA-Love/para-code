@@ -121,7 +121,7 @@ describe('GitHub API', () => {
 	it('仮想スペースに名前を付ける', () => {
 		expect(githubSpaceLabel(GITHUB_UNSCOPED_SPACE)).toContain('Agent Sessions');
 		expect(githubSpaceLabel(GITHUB_MONITOR_SPACE)).toBe('残量の取得（自動監視）');
-		expect(githubSpaceLabel('repo/wt')).toBe('repo/wt');
+		expect(githubSpaceLabel('/Users/example/github/repo-wt')).toBe('repo-wt');
 	});
 
 	it('呼び出し元の行は選んだ期間の呼び出し数で並べ、資源で棒を塗り分ける', () => {
@@ -130,8 +130,8 @@ describe('GitHub API', () => {
 			{ callSite: 'ci', resource: 'core', session: counts(1), rolling5m: counts(3), rolling1h: counts(2), topWorktreePath: GITHUB_UNSCOPED_SPACE },
 		], '5m');
 		expect(rows.map(row => [row.key, row.value, row.coreRatio])).toEqual([['ci', 3, 1], ['pr', 1, 0]]);
-		expect(rows[0]?.sub).toContain('most:');
-		expect(rows[1]?.sub).toBe('GraphQL');
+		expect(rows[0]?.sub).toContain('最多:');
+		expect([rows[1]?.name, rows[1]?.sub]).toEqual(['プルリクエスト', 'pr · GraphQL']);
 	});
 
 	it('スペースの行は期間に対応した Core の割合を使う', () => {

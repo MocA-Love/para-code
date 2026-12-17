@@ -43,6 +43,7 @@ import {
 	costPeriodLabel,
 	costTotals,
 	dailyStacks,
+	failedReportsLabel,
 	formatClock,
 	formatDurationMinutes,
 	groupProjects,
@@ -242,7 +243,7 @@ export default function CostScreen() {
 				<UsageFetchNote error={overview.errorOf(sourceKey ?? '', 'cost')} hasPrevious={timed !== undefined} staleAt={timed?.value.stale === true ? timed.at : undefined} now={now} />
 			)}
 			{data !== undefined && data.failedReports.length > 0 ? (
-				<DetailMessage tone="warn">一部のレポートを取得できませんでした（{data.failedReports.join(', ')}）</DetailMessage>
+				<DetailMessage tone="warn">一部のレポートを取得できませんでした（{failedReportsLabel(data.failedReports)}）</DetailMessage>
 			) : null}
 			{/* 薄くするだけだと読み込み中と見分けが付かないので、いつの値かを文字で添える。 */}
 			{timed !== undefined && stale ? <DetailMessage tone="note">{staleValueLabel(timed.at, now)}</DetailMessage> : null}
