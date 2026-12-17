@@ -17,7 +17,7 @@ import { FileOperationResult, IFileService, toFileOperationResult } from '../../
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { paradisResolveExternalPath, paradisWorktreePathFromGitdir } from '../../../common/paradisPathUri.js';
 import { paradisIsSameWorktreePath } from '../common/paradisWorktreeCreate.js';
-import { paradisIsOrphanTerminalRevivalComplete } from './paradisTerminalEditorPark.js';
+import { paradisIsOrphanTerminalRevivalComplete, paradisOnDidCompleteOrphanTerminalRevival } from './paradisTerminalEditorPark.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisRegisterWorktreePresenceLookup, paradisWorktreeStateKey } from '../common/paradisWorkspaceSwitch.js';
 import { PARADIS_PINNED_WORKTREES_STORAGE_KEY, paradisParsePinnedWorktreeKeys, paradisRemoveStaleIds, paradisSerializePinnedWorktreeKeys } from '../common/paradisWorkspaceTreeState.js';
@@ -203,12 +203,6 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 	/** 初回 refresh を終えたか。起動直後は端末の復元前なので missing の自動退役を見送る。 */
 	private _initialRefreshDone = false;
 
-	/**
-	 * 起動直後で片付けを見送った行があるときに、もう一度見に行く。端末の復元が終わったことは知らせが無いので、
-	 * 間を置いて確かめ直す（窓のフォーカスや git の変化を待つと、それまで消えた行が残る）。
-	 */
-	private readonly _deferredRetireScheduler = this._register(new RunOnceScheduler(() => this._refreshScheduler.schedule(), 5000));
-
 	constructor(
 		@IFileService private readonly fileService: IFileService,
 		@IParadisWorkspaceSwitchService private readonly workspaceSwitchService: IParadisWorkspaceSwitchService,
@@ -248,6 +242,9 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 				this._refreshScheduler.schedule();
 			}
 		}));
+		// 起動直後は端末の復元を待って片付けを見送るので、復元が一巡したらもう一度見る
+		// （窓のフォーカスや git の変化を待つと、それまで消えた行が残る）
+		this._register(paradisOnDidCompleteOrphanTerminalRevival(() => this._refreshScheduler.schedule()));
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('paradis.workspaceSwitch')) {
 				this._refreshScheduler.schedule();
@@ -527,9 +524,6 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 					const hasRetirementData = autoRemove
 						? (this.spaceNotesService.read(missingStateKey).trim().length > 0 || await this.workspaceSwitchService.hasScopeRetirementData(missingStateKey))
 						: false;
-					if (autoRemove && !canAutoRetire) {
-						this._deferredRetireScheduler.schedule();
-					}
 					if (canAutoRetire && paradisShouldAutoRetireMissingWorktree(autoRemove, hasRetirementData, this.workspaceSwitchService.activeStateKey === missingStateKey)) {
 						const removed = await paradisDiscardScopeBeforeRemovingKnownWorktree(
 							() => this.workspaceSwitchService.discardScopeState(missingStateKey),

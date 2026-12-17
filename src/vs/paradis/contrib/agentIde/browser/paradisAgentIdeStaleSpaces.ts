@@ -78,7 +78,7 @@ export class ParadisAgentIdeStaleSpaces {
 	 * @param otherPending ほかの削除の確認が出ているか（remove_space の確認と重ねない）
 	 */
 	requestRemoval(stale: IParadisAgentIdeStaleSpace, requestedBy: string, scope: ParadisAgentIdeSectionScope, otherPending: boolean): ParadisAgentIdeResult {
-		if (scope !== 'window' && scope.repository !== stale.repository.id) {
+		if (scope !== 'window' && scope.repository !== stale.repository.id && !scope.createdSpaces.has(stale.space)) {
 			return { ok: false, error: OUT_OF_SCOPE };
 		}
 		if (this._pending || otherPending) {

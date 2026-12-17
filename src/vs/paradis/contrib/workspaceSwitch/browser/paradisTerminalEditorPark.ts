@@ -182,9 +182,30 @@ export function paradisIsOrphanTerminalRevivalComplete(): boolean {
 	return orphanRevivalComplete;
 }
 
+const orphanRevivalCompleteListeners = new Set<() => void>();
+
 /** 孤児ターミナルの復活が一巡したことを記録する。復活対象が無かった場合も呼ぶこと。 */
 export function paradisMarkOrphanTerminalRevivalComplete(): void {
+	if (orphanRevivalComplete) {
+		return;
+	}
 	orphanRevivalComplete = true;
+	for (const listener of [...orphanRevivalCompleteListeners]) {
+		try {
+			listener();
+		} catch (error) {
+			onUnexpectedError(error);
+		}
+	}
+}
+
+/**
+ * 孤児ターミナルの復活が一巡したときに 1 回呼ぶ（もう済んでいれば呼ばない）。起動直後に見送った
+ * missing の自動退役を、ここで見直すために使う。
+ */
+export function paradisOnDidCompleteOrphanTerminalRevival(listener: () => void): IDisposable {
+	orphanRevivalCompleteListeners.add(listener);
+	return toDisposable(() => orphanRevivalCompleteListeners.delete(listener));
 }
 
 /** テスト用。完走フラグはモジュールの状態なので、テストの間で持ち越さないよう戻す。 */

@@ -22,7 +22,7 @@ import { InMemoryFileSystemProvider } from '../../../../../platform/files/common
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { IHostService } from '../../../../../workbench/services/host/browser/host.js';
-import { paradisMarkOrphanTerminalRevivalComplete } from '../../browser/paradisTerminalEditorPark.js';
+import { paradisMarkOrphanTerminalRevivalComplete, paradisResetOrphanTerminalRevivalForTest } from '../../browser/paradisTerminalEditorPark.js';
 import { ParadisWorktreeService, paradisClassifyMissingWorktree, paradisVolumeRootOf } from '../../browser/paradisWorktreeService.js';
 import { IParadisSpaceNotesService } from '../../common/paradisSpaceNotes.js';
 import { IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, paradisWorktreeStateKey } from '../../common/paradisWorkspaceSwitch.js';
@@ -139,6 +139,7 @@ suite('ParadisWorktreeService scan', () => {
 
 suite('ParadisWorktreeService missing worktrees', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	teardown(() => paradisResetOrphanTerminalRevivalForTest());
 
 	interface IScenario {
 		/** 台帳にある worktree（名前 → /wt/<名前>）。 */
@@ -155,8 +156,9 @@ suite('ParadisWorktreeService missing worktrees', () => {
 	}
 
 	/** 2 回目の refresh（起動直後の 1 回目は片付けを見送る）の後の、台帳と一覧の行。 */
-	async function run(scenario: IScenario): Promise<{ readonly known: readonly string[]; readonly rows: readonly string[]; readonly discarded: readonly string[] }> {
-		paradisMarkOrphanTerminalRevivalComplete();
+	async function run(scenario: IScenario): Promise<{ readonly initiallyDiscarded: readonly string[]; readonly known: readonly string[]; readonly rows: readonly string[]; readonly discarded: readonly string[] }> {
+		// 復元の完了はモジュールの状態なので、ほかのテストの持ち越しを消してから始める
+		paradisResetOrphanTerminalRevivalForTest();
 		const disposables = store.add(new DisposableStore());
 		const fileService = disposables.add(new FileService(new NullLogService()));
 		disposables.add(fileService.registerProvider('file', disposables.add(new InMemoryFileSystemProvider())));
@@ -196,12 +198,19 @@ suite('ParadisWorktreeService missing worktrees', () => {
 			upcastPartial<IHostService>({ onDidChangeFocus: focus.event }),
 		));
 		await service.initializationBarrier;
-		// 窓に戻ってきたときの見直し（2 回目の refresh）
+		// 起動直後（端末の復元の前）は何も外さない
+		const initiallyDiscarded = [...discarded];
+		// 復元が一巡したら見直す
+		const revived = Event.toPromise(service.onDidChangeWorktrees);
+		paradisMarkOrphanTerminalRevivalComplete();
+		await revived;
+		// 窓に戻ってきたときの見直し（結果は変わらない）
 		const refreshed = Event.toPromise(service.onDidChangeWorktrees);
 		focus.fire(true);
 		await refreshed;
 		const saved: { name: string }[] = JSON.parse(storage.get('paradis.workspaceSwitch.knownWorktrees', StorageScope.WORKSPACE) ?? '[]');
 		return {
+			initiallyDiscarded,
 			known: saved.map(entry => entry.name),
 			rows: service.getWorktrees('repo').map(worktree => `${worktree.name}${worktree.missing ? ' missing' : ''}${worktree.stale ? ' stale' : ''}${worktree.leftoverFolder ? ' leftover' : ''}`),
 			discarded: discarded.map(stateKey => stateKey.slice(stateKey.lastIndexOf('/') + 1)),
@@ -212,6 +221,7 @@ suite('ParadisWorktreeService missing worktrees', () => {
 
 	test('removes a worktree whose folder and git worktree are gone, and keeps the others', async () => {
 		assert.deepStrictEqual(await run({ known: ['alive', 'gone'], registered: ['alive'], folders: ['alive'] }), {
+			initiallyDiscarded: [],
 			known: ['alive'],
 			rows: ['alive'],
 			discarded: ['gone'],
@@ -220,6 +230,7 @@ suite('ParadisWorktreeService missing worktrees', () => {
 
 	test('keeps every worktree when the repository itself cannot be seen (a detached volume)', async () => {
 		assert.deepStrictEqual(await run({ known: ['a', 'b'], registered: [], folders: [], noRepository: true }), {
+			initiallyDiscarded: [],
 			known: ['a', 'b'],
 			rows: ['a', 'b'],
 			discarded: [],
@@ -228,6 +239,7 @@ suite('ParadisWorktreeService missing worktrees', () => {
 
 	test('keeps a worktree that git still lists even though its folder is not there', async () => {
 		assert.deepStrictEqual(await run({ known: ['a'], registered: ['a'], folders: [] }), {
+			initiallyDiscarded: [],
 			known: ['a'],
 			rows: ['a missing'],
 			discarded: [],
@@ -243,6 +255,7 @@ suite('ParadisWorktreeService missing worktrees', () => {
 			retirementData: new Set([key('terminal')]),
 			activeStateKey: key('active'),
 		}), {
+			initiallyDiscarded: [],
 			known: ['note', 'terminal', 'active'],
 			rows: ['active missing stale', 'note missing stale', 'terminal missing stale'],
 			discarded: ['gone'],
