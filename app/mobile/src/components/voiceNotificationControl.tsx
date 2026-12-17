@@ -13,9 +13,9 @@ import { haptic } from '../haptics.js';
 
 const STATUS_LABELS = {
 	idle: '停止中',
-	connecting: '接続しています',
+	connecting: '接続中…',
 	live: '音声通知を受信中',
-	reconnecting: '再接続しています',
+	reconnecting: '再接続中…',
 	unsupported: 'このビルドでは利用できません',
 	error: '開始できませんでした',
 } as const;
@@ -80,8 +80,8 @@ export function VoiceNotificationControl({ visible, onClose }: {
 						<Text style={styles.status}>{STATUS_LABELS[voice.status]}</Text>
 						<Text style={styles.description}>
 							{active
-								? 'Macで作られたAivisの音声を、このiPhoneでも再生します。画面を閉じても受信を続けます。'
-								: '必要なときだけ開始すると、Macで流れるAivisの音声をこのiPhoneでも聞けます。'}
+								? 'PC で作られた Aivis の音声を、この端末でも再生します。画面を閉じても受信を続けます。'
+								: '必要なときだけ開始すると、PC で流れる Aivis の音声をこの端末でも聞けます。'}
 						</Text>
 					</View>
 
@@ -107,7 +107,7 @@ export function VoiceNotificationControl({ visible, onClose }: {
 						onPress={toggle}
 						accessibilityLabel={busy ? '音声通知の開始をキャンセル' : active ? '音声通知を停止' : '音声通知を開始'}
 					/>
-					<Text style={styles.footnote}>開始しない限り、iPhoneでは音声を再生しません。</Text>
+					<Text style={styles.footnote}>開始しない限り、この端末では音声を再生しません。</Text>
 				</ScrollView>
 			</BottomSheet>
 		</>

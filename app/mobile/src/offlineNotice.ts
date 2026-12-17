@@ -54,7 +54,7 @@ export function useOfflineNotice(): OfflineNotice | undefined {
 			return { text: PAIRING_REJECTED_LABEL, color: colors.red };
 		}
 		if (!pcOnline && (connection === 'online' || connection === 'handshaking')) {
-			return { text: 'PCオフライン — 最後の画面', color: colors.orange };
+			return { text: 'PC オフライン — 最後の画面', color: colors.orange };
 		}
 		return { text: '再接続中 — 最後の画面', color: colors.orange };
 	}, [live, pendingRendererCount, manualOffline, pairingRejected, pcOnline, connection]);

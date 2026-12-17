@@ -108,7 +108,7 @@ export function statScopeNote(pcs: readonly CountStateInput[]): string | undefin
 		parts.push(`${tally.counted} 台の合計`);
 	}
 	if (tally.connecting > 0) {
-		parts.push(`${tally.connecting} 台は接続しています`);
+		parts.push(`${tally.connecting} 台は接続中…`);
 	}
 	if (tally.updateRequired > 0) {
 		parts.push(`${tally.updateRequired} 台は更新が必要`);
@@ -195,9 +195,9 @@ export function lastKnownCardCounts(snapshot: LastKnownPcSnapshot): PcCardCounts
 
 /** 接続の一文の語（`connectionLabel` と揃える）。 */
 const CONNECTION_WORD: Record<ConnectionKind, string> = {
-	connected: '接続中',
-	connecting: '接続しています…',
-	pcOffline: 'PCオフライン',
+	connected: 'オンライン',
+	connecting: '接続中…',
+	pcOffline: 'PC オフライン',
 	offline: 'オフライン',
 };
 
@@ -217,10 +217,10 @@ export function pcConnectionLine(kind: ConnectionKind, lastOnlineAt: number | un
 	}
 	const word = CONNECTION_WORD[kind];
 	if (kind === 'connected') {
-		return `${word} · リレー経由`;
+		return word;
 	}
 	if ((kind === 'offline' || kind === 'pcOffline') && lastOnlineAt !== undefined) {
-		return `${word} · ${formatRelativeTime(lastOnlineAt, now)}まで接続`;
+		return `${word} · 最終接続: ${formatRelativeTime(lastOnlineAt, now)}`;
 	}
 	return word;
 }
@@ -228,4 +228,30 @@ export function pcConnectionLine(kind: ConnectionKind, lastOnlineAt: number | un
 /** バッテリーの一文（「バッテリー 82%」「バッテリー 40%（充電中）」）。 */
 export function batteryLine(battery: { readonly level: number; readonly charging: boolean }): string {
 	return `バッテリー ${Math.round(battery.level)}%${battery.charging ? '（充電中）' : ''}`;
+}
+
+/**
+ * ホームの「新しいスペース」に添える一文と、押せるか。作る先はいま選んでいる PC（`activePcId`）なので、
+ * どの PC に作るか、押せないならなぜかを出す（押せないボタンは押しても理由を出せないため、文で出す）。
+ */
+export function newSpaceTarget(pc: {
+	readonly name: string;
+	readonly kind: ConnectionKind;
+	readonly pairingRejected: boolean;
+	readonly updateRequired?: UpdateTarget | undefined;
+} | undefined): { readonly enabled: boolean; readonly note: string } {
+	if (pc === undefined) {
+		return { enabled: false, note: 'PC を選ぶと作れます' };
+	}
+	if (pc.pairingRejected) {
+		return { enabled: false, note: `${pc.name} は${PAIRING_REJECTED_LABEL}です` };
+	}
+	if (pc.updateRequired !== undefined) {
+		return { enabled: false, note: pc.updateRequired === 'app' ? 'アプリの更新が必要です' : `${pc.name} の更新が必要です` };
+	}
+	switch (pc.kind) {
+		case 'connected': return { enabled: true, note: `${pc.name} に作成` };
+		case 'connecting': return { enabled: false, note: `${pc.name} に接続中…` };
+		default: return { enabled: false, note: `${pc.name} がオフラインです` };
+	}
 }

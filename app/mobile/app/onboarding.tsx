@@ -182,7 +182,7 @@ function OnboardingFlow({ steps, onDone }: { steps: readonly OnboardingStep[]; o
 										<View style={[styles.content, styles.contentTop]}>
 											<NotificationPreview />
 											<Text style={styles.title}>{'エージェントに呼ばれたら\n見逃さない'}</Text>
-											<Text style={styles.body}>エージェントが作業を終えたときや、あなたの返事を待っているときに、このスマホに通知します。アプリを開いていなくても届きます。</Text>
+											<Text style={styles.body}>エージェントが作業を終えたときや、あなたの返事を待っているときに、この端末に通知します。アプリを開いていなくても届きます。</Text>
 										</View>
 										<View style={styles.footer}>
 											<Text style={styles.disclosure}>PC の Para Code からプッシュ通知で届きます。PC を操作している間は鳴らさないなど、設定からいつでも変えられます。</Text>

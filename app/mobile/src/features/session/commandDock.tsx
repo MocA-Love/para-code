@@ -94,7 +94,7 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 					<Icon icon={ChevronDown} size={iconSize.sm} color={colors.textDim} />
 				</Key>
 			) : null}
-			<Key onPress={() => { haptic('tick'); onToggleDisplay(); }} label={phoneWidth ? 'デスクトップ表示に切り替え' : 'スマホ表示に切り替え'}>
+			<Key onPress={() => { haptic('tick'); onToggleDisplay(); }} label={phoneWidth ? 'PC の幅に戻す' : 'この端末の幅に合わせる'}>
 				<Icon icon={phoneWidth ? Monitor : Smartphone} size={iconSize.sm} color={colors.textDim} />
 			</Key>
 			<Key on={live} role="togglebutton" onPress={() => { haptic('tick'); onToggleLive(); }} label="ライブ入力の切り替え">

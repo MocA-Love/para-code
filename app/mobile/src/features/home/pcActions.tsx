@@ -21,8 +21,8 @@ export function PcActions({ pcId, onClose }: {
 	pcId: string | undefined;
 	onClose: () => void;
 }) {
-	const { pcs, activePcId, keepBackgroundPcs, switchPc, connectRelay, disconnectRelay, renamePc, removePc } = useAppStore(useShallow(s => ({
-		pcs: s.pcs, activePcId: s.activePcId, keepBackgroundPcs: s.keepBackgroundPcs, switchPc: s.switchPc,
+	const { pcs, activePcId, keepBackgroundPcs, manualOffline, switchPc, connectRelay, disconnectRelay, renamePc, removePc } = useAppStore(useShallow(s => ({
+		pcs: s.pcs, activePcId: s.activePcId, keepBackgroundPcs: s.keepBackgroundPcs, manualOffline: s.manualOffline, switchPc: s.switchPc,
 		connectRelay: s.connectRelay, disconnectRelay: s.disconnectRelay, renamePc: s.renamePc, removePc: s.removePc,
 	})));
 	const toast = useParaToast(s => s.show);
@@ -40,7 +40,7 @@ export function PcActions({ pcId, onClose }: {
 
 	const actions: ActionSheetAction[] = pc === undefined ? [] : [
 		{
-			label: active ? '表示中の PC' : 'この PC に切り替える',
+			label: active ? '選択中の PC' : 'この PC を選ぶ',
 			icon: ArrowLeftRight,
 			hint: active ? undefined : '使用量と新しいスペースの作成先がこの PC になります',
 			disabled: active,
@@ -63,11 +63,13 @@ export function PcActions({ pcId, onClose }: {
 				toast({ key: 'pc-reconnect', text: `${pc.name} に再接続しています…`, icon: 'refresh-outline', tone: 'info' }, 2_500);
 			},
 		},
+		// 切断は PC ごとではなく、この端末の接続を丸ごと止める（PC 単位の切断は無い）。範囲をラベルで言い切る。
+		// 押せるのは、手動で切断していない間（この PC がオフラインでも、ほかの PC とつながっていれば止められる）。
 		{
-			label: '切断',
+			label: pcs.length > 1 ? 'すべての PC を切断' : '切断',
 			icon: Unplug,
-			hint: 'すべての PC との接続を止めます',
-			disabled: kind !== 'connected',
+			hint: pcs.length > 1 ? 'この PC だけでなく、ほかの PC との接続も止めます' : 'この PC との接続を止めます',
+			disabled: manualOffline,
 			onPress: () => disconnectRelay(),
 		},
 		{ label: '名前を変更', icon: Pencil, onPress: () => setRenaming(true) },
@@ -79,7 +81,7 @@ export function PcActions({ pcId, onClose }: {
 			<ActionSheet
 				visible={pcId !== undefined}
 				title={pc?.name}
-				message={pc !== undefined ? (active ? '表示中' : undefined) : undefined}
+				message={pc !== undefined ? (active ? '選択中' : undefined) : undefined}
 				actions={actions}
 				onClose={onClose}
 			/>

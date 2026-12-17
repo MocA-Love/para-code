@@ -12,9 +12,9 @@ import { BottomDrawer, Button, DrawerTitle, Icon, ListGroup, ListRow, StatusDot 
 /** 状態の呼び名（旧 `voiceNotificationControl.tsx` と同じ）。 */
 const STATUS_LABELS: Record<VoiceNotificationStatus, string> = {
 	idle: '停止中',
-	connecting: '接続しています',
+	connecting: '接続中…',
 	live: '音声通知を受信中',
-	reconnecting: '再接続しています',
+	reconnecting: '再接続中…',
 	unsupported: 'このビルドでは利用できません',
 	error: '開始できませんでした',
 };

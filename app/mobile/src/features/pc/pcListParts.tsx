@@ -114,7 +114,7 @@ export function PcOfflineState({ name, lastOnline, onReconnect, pairingRejected 
 			</View>
 			<EmptyState
 				icon={pairingRejected ? KeyRound : Unplug}
-				title={pairingRejected ? `${PAIRING_REJECTED_LABEL}です` : 'デスクトップに届きません'}
+				title={pairingRejected ? `${PAIRING_REJECTED_LABEL}です` : 'PC に届きません'}
 				body={pairingRejected ? PAIRING_REJECTED_HINT : 'PC の電源と Para Code が起動しているかを確かめて、再接続してください。'}
 				action={pairingRejected && onRepair !== undefined ? { label: 'ペアリングし直す', onPress: onRepair } : { label: '再接続', onPress: onReconnect }}
 			/>

@@ -28,7 +28,7 @@ const ACTIONS_MAX_WIDTH = 360;
  * ペアリング（`/pair`。Orca の pair-scan と pair-confirm）。
  *
  *  - 読み取り: 手順・カメラ（四隅の目印）・「リンクを貼り付ける」。カメラの許可がまだなら先に説明して許可をもらう
- *  - リンクから開いた（`paracode-mobile://pair?d=…` → `/pair?d=…`）: 「このデスクトップとペアリングしますか？」で確かめてから始める
+ *  - リンクから開いた（`paracode-mobile://pair?d=…` → `/pair?d=…`）: 「この PC とペアリングしますか？」で確かめてから始める
  *  - 接続中 → 確認コード（6桁）を出して PC の承認を待つ。キャンセルでいつでも中断できる
  *  - 成立したら、まだ聞いていないこと（開き方・通知）があれば「はじめて」へ、無ければホームへ
  *
@@ -83,11 +83,11 @@ export default function PairScreen() {
 
 	return (
 		<Screen>
-			<ScreenHeader title="デスクトップとペアリング" />
+			<ScreenHeader title="PC とペアリング" />
 			<View style={[styles.body, { paddingBottom: insets.bottom + space.sm }]}>
 				{confirmingLink ? (
 					<Centered>
-						<Text style={styles.title}>このデスクトップとペアリングしますか？</Text>
+						<Text style={styles.title}>この PC とペアリングしますか？</Text>
 						<Text style={styles.subtitle}>PC の Para Code から開いたペアリングのリンクです。ペアリングすると、この端末の PC の一覧に加わります。</Text>
 						<View style={styles.actions}>
 							<Button label="ペアリング" onPress={() => { setLinkHandled(true); flow.start(linkUri); }} disabled={!ready} />
@@ -97,7 +97,7 @@ export default function PairScreen() {
 				) : phase.kind === 'connecting' ? (
 					<Centered>
 						<ActivityIndicator size="large" color={colors.textDim} />
-						<Text style={styles.connecting}>接続しています…</Text>
+						<Text style={styles.connecting}>接続中…</Text>
 						<View style={styles.actions}>
 							<Button label="キャンセル" variant="ghost" onPress={cancel} />
 						</View>
@@ -125,7 +125,7 @@ export default function PairScreen() {
 					<Centered><ActivityIndicator color={colors.textDim} /></Centered>
 				) : !permission.granted ? (
 					<Centered>
-						<Text style={styles.title}>{permission.canAskAgain ? 'デスクトップとペアリング' : 'カメラへのアクセスがオフです'}</Text>
+						<Text style={styles.title}>{permission.canAskAgain ? 'PC とペアリング' : 'カメラへのアクセスがオフです'}</Text>
 						<Text style={styles.subtitle}>
 							{permission.canAskAgain
 								? 'PC の Para Code に出した QR コードを読み取ります。リンクを貼り付けてもつなげます。'

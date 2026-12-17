@@ -125,7 +125,7 @@ export function BotScreen() {
 			return <EmptyState title="この PC は見つかりません" />;
 		}
 		if (!active) {
-			return <EmptyState title="接続しています…" />;
+			return <EmptyState title="接続中…" />;
 		}
 		if (!supported) {
 			return <EmptyState title="この PC では Bot を開けません" body="PC の Para Code を更新し、PC の設定で Bot をオンにしてください。" />;

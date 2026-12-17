@@ -63,13 +63,18 @@ export function closeOpenedSwipeRow(): void {
 	openedRowCloser?.();
 }
 
-export function SwipeRow({ direction, actions, children, panLocked }: {
+export function SwipeRow({ direction, actions, children, panLocked, bottomInset = ROW_BOTTOM_MARGIN }: {
 	/** 'left' は指を左へ引く（右側からアクションが出る）。'right' はその逆。 */
 	direction: 'left' | 'right';
 	actions: readonly SwipeAction[];
 	children: ReactNode;
 	/** 長押しメニュー表示中など、この行のPanを一時的に無効化したいときに立てる。 */
 	panLocked?: boolean;
+	/**
+	 * カードの下端を行の下端からどれだけ上げるか（pt）。既定はエージェントの行の下マージンぶん。
+	 * 下マージンの無い行（`ListGroup` の中の行など）は 0 を渡す。
+	 */
+	bottomInset?: number;
 }) {
 	const dx = useSharedValue(0);
 	const toLeft = direction === 'left';
@@ -197,7 +202,7 @@ export function SwipeRow({ direction, actions, children, panLocked }: {
 			    VoiceOverにも同じ理屈が要る——pointerEventsは読み上げ対象からは外さないので、
 			    閉じている間は明示的にアクセシビリティツリーからも隠す。 */}
 			<View
-				style={[styles.cards, toLeft ? styles.cardsRight : styles.cardsLeft]}
+				style={[styles.cards, toLeft ? styles.cardsRight : styles.cardsLeft, { bottom: bottomInset }]}
 				pointerEvents={opened ? 'auto' : 'none'}
 				accessibilityElementsHidden={!opened}
 				importantForAccessibility={opened ? 'auto' : 'no-hide-descendants'}
@@ -216,7 +221,7 @@ export function SwipeRow({ direction, actions, children, panLocked }: {
 			</View>
 			{fullSwipeAction !== undefined ? (
 				<Animated.View
-					style={[styles.full, toLeft ? styles.fullRight : styles.fullLeft, { backgroundColor: fullSwipeAction.color }, fullStyle]}
+					style={[styles.full, toLeft ? styles.fullRight : styles.fullLeft, { bottom: bottomInset, backgroundColor: fullSwipeAction.color }, fullStyle]}
 					pointerEvents="none"
 				>
 					<Ionicons name={fullSwipeAction.icon} size={17} color="#fff" />
@@ -266,11 +271,14 @@ function SwipeCard({ action, edgeIndex, step, dx, onPress }: {
 	);
 }
 
+/** エージェントの行（agentRowStyles.container）の下マージン（pt）。カードの既定の下端。 */
+const ROW_BOTTOM_MARGIN = 8;
+
 const styles = StyleSheet.create({
 	wrap: { position: 'relative' },
 	// 行（agentRowStyles.container）の下マージン8ぶんを避け、行と同じ高さに揃える。
 	// カードはここに定位置で置く。窓クリップは廃止したので、この位置がそのままカードの実位置になる。
-	cards: { position: 'absolute', top: 0, bottom: 8, flexDirection: 'row', gap: CARD_GAP },
+	cards: { position: 'absolute', top: 0, bottom: ROW_BOTTOM_MARGIN, flexDirection: 'row', gap: CARD_GAP },
 	cardsRight: { right: 0 },
 	cardsLeft: { left: 0 },
 	card: {
@@ -285,7 +293,7 @@ const styles = StyleSheet.create({
 	// 引き切ったときに窓いっぱいへ広がる面。幅はfullStyleで引いた距離に合わせて伸ばすので、
 	// ここでは行に近い側（right/left）へ寄せる位置決めだけを持つ。中身はその面のさらに
 	// 行に近い側へ寄せる（指の先に付いてくる）。
-	full: { position: 'absolute', top: 0, bottom: 8, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: radius.card, ...squircle },
+	full: { position: 'absolute', top: 0, bottom: ROW_BOTTOM_MARGIN, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: radius.card, ...squircle },
 	fullRight: { right: 0, justifyContent: 'flex-end', paddingRight: 26 },
 	fullLeft: { left: 0, justifyContent: 'flex-start', paddingLeft: 26 },
 });

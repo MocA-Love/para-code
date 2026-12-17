@@ -3,7 +3,7 @@
 import { Fragment, memo, useCallback, useRef, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useIsFocused, useNavigation, useRouter } from 'expo-router';
-import { Layers, SlidersHorizontal } from 'lucide-react-native';
+import { Archive, ChartColumn, Layers, SlidersHorizontal } from 'lucide-react-native';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../../appState.js';
 import { unreadQuestionNotificationCount } from '../../components/notificationCount.js';
@@ -60,7 +60,7 @@ import { routes } from '../../routes.js';
 import type { WorkspaceState } from '../../store.js';
 import { space } from '../../theme.js';
 import { formatRelativeTime, useNow } from '../../time.js';
-import { EmptyState, PickerDrawer, Screen, connectionKind } from '../../ui/index.js';
+import { ActionSheet, EmptyState, PickerDrawer, Screen, connectionKind } from '../../ui/index.js';
 
 // 行の経過時間の元（状態が変わった時刻）を早めに見張り始める（ホームと同じ。何度呼んでも1回だけ）。
 startStatusSinceTracking();
@@ -75,7 +75,7 @@ const NO_SPACES: Space[] = [];
 /** Bot の節の開閉の鍵（段の開閉と同じ保存先）。 */
 const BOT_SECTION_KEY = 'bots';
 
-type Sheet = 'filter' | 'sort' | 'group' | 'archive' | 'launch';
+type Sheet = 'filter' | 'sort' | 'group' | 'archive' | 'more' | 'launch';
 
 /**
  * PC の画面（`/pc/[pcId]`。Orca の host-screen、モックの「PC の画面（スペース一覧）」）。
@@ -291,7 +291,7 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 				return <LastKnownPcList snapshot={pc.lastKnown} now={now} connecting={connectingNow} onReconnect={reconnect} />;
 			}
 			if (!rejected && connectingNow) {
-				return <EmptyState title="接続しています…" body={`${pc?.name ?? 'PC'} の状態を読み込んでいます。`} />;
+				return <EmptyState title="接続中…" body={`${pc?.name ?? 'PC'} の状態を読み込んでいます。`} />;
 			}
 			return (
 				<PcOfflineState
@@ -400,9 +400,7 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 							archivedCount={archived.length}
 							unread={unread}
 							searching={searching}
-							usageDisabled={kind !== 'connected'}
-							onArchive={() => { haptic('move'); setSheet('archive'); }}
-							onUsage={() => { haptic('move'); router.push(routes.settings('usage')); }}
+							onMore={() => { haptic('move'); setSheet('more'); }}
 							onNotifications={() => { haptic('move'); router.push(routes.notifications()); }}
 							onToggleSearch={() => {
 								haptic('move');
@@ -442,6 +440,27 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 				selected={group}
 				onSelect={setGroup}
 				onClose={() => setSheet(undefined)}
+			/>
+			<ActionSheet
+				visible={sheet === 'more'}
+				title="その他"
+				actions={[
+					{
+						label: 'アーカイブ',
+						icon: Archive,
+						hint: archived.length > 0 ? `${archived.length}件をしまっています` : 'しまってあるものはありません',
+						disabled: archived.length === 0,
+						onPress: () => setSheet('archive'),
+					},
+					{
+						label: '使用量',
+						icon: ChartColumn,
+						hint: kind === 'connected' ? 'アカウントの使用量と PC の状態' : 'PC がオンラインのときに見られます',
+						disabled: kind !== 'connected',
+						onPress: () => router.push(routes.settings('usage')),
+					},
+				]}
+				onClose={() => setSheet(current => (current === 'more' ? undefined : current))}
 			/>
 			<ArchiveDrawer
 				visible={sheet === 'archive'}

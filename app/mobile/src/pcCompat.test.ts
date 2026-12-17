@@ -49,7 +49,7 @@ describe('pcCompat', () => {
 			titles: [updateRequiredCopy('app', 'MacBook').title, updateRequiredCopy('pc', 'MacBook').title],
 		}).toEqual({
 			labels: ['アプリの更新が必要', 'PC の更新が必要'],
-			status: ['アプリの更新が必要 · 使用中', 'PC の更新が必要'],
+			status: ['アプリの更新が必要 · 選択中', 'PC の更新が必要'],
 			titles: ['アプリの更新が必要です', 'PC の更新が必要です'],
 		});
 	});

@@ -31,12 +31,12 @@ export function isPairingRejected(pc: { readonly connection: ConnectionState; re
 export function pcStatusText(pc: PcSummary, active: boolean): string {
 	// 版が合わない PC は、待っても直らないので、どちらを更新するかを出す
 	const state = pc.updateRequired !== undefined ? updateRequiredLabel(pc.updateRequired) : pc.connection === 'online' && pc.pcOnline
-		? (active ? '接続中' : '待機中')
+		? 'オンライン'
 		// リレーが資格を拒んだ。待っても直らないので「オフライン」と並べない
 		: isPairingRejected(pc) ? PAIRING_REJECTED_LABEL
-			: pc.connection === 'online' || pc.connection === 'handshaking' ? 'PCオフライン'
-				: pc.connection === 'connecting' ? '接続しています…' : 'オフライン';
-	const detail = active ? '使用中' : pc.waiting > 0 ? `要対応 ${pc.waiting}件` : undefined;
+			: pc.connection === 'online' || pc.connection === 'handshaking' ? 'PC オフライン'
+				: pc.connection === 'connecting' ? '接続中…' : 'オフライン';
+	const detail = active ? '選択中' : pc.waiting > 0 ? `要対応 ${pc.waiting}件` : undefined;
 	return detail !== undefined ? `${state} · ${detail}` : state;
 }
 

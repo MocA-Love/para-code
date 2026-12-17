@@ -23,8 +23,8 @@ describe('voiceNotificationValue', () => {
 	});
 
 	it('つながるまでは受信中と言い切らない', () => {
-		expect(voiceNotificationValue({ desired: true, status: 'connecting' })).toBe('接続中');
-		expect(voiceNotificationValue({ desired: true, status: 'reconnecting' })).toBe('接続中');
+		expect(voiceNotificationValue({ desired: true, status: 'connecting' })).toBe('接続中…');
+		expect(voiceNotificationValue({ desired: true, status: 'reconnecting' })).toBe('接続中…');
 		expect(voiceNotificationValue({ desired: true, status: 'live' })).toBe('受信中');
 	});
 
@@ -36,12 +36,12 @@ describe('voiceNotificationValue', () => {
 
 describe('pcRowHint', () => {
 	it('つながっているノート PC はバッテリーを添える', () => {
-		expect(pcRowHint(pc({ battery: { level: 82, charging: false } }), true, NOW)).toBe('接続中 · 使用中 · バッテリー 82%');
-		expect(pcRowHint(pc({ battery: { level: 40, charging: true } }), false, NOW)).toBe('待機中 · バッテリー 40%（充電中）');
+		expect(pcRowHint(pc({ battery: { level: 82, charging: false } }), true, NOW)).toBe('オンライン · 選択中 · バッテリー 82%');
+		expect(pcRowHint(pc({ battery: { level: 40, charging: true } }), false, NOW)).toBe('オンライン · バッテリー 40%（充電中）');
 	});
 
 	it('つながっていない PC は最後につながっていた時刻を添える', () => {
-		expect(pcRowHint(pc({ connection: 'offline', pcOnline: false, lastOnlineAt: NOW - 2 * 3_600_000 }), false, NOW)).toBe('オフライン · 2時間前まで接続');
+		expect(pcRowHint(pc({ connection: 'offline', pcOnline: false, lastOnlineAt: NOW - 2 * 3_600_000 }), false, NOW)).toBe('オフライン · 最終接続: 2時間前');
 		// 資格を拒まれた PC は再ペアリングしかないので、最終接続時刻は付けない
 		expect(pcRowHint(pc({ connection: 'offline', pcOnline: false, pairingRejected: true, lastOnlineAt: NOW - 2 * 3_600_000 }), false, NOW)).toBe('再ペアリングが必要');
 	});

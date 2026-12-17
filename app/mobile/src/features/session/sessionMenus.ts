@@ -29,8 +29,8 @@ export function tabMenuActions(item: SessionTabItem, options: {
 			: { label: 'チャット表示に切り替え', icon: MessageSquare, onPress: options.onToggleView, immediate: true });
 	}
 	actions.push(options.phoneWidth
-		? { label: 'デスクトップ表示に切り替え', hint: 'PC 側のターミナルの幅を元に戻します', icon: Monitor, onPress: options.onToggleWidth, immediate: true }
-		: { label: 'スマホ表示に切り替え', hint: 'PC 側のターミナルをこの画面の幅に合わせます', icon: Smartphone, onPress: options.onToggleWidth, immediate: true });
+		? { label: 'PC の幅に戻す', hint: 'PC 側のターミナルの幅を元に戻します', icon: Monitor, onPress: options.onToggleWidth, immediate: true }
+		: { label: 'この端末の幅に合わせる', hint: 'PC 側のターミナルをこの画面の幅に合わせます', icon: Smartphone, onPress: options.onToggleWidth, immediate: true });
 	actions.push({ label: '名前を変更', icon: Pencil, onPress: options.onRename });
 	actions.push({ label: '閉じる', icon: X, destructive: true, onPress: options.onClose });
 	return actions;

@@ -211,7 +211,7 @@ export function createAgentsAcrossBuilder<T extends PcListTerminal>(): (input: B
 /** 行を出せない PC の段の見出しの右に出す語。 */
 export function idleHeaderLabel(section: AgentsAcrossUnconnectedSection): string {
 	switch (section.reason) {
-		case 'connecting': return '接続しています…';
+		case 'connecting': return '接続中…';
 		case 'updateRequired': return section.updateRequired !== undefined ? updateRequiredLabel(section.updateRequired) : '更新が必要';
 		case 'loading': return '受け取っています';
 		default: return '未接続';

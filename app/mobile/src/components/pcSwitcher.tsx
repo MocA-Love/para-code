@@ -32,19 +32,19 @@ import { PAIRING_REJECTED_LABEL, isPairingRejected } from '../pcStatus.js';
 
 const POPOVER_WIDTH = 288;
 
-/** 一覧に出す状態表示。接続を保っているPCは「待機中」＝いつでも切り替えられる。 */
+/** 一覧に出す状態表示。接続を保っているPCは選んでいなくても「オンライン」＝いつでも切り替えられる。 */
 function pcStateLabel(pc: PcSummary, active: boolean): { text: string; tone: 'live' | 'dim' | 'warn' } {
 	if (pc.connection === 'online' && pc.pcOnline) {
-		return active ? { text: '● 接続中', tone: 'live' } : { text: '● 待機中', tone: 'live' };
+		return active ? { text: '● オンライン · 選択中', tone: 'live' } : { text: '● オンライン', tone: 'live' };
 	}
 	if (isPairingRejected(pc)) {
 		return { text: `○ ${PAIRING_REJECTED_LABEL}`, tone: 'warn' };
 	}
 	if (pc.connection === 'online' || pc.connection === 'handshaking') {
-		return { text: '○ PCオフライン', tone: 'dim' };
+		return { text: '○ PC オフライン', tone: 'dim' };
 	}
 	if (pc.connection === 'connecting') {
-		return { text: '◐ 接続しています…', tone: 'warn' };
+		return { text: '◐ 接続中…', tone: 'warn' };
 	}
 	return { text: '○ オフライン', tone: 'dim' };
 }
@@ -55,13 +55,13 @@ function lastSeenLabel(at: number | undefined, now: number): string | undefined 
 	}
 	const minutes = Math.floor((now - at) / 60_000);
 	if (minutes < 1) {
-		return 'たった今まで接続';
+		return '最終接続: たった今';
 	}
 	if (minutes < 60) {
-		return `${minutes}分前まで接続`;
+		return `最終接続: ${minutes}分前`;
 	}
 	const hours = Math.floor(minutes / 60);
-	return hours < 24 ? `${hours}時間前まで接続` : `${Math.floor(hours / 24)}日前まで接続`;
+	return hours < 24 ? `最終接続: ${hours}時間前` : `最終接続: ${Math.floor(hours / 24)}日前`;
 }
 
 /**
@@ -292,7 +292,7 @@ export function PcCardHeader({ onOpen, onOpenSettings }: {
 					<Text style={styles.cardName} numberOfLines={1}>{active?.name ?? 'Para Code'}</Text>
 					<View style={styles.cardStateRow}>
 						<Text style={[styles.cardState, !online && styles.cardStateOff]}>
-							{online ? '● 接続中' : (connection === 'online' || connection === 'handshaking') && !pcOnline ? '○ PCオフライン' : manualOffline ? '○ 切断中' : '接続中…'}
+							{online ? '● オンライン' : (connection === 'online' || connection === 'handshaking') && !pcOnline ? '○ PC オフライン' : manualOffline ? '○ 切断中' : '接続中…'}
 						</Text>
 						{online && battery !== undefined && (
 							<>

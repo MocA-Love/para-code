@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Archive, Bell, ChevronLeft, CircleUser, Funnel, Layers, PanelLeftClose, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Bell, ChevronLeft, Ellipsis, Funnel, Layers, PanelLeftClose, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { hitSlopToMinimum } from '../../components/hitSlop.js';
 import { haptic } from '../../haptics.js';
 import { useStableInsets } from '../../hooks/useStableInsets.js';
@@ -15,7 +15,7 @@ import { Icon, connectionColor, iconSize, useThemeColors, type ConnectionKind, t
 /**
  * PC の画面の2段のヘッダー（Orca の host-screen-header。モックの `.chrome`）。
  *  - 上段: 戻る（32）・状態の点と PC 名（15/600）・その下の補足（12）・切れているときの「再接続」
- *  - 下段（ツールバー）: 絞り込みのチップ・並び順・グループ・右端のアイコン（アーカイブ・使用量・通知・検索）
+ *  - 下段（ツールバー）: 絞り込みのチップ・並び順・グループ・右端のアイコン（通知・検索・その他）
  */
 export function PcHeader({ name, kind, detail, pairingRejected = false, onReconnect, onBack, onCollapse, toolbar, search }: {
 	name: string;
@@ -137,53 +137,62 @@ export function ModeButton({ kind, label, onPress }: { kind: 'sort' | 'group'; l
 	);
 }
 
-/** ツールバーの右端のアイコン（16pt、当たり判定は 44pt）。 */
-export function ToolbarIcon({ icon, label, onPress, badge, disabled = false }: {
+/** ツールバーの右端のアイコン（枠 32×32pt、当たり判定は 44pt）。 */
+export function ToolbarIcon({ icon, label, onPress, badge, badgeTone = 'alert', badgeLabel = '件', disabled = false }: {
 	icon: LucideIcon;
 	label: string;
 	onPress: () => void;
 	badge?: number;
+	/** `alert` は未読などの赤、`neutral` はしまってある数など注意を引かない灰。 */
+	badgeTone?: 'alert' | 'neutral';
+	/** 読み上げで数の後に続ける語（「その他、3件をアーカイブ中」）。 */
+	badgeLabel?: string;
 	disabled?: boolean;
 }) {
 	return (
 		<PointerHover effect="highlight" cornerRadius={radius.button}>
 		<Pressable
 			style={({ pressed }) => [styles.toolIcon, pressed ? styles.pressed : undefined, disabled ? styles.disabled : undefined]}
-			hitSlop={hitSlopToMinimum(TOOL_ICON_SIZE, TOOL_ICON_SIZE)}
+			hitSlop={hitSlopToMinimum(TOOL_ICON_HEIGHT, TOOL_ICON_WIDTH)}
 			onPress={onPress}
 			disabled={disabled}
 			accessibilityRole="button"
-			accessibilityLabel={badge !== undefined && badge > 0 ? `${label}、${badge}件` : label}
+			accessibilityLabel={badge !== undefined && badge > 0 ? `${label}、${badge}${badgeLabel}` : label}
 			accessibilityState={{ disabled }}
 		>
 			<Icon icon={icon} size={iconSize.md} color={colors.textDim} />
 			{badge !== undefined && badge > 0 ? (
-				<View style={styles.badge}><Text style={styles.badgeText}>{badge > 99 ? '99+' : badge}</Text></View>
+				<View style={[styles.badge, badgeTone === 'neutral' ? styles.badgeNeutral : undefined]}><Text style={[styles.badgeText, badgeTone === 'neutral' ? styles.badgeTextNeutral : undefined]}>{badge > 99 ? '99+' : badge}</Text></View>
 			) : null}
 		</Pressable>
 		</PointerHover>
 	);
 }
 
-/** ツールバーの右端のアイコンの並び（左から アーカイブ・使用量・通知・検索）。 */
-export function ToolbarRight({ archivedCount, unread, searching, usageDisabled, onArchive, onUsage, onNotifications, onToggleSearch }: {
+/**
+ * ツールバーの右端のアイコンの並び（左から 通知・検索・その他）。アーカイブと使用量は「その他」のメニューに入れる
+ * （右端に4つ並べると当たり判定が重なり、押し間違えるため）。
+ *
+ * 1つの枠は 32pt 幅で間を 12pt 空ける。当たり判定を 44pt まで広げても（左右 6pt ずつ）隣と重ならない。
+ * 未読の数は通知に、しまってある数は「その他」に添え、メニューを開かなくても分かるようにする。
+ */
+export function ToolbarRight({ archivedCount, unread, searching, onMore, onNotifications, onToggleSearch }: {
 	archivedCount: number;
 	unread: number;
 	searching: boolean;
-	usageDisabled: boolean;
-	onArchive: () => void;
-	onUsage: () => void;
+	/** 「その他」のメニュー（アーカイブ・使用量）を開く。 */
+	onMore: () => void;
 	onNotifications: () => void;
 	onToggleSearch: () => void;
 }) {
 	return (
 		<>
 			<View style={styles.spacer} />
-			{/* アーカイブの入口は、しまってあるものが1件でもあるときだけ出す（旧ホームと同じ）。 */}
-			{archivedCount > 0 ? <ToolbarIcon icon={Archive} label="アーカイブ" badge={archivedCount} onPress={onArchive} /> : null}
-			<ToolbarIcon icon={CircleUser} label="使用量" onPress={onUsage} disabled={usageDisabled} />
-			<ToolbarIcon icon={Bell} label="通知" badge={unread} onPress={onNotifications} />
-			<ToolbarIcon icon={searching ? X : Search} label={searching ? '検索を閉じる' : '検索'} onPress={onToggleSearch} />
+			<View style={styles.toolIcons}>
+				<ToolbarIcon icon={Bell} label="通知" badge={unread} onPress={onNotifications} />
+				<ToolbarIcon icon={searching ? X : Search} label={searching ? '検索を閉じる' : '検索'} onPress={onToggleSearch} />
+				<ToolbarIcon icon={Ellipsis} label="その他" badge={archivedCount} badgeTone="neutral" badgeLabel="件をアーカイブ中" onPress={onMore} />
+			</View>
 		</>
 	);
 }
@@ -222,7 +231,10 @@ export function PcSearchBar({ value, onChange, autoFocus = true }: { value: stri
 const BACK_SIZE = 32;
 const RECONNECT_HEIGHT = 26;
 const CHIP_HEIGHT = 26;
-const TOOL_ICON_SIZE = 24;
+/** 右端のアイコンの枠（幅・高さ）と間。幅 + 間 = 44 にして、広げた当たり判定を隣と重ねない。 */
+const TOOL_ICON_WIDTH = 32;
+const TOOL_ICON_HEIGHT = 32;
+const TOOL_ICON_GAP = space.md;
 /** 「サイドバーを隠す」の見た目の大きさ（pt。モックの `.sbcollapse`）。当たり判定は 44 に広げる。 */
 const COLLAPSE_SIZE = 28;
 const SEARCH_HEIGHT = 36;
@@ -348,17 +360,22 @@ const styles = StyleSheet.create({
 	spacer: {
 		flex: 1,
 	},
+	toolIcons: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: TOOL_ICON_GAP,
+	},
 	toolIcon: {
-		width: TOOL_ICON_SIZE,
-		height: TOOL_ICON_SIZE,
+		width: TOOL_ICON_WIDTH,
+		height: TOOL_ICON_HEIGHT,
 		borderRadius: radius.button,
 		alignItems: 'center',
 		justifyContent: 'center',
 	},
 	badge: {
 		position: 'absolute',
-		top: -4,
-		right: -6,
+		top: 0,
+		right: 2,
 		minWidth: 16,
 		height: 16,
 		borderRadius: radius.pill,
@@ -371,6 +388,14 @@ const styles = StyleSheet.create({
 		fontSize: type.badge,
 		fontWeight: '700',
 		color: colors.onRed,
+	},
+	badgeNeutral: {
+		backgroundColor: colors.raised,
+		borderWidth: 1,
+		borderColor: colors.border,
+	},
+	badgeTextNeutral: {
+		color: colors.textDim,
 	},
 	pressed: {
 		backgroundColor: colors.raised,

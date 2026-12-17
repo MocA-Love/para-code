@@ -46,7 +46,7 @@ export default function TerminalSettingsScreen() {
 			<GroupNote>
 				{terminalPrefs.matchPcWidth
 					? 'この大きさで入る桁数に、PC のターミナルを合わせます。'
-					: `下の「スマホの幅に合わせる」をオンにしたときの大きさです。オフの間は、PC の桁数に合わせて自動で縮めます（最小 ${TERMINAL_FOLLOW_MIN_FONT_SIZE}pt）。`}
+					: `下の「この端末の幅に合わせる」をオンにしたときの大きさです。オフの間は、PC の桁数に合わせて自動で縮めます（最小 ${TERMINAL_FOLLOW_MIN_FONT_SIZE}pt）。`}
 			</GroupNote>
 			<ListGroup>
 				<ListRow
@@ -61,9 +61,9 @@ export default function TerminalSettingsScreen() {
 			<GroupNote>見ている間だけ、PC のターミナルをこの画面に入る幅へ細くします。Claude や Codex の画面もその幅で描き直されます。見るのをやめると元に戻ります。</GroupNote>
 			<ListGroup>
 				<ListRow
-					label="スマホの幅に合わせる"
+					label="この端末の幅に合わせる"
 					hint="ベータ"
-					trailing={<SettingsSwitch value={terminalPrefs.matchPcWidth} onValueChange={value => setTerminalPref('matchPcWidth', value)} accessibilityLabel="スマホの幅に合わせる" />}
+					trailing={<SettingsSwitch value={terminalPrefs.matchPcWidth} onValueChange={value => setTerminalPref('matchPcWidth', value)} accessibilityLabel="この端末の幅に合わせる" />}
 				/>
 				<ListRow
 					label="行数も合わせる"
@@ -72,7 +72,7 @@ export default function TerminalSettingsScreen() {
 					trailing={<SettingsSwitch value={terminalPrefs.matchPcRows} onValueChange={value => setTerminalPref('matchPcRows', value)} disabled={!terminalPrefs.matchPcWidth} accessibilityLabel="行数も合わせる" />}
 				/>
 			</ListGroup>
-			<GroupNote after>幅を変えるとシェルや TUI が画面を描き直すため、コマンドの実行中でも表示が一度作り直されます（出力が消えることはありません）。同じターミナルを他のスマホや iPad からも見ている場合は、いちばん狭い画面に合わせます。</GroupNote>
+			<GroupNote after>幅を変えるとシェルや TUI が画面を描き直すため、コマンドの実行中でも表示が一度作り直されます（出力が消えることはありません）。同じターミナルをほかの端末からも見ている場合は、いちばん狭い画面に合わせます。</GroupNote>
 		</SettingsScreen>
 	);
 }

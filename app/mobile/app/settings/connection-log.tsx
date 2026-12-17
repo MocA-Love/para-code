@@ -168,7 +168,7 @@ export default function ConnectionLogScreen() {
 }
 
 function connectionKindWord(kind: ReturnType<typeof connectionKind>): string {
-	return kind === 'connected' ? '接続中' : kind === 'connecting' ? '接続しています' : kind === 'pcOffline' ? 'PC オフライン' : 'オフライン';
+	return kind === 'connected' ? 'オンライン' : kind === 'connecting' ? '接続中…' : kind === 'pcOffline' ? 'PC オフライン' : 'オフライン';
 }
 
 /** 報告の見出しから PC の名前を外す（PC の項目は台帳の順で「PC n」と呼ぶ）。 */

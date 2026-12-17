@@ -43,7 +43,7 @@ export function LastKnownPcList({ snapshot, now, connecting, onReconnect }: {
 					<Text style={styles.noticeTitle}>{lastKnownLabel(snapshot.savedAt, now)}</Text>
 					<Text style={styles.noticeText}>
 						{connecting
-							? '接続しています… つながると最新の一覧に切り替わります。'
+							? '接続中… つながると最新の一覧に切り替わります。'
 							: 'PC に接続できていません。前回つながったときの一覧を表示しています。'}
 					</Text>
 				</View>

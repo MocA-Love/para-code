@@ -30,21 +30,21 @@ describe('pcStatusText', () => {
 			pcStatusText(pc({ connection: 'offline', pcOnline: false, pairingRejected: true }), true),
 			pcStatusText(pc({ connection: 'connecting', pcOnline: false, pairingRejected: true }), false),
 		]).toStrictEqual([
-			'接続中 · 使用中',
-			'待機中',
-			'PCオフライン',
-			'PCオフライン',
-			'接続しています…',
+			'オンライン · 選択中',
+			'オンライン',
+			'PC オフライン',
+			'PC オフライン',
+			'接続中…',
 			'オフライン',
 			// リレーが資格を拒んだPCは、待っても直らないので「オフライン」と並べない
-			'再ペアリングが必要 · 使用中',
+			'再ペアリングが必要 · 選択中',
 			'再ペアリングが必要',
 		]);
 	});
 
-	test('見ていないPCで待っている件数は添えるが、使用中のPCには出さない', () => {
+	test('見ていないPCで待っている件数は添えるが、選択中のPCには出さない', () => {
 		expect([pcStatusText(pc({ waiting: 2 }), false), pcStatusText(pc({ waiting: 2 }), true)])
-			.toStrictEqual(['待機中 · 要対応 2件', '接続中 · 使用中']);
+			.toStrictEqual(['オンライン · 要対応 2件', 'オンライン · 選択中']);
 	});
 });
 
@@ -53,7 +53,7 @@ describe('isPairingRejected', () => {
 		expect([
 			isPairingRejected(pc({ connection: 'offline', pcOnline: false, pairingRejected: true })),
 			isPairingRejected(pc({ connection: 'connecting', pcOnline: false, pairingRejected: true })),
-			// 繋がった（拒否は解けている。印が落ちる前の1回の描画でも「接続中」を優先する）
+			// 繋がった（拒否は解けている。印が落ちる前の1回の描画でも「オンライン」を優先する）
 			isPairingRejected(pc({ connection: 'online', pcOnline: true, pairingRejected: true })),
 			isPairingRejected(pc({ connection: 'offline', pcOnline: false, pairingRejected: false })),
 		]).toStrictEqual([true, true, false, false]);
