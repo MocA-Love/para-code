@@ -505,7 +505,7 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 	},
 	{
 		name: 'list_spaces',
-		description: 'List the spaces (repositories and their git worktrees) in the Para Code window that owns this terminal pane, the agents you can launch (with model/effort ids), and which actions are enabled. The space of this pane has "current": true; the one on screen has "on_screen": true. "sections" lists the sidebar sections in display order with the space keys they hold: sections of repositories (with a color), and sections inside one repository that hold its worktree spaces (those have "repository"). Every space has "path": the absolute path of its folder (in an SSH window, a vscode-remote:// URI). To find the space of a folder, compare the folder with "path", not with "name" (names are display names the user chose). A folder that is not listed can be registered with add_repository_space.',
+		description: 'List the spaces (repositories and their git worktrees) in the Para Code window that owns this terminal pane, the agents you can launch (with model/effort ids), and which actions are enabled. The space of this pane has "current": true; the one on screen has "on_screen": true. "sections" lists the sidebar sections in display order with the space keys they hold: sections of repositories (with a color), and sections inside one repository that hold its worktree spaces (those have "repository"). Every space has "path": the absolute path of its folder (in an SSH window, a vscode-remote:// URI). To find the space of a folder, compare the folder with "path", not with "name" (names are display names the user chose). A folder that is not listed can be registered with add_repository_space. "missing_spaces" (only when there are any) lists worktree spaces whose folder and git worktree are gone but that the sidebar still shows; remove_space can remove them from the list.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 		annotations: READ_ONLY_ANNOTATIONS,
 	},
@@ -656,8 +656,8 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 	},
 	{
 		name: 'remove_space',
-		description: `Ask the user to delete a worktree space that you created with create_space. Para Code shows the user a confirmation dialog saying an agent asked for it, and deletes it only if they agree, so this returns before anything is deleted. Only one request can be pending at a time. ${ACTIONS_OFF_NOTE}`,
-		inputSchema: { type: 'object', properties: { space: { type: 'string', description: 'Space key returned by create_space.' } }, required: ['space'], additionalProperties: false },
+		description: `Ask the user to delete a worktree space that you created with create_space. Para Code shows the user a confirmation dialog saying an agent asked for it, and deletes it only if they agree, so this returns before anything is deleted. It also takes a space listed in "missing_spaces" of list_spaces (a worktree whose folder and git worktree are already gone, for example after git worktree remove), even if you did not create it: then it only asks to remove the space from the list. Only one request can be pending at a time. ${ACTIONS_OFF_NOTE}`,
+		inputSchema: { type: 'object', properties: { space: { type: 'string', description: 'Space key returned by create_space, or a key from "missing_spaces" of list_spaces.' } }, required: ['space'], additionalProperties: false },
 		annotations: ACTION_ANNOTATIONS,
 	},
 	{

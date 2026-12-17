@@ -82,6 +82,13 @@ export interface IParadisWorktree {
 	 */
 	readonly leftoverFolder?: boolean;
 	/**
+	 * `missing` の行のうち、フォルダーが無いことと git の登録（`.git/worktrees/<name>`）が無いことを、
+	 * リポジトリとボリュームを読めたうえで確かめたもの。外付けの SSD が外れている・リポジトリを読めない
+	 * ・登録だけ残っている、といった「戻ってくるかもしれない」行には立たない。自動の片付けと、
+	 * エージェントの remove_space が一覧から外してよいのはこの行だけ。
+	 */
+	readonly stale?: boolean;
+	/**
 	 * git のメタデータのディレクトリ (`<repo>/.git/worktrees/<name>`)。ディスクから検出できたときだけ入る。
 	 * Workspaces ビューが stage・commit・checkout を知るための非再帰の監視に使う。
 	 */
