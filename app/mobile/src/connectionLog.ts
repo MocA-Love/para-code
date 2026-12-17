@@ -228,8 +228,8 @@ const CLOSE_CODE_MEANING: Readonly<Record<number, string>> = {
 	1011: 'リレーの内部エラー',
 	4000: '暗号の異常',
 	4001: '接続の時間切れ',
-	4002: '張り直し',
-	4401: 'リレーが資格を拒否',
+	4002: '再接続のため閉じた',
+	4401: 'リレーが認証を拒否',
 	4404: 'リレーに登録が無い',
 	4410: 'PC がこの端末を失効させた',
 };
@@ -245,7 +245,7 @@ export function describeConnectionEntry(entry: ConnectionLogEntry): string {
 			return attempt > 0 ? `接続を開始（${attempt} 回目の再試行）` : '接続を開始';
 		}
 		case 'online':
-			return 'つながりました（暗号の握手が完了）';
+			return 'つながりました（暗号化の確認が完了）';
 		case 'closed':
 			return `切断されました${codeText !== undefined ? `（${codeText}）` : ''}`;
 		case 'connect-timeout':
@@ -253,30 +253,30 @@ export function describeConnectionEntry(entry: ConnectionLogEntry): string {
 		case 'socket-error':
 			return `通信エラー${detail}`;
 		case 'auth-rejected':
-			return `リレーがこの端末の資格を拒みました${codeText !== undefined ? `（${codeText}）` : ''}。PC とペアリングし直す必要があります`;
+			return `リレーでこの端末の認証が拒否されました${codeText !== undefined ? `（${codeText}）` : ''}。PC とペアリングし直す必要があります`;
 		case 'reconnect-scheduled': {
 			const delayMs = (entry as { delayMs?: number }).delayMs ?? 0;
 			// 前面復帰・回線の変化・心拍で、待たずに前倒しで繋ぎ直すことがあるので「最大」と書く。
 			return `最大 ${formatDelay(delayMs)}後に再接続します`;
 		}
 		case 'suspended':
-			return 'アプリが裏に回ったので接続を閉じました';
+			return 'アプリがバックグラウンドに移行したので接続を閉じました';
 		case 'resumed':
 			return '前面に戻ったので接続し直します';
 		case 'pc-presence':
 			return (entry as { online?: boolean }).online === true ? 'PC がリレーにつながっています' : 'PC がリレーにつながっていません';
 		case 'pc-restarted':
-			return 'PC の Para Code が再起動したので張り直します';
+			return 'PC の Para Code が再起動したので再接続します';
 		case 'network-change':
 			return `回線が変わりました${detail}`;
 		case 'grace-requested':
-			return '裏に回ったことを PC に知らせ、接続を保てるか確かめています';
+			return 'バックグラウンドに移行したことを PC に知らせ、接続を保てるか確認しています';
 		case 'grace-held':
 			return 'PC が確認したので、30 秒まで接続を保ちます';
 		case 'grace-refused':
 			return `PC の確認が無かったので、すぐ接続を閉じます${detail}`;
 		case 'grace-ended':
-			return `裏での接続の保持を終えました${detail}`;
+			return `バックグラウンドでの接続の保持を終えました${detail}`;
 		default:
 			return (entry as { kind: string }).kind;
 	}

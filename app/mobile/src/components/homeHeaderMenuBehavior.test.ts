@@ -31,6 +31,7 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../../modules/para-plus-menu/index.js', () => ({ ParaPlusMenuButton: 'ParaPlusMenuButton' }));
 vi.mock('./glassSurface.js', () => ({ GlassSurface: 'GlassSurface' }));
 vi.mock('./bottomSheet.js', () => ({ BottomSheet: 'BottomSheet' }));
+vi.mock('../features/settings/voiceNotificationDrawer.js', () => ({ VoiceNotificationDrawer: 'VoiceNotificationDrawer' }));
 vi.mock('./overlayHost.js', () => ({ OverlayPortal: 'OverlayPortal', PopIn: 'PopIn' }));
 vi.mock('../paraHeader.js', () => ({ PARA_HEADER_PILL_BUTTON: 34, PARA_HEADER_SLOT_HEIGHT: 44 }));
 vi.mock('../hooks/useStableInsets.js', () => ({ useStableInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
@@ -185,16 +186,16 @@ describe('home header menu behavior', () => {
 		act(() => renderer!.unmount());
 	});
 
-	test('controlled voice sheet is visible without adding its header button', () => {
+	test('controlled voice sheet opens the same drawer as Settings without adding its header button', () => {
 		const onClose = vi.fn();
 		let renderer: ReactTestRenderer | undefined;
 		act(() => {
 			renderer = create(createElement(VoiceNotificationControl as ComponentType<{ visible: boolean; onClose: () => void }>, { visible: true, onClose }));
 		});
-		const sheet = renderer!.root.findByType('BottomSheet' as ElementType);
+		const sheet = renderer!.root.findByType('VoiceNotificationDrawer' as ElementType);
 		expect({ visible: sheet.props.visible, pressables: renderer!.root.findAllByType('Pressable' as ElementType).length }).toEqual({
 			visible: true,
-			pressables: 1,
+			pressables: 0,
 		});
 		act(() => sheet.props.onClose());
 		expect(onClose).toHaveBeenCalledOnce();
