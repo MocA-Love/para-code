@@ -51,6 +51,16 @@ describe('消費ペース', () => {
 		expect([formatEtaMinutes(30_000), formatEtaMinutes(65 * 60_000), formatEtaMinutes(120 * 60_000)]).toEqual(['1分未満', '1時間5分', '2時間']);
 	});
 
+	it('同じ資源のリセットの時刻を過ぎたら、使い切る見込みを出さない', () => {
+		const consumption = [{ resource: 'core', perMinute: 20, exhaustionEtaMs: 60_000, series: [] }];
+		const limit = (resetAt: number) => [{ resource: 'core', limit: 5000, used: 4990, remaining: 10, resetAt }];
+		expect([
+			githubConsumptionRows(consumption, NOW, NOW, limit(NOW + 1))[0]?.exhaustion,
+			githubConsumptionRows(consumption, NOW, NOW, limit(NOW))[0]?.exhaustion,
+			githubConsumptionRows(consumption, NOW - 120_000, NOW, limit(NOW - 1))[0]?.exhaustion,
+		]).toEqual(['このペースだと約1分で使い切ります', undefined, undefined]);
+	});
+
 	it('上の2枚に出ないレート枠だけを返す', () => {
 		const entry = (resource: string) => ({ resource, limit: 1, used: 0, remaining: 1, resetAt: 0 });
 		expect(githubOtherRateLimits([entry('core'), entry('search'), entry('graphql'), entry('code_search')]).map(item => item.resource)).toEqual(['search', 'code_search']);

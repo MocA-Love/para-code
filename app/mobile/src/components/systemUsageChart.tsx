@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 import { haptic } from '../haptics.js';
-import { chartTimeLabels, formatChartClock, nearestSampleIndex, timeAtX } from '../features/settings/systemChartModel.js';
+import { chartPointLabel, chartTimeLabels, nearestSampleIndex, timeAtX } from '../features/settings/systemChartModel.js';
 import { isHorizontalScrub, isTap } from '../features/usage/voiceChartGesture.js';
 import {
 	axisMax,
@@ -71,25 +71,33 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 
 	// 指を置いた時点（時刻で持つ。点が増えても同じ時点を指し続ける）。範囲を変えたら外す。
 	const [selectedAt, setSelectedAt] = useState<number | undefined>(undefined);
+	// 触覚は、指した点（の番号）が変わったときだけ鳴らす（なぞる間に毎フレーム鳴らさない）
+	const lastIndex = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		setSelectedAt(undefined);
+		lastIndex.current = undefined;
 	}, [windowMs]);
-	// PanResponder は一度だけ作るので、いまの幅と範囲は ref で読む
-	const geometry = useRef({ width, windowStart, windowEnd });
+	// PanResponder は一度だけ作るので、いまの幅・範囲・点は ref で読む
+	const maxGapMs = Math.max(stepMs * 3, windowMs / 120);
+	const geometry = useRef({ width, windowStart, windowEnd, samples, showLines, maxGapMs });
 	useEffect(() => {
-		geometry.current = { width, windowStart, windowEnd };
-	}, [width, windowStart, windowEnd]);
+		geometry.current = { width, windowStart, windowEnd, samples, showLines, maxGapMs };
+	}, [width, windowStart, windowEnd, samples, showLines, maxGapMs]);
 	const selectAtX = useCallback((x: number) => {
-		const { width: w, windowStart: start, windowEnd: end } = geometry.current;
-		const t = timeAtX(x, w, start, end);
-		if (t !== undefined) {
-			setSelectedAt(prev => {
-				if (prev === undefined || Math.abs(prev - t) > 1000) {
-					haptic('tick');
-				}
-				return t;
-			});
+		const current = geometry.current;
+		if (!current.showLines) {
+			return;
 		}
+		const t = timeAtX(x, current.width, current.windowStart, current.windowEnd);
+		if (t === undefined) {
+			return;
+		}
+		const index = nearestSampleIndex(current.samples, t, current.maxGapMs);
+		if (index !== undefined && index !== lastIndex.current) {
+			haptic('tick');
+		}
+		lastIndex.current = index;
+		setSelectedAt(t);
 	}, []);
 	const responder = useMemo(() => {
 		let startX = 0;
@@ -123,11 +131,11 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 		});
 	}, [selectAtX]);
 	// 選んだ時刻にいちばん近い点（測っていない区間なら無し）
-	const selectedIndex = showLines && selectedAt !== undefined ? nearestSampleIndex(samples, selectedAt, Math.max(stepMs * 3, windowMs / 120)) : undefined;
+	const selectedIndex = showLines && selectedAt !== undefined ? nearestSampleIndex(samples, selectedAt, maxGapMs) : undefined;
 	const selectedSample = selectedIndex !== undefined ? samples[selectedIndex] : undefined;
 	const selectedX = selectedSample !== undefined && windowEnd > windowStart ? ((selectedSample.t - windowStart) / (windowEnd - windowStart)) * width : undefined;
 	const tip = selectedSample !== undefined
-		? `${formatChartClock(selectedSample.t)}　${spec.series.map(series => `${spec.series.length > 1 ? `${series.label} ` : ''}${formatUsageValue(selectedSample[series.field], spec.unit)}`).join('　')}`
+		? `${chartPointLabel(selectedSample.t, windowStart, windowEnd)}　${spec.series.map(series => `${spec.series.length > 1 ? `${series.label} ` : ''}${formatUsageValue(selectedSample[series.field], spec.unit)}`).join('　')}`
 		: undefined;
 	const timeLabels = chartTimeLabels(windowStart, windowEnd);
 	const onAccessibilityAction = useCallback((event: AccessibilityActionEvent) => {
@@ -136,9 +144,12 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 		const current = selectedAt ?? windowEnd;
 		const next = event.nativeEvent.actionName === 'increment' ? current + step : event.nativeEvent.actionName === 'decrement' ? current - step : current;
 		const clamped = Math.max(windowStart, Math.min(windowEnd, next));
+		if (!showLines) {
+			return;
+		}
 		haptic('tick');
 		setSelectedAt(clamped);
-	}, [selectedAt, windowStart, windowEnd]);
+	}, [selectedAt, windowStart, windowEnd, showLines]);
 
 	const current = spec.series.map(series => (unsupported ? '—' : formatUsageValue(latest?.[series.field], spec.unit)));
 	const note = unsupported
@@ -177,9 +188,10 @@ export const SystemUsageChart = memo(function SystemUsageChart(props: SystemUsag
 				accessible
 				accessibilityRole={showLines ? 'adjustable' : undefined}
 				accessibilityLabel={accessibilityLabel}
-				accessibilityValue={{ text: tip ?? `${timeLabels.start} から ${timeLabels.end}` }}
-				accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-				onAccessibilityAction={onAccessibilityAction}
+				// 履歴が無いときは動かせる時点が無いので、値と操作を持たせない
+				accessibilityValue={showLines ? { text: tip ?? `${timeLabels.start} から ${timeLabels.end}` } : undefined}
+				accessibilityActions={showLines ? [{ name: 'increment' }, { name: 'decrement' }] : undefined}
+				onAccessibilityAction={showLines ? onAccessibilityAction : undefined}
 			>
 				{width > 0 ? (
 					<Svg width={width} height={CHART_HEIGHT} pointerEvents="none">
@@ -285,14 +297,13 @@ const styles = StyleSheet.create({
 	hidden: {
 		display: 'none',
 	},
+	// 目盛りは左端に地を塗らずに置く（右端は最新の値の線が通るので隠さない）
 	axisLabel: {
 		position: 'absolute',
-		right: 0,
+		left: 0,
 		fontSize: type.badge,
 		color: colors.textMuted,
 		fontVariant: ['tabular-nums'],
-		backgroundColor: colors.panel,
-		paddingHorizontal: 2,
 	},
 	axisTop: {
 		top: 0,

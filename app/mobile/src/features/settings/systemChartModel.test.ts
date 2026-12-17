@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { describe, expect, it } from 'vitest';
-import { chartTimeLabels, formatChartClock, nearestSampleIndex, timeAtX } from './systemChartModel.js';
+import { chartPointLabel, chartTimeLabels, formatChartClock, nearestSampleIndex, timeAtX } from './systemChartModel.js';
 
 describe('グラフの時点の選び方', () => {
 	it('左端からの距離を時刻に直す（範囲外は端に寄せる）', () => {
@@ -25,5 +25,6 @@ describe('グラフの時点の選び方', () => {
 		expect(formatChartClock(end)).toBe('14:05');
 		expect(chartTimeLabels(end - 3_600_000, end)).toEqual({ start: '13:05', end: '14:05' });
 		expect(chartTimeLabels(end - 24 * 3_600_000, end)).toEqual({ start: '12/17 14:05', end: '12/18 14:05' });
+		expect([chartPointLabel(end - 60_000, end - 3_600_000, end), chartPointLabel(end - 60_000, end - 24 * 3_600_000, end)]).toEqual(['14:04', '12/18 14:04']);
 	});
 });

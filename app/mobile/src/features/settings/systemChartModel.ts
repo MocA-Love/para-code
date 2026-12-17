@@ -54,10 +54,14 @@ export function formatChartClock(at: number): string {
  * 時刻の軸の両端のラベル。24 時間を見ているときは日付も添える（`12/17 14:05`）。
  */
 export function chartTimeLabels(start: number, end: number): { readonly start: string; readonly end: string } {
-	const withDate = end - start > 6 * 3_600_000;
-	const label = (at: number) => {
-		const date = new Date(at);
-		return withDate ? `${date.getMonth() + 1}/${date.getDate()} ${formatChartClock(at)}` : formatChartClock(at);
-	};
-	return { start: label(start), end: label(end) };
+	return { start: chartPointLabel(start, start, end), end: chartPointLabel(end, start, end) };
+}
+
+/** 範囲の中の 1 時点のラベル。軸の両端と同じく、6 時間より長い範囲では日付を添える。 */
+export function chartPointLabel(at: number, start: number, end: number): string {
+	if (end - start <= 6 * 3_600_000) {
+		return formatChartClock(at);
+	}
+	const date = new Date(at);
+	return `${date.getMonth() + 1}/${date.getDate()} ${formatChartClock(at)}`;
 }

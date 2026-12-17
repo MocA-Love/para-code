@@ -149,7 +149,7 @@ export default function GithubUsageScreen() {
 		) : null;
 	};
 	// 消費ペースは PC ごとの測定（全 PC の合計では足せないので届かない）。
-	const consumptionRows = data !== undefined ? githubConsumptionRows(data.consumption, data.generatedAt, now) : [];
+	const consumptionRows = data !== undefined ? githubConsumptionRows(data.consumption, data.generatedAt, now, data.rateLimits) : [];
 	const errorRows = data !== undefined ? githubErrorRows(data.lastErrors, MAX_ERRORS) : [];
 
 	return (
@@ -270,7 +270,8 @@ export default function GithubUsageScreen() {
 						棒の色は API の種類の内訳です（青 = REST、紫 = GraphQL）。「スペース」にすると worktree ごとの合計になり、worktree に紐付かない呼び出し（Agent Sessions ウィンドウ自身の GitHub API の利用）は1つにまとまります。
 					</DetailMessage>
 
-					<GroupHeader title="直近のエラー" />
+					{/* 合計ではどの PC のエラーかが届かない（足すときに PC の名前を持たない）ので、全 PC 分であることを見出しに書く */}
+					<GroupHeader title={summary !== undefined ? '直近のエラー（全 PC）' : '直近のエラー'} />
 					<DetailCard>
 						{errorRows.length === 0 ? <DetailEmptyLine>エラーはありません</DetailEmptyLine> : null}
 						{errorRows.map(row => (

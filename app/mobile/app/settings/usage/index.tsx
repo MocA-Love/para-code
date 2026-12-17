@@ -10,8 +10,7 @@ import { USAGE_PROVIDER_COLUMN_GAP, usageMetersPerRowFor, usageProviderColumnWid
 import { haptic } from '../../../src/haptics.js';
 import { alpha, colors, radius, space, type } from '../../../src/theme.js';
 import { useNow } from '../../../src/time.js';
-import { resourceLevelColor, staleValueLabel, todayCost, updatedAtLabel } from '../../../src/usageFormat.js';
-import { resourcePercentLevel } from '../../../src/systemResources.js';
+import { resourcePercentColor, staleValueLabel, todayCost, updatedAtLabel } from '../../../src/usageFormat.js';
 import { HeaderButton, Icon, Meter, MeterRow, iconSize } from '../../../src/ui/index.js';
 import { GroupHeader, SettingsScreen } from '../../../src/features/settings/settingsScaffold.js';
 import { settingsRoutes, type UsageDetailPage } from '../../../src/features/settings/settingsRoutes.js';
@@ -185,11 +184,6 @@ function DetailLinkTiles({ links, onOpen }: { links: readonly DetailLink[]; onOp
 			))}
 		</View>
 	);
-}
-
-/** CPU・メモリ・SSD のメーターの色（値が無ければ undefined でメーターの既定に任せる）。 */
-function resourceColor(kind: 'cpu' | 'memory' | 'disk', percent: number | undefined): string | undefined {
-	return percent !== undefined ? resourceLevelColor(resourcePercentLevel(kind, percent)) : undefined;
 }
 
 // --- 全 PC の合計 ------------------------------------------------------------------
@@ -462,9 +456,9 @@ function UsageSourceView() {
 										<>
 											{/* 3つを1段に並べる。色はシステムの画面と同じしきい値（systemResources.ts）で決める */}
 											<MeterRow>
-												<Meter stacked label="CPU" percent={resources.cpu} color={resourceColor('cpu', resources.cpu)} />
-												<Meter stacked label="メモリ" percent={resources.memPercent} color={resourceColor('memory', resources.memPercent)} />
-												<Meter stacked label="SSD" percent={resources.diskPercent} color={resourceColor('disk', resources.diskPercent)} />
+												<Meter stacked label="CPU" percent={resources.cpu} color={resourcePercentColor('cpu', resources.cpu)} />
+												<Meter stacked label="メモリ" percent={resources.memPercent} color={resourcePercentColor('memory', resources.memPercent)} />
+												<Meter stacked label="SSD" percent={resources.diskPercent} color={resourcePercentColor('disk', resources.diskPercent)} />
 											</MeterRow>
 										</>
 									) : (

@@ -66,7 +66,7 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 			{
 				icon: 'logo-github',
 				title: 'GitHub API の画面に、消費のペースと使い切る見込み、直近のエラーを出すようにしました',
-				body: 'Search のレート枠も出ます。呼び出し元は読める名前で出します。',
+				body: '呼び出し元は読める名前で出します。',
 			},
 			{
 				icon: 'pulse-outline',

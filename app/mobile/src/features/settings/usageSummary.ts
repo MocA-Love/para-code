@@ -255,6 +255,12 @@ export function providerEmptyMessage(snapshot: RateLimitProviderSnapshot): strin
  * もう過ぎている・時刻が無いときは undefined。1日以上先は日と時間まで、それ未満は時間と分まで。
  */
 export function resetInLabel(resetsAt: number | undefined, now: number): string | undefined {
+	const span = resetSpan(resetsAt, now);
+	return span !== undefined ? `${span}後にリセット` : undefined;
+}
+
+/** リセットまでの長さ（「2時間10分」「3日」）。過ぎている・時刻が無いときは undefined。 */
+function resetSpan(resetsAt: number | undefined, now: number): string | undefined {
 	if (resetsAt === undefined || !Number.isFinite(resetsAt) || resetsAt <= now) {
 		return undefined;
 	}
@@ -267,7 +273,7 @@ export function resetInLabel(resetsAt: number | undefined, now: number): string 
 		: hours > 0
 			? `${hours}時間${minutes > 0 ? `${minutes}分` : ''}`
 			: `${minutes}分`;
-	return `${span}後にリセット`;
+	return span;
 }
 
 /**
@@ -275,8 +281,8 @@ export function resetInLabel(resetsAt: number | undefined, now: number): string 
  * {@link resetInLabel} の「後にリセット」を「残り」に縮めたもの。過ぎている・時刻が無いときは undefined。
  */
 export function resetRemainingLabel(resetsAt: number | undefined, now: number): string | undefined {
-	const label = resetInLabel(resetsAt, now);
-	return label !== undefined ? `残り ${label.slice(0, -'後にリセット'.length)}` : undefined;
+	const span = resetSpan(resetsAt, now);
+	return span !== undefined ? `残り ${span}` : undefined;
 }
 
 /**

@@ -105,9 +105,11 @@ function formatPace(perMinute: number | undefined): string {
 /**
  * 資源ごとの消費ペース（PC が測ったアカウント全体の消費。Para Code 以外の消費も含む）。
  * 使い切る見込み（`exhaustionEtaMs`）は PC が値を作った時刻（`generatedAt`）からの時間なので、今の時刻で差し引く。
+ * 同じ資源のレート枠（`rateLimits`）のリセットの時刻を過ぎていたら、見込みは出さない。
  * 並びは REST・GraphQL・Search・その他の順。
  */
-export function githubConsumptionRows(consumption: readonly GithubConsumption[], generatedAt: number, now: number): GithubConsumptionRow[] {
+export function githubConsumptionRows(consumption: readonly GithubConsumption[], generatedAt: number, now: number, rateLimits: readonly GithubRateLimitEntry[] = []): GithubConsumptionRow[] {
+	const resetAtOf = new Map(rateLimits.map(entry => [entry.resource, entry.resetAt]));
 	const order = ['core', 'graphql', 'search'];
 	const rank = (resource: string) => {
 		const index = order.indexOf(resource);
@@ -120,7 +122,10 @@ export function githubConsumptionRows(consumption: readonly GithubConsumption[],
 				item.rolling5m !== undefined ? `直近5分 ${item.rolling5m.toLocaleString('en-US')}件` : undefined,
 				item.rolling1h !== undefined ? `直近1時間 ${item.rolling1h.toLocaleString('en-US')}件` : undefined,
 			].filter((part): part is string => part !== undefined);
-			const remaining = item.exhaustionEtaMs !== undefined ? item.exhaustionEtaMs - Math.max(0, now - generatedAt) : undefined;
+			// 古い値のままリセットの時刻を過ぎたら、枠は戻っているので見込みを出さない
+			const resetAt = resetAtOf.get(item.resource);
+			const reset = resetAt !== undefined && now >= resetAt;
+			const remaining = item.exhaustionEtaMs !== undefined && !reset ? item.exhaustionEtaMs - Math.max(0, now - generatedAt) : undefined;
 			return {
 				key: item.resource,
 				name: githubResourceLabel(item.resource),
