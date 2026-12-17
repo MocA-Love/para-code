@@ -11,6 +11,7 @@ import { Button } from './button.js';
 import { useStableInsets } from '../hooks/useStableInsets.js';
 import { presetApprovalKey, presetCommandSummary, presetConfirmLevel, presetIonicon, presetTerminalCount, presetTypedNameMatches, visiblePresets } from '../presets.js';
 import { PresetTypeName } from './presetTypeName.js';
+import { routes } from '../routes.js';
 import { runPresetInBackground } from '../presetLaunch.js';
 import { alpha, colors, radius, squircle, tint, type } from '../theme.js';
 import { monoFamily } from '../monoFont.js';
@@ -193,7 +194,7 @@ export function PresetSheet({ visible, ws, wsLabel, onClose }: {
 				)}
 				<Pressable
 					style={styles.secondary}
-					onPress={() => closeThen(() => router.push('/presets'))}
+					onPress={() => closeThen(() => router.push(routes.settings('presets')))}
 					accessibilityRole="button"
 				>
 					<Text style={styles.secondaryText}>表示する項目を選ぶ…</Text>

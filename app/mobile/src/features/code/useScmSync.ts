@@ -89,6 +89,12 @@ export interface StageFileController {
 	readonly pending: ReadonlySet<string>;
 	/** ステージ済みならステージを外し、そうでなければステージする。できたら true。失敗は `onError` で知らせる。 */
 	readonly toggle: (entry: ScmEntry) => Promise<boolean>;
+	/**
+	 * まとめてステージする・外す（区分の見出しの「すべてステージ」「すべて外す」）。`batches` は `scmBulkStagePlan`（scmModel.ts）が
+	 * 区切ったもの。PC が変えた件数を返す。要求が失敗したら、それまでに変えた件数と
+	 * `failed: true` を返し、理由は `onError` で知らせる（残りの区切りは送らない）。
+	 */
+	readonly applyAll: (operation: 'stage' | 'unstage', batches: readonly (readonly string[])[]) => Promise<{ readonly done: number; readonly failed: boolean }>;
 }
 
 export function useStageFile(space: CodeSpace, onError: (message: string) => void): StageFileController {
@@ -120,7 +126,35 @@ export function useStageFile(space: CodeSpace, onError: (message: string) => voi
 		}
 	}, [enabled, pcId, wsId, onError]);
 
-	return { enabled, pending, toggle };
+	const applyAll = useCallback(async (operation: 'stage' | 'unstage', batches: readonly (readonly string[])[]) => {
+		let done = 0;
+		if (!enabled || wsId === undefined) {
+			onError(operation === 'unstage' ? 'ステージを外せませんでした: PC とつながっていません' : 'ステージできませんでした: PC とつながっていません');
+			return { done, failed: true };
+		}
+		const paths = batches.flat();
+		setPending(previous => new Set([...previous, ...paths]));
+		try {
+			for (const batch of batches) {
+				const reply = await sendPcRequest<{ readonly done?: unknown }>(pcId, 'scm', { t: operation, ws: wsId, paths: batch });
+				done += Array.isArray(reply.done) ? reply.done.length : 0;
+			}
+			return { done, failed: false };
+		} catch (e) {
+			onError(`${operation === 'unstage' ? 'ステージを外せませんでした' : 'ステージできませんでした'}: ${errorMessage(e)}`);
+			return { done, failed: true };
+		} finally {
+			setPending(previous => {
+				const next = new Set(previous);
+				for (const path of paths) {
+					next.delete(path);
+				}
+				return next;
+			});
+		}
+	}, [enabled, pcId, wsId, onError]);
+
+	return { enabled, pending, toggle, applyAll };
 }
 
 export interface AgentHandoffController {

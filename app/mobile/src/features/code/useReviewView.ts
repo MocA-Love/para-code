@@ -65,7 +65,7 @@ function afterInteractions(): Promise<void> {
 	});
 }
 
-const TOO_LARGE_RAW = '大きすぎるため Raw は出せません（片側 20MB まで）';
+const TOO_LARGE_RAW = '大きすぎるためソースの差分は出せません（片側 20MB まで）';
 
 /** 見方を行き来しても読み直さないよう、読み終えた中身を覚えておく数（「表示・差分・Raw」の 3 つ）。 */
 const REVIEW_VIEW_CACHE_SIZE = 3;

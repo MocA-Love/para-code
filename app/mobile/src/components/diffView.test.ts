@@ -45,6 +45,7 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('react-native-webview', () => ({ WebView: 'WebView' }));
+vi.mock('./emptyState.js', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('zustand/react/shallow', () => ({ useShallow: <T>(selector: T) => selector }));
 vi.mock('../appState.js', () => {
 	const useAppStore = Object.assign(
@@ -100,10 +101,10 @@ describe('DiffView Office routing', () => {
 			expect(harness.scmDiff).not.toHaveBeenCalled();
 			if (expected === 'spreadsheet') {
 				expect(harness.scmXlsxDiff).toHaveBeenCalledWith('workspace-1', path);
-				expect(JSON.stringify(renderer.toJSON())).not.toContain('このOffice形式のDiffは利用できません');
+				expect(JSON.stringify(renderer.toJSON())).not.toContain('この Office 形式の差分は表示できません');
 			} else {
 				expect(harness.scmXlsxDiff).not.toHaveBeenCalled();
-				expect(JSON.stringify(renderer.toJSON())).toContain('このOffice形式のDiffは利用できません');
+				expect(JSON.stringify(renderer.toJSON())).toContain('この Office 形式の差分は表示できません');
 			}
 		} finally {
 			await act(async () => renderer.unmount());

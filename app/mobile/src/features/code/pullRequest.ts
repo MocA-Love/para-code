@@ -136,13 +136,13 @@ export function parsePrView(reply: { readonly pr?: unknown; readonly unavailable
 export function prUnavailableText(reason: ParadisPullRequestUnavailable, message: string | undefined): { readonly title: string; readonly body: string } {
 	switch (reason) {
 		case 'no-gh':
-			return { title: 'PC に GitHub CLI がありません', body: 'PC に gh を入れて、`gh auth login` を実行してください。' };
+			return { title: 'PC に GitHub CLI がありません', body: 'PC に gh を入れて、「gh auth login」を実行してください。' };
 		case 'no-auth':
-			return { title: 'GitHub にログインしていません', body: 'PC で `gh auth login` を実行してください。' };
+			return { title: 'GitHub にログインしていません', body: 'PC で「gh auth login」を実行してください。' };
 		case 'no-pr':
 			return { title: 'このブランチのプルリクエストはありません', body: 'PR を作ると、ここで CI の結果を見てマージできます。' };
 		case 'detached':
-			return { title: 'ブランチがありません', body: 'detached HEAD のため PR を探せません。' };
+			return { title: 'ブランチがありません', body: '特定のブランチではなくコミットを直接開いているため、PR を探せません。' };
 		case 'error':
 			return { title: 'PR を取得できませんでした', body: message ?? 'しばらくしてから読み直してください。' };
 	}

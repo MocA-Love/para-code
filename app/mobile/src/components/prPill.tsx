@@ -40,10 +40,10 @@ const PR_STATE_LOOK: Record<WorkspacePrStatus['state'], {
 	icon: 'git-pull-request' | 'git-pull-request-draft' | 'git-merge' | 'git-pull-request-closed';
 	label: string;
 }> = {
-	open: { color: colors.green, wash: tint(colors.green, alpha.wash), border: tint(colors.green, alpha.line), icon: 'git-pull-request', label: 'Open' },
-	draft: { color: colors.textDim, wash: tint(colors.textDim, alpha.wash), border: tint(colors.textDim, alpha.line), icon: 'git-pull-request-draft', label: 'Draft' },
-	merged: { color: colors.purple, wash: tint(colors.purple, alpha.wash), border: tint(colors.purple, alpha.line), icon: 'git-merge', label: 'Merged' },
-	closed: { color: colors.red, wash: tint(colors.red, alpha.wash), border: tint(colors.red, alpha.line), icon: 'git-pull-request-closed', label: 'Closed' },
+	open: { color: colors.green, wash: tint(colors.green, alpha.wash), border: tint(colors.green, alpha.line), icon: 'git-pull-request', label: 'オープン' },
+	draft: { color: colors.textDim, wash: tint(colors.textDim, alpha.wash), border: tint(colors.textDim, alpha.line), icon: 'git-pull-request-draft', label: '下書き' },
+	merged: { color: colors.purple, wash: tint(colors.purple, alpha.wash), border: tint(colors.purple, alpha.line), icon: 'git-merge', label: 'マージ済み' },
+	closed: { color: colors.red, wash: tint(colors.red, alpha.wash), border: tint(colors.red, alpha.line), icon: 'git-pull-request-closed', label: 'クローズ' },
 };
 
 const PILL_HIT_SLOP = hitSlopToMinimum(PILL_HEIGHT);
