@@ -22,6 +22,10 @@ import { createParadisGatedTransport, IParadisSentryGateRecord, IParadisSentryTr
 import { configureParadisDiagnosticEventSink, configureParadisDiagnosticReporter, configureParadisDiagnosticTagSetter, configureParadisUsageSpanSender, ParadisDiagnosticSeverity, paradisDedupeFingerprint, paradisSafeErrorExtra, paradisSafeErrorTags, toParadisSentrySafeError } from '../common/paradisSentryDiagnostics.js';
 import { paradisPrepareSentryBreadcrumb, paradisPrepareSentryEvent, paradisPrepareSentryTransaction } from '../common/paradisSentryEvent.js';
 import { registerParadisProcessGoneDiagnostics } from './paradisProcessGoneDiagnostics.js';
+import { paradisKeepSentryMinidump, paradisMoveLocalOnlyCrashpadDumps } from './paradisLocalMinidumpsMain.js';
+
+// src/mainImpl.ts may import only this file from electron-main, so the local-only crash reporter is re-exported here.
+export { paradisStartLocalOnlyCrashReporter } from './paradisLocalMinidumpsMain.js';
 
 let sentry: typeof SentryMain | undefined;
 
@@ -146,6 +150,8 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 	// ERR_MODULE_NOT_FOUND (this bricked the paracode-68 release). By the time this
 	// dynamic import executes, the loader hook is registered and resolves the package
 	// from the archive.
+	// Sentry.init が通った後（Crashpad はもう起動している）の例外で、もう一度 crashReporter.start を呼ばないための印
+	let initialized = false;
 	import('@sentry/electron/main').then(Sentry => {
 		Sentry.init({
 			dsn: captureFile ? PARADIS_SENTRY_CAPTURE_DSN : PARADIS_SENTRY_DESKTOP_DSN,
@@ -179,9 +185,15 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 			beforeBreadcrumb: breadcrumb => paradisPrepareSentryBreadcrumb(breadcrumb),
 			// The hint carries the minidump attachment, the only place a native crash names its process
 			// before Sentry symbolicates it (see paradisMinidumpModules.ts).
-			beforeSend: (event, hint) => paradisPrepareSentryEvent(event, 'main', hint),
+			// 送る前の dump を、この端末のユーザーデータの中にも控える（Sentry は送った後で手元から消すため）
+			beforeSend: (event, hint) => {
+				paradisKeepSentryMinidump(hint);
+				return paradisPrepareSentryEvent(event, 'main', hint);
+			},
 			beforeSendTransaction: event => paradisPrepareSentryTransaction(event, 'main'),
 		});
+		initialized = true;
+		paradisMoveLocalOnlyCrashpadDumps();
 
 		Sentry.setTags({
 			'para.scope': 'unknown',
@@ -229,7 +241,9 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 	}).catch(error => {
 		settleParadisSentryMain('load-failed', error);
 		console.error('[Para Code] Failed to initialize Sentry; using the existing crash reporter fallback.', error);
-		onUnavailable();
+		if (!initialized) {
+			onUnavailable();
+		}
 	});
 }
 
