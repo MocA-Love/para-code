@@ -147,6 +147,38 @@ export function diffLineNumber(row: DiffRow): number | undefined {
 	return row.kind === 'hunk' ? undefined : row.newNo ?? row.oldNo;
 }
 
+/** 横スクロールで並べる行の、桁の上限（極端に長い 1 行で中身の幅が際限なく伸びないように）。 */
+export const DIFF_SCROLL_MAX_COLUMNS = 2_000;
+
+/**
+ * 差分の 1 行が等幅の字で何桁ぶんか。全角（CJK・全角記号・絵文字などの U+1100 以上の大半）は 2 桁、タブは 4 桁で数える。
+ * 横スクロールのとき、すべての行を同じ幅にそろえる（追加・削除の地の色が行ごとに途切れないように）ために使う。
+ */
+export function diffTextColumns(text: string): number {
+	let columns = 0;
+	for (const char of text) {
+		const code = char.codePointAt(0) ?? 0;
+		columns += char === '\t' ? 4 : code >= 0x1100 && !(code >= 0xff61 && code <= 0xff9f) ? 2 : 1;
+	}
+	return columns;
+}
+
+/**
+ * 横スクロールのときの中身の幅（pt）。いちばん長い行の桁数 × 1 桁の幅に、行番号などの固定の幅を足す。
+ * 表示の幅より狭ければ表示の幅にする（短い差分で行の地が途中で切れないように）。
+ */
+export function diffScrollWidth(rows: readonly DiffRow[], options: { readonly columnWidth: number; readonly gutter: number; readonly viewport: number }): number {
+	let longest = 0;
+	for (const row of rows) {
+		longest = Math.max(longest, diffTextColumns(row.text));
+		if (longest >= DIFF_SCROLL_MAX_COLUMNS) {
+			longest = DIFF_SCROLL_MAX_COLUMNS;
+			break;
+		}
+	}
+	return Math.max(options.viewport, Math.ceil(options.gutter + longest * options.columnWidth));
+}
+
 /** 行の頭の記号。 */
 export function diffSign(row: DiffRow): string {
 	return row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : '';

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { codeSpaceGate, rendererTargetOf, type SpaceLinkInput } from './spaceLink.js';
-import { SCM_NO_RESPONSE_MESSAGE, commitAction, groupScmEntries, listBodyState, orderedScmEntries, scmCounts, scmEntries, isScmFolderPath, scmEntry, scmErrorText, shouldAutoRetryScmStatus, splitPath } from './scmModel.js';
+import { SCM_NO_RESPONSE_MESSAGE, commitAction, groupScmEntries, listBodyState, orderedScmEntries, scmCounts, scmEntries, isScmFolderPath, scmBulkStagePlan, scmEntry, scmErrorText, scmPanelSections, shouldAutoRetryScmStatus, splitPath } from './scmModel.js';
 
 describe('scmEntry', () => {
 	it('未追跡・ステージ済み・変更に振り分ける', () => {
@@ -55,6 +55,42 @@ describe('groupScmEntries / orderedScmEntries', () => {
 		const partial = scmEntries({ branch: 'main', files: [{ x: 'M', y: 'M', path: 'a.ts' }, { x: ' ', y: 'M', path: 'b.ts' }] });
 		expect(partial.map(entry => entry.partiallyStaged)).toEqual([true, false]);
 		expect(scmCounts(partial)).toEqual({ unstaged: 2, staged: 1, total: 2 });
+	});
+});
+
+describe('scmPanelSections', () => {
+	it('一部だけステージしたファイルは「変更」と「ステージ済み」の両方に出し、ステージ済みの欄の件数を scmCounts と揃える', () => {
+		const entries = scmEntries({ files: [
+			{ x: 'M', y: 'M', path: 'both.ts' },
+			{ x: ' ', y: 'M', path: 'work.ts' },
+			{ x: '?', y: '?', path: 'new.ts' },
+		] } as never);
+		const sections = scmPanelSections(entries);
+		expect(sections.map(section => [section.group, section.entries.map(entry => `${entry.path}:${entry.staged}`)])).toEqual([
+			['changes', ['both.ts:false', 'work.ts:false']],
+			['untracked', ['new.ts:false']],
+			['staged', ['both.ts:true']],
+		]);
+		expect(scmCounts(entries)).toEqual({ unstaged: 3, staged: 1, total: 3 });
+		// 差分レビューの移動は 1 パス 1 件のまま
+		expect(orderedScmEntries(entries).map(entry => entry.path)).toEqual(['both.ts', 'work.ts', 'new.ts']);
+	});
+});
+
+describe('scmBulkStagePlan', () => {
+	const entries = scmEntries({ files: [
+		{ x: 'M', y: 'M', path: 'both.ts' },
+		{ x: ' ', y: 'M', path: 'a.ts' },
+		{ x: ' ', y: 'M', path: 'b.ts' },
+		{ x: 'U', y: 'U', path: 'conflict.ts' },
+		{ x: '?', y: '?', path: '"odd' },
+		{ x: 'A', y: ' ', path: 'staged.ts' },
+	] } as never);
+	it('ステージは衝突とステージ済みを除き、送れない形のパスを数え、上限ごとに区切る', () => {
+		expect(scmBulkStagePlan(entries, 'stage', 2)).toMatchObject({ batches: [['both.ts', 'a.ts'], ['b.ts']], excluded: 1 });
+	});
+	it('外すのはステージした変更があるもの（一部だけステージしたものを含む）', () => {
+		expect(scmBulkStagePlan(entries, 'unstage', 100)).toMatchObject({ batches: [['both.ts', 'staged.ts']], excluded: 0 });
 	});
 });
 

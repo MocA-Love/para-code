@@ -89,7 +89,7 @@ export default function PresetSettingsScreen() {
 					})}
 				</ListGroup>
 			)}
-			<GroupNote after>オフにしたものはターミナルの一覧に出ません。PC 側ではいままでどおり使えます。実行すると、PC はいつも新しいターミナルを作ってそこでコマンドを流します。初めて実行するプリセットは、走るコマンドを見せてから確かめます。</GroupNote>
+			<GroupNote after>オフにしたものはターミナルの一覧に出ません。PC 側ではいままでどおり使えます。実行すると、PC はいつも新しいターミナルを作ってそこでコマンドを実行します。初めて実行するプリセットは、実行するコマンドを見せてから確認します。</GroupNote>
 		</SettingsScreen>
 	);
 }

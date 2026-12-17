@@ -86,7 +86,7 @@ async function probeRelay(url: string, fetcher: DiagnosticFetch, timeoutMs: numb
 export function diagnosePc(pc: DiagnosticPc): { readonly online: DiagnosticItem; readonly compat: DiagnosticItem } {
 	let online: DiagnosticItem;
 	if (pc.pairingRejected) {
-		online = { key: `pc:${pc.id}`, label: pc.name, status: 'fail', detail: 'リレーがこの端末の資格を拒んでいます。PC とペアリングし直してください' };
+		online = { key: `pc:${pc.id}`, label: pc.name, status: 'fail', detail: 'リレーでこの端末の認証が拒否されています。PC とペアリングし直してください' };
 	} else if (pc.connection === 'online' && pc.pcOnline) {
 		online = { key: `pc:${pc.id}`, label: pc.name, status: 'ok', detail: 'オンライン' };
 	} else if (pc.connection === 'online' || pc.connection === 'handshaking') {

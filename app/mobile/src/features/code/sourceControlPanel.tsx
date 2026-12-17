@@ -21,11 +21,13 @@ import { BranchCard, CommitBar, CommitFailureCard, CommitWarning, HistoryList, S
 import { ConfirmTarget } from './confirmTarget.js';
 import { shouldTryReviewStage } from './diffReview.js';
 import {
-	groupScmEntries,
 	listBodyState,
+	scmBulkStagePlan,
 	scmCounts,
 	scmEntries,
+	scmPanelSections,
 	scmSegments,
+	type ScmGroup,
 	type ListBodyState,
 	type ScmEntry,
 	type ScmSegment,
@@ -40,6 +42,8 @@ import type { PanelDock } from './panelDock.js';
 import { usePullRequest } from './usePullRequest.js';
 import { useScmCommit, useScmHistory, useScmStatus } from './useScmData.js';
 import { useAgentHandoff, useScmSync, useStageFile } from './useScmSync.js';
+import { PARADIS_MOBILE_STAGE_MAX_PATHS } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileScmSync.js';
+import { PARADIS_MOBILE_REVIEW_MAX_MARKS_PER_REQUEST } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileReviewStore.js';
 import { useReviewMarksController } from './useReviewMarks.js';
 import { useReviewNotesController } from './useReviewNotes.js';
 
@@ -85,6 +89,8 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 	const [confirmingPush, setConfirmingPush] = useState(false);
 	const [pushConfirm, setPushConfirm] = useState<ScmPushConfirm | undefined>(undefined);
 	const [commitWarning, setCommitWarning] = useState<string | undefined>(undefined);
+	// 区分の見出しの「すべてステージ」「すべて外す」を送っている区分（同時に 1 つだけ）
+	const [bulkGroup, setBulkGroup] = useState<ScmGroup | undefined>(undefined);
 	const now = useNow();
 	const insets = useStableInsets();
 	// ドックではセッションの画面がキーボードの分を空けているので、ここでは足さない。
@@ -193,6 +199,51 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 		}
 	};
 
+	/**
+	 * 区分の中をまとめてステージする・外す。ステージは行の「+」と同じく、PC が扱えれば先に `reviewStage` で確認済みの
+	 * ものを印ごと付け替え、残り（確認していない・確認後に変わった）をただのステージで足す（PC は作業ツリー側に
+	 * 変更が無いものを飛ばすので、付け替え済みのものは二重に足されない）。`reviewStage` の要求が失敗したら止める。
+	 */
+	const applyToSection = async (group: ScmGroup, sectionEntries: readonly ScmEntry[]) => {
+		if (bulkGroup !== undefined) {
+			return;
+		}
+		const operation = group === 'staged' ? 'unstage' : 'stage';
+		const plan = scmBulkStagePlan(sectionEntries, operation, PARADIS_MOBILE_STAGE_MAX_PATHS);
+		if (plan.targets.length === 0) {
+			return;
+		}
+		setActionError(undefined);
+		setBulkGroup(group);
+		try {
+			let reviewed = 0;
+			if (operation === 'stage' && reviewNotes.canStage && plan.targets.length <= PARADIS_MOBILE_REVIEW_MAX_MARKS_PER_REQUEST) {
+				const result = await reviewNotes.stage(plan.targets);
+				if (result === undefined) {
+					return;
+				}
+				reviewed = result.staged;
+			}
+			const outcome = await stageFile.applyAll(operation, plan.batches);
+			const done = reviewed + outcome.done;
+			const untouched = plan.targets.length - done + plan.excluded;
+			if (outcome.failed && done === 0) {
+				return;
+			}
+			const note = untouched > 0 ? `${untouched} 件は変えませんでした` : undefined;
+			useParaToast.getState().show({
+				key: 'scm-bulk-stage',
+				text: operation === 'stage' ? `${done} 件をステージしました` : `${done} 件のステージを外しました`,
+				...(note !== undefined ? { sub: note } : {}),
+				icon: untouched > 0 || outcome.failed ? 'alert-circle-outline' : 'checkmark-circle-outline',
+				tone: untouched > 0 || outcome.failed ? 'warn' : 'done',
+			}, 3_000);
+		} finally {
+			setBulkGroup(undefined);
+			void statusState.refresh();
+		}
+	};
+
 	const merge = async (pr: PrDetail) => {
 		const outcome = await pullRequest.merge(pr);
 		if (outcome !== undefined) {
@@ -219,16 +270,30 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 	const absolutePath = useAbsolutePathOption(codeSpace);
 	// 変更の一覧は、コミットメッセージを 1 文字打つたびに描き直さないよう、一覧と行の状態が変わったときだけ組み直す
 	// （変更が数百件あると引っかかる）。行の操作は最新の関数を呼ぶよう ref を通す
-	const rowActions = useRef({ openReview, toggleStage });
-	rowActions.current = { openReview, toggleStage };
+	const rowActions = useRef({ openReview, toggleStage, applyToSection });
+	rowActions.current = { openReview, toggleStage, applyToSection };
 	const longPress = menuSheet.longPress;
 	const stageEnabled = stageFile.enabled;
 	const stagePending = stageFile.pending;
 	const live = codeSpace.live;
 	const noPc = codeSpace.pcId === undefined;
-	const changeRows = useMemo(() => groupScmEntries(entries).map(section => (
+	const changeRows = useMemo(() => scmPanelSections(entries).map(section => (
 		<View key={section.group}>
-			<GroupHeading title={section.title} count={section.entries.length} />
+			<GroupHeading
+				title={section.title}
+				count={section.entries.length}
+				{...(stageEnabled && scmBulkStagePlan(section.entries, section.group === 'staged' ? 'unstage' : 'stage', PARADIS_MOBILE_STAGE_MAX_PATHS).targets.length > 1
+					? {
+						action: {
+							label: section.group === 'staged' ? 'すべて外す' : 'すべてステージ',
+							accessibilityLabel: section.group === 'staged' ? `${section.title}のステージをすべて外す` : `${section.title}をすべてステージ`,
+							busy: bulkGroup === section.group,
+							disabled: !live || bulkGroup !== undefined,
+							onPress: () => void rowActions.current.applyToSection(section.group, section.entries),
+						},
+					}
+					: {})}
+			/>
 			{section.entries.map(entry => {
 				const canStage = stageEnabled && entry.kind !== 'conflict';
 				const menuCanStage = canStage && live && !stagePending.has(entry.path);
@@ -239,7 +304,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 				});
 				return (
 					<ScmFileRow
-						key={entry.path}
+						key={`${section.group}:${entry.path}`}
 						entry={entry}
 						disabled={noPc}
 						onPress={() => rowActions.current.openReview(entry.path)}
@@ -250,7 +315,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 				);
 			})}
 		</View>
-	)), [entries, stageEnabled, stagePending, live, noPc, absolutePath, menuOps, longPress]);
+	)), [entries, stageEnabled, stagePending, live, noPc, absolutePath, menuOps, longPress, bulkGroup]);
 
 	const changesState = listBodyState({ data: statusState.status?.files, error: statusState.error, unavailable: codeSpace.unavailable });
 	const historyState = listBodyState({ data: history.log?.commits, error: history.error, unavailable: codeSpace.unavailable });

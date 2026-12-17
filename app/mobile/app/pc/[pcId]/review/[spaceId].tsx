@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
-import { CircleAlert, CircleCheck, CloudOff, FileX, List, MessageSquare } from 'lucide-react-native';
+import { ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CloudOff, FileX, List, MessageSquare, TextWrap } from 'lucide-react-native';
 import { useAppStore } from '../../../../src/appState.js';
 import { parseUnifiedDiff, type DiffRow } from '../../../../src/components/diffParser.js';
 import { guardWebViewNavigation } from '../../../../src/components/webViewLinkGuard.js';
@@ -64,6 +64,10 @@ export default function ReviewScreen() {
 	const regular = useIsRegularWidth();
 	const insets = useStableInsets();
 	const [filter, setFilter] = useState<ReviewFilter>('all');
+	/** 上の欄（進み具合・絞り込み）をたたんで差分を広く見せる。進み具合は見出しの下の行へ移す。 */
+	const [compact, setCompact] = useState(false);
+	/** 差分の長い行を折り返す（既定）。外すと横にスクロールして読む。 */
+	const [wrapLines, setWrapLines] = useState(true);
 	const [listOpen, setListOpen] = useState(false);
 	const review = useReviewMarksController(codeSpace);
 	const { marks } = review;
@@ -136,7 +140,9 @@ export default function ReviewScreen() {
 	const at = queue.findIndex(candidate => candidate.path === path);
 	const reviewState = entry !== undefined ? reviewStateOf(entry, marks) : 'todo';
 	const isReviewed = reviewState === 'reviewed';
-	const subtitle = [codeSpace.name, statusState.status?.branch ?? codeSpace.branch].filter(part => part !== undefined && part.length > 0).join(' · ');
+	const subtitle = compact
+		? [`${reviewedCount(entries, marks)}/${entries.length} 確認済み`, at >= 0 ? `${at + 1}/${queue.length} 件目` : undefined].filter(part => part !== undefined).join(' · ')
+		: [codeSpace.name, statusState.status?.branch ?? codeSpace.branch].filter(part => part !== undefined && part.length > 0).join(' · ');
 
 	const show = (next: string | undefined) => {
 		if (next !== undefined && next !== path) {
@@ -283,7 +289,7 @@ export default function ReviewScreen() {
 			key: 'review-staged',
 			text: `${result.staged} 件をステージしました`,
 			...(skipNote !== undefined ? { sub: skipNote } : {}),
-			icon: 'checkmark-circle-outline',
+			icon: result.skipped > 0 ? 'alert-circle-outline' : 'checkmark-circle-outline',
 			tone: result.skipped > 0 ? 'warn' : 'done',
 		}, 3_000);
 	};
@@ -345,6 +351,8 @@ export default function ReviewScreen() {
 				surface="panel"
 				right={(
 					<>
+						{path !== undefined && textRaw ? <HeaderButton icon={TextWrap} label={wrapLines ? '長い行を折り返さずに横へスクロール' : '長い行を折り返す'} onPress={() => setWrapLines(current => !current)} active={!wrapLines} /> : null}
+						<HeaderButton icon={compact ? ChevronsUpDown : ChevronsDownUp} label={compact ? '上の欄を広げる' : '上の欄をたたんで差分を広く表示'} onPress={() => setCompact(current => !current)} active={compact} />
 						{notes.enabled ? <HeaderButton icon={MessageSquare} label="メモ" onPress={openNotes} active={notesOpen} {...(notes.notes.length > 0 ? { badge: notes.notes.length, badgeTone: 'neutral' as const } : {})} /> : null}
 						<HeaderButton icon={List} label="ファイルの一覧" onPress={() => setListOpen(true)} active={listOpen} />
 					</>
@@ -353,7 +361,7 @@ export default function ReviewScreen() {
 			<SpaceGateBody gate={codeSpace.gate}>
 				<View style={styles.body}>
 					<OfflineBanner reason={codeSpace.unavailable} />
-					<ReviewSummary
+					{compact ? null : <ReviewSummary
 						reviewed={reviewedCount(entries, marks)}
 						total={entries.length}
 						synced={review.stored}
@@ -361,7 +369,7 @@ export default function ReviewScreen() {
 						filter={filter}
 						onFilter={setFilter}
 						{...(stageable.length > 0 ? { stage: { count: stageable.length, busy: staging, onPress: () => void stageReviewed() } } : {})}
-					/>
+					/>}
 					{path === undefined ? (
 						statusState.status === undefined
 							? (codeSpace.unavailable !== undefined ? <EmptyState icon={CloudOff} title="読み込めません" body={`${codeSpace.unavailable}。つながると読み込みます。`} /> : <CenterSpinner label="読み込み中…" />)
@@ -374,6 +382,7 @@ export default function ReviewScreen() {
 								stats={stats}
 								state={reviewState}
 								menu={pathMenu}
+								compact={compact}
 								{...(stageFile.enabled && entry !== undefined && entry.kind !== 'conflict'
 									? { stage: { busy: stageFile.pending.has(entry.path) || staging, disabled: !codeSpace.live, onPress: () => void toggleStageCurrent() } }
 									: {})}
@@ -388,6 +397,7 @@ export default function ReviewScreen() {
 									notes={placedNotes}
 									onLongPressRow={notes.enabled ? row => openComposer({ mode: 'add', path, ...noteAnchorOf(row), noteId: newReviewNoteId() }) : undefined}
 									onPressNote={note => openComposer({ mode: 'edit', note })}
+									wrap={wrapLines}
 								/>
 							) : (
 								<View style={styles.body} onLayout={event => setBodyWidth(event.nativeEvent.layout.width)}>
@@ -454,7 +464,7 @@ function showStageFailure(text: string): void {
 }
 
 /** 差分の本文（読み込み中・切断・失敗・差分なし・表計算の差分・テキストの差分）。 */
-function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPressNote }: {
+function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPressNote, wrap }: {
 	diff: DiffContent;
 	/** 差分のファイル（行の長押しのメニューの「パス:行番号をコピー」）。 */
 	path: string;
@@ -463,6 +473,7 @@ function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPres
 	notes: PlacedNotes | undefined;
 	onLongPressRow: ((row: DiffRow & { newNo: number }) => void) | undefined;
 	onPressNote: (note: ReviewNote) => void;
+	wrap: boolean;
 }) {
 	const revival = useWebViewRevival();
 	if (diff.error !== undefined) {
@@ -498,7 +509,7 @@ function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPres
 			</ScrollView>
 		);
 	}
-	const lines = <DiffLines rows={rows} path={path} {...(notes !== undefined ? { notes, onPressNote } : {})} {...(onLongPressRow !== undefined ? { onLongPressRow } : {})} />;
+	const lines = <DiffLines rows={rows} path={path} wrap={wrap} {...(notes !== undefined ? { notes, onPressNote } : {})} {...(onLongPressRow !== undefined ? { onLongPressRow } : {})} />;
 	// 大きすぎる差分は PC が先頭だけを送る（scm の diff の truncated）
 	return diff.truncated ? (
 		<View style={styles.body}>

@@ -26,7 +26,7 @@ export function voiceNotificationValue(voice: { readonly desired: boolean; reado
 }
 
 /**
- * 設定 →「PC」の行の補足（モックの「接続中 · macOS 26 · バッテリー 82%」「オフライン · 2時間前まで接続」）。
+ * 設定 →「PC」の行の補足（モックの「接続中 · macOS 26 · バッテリー 82%」「オフライン · 最終接続: 2時間前」）。
  * 状態の言い方は既存の `pcStatusText`。つながっているノート PC はバッテリーを、
  * つながっていない PC は最後につながっていた時刻を添える。
  */
@@ -36,7 +36,7 @@ export function pcRowHint(pc: PcSummary, active: boolean, now: number): string {
 		parts.push(`バッテリー ${pc.battery.level}%${pc.battery.charging ? '（充電中）' : ''}`);
 	} else if (!(pc.connection === 'online' && pc.pcOnline) && !isPairingRejected(pc) && pc.lastOnlineAt !== undefined) {
 		// 資格を拒まれた PC は、最後に繋がった時刻を出しても次の手掛かりにならない（再ペアリングしかない）
-		parts.push(`${formatRelativeTime(pc.lastOnlineAt, now)}まで接続`);
+		parts.push(`最終接続: ${formatRelativeTime(pc.lastOnlineAt, now)}`);
 	}
 	return parts.join(' · ');
 }
