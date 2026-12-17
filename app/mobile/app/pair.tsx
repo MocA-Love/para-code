@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCameraPermissions } from 'expo-camera';
 import { Clipboard, QrCode } from 'lucide-react-native';
@@ -109,6 +109,10 @@ export default function PairScreen() {
 						<Text style={styles.subtitle}>PC に表示されている 6 桁と同じか確かめてください。</Text>
 						<Text style={styles.sas} accessibilityLabel={`確認コード ${phase.code.split('').join(' ')}`}>{formatSasCode(phase.code)}</Text>
 						<Text style={styles.subtitle}>同じなら、PC で「接続を承認」を押すと完了します。通信は端末どうしで暗号化されます。</Text>
+						<View style={styles.waiting} accessibilityLiveRegion="polite">
+							<ActivityIndicator size="small" color={colors.textDim} />
+							<Text style={styles.waitingText}>PC での承認を待っています…</Text>
+						</View>
 						<View style={styles.actions}>
 							<Button label="キャンセル" variant="outline" onPress={cancel} />
 						</View>
@@ -174,7 +178,8 @@ export default function PairScreen() {
 }
 
 function Centered({ children }: { children: ReactNode }) {
-	return <View style={styles.centered}>{children}</View>;
+	// 小さい画面や大きな文字では中身が画面に収まらないことがあるので、スクロールできるようにする（HM-07）。
+	return <ScrollView contentContainerStyle={styles.centered} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
 /** 読み取りの下の「リンクを貼り付ける」（Orca の pasteButton。文字だけのボタン）。 */
@@ -199,10 +204,21 @@ const styles = StyleSheet.create({
 		paddingHorizontal: space.lg,
 	},
 	centered: {
-		flex: 1,
+		// スクロールの中身なので flex ではなく flexGrow（収まるときは今までどおり中央、溢れるときはスクロール）。
+		flexGrow: 1,
 		alignItems: 'center',
 		justifyContent: 'center',
 		paddingBottom: space.xl * 2,
+	},
+	waiting: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.sm,
+		marginTop: space.md,
+	},
+	waitingText: {
+		fontSize: type.meta,
+		color: colors.textDim,
 	},
 	steps: {
 		gap: space.sm,

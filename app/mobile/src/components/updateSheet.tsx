@@ -128,7 +128,7 @@ export function UpdateSheet({ releases, onDismiss }: { releases: readonly Mobile
 					</ScrollView>
 					<View style={[styles.foot, { paddingBottom: insets.bottom + 14 }]}>
 						{/* glass の上に glass を重ねない（HIG）。CTA は不透明の主ボタンにする。 */}
-						<Button label="はじめる" variant="primary" onPress={onDismiss} accessibilityLabel="はじめる" />
+						<Button label="閉じる" variant="primary" onPress={onDismiss} accessibilityLabel="閉じる" />
 					</View>
 				</View>
 			</View>

@@ -8,7 +8,7 @@ import { useStableInsets } from '../../hooks/useStableInsets.js';
 import { useWindowControlsInset } from '../../ipad/windowControls.js';
 import { haptic } from '../../haptics.js';
 import { alpha, colors, radius, space, status, type } from '../../theme.js';
-import { Card, HeaderButton, Icon, Meter, MeterRow, SectionHeader, iconSize, useThemeColors } from '../../ui/index.js';
+import { Card, HeaderButton, Icon, Meter, MeterRow, iconSize } from '../../ui/index.js';
 import { ParaLogo } from '../pairing/paraLogo.js';
 import { accountName, type AccountNumbers } from '../settings/usageSummary.js';
 import { HOME_ACCOUNTS_PER_PROVIDER, isWindowExpired, windowPercent, type AggregatedAccount } from '../usage/usageAggregate.js';
@@ -150,13 +150,15 @@ function QuickAction({ icon, label, note, onPress, disabled = false }: { icon: R
  * 全 PC の合計: アカウントごとに1行（同じアカウントを複数の PC で使っていても1行）で、PC が2台以上なら
  * どの PC から見えているかをチップで添える。オフラインの PC の最後の値は薄く出す。
  */
-export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, showChips, now, numbers, onPress }: {
+export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, offline = false, showChips, now, numbers, onPress }: {
 	/** カードに出す順に並べたアカウント（`homeAccounts`）。provider ごとに先頭の数件だけ出し、残りは「ほか N 件」。 */
 	claude: readonly AggregatedAccount[];
 	codex: readonly AggregatedAccount[];
 	/** Antigravity CLI のアカウント。空なら行を出さない（使っていない人に「アカウントがありません」を出さない）。 */
 	antigravity?: readonly AggregatedAccount[];
 	anyLimits: boolean;
+	/** どの PC ともつながっていない。まだ値が無いときに「読み込み中…」ではなく取れていないことを出す。 */
+	offline?: boolean;
 	showChips: boolean;
 	now: number;
 	/** メールを番号で出すときの番号（使用量の画面の切り替え。`usageEmailMask.ts`）。 */
@@ -183,7 +185,7 @@ export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, s
 					<View style={styles.usageIcon}><ProviderLogo provider={row.provider} size={iconSize.lg} /></View>
 					<View style={[styles.usageInfo, row.item?.old === true ? styles.usageOld : undefined]}>
 						<Text style={styles.usageName} numberOfLines={1}>
-							{row.item !== undefined ? accountName(row.item.account, numbers) : !anyLimits ? '読み込み中…' : 'アカウントがありません'}
+							{row.item !== undefined ? accountName(row.item.account, numbers) : !anyLimits ? (offline ? '未取得（PC がオフラインです）' : '読み込み中…') : 'アカウントがありません'}
 						</Text>
 						{row.provider === 'antigravity' ? (
 							// agy の枠は 5時間・7日ではなく、モデルのグループごと（先頭の 2 つだけ。全部は使用量の画面で見る）
@@ -227,52 +229,12 @@ function shortWindowLabel(label: string | undefined): string {
 /** リセット時刻を過ぎた枠に添える一言（取り直すまで使用率は確かでない）。 */
 const EXPIRED_LABEL = 'リセット済みの可能性';
 
-/** PC が1台も無いときのホーム（Orca の MobileHomeEmptyState）。 */
-export function HomeEmptyState({ onPair }: { onPair: () => void }) {
-	const theme = useThemeColors();
-	const steps = [
-		{ title: 'PC で Para Code を開く', body: '設定 → モバイル を開き、ペアリング用の QR コードを表示します。' },
-		{ title: 'コードを読み取る', body: '上のボタンを押すと読み取り画面が開きます。PC の画面の QR コードに向けてください。' },
-		{ title: '接続できました', body: 'PC がここに表示されます。通信はすべて端末間で暗号化されます。' },
-	];
-	return (
-		<View style={styles.empty}>
-			<View style={styles.emptyHero}>
-				<Text style={styles.emptyTitle} accessibilityRole="header">PC をつなぐ</Text>
-				<Text style={styles.emptyBody}>PC の Para Code とペアリングすると、エージェントの様子を確かめたり、どのターミナルにも入ったり、この端末から作業を進めたりできます。</Text>
-				<Pressable
-					style={({ pressed }) => [styles.pairButton, { backgroundColor: theme.primary }, pressed ? styles.pairButtonPressed : undefined]}
-					onPress={onPair}
-					accessibilityRole="button"
-					accessibilityLabel="PC とペアリング"
-				>
-					<Icon icon={QrCode} size={iconSize.lg} color={theme.onPrimary} />
-					<Text style={[styles.pairButtonText, { color: theme.onPrimary }]}>PC とペアリング</Text>
-				</Pressable>
-			</View>
-			<View style={styles.steps}>
-				<SectionHeader title="しくみ" />
-				{steps.map((step, index) => (
-					<View key={step.title} style={[styles.step, index > 0 ? styles.stepBorder : undefined]}>
-						<View style={styles.stepNumber}><Text style={styles.stepNumberText}>{index + 1}</Text></View>
-						<View style={styles.stepBody}>
-							<Text style={styles.stepTitle}>{step.title}</Text>
-							<Text style={styles.stepText}>{step.body}</Text>
-						</View>
-					</View>
-				))}
-			</View>
-		</View>
-	);
-}
-
 /** モックの寸法（pt）。 */
 const BRAND_LOGO = 18;
 const TILE_SIZE = 46;
 const QUICK_ICON = 28;
 const USAGE_ICON = 32;
 const REPO_DOT = 7;
-const STEP_NUMBER = 28;
 
 const styles = StyleSheet.create({
 	topBar: {
@@ -463,88 +425,5 @@ const styles = StyleSheet.create({
 	},
 	disabled: {
 		opacity: 0.45,
-	},
-	empty: {
-		flex: 1,
-	},
-	emptyHero: {
-		flex: 1,
-		alignItems: 'center',
-		justifyContent: 'center',
-		paddingHorizontal: space.xl + space.sm,
-		paddingBottom: space.xl + space.lg,
-	},
-	emptyTitle: {
-		fontSize: type.large,
-		fontWeight: '700',
-		color: colors.text,
-		marginBottom: space.row,
-	},
-	emptyBody: {
-		fontSize: type.input,
-		lineHeight: 22,
-		color: colors.textDim,
-		textAlign: 'center',
-		marginBottom: space.xl + space.sm,
-	},
-	pairButton: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		gap: space.row,
-		backgroundColor: colors.primary,
-		paddingVertical: space.rowInset,
-		paddingHorizontal: space.xl + space.xs,
-		borderRadius: radius.card,
-	},
-	pairButtonPressed: {
-		opacity: 0.8,
-	},
-	pairButtonText: {
-		fontSize: type.input,
-		fontWeight: '700',
-		color: colors.onPrimary,
-	},
-	steps: {
-		paddingHorizontal: space.xl,
-		paddingBottom: space.xl + space.lg,
-	},
-	step: {
-		flexDirection: 'row',
-		gap: space.rowInset,
-		paddingVertical: space.lg,
-	},
-	stepBorder: {
-		borderTopWidth: 1,
-		borderTopColor: colors.border,
-	},
-	stepNumber: {
-		width: STEP_NUMBER,
-		height: STEP_NUMBER,
-		borderRadius: radius.button,
-		backgroundColor: colors.panel,
-		borderWidth: 1,
-		borderColor: colors.border,
-		alignItems: 'center',
-		justifyContent: 'center',
-	},
-	stepNumberText: {
-		fontSize: type.meta,
-		fontWeight: '700',
-		color: colors.textDim,
-	},
-	stepBody: {
-		flex: 1,
-		minWidth: 0,
-	},
-	stepTitle: {
-		fontSize: type.body,
-		fontWeight: '600',
-		color: colors.text,
-		marginBottom: 3,
-	},
-	stepText: {
-		fontSize: type.meta,
-		lineHeight: 17,
-		color: colors.textMuted,
 	},
 });

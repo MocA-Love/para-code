@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useEffect, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useNavigationContainerRef, useRouter } from 'expo-router';
 import { useShallow } from 'zustand/react/shallow';
 import { createAgentLatestEntryToken } from '../src/agentNavigation.js';
@@ -10,8 +10,10 @@ import { openSessionTarget, type OpenSessionTarget } from '../src/features/links
 import { isPcPath } from '../src/features/links/runningPcLink.js';
 import { openPcRoute } from '../src/features/pc/openPcRoute.js';
 import { firstParam, routes } from '../src/routes.js';
-import { colors } from '../src/theme.js';
-import { Screen } from '../src/ui/index.js';
+import { haptic } from '../src/haptics.js';
+import { useParaToast } from '../src/paraToast.js';
+import { colors, space, type } from '../src/theme.js';
+import { Button, Screen } from '../src/ui/index.js';
 
 /** PC の状態を待つ上限。過ぎたらホームへ（オフラインのまま開かれたときに止まらないように）。 */
 const WAIT_LIMIT_MS = 8_000;
@@ -90,16 +92,29 @@ export default function OpenSessionScreen() {
 		const timer = setTimeout(() => {
 			if (!doneRef.current) {
 				doneRef.current = true;
+				// 何も言わずにホームへ戻すと、押したリンクが無視されたように見える。理由を一言添える。
+				useParaToast.getState().show({ key: 'open-session-timeout', text: 'セッションを開けませんでした', sub: 'PC の状態が届くまでに時間がかかったため、ホームに戻りました', icon: 'time-outline', tone: 'info' }, 3_500);
 				goHome(router);
 			}
 		}, WAIT_LIMIT_MS);
 		return () => clearTimeout(timer);
 	}, [router]);
 
+	const cancel = () => {
+		if (doneRef.current) {
+			return;
+		}
+		doneRef.current = true;
+		haptic('move');
+		goHome(router);
+	};
+
 	return (
 		<Screen>
-			<View style={styles.center} accessibilityLabel="セッションを開いています">
+			<View style={styles.center} accessibilityLiveRegion="polite">
 				<ActivityIndicator color={colors.textDim} />
+				<Text style={styles.text}>セッションを開いています…</Text>
+				<Button label="キャンセル" variant="ghost" onPress={cancel} />
 			</View>
 		</Screen>
 	);
@@ -110,6 +125,13 @@ const styles = StyleSheet.create({
 		flex: 1,
 		alignItems: 'center',
 		justifyContent: 'center',
+		gap: space.md,
+		paddingHorizontal: space.xl,
+	},
+	text: {
+		fontSize: type.body,
+		color: colors.textDim,
+		textAlign: 'center',
 	},
 });
 

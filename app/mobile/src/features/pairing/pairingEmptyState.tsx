@@ -30,7 +30,7 @@ const STEPS: readonly { readonly title: string; readonly body: string }[] = [
 
 /**
  * 未ペアリングのホームの本文（モックの「未ペアリング」、Orca の MobileHomeEmptyState）。
- * 見出し・説明・白い主ボタン「PC とペアリング」と、下に「しくみ」の3手順。
+ * 見出し・説明・白い主ボタン「PC とペアリング」と、下に「はじめ方」の3手順。
  * ホームの見出し（ロゴと設定のボタン）は置き場所（ホーム）が描く。
  */
 export function PairingEmptyState() {
@@ -52,7 +52,7 @@ export function PairingEmptyState() {
 				</Pressable>
 			</View>
 			<View style={styles.steps}>
-				<SectionHeader title="しくみ" />
+				<SectionHeader title="はじめ方" />
 				{STEPS.map((step, index) => (
 					<View key={step.title} style={[styles.step, index > 0 ? styles.stepDivider : undefined]}>
 						<View style={styles.stepNumber}><Text style={styles.stepNumberText}>{index + 1}</Text></View>

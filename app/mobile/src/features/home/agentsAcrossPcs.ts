@@ -218,18 +218,18 @@ export function idleHeaderLabel(section: AgentsAcrossUnconnectedSection): string
 	}
 }
 
-/** 行を出せない PC の段に添える1文（「最終確認 2時間前の時点で要対応 0」など）。 */
+/** 行を出せない PC の段に添える1文（「最終確認 2時間前の時点で要対応 0件」など）。 */
 export function unconnectedNote(section: AgentsAcrossUnconnectedSection, state: AgentsAcrossState, now: number): string {
 	if (section.reason === 'updateRequired') {
-		return '版が合わないため数えていません。更新すると数えます';
+		return 'バージョンが合わないため件数を出していません。更新すると出します';
 	}
 	if (section.reason === 'loading') {
 		return 'PC から一覧を受け取っています';
 	}
 	if (section.lastKnown === undefined) {
-		return 'まだ一覧を受け取っていません。つながると数えます';
+		return 'まだ一覧を受け取っていません。つながると件数を出します';
 	}
-	return `${lastKnownLabelFor(formatRelativeTime(section.lastKnown.savedAt, now))}の時点で${agentsAcrossStateLabel(state)} ${section.lastKnown.count}`;
+	return `${lastKnownLabelFor(formatRelativeTime(section.lastKnown.savedAt, now))}の時点で${agentsAcrossStateLabel(state)} ${section.lastKnown.count}件`;
 }
 
 /** クエリの値から切り替えを読む。知らない値・無いときは要対応。 */

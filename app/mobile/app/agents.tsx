@@ -1,9 +1,9 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CircleCheck } from 'lucide-react-native';
+import { CircleCheck, CloudOff } from 'lucide-react-native';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, usePcAgentSources, type PcAgentSource } from '../src/appState.js';
 import { Segments } from '../src/features/code/codeParts.js';
@@ -26,7 +26,7 @@ import { useContentColumnStyle } from '../src/ipad/useContentColumn.js';
 import { firstParam, routes } from '../src/routes.js';
 import { alpha, colors, radius, space, type } from '../src/theme.js';
 import { useNow } from '../src/time.js';
-import { EmptyState, Screen, ScreenHeader, connectionColor } from '../src/ui/index.js';
+import { EmptyState, Screen, ScreenHeader, connectionColor, connectionKind } from '../src/ui/index.js';
 
 // 行の経過時間の元（状態が変わった時刻）を見張る（ホーム・PC の画面と同じ。何度呼んでも1回だけ）。
 startStatusSinceTracking();
@@ -71,6 +71,8 @@ export default function AgentsScreen() {
 	});
 	const askCount = askSections.reduce((sum, section) => sum + section.asks.length, 0);
 	const hasRows = list.sections.some(section => section.kind === 'live') || (state === 'waiting' && askCount > 0);
+	// つながっている PC が1台も無いのに「いません」と言い切ると、見えていないだけなのに片付いたと読める（HM-06）。
+	const anyConnected = pcs.some(pc => connectionKind(pc.connection, pc.pcOnline) === 'connected');
 	const segments = AGENTS_ACROSS_STATES.map(key => ({ key, label: `${agentsAcrossStateLabel(key)} ${list.counts[key] + (key === 'waiting' ? askCount : 0)}` }));
 
 	return (
@@ -82,11 +84,18 @@ export default function AgentsScreen() {
 				</View>
 			</ScreenHeader>
 			<ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + space.xl + space.lg }, column]}>
-				{hasRows ? null : (
+				{hasRows ? null : anyConnected ? (
 					<EmptyState
 						icon={CircleCheck}
 						title={state === 'waiting' ? '要対応のエージェントはいません' : '実行中のエージェントはいません'}
 						body={state === 'waiting' ? 'つながっている PC で、許可や質問の答えを待っているエージェントはありません。' : 'つながっている PC で、いま作業しているエージェントはありません。'}
+						style={styles.empty}
+					/>
+				) : (
+					<EmptyState
+						icon={CloudOff}
+						title="つながっている PC がありません"
+						body="PC の Para Code とつながると、ここにエージェントが出ます。下の PC を押すと、その PC の画面を開きます。"
 						style={styles.empty}
 					/>
 				)}
@@ -190,17 +199,25 @@ const LiveSection = memo(function LiveSection({ section, currentKey, now }: {
 
 /** 行を出せない PC の段（薄い見出しと、理由・前回の件数の1文）。 */
 function UnconnectedSection({ section, state, now }: { section: AgentsAcrossUnconnectedSection; state: AgentsAcrossState; now: number }) {
+	const router = useRouter();
 	const note = unconnectedNote(section, state, now);
 	const label = idleHeaderLabel(section);
+	// 押すとその PC の画面を開く（開くとその PC へ切り替わり、再接続や再ペアリングもそこからできる）。
 	return (
-		<View style={styles.faded} accessible accessibilityLabel={`${section.name}、${label}。${note}`}>
+		<Pressable
+			style={({ pressed }) => [styles.faded, pressed ? styles.pressed : undefined]}
+			onPress={() => { haptic('move'); router.push(routes.pc(section.pcId)); }}
+			accessibilityRole="button"
+			accessibilityLabel={`${section.name}、${label}。${note}`}
+			accessibilityHint="この PC の画面を開きます"
+		>
 			<View style={styles.header}>
 				<View style={[styles.dot, { backgroundColor: connectionColor(section.reason === 'connecting' ? 'connecting' : section.reason === 'loading' ? 'connected' : 'offline') }]} />
 				<Text style={styles.headerTitle} numberOfLines={1}>{section.name}</Text>
 				<Text style={styles.headerCount} numberOfLines={1}>{label}</Text>
 			</View>
 			<Text style={styles.note}>{note}</Text>
-		</View>
+		</Pressable>
 	);
 }
 
@@ -239,6 +256,9 @@ const styles = StyleSheet.create({
 	},
 	faded: {
 		opacity: alpha.strong,
+	},
+	pressed: {
+		backgroundColor: colors.raised,
 	},
 	note: {
 		fontSize: type.meta,
