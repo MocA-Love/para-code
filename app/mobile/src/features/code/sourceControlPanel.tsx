@@ -91,6 +91,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 	const [commitWarning, setCommitWarning] = useState<string | undefined>(undefined);
 	// 区分の見出しの「すべてステージ」「すべて外す」を送っている区分（同時に 1 つだけ）
 	const [bulkGroup, setBulkGroup] = useState<ScmGroup | undefined>(undefined);
+	const bulkRunning = useRef(false);
 	const now = useNow();
 	const insets = useStableInsets();
 	// ドックではセッションの画面がキーボードの分を空けているので、ここでは足さない。
@@ -168,6 +169,11 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 	};
 
 	const primary = () => {
+		// まとめてステージ・外している間にコミットすると、どこまで入るか分からないので待ってもらう
+		if (action.kind === 'commit' && (bulkGroup !== undefined || stageFile.pending.size > 0)) {
+			useParaToast.getState().show({ key: 'scm-commit-blocked', text: 'ステージの変更が終わるまでお待ちください', icon: 'alert-circle-outline', tone: 'warn' }, 1_900);
+			return;
+		}
 		if (action.kind === 'commit') {
 			void commit();
 		} else {
@@ -205,7 +211,8 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 	 * 変更が無いものを飛ばすので、付け替え済みのものは二重に足されない）。`reviewStage` の要求が失敗したら止める。
 	 */
 	const applyToSection = async (group: ScmGroup, sectionEntries: readonly ScmEntry[]) => {
-		if (bulkGroup !== undefined) {
+		// 描画を待たずに二度押しを止める（state は次の描画まで変わらない）
+		if (bulkRunning.current || stageFile.pending.size > 0) {
 			return;
 		}
 		const operation = group === 'staged' ? 'unstage' : 'stage';
@@ -214,20 +221,28 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 			return;
 		}
 		setActionError(undefined);
+		bulkRunning.current = true;
 		setBulkGroup(group);
 		try {
 			let reviewed = 0;
-			if (operation === 'stage' && reviewNotes.canStage && plan.targets.length <= PARADIS_MOBILE_REVIEW_MAX_MARKS_PER_REQUEST) {
-				const result = await reviewNotes.stage(plan.targets);
-				if (result === undefined) {
-					return;
+			if (operation === 'stage' && reviewNotes.canStage) {
+				// PC が 1 回に受ける数で区切って送る（区切らずにただのステージへ回すと、確認済みの印が「確認後に変更あり」に変わる）
+				for (let start = 0; start < plan.targets.length; start += PARADIS_MOBILE_REVIEW_MAX_MARKS_PER_REQUEST) {
+					const result = await reviewNotes.stage(plan.targets.slice(start, start + PARADIS_MOBILE_REVIEW_MAX_MARKS_PER_REQUEST));
+					if (result === undefined) {
+						return;
+					}
+					reviewed += result.staged;
 				}
-				reviewed = result.staged;
 			}
 			const outcome = await stageFile.applyAll(operation, plan.batches);
 			const done = reviewed + outcome.done;
 			const untouched = plan.targets.length - done + plan.excluded;
 			if (outcome.failed && done === 0) {
+				return;
+			}
+			if (done === 0) {
+				setActionError('一覧が古くなっていたため、変えませんでした。読み直してください。');
 				return;
 			}
 			const note = untouched > 0 ? `${untouched} 件は変えませんでした` : undefined;
@@ -239,6 +254,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 				tone: untouched > 0 || outcome.failed ? 'warn' : 'done',
 			}, 3_000);
 		} finally {
+			bulkRunning.current = false;
 			setBulkGroup(undefined);
 			void statusState.refresh();
 		}
@@ -288,7 +304,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 							label: section.group === 'staged' ? 'すべて外す' : 'すべてステージ',
 							accessibilityLabel: section.group === 'staged' ? `${section.title}のステージをすべて外す` : `${section.title}をすべてステージ`,
 							busy: bulkGroup === section.group,
-							disabled: !live || bulkGroup !== undefined,
+							disabled: !live || bulkGroup !== undefined || stagePending.size > 0,
 							onPress: () => void rowActions.current.applyToSection(section.group, section.entries),
 						},
 					}
@@ -296,7 +312,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 			/>
 			{section.entries.map(entry => {
 				const canStage = stageEnabled && entry.kind !== 'conflict';
-				const menuCanStage = canStage && live && !stagePending.has(entry.path);
+				const menuCanStage = canStage && live && !stagePending.has(entry.path) && bulkGroup === undefined;
 				const menu = buildScmFileMenu({ ...entry, absolute: absolutePath(entry.path) }, {
 					...menuOps,
 					openDiff: () => rowActions.current.openReview(entry.path),
@@ -308,7 +324,7 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 						entry={entry}
 						disabled={noPc}
 						onPress={() => rowActions.current.openReview(entry.path)}
-						{...(canStage ? { stage: { busy: stagePending.has(entry.path), disabled: !live, onPress: () => void rowActions.current.toggleStage(entry) } } : {})}
+						{...(canStage ? { stage: { busy: stagePending.has(entry.path), disabled: !live || bulkGroup !== undefined, onPress: () => void rowActions.current.toggleStage(entry) } } : {})}
 						menu={menu}
 						onLongPress={longPress(menu)}
 					/>

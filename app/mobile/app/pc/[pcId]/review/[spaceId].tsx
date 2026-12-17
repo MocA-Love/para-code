@@ -23,7 +23,7 @@ import { BottomDrawer, ConfirmDrawer, EmptyState, HeaderButton, Screen, ScreenHe
 import { CenterSpinner, OfflineBanner, SpaceGateBody } from '../../../../src/features/code/codeParts.js';
 import { fileViewerHref } from '../../../../src/features/code/codeRoutes.js';
 import { FileViewerBody } from '../../../../src/features/code/fileViewerBody.js';
-import { canOpenWorkingFile, diffStats, nextUnreviewed, reviewQueue, reviewStageSkipNote, reviewStateOf, reviewedCount, stageableEntries, stepReview, type ReviewFilter } from '../../../../src/features/code/diffReview.js';
+import { REVIEW_FILTERS, canOpenWorkingFile, diffStats, nextUnreviewed, reviewQueue, reviewStageSkipNote, reviewStateOf, reviewedCount, stageableEntries, stepReview, type ReviewFilter } from '../../../../src/features/code/diffReview.js';
 import { NoteComposer, ReviewNotesPanel, type NoteComposerTarget } from '../../../../src/features/code/reviewNoteParts.js';
 import { clearNotesConfirmMessage, newReviewNoteId, noteAnchorOf, noteCountsByPath, placeReviewNotes, reviewSendTargets, selectedExistingNotes, unsentNoteIds, type PlacedNotes, type ReviewNote } from '../../../../src/features/code/reviewNotes.js';
 import { DiffLines, ReviewFileList, ReviewFileSummary, ReviewFooter, ReviewSummary } from '../../../../src/features/code/reviewParts.js';
@@ -140,8 +140,12 @@ export default function ReviewScreen() {
 	const at = queue.findIndex(candidate => candidate.path === path);
 	const reviewState = entry !== undefined ? reviewStateOf(entry, marks) : 'todo';
 	const isReviewed = reviewState === 'reviewed';
-	const subtitle = compact
-		? [`${reviewedCount(entries, marks)}/${entries.length} 確認済み`, at >= 0 ? `${at + 1}/${queue.length} 件目` : undefined].filter(part => part !== undefined).join(' · ')
+	const subtitle = compact && entries.length > 0
+		? [
+			filter !== 'all' ? REVIEW_FILTERS.find(item => item.key === filter)?.label : undefined,
+			`${reviewedCount(entries, marks)}/${entries.length} 確認済み`,
+			at >= 0 ? `${at + 1}/${queue.length} 件目` : undefined,
+		].filter(part => part !== undefined).join(' · ')
 		: [codeSpace.name, statusState.status?.branch ?? codeSpace.branch].filter(part => part !== undefined && part.length > 0).join(' · ');
 
 	const show = (next: string | undefined) => {
@@ -361,7 +365,8 @@ export default function ReviewScreen() {
 			<SpaceGateBody gate={codeSpace.gate}>
 				<View style={styles.body}>
 					<OfflineBanner reason={codeSpace.unavailable} />
-					{compact ? null : <ReviewSummary
+					<ReviewSummary
+						compact={compact}
 						reviewed={reviewedCount(entries, marks)}
 						total={entries.length}
 						synced={review.stored}
@@ -369,7 +374,7 @@ export default function ReviewScreen() {
 						filter={filter}
 						onFilter={setFilter}
 						{...(stageable.length > 0 ? { stage: { count: stageable.length, busy: staging, onPress: () => void stageReviewed() } } : {})}
-					/>}
+					/>
 					{path === undefined ? (
 						statusState.status === undefined
 							? (codeSpace.unavailable !== undefined ? <EmptyState icon={CloudOff} title="読み込めません" body={`${codeSpace.unavailable}。つながると読み込みます。`} /> : <CenterSpinner label="読み込み中…" />)

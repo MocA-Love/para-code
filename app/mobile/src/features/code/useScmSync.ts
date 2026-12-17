@@ -129,6 +129,7 @@ export function useStageFile(space: CodeSpace, onError: (message: string) => voi
 	const applyAll = useCallback(async (operation: 'stage' | 'unstage', batches: readonly (readonly string[])[]) => {
 		let done = 0;
 		if (!enabled || wsId === undefined) {
+			onError(operation === 'unstage' ? 'ステージを外せませんでした: PC とつながっていません' : 'ステージできませんでした: PC とつながっていません');
 			return { done, failed: true };
 		}
 		const paths = batches.flat();

@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Check, ChevronLeft, ChevronRight, CloudCheck, FileText, RefreshCw, X } from 'lucide-react-native';
 import type { ParadisMobileReviewState } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileDiffReview.js';
@@ -30,7 +30,7 @@ import { StageToggle } from './scmParts.js';
  * 見出しの下の「n/m 確認済み」と絞り込みのチップ。差分の領域を広く取るため、チップと進み具合を 1 行に並べる
  * （狭くて入らなければ進み具合を次の行へ送る）。PC と同期しているときは進み具合の頭に雲の印を付ける。
  */
-export function ReviewSummary({ reviewed, total, synced, position, filter, onFilter, stage }: {
+export function ReviewSummary({ reviewed, total, synced, position, filter, onFilter, stage, compact = false }: {
 	reviewed: number;
 	total: number;
 	/** 確認の印を PC に保存しているか（`review.store.v1` の PC だけ。古い PC では出さない）。 */
@@ -44,10 +44,15 @@ export function ReviewSummary({ reviewed, total, synced, position, filter, onFil
 	 * 確認した後に書き換えられたファイルは対象にしない。Orca W2-28）。
 	 */
 	stage?: { readonly count: number; readonly busy: boolean; readonly onPress: () => void };
+	/** 上の欄をたたんでいる（チップと進み具合は出さず、「確認済みをステージ」だけを残す。進み具合は見出しの下へ移る）。 */
+	compact?: boolean;
 }) {
+	if (compact && stage === undefined) {
+		return null;
+	}
 	return (
 		<View style={styles.summary}>
-			<View style={styles.summaryRow}>
+			{compact ? null : <View style={styles.summaryRow}>
 				<View style={styles.chips}>
 					{REVIEW_FILTERS.map(item => {
 						const on = item.key === filter;
@@ -71,13 +76,13 @@ export function ReviewSummary({ reviewed, total, synced, position, filter, onFil
 						{[`${reviewed}/${total} 確認済み`, position !== undefined ? `${position.index + 1}/${position.count} 件目` : undefined].filter(Boolean).join(' · ')}
 					</Text>
 				</View>
-			</View>
+			</View>}
 			{stage !== undefined ? (
 				<Pressable
 					onPress={() => { haptic('commit'); stage.onPress(); }}
 					disabled={stage.busy}
 					hitSlop={hitSlopToMinimum(CHIP_HEIGHT)}
-					style={({ pressed }) => [styles.stage, pressed || stage.busy ? styles.pressed : undefined]}
+					style={({ pressed }) => [styles.stage, compact ? undefined : styles.stageBelowRow, pressed || stage.busy ? styles.pressed : undefined]}
 					accessibilityRole="button"
 					accessibilityLabel={`確認済みの ${stage.count} 件をステージ`}
 				>
@@ -151,6 +156,13 @@ export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap
 	const menuSheet = useContextMenuSheet();
 	const [viewport, setViewport] = useState(0);
 	const scrolling = !wrap && viewport > 0;
+	const horizontal = useRef<ScrollView>(null);
+	// 横にずらしたまま折り返しへ戻すと、中身が縮んでも位置が残って左が切れることがあるので、先頭へ戻す
+	useEffect(() => {
+		if (!scrolling) {
+			horizontal.current?.scrollTo({ x: 0, animated: false });
+		}
+	}, [scrolling]);
 	const contentWidth = useMemo(() => scrolling ? diffScrollWidth(rows, { columnWidth: DIFF_COLUMN_WIDTH, gutter: DIFF_GUTTER, viewport }) : undefined, [scrolling, rows, viewport]);
 	// 吹き出しは横にスクロールしても表示の幅に収める（中身の幅に伸ばすと右端が画面の外へ出る）
 	const noteStyle = scrolling ? { width: viewport } : undefined;
@@ -158,8 +170,10 @@ export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap
 		<>
 			{menuSheet.sheet}
 			<ScrollView
+				ref={horizontal}
 				horizontal
 				scrollEnabled={scrolling}
+				scrollsToTop={false}
 				directionalLockEnabled
 				bounces={false}
 				showsHorizontalScrollIndicator={scrolling}
@@ -171,13 +185,14 @@ export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap
 					data={items}
 					keyExtractor={item => item.kind === 'row' ? String(item.index) : `note-${item.note.id}`}
 					style={contentWidth !== undefined ? { width: contentWidth } : styles.linesFill}
+					showsVerticalScrollIndicator={!scrolling}
 					contentContainerStyle={styles.linesContent}
 					initialNumToRender={60}
 					maxToRenderPerBatch={80}
 					windowSize={15}
 					ListHeaderComponent={notes !== undefined && onPressNote !== undefined ? <View style={noteStyle}><StaleNotes notes={notes.stale} onPress={onPressNote} /></View> : null}
 					renderItem={({ item }) => item.kind === 'row'
-						? <DiffLine row={item.row} path={path} onLongPress={onLongPressRow} sheetLongPress={menuSheet.longPress} />
+						? <DiffLine row={item.row} path={path} onLongPress={onLongPressRow} sheetLongPress={menuSheet.longPress} scrolling={scrolling} />
 						: <View style={noteStyle}><NoteBubble note={item.note} onPress={note => onPressNote?.(note)} /></View>}
 				/>
 			</ScrollView>
@@ -185,8 +200,10 @@ export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap
 	);
 }
 
-function DiffLine({ row, path, onLongPress, sheetLongPress }: {
+function DiffLine({ row, path, onLongPress, sheetLongPress, scrolling }: {
 	row: DiffRow;
+	/** 横にスクロールしている（本文を行の幅いっぱいに伸ばさず、文字の幅だけにする。行の地は行の View が描く）。 */
+	scrolling: boolean;
 	path: string | undefined;
 	onLongPress?: (row: DiffRow & { newNo: number }) => void;
 	sheetLongPress: (menu: ContextMenuSpec | undefined) => (() => void) | undefined;
@@ -196,7 +213,7 @@ function DiffLine({ row, path, onLongPress, sheetLongPress }: {
 		<>
 			<Text style={styles.lineNo}>{number !== undefined ? String(number) : ''}</Text>
 			<Text style={styles.lineSign}>{diffSign(row)}</Text>
-			<Text style={[styles.lineText, row.kind === 'hunk' ? styles.lineHunk : undefined]}>{row.text.length > 0 ? row.text : ' '}</Text>
+			<Text style={[styles.lineText, scrolling ? styles.lineTextNoWrap : undefined, row.kind === 'hunk' ? styles.lineHunk : undefined]}>{row.text.length > 0 ? row.text : ' '}</Text>
 		</>
 	);
 	const lineStyle = [styles.line, row.kind === 'add' ? styles.lineAdd : row.kind === 'del' ? styles.lineDel : undefined];
@@ -418,10 +435,12 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		alignSelf: 'flex-start',
 		gap: space.xs,
-		marginTop: space.sm,
 		paddingHorizontal: space.md,
 		borderRadius: radius.button,
 		backgroundColor: colors.raised,
+	},
+	stageBelowRow: {
+		marginTop: space.sm,
 	},
 	stageText: {
 		fontSize: type.meta,
@@ -510,6 +529,10 @@ const styles = StyleSheet.create({
 		fontSize: type.meta,
 		lineHeight: LINE_HEIGHT,
 		color: colors.text,
+	},
+	lineTextNoWrap: {
+		flex: 0,
+		flexShrink: 1,
 	},
 	lineHunk: {
 		color: colors.textMuted,

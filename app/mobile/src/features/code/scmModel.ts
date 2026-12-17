@@ -79,7 +79,8 @@ export function groupScmEntries(entries: readonly ScmEntry[]): { readonly group:
  * 行の key は `group:path` にする（同じパスが 2 回出る）。
  */
 export function scmPanelSections(entries: readonly ScmEntry[]): { readonly group: ScmGroup; readonly title: string; readonly entries: readonly ScmEntry[] }[] {
-	const partial = entries.filter(entry => entry.partiallyStaged).map(entry => ({ ...entry, group: 'staged' as const, staged: true }));
+	// 写しの行は押すと同じファイルの差分（作業ツリー側）を開くので、一部だけステージしたものだと分かる呼び名にする
+	const partial = entries.filter(entry => entry.partiallyStaged).map(entry => ({ ...entry, group: 'staged' as const, staged: true, meta: { ...entry.meta, label: `${entry.meta.label}（一部ステージ済み）` } }));
 	return SCM_GROUPS
 		.map(({ group, title }) => ({
 			group,

@@ -148,7 +148,7 @@ export function diffLineNumber(row: DiffRow): number | undefined {
 }
 
 /** 横スクロールで並べる行の、桁の上限（極端に長い 1 行で中身の幅が際限なく伸びないように）。 */
-export const DIFF_SCROLL_MAX_COLUMNS = 2_000;
+export const DIFF_SCROLL_MAX_COLUMNS = 600;
 
 /**
  * 差分の 1 行が等幅の字で何桁ぶんか。全角（CJK・全角記号・絵文字などの U+1100 以上の大半）は 2 桁、タブは 4 桁で数える。

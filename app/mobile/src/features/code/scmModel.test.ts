@@ -66,10 +66,10 @@ describe('scmPanelSections', () => {
 			{ x: '?', y: '?', path: 'new.ts' },
 		] } as never);
 		const sections = scmPanelSections(entries);
-		expect(sections.map(section => [section.group, section.entries.map(entry => `${entry.path}:${entry.staged}`)])).toEqual([
-			['changes', ['both.ts:false', 'work.ts:false']],
-			['untracked', ['new.ts:false']],
-			['staged', ['both.ts:true']],
+		expect(sections.map(section => [section.group, section.entries.map(entry => `${entry.path}:${entry.staged}:${entry.meta.label}`)])).toEqual([
+			['changes', ['both.ts:false:変更', 'work.ts:false:変更']],
+			['untracked', ['new.ts:false:未追跡']],
+			['staged', ['both.ts:true:変更（一部ステージ済み）']],
 		]);
 		expect(scmCounts(entries)).toEqual({ unstaged: 3, staged: 1, total: 3 });
 		// 差分レビューの移動は 1 パス 1 件のまま
