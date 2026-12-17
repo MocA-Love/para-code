@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { AgentChatImage, AgentChatMessage } from '../store.js';
 import { basename, countLines, parseToolInput, splitMcpTool, type AgentTimelineStep } from '../agentToolMeta.js';
@@ -370,46 +370,79 @@ function SiteCard({ url }: { url: string }) {
 function EditDiff({ oldText, newText }: { oldText: string; newText: string }) {
 	const ioStyles = useChatStyles(baseIoStyles);
 	const styles = useChatStyles(baseStyles);
+	const theme = useThemeColors();
+	// 既定は折り返して全文を読めるようにする（1 行で切ると長い行の変更が読めなかった）。
+	// 桁をそろえて見たいときは「折り返し」を外すと、枠ごと横にスクロールする
+	const [wrap, setWrap] = useState(true);
+	const [showAll, setShowAll] = useState(false);
 	const removed = oldText.length > 0 ? oldText.replace(/\n+$/, '').split('\n') : [];
 	const added = newText.length > 0 ? newText.replace(/\n+$/, '').split('\n') : [];
+	const limit = showAll ? EDIT_DIFF_ALL_LINES : EDIT_DIFF_LINES;
 	const shown = [
-		...removed.slice(0, 40).map(line => ({ sign: '-', line })),
-		...added.slice(0, 40).map(line => ({ sign: '+', line })),
+		...removed.slice(0, limit).map(line => ({ sign: '-', line })),
+		...added.slice(0, limit).map(line => ({ sign: '+', line })),
 	];
-	const hidden = Math.max(0, removed.length - 40) + Math.max(0, added.length - 40);
+	const hidden = Math.max(0, removed.length - limit) + Math.max(0, added.length - limit);
+	const lines = shown.map((row, index) => (
+		<Text
+			key={`${row.sign}:${index}`}
+			style={[styles.diffLine, row.sign === '+' ? styles.diffAdd : styles.diffDel]}
+			numberOfLines={wrap ? undefined : 1}
+			selectable
+		>
+			{row.sign} {row.line}
+		</Text>
+	));
 	return (
 		<View>
 			<View style={[ioStyles.statRow, styles.statSpacing]}>
 				<Text style={[ioStyles.stat, ioStyles.statAdd]}>+{added.length}</Text>
 				<Text style={[ioStyles.stat, ioStyles.statDel]}>-{removed.length}</Text>
+				<View style={styles.statFill} />
+				<Pressable
+					onPress={() => { haptic('tick'); setWrap(value => !value); }}
+					accessibilityRole="button"
+					accessibilityLabel={wrap ? '折り返しを解除' : '折り返して表示'}
+					hitSlop={DIFF_TOGGLE_HIT_SLOP}
+					style={styles.diffToggle}
+				>
+					<Text style={[styles.diffToggleText, wrap ? { color: theme.accent } : undefined]}>折り返し</Text>
+				</Pressable>
 			</View>
 			<View style={styles.diff}>
-				{shown.map((row, index) => (
-					<Text
-						key={`${row.sign}:${index}`}
-						style={[styles.diffLine, row.sign === '+' ? styles.diffAdd : styles.diffDel]}
-						numberOfLines={1}
-						selectable
-					>
-						{row.sign} {row.line}
-					</Text>
-				))}
-				{hidden > 0 ? <Text style={ioStyles.listMore}>ほか {hidden} 行</Text> : null}
+				{wrap ? lines : (
+					<ScrollView horizontal showsHorizontalScrollIndicator={false}>
+						<View>{lines}</View>
+					</ScrollView>
+				)}
+				{hidden > 0 || showAll ? (
+					<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
+						<Text style={[ioStyles.listMore, { color: theme.accent }]}>{showAll ? (hidden > 0 ? `ほか ${hidden} 行（長すぎるため省略）・畳む` : '畳む') : `ほか ${hidden} 行を表示`}</Text>
+					</Pressable>
+				) : null}
 			</View>
 		</View>
 	);
 }
 
+/** Edit の差分で、はじめに出す行数（消した行・足した行それぞれ）と、「ほか N 行を表示」で広げる上限。 */
+const EDIT_DIFF_LINES = 40;
+const EDIT_DIFF_ALL_LINES = 400;
+/** 差分の「折り返し」の当たり判定を 44pt まで広げる（下は本文なので広げない）。 */
+const DIFF_TOGGLE_HIT_SLOP = { top: 12, bottom: 0, left: 8, right: 8 };
+
 /** Glob / Grep の結果。1行1パスに見えるならリスト、そうでなければ素のテキスト枠。 */
 function HitList({ message, terminalKey }: { message: AgentChatMessage; terminalKey?: string }) {
 	const ioStyles = useChatStyles(baseIoStyles);
+	const theme = useThemeColors();
+	const [showAll, setShowAll] = useState(false);
 	const docIconSize = useChatIconSize(11);
 	const lines = message.text.replace(/\n+$/, '').split('\n').filter(line => line.trim().length > 0);
 	const pathLike = lines.length > 1 && lines.slice(0, 8).every(line => !line.includes(' ') && line.includes('/'));
 	if (!pathLike) {
 		return <IOBlock label="結果" message={message} terminalKey={terminalKey} lines />;
 	}
-	const shown = lines.slice(0, 12);
+	const shown = showAll ? lines.slice(0, HIT_LIST_ALL) : lines.slice(0, HIT_LIST_LINES);
 	return (
 		<View style={ioStyles.list}>
 			{shown.map((line, index) => (
@@ -418,10 +451,20 @@ function HitList({ message, terminalKey }: { message: AgentChatMessage; terminal
 					<Text style={ioStyles.listText} numberOfLines={1} ellipsizeMode="head" selectable>{line}</Text>
 				</View>
 			))}
-			{lines.length > shown.length ? <Text style={ioStyles.listMore}>ほか {lines.length - shown.length} 件</Text> : null}
+			{lines.length > HIT_LIST_LINES ? (
+				<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
+					<Text style={[ioStyles.listMore, { color: theme.accent }]}>
+						{!showAll ? `ほか ${lines.length - shown.length} 件を表示` : lines.length > shown.length ? `ほか ${lines.length - shown.length} 件（長すぎるため省略）・畳む` : '畳む'}
+					</Text>
+				</Pressable>
+			) : null}
 		</View>
 	);
 }
+
+/** Glob / Grep の結果ではじめに出す件数と、「ほか N 件を表示」で広げる上限。 */
+const HIT_LIST_LINES = 12;
+const HIT_LIST_ALL = 300;
 
 /** TodoWrite のチェックリスト。 */
 function TodoList({ input }: { input: Record<string, unknown> | undefined }) {
@@ -471,14 +514,18 @@ export function resultLineCount(message: AgentChatMessage | undefined): number {
 
 const baseStyles = StyleSheet.create({
 	cardPressed: { opacity: 0.72 },
-	pending: { color: colors.textDim, fontSize: type.caption, fontStyle: 'italic' },
+	pending: { color: colors.textDim, fontSize: type.caption },
 	imageError: { color: colors.red },
 	caption: { color: colors.textDim, fontSize: type.caption, lineHeight: 16 },
 	pattern: { color: colors.text, fontSize: type.caption, fontFamily: monoFamily, backgroundColor: colors.surface2, borderRadius: radius.key, paddingHorizontal: 7, paddingVertical: 4, alignSelf: 'flex-start' },
 	query: { color: colors.text, fontSize: type.meta },
 	quote: { borderLeftWidth: 2, borderLeftColor: tint(colors.purple, alpha.line), paddingLeft: 10, paddingVertical: 2 },
-	quoteText: { color: colors.textSoft, fontSize: type.meta, lineHeight: 19, fontStyle: 'italic' },
+	// 日本語の斜体は合成の斜体になって読みにくいので、斜体にしない（左の線と落ち着いた色で思考と分かる）
+	quoteText: { color: colors.textSoft, fontSize: type.meta, lineHeight: 19 },
 	statSpacing: { marginBottom: 5 },
+	statFill: { flex: 1 },
+	diffToggle: { minHeight: 20, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.key, ...squircle, paddingHorizontal: 7, paddingVertical: 2 },
+	diffToggleText: { color: colors.textDim, fontSize: type.badge },
 	diff: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.control, ...squircle, backgroundColor: colors.codeBg, paddingVertical: 6, overflow: 'hidden' },
 	diffLine: { fontSize: type.badge, lineHeight: 15, fontFamily: monoFamily, paddingHorizontal: 9 },
 	diffAdd: { color: colors.green, backgroundColor: tint(colors.green, alpha.faint) },

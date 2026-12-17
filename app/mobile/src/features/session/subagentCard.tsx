@@ -418,7 +418,6 @@ const baseStyles = StyleSheet.create({
 	},
 	callMissing: {
 		color: colors.textMuted,
-		fontStyle: 'italic',
 	},
 	callStatus: {
 		fontSize: type.caption,
@@ -450,7 +449,6 @@ const baseStyles = StyleSheet.create({
 	},
 	pending: {
 		fontSize: type.meta,
-		fontStyle: 'italic',
 		color: colors.textDim,
 	},
 	summary: {

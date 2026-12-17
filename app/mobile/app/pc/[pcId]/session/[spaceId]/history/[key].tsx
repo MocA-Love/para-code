@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { memo, useCallback, useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CircleAlert } from 'lucide-react-native';
 import { AGENT_RESUME_CAPABILITY, AGENT_RESUME_PROMPT_LIMIT, parseAgentPastSessionPreview, type AgentPastSessionPreview } from '../../../../../../src/agentSessions.js';
@@ -20,6 +20,7 @@ import { paraAlert } from '../../../../../../src/paraAlert.js';
 import { pcRequestErrorText } from '../../../../../../src/pcRequestErrorText.js';
 import { usePcCapability } from '../../../../../../src/hooks/usePcCapability.js';
 import { useRouteSpace } from '../../../../../../src/hooks/useRouteTargets.js';
+import { useKeyboardCoverage } from '../../../../../../src/hooks/useKeyboardVisible.js';
 import { useStableInsets } from '../../../../../../src/hooks/useStableInsets.js';
 import { firstParam, routes } from '../../../../../../src/routes.js';
 import { colors, radius, space, type } from '../../../../../../src/theme.js';
@@ -47,6 +48,7 @@ function chooseCodexAccount(message: string | undefined): Promise<Exclude<AgentR
 export default function AgentHistorySessionScreen() {
 	const router = useRouter();
 	const insets = useStableInsets();
+	const keyboardCover = useKeyboardCoverage();
 	const column = useReadableColumn();
 	const params = useLocalSearchParams<{ pcId?: string; spaceId?: string; key?: string }>();
 	const route = useRouteSpace(params.pcId, params.spaceId);
@@ -58,7 +60,19 @@ export default function AgentHistorySessionScreen() {
 	const textStyles = scaleChatStyles(styles, useChatTextScaleFor(chatFontSize));
 	const [preview, setPreview] = useState<AgentPastSessionPreview | undefined>(undefined);
 	const [error, setError] = useState<string | undefined>(undefined);
-	const [text, setText] = useState('');
+	// 続きの依頼の入力欄は uncontrolled。文字は ref に控え、送れるかどうかだけを state に持つ
+	const inputRef = useRef<TextInput>(null);
+	const textRef = useRef('');
+	const [hasText, setHasText] = useState(false);
+	const updateText = (next: string) => {
+		textRef.current = next;
+		setHasText(next.trim().length > 0);
+	};
+	const clearText = () => {
+		textRef.current = '';
+		setHasText(false);
+		inputRef.current?.clear();
+	};
 	const [sending, setSending] = useState(false);
 	const [notice, setNotice] = useState<string | undefined>(undefined);
 	// 読み直しの失敗の行の［再試行］で読んでいる間
@@ -96,7 +110,7 @@ export default function AgentHistorySessionScreen() {
 	};
 
 	const send = async () => {
-		const prompt = text.trim();
+		const prompt = textRef.current.trim();
 		if (prompt.length === 0 || pcId === undefined || sourceId === undefined || key === undefined || sending) {
 			return;
 		}
@@ -107,7 +121,7 @@ export default function AgentHistorySessionScreen() {
 				// PC に届かない。預かって、つながった後に「再開して送る」を確かめる（黙って再開しない）。
 				await enqueueAgentSend(pcId, prompt, { kind: 'resume', ws: sourceId, key, ...(preview !== undefined ? { title: preview.session.title, agent: preview.session.agent } : {}) });
 				haptic('warning');
-				setText('');
+				clearText();
 				setNotice('PC に届かないため預かりました。つながったら、再開して送るか確かめます（24 時間まで）');
 				return;
 			}
@@ -125,7 +139,7 @@ export default function AgentHistorySessionScreen() {
 			const movedToTerminal = result.terminalKey !== undefined && result.status !== 'needs-trust';
 			// 届かなかった（フォルダの信頼の確認待ちなど）ときは、入力欄の文を残す（PC で答えてから送り直せるように）
 			if (result.delivered === true || movedToTerminal) {
-				setText('');
+				clearText();
 			}
 			if (result.terminalKey !== undefined && result.status !== 'needs-trust') {
 				if (result.delivered !== true) {
@@ -172,10 +186,12 @@ export default function AgentHistorySessionScreen() {
 					backLabel="過去の会話へ戻る"
 				/>
 				<QueuedSendsBanner pcId={pcId} ws={sourceId} />
-				<KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+				{/* KeyboardAvoidingView はナビゲーションバーの下に置くとバーの高さぶんずれるので、覆われた高さを直接測って空ける */}
+				<View style={[styles.fill, { paddingBottom: keyboardCover }]}>
 					<View style={styles.fill}>{body}</View>
 					{supported ? (
-						<View style={[styles.composer, { paddingBottom: insets.bottom + space.sm }, column]}>
+						// キーボードが出ている間は、ホームインジケーターの余白は要らない（キーボードの上に余白が残っていた）
+						<View style={[styles.composer, { paddingBottom: (keyboardCover > 0 ? 0 : insets.bottom) + space.sm }, column]}>
 							{error !== undefined && preview !== undefined ? (
 								<View style={styles.reloadFailure}>
 									<Text style={styles.reloadError}>最新の中身を読み直せませんでした（{error}）。表示は前に読んだときのままです{ready ? '' : '。PC とつながると読み直します'}</Text>
@@ -190,10 +206,12 @@ export default function AgentHistorySessionScreen() {
 								<Button label="PC で開いている会話を開く" onPress={() => openTerminal(session.terminalKey!)} />
 							) : (
 								<>
+									{/* uncontrolled（value を渡さない）。描き直しで日本語の変換中の文字へ値が書き戻されないように */}
 									<TextInput
+										ref={inputRef}
 										style={textStyles.input}
-										value={text}
-										onChangeText={setText}
+										defaultValue={textRef.current}
+										onChangeText={updateText}
 										placeholder="続きの依頼を書く"
 										placeholderTextColor={colors.textMuted}
 										multiline
@@ -203,7 +221,7 @@ export default function AgentHistorySessionScreen() {
 									<Button
 										label={live ? '再開して送る' : 'PC に届き次第送る'}
 										loading={sending}
-										disabled={text.trim().length === 0 || sourceId === undefined || key === undefined}
+										disabled={!hasText || sourceId === undefined || key === undefined}
 										onPress={() => { void send(); }}
 									/>
 									<Text style={styles.hint}>PC で会話を裏で再開します（PC の画面は切り替えません）。権限は PC の既定のままです。</Text>
@@ -211,7 +229,7 @@ export default function AgentHistorySessionScreen() {
 							)}
 						</View>
 					) : null}
-				</KeyboardAvoidingView>
+				</View>
 			</Screen>
 		</ChatTextScaleProvider>
 	);
@@ -229,32 +247,51 @@ const HistoryMessages = memo(function HistoryMessages({ preview, chatFontSize, c
 	const now = useNow();
 	const textStyles = scaleChatStyles(styles, useChatTextScaleFor(chatFontSize));
 	const session = preview.session;
+	// 新しい発言から見せる（続きを頼む画面なので、最後のやり取りが入力欄のすぐ上に来るようにする）。
+	// 逆さの一覧にするので、並びも新しい順にし、「省略しています」は一番上（＝逆さの一覧の末尾）に置く
+	const newestFirst = [...preview.messages].map((message, index) => ({ message, index })).reverse();
 	return (
-		<ScrollView contentContainerStyle={[styles.content, column]} keyboardShouldPersistTaps="handled">
-			{preview.truncated ? <Text style={textStyles.truncated}>古い発言は省略しています</Text> : null}
-			{preview.messages.map((message, index) => (
-				<View key={index} style={[textStyles.message, message.role === 'user' ? styles.user : undefined]}>
+		<FlatList
+			inverted
+			data={newestFirst}
+			keyExtractor={item => String(item.index)}
+			contentContainerStyle={[styles.content, column]}
+			keyboardShouldPersistTaps="handled"
+			keyboardDismissMode="interactive"
+			initialNumToRender={8}
+			windowSize={7}
+			ItemSeparatorComponent={MessageGap}
+			ListFooterComponent={preview.truncated ? <Text style={textStyles.truncated}>古い発言は省略しています</Text> : null}
+			renderItem={({ item: { message } }) => (
+				<View style={[textStyles.message, message.role === 'user' ? styles.user : undefined]}>
 					<Text style={textStyles.role}>{message.role === 'user' ? 'あなた' : providerLabel(session.agent)}{message.ts !== undefined ? ` · ${formatRelativeTime(message.ts, now)}` : ''}</Text>
 					{/* 長押しで会話と同じ発言のメニュー（コピー・範囲を選んでコピー・共有）。ここには入力欄への引用は無い */}
 					<MessageContextMenu text={message.text} markdown={message.role === 'assistant'} plain="body" speaker={message.role === 'user' ? '自分の発言' : 'エージェントの発言'}>
 						{message.role === 'assistant' ? <MarkdownText text={message.text} selectable={chatTextSelectable} /> : <Text style={textStyles.text} selectable={chatTextSelectable}>{message.text}</Text>}
 					</MessageContextMenu>
 				</View>
-			))}
-		</ScrollView>
+			)}
+		/>
 	);
 });
 
+function MessageGap() {
+	return <View style={styles.gap} />;
+}
+
 const styles = StyleSheet.create({
+	gap: {
+		height: space.sm,
+	},
 	fill: {
 		flex: 1,
 	},
 	content: {
 		paddingHorizontal: space.lg,
 		paddingVertical: space.sm,
-		gap: space.sm,
 	},
 	truncated: {
+		marginVertical: space.xs,
 		textAlign: 'center',
 		fontSize: type.caption,
 		color: colors.textMuted,
