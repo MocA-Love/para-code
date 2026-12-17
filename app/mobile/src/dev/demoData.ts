@@ -5,7 +5,7 @@ import { useBotRuns } from '../features/bots/botRunsStore.js';
 import type { MobileBot } from '../features/bots/bots.js';
 import { useHumanAsks } from '../features/humanAsks/humanAskStore.js';
 import type { HumanAsk } from '../features/humanAsks/humanAsks.js';
-import { useAppStore, usePcAgentSources } from '../appState.js';
+import { useAppStore, usePcAgentSources, usePcResources } from '../appState.js';
 import { pcSourceKey } from '../features/usage/usageAggregate.js';
 import { useUsageStore } from '../features/usage/usageStore.js';
 import { countRunningAgents } from '../attentionCount.js';
@@ -217,6 +217,8 @@ export function installDemoData(): void {
 			},
 		},
 	});
+	// 使用量の画面の CPU・メモリ・SSD（65% 前後はシステムの画面のしきい値では緑）
+	usePcResources.setState({ byPc: { [MBP]: { cpu: 28, memPercent: 66, diskPercent: 65 } } });
 	usePcAgentSources.setState({ byPc: { [MBP]: { terminals: workspace.terminals, spaces: workspace.workspaces, activeWs: workspace.activeWs, archived: [] } } });
 	useAppStore.setState({
 		ready: true,
