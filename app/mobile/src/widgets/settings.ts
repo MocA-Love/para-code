@@ -289,7 +289,8 @@ export function moveMetric(metrics: readonly WidgetPcMetric[], metric: WidgetPcM
 /** 指標の表示を切り替える。出すときは既定の並びで近い位置へ差し込む。 */
 export function toggleMetric(metrics: readonly WidgetPcMetric[], metric: WidgetPcMetric): WidgetPcMetric[] {
 	if (metrics.includes(metric)) {
-		return metrics.filter(item => item !== metric);
+		// 最後の 1 つは外せない（何も出ないウィジェットにしない。状態の絞り込みと同じ。0.12.43 ST-07）
+		return metrics.length <= 1 ? [...metrics] : metrics.filter(item => item !== metric);
 	}
 	const order = WIDGET_PC_METRICS.indexOf(metric);
 	const insertAt = metrics.findIndex(item => WIDGET_PC_METRICS.indexOf(item) > order);

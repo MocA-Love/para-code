@@ -9,6 +9,14 @@ import { formatRelativeTime } from '../../time.js';
  * 通知の件数の要約は既存の `src/notificationSettingsSummary.ts`、PC の状態の言い方は `src/pcStatus.ts` を使う。
  */
 
+/**
+ * 設定トップの「ターミナル」の行の右に出す要約。文字サイズが効くのは「この端末の幅に合わせる」がオンのときだけで、
+ * オフの間は PC の桁数に合わせて自動で縮めるので、そのときは「自動」と出す。
+ */
+export function terminalSettingsSummary(prefs: { readonly fontSize: number; readonly matchPcWidth: boolean }): string {
+	return prefs.matchPcWidth ? `${prefs.fontSize}pt` : '自動';
+}
+
 export type VoiceNotificationStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'unsupported' | 'error';
 
 /**

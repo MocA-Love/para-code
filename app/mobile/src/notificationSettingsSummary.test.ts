@@ -24,5 +24,8 @@ describe('notificationSettingsSummary', () => {
 
 	test('すべてオフのときは件数ではなくそう書く', () => {
 		expect(notificationSettingsSummary({ agentDone: false, agentQuestion: false, notifyOtherPcs: false, voice: false })).toBe('すべてオフ');
+		// OS で通知を許可していなければ、スイッチがオンでも届かないのでそれを出す
+		expect(notificationSettingsSummary({ ...allOn, permission: 'denied' })).toBe('許可されていません');
+		expect(notificationSettingsSummary({ ...allOn, permission: 'granted' })).toBe('4 件オン');
 	});
 });
