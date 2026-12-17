@@ -150,6 +150,8 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 	// ERR_MODULE_NOT_FOUND (this bricked the paracode-68 release). By the time this
 	// dynamic import executes, the loader hook is registered and resolves the package
 	// from the archive.
+	// Sentry.init が通った後（Crashpad はもう起動している）の例外で、もう一度 crashReporter.start を呼ばないための印
+	let initialized = false;
 	import('@sentry/electron/main').then(Sentry => {
 		Sentry.init({
 			dsn: captureFile ? PARADIS_SENTRY_CAPTURE_DSN : PARADIS_SENTRY_DESKTOP_DSN,
@@ -190,6 +192,7 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 			},
 			beforeSendTransaction: event => paradisPrepareSentryTransaction(event, 'main'),
 		});
+		initialized = true;
 
 		Sentry.setTags({
 			'para.scope': 'unknown',
@@ -237,7 +240,9 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 	}).catch(error => {
 		settleParadisSentryMain('load-failed', error);
 		console.error('[Para Code] Failed to initialize Sentry; using the existing crash reporter fallback.', error);
-		onUnavailable();
+		if (!initialized) {
+			onUnavailable();
+		}
 	});
 }
 

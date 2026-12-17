@@ -27,14 +27,22 @@ suite('ParadisLocalMinidumps', () => {
 			{ name: 'mid.dmp', size: 40 * mib, mtimeMs: 2 },
 			{ name: 'old.dmp', size: 20 * mib, mtimeMs: 1 },
 		];
+		const day = 24 * 60 * 60 * 1000;
+		const aged = [
+			{ name: 'recent.dmp', size: 1, mtimeMs: 40 * day },
+			{ name: 'old.dmp', size: 1, mtimeMs: 9 * day },
+		];
 		assert.deepStrictEqual({
-			byCount: paradisMinidumpsToPrune(files),
-			bySize: paradisMinidumpsToPrune(big),
-			empty: paradisMinidumpsToPrune([]),
+			byCount: paradisMinidumpsToPrune(files, 5),
+			bySize: paradisMinidumpsToPrune(big, 5),
+			byAge: paradisMinidumpsToPrune(aged, 40 * day),
+			empty: paradisMinidumpsToPrune([], 0),
 		}, {
 			byCount: ['a.dmp'],
 			// 100 + 40 は 128 MiB を超えるので mid を外し、まだ入る old は残す
 			bySize: ['mid.dmp'],
+			// 31 日前のものは件数に余裕があっても消す
+			byAge: ['old.dmp'],
 			empty: [],
 		});
 	});

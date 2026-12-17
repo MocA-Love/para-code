@@ -22,6 +22,15 @@ export const PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES = 64 * 1024 * 1024;
 /** 控え全体の大きさの上限。 */
 export const PARADIS_LOCAL_MINIDUMP_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 
+/** 控えを残す期間（`@sentry/electron` が古い dump を送らずに捨てる 30 日に合わせる）。 */
+export const PARADIS_LOCAL_MINIDUMP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * クラッシュレポートを送らない設定のとき、Crashpad に書かせる場所（控えのフォルダの中）。Crashpad の既定の場所は
+ * Sentry が次の起動で読んで送るので、送らない設定の間に取った dump はそこへ置かない。
+ */
+export const PARADIS_LOCAL_CRASHPAD_SUBFOLDER = 'crashpad';
+
 export interface IParadisLocalMinidumpFile {
 	readonly name: string;
 	readonly size: number;
@@ -29,16 +38,17 @@ export interface IParadisLocalMinidumpFile {
 }
 
 /**
- * 控えのフォルダの中身から、上限を超えた分（古いもの）の名前を返す。
- * `.dmp` 以外のファイルには触れない。
+ * 控えのフォルダの中身から、上限を超えた分（古いもの・期限を過ぎたもの）の名前を返す。
+ * `.dmp` 以外のファイルには触れない。新しさは mtime（落ちた時刻を写してある）で決める。
  */
-export function paradisMinidumpsToPrune(files: readonly IParadisLocalMinidumpFile[], maxCount = PARADIS_LOCAL_MINIDUMP_MAX_COUNT, maxTotalBytes = PARADIS_LOCAL_MINIDUMP_MAX_TOTAL_BYTES): string[] {
+export function paradisMinidumpsToPrune(files: readonly IParadisLocalMinidumpFile[], nowMs: number, maxCount = PARADIS_LOCAL_MINIDUMP_MAX_COUNT, maxTotalBytes = PARADIS_LOCAL_MINIDUMP_MAX_TOTAL_BYTES): string[] {
 	const dumps = files.filter(file => file.name.endsWith('.dmp')).sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
 	const prune: string[] = [];
 	let kept = 0;
 	let total = 0;
 	for (const dump of dumps) {
-		if (kept < maxCount && total + dump.size <= maxTotalBytes) {
+		const fresh = nowMs - dump.mtimeMs <= PARADIS_LOCAL_MINIDUMP_MAX_AGE_MS;
+		if (fresh && kept < maxCount && total + dump.size <= maxTotalBytes) {
 			kept++;
 			total += dump.size;
 		} else {

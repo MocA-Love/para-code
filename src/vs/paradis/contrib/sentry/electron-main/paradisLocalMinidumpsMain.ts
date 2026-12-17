@@ -9,14 +9,15 @@
 // 落ちたときの minidump を `<ユーザーデータ>/paradis-crash-dumps/` に控える（網には出さない）。
 // - Sentry が動いているとき: 送る前の beforeSend で、hint の添付（dump の中身）を書く。Sentry は送った後で
 //   Crashpad のフォルダから消すので、ここで書かないと手元に残らない
-// - Sentry を起こさないとき（クラッシュレポートを切っている・テレメトリがオフ・自分で作ったビルド）: Crashpad を
-//   送らない設定で起動し、次の起動で Crashpad のフォルダにある dump を控えへ移す
-// 件数と大きさの上限は ../common/paradisLocalMinidumps.ts。
+// - クラッシュレポートを送らない設定のとき（argv.json の enable-crash-reporter: false。テレメトリをオフにすると
+//   書かれる）: Crashpad を送らない設定で起動し、書き込み先を控えのフォルダの中の `crashpad/` に分ける。
+//   Crashpad の既定の場所は、設定を戻した後の起動で Sentry が読んで送るため。次の起動で控えへ移す
+// 件数・大きさ・期間の上限は ../common/paradisLocalMinidumps.ts。
 
 import { app, crashReporter } from 'electron';
 import { promises as fsPromises } from 'fs';
 import { join } from '../../../../base/common/path.js';
-import { IParadisLocalMinidumpFile, PARADIS_LOCAL_MINIDUMP_FOLDER, PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES, paradisLocalMinidumpName, paradisMinidumpAttachment, paradisMinidumpsToPrune } from '../common/paradisLocalMinidumps.js';
+import { IParadisLocalMinidumpFile, PARADIS_LOCAL_CRASHPAD_SUBFOLDER, PARADIS_LOCAL_MINIDUMP_FOLDER, PARADIS_LOCAL_MINIDUMP_MAX_COUNT, PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES, paradisLocalMinidumpName, paradisMinidumpAttachment, paradisMinidumpsToPrune } from '../common/paradisLocalMinidumps.js';
 
 /** Crashpad が書き終わったとみなすまでの時間（`@sentry/electron` の minidump-loader と同じ考え方）。 */
 const NOT_MODIFIED_MS = 1000;
@@ -38,22 +39,31 @@ async function prune(folder: string): Promise<void> {
 	const files: IParadisLocalMinidumpFile[] = [];
 	for (const name of await fsPromises.readdir(folder)) {
 		const stat = await fsPromises.stat(join(folder, name)).catch(() => undefined);
-		if (stat?.isFile()) {
-			files.push({ name, size: stat.size, mtimeMs: stat.mtimeMs });
+		if (!stat?.isFile()) {
+			continue;
 		}
+		if (name.endsWith('.partial')) {
+			// 書いている途中で終了した残り。いま書いている分に触れないよう、1 分たったものだけ消す
+			if (Date.now() - stat.mtimeMs > 60_000) {
+				await fsPromises.unlink(join(folder, name)).catch(() => undefined);
+			}
+			continue;
+		}
+		files.push({ name, size: stat.size, mtimeMs: stat.mtimeMs });
 	}
-	for (const name of paradisMinidumpsToPrune(files)) {
+	for (const name of paradisMinidumpsToPrune(files, Date.now())) {
 		await fsPromises.unlink(join(folder, name)).catch(() => undefined);
 	}
 }
 
+/** 一時名で書いてから名前を付け替える。途中で止まっても書きかけの `.dmp` を残さない。 */
 async function writeCopy(data: Uint8Array, original: string | undefined): Promise<void> {
-	if (data.byteLength === 0 || data.byteLength > PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES) {
-		return;
-	}
 	const folder = keepFolder();
 	await fsPromises.mkdir(folder, { recursive: true });
-	await fsPromises.writeFile(join(folder, paradisLocalMinidumpName(new Date(), original)), data);
+	const name = paradisLocalMinidumpName(new Date(), original);
+	const temporary = join(folder, `${name}.partial`);
+	await fsPromises.writeFile(temporary, data);
+	await fsPromises.rename(temporary, join(folder, name));
 	await prune(folder);
 }
 
@@ -61,57 +71,81 @@ async function writeCopy(data: Uint8Array, original: string | undefined): Promis
  * Sentry の beforeSend から呼ぶ。hint に minidump があれば控えに書く。送るかどうかには関わらない（待たない）。
  */
 export function paradisKeepSentryMinidump(hint: Parameters<typeof paradisMinidumpAttachment>[0]): void {
-	const attachment = paradisMinidumpAttachment(hint);
-	if (!attachment) {
-		return;
+	try {
+		const attachment = paradisMinidumpAttachment(hint);
+		if (!attachment || attachment.data.byteLength === 0 || attachment.data.byteLength > PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES) {
+			return;
+		}
+		// Sentry は添付の中身を書き換えないので、写さずにそのまま渡す
+		const { data, filename } = attachment;
+		enqueue(() => writeCopy(data, filename));
+	} catch (error) {
+		console.error('[Para Code] Failed to keep a local copy of a crash dump.', error);
 	}
-	// 書き終わる前に Sentry 側が同じ配列を使い回しても困らないよう、中身を写してから渡す
-	const data = attachment.data.slice();
-	enqueue(() => writeCopy(data, attachment.filename));
 }
 
-/** Crashpad のフォルダの中で、dump が置かれる場所（`@sentry/electron` の minidump-loader と同じ）。 */
+function localCrashpadFolder(): string {
+	return join(keepFolder(), PARADIS_LOCAL_CRASHPAD_SUBFOLDER);
+}
+
+/** 控え専用の Crashpad のフォルダの中で、dump が置かれる場所。 */
 function crashpadDumpFolders(): string[] {
-	const crashDumps = app.getPath('crashDumps');
-	if (process.platform === 'win32') {
-		return [join(crashDumps, 'reports')];
-	}
-	return process.platform === 'darwin' ? [join(crashDumps, 'completed'), join(crashDumps, 'pending')] : [join(crashDumps, 'completed')];
+	const crashpad = localCrashpadFolder();
+	// Windows は reports、それ以外は completed と pending（送らない設定では pending に残ることがある）
+	return process.platform === 'win32' ? [join(crashpad, 'reports')] : [join(crashpad, 'completed'), join(crashpad, 'pending')];
 }
 
+/**
+ * 控え専用の Crashpad のフォルダから、落ちた時刻の新しい順に控えへ移す。名前の付け替えで移すので、
+ * 落ちた時刻（mtime）が残り、同時に起動した 2 つ目のプロセスと同じ dump を二重に控えることもない。
+ */
 async function moveCrashpadDumps(): Promise<void> {
+	const found: { readonly path: string; readonly name: string; readonly size: number; readonly mtimeMs: number }[] = [];
 	for (const folder of crashpadDumpFolders()) {
-		const names = await fsPromises.readdir(folder).catch(() => [] as string[]);
-		for (const name of names) {
+		for (const name of await fsPromises.readdir(folder).catch(() => [] as string[])) {
 			if (!name.endsWith('.dmp')) {
 				continue;
 			}
 			const path = join(folder, name);
 			const stat = await fsPromises.stat(path).catch(() => undefined);
-			if (!stat?.isFile() || Date.now() - stat.mtimeMs < NOT_MODIFIED_MS) {
-				continue;
+			if (stat?.isFile() && Date.now() - stat.mtimeMs >= NOT_MODIFIED_MS) {
+				found.push({ path, name, size: stat.size, mtimeMs: stat.mtimeMs });
 			}
-			if (stat.size <= PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES) {
-				await writeCopy(await fsPromises.readFile(path), name);
-			}
-			// 控えに移したもの（大きすぎて控えなかったものも）は Crashpad のフォルダから消し、そちらが増え続けないようにする
-			await fsPromises.unlink(path).catch(() => undefined);
 		}
 	}
+	if (found.length === 0) {
+		return;
+	}
+	const folder = keepFolder();
+	await fsPromises.mkdir(folder, { recursive: true });
+	found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	for (const [index, dump] of found.entries()) {
+		// 控えに入らない古い分と大きすぎる分は、読まずに消す（Crashpad のフォルダを増やし続けない）
+		if (index >= PARADIS_LOCAL_MINIDUMP_MAX_COUNT || dump.size > PARADIS_LOCAL_MINIDUMP_MAX_FILE_BYTES) {
+			await fsPromises.unlink(dump.path).catch(() => undefined);
+			continue;
+		}
+		await fsPromises.rename(dump.path, join(folder, paradisLocalMinidumpName(new Date(dump.mtimeMs), dump.name))).catch(() => undefined);
+	}
+	await prune(folder);
 }
 
 /**
- * Sentry を起こさないときに呼ぶ。Crashpad を送らない設定で起動し、前に落ちたときの dump を控えへ移す。
- * 送り先は空で `uploadToServer: false` なので、網には出ない。
+ * クラッシュレポートを送らない設定のときに呼ぶ。Crashpad を送らない設定で、控え専用の場所へ書くように起動し、
+ * 前に落ちたときの dump を控えへ移す。`uploadToServer: false` なので網には出ない。
  */
 export function paradisStartLocalOnlyCrashReporter(productName: string | undefined, companyName: string): void {
+	// Crashpad の既定の場所（Sentry が読む場所）へは書かせない
+	app.setPath('crashDumps', localCrashpadFolder());
 	crashReporter.start({
 		productName,
 		companyName,
-		submitURL: '',
+		// 空文字は Linux の Crashpad で動かないので、届かない仮の URL を入れる（`@sentry/electron` と同じ。送信はしない）
+		submitURL: 'https://localhost.invalid/',
 		uploadToServer: false,
 		compress: true,
-		ignoreSystemCrashHandler: true,
+		// これまでと同じく、macOS の標準のクラッシュレポート（.ips）も出す
+		ignoreSystemCrashHandler: false,
 	});
-	enqueue(moveCrashpadDumps);
+	void app.whenReady().then(() => enqueue(moveCrashpadDumps));
 }
