@@ -24,6 +24,8 @@ import { NativeParsedArgs } from './vs/platform/environment/common/argv.js';
 // import ahead of the protocol.registerSchemesAsPrivileged() call below: evaluating the module wraps
 // that API so privileged schemes registered here survive Sentry's own later registration.
 import { initializeParadisSentryMain } from './vs/paradis/contrib/sentry/electron-main/paradisSentryMain.js';
+// PARA-PATCH: Chromium feature flag that keeps browser-extension service worker restarts off the spare renderer (see paradisExtensionSpareRenderer.ts).
+import { paradisWithExtensionSafeSpareRenderer } from './vs/paradis/contrib/browserExtensions/common/paradisExtensionSpareRenderer.js';
 
 perf.mark('code/didStartMain');
 
@@ -378,7 +380,8 @@ function configureCommandlineSwitchesSync(cliArgs: NativeParsedArgs) {
 	// `UpdateCompositorMemoryPolicyOnScreenChange` - Recompute the compositor memory budget on display changes (https://chromium-review.googlesource.com/c/chromium/src/+/8594621)
 	const featuresToEnable =
 		`NetAdapterMaxBufSizeFeature:NetAdapterMaxBufSize/8192,DocumentPolicyIncludeJSCallStacksInCrashReports,EarlyEstablishGpuChannel,EstablishGpuChannelAsync,UpdateCompositorMemoryPolicyOnScreenChange${process.platform === 'linux' ? ',GlobalShortcutsPortal' : ''},${app.commandLine.getSwitchValue('enable-features')}`;
-	app.commandLine.appendSwitch('enable-features', featuresToEnable);
+	// PARA-PATCH: keep prefetch from warming a spare renderer, which Electron 43 hands to a restarting browser-extension service worker and then aborts main on (paradisExtensionSpareRenderer.ts)
+	app.commandLine.appendSwitch('enable-features', paradisWithExtensionSafeSpareRenderer(featuresToEnable, app.commandLine.getSwitchValue('disable-features')));
 
 	// Following features are disabled from the runtime:
 	// `CalculateNativeWinOcclusion` - Disable native window occlusion tracker (https://groups.google.com/a/chromium.org/g/embedder-dev/c/ZF3uHHyWLKw/m/VDN2hDXMAAAJ)

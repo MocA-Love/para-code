@@ -34,3 +34,93 @@
 `media/` 配下はサードパーティのビルド済み成果物なので、hygiene / eslint / stylelint から除外している
 （`build/filters.ts`、`.eslint-ignore` の PARA-PATCH）。マーカーコメントも埋め込まない
 （`NOTES.md` の「コメントを書けないファイルへの変更一覧」参照）。
+
+## 拡張機能の service worker の起こし直しで main が落ちる件（Electron 43）
+
+Electron 43 では、拡張機能の service worker を起こし直すときに、prefetch が作った予備の renderer が渡されて main が止まる（Chromium の `NOTREACHED`「Unsuitable process reused for site」、Sentry `PARA-CODE-DESKTOP-RF`）。`src/mainImpl.ts` の PARA-PATCH で `PrefetchUseContentRefactor:start_spare_renderer/false` を足して避けている。理由の詳細は `common/paradisExtensionSpareRenderer.ts` の冒頭。Electron 44.0.0 以降は Electron 側が拡張機能へ予備を渡さないので、44 に上げたらこのフラグは外してよい。
+
+Electron を上げたら、下の再現を流し直す。素の Electron（`~/Library/Caches/electron` の zip を展開したもの）で動く。`ITER=15 MODE=race` で、直す前は 1 周目で SIGTRAP（終了コード 133）、`FIX=1` では 15 周とも生き残る。`NOPREFETCH=1` でも生き残る（予備の renderer が無ければ落ちない）。
+
+```sh
+# HOME と user-data-dir を分けて起動する。package.json は {"main": "main.js"} だけ
+HOME=/tmp/repro/home EXT_PATH=<react-devtools のフォルダ> LOG_FILE=/tmp/repro/log ITER=15 MODE=race [FIX=1] \
+  <Electron.app>/Contents/MacOS/Electron <このスクリプトのフォルダ> --user-data-dir=/tmp/repro/ud --use-mock-keychain
+```
+
+<details><summary>main.js</summary>
+
+```js
+// Repro: MV3 extension SW restart takes a prefetch-warmed spare renderer -> NOTREACHED in GetProcessHostForSiteInstance
+const { app, session, BrowserWindow, crashReporter } = require('electron');
+crashReporter.start({ uploadToServer: false, submitURL: '' });
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const EXT = process.env.EXT_PATH;
+const LOG = process.env.LOG_FILE;
+const ITER = Number(process.env.ITER || 20);
+const MODE = process.env.MODE || 'startWorkerForScope'; // or 'navigate'
+const log = (...a) => { const line = `${new Date().toISOString()} ${a.join(' ')}\n`; fs.appendFileSync(LOG, line); };
+
+if (process.env.FIX === '1') {
+	app.commandLine.appendSwitch('enable-features', 'PrefetchUseContentRefactor:start_spare_renderer/false');
+}
+log('start fix=', process.env.FIX || '0', 'mode=', MODE, 'electron', process.versions.electron, 'chrome', process.versions.chrome);
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let n = 0;
+const server = http.createServer((req, res) => {
+	res.setHeader('content-type', 'text/html');
+	if (req.url.startsWith('/p')) { res.end('<p>target</p>'); return; }
+	n++;
+	res.end(`<!doctype html><title>root</title><p>root ${n}</p>
+${process.env.NOPREFETCH === '1' ? '<script type="x-none">' : '<script type="speculationrules">'}{"prefetch":[{"source":"list","urls":["/p?n=${n}a","/p?n=${n}b"]}]}</script>`);
+});
+
+function rendererPids() {
+	return app.getAppMetrics().filter(m => m.type === 'Tab' || m.type === 'Renderer' || m.type === 'Unknown').map(m => `${m.pid}:${m.type}${m.serviceName ? '/' + m.serviceName : ''}`);
+}
+
+app.whenReady().then(async () => {
+	await new Promise(r => server.listen(0, '127.0.0.1', r));
+	const origin = `http://127.0.0.1:${server.address().port}`;
+	const ses = session.fromPartition('persist:repro');
+	ses.serviceWorkers.on('running-status-changed', ({ versionId, runningStatus }) => {
+		const w = ses.serviceWorkers.getWorkerFromVersionID?.(versionId);
+		log('sw', versionId, runningStatus, w?.scope ?? '');
+	});
+	const ext = await ses.extensions.loadExtension(EXT, { allowFileAccess: true });
+	log('loaded', ext.id);
+	const scope = `chrome-extension://${ext.id}/`;
+	const win = new BrowserWindow({ show: false, webPreferences: { partition: 'persist:repro' } });
+	await win.loadURL(origin + '/');
+	const dbg = win.webContents.debugger;
+	dbg.attach('1.3');
+	await dbg.sendCommand('ServiceWorker.enable');
+	for (let i = 0; i < ITER; i++) {
+		log('iter', i, 'renderers before stop', rendererPids().join(','));
+		await dbg.sendCommand('ServiceWorker.stopAllWorkers').catch(e => log('stopAll err', e.message));
+		await sleep(1500); // let the extension process exit
+		await win.loadURL(origin + '/'); // speculation rules prefetch -> WarmupSpare
+		await sleep(1500);
+		log('iter', i, 'renderers after prefetch', rendererPids().join(','));
+		if (MODE === 'race') {
+			// start, and stop while it is starting: OnStoppedInternal restarts the worker (the production stack)
+			const p1 = ses.serviceWorkers.startWorkerForScope(scope).catch(e => log('start err', e.message));
+			await dbg.sendCommand('ServiceWorker.stopAllWorkers').catch(e => log('stopAll err', e.message));
+			const p2 = ses.serviceWorkers.startWorkerForScope(scope).catch(e => log('start2 err', e.message));
+			await Promise.all([p1, p2]); log('race done');
+		} else if (MODE === 'navigate') {
+			await win.loadURL(origin + '/p?x=' + i); // tabs.onUpdated wakes the SW
+		} else {
+			await ses.serviceWorkers.startWorkerForScope(scope).then(() => log('started')).catch(e => log('start err', e.message));
+		}
+		await sleep(1000);
+	}
+	log('done-survived', ITER);
+	app.quit();
+});
+```
+
+</details>
