@@ -23,6 +23,9 @@
 // 43 には入っていない。Electron 43 は SpareRendererForSitePerProcess を切っているので、予備の renderer を
 // 作るのは prefetch だけになる。そこで prefetch が予備を作らないようにして、拡張機能を動かしたまま落ちる
 // 条件を無くす。prefetch そのものは今までどおり動く。
+// `--enable-features` に書くと機能そのものも有効になるが、kPrefetchUseContentRefactor は Chromium 150.0.7871.250 で
+// 既定で有効（content/browser/preloading/prefetch/prefetch_features.cc の BASE_FEATURE(..., FEATURE_ENABLED_BY_DEFAULT)）
+// なので、変わるのは start_spare_renderer だけ。
 // Electron を上げたら README.md の再現の手順を流し直し、44 以降に上げたらこのフラグは外してよい。
 
 const PREFETCH_FEATURE = 'PrefetchUseContentRefactor';
@@ -43,7 +46,8 @@ function mentionsFeature(list: string | undefined, feature: string): boolean {
 
 /**
  * `--enable-features` の値に {@link PARADIS_PREFETCH_NO_SPARE_RENDERER_FEATURE} を足して返す。
- * 利用者が argv.json や起動時の引数で同じ機能を有効・無効にしているときは、その指定を優先して何も足さない。
+ * 利用者が起動時の引数（`--enable-features` / `--disable-features`）で同じ機能を指定しているときは、その指定を優先して何も足さない
+ * （Chromium は同じ機能の 2 回目の指定を無視するので、合成できない）。
  */
 export function paradisWithExtensionSafeSpareRenderer(enableFeatures: string, disableFeatures: string | undefined): string {
 	if (mentionsFeature(enableFeatures, PREFETCH_FEATURE) || mentionsFeature(disableFeatures, PREFETCH_FEATURE)) {
