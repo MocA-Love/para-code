@@ -32,7 +32,7 @@ import { useCloseOnAppLock } from '../appLock.js';
 import { lockedModalVisible } from '../appLockPolicy.js';
 import { classifyMobileFileKind } from './officeCapability.js';
 
-const OFFICE_DIFF_UNAVAILABLE = 'このOffice形式のDiffは利用できません';
+const OFFICE_DIFF_UNAVAILABLE = 'この Office 形式の差分は表示できません';
 
 interface DiffViewProps {
 	ws: string;
