@@ -93,7 +93,7 @@ export default function OpenSessionScreen() {
 			if (!doneRef.current) {
 				doneRef.current = true;
 				// 何も言わずにホームへ戻すと、押したリンクが無視されたように見える。理由を一言添える。
-				useParaToast.getState().show({ key: 'open-session-timeout', text: 'セッションを開けませんでした', sub: 'PC の状態が届くまでに時間がかかったため、ホームに戻りました', icon: 'time-outline', tone: 'info' }, 3_500);
+				useParaToast.getState().show({ key: 'open-session-timeout', text: 'セッションを開けませんでした', sub: 'PC から応答がなく、ホームに戻りました', icon: 'time-outline', tone: 'info' }, 3_500);
 				goHome(router);
 			}
 		}, WAIT_LIMIT_MS);
