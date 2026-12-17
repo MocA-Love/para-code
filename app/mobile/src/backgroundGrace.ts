@@ -118,7 +118,7 @@ export class BackgroundGrace {
 			const pending = this.pending.get(target.id);
 			this.release(target.id);
 			if (held !== undefined && now >= held.deadline) {
-				this.log(target.id, { kind: 'grace-ended', detail: '期限を過ぎていたので張り直す' });
+				this.log(target.id, { kind: 'grace-ended', detail: '期限を過ぎていたので再接続する' });
 				target.suspend();
 				target.resume();
 				continue;

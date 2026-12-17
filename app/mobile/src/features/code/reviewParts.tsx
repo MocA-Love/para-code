@@ -1,7 +1,8 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronLeft, ChevronRight, FileText, RefreshCw, X } from 'lucide-react-native';
+import { useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Check, ChevronLeft, ChevronRight, CloudCheck, FileText, RefreshCw, X } from 'lucide-react-native';
 import type { ParadisMobileReviewState } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileDiffReview.js';
 import { ContextMenu, useContextMenuSheet, type ContextMenuSpec } from '../../components/contextMenu.js';
 import { contextMenuOps } from '../../components/copyActions.js';
@@ -15,7 +16,7 @@ import type { ReviewMarks } from './codeCache.js';
 import { ChangeBadge } from './codeParts.js';
 import { NoteBubble, StaleNotes } from './reviewNoteParts.js';
 import { canAnnotateRow, type DiffLineItem, type PlacedNotes, type ReviewNote } from './reviewNotes.js';
-import { REVIEW_FILTERS, diffLineNumber, diffSign, reviewStateOf, type ReviewFilter } from './diffReview.js';
+import { REVIEW_FILTERS, diffLineNumber, diffScrollWidth, diffSign, reviewStateOf, type ReviewFilter } from './diffReview.js';
 import { splitPath, type ScmEntry } from './scmModel.js';
 import { buildDiffLineMenu } from './pathMenu.js';
 import { StageToggle } from './scmParts.js';
@@ -25,8 +26,11 @@ import { StageToggle } from './scmParts.js';
  * ファイルの一覧。寸法はモックの `.rvh` `.rvfile` `.dl` `.rvfoot` `.rfrow`）。
  */
 
-/** 見出しの下の「n/m 確認済み」と絞り込みのチップ。 */
-export function ReviewSummary({ reviewed, total, synced, position, filter, onFilter, stage }: {
+/**
+ * 見出しの下の「n/m 確認済み」と絞り込みのチップ。差分の領域を広く取るため、チップと進み具合を 1 行に並べる
+ * （狭くて入らなければ進み具合を次の行へ送る）。PC と同期しているときは進み具合の頭に雲の印を付ける。
+ */
+export function ReviewSummary({ reviewed, total, synced, position, filter, onFilter, stage, compact = false }: {
 	reviewed: number;
 	total: number;
 	/** 確認の印を PC に保存しているか（`review.store.v1` の PC だけ。古い PC では出さない）。 */
@@ -40,36 +44,45 @@ export function ReviewSummary({ reviewed, total, synced, position, filter, onFil
 	 * 確認した後に書き換えられたファイルは対象にしない。Orca W2-28）。
 	 */
 	stage?: { readonly count: number; readonly busy: boolean; readonly onPress: () => void };
+	/** 上の欄をたたんでいる（チップと進み具合は出さず、「確認済みをステージ」だけを残す。進み具合は見出しの下へ移る）。 */
+	compact?: boolean;
 }) {
+	if (compact && stage === undefined) {
+		return null;
+	}
 	return (
 		<View style={styles.summary}>
-			<View style={styles.progress}>
-				<Text style={styles.progressText}>{`${reviewed}/${total} 確認済み${synced ? ' · PC と同期' : ''}`}</Text>
-				{position !== undefined ? <Text style={styles.progressText}>{`${position.index + 1} / ${position.count} 件目`}</Text> : null}
-			</View>
-			<View style={styles.chips}>
-				{REVIEW_FILTERS.map(item => {
-					const on = item.key === filter;
-					return (
-						<Pressable
-							key={item.key}
-							onPress={() => { if (!on) { haptic('tick'); onFilter(item.key); } }}
-							hitSlop={hitSlopToMinimum(CHIP_HEIGHT)}
-							style={[styles.chip, on ? styles.chipOn : undefined]}
-							accessibilityRole="button"
-							accessibilityState={{ selected: on }}
-						>
-							<Text style={[styles.chipText, on ? styles.chipTextOn : undefined]}>{item.label}</Text>
-						</Pressable>
-					);
-				})}
-			</View>
+			{compact ? null : <View style={styles.summaryRow}>
+				<View style={styles.chips}>
+					{REVIEW_FILTERS.map(item => {
+						const on = item.key === filter;
+						return (
+							<Pressable
+								key={item.key}
+								onPress={() => { if (!on) { haptic('tick'); onFilter(item.key); } }}
+								hitSlop={hitSlopToMinimum(CHIP_HEIGHT)}
+								style={[styles.chip, on ? styles.chipOn : undefined]}
+								accessibilityRole="button"
+								accessibilityState={{ selected: on }}
+							>
+								<Text style={[styles.chipText, on ? styles.chipTextOn : undefined]}>{item.label}</Text>
+							</Pressable>
+						);
+					})}
+				</View>
+				<View style={styles.progress} accessible accessibilityLabel={[`${reviewed}/${total} 確認済み`, synced ? 'PC と同期' : undefined, position !== undefined ? `${position.index + 1} / ${position.count} 件目` : undefined].filter(Boolean).join('、')}>
+					{synced ? <Icon icon={CloudCheck} size={iconSize.sm} color={colors.textMuted} /> : null}
+					<Text style={styles.progressText} numberOfLines={1}>
+						{[`${reviewed}/${total} 確認済み`, position !== undefined ? `${position.index + 1}/${position.count} 件目` : undefined].filter(Boolean).join(' · ')}
+					</Text>
+				</View>
+			</View>}
 			{stage !== undefined ? (
 				<Pressable
 					onPress={() => { haptic('commit'); stage.onPress(); }}
 					disabled={stage.busy}
 					hitSlop={hitSlopToMinimum(CHIP_HEIGHT)}
-					style={({ pressed }) => [styles.stage, pressed || stage.busy ? styles.pressed : undefined]}
+					style={({ pressed }) => [styles.stage, compact ? undefined : styles.stageBelowRow, pressed || stage.busy ? styles.pressed : undefined]}
 					accessibilityRole="button"
 					accessibilityLabel={`確認済みの ${stage.count} 件をステージ`}
 				>
@@ -82,7 +95,7 @@ export function ReviewSummary({ reviewed, total, synced, position, filter, onFil
 }
 
 /** いま見ているファイル（状態の札・パス・増減・確認済みの印）。 */
-export function ReviewFileSummary({ entry, path, stats, state, stage, menu }: {
+export function ReviewFileSummary({ entry, path, stats, state, stage, menu, compact = false }: {
 	entry: ScmEntry | undefined;
 	path: string;
 	stats: { readonly add: number; readonly del: number } | undefined;
@@ -92,6 +105,8 @@ export function ReviewFileSummary({ entry, path, stats, state, stage, menu }: {
 	stage?: { readonly busy: boolean; readonly disabled: boolean; readonly onPress: () => void };
 	/** 見出しのパスの長押しのメニュー（名前・相対パス・絶対パスのコピー、ファイルを開く、共有。`buildFileMenu`）。 */
 	menu?: ContextMenuSpec;
+	/** 上の欄をたたんでいる（パスを 1 行にし、長いときは頭を省く）。 */
+	compact?: boolean;
 }) {
 	const menuSheet = useContextMenuSheet();
 	const parts = [
@@ -106,7 +121,7 @@ export function ReviewFileSummary({ entry, path, stats, state, stage, menu }: {
 			{/* 見出しのパスを長押しでメニュー（ネイティブのメニューが無いビルドではシート）。menu が無くても同じ形で包む */}
 			<ContextMenu menu={menu} style={styles.fileSummaryCol}>
 				<Pressable onLongPress={menuSheet.longPress(menu)} disabled={menu === undefined} accessibilityHint={menu !== undefined ? '長押しでパスのメニューを開きます' : undefined}>
-					<Text style={styles.fileSummaryPath} numberOfLines={2}>{path}</Text>
+					<Text style={styles.fileSummaryPath} numberOfLines={compact ? 1 : 2} ellipsizeMode={compact ? 'head' : 'tail'}>{path}</Text>
 					{parts.length > 0 ? <Text style={styles.fileSummarySub} numberOfLines={1}>{parts.join(' · ')}</Text> : null}
 				</Pressable>
 			</ContextMenu>
@@ -123,39 +138,70 @@ export function ReviewFileSummary({ entry, path, stats, state, stage, menu }: {
  * `onLongPressRow` を渡すと、削除行と見出し以外の行を長押しでメモを書ける。
  * `path` を渡すと、長押しで先に「この行にメモを書く」「この行をコピー」「パス:行番号をコピー」の操作を出す
  * （Q548 案 A・Q549 U6 案 A。削除した行はコピーだけ）。ネイティブのメニューが無いビルドではアプリのシートで出す。
+ *
+ * `wrap` を false にすると長い行を折り返さず、横にスクロールして読む（すべての行を最長の行の幅にそろえ、追加・削除の地を
+ * 途切れさせない）。メモの吹き出しは表示の幅のまま置く。
+ *
+ * 横の ScrollView は横にスクロールするときだけ挟む。挟んだままだと中の文字が折り返さなくなる（2026-12-18 シミュレータで確認）。
+ * 切り替えは利用者の操作で、幅では変えないので、木の形の決まり（幅で再マウントしない）には触れない。
  */
-export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote }: {
+export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap = true }: {
 	rows: readonly DiffRow[];
 	/** 差分のファイルの相対パス（メニューの「パス:行番号をコピー」に使う）。 */
 	path?: string;
 	notes?: PlacedNotes;
 	onLongPressRow?: (row: DiffRow & { newNo: number }) => void;
 	onPressNote?: (note: ReviewNote) => void;
+	/** 長い行を折り返す（既定）。false なら横にスクロールする。 */
+	wrap?: boolean;
 }) {
 	const items: readonly DiffLineItem[] = notes?.items ?? rows.map((row, index) => ({ kind: 'row' as const, row, index }));
 	const menuSheet = useContextMenuSheet();
+	const [viewport, setViewport] = useState(0);
+	const scrolling = !wrap && viewport > 0;
+	const contentWidth = useMemo(() => scrolling ? diffScrollWidth(rows, { columnWidth: DIFF_COLUMN_WIDTH, gutter: DIFF_GUTTER, viewport }) : undefined, [scrolling, rows, viewport]);
+	// 吹き出しは横にスクロールしても表示の幅に収める（中身の幅に伸ばすと右端が画面の外へ出る）
+	const noteStyle = scrolling ? { width: viewport } : undefined;
+	const list = (
+		<FlatList
+			data={items}
+			keyExtractor={item => item.kind === 'row' ? String(item.index) : `note-${item.note.id}`}
+			style={contentWidth !== undefined ? { width: contentWidth } : styles.linesFill}
+			showsVerticalScrollIndicator={!scrolling}
+			contentContainerStyle={styles.linesContent}
+			initialNumToRender={60}
+			maxToRenderPerBatch={80}
+			windowSize={15}
+			ListHeaderComponent={notes !== undefined && onPressNote !== undefined ? <View style={noteStyle}><StaleNotes notes={notes.stale} onPress={onPressNote} /></View> : null}
+			renderItem={({ item }) => item.kind === 'row'
+				? <DiffLine row={item.row} path={path} onLongPress={onLongPressRow} sheetLongPress={menuSheet.longPress} scrolling={scrolling} />
+				: <View style={noteStyle}><NoteBubble note={item.note} onPress={note => onPressNote?.(note)} /></View>}
+		/>
+	);
 	return (
 		<>
 			{menuSheet.sheet}
-			<FlatList
-				data={items}
-				keyExtractor={item => item.kind === 'row' ? String(item.index) : `note-${item.note.id}`}
-				style={styles.lines}
-				contentContainerStyle={styles.linesContent}
-				initialNumToRender={60}
-				maxToRenderPerBatch={80}
-				windowSize={15}
-				ListHeaderComponent={notes !== undefined && onPressNote !== undefined ? <StaleNotes notes={notes.stale} onPress={onPressNote} /> : null}
-				renderItem={({ item }) => item.kind === 'row'
-					? <DiffLine row={item.row} path={path} onLongPress={onLongPressRow} sheetLongPress={menuSheet.longPress} />
-					: <NoteBubble note={item.note} onPress={note => onPressNote?.(note)} />}
-			/>
+			<View style={styles.lines} onLayout={event => setViewport(event.nativeEvent.layout.width)}>
+				{wrap ? list : (
+					<ScrollView
+						horizontal
+						scrollsToTop={false}
+						directionalLockEnabled
+						bounces={false}
+						contentContainerStyle={styles.linesFrame}
+					>
+						{list}
+					</ScrollView>
+				)}
+			</View>
 		</>
 	);
 }
 
-function DiffLine({ row, path, onLongPress, sheetLongPress }: {
+function DiffLine({ row, path, onLongPress, sheetLongPress, scrolling }: {
 	row: DiffRow;
+	/** 横にスクロールしている（本文を行の幅いっぱいに伸ばさず、文字の幅だけにする。行の地は行の View が描く）。 */
+	scrolling: boolean;
 	path: string | undefined;
 	onLongPress?: (row: DiffRow & { newNo: number }) => void;
 	sheetLongPress: (menu: ContextMenuSpec | undefined) => (() => void) | undefined;
@@ -165,7 +211,7 @@ function DiffLine({ row, path, onLongPress, sheetLongPress }: {
 		<>
 			<Text style={styles.lineNo}>{number !== undefined ? String(number) : ''}</Text>
 			<Text style={styles.lineSign}>{diffSign(row)}</Text>
-			<Text style={[styles.lineText, row.kind === 'hunk' ? styles.lineHunk : undefined]}>{row.text.length > 0 ? row.text : ' '}</Text>
+			<Text style={[styles.lineText, scrolling ? styles.lineTextNoWrap : undefined, row.kind === 'hunk' ? styles.lineHunk : undefined]}>{row.text.length > 0 ? row.text : ' '}</Text>
 		</>
 	);
 	const lineStyle = [styles.line, row.kind === 'add' ? styles.lineAdd : row.kind === 'del' ? styles.lineDel : undefined];
@@ -319,24 +365,36 @@ export function ReviewFileList({ entries, marks, noteCounts, currentPath, onPick
 }
 
 /** 絞り込みのチップの高さ（pt。モックの `.chip`）。当たり判定は 44 に広げる。 */
-const CHIP_HEIGHT = 34;
+const CHIP_HEIGHT = 30;
 /** 差分の行番号の列の幅と、記号の列の幅（pt。モックの `.dln` `.dlp`）。 */
 const LINE_NO_WIDTH = 40;
 const LINE_SIGN_WIDTH = 12;
 const LINE_HEIGHT = 17;
+/** 等幅の字（`type.meta` = 12pt）の 1 桁の幅（pt）。Menlo・SF Mono の 0.6em に少し余裕を足す。 */
+const DIFF_COLUMN_WIDTH = 7.4;
+/** 行の本文の左右にある固定の幅（行の左右の余白・行番号・記号・その間の隙間、pt）。 */
+const DIFF_GUTTER = space.xs * 4 + LINE_NO_WIDTH + LINE_SIGN_WIDTH + space.sm;
 
 const styles = StyleSheet.create({
 	summary: {
 		paddingHorizontal: space.lg,
-		paddingTop: space.sm,
-		paddingBottom: space.sm,
+		paddingVertical: space.sm,
 		borderBottomWidth: StyleSheet.hairlineWidth,
 		borderBottomColor: colors.border,
 	},
+	summaryRow: {
+		flexDirection: 'row',
+		flexWrap: 'wrap',
+		alignItems: 'center',
+		justifyContent: 'space-between',
+		columnGap: space.md,
+		rowGap: space.xs,
+	},
 	progress: {
 		flexDirection: 'row',
-		justifyContent: 'space-between',
-		gap: space.md,
+		alignItems: 'center',
+		gap: space.xs,
+		flexShrink: 1,
 	},
 	progressText: {
 		fontSize: type.meta,
@@ -346,8 +404,6 @@ const styles = StyleSheet.create({
 	chips: {
 		flexDirection: 'row',
 		gap: space.sm,
-		paddingTop: space.md,
-		paddingBottom: space.xs,
 	},
 	chip: {
 		minHeight: CHIP_HEIGHT,
@@ -377,10 +433,12 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		alignSelf: 'flex-start',
 		gap: space.xs,
-		marginTop: space.sm,
 		paddingHorizontal: space.md,
 		borderRadius: radius.button,
 		backgroundColor: colors.raised,
+	},
+	stageBelowRow: {
+		marginTop: space.sm,
 	},
 	stageText: {
 		fontSize: type.meta,
@@ -392,8 +450,7 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		gap: space.sm,
 		paddingHorizontal: space.lg,
-		paddingTop: space.md,
-		paddingBottom: space.sm,
+		paddingVertical: space.sm,
 		borderBottomWidth: StyleSheet.hairlineWidth,
 		borderBottomColor: colors.border,
 	},
@@ -424,6 +481,13 @@ const styles = StyleSheet.create({
 	lines: {
 		flex: 1,
 		backgroundColor: colors.bg,
+	},
+	/** 横のスクロールの中身。折り返すときは表示の幅いっぱいにする。 */
+	linesFrame: {
+		flexGrow: 1,
+	},
+	linesFill: {
+		flex: 1,
 	},
 	linesContent: {
 		paddingTop: space.md,
@@ -463,6 +527,10 @@ const styles = StyleSheet.create({
 		fontSize: type.meta,
 		lineHeight: LINE_HEIGHT,
 		color: colors.text,
+	},
+	lineTextNoWrap: {
+		flex: 0,
+		flexShrink: 1,
 	},
 	lineHunk: {
 		color: colors.textMuted,

@@ -4,7 +4,7 @@ import { viewerKindOf } from './fileViewerModel.js';
 import type { ScmEntry } from './scmModel.js';
 
 /**
- * 差分の画面の見方（「表示・差分・Raw」）の決まり。React に依存しない純関数で、`reviewViewModes.test.ts` で固定している。
+ * 差分の画面の見方（「プレビュー・差分・ソース」。内部の名前は render・diff・raw）の決まり。React に依存しない純関数で、`reviewViewModes.test.ts` で固定している。
  *
  *  - 表示（render）: 変更後の中身をファイルビューアと同じ部品で描く（削除したファイルは変更前）
  *  - 差分（diff）: 変更前と変更後を比べる。画像は並べ、Excel は PC の `xlsxDiff`、Word は PC の Word 差分、
@@ -21,7 +21,7 @@ import type { ScmEntry } from './scmModel.js';
  */
 export type ReviewViewMode = 'render' | 'diff' | 'raw';
 
-export const REVIEW_VIEW_LABELS: Readonly<Record<ReviewViewMode, string>> = { render: '表示', diff: '差分', raw: 'Raw' };
+export const REVIEW_VIEW_LABELS: Readonly<Record<ReviewViewMode, string>> = { render: 'プレビュー', diff: '差分', raw: 'ソース' };
 
 /** 見方を決める種類。 */
 export type ReviewContentKind = 'markdown' | 'html' | 'image' | 'spreadsheet' | 'docx' | 'text';

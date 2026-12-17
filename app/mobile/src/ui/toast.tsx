@@ -1,16 +1,18 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../appState.js';
 import { useAppLocked } from '../appLock.js';
 import { useParaToast, type ParaToast } from '../paraToast.js';
 import { useStableInsets } from '../hooks/useStableInsets.js';
 import { haptic } from '../haptics.js';
-import { colors, HIT_SIZE, radius, space, type } from '../theme.js';
+import { alpha, colors, HIT_SIZE, radius, space, type, withAlpha } from '../theme.js';
 import { useThemeColors } from './themeColorsStore.js';
 import { toastPlacement, useToastAnchor } from './toastAnchor.js';
+import { toastToneColor } from './toastTone.js';
 
 /**
  * 一時的なお知らせ（モックの `.toast`）。画面の下寄りに浮かぶ小さな札で、数秒で消える。
@@ -22,12 +24,18 @@ import { toastPlacement, useToastAnchor } from './toastAnchor.js';
  * ```ts
  * useParaToast.getState().show({ key: 'copied', text: 'コピーしました', icon: 'copy-outline', tone: 'done' }, 1_900);
  * ```
- * （`icon` / `tone` は旧来のストアの形に合わせて渡すが、Orca の札はアイコンを出さない）
+ * `tone` の色（`toastTone.ts`）で左のアイコンと縁を描き分ける。面は染めない。`spinner` のときはアイコンの代わりに回る輪を出す。
  */
 export function Toast({ toast, onAction }: { toast: ParaToast; onAction?: () => void }) {
 	const theme = useThemeColors();
+	const toneColor = toastToneColor(toast.tone, theme.accent);
 	return (
-		<View style={styles.toast}>
+		<View style={[styles.toast, toast.tone !== 'info' ? { borderColor: withAlpha(toneColor, alpha.line) ?? toneColor } : null]}>
+			<View style={styles.iconCol}>
+				{toast.spinner === true
+					? <ActivityIndicator size="small" color={toneColor} />
+					: <Ionicons name={toast.icon} size={18} color={toneColor} />}
+			</View>
 			<View style={styles.textCol}>
 				<Text style={styles.text} numberOfLines={2} accessibilityLiveRegion="polite">{toast.text}</Text>
 				{toast.sub !== undefined && toast.sub.length > 0 ? <Text style={styles.sub} numberOfLines={1}>{toast.sub}</Text> : null}
@@ -180,6 +188,12 @@ const styles = StyleSheet.create({
 		shadowOpacity: 0.2,
 		shadowRadius: 10,
 		elevation: 6,
+	},
+	/** 左のアイコン（種別の色）。2 行の札では 2 行の真ん中に置く。 */
+	iconCol: {
+		width: 20,
+		alignItems: 'center',
+		justifyContent: 'center',
 	},
 	textCol: {
 		flexShrink: 1,
