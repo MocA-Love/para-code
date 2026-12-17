@@ -88,9 +88,8 @@ function localCrashpadFolder(): string {
 	return join(keepFolder(), PARADIS_LOCAL_CRASHPAD_SUBFOLDER);
 }
 
-/** 控え専用の Crashpad のフォルダの中で、dump が置かれる場所。 */
-function crashpadDumpFolders(): string[] {
-	const crashpad = localCrashpadFolder();
+/** Crashpad のフォルダの中で、dump が置かれる場所。 */
+function crashpadDumpFolders(crashpad: string): string[] {
 	// Windows は reports、それ以外は completed と pending（送らない設定では pending に残ることがある）
 	return process.platform === 'win32' ? [join(crashpad, 'reports')] : [join(crashpad, 'completed'), join(crashpad, 'pending')];
 }
@@ -99,9 +98,9 @@ function crashpadDumpFolders(): string[] {
  * 控え専用の Crashpad のフォルダから、落ちた時刻の新しい順に控えへ移す。名前の付け替えで移すので、
  * 落ちた時刻（mtime）が残り、同時に起動した 2 つ目のプロセスと同じ dump を二重に控えることもない。
  */
-async function moveCrashpadDumps(): Promise<void> {
+async function moveCrashpadDumps(crashpadFolders: readonly string[]): Promise<void> {
 	const found: { readonly path: string; readonly name: string; readonly size: number; readonly mtimeMs: number }[] = [];
-	for (const folder of crashpadDumpFolders()) {
+	for (const folder of crashpadFolders.flatMap(crashpadDumpFolders)) {
 		for (const name of await fsPromises.readdir(folder).catch(() => [] as string[])) {
 			if (!name.endsWith('.dmp')) {
 				continue;
@@ -135,7 +134,9 @@ async function moveCrashpadDumps(): Promise<void> {
  * 前に落ちたときの dump を控えへ移す。`uploadToServer: false` なので網には出ない。
  */
 export function paradisStartLocalOnlyCrashReporter(productName: string | undefined, companyName: string): void {
-	// Crashpad の既定の場所（Sentry が読む場所）へは書かせない
+	// Crashpad の既定の場所は Sentry が読む。送らない設定の間はそこへ書かせず、そこに残っている分
+	// （Sentry が動いていた起動でテレメトリをオフにした後に落ちた分など）も控えへ移して、後で送られないようにする
+	const sentryCrashpad = app.getPath('crashDumps');
 	app.setPath('crashDumps', localCrashpadFolder());
 	crashReporter.start({
 		productName,
@@ -147,5 +148,13 @@ export function paradisStartLocalOnlyCrashReporter(productName: string | undefin
 		// これまでと同じく、macOS の標準のクラッシュレポート（.ips）も出す
 		ignoreSystemCrashHandler: false,
 	});
-	void app.whenReady().then(() => enqueue(moveCrashpadDumps));
+	void app.whenReady().then(() => enqueue(() => moveCrashpadDumps([localCrashpadFolder(), sentryCrashpad])));
+}
+
+/**
+ * Sentry が動く起動で呼ぶ。送らない設定の間に控え専用の Crashpad のフォルダへ書かれ、まだ移していない dump を
+ * 控えへ移す（そのままだと件数・大きさ・期間の上限の外に残る）。Sentry はこのフォルダを読まない。
+ */
+export function paradisMoveLocalOnlyCrashpadDumps(): void {
+	void app.whenReady().then(() => enqueue(() => moveCrashpadDumps([localCrashpadFolder()])));
 }

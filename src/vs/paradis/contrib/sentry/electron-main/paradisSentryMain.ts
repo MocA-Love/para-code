@@ -22,7 +22,7 @@ import { createParadisGatedTransport, IParadisSentryGateRecord, IParadisSentryTr
 import { configureParadisDiagnosticEventSink, configureParadisDiagnosticReporter, configureParadisDiagnosticTagSetter, configureParadisUsageSpanSender, ParadisDiagnosticSeverity, paradisDedupeFingerprint, paradisSafeErrorExtra, paradisSafeErrorTags, toParadisSentrySafeError } from '../common/paradisSentryDiagnostics.js';
 import { paradisPrepareSentryBreadcrumb, paradisPrepareSentryEvent, paradisPrepareSentryTransaction } from '../common/paradisSentryEvent.js';
 import { registerParadisProcessGoneDiagnostics } from './paradisProcessGoneDiagnostics.js';
-import { paradisKeepSentryMinidump } from './paradisLocalMinidumpsMain.js';
+import { paradisKeepSentryMinidump, paradisMoveLocalOnlyCrashpadDumps } from './paradisLocalMinidumpsMain.js';
 
 // src/mainImpl.ts may import only this file from electron-main, so the local-only crash reporter is re-exported here.
 export { paradisStartLocalOnlyCrashReporter } from './paradisLocalMinidumpsMain.js';
@@ -193,6 +193,7 @@ export function initializeParadisSentryMain(product: Pick<IProductConfiguration,
 			beforeSendTransaction: event => paradisPrepareSentryTransaction(event, 'main'),
 		});
 		initialized = true;
+		paradisMoveLocalOnlyCrashpadDumps();
 
 		Sentry.setTags({
 			'para.scope': 'unknown',
