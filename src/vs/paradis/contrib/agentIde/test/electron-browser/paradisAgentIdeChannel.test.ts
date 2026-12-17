@@ -52,6 +52,12 @@ const WORKTREE_KEY = `worktree:${WORKTREE.uri.toString()}`;
 const OTHER_REPOSITORY = { id: 'repo-2', name: 'other', uri: URI.file('/other') };
 const OTHER_WORKTREE = { repositoryId: 'repo-2', name: 'review', uri: URI.file('/other-worktrees/review') };
 const OTHER_WORKTREE_KEY = `worktree:${OTHER_WORKTREE.uri.toString()}`;
+/** フォルダーも git の登録も無くなったワークツリー（一覧に印で残っている）。 */
+const GONE_WORKTREE = { repositoryId: 'repo-1', name: 'gone', uri: URI.file('/repo-worktrees/gone'), missing: true, stale: true };
+const GONE_WORKTREE_KEY = `worktree:${GONE_WORKTREE.uri.toString()}`;
+/** フォルダーが見えないが、外付けのボリュームが外れているだけかもしれないワークツリー（stale ではない）。 */
+const UNSURE_WORKTREE = { repositoryId: 'repo-1', name: 'unsure', uri: URI.file('/repo-worktrees/unsure'), missing: true };
+const UNSURE_WORKTREE_KEY = `worktree:${UNSURE_WORKTREE.uri.toString()}`;
 const NEW_WORKTREE_URI = URI.file('/repo-worktrees/child');
 const NEW_WORKTREE_KEY = `worktree:${NEW_WORKTREE_URI.toString()}`;
 
@@ -83,7 +89,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[] } = {}) {
+	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -123,7 +129,10 @@ suite('ParadisAgentIdeChannel', () => {
 		// もう 1 つのリポジトリと、その中身だけを持つセクション（範囲の外の相手）
 		const repositories: IParadisWorkspaceRepository[] = options.otherRepository ? [REPOSITORY, OTHER_REPOSITORY] : [REPOSITORY];
 		const added: string[] = [];
-		const worktreesOf = (repositoryId: string) => repositoryId === REPOSITORY.id ? [WORKTREE] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE] : [];
+		let goneWorktrees: IParadisWorktree[] = options.goneWorktrees ? [GONE_WORKTREE, UNSURE_WORKTREE] : [];
+		const removedFromList: string[] = [];
+		const dialogs: string[] = [];
+		const worktreesOf = (repositoryId: string): IParadisWorktree[] => repositoryId === REPOSITORY.id ? [WORKTREE, ...goneWorktrees] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE] : [];
 		let projectSections = options.otherRepository ? [{ id: 'project-2', name: 'Other' }] : [];
 		let spaceSections = options.otherRepository ? [{ id: 'inside-2', name: 'Review', repositoryId: OTHER_REPOSITORY.id }] : [];
 		const repositoryMember = new Map<string, string>(options.otherRepository ? [[OTHER_REPOSITORY.id, 'project-2']] : []);
@@ -171,7 +180,15 @@ suite('ParadisAgentIdeChannel', () => {
 					return repository;
 				},
 			}),
-			upcastPartial<IParadisWorktreeService>({ getWorktrees: worktreesOf }),
+			upcastPartial<IParadisWorktreeService>({
+				getWorktrees: worktreesOf,
+				isWorktreeListComplete: () => true,
+				removeKnownWorktree: async (worktree: IParadisWorktree) => {
+					removedFromList.push(worktree.name);
+					goneWorktrees = goneWorktrees.filter(candidate => candidate.name !== worktree.name);
+					return true;
+				},
+			}),
 			upcastPartial<IParadisAgentStatusStore>({
 				getInstanceStatus: (instanceId: number) => terminals.find(terminal => terminal.instanceId === instanceId)?.status,
 				isAgentInstance: () => false,
@@ -213,8 +230,13 @@ suite('ParadisAgentIdeChannel', () => {
 				moveSpaceToSection: (worktree: IParadisWorktree, sectionId: string | undefined) => { setMember(worktreeMember, worktree.uri.toString(), sectionId); },
 				removeSection: (_repositoryId: string, sectionId: string) => { spaceSections = spaceSections.filter(section => section.id !== sectionId); },
 			}),
-			upcastPartial<IParadisDialogService>({}),
-			upcastPartial<IHostService>({}),
+			upcastPartial<IParadisDialogService>({
+				confirm: async (confirmation: { message: string }) => {
+					dialogs.push(confirmation.message);
+					return { confirmed: options.confirm ?? true };
+				},
+			}),
+			upcastPartial<IHostService>({ hasFocus: true }),
 			upcastPartial<IFileService>({
 				stat: async (resource: URI) => {
 					const kind = FILES.get(resource.path);
@@ -239,7 +261,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -497,6 +519,42 @@ suite('ParadisAgentIdeChannel', () => {
 			(await channel.run(caller.token, { op: 'removeSpace', space: WORKTREE_KEY })).ok,
 			commands.length,
 		], [false, NEW_WORKTREE_KEY, 'ok', false, false, 0]);
+	});
+
+	test('remove_space: a worktree whose folder and git worktree are gone is listed and can be removed from the list by any agent after the user agrees', async () => {
+		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+		const agreed = setup({ goneWorktrees: true });
+		const listed = await agreed.channel.run(agreed.caller.token, { op: 'listSpaces' });
+		const requested = await agreed.channel.run(agreed.caller.token, { op: 'removeSpace', space: GONE_WORKTREE_KEY });
+		await settle();
+		const declined = setup({ goneWorktrees: true, confirm: false });
+		await declined.channel.run(declined.caller.token, { op: 'removeSpace', space: GONE_WORKTREE_KEY });
+		await settle();
+		const otherRepository = setup({ goneWorktrees: true, otherRepository: true });
+		const outsider = otherRepository.add(30, OTHER_WORKTREE_KEY);
+		assert.deepStrictEqual({
+			missingSpaces: listed.ok ? (listed.data as { missing_spaces?: unknown }).missing_spaces : undefined,
+			spaces: listed.ok ? (listed.data as { spaces: { space: string }[] }).spaces.map(space => space.space) : undefined,
+			requested: requested.ok,
+			dialogs: agreed.dialogs,
+			removed: agreed.removedFromList,
+			commands: agreed.commands.length,
+			declinedRemoved: declined.removedFromList,
+			// 外付けのボリュームが外れているだけかもしれない行は、作った人でなければ断る
+			unsure: outcome(await agreed.channel.run(agreed.caller.token, { op: 'removeSpace', space: UNSURE_WORKTREE_KEY })),
+			// 範囲の設定が「同じスペースだけ」なら、ほかのリポジトリのエージェントは外せない
+			outsider: outcome(await otherRepository.channel.run(outsider.token, { op: 'removeSpace', space: GONE_WORKTREE_KEY })).startsWith('That space belongs to a repository other than'),
+		}, {
+			missingSpaces: [{ space: GONE_WORKTREE_KEY, name: 'gone', path: GONE_WORKTREE.uri.fsPath, repository: REPOSITORY.id, folder_missing: true }],
+			spaces: [REPOSITORY.id, WORKTREE_KEY],
+			requested: true,
+			dialogs: ['見つからないワークツリー「gone」を一覧から外しますか？'],
+			removed: ['gone'],
+			commands: 0,
+			declinedRemoved: [],
+			unsure: 'You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.',
+			outsider: true,
+		});
 	});
 
 	test('list_spaces gives every space the path of its folder', async () => {

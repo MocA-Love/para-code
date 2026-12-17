@@ -91,6 +91,7 @@ import {
 } from '../common/paradisAgentIde.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
+import { ParadisAgentIdeStaleSpaces } from '../browser/paradisAgentIdeStaleSpaces.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
@@ -174,6 +175,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	private _pendingRemoval = false;
 	/** 「スペース」の一覧のセクションの道具。 */
 	private readonly _sections: ParadisAgentIdeSections;
+	/** フォルダーも git の登録も無くなったワークツリーのスペース（remove_space で一覧から外せる）。 */
+	private readonly _staleSpaces: ParadisAgentIdeStaleSpaces;
 
 	constructor(
 		@IParadisPaneTokenService private readonly paneTokenService: IParadisPaneTokenService,
@@ -204,6 +207,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	) {
 		super();
 		this._sections = new ParadisAgentIdeSections(workspaceSwitchService, worktreeService, sectionsService, spaceSectionsService, dialogService, hostService, logService);
+		this._staleSpaces = new ParadisAgentIdeStaleSpaces(() => workspaceSwitchService.repositories, worktreeService, dialogService, hostService, logService);
 		this._loadLedger();
 		// 再読み込みの直後は、前のセッションで作ったターミナルがまだ一覧に戻っていない（常駐から再接続する）。
 		// 端末の接続（SSH の再接続を含む）が済んでから、さらに少し待って、もう居ないものを台帳から掃除する
@@ -634,8 +638,16 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			...(entry.space === active ? { on_screen: true } : {}),
 			...(created?.spaces.has(entry.space) ? { created_by_you: true } : {}),
 		}));
+		// フォルダーも git の登録も無くなったワークツリー。切り替え先にはならないので spaces とは分け、remove_space で外せることを示す
+		const missingSpaces = this._staleSpaces.list().map(stale => ({
+			space: stale.space,
+			name: stale.worktree.name,
+			path: paradisAgentIdeSpacePath(stale.worktree.uri),
+			repository: stale.repository.id,
+			folder_missing: true,
+		}));
 		const agents = this.modelCatalogService.getAgentTemplates().map(agent => this._describeAgent(agent));
-		return { ok: true, data: { spaces, sections: this._sections.list(), agents } };
+		return { ok: true, data: { spaces, ...(missingSpaces.length > 0 ? { missing_spaces: missingSpaces } : {}), sections: this._sections.list(), agents } };
 	}
 
 	private _describeAgent(agent: IParadisAgentCommandTemplate): object {
@@ -1184,14 +1196,27 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	}
 
 	private _removeSpace(callerToken: string, space: string): ParadisAgentIdeResult {
+		// フォルダーも git の登録も無くなったスペースは、作った人に関係なく一覧から外す依頼を受ける（利用者の確認を通す）
+		const stale = this._staleSpaces.find(space);
+		if (stale) {
+			const caller = this._caller(callerToken);
+			if (!caller) {
+				return fail(CALLER_UNKNOWN);
+			}
+			// 呼び出し元が、その無くなったスペースのターミナル自身のこともある（一覧の spaces には載らない）
+			const scope: ParadisAgentIdeSectionScope = this._windowScope()
+				? 'window'
+				: { repository: this._callerRepository(caller) ?? this._staleSpaces.find(caller.space ?? '')?.repository.id, createdSpaces: this._createdBy(callerToken)?.spaces ?? new Set() };
+			return this._staleSpaces.requestRemoval(stale, this._describeCaller(callerToken), scope, this._pendingRemoval);
+		}
 		if (!this._createdBy(callerToken)?.spaces.has(space)) {
-			return fail('You can only ask to remove spaces that you created with create_space.');
+			return fail('You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.');
 		}
 		const entry = this._spaces().find(candidate => candidate.space === space);
 		if (!entry?.worktree) {
 			return fail(UNKNOWN_SPACE(space));
 		}
-		if (this._pendingRemoval) {
+		if (this._pendingRemoval || this._staleSpaces.pending) {
 			return fail('Para Code is already asking the user about another removal. Wait until they answer.');
 		}
 		// 削除は利用者の確認ダイアログを通す（エージェントからの依頼だと出し、未コミットの変更の強制削除も
