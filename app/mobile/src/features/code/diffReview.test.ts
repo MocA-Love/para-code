@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseUnifiedDiff } from '../../components/diffParser.js';
 import type { ReviewMarks } from './codeCache.js';
-import { canOpenWorkingFile, diffLineNumber, diffSign, diffSourceOf, diffStats, nextUnreviewed, parseReviewMarks, reviewQueue, reviewStageResult, reviewStageSkipNote, reviewStateOf, reviewedCount, shouldTryReviewStage, stageableEntries, stepReview } from './diffReview.js';
+import { DIFF_SCROLL_MAX_COLUMNS, canOpenWorkingFile, diffLineNumber, diffScrollWidth, diffTextColumns, diffSign, diffSourceOf, diffStats, nextUnreviewed, parseReviewMarks, reviewQueue, reviewStageResult, reviewStageSkipNote, reviewStateOf, reviewedCount, shouldTryReviewStage, stageableEntries, stepReview } from './diffReview.js';
 import { scmEntries, scmEntry } from './scmModel.js';
 
 const entries = scmEntries({
@@ -162,5 +162,23 @@ describe('reviewStageResult', () => {
 			note: '確認した後に変わっていた 1 件は確認し直してください。 接続が不安定で確かめられなかった 1 件はステージしていません。もう一度お試しください。 ほかの 1 件は、衝突しているなどの理由でステージしていません。',
 			none: undefined,
 		});
+	});
+});
+
+describe('diffScrollWidth', () => {
+	it('数える桁は全角 2・タブ 4・半角 1 で、中身の幅は最長の行に合わせ、表示の幅より狭くしない', () => {
+		const rows = [
+			{ kind: 'ctx' as const, text: 'abc' },
+			{ kind: 'add' as const, text: '\tあい' },
+			{ kind: 'del' as const, text: 'ｱｲ' },
+		];
+		expect([
+			diffTextColumns('abc'),
+			diffTextColumns('\tあい'),
+			diffTextColumns('ｱｲ'),
+			diffScrollWidth(rows, { columnWidth: 10, gutter: 60, viewport: 100 }),
+			diffScrollWidth(rows, { columnWidth: 10, gutter: 60, viewport: 400 }),
+			diffScrollWidth([{ kind: 'ctx', text: 'x'.repeat(DIFF_SCROLL_MAX_COLUMNS + 50) }], { columnWidth: 1, gutter: 0, viewport: 0 }),
+		]).toEqual([3, 8, 2, 140, 400, DIFF_SCROLL_MAX_COLUMNS]);
 	});
 });

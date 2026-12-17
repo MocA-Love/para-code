@@ -1,18 +1,25 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import React from 'react';
-import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Button } from './button.js';
-import { colors, space, type } from '../theme.js';
+import type { StyleProp, ViewStyle } from 'react-native';
+import type { Ionicons } from '@expo/vector-icons';
+import { CircleAlert, CircleCheck, CloudOff, FolderOpen, GitCommitHorizontal, Search } from 'lucide-react-native';
+import { EmptyState as UiEmptyState, type LucideIcon } from '../ui/index.js';
 
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
+/** 旧来の呼び出し（Ionicons の名前）を、新しい部品の lucide のアイコンへ読み替える。表に無い名前はアイコン無しで出す。 */
+const ICONS: Partial<Record<IoniconName, LucideIcon>> = {
+	'alert-circle-outline': CircleAlert,
+	'checkmark-circle-outline': CircleCheck,
+	'cloud-offline-outline': CloudOff,
+	'folder-open-outline': FolderOpen,
+	'git-commit-outline': GitCommitHorizontal,
+	'search-outline': Search,
+};
+
 /**
- * 空・読み込み失敗など「表示するものが無い」ときの表示。形を1つに決める。
- *
- * `message` には**なぜ空なのか**と、あれば**次に何をすればよいか**を書く
- * （「変更はありません」だけでなく、「PCとの接続が切れています」のように理由を分ける）。
+ * 旧来の呼び出し口（`icon` は Ionicons の名前、本文は `message`）。見た目は新しい {@link UiEmptyState}（`src/ui/emptyState.tsx`）
+ * そのもので、入口によって空の表示が変わらないようにしている。新しく使う画面は `src/ui/index.js` の `EmptyState` を直接使う。
  */
 export function EmptyState({ icon, title, message, action, style }: {
 	icon?: IoniconName;
@@ -21,19 +28,14 @@ export function EmptyState({ icon, title, message, action, style }: {
 	action?: { label: string; onPress: () => void };
 	style?: StyleProp<ViewStyle>;
 }) {
+	const glyph = icon !== undefined ? ICONS[icon] : undefined;
 	return (
-		<View style={[styles.wrap, style]}>
-			{icon !== undefined && <Ionicons name={icon} size={28} color={colors.textDim} />}
-			<Text style={styles.title}>{title}</Text>
-			{message !== undefined && <Text style={styles.message}>{message}</Text>}
-			{action !== undefined && <Button variant="secondary" size="sm" label={action.label} onPress={action.onPress} style={styles.action} />}
-		</View>
+		<UiEmptyState
+			title={title}
+			{...(glyph !== undefined ? { icon: glyph } : {})}
+			{...(message !== undefined ? { body: message } : {})}
+			{...(action !== undefined ? { action } : {})}
+			{...(style !== undefined ? { style } : {})}
+		/>
 	);
 }
-
-const styles = StyleSheet.create({
-	wrap: { alignItems: 'center', paddingVertical: space.xl, paddingHorizontal: space.lg, gap: 6 },
-	title: { color: colors.text, fontSize: type.body, fontWeight: '600', textAlign: 'center' },
-	message: { color: colors.textDim, fontSize: type.meta, lineHeight: 18, textAlign: 'center' },
-	action: { marginTop: 6 },
-});

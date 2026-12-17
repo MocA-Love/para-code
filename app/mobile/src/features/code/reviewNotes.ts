@@ -159,7 +159,7 @@ export function sendTargetStatusLabel(target: ReviewSendTarget): string {
 		case 'permission':
 			return '許可を待っています';
 		case 'question':
-			return '質問に答えを待っています';
+			return '質問への回答を待っています';
 		case 'review':
 			return '完了（入力を待っています）';
 		default:
