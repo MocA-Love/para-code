@@ -87,7 +87,7 @@ export function BranchCard({ branch, sync, counts, syncSummary, syncing, onSync,
 	);
 }
 
-const SYNC_LABELS: Record<ParadisMobileSyncOperation, string> = { fetch: 'フェッチ', pull: '取り込む', push: 'プッシュ' };
+const SYNC_LABELS: Record<ParadisMobileSyncOperation, string> = { fetch: 'フェッチ', pull: 'プル', push: 'プッシュ' };
 
 function prStateLabel(state: string): string {
 	return state === 'merged' ? 'マージ済み' : state === 'closed' ? 'クローズ' : state === 'draft' ? '下書き' : 'オープン';
@@ -325,7 +325,7 @@ export function HistoryList({ log, now, commitFiles, onExpand, onOpenWeb, absolu
 									style={({ pressed }) => [styles.historyRow, pressed ? styles.fileRowPressed : undefined]}
 									accessibilityRole="button"
 									accessibilityState={{ expanded: open }}
-									accessibilityLabel={`${commit.subject}、変わったファイル`}
+									accessibilityLabel={`${commit.subject}、変更されたファイル`}
 								>
 									<Icon icon={open ? ChevronDown : GitCommitHorizontal} size={iconSize.md} color={colors.textMuted} />
 									<View style={styles.fileCol}>
@@ -350,8 +350,8 @@ export function HistoryList({ log, now, commitFiles, onExpand, onOpenWeb, absolu
 						{open ? (
 							<View style={styles.commitFiles}>
 								{detail === undefined || (detail.files === undefined && detail.error === undefined) ? <ActivityIndicator size="small" color={colors.textDim} style={styles.commitFilesSpinner} /> : null}
-								{detail?.error !== undefined ? <Text style={styles.commitFilesError}>{`変わったファイルを読み込めませんでした: ${detail.error}`}</Text> : null}
-								{detail?.files !== undefined && detail.files.length === 0 ? <Text style={styles.historyMeta}>変わったファイルはありません</Text> : null}
+								{detail?.error !== undefined ? <Text style={styles.commitFilesError}>{`変更されたファイルを読み込めませんでした: ${detail.error}`}</Text> : null}
+								{detail?.files !== undefined && detail.files.length === 0 ? <Text style={styles.historyMeta}>変更されたファイルはありません</Text> : null}
 								{(detail?.files ?? []).map(file => {
 									const meta = scmChangeMeta(commitFileKind(file.status), file.status);
 									const fileMenu = buildCommitFileMenu({ path: file.path, ...(absolutePath !== undefined ? { absolute: absolutePath(file.path) } : {}) }, menuOps);

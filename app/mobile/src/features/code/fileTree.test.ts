@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { describe, expect, it } from 'vitest';
-import { ancestorPaths, baseName, dirState, flattenTree, formatSize, joinPath, needsLoad, parentPath, type DirCache } from './fileTree.js';
+import { TREE_MAX_INDENT_DEPTH, ancestorPaths, baseName, treeIndentDepth, dirState, flattenTree, formatSize, joinPath, needsLoad, parentPath, type DirCache } from './fileTree.js';
 import { CODE_LINE_WINDOW, buildCodeHtml, codeLineTotal, codeLines, codeLinesWindow, codePageStartOf, defaultViewerMode, filesTarget, parseFocusLine, resolveUnknownTarget, viewerBreadcrumb, viewerFetchOf, viewerKindOf, wantsHighlight } from './fileViewerModel.js';
 
 const cache: DirCache = {
@@ -48,6 +48,12 @@ describe('flattenTree', () => {
 	it('継承されたキーを読み込み済みのフォルダと取り違えない', () => {
 		expect(dirState({}, 'constructor')).toBeUndefined();
 		expect(needsLoad({}, 'constructor')).toBe(true);
+	});
+});
+
+describe('treeIndentDepth', () => {
+	it('字下げは上限の階層で止める', () => {
+		expect([0, 3, TREE_MAX_INDENT_DEPTH, TREE_MAX_INDENT_DEPTH + 4].map(treeIndentDepth)).toEqual([0, 3, TREE_MAX_INDENT_DEPTH, TREE_MAX_INDENT_DEPTH]);
 	});
 });
 

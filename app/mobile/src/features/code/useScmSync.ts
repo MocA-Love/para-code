@@ -35,7 +35,7 @@ export interface ScmSyncController {
 	readonly run: (operation: ParadisMobileSyncOperation) => Promise<string | undefined>;
 }
 
-const DONE: Record<ParadisMobileSyncOperation, string> = { push: 'プッシュしました', pull: '取り込みました', fetch: 'リモートの状態を読み直しました' };
+const DONE: Record<ParadisMobileSyncOperation, string> = { push: 'プッシュしました', pull: 'プルしました', fetch: 'リモートの状態を読み直しました' };
 
 export function useScmSync(space: CodeSpace): ScmSyncController {
 	const enabled = usePcCapability(PARADIS_MOBILE_SCM_SYNC_CAPABILITY);

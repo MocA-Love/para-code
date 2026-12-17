@@ -237,9 +237,17 @@ export default function ReviewScreen() {
 		}
 	};
 
+	/** メモを消す。確かめずに消し、すぐ後のお知らせの「元に戻す」で同じ行・同じ本文のメモを書き直せるようにする。 */
 	const deleteNote = async (note: ReviewNote) => {
 		if (await notes.remove([note.id])) {
 			setComposer(undefined);
+			useParaToast.getState().show({
+				key: `review-note-deleted:${note.id}`,
+				text: 'メモを削除しました',
+				icon: 'trash-outline',
+				tone: 'info',
+				action: { label: '元に戻す', onPress: () => void notes.add(note.path, note.line, note.lineText, note.body, newReviewNoteId()) },
+			}, 5_000);
 		}
 	};
 
@@ -403,6 +411,7 @@ export default function ReviewScreen() {
 									onLongPressRow={notes.enabled ? row => openComposer({ mode: 'add', path, ...noteAnchorOf(row), noteId: newReviewNoteId() }) : undefined}
 									onPressNote={note => openComposer({ mode: 'edit', note })}
 									wrap={wrapLines}
+									noteHint={notes.enabled && notes.notes.length === 0}
 								/>
 							) : (
 								<View style={styles.body} onLayout={event => setBodyWidth(event.nativeEvent.layout.width)}>
@@ -469,7 +478,7 @@ function showStageFailure(text: string): void {
 }
 
 /** 差分の本文（読み込み中・切断・失敗・差分なし・表計算の差分・テキストの差分）。 */
-function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPressNote, wrap }: {
+function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPressNote, wrap, noteHint }: {
 	diff: DiffContent;
 	/** 差分のファイル（行の長押しのメニューの「パス:行番号をコピー」）。 */
 	path: string;
@@ -479,6 +488,8 @@ function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPres
 	onLongPressRow: ((row: DiffRow & { newNo: number }) => void) | undefined;
 	onPressNote: (note: ReviewNote) => void;
 	wrap: boolean;
+	/** 差分の上に「長押しでメモ」の案内を出す（メモをまだ 1 件も書いていないときだけ）。 */
+	noteHint: boolean;
 }) {
 	const revival = useWebViewRevival();
 	if (diff.error !== undefined) {
@@ -514,7 +525,14 @@ function DiffBody({ diff, path, rows, unavailable, notes, onLongPressRow, onPres
 			</ScrollView>
 		);
 	}
-	const lines = <DiffLines rows={rows} path={path} wrap={wrap} {...(notes !== undefined ? { notes, onPressNote } : {})} {...(onLongPressRow !== undefined ? { onLongPressRow } : {})} />;
+	const diffLines = <DiffLines rows={rows} path={path} wrap={wrap} {...(notes !== undefined ? { notes, onPressNote } : {})} {...(onLongPressRow !== undefined ? { onLongPressRow } : {})} />;
+	// 案内の有無で差分の一覧を作り直さないよう、包みの View はいつも置く（最初のメモを書いても位置を保つ）
+	const lines = (
+		<View style={styles.body}>
+			{noteHint && onLongPressRow !== undefined ? <Text style={styles.noteHint}>行を長押しすると、その行にレビューメモを書けます</Text> : null}
+			{diffLines}
+		</View>
+	);
 	// 大きすぎる差分は PC が先頭だけを送る（scm の diff の truncated）
 	return diff.truncated ? (
 		<View style={styles.body}>
@@ -595,6 +613,13 @@ const styles = StyleSheet.create({
 	capped: {
 		fontSize: type.caption,
 		color: colors.amber,
+		paddingHorizontal: space.lg,
+		paddingVertical: space.xs,
+		backgroundColor: colors.panel,
+	},
+	noteHint: {
+		fontSize: type.caption,
+		color: colors.textMuted,
 		paddingHorizontal: space.lg,
 		paddingVertical: space.xs,
 		backgroundColor: colors.panel,
