@@ -8,7 +8,7 @@ import { haptic } from '../../haptics.js';
 import { useContentColumnStyle } from '../../ipad/useContentColumn.js';
 import { monoFamily } from '../../monoFont.js';
 import { colors, radius, space, type } from '../../theme.js';
-import { EmptyState, Icon, iconSize } from '../../ui/index.js';
+import { EmptyState, Icon, iconSize, useThemeColors } from '../../ui/index.js';
 import type { CodeSpaceGate } from './spaceLink.js';
 
 /**
@@ -119,15 +119,41 @@ export function SpaceGateBody({ gate, children }: { gate: CodeSpaceGate; childre
 	return <>{children}</>;
 }
 
-/** 区分の見出し（モックの `.ssh`。左に 11/700 の見出し、右に件数）。 */
-export function GroupHeading({ title, count }: { title: string; count?: number }) {
+/**
+ * 区分の見出し（モックの `.ssh`。左に 11/700 の見出し、右に件数）。`action` を渡すと件数の右に文字の操作を 1 つ置く
+ * （ソース管理の「すべてステージ」「すべて外す」）。
+ */
+export function GroupHeading({ title, count, action }: {
+	title: string;
+	count?: number;
+	action?: { readonly label: string; readonly accessibilityLabel?: string; readonly busy: boolean; readonly disabled: boolean; readonly onPress: () => void };
+}) {
+	const theme = useThemeColors();
 	return (
 		<View style={styles.heading}>
 			<Text style={styles.headingTitle} accessibilityRole="header">{title}</Text>
-			{count !== undefined ? <Text style={styles.headingCount}>{count}</Text> : null}
+			<View style={styles.headingRight}>
+				{count !== undefined ? <Text style={styles.headingCount}>{count}</Text> : null}
+				{action !== undefined ? (
+					<Pressable
+						onPress={() => { haptic('commit'); action.onPress(); }}
+						disabled={action.disabled || action.busy}
+						hitSlop={hitSlopToMinimum(HEADING_ACTION_HEIGHT)}
+						style={({ pressed }) => [styles.headingAction, pressed ? styles.headingActionPressed : undefined, action.disabled ? styles.headingActionDim : undefined]}
+						accessibilityRole="button"
+						accessibilityLabel={action.accessibilityLabel ?? action.label}
+						accessibilityState={{ disabled: action.disabled || action.busy, busy: action.busy }}
+					>
+						{action.busy ? <ActivityIndicator size="small" color={colors.textDim} /> : <Text style={[styles.headingActionText, { color: theme.accent }]}>{action.label}</Text>}
+					</Pressable>
+				) : null}
+			</View>
 		</View>
 	);
 }
+
+/** 見出しの操作の見た目の高さ（pt）。当たり判定は 44 に広げる。 */
+const HEADING_ACTION_HEIGHT = 24;
 
 /** 区分の切り替えの見た目の高さ（pt。モックの `.seg`）。当たり判定は 44 に広げる。 */
 const SEG_HEIGHT = 40;
@@ -239,5 +265,27 @@ const styles = StyleSheet.create({
 		fontSize: type.meta,
 		fontWeight: '600',
 		color: colors.textMuted,
+	},
+	headingRight: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.md,
+	},
+	headingAction: {
+		minHeight: HEADING_ACTION_HEIGHT,
+		minWidth: HEADING_ACTION_HEIGHT,
+		justifyContent: 'center',
+		alignItems: 'center',
+	},
+	headingActionPressed: {
+		opacity: 0.6,
+	},
+	headingActionDim: {
+		opacity: 0.45,
+	},
+	headingActionText: {
+		fontSize: type.meta,
+		fontWeight: '600',
+		color: colors.accent,
 	},
 });

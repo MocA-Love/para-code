@@ -20,7 +20,7 @@ import { buildImageHtml, fileExt } from './viewerHtml.js';
 /** 切り替えの高さ（pt。ファイルの画面の検索欄の `.sfield` と同じ）。 */
 const SWITCH_HEIGHT = 36;
 
-/** ファイルの帯の下の「表示・差分・Raw」。見方が 1 つしか無いファイルでは出さない（呼び出し側が決める）。 */
+/** ファイルの帯の下の「プレビュー・差分・ソース」。見方が 1 つしか無いファイルでは出さない（呼び出し側が決める）。 */
 export function ReviewViewSwitch({ modes, mode, onChange }: { modes: readonly ReviewViewMode[]; mode: ReviewViewMode; onChange: (mode: ReviewViewMode) => void }) {
 	return (
 		<View style={styles.bar}>
@@ -123,7 +123,7 @@ export function RenderedDiffWebView({ html }: { html: string }) {
 const styles = StyleSheet.create({
 	bar: {
 		paddingHorizontal: space.lg,
-		paddingVertical: space.sm,
+		paddingVertical: space.xs,
 		borderBottomWidth: StyleSheet.hairlineWidth,
 		borderBottomColor: colors.border,
 	},
