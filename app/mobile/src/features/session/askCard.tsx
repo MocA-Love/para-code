@@ -24,7 +24,7 @@ import { useChatIconSize, useChatStyles } from '../../ui/chatTextScale.js';
 import { cardStyles as baseCardStyles } from './answerCardStyles.js';
 import { ChatAboutQuestionLink, QuestionNotesLine, QuestionPreviewBox, WithdrawingQuestionCard } from './askPreview.js';
 import { SubmissionStatus } from './submissionStatus.js';
-import { RefreshingNote } from '../../components/refreshingNote.js';
+import { REFRESHING_NOTE, RefreshingNote } from '../../components/refreshingNote.js';
 
 /**
  * 質問を切り替える丸いタブの当たり判定（見た目 36、上下 4 ずつ。スクロールの内側に収まる）。
@@ -33,7 +33,7 @@ import { RefreshingNote } from '../../components/refreshingNote.js';
  */
 const STEP_SLOP = { top: 4, bottom: 4, left: 0, right: 0 };
 
-const REFRESHING_MESSAGE = '最新の内容を取得しています。届くまで回答できません';
+const REFRESHING_MESSAGE = REFRESHING_NOTE;
 
 type SubmitAnswers = (interactionId: string, questions: readonly AgentQuestionShape[], answers: QuestionGroupAnswer[]) => Promise<AgentMessageSendResult>;
 type ClarifyQuestions = (interactionId: string, response: string | undefined, answers: readonly (QuestionGroupAnswer | null)[]) => Promise<AgentMessageSendResult>;

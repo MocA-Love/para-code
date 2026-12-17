@@ -112,10 +112,7 @@ export function NoteComposer({ target, busy, error, currentLines, onSubmit, onDe
 				defaultValue={initialBody}
 				onChangeText={text => {
 					valueRef.current = text;
-					const next = text.trim().length > 0;
-					if (next !== hasText) {
-						setHasText(next);
-					}
+					setHasText(text.trim().length > 0);
 				}}
 				placeholder="直してほしいこと・気になること"
 				placeholderTextColor={colors.textMuted}

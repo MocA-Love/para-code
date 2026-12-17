@@ -13,11 +13,11 @@ import { haptic, prepareHaptic } from '../haptics.js';
 import { setMobileSpanAttributes, startMobileSpan } from '../sentry.js';
 import { Button } from './button.js';
 import { AnswerSubmissionStatus } from './answerSubmissionStatus.js';
-import { RefreshingNote } from './refreshingNote.js';
+import { REFRESHING_NOTE, RefreshingNote } from './refreshingNote.js';
 import { isSubmissionLocked } from './answerSubmission.js';
 import { useThemeColors } from '../ui/themeColorsStore.js';
 
-const REFRESHING_MESSAGE = '最新の内容を取得しています。届くまで回答できません';
+const REFRESHING_MESSAGE = REFRESHING_NOTE;
 /** 会話に残っている未回答の質問（PCがもう待っていないもの）に添える一文。 */
 const NO_LONGER_WAITING_MESSAGE = 'PC で回答済み、または対象外になりました';
 
@@ -83,10 +83,7 @@ export const QuestionCard = memo(function QuestionCard({ message, answered, refr
 	const [hasFreeText, setHasFreeText] = useState(false);
 	const updateFreeText = (text: string) => {
 		freeTextRef.current = text;
-		const next = text.trim().length > 0;
-		if (next !== hasFreeText) {
-			setHasFreeText(next);
-		}
+		setHasFreeText(text.trim().length > 0);
 	};
 	const multiSelect = message.multiSelect === true;
 	const options = message.options ?? [];

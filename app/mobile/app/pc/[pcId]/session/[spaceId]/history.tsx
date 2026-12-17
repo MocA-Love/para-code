@@ -146,12 +146,12 @@ export default function AgentHistoryScreen() {
 		if (!supported && route.status === 'active') {
 			return <EmptyState icon={CircleAlert} title="PC の更新が必要です" body="過去の会話を開くには、PC の Para Code を最新にしてください。" />;
 		}
-		if (error !== undefined && sessions === undefined) {
-			return <EmptyState icon={CircleAlert} title="一覧を読み込めませんでした" body={error} action={{ label: '再読み込み', onPress: () => load(0, query) }} />;
-		}
-		// つながっていないと読み込みは始まらない。読み込み中の表示のまま止めず、つながれば読み込むと伝える
+		// つながっていないと読み込みは始まらない（再読み込みも届かない）。読み込み中の表示のまま止めず、つながれば読み込むと伝える
 		if (!live && sessions === undefined) {
 			return <EmptyState icon={CloudOff} title="PC に接続していません" body="PC とつながると、過去の会話を読み込みます。" />;
+		}
+		if (error !== undefined && sessions === undefined) {
+			return <EmptyState icon={CircleAlert} title="一覧を読み込めませんでした" body={error} action={{ label: '再読み込み', onPress: () => load(0, query) }} />;
 		}
 		if (sessions === undefined) {
 			return <CenterSpinner label="過去の会話を読み込んでいます…" />;
@@ -175,7 +175,7 @@ export default function AgentHistoryScreen() {
 				ListHeaderComponent={
 					<>
 						{/* 切れている間は検索も「さらに読み込む」も PC へ届かない。前に読んだ一覧のままだと分かるようにする */}
-						{!live && error === undefined ? <Text style={styles.offline} accessibilityLiveRegion="polite">PC に接続していません。表示は前に読んだときのままです。つながると読み直します</Text> : null}
+						{!live && error === undefined ? <Text style={styles.offline} accessibilityLiveRegion="polite">PC に接続していません。表示は前に読んだときのままです。つながると、探す・続きを読み込むができます</Text> : null}
 						{failureAtTop ? failureRow : null}
 					</>
 				}
@@ -187,7 +187,7 @@ export default function AgentHistoryScreen() {
 						{failureAtTop ? null : failureRow}
 						{/* 失敗の行が出ている間は、再試行と並べて「さらに読み込む」を出さない */}
 						{nextOffset !== undefined && error === undefined ? (
-							<Button label="さらに読み込む" variant="secondary" loading={loadingMore} onPress={() => load(nextOffset, query)} style={styles.more} />
+							<Button label="さらに読み込む" variant="secondary" loading={loadingMore} disabled={!ready} onPress={() => load(nextOffset, query)} style={styles.more} />
 						) : null}
 					</>
 				}
