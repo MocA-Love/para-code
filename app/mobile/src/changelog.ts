@@ -57,6 +57,8 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				icon: 'grid-outline',
 				title: '使用量の画面の下にあった「詳しく見る」の重複をなくしました',
 				body: 'コスト・読み上げ・GitHub・PC の状態はカードを押して開きます。カードの無い RTK の節約とシステムは、下のタイルから開きます。',
+			},
+			{
 				icon: 'git-compare-outline',
 				title: '差分の画面で、上の欄をたたんで差分を広く見られるようにしました',
 				body: '絞り込みと進み具合を 1 行にまとめました。見出しのボタンで上の欄をたたむと、進み具合は見出しの下に移ります。長い行を折り返さずに横へスクロールして読むこともできます。',
