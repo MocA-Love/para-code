@@ -60,8 +60,12 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 
 	const [editing, setEditing] = useState(false);
 	const [adding, setAdding] = useState(false);
-	/** 編集中の本文の長さ（上限が近いときに残りの文字数を出す）。 */
-	const [editorLength, setEditorLength] = useState(0);
+	/** 上限が近いときの残りの文字数の案内（打鍵のたびに描き直さないよう、文言が変わったときだけ更新する）。 */
+	const [remaining, setRemaining] = useState<string | undefined>(undefined);
+	const trackLength = (length: number) => {
+		const label = spaceNoteRemainingLabel(length);
+		setRemaining(current => (current === label ? current : label));
+	};
 	const scrollRef = useRef<ScrollView>(null);
 
 	// 編集欄（uncontrolled）。こちらから書き換えるのは改行の直後と記号のバーだけ。
@@ -232,7 +236,7 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 		}
 		editorBaseline.current = next;
 		editorSelection.current = selection;
-		setEditorLength(next.length);
+		trackLength(next.length);
 		note.holdDraft(next);
 		editorRef.current?.setNativeProps({ text: next });
 		editorRef.current?.setSelection(selection, selection);
@@ -240,7 +244,7 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 	const onEditorChange = (next: string) => {
 		const previous = editorBaseline.current;
 		editorBaseline.current = next;
-		setEditorLength(next.length);
+		trackLength(next.length);
 		note.holdDraft(next);
 		// 改行は変換の確定より後にしか起きないので、ここで書き換えても変換途中の文字を壊さない。
 		const continued = continueSpaceNoteChecklist(previous, next);
@@ -257,7 +261,7 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 	const startEditing = () => {
 		editorInitial.current = text;
 		editorBaseline.current = text;
-		setEditorLength(text.length);
+		trackLength(text.length);
 		editorSelection.current = text.length;
 		note.holdDraft(text);
 		setEditorKey(key => key + 1);
@@ -352,7 +356,6 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 			return <EmptyState title="メモを読み込めませんでした" body="PC との接続を確かめてください。" action={{ label: 'もう一度読み込む', onPress: note.reload }} />;
 		}
 		if (editing) {
-			const remaining = spaceNoteRemainingLabel(editorLength);
 			return (
 				<View style={styles.fill}>
 					<TextInput

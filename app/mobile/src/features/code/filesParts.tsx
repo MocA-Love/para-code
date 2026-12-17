@@ -274,6 +274,7 @@ export function ViewerCrumbs({ items, onSelect }: { items: readonly BreadcrumbIt
 			style={styles.crumbs}
 			contentContainerStyle={styles.crumbsContent}
 			onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
+			onLayout={() => scroll.current?.scrollToEnd({ animated: false })}
 		>
 			{items.map((item, index) => (
 				<View key={item.target} style={styles.crumbItem}>

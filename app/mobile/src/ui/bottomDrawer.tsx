@@ -108,16 +108,12 @@ export function useDrawerGrabGesture(): PanGesture | undefined {
 	return useMemo(() => (callbacks === undefined ? undefined : buildGrabGesture(callbacks)), [callbacks]);
 }
 
-/**
- * キーボードが画面の下からどれだけ覆っているか（pt）。iOS は出る前の知らせ（Will）で動きに合わせ、Android は Will が
- * 来ないので出た後の知らせ（Did）で持ち上げる。Android でウィンドウ自体が縮む場合は `keyboardCoverage` が 0 に近い値を
- * 返すので、二重に持ち上げない。
- */
+/** iOS のキーボードが画面の下からどれだけ覆っているか（pt）。 */
 function useKeyboardInset(active: boolean): number {
 	const [inset, setInset] = useState(0);
 	const windowHeight = useWindowDimensions().height;
 	useEffect(() => {
-		if (!active || (Platform.OS !== 'ios' && Platform.OS !== 'android')) {
+		if (!active || Platform.OS !== 'ios') {
 			setInset(0);
 			return undefined;
 		}
@@ -126,20 +122,17 @@ function useKeyboardInset(active: boolean): number {
 				if (current === next) {
 					return current;
 				}
-				if (Platform.OS === 'ios') {
-					LayoutAnimation.configureNext({
-						duration: event.duration > 0 ? event.duration : 250,
-						update: { type: 'keyboard' },
-					});
-				}
+				LayoutAnimation.configureNext({
+					duration: event.duration > 0 ? event.duration : 250,
+					update: { type: 'keyboard' },
+				});
 				return next;
 			});
 		};
-		const ios = Platform.OS === 'ios';
-		const change = Keyboard.addListener(ios ? 'keyboardWillChangeFrame' : 'keyboardDidShow', event => {
+		const change = Keyboard.addListener('keyboardWillChangeFrame', event => {
 			apply(keyboardCoverage(event.endCoordinates, windowHeight), event);
 		});
-		const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', event => apply(0, event));
+		const hide = Keyboard.addListener('keyboardWillHide', event => apply(0, event));
 		return () => {
 			change.remove();
 			hide.remove();

@@ -37,7 +37,7 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
  * 一覧を、追加・編集・削除・並び替えできる。押したらすぐ送るか（既定はオフ）もここで選ぶ。
  * この端末の中だけの設定で、PC へは送らない。
  *
- * 並び替えは行の右の上へ・下へで直接行う（ウィジェットの設定と同じ）。行を押すと操作のシート（編集・削除）が出る。上限は `quickReplies.ts`（8件・1件40文字）。
+ * 並び替えは行の右の上へ・下へで直接行える（ウィジェットの設定と同じ）。行を押すと操作のシート（編集・上へ・下へ・削除）も出る。上限は `quickReplies.ts`（8件・1件40文字）。
  */
 export default function QuickRepliesSettingsScreen() {
 	const replies = useQuickReplyList();
@@ -86,6 +86,9 @@ export default function QuickRepliesSettingsScreen() {
 						title={targetText}
 						actions={[
 							{ label: '編集', icon: Pencil, onPress: () => { setEditorMode('edit'); setEditorOpen(true); } },
+							// 行の右のボタンに VoiceOver が届かないので、シートにも残す
+							{ label: '上へ', icon: ArrowUp, disabled: target === 0, immediate: true, onPress: () => persist(moveQuickReply(list, target, -1)) },
+							{ label: '下へ', icon: ArrowDown, disabled: target >= list.length - 1, immediate: true, onPress: () => persist(moveQuickReply(list, target, 1)) },
 							{ label: '削除', icon: Trash2, destructive: true, onPress: () => setDeleteOpen(true) },
 						]}
 						onClose={() => setMenuOpen(false)}

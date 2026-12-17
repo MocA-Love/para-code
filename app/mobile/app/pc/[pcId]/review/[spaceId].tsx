@@ -237,16 +237,24 @@ export default function ReviewScreen() {
 		}
 	};
 
-	/** メモを消す。確かめずに消し、すぐ後のお知らせの「元に戻す」で同じ行・同じ本文のメモを書き直せるようにする。 */
+	/**
+	 * メモを消す。確かめずに消し、すぐ後のお知らせの「元に戻す」で同じ行・同じ本文のメモを書き直せるようにする。
+	 * 送信済みのメモは書き直すと未送信として数えられ、もう一度送られてしまうので「元に戻す」を出さない。
+	 */
 	const deleteNote = async (note: ReviewNote) => {
 		if (await notes.remove([note.id])) {
 			setComposer(undefined);
+			const restore = async () => {
+				if (!await notes.add(note.path, note.line, note.lineText, note.body, newReviewNoteId())) {
+					useParaToast.getState().show({ key: `review-note-restore:${note.id}`, text: 'メモを元に戻せませんでした', icon: 'alert-circle-outline', tone: 'warn' }, 3_000);
+				}
+			};
 			useParaToast.getState().show({
 				key: `review-note-deleted:${note.id}`,
 				text: 'メモを削除しました',
 				icon: 'trash-outline',
 				tone: 'info',
-				action: { label: '元に戻す', onPress: () => void notes.add(note.path, note.line, note.lineText, note.body, newReviewNoteId()) },
+				...(note.sentAt === undefined ? { action: { label: '元に戻す', onPress: () => void restore() } } : {}),
 			}, 5_000);
 		}
 	};
