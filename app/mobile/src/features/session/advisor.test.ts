@@ -63,7 +63,7 @@ describe('Advisor の会話の行', () => {
 			advisorModelLabel(undefined),
 		]).toEqual(['Opus 4.7', 'Sonnet 5.5', 'Fable', 'gpt-x', undefined]);
 		const live = { phase: 'tool' as const, source: 'transcript' as const, startedAt: 0, updatedAt: 0, tool: 'Advisor', detail: 'claude-opus-5-5' };
-		expect([isAdvisorLive(live), advisorLiveLabel(live), isAdvisorLive({ ...live, tool: 'Bash' })]).toEqual([true, 'Advisor（Opus 5.5）に相談中', false]);
+		expect([isAdvisorLive(live), advisorLiveLabel(live), isAdvisorLive({ ...live, tool: 'Bash' })]).toEqual([true, 'アドバイザー（Opus 5.5）に相談中', false]);
 	});
 
 	test('届いた印は検証して読む', () => {

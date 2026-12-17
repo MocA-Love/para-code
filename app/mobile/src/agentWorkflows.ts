@@ -361,7 +361,7 @@ export function workflowChips(workflow: AgentWorkflow, now: number, shellCount: 
 		chips.push({ key: 'failed', text: `失敗 ${workflow.counts.failed}`, tone: 'red' });
 	}
 	if (workflow.totalTokens !== undefined) {
-		chips.push({ key: 'tokens', text: `${formatWorkflowTokens(workflow.totalTokens)} tokens` });
+		chips.push({ key: 'tokens', text: `${formatWorkflowTokens(workflow.totalTokens)} トークン` });
 	}
 	if (workflow.totalToolCalls !== undefined) {
 		chips.push({ key: 'tools', text: `ツール ${workflow.totalToolCalls.toLocaleString('en-US')}` });
@@ -388,7 +388,7 @@ export function workflowAgentMeta(agent: AgentWorkflowAgent, now: number, shells
 		parts.push(`最後: ${agent.lastTool}`);
 	}
 	if (agent.tokens !== undefined) {
-		parts.push(`${formatWorkflowTokens(agent.tokens)} tokens`);
+		parts.push(`${formatWorkflowTokens(agent.tokens)} トークン`);
 	}
 	const running = (shells ?? []).filter(shell => shell.status === 'running');
 	if (running.length > 0) {

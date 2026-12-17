@@ -10,6 +10,7 @@ import { appendQuickReply, quickReplyTapAction, quoteReplyText } from '../../age
 import { useAppStore } from '../../appState.js';
 import { flattenAnswerInput, reconcileRejectedAnswerTarget, reconcileSubmittedDraftTarget, shouldShowSubmissionAlert } from '../../components/agentComposerDraft.js';
 import { ComposerAttachmentChips } from '../../components/attachmentChips.js';
+import { REFRESHING_NOTE } from '../../components/refreshingNote.js';
 import { saveAttachmentDeviceCopy } from '../../attachments/attachmentImages.js';
 import { ATTACHMENT_LIMIT, attachmentNameOf, attachmentTextBudget, composeAttachmentMessage } from '../../attachments/attachmentText.js';
 import {
@@ -731,7 +732,7 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 				<View style={styles.answerBanner} accessibilityLiveRegion="polite">
 					<Icon icon={CornerDownRight} size={answerIconSize} color={colors.textDim} />
 					<View style={textStyles.answerBody}>
-						<Text style={textStyles.answerLabel}>{answerRefreshing ? '最新の内容を取得しています。届くまで回答できません' : answerTarget.mode === 'clarify' ? '質問を取り下げて送ります' : answerTarget.mode === 'deny' ? '拒否して、この指示を送ります' : '質問への回答を入力しています（改行は空白として送られます）'}</Text>
+						<Text style={textStyles.answerLabel}>{answerRefreshing ? REFRESHING_NOTE : answerTarget.mode === 'clarify' ? '質問を取り下げて送ります' : answerTarget.mode === 'deny' ? '拒否して、この指示を送ります' : '質問への回答を入力しています（改行は空白として送られます）'}</Text>
 						<Text style={textStyles.answerPrompt} numberOfLines={1}>{answerTarget.prompt}</Text>
 					</View>
 					<Button label="やめる" variant="ghost" size="sm" onPress={() => { haptic('move'); onCancelAnswer(); }} />
@@ -745,7 +746,7 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 							<Text style={[textStyles.attachmentNote, attachmentState.kind === 'failed' ? styles.attachmentNoteFailed : undefined]} accessibilityLiveRegion="polite">
 								{attachmentState.kind === 'uploading'
 									? `画像をアップロードしています（残り ${attachmentState.uploading} 枚）。終わるまで送信できません`
-									: `${attachmentState.failed} 枚をアップロードできませんでした。札を押すと再試行します`}
+									: `${attachmentState.failed} 枚をアップロードできませんでした。画像をタップすると再試行します`}
 							</Text>
 						) : null}
 					</View>

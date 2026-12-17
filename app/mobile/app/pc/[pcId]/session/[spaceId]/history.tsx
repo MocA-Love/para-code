@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CircleAlert, History } from 'lucide-react-native';
+import { CircleAlert, CloudOff, History } from 'lucide-react-native';
 import { AGENT_RESUME_CAPABILITY, parseAgentPastSessionPage, type AgentPastSession } from '../../../../../src/agentSessions.js';
 import { sendPcRequest } from '../../../../../src/appState.js';
 import { useAgentSendLive } from '../../../../../src/agentSendQueue.js';
@@ -149,6 +149,10 @@ export default function AgentHistoryScreen() {
 		if (error !== undefined && sessions === undefined) {
 			return <EmptyState icon={CircleAlert} title="一覧を読み込めませんでした" body={error} action={{ label: '再読み込み', onPress: () => load(0, query) }} />;
 		}
+		// つながっていないと読み込みは始まらない。読み込み中の表示のまま止めず、つながれば読み込むと伝える
+		if (!live && sessions === undefined) {
+			return <EmptyState icon={CloudOff} title="PC に接続していません" body="PC とつながると、過去の会話を読み込みます。" />;
+		}
 		if (sessions === undefined) {
 			return <CenterSpinner label="過去の会話を読み込んでいます…" />;
 		}
@@ -168,7 +172,13 @@ export default function AgentHistoryScreen() {
 						/>
 					</View>
 				)}
-				ListHeaderComponent={failureAtTop ? failureRow : null}
+				ListHeaderComponent={
+					<>
+						{/* 切れている間は検索も「さらに読み込む」も PC へ届かない。前に読んだ一覧のままだと分かるようにする */}
+						{!live && error === undefined ? <Text style={styles.offline} accessibilityLiveRegion="polite">PC に接続していません。表示は前に読んだときのままです。つながると読み直します</Text> : null}
+						{failureAtTop ? failureRow : null}
+					</>
+				}
 				// 読み込めなかったときは「見つかりませんでした」「ありません」と言わない（失敗は一覧の上に出ている）
 				ListEmptyComponent={error !== undefined ? null : <EmptyState icon={History} title={query.length > 0 ? '見つかりませんでした' : '過去の会話はありません'} body={query.length > 0 ? '別の言葉で探してください。' : 'このスペースでエージェントと話すと、ここに並びます。'} />}
 				ListFooterComponent={
@@ -189,9 +199,10 @@ export default function AgentHistoryScreen() {
 		<Screen>
 			<ScreenHeader title="過去の会話" subtitle={route.space?.name} backLabel="セッションへ戻る">
 				<View style={[styles.searchWrap, column]}>
+					{/* uncontrolled（value を渡さない）。描き直しで日本語の変換中の文字へ書き戻さない */}
 					<TextInput
 						style={styles.search}
-						value={query}
+						defaultValue=""
 						onChangeText={setQuery}
 						placeholder="題名や最後の発言で探す"
 						placeholderTextColor={colors.textMuted}
@@ -242,6 +253,11 @@ const styles = StyleSheet.create({
 	},
 	failureBottom: {
 		marginTop: space.lg,
+	},
+	offline: {
+		marginBottom: space.sm,
+		fontSize: type.meta,
+		color: colors.textMuted,
 	},
 	failureText: {
 		flex: 1,

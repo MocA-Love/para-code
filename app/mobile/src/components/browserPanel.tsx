@@ -815,7 +815,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 					{cursorOverlay}
 				</View>
 			) : (
-				<View style={styles.center}><ActivityIndicator /><Text style={styles.dim}>フレームを待っています…</Text></View>
+				<View style={styles.center}><ActivityIndicator /><Text style={styles.dim}>画面を読み込んでいます…</Text></View>
 			)}
 		</ScrollView>
 	);
@@ -879,7 +879,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 						{targets !== undefined && targets.length === 0 ? (
 							<>
 								<Text style={styles.emptyTitle}>{scoped ? 'このスペースにページがありません' : 'ミラーできるページがありません'}</Text>
-								<Text style={styles.dim}>{scoped ? 'PC の Para Code で、このスペースにブラウザのページを開くと、ここに写ります。' : 'PC の para-browser でページを開いてください。'}</Text>
+								<Text style={styles.dim}>{scoped ? 'PC の Para Code で、このスペースにブラウザのページを開くと、ここに写ります。' : 'PC の Para Code の内蔵ブラウザでページを開いてください。'}</Text>
 							</>
 						) : null}
 						{targets !== undefined ? (

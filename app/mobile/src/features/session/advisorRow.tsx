@@ -58,20 +58,20 @@ export function AdvisorChatRowView({ row, terminalKey }: { row: AdvisorChatRow; 
 				onPress={() => { haptic('move'); setOpen(value => !value); }}
 				accessibilityRole={expandable ? 'button' : 'text'}
 				accessibilityState={expandable ? { expanded: open } : undefined}
-				accessibilityLabel={`Advisor、${summary}`}
+				accessibilityLabel={`アドバイザー、${summary}`}
 			>
 				{running
 					? <ActivityIndicator size="small" color={colors.textMuted} style={styles.spinner} />
 					: <Icon icon={open ? ChevronDown : SquareChevronRight} size={iconSize} color={colors.textMuted} />}
-				<Text style={[styles.name, failed ? styles.failed : undefined]}>Advisor</Text>
+				<Text style={[styles.name, failed ? styles.failed : undefined]}>アドバイザー</Text>
 				<Text style={styles.preview} numberOfLines={1}>{summary}</Text>
 			</Pressable>
 			{open && expandable && row.result !== undefined ? (
 				<View style={styles.detail}>
 					{call.outcome === 'text'
-						? <IOBlock label={model !== undefined ? `Advisor の返答（${model}）` : 'Advisor の返答'} message={row.result} terminalKey={terminalKey} />
+						? <IOBlock label={model !== undefined ? `アドバイザーの返答（${model}）` : 'アドバイザーの返答'} message={row.result} terminalKey={terminalKey} />
 						: call.outcome === 'error'
-							? <Text style={styles.code} selectable>{`error_code: ${call.errorCode ?? row.result.text}`}</Text>
+							? <Text style={styles.code} selectable>{`エラーコード: ${call.errorCode ?? row.result.text}`}</Text>
 							: <Text style={styles.caption}>{ADVISOR_REDACTED_NOTE}</Text>}
 				</View>
 			) : null}

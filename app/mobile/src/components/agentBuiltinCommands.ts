@@ -25,7 +25,7 @@ interface BuiltinCommandEntry {
 
 const CLAUDE_BUILTIN_COMMANDS: Readonly<Record<string, BuiltinCommandEntry>> = {
 	'model': { action: 'model-sheet', title: 'モデルの選択' },
-	'effort': { action: 'effort-sheet', title: 'effort の選択' },
+	'effort': { action: 'effort-sheet', title: '推論の深さの選択' },
 	'usage': { action: 'usage', title: '使用量' },
 	'status': { action: 'status', title: 'セッションの状態' },
 	'context': { action: 'shows-result', title: 'コンテキストの使用量' },

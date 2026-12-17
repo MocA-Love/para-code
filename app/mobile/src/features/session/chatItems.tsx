@@ -107,7 +107,7 @@ function MessageRow({ message, terminalKey }: { message: AgentChatMessage; termi
 			<View style={styles.row}>
 				<View style={styles.peerHead}>
 					<Icon icon={Users} size={peerIconSize} color={colors.textMuted} />
-					<Text style={styles.peerLabel}>{`Claude teammate${message.peerName !== undefined ? ` · ${message.peerName}` : ''}`}</Text>
+					<Text style={styles.peerLabel}>{`Claude チームメイト${message.peerName !== undefined ? ` · ${message.peerName}` : ''}`}</Text>
 				</View>
 				{message.peerSummary !== undefined ? <Text style={styles.peerSummary}>{message.peerSummary}</Text> : null}
 				<MessageContextMenu text={message.text} markdown speaker="チームメイトの発言">

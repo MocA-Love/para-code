@@ -92,7 +92,7 @@ export default function AdvisorDetailScreen() {
 		<ChatTextScaleProvider size={chatFontSize}>
 			<Screen>
 				<ScreenHeader
-					title="Advisor"
+					title="アドバイザー"
 					subtitle={[`親: ${owner?.label ?? (advisor?.ownerId !== undefined ? 'サブエージェント' : route.title ?? 'エージェント')}`, model].filter(Boolean).join(' · ')}
 					backLabel="ひとつ上へ戻る"
 				/>
@@ -128,7 +128,7 @@ function AdvisorReply({ advisor, reply }: { advisor: AgentActivityAdvisor; reply
 		case 'interrupted':
 			return <Text style={styles.caption}>返答は届きませんでした。</Text>;
 		case 'failed':
-			return <Text style={[styles.code, { color: activityStatusColor('failed') }]} selectable>{`error_code: ${advisor.errorCode ?? 'unknown_error'}`}</Text>;
+			return <Text style={[styles.code, { color: activityStatusColor('failed') }]} selectable>{advisor.errorCode !== undefined ? `エラーコード: ${advisor.errorCode}` : '原因の分からないエラーで終わりました'}</Text>;
 		case 'completed':
 			if (advisor.outcome !== 'text') {
 				return <Text style={styles.caption}>{ADVISOR_REDACTED_NOTE}</Text>;
