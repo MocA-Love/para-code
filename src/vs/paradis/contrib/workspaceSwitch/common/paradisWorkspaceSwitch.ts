@@ -88,6 +88,8 @@ export interface IParadisWorktree {
 	 * エージェントの remove_space が一覧から外してよいのはこの行だけ。
 	 */
 	readonly stale?: boolean;
+	/** `missing` の行のうち、フォルダーが無いと確かめたもの（「フォルダが見つかりません」の印を出す）。 */
+	readonly folderNotFound?: boolean;
 	/**
 	 * git のメタデータのディレクトリ (`<repo>/.git/worktrees/<name>`)。ディスクから検出できたときだけ入る。
 	 * Workspaces ビューが stage・commit・checkout を知るための非再帰の監視に使う。
@@ -145,6 +147,12 @@ export interface IParadisWorktreeService {
 	 * （スペースのセクションの割り当て）を刈ってよいかの判定に使う。実装していなければ「言えない」扱い。
 	 */
 	isWorktreeListComplete?(repositoryId: string): boolean;
+
+	/**
+	 * いまディスクを読み直して一覧を作り直す（走っている読み直しがあれば、その後にもう 1 回）。一覧から外す前に、
+	 * 確認の間に状況が変わっていないかを確かめるのに使う。実装していなければ undefined。
+	 */
+	refreshNow?(): Promise<void>;
 }
 
 /** スペース (リポジトリ本体 / worktree) を画面に出すための情報。 */

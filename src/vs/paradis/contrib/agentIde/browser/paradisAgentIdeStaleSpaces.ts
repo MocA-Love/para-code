@@ -19,7 +19,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { IParadisDialogService, paradisNotifyConfirmation } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisWorkspaceRepository, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
-import { ParadisAgentIdeResult } from '../common/paradisAgentIde.js';
+import { ParadisAgentIdeResult, paradisAgentIdeUntrustedTitle } from '../common/paradisAgentIde.js';
 import { ParadisAgentIdeSectionScope } from './paradisAgentIdeSections.js';
 
 /** 一覧から外してよい、無くなったワークツリーのスペース 1 件。 */
@@ -91,16 +91,18 @@ export class ParadisAgentIdeStaleSpaces {
 			destructive: true,
 			type: 'warning',
 			// allow-any-unicode-next-line
-			message: localize('paradis.agentIde.removeStaleSpaceConfirm', "見つからないワークツリー「{0}」を一覧から外しますか？", stale.worktree.name),
+			message: localize('paradis.agentIde.removeStaleSpaceConfirm', "見つからないワークツリー「{0}」を一覧から外しますか？", paradisAgentIdeUntrustedTitle(stale.worktree.name)),
 			// allow-any-unicode-next-line
-			detail: localize('paradis.agentIde.removeStaleSpaceDetail', "この操作は、あなたではなくターミナル「{0}」のエージェントからの依頼です。\n\nパス: {1}\n\nフォルダーも git の登録も、もうありません。一覧から外すと、このスペースのメモ・ターミナル・エディタのタブも閉じます。", requestedBy, stale.worktree.uri.fsPath),
+			detail: localize('paradis.agentIde.removeStaleSpaceDetail', "この操作は、あなたではなくターミナル「{0}」のエージェントからの依頼です。\n\nパス: {1}\n\nフォルダーも git の登録も、もうありません。一覧から外すと、このスペースのメモ・ターミナル・エディタのタブも閉じます（依頼したエージェントがこのスペースのターミナルにいれば、それも閉じます）。保存していない変更があれば失われます。", requestedBy, stale.worktree.uri.fsPath),
 			// allow-any-unicode-next-line
 			primaryButton: localize('paradis.agentIde.removeStaleSpaceAction', "一覧から外す"),
 		}).then(async ({ confirmed }) => {
 			if (!confirmed) {
 				return;
 			}
-			// 確認の間にフォルダーが戻った（ボリュームをつなぎ直した等）なら外さない
+			// 確認の間にフォルダーが戻った（ボリュームをつなぎ直した・同じパスに作り直した等）なら外さない。
+			// 一覧は前回の読み直しの結果なので、いま読み直してから確かめる
+			await this.worktreeService.refreshNow?.();
 			const current = this.find(stale.space);
 			if (!current) {
 				return;

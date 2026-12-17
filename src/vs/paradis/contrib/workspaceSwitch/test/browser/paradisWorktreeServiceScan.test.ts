@@ -142,10 +142,13 @@ suite('ParadisWorktreeService missing worktrees', () => {
 	teardown(() => paradisResetOrphanTerminalRevivalForTest());
 
 	interface IScenario {
-		/** 台帳にある worktree（名前 → /wt/<名前>）。 */
+		/** 台帳にある worktree（名前 → /wt/<名前>。`/` を含む名前はそのままのパス）。 */
 		readonly known: readonly string[];
-		/** git の登録（.git/worktrees/<名前>）を置く worktree。 */
+		/** git の登録（.git/worktrees/<名前>）を置く worktree。gitdir に書くパスは registeredPaths で変えられる。 */
 		readonly registered: readonly string[];
+		readonly registeredPaths?: ReadonlyMap<string, string>;
+		/** gitdir の無い登録（作成の途中・壊れたもの）を置く。 */
+		readonly brokenRegistration?: boolean;
 		/** フォルダーを置く worktree。 */
 		readonly folders: readonly string[];
 		/** リポジトリ自体を置かない（外付けのボリュームが外れている・リンク切れ）。 */
@@ -163,14 +166,19 @@ suite('ParadisWorktreeService missing worktrees', () => {
 		const fileService = disposables.add(new FileService(new NullLogService()));
 		disposables.add(fileService.registerProvider('file', disposables.add(new InMemoryFileSystemProvider())));
 		const repository: IParadisWorkspaceRepository = { id: 'repo', name: 'repo', uri: URI.file('/repo') };
-		const worktreeUri = (name: string) => URI.file(`/wt/${name}`);
+		const worktreeUri = (name: string) => URI.file(name.startsWith('/') ? name : `/wt/${name}`);
+		// git worktree remove は親フォルダーを残す
+		await fileService.createFolder(URI.file('/wt'));
 		if (!scenario.noRepository) {
 			await fileService.writeFile(joinPath(repository.uri, '.git', 'HEAD'), VSBuffer.fromString('ref: refs/heads/main\n'));
 			// 登録が 1 つも無いときも .git/worktrees は無い（git が消す）
 			for (const name of scenario.registered) {
-				await fileService.writeFile(joinPath(repository.uri, '.git', 'worktrees', name, 'gitdir'), VSBuffer.fromString(`${worktreeUri(name).path}/.git\n`));
+				await fileService.writeFile(joinPath(repository.uri, '.git', 'worktrees', name, 'gitdir'), VSBuffer.fromString(`${scenario.registeredPaths?.get(name) ?? worktreeUri(name).path}/.git\n`));
 				await fileService.writeFile(joinPath(repository.uri, '.git', 'worktrees', name, 'HEAD'), VSBuffer.fromString(`ref: refs/heads/${name}\n`));
 			}
+		}
+		if (scenario.brokenRegistration) {
+			await fileService.writeFile(joinPath(repository.uri, '.git', 'worktrees', 'broken', 'HEAD'), VSBuffer.fromString('ref: refs/heads/broken\n'));
 		}
 		for (const name of scenario.folders) {
 			await fileService.writeFile(joinPath(worktreeUri(name), '.git'), VSBuffer.fromString(`gitdir: /repo/.git/worktrees/${name}\n`));
@@ -219,6 +227,20 @@ suite('ParadisWorktreeService missing worktrees', () => {
 
 	const key = (name: string) => paradisWorktreeStateKey(URI.file(`/wt/${name}`));
 
+	test('keeps a gone worktree when git still lists it under another spelling, when a registration cannot be read, or when its parent folder is not there', async () => {
+		assert.deepStrictEqual([
+			// 台帳はリンク越しのパス、git の登録は実体のパス（外付けのボリュームが外れている）
+			await run({ known: ['a'], registered: ['a'], registeredPaths: new Map([['a', '/Volumes/SSD/real/a']]), folders: [] }),
+			await run({ known: ['a'], registered: [], folders: [], brokenRegistration: true }),
+			// 親フォルダーごと見えない（リンク切れ・外れたドライブ）
+			await run({ known: ['/away/a'], registered: [], folders: [] }),
+		].map(result => ({ known: result.known, discarded: result.discarded })), [
+			{ known: ['a'], discarded: [] },
+			{ known: ['a'], discarded: [] },
+			{ known: ['/away/a'], discarded: [] },
+		]);
+	});
+
 	test('removes a worktree whose folder and git worktree are gone, and keeps the others', async () => {
 		assert.deepStrictEqual(await run({ known: ['alive', 'gone'], registered: ['alive'], folders: ['alive'] }), {
 			initiallyDiscarded: [],
@@ -264,15 +286,16 @@ suite('ParadisWorktreeService missing worktrees', () => {
 
 	test('a gone worktree is stale only when git, the folder and the volume all say so', () => {
 		assert.deepStrictEqual([
-			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: true }),
-			paradisClassifyMissingWorktree({ registered: true, folderExists: false, volumeVisible: true }),
-			paradisClassifyMissingWorktree({ registered: false, folderExists: undefined, volumeVisible: true }),
-			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: false }),
-			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: undefined }),
+			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: true, parentVisible: true }),
+			paradisClassifyMissingWorktree({ registered: true, folderExists: false, volumeVisible: true, parentVisible: true }),
+			paradisClassifyMissingWorktree({ registered: false, folderExists: undefined, volumeVisible: true, parentVisible: true }),
+			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: false, parentVisible: true }),
+			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: undefined, parentVisible: true }),
+			paradisClassifyMissingWorktree({ registered: false, folderExists: false, volumeVisible: true, parentVisible: false }),
 			paradisVolumeRootOf(URI.file('/Volumes/SSD/github/repo-wt'))?.path,
 			paradisVolumeRootOf(URI.file('/media/user/disk/wt'))?.path,
 			paradisVolumeRootOf(URI.file('/Users/example/wt'))?.path,
 			paradisVolumeRootOf(URI.file('/Volumes/SSD'))?.path,
-		], ['stale', 'unconfirmed', 'unconfirmed', 'unconfirmed', 'unconfirmed', '/Volumes/SSD', '/media/user/disk', undefined, undefined]);
+		], ['stale', 'unconfirmed', 'unconfirmed', 'unconfirmed', 'unconfirmed', 'unconfirmed', '/Volumes/SSD', '/media/user/disk', undefined, undefined]);
 	});
 });

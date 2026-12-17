@@ -9,7 +9,7 @@
 import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { Emitter } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore } from '../../../../base/common/lifecycle.js';
-import { basename, joinPath } from '../../../../base/common/resources.js';
+import { basename, dirname, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { isLinux } from '../../../../base/common/platform.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -42,6 +42,11 @@ interface IParadisWorktreeScan {
 	 * 外付けのボリュームが外れている間もここに入る。登録が残っている間は「消えた」と言い切らない。
 	 */
 	readonly registeredWithoutFolder: ReadonlySet<string>;
+	/**
+	 * 中身を読めない・解釈できない登録（`.git/worktrees/<name>` に gitdir が無い等）があったか。どの worktree の
+	 * 登録か分からないので、この回はこのリポジトリの行を「登録も無い」と言い切らない。
+	 */
+	readonly unresolvedRegistrations: boolean;
 }
 
 interface ISerializedKnownWorktree {
@@ -114,6 +119,11 @@ export interface IParadisMissingWorktreeProbe {
 	readonly folderExists: boolean | undefined;
 	/** パスの載っているボリューム（`/Volumes/<名前>` など）が見えているか。ボリュームの下でなければ true。 */
 	readonly volumeVisible: boolean | undefined;
+	/**
+	 * worktree の親フォルダーが見えているか。`git worktree remove` は親を残すので、消した worktree では true になる。
+	 * リンク切れ・外れたドライブ・マウント点の下では見えないので、ここで止まる。
+	 */
+	readonly parentVisible: boolean | undefined;
 }
 
 /**
@@ -122,7 +132,24 @@ export interface IParadisMissingWorktreeProbe {
  * 登録だけ残っていたりする行を、自動の片付けやエージェントの remove_space で外さないため。
  */
 export function paradisClassifyMissingWorktree(probe: IParadisMissingWorktreeProbe): 'stale' | 'unconfirmed' {
-	return !probe.registered && probe.volumeVisible === true && probe.folderExists === false ? 'stale' : 'unconfirmed';
+	return !probe.registered && probe.volumeVisible === true && probe.parentVisible === true && probe.folderExists === false ? 'stale' : 'unconfirmed';
+}
+
+/**
+ * 台帳の worktree が、フォルダーの無い git の登録のどれかに当たるか。台帳のパスと gitdir のパスはリンク越しや
+ * 大文字小文字で綴りが揃わないことがあるので、同じパス（大文字小文字は Linux 以外で無視）か、フォルダー名が
+ * 同じなら当たったとみなす（外さない側へ倒す）。
+ */
+export function paradisMatchesRegistration(known: URI, registered: Iterable<string>, ignoreCase: boolean): boolean {
+	const comparison = { ignoreCase, backslashIsSeparator: false };
+	const name = basename(known);
+	for (const candidate of registered) {
+		const uri = URI.parse(candidate);
+		if (paradisIsSameWorktreePath(uri.path, known.path, comparison) || (ignoreCase ? basename(uri).toLowerCase() === name.toLowerCase() : basename(uri) === name)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -131,9 +158,6 @@ export function paradisClassifyMissingWorktree(probe: IParadisMissingWorktreePro
  * ボリュームが外れていると、その下のフォルダーは「無い」と答えるので、根が見えるかを先に確かめる。
  */
 export function paradisVolumeRootOf(uri: URI): URI | undefined {
-	if (uri.scheme !== 'file') {
-		return undefined;
-	}
 	const match = /^(?<root>\/Volumes\/[^/]+|\/media\/[^/]+\/[^/]+|\/run\/media\/[^/]+\/[^/]+|\/mnt\/[^/]+)(?:\/|$)/.exec(uri.path);
 	const root = match?.groups?.root;
 	return root !== undefined && root !== uri.path ? uri.with({ path: root }) : undefined;
@@ -203,6 +227,10 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 	/** 初回 refresh を終えたか。起動直後は端末の復元前なので missing の自動退役を見送る。 */
 	private _initialRefreshDone = false;
 
+	/** フォーカスでの見直しの最小の間隔。 */
+	private static readonly FOCUS_REFRESH_INTERVAL_MS = 30_000;
+	private _lastFocusRefresh = 0;
+
 	constructor(
 		@IFileService private readonly fileService: IFileService,
 		@IParadisWorkspaceSwitchService private readonly workspaceSwitchService: IParadisWorkspaceSwitchService,
@@ -238,7 +266,9 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 		// 窓に戻ってきたときにも見直す。エージェントが別の窓やシェルで `git worktree remove` したものは、
 		// 監視が拾えない場合（リンク越しのパスなど）や、そのときはターミナルが残っていて外せなかった場合がある
 		this._register(hostService.onDidChangeFocus(focused => {
-			if (focused) {
+			// 窓を行き来するたびに全リポジトリを読まないよう、フォーカスでの見直しは間を空ける
+			if (focused && Date.now() - this._lastFocusRefresh >= ParadisWorktreeService.FOCUS_REFRESH_INTERVAL_MS) {
+				this._lastFocusRefresh = Date.now();
 				this._refreshScheduler.schedule();
 			}
 		}));
@@ -253,6 +283,12 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 
 		this.installWatchers();
 		this.initializationBarrier = this.refresh();
+		// このサービスより先に復元が済んでいたら、通知は来ない。初回の後にもう一度見る
+		void this.initializationBarrier.then(() => {
+			if (!this._store.isDisposed && paradisIsOrphanTerminalRevivalComplete()) {
+				this._refreshScheduler.schedule();
+			}
+		});
 		// 切り替えサービスが「持ち主の worktree が今もあるか」を引く口 (DI では循環するため)。
 		this._register(paradisRegisterWorktreePresenceLookup(stateKey => this.isPresentWorktreeStateKey(stateKey)));
 	}
@@ -265,6 +301,10 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 	 */
 	private isPresentWorktreeStateKey(stateKey: string): boolean {
 		return paradisIsPresentWorktree(stateKey, this.workspaceSwitchService.repositories.map(repository => repository.id), repositoryId => this.getWorktrees(repositoryId), this._known);
+	}
+
+	refreshNow(): Promise<void> {
+		return this.refresh();
 	}
 
 	getWorktrees(repositoryId: string): readonly IParadisWorktree[] {
@@ -492,10 +532,10 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 						list.push({ repositoryId: repository.id, name: known.name, uri: URI.parse(known.path), branch: previous?.branch, ...originOf(known) });
 						continue;
 					}
-					if (scan.registeredWithoutFolder.has(known.path)) {
+					if (paradisMatchesRegistration(URI.parse(known.path), scan.registeredWithoutFolder, !isLinux)) {
 						// git の登録は残っているのにフォルダーが見えない（外付けのボリュームが外れている等）。戻ってくる
 						// かもしれないので外さず、印だけ付ける（git worktree list に載っている間は一覧から外さない）
-						list.push({ repositoryId: repository.id, name: known.name, uri: URI.parse(known.path), missing: true, ...originOf(known) });
+						list.push({ repositoryId: repository.id, name: known.name, uri: URI.parse(known.path), missing: true, folderNotFound: true, ...originOf(known) });
 						continue;
 					}
 					const missingStateKey = paradisWorktreeStateKey(URI.parse(known.path));
@@ -507,18 +547,20 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 						list.push(leftover);
 						continue;
 					}
-					const volumeRoot = paradisVolumeRootOf(URI.parse(known.path));
+					const knownUri = URI.parse(known.path);
+					const volumeRoot = paradisVolumeRootOf(knownUri);
 					const classification = paradisClassifyMissingWorktree({
-						registered: false,
+						registered: scan.unresolvedRegistrations,
 						folderExists: leftoverProbe.folderExists,
 						volumeVisible: volumeRoot ? await this.probeExists(volumeRoot) : true,
+						parentVisible: await this.probeExists(dirname(knownUri)),
 					});
 					if (classification !== 'stale') {
-						// フォルダーが無いと確かめられなかった（ボリュームが見えない・読めない）。外さずに印だけ付ける
-						list.push({ repositoryId: repository.id, name: known.name, uri: URI.parse(known.path), missing: true });
+						// フォルダーが無いと確かめられなかった（ボリューム・親フォルダーが見えない・読めない）。外さずに印だけ付ける
+						list.push({ repositoryId: repository.id, name: known.name, uri: knownUri, missing: true, ...(leftoverProbe.folderExists === false ? { folderNotFound: true } : {}), ...originOf(known) });
 						continue;
 					}
-					const staleEntry: IParadisWorktree = { repositoryId: repository.id, name: known.name, uri: URI.parse(known.path), missing: true, stale: true };
+					const staleEntry: IParadisWorktree = { repositoryId: repository.id, name: known.name, uri: knownUri, missing: true, stale: true, folderNotFound: true, ...originOf(known) };
 					// 生きているターミナル・エディタのタブ・未保存の変更があるスペースは外さず、印を付けて残す。
 					// メモは外すと戻せない（退役でいっしょに消える）ので、書いてあるうちは外さない
 					const hasRetirementData = autoRemove
@@ -557,7 +599,7 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 		const orphanedKnown = this._known.filter(known => !repositoryIds.has(known.repositoryId));
 		for (const known of orphanedKnown) {
 			const stateKey = paradisWorktreeStateKey(URI.parse(known.path));
-			if (!canAutoRetire || await this.workspaceSwitchService.hasScopeRetirementData(stateKey)) {
+			if (!canAutoRetire || this.spaceNotesService.read(stateKey).trim().length > 0 || await this.workspaceSwitchService.hasScopeRetirementData(stateKey)) {
 				continue;
 			}
 			if (await paradisDiscardScopeBeforeRemovingKnownWorktree(
@@ -664,6 +706,7 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 	private async scanWorktrees(repository: IParadisWorkspaceRepository): Promise<IParadisWorktreeScan> {
 		const result: IParadisWorktree[] = [];
 		const registeredWithoutFolder = new Set<string>();
+		let unresolvedRegistrations = false;
 		let complete = true;
 		try {
 			const worktreesDir = joinPath(repository.uri, '.git', 'worktrees');
@@ -680,6 +723,7 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 					const worktreePath = paradisWorktreePathFromGitdir(gitdirContent);
 					const uri = worktreePath ? paradisResolveExternalPath(child.resource, worktreePath) : undefined;
 					if (!uri) {
+						unresolvedRegistrations = true;
 						// 破損した gitdir はそのまま埋めるとログ1行が肥大するので切り詰める
 						this.logService.warn(`[ParadisWorktreeService] Could not resolve a worktree path against ${child.resource.toString()}: ${gitdirContent.trim().slice(0, 200)}`);
 						return undefined;
@@ -710,7 +754,9 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 					return { repositoryId: repository.id, name: basename(uri), branch, uri, gitDir: child.resource };
 				} catch (error) {
 					// worktree 作成直後で gitdir 未書込み等はスキップ (upstream 同様)。
-					// 「無い」以外の理由で読めなかったなら、この回の結果は当てにしない
+					// 「無い」以外の理由で読めなかったなら、この回の結果は当てにしない。
+					// gitdir が無い登録も、どの worktree のものか分からないので「登録なし」とは言い切らない
+					unresolvedRegistrations = true;
 					if (!ParadisWorktreeService.isMissingError(error)) {
 						complete = false;
 					}
@@ -729,7 +775,7 @@ export class ParadisWorktreeService extends Disposable implements IParadisWorktr
 				complete = false;
 			}
 		}
-		return { worktrees: result, complete, registeredWithoutFolder };
+		return { worktrees: result, complete, registeredWithoutFolder, unresolvedRegistrations };
 	}
 
 	private loadKnown(): ISerializedKnownWorktree[] {

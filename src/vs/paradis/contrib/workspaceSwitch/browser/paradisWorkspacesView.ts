@@ -1337,10 +1337,10 @@ class WorktreeRenderer implements ITreeRenderer<IParadisWorktree, FuzzyScore, IW
 			? localize('paradis.workspaceSwitch.switchingStage', "切り替えています…")
 			: pendingStage;
 		templateData.branch.textContent = worktree.missing
-			? (worktree.leftoverFolder
-				? localize('paradis.workspaceSwitch.worktreeMissing', "missing")
+			? (worktree.folderNotFound
 				// allow-any-unicode-next-line
-				: localize('paradis.workspaceSwitch.worktreeFolderNotFound', "フォルダが見つかりません"))
+				? localize('paradis.workspaceSwitch.worktreeFolderNotFound', "フォルダが見つかりません")
+				: localize('paradis.workspaceSwitch.worktreeMissing', "missing"))
 			: rowStage ?? worktree.branch ?? '';
 		templateData.branch.classList.toggle('paradis-creating-stage', rowStage !== undefined);
 		templateData.row.classList.toggle('active', active);

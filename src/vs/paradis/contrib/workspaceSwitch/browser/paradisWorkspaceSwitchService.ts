@@ -776,8 +776,10 @@ export class ParadisWorkspaceSwitchService extends Disposable implements IParadi
 		this.completeRepositoryRetirement(id);
 	}
 
-	hasScopeRetirementData(stateKey: string): Promise<boolean> {
-		return this.editorScopeService.hasRetirementData(stateKey);
+	async hasScopeRetirementData(stateKey: string): Promise<boolean> {
+		// 保存した working set（そのスペースを離れたときに開いていたエディタのタブ）も数える。エディタ側は
+		// このウィンドウで切り替えたものしか覚えていないので、再起動の後に開いていないスペースのタブを見落とす
+		return this._workingSets.has(stateKey) || this.editorScopeService.hasRetirementData(stateKey);
 	}
 
 	prepareScopeRetirement(stateKey: string): Promise<boolean> {
