@@ -16,7 +16,7 @@ import { effectiveSessionView, useSessionViewPreference } from '../../src/featur
 import { useQuickReplyList } from '../../src/features/settings/quickRepliesStore.js';
 import { GroupHeader, GroupNote, SettingsScreen, SettingsSwitch } from '../../src/features/settings/settingsScaffold.js';
 import type { NotificationPermissionState } from '../../src/features/settings/onboardingPlan.js';
-import { readNotificationPermission } from '../../src/features/settings/onboardingStore.js';
+import { readNotificationPermissionOrUnknown } from '../../src/features/settings/onboardingStore.js';
 import { terminalSettingsSummary } from '../../src/features/settings/settingsSummary.js';
 import { useAppIsActive } from '../../src/hooks/useAppIsActive.js';
 import { settingsRoutes } from '../../src/features/settings/settingsRoutes.js';
@@ -48,14 +48,14 @@ export default function SettingsScreenRoute() {
 	const customColorCount = useThemeColorStore(s => THEME_COLOR_SLOTS.filter(slot => !isDefaultThemeColor(s.settings, slot)).length);
 	const hapticsEnabled = useHapticPreference(s => s.enabled);
 	// 通知の要約は OS の許可も見る（許可していなければスイッチがオンでも届かない）。設定アプリから戻ったときも読み直す
-	const [permission, setPermission] = useState<NotificationPermissionState | undefined>(undefined);
+	const [permission, setPermission] = useState<NotificationPermissionState | 'unknown' | undefined>(undefined);
 	const appActive = useAppIsActive();
 	useFocusEffect(useCallback(() => {
 		if (!appActive) {
 			return undefined;
 		}
 		let cancelled = false;
-		void readNotificationPermission().then(next => {
+		void readNotificationPermissionOrUnknown().then(next => {
 			if (!cancelled) {
 				setPermission(next);
 			}

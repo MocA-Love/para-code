@@ -27,5 +27,7 @@ describe('notificationSettingsSummary', () => {
 		// OS で通知を許可していなければ、スイッチがオンでも届かないのでそれを出す
 		expect(notificationSettingsSummary({ ...allOn, permission: 'denied' })).toBe('許可されていません');
 		expect(notificationSettingsSummary({ ...allOn, permission: 'granted' })).toBe('4 件オン');
+		// 許可を読めなかったときは、拒否とは言わない
+		expect(notificationSettingsSummary({ ...allOn, permission: 'unknown' })).toBe('確認できません');
 	});
 });
