@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import type { ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Bell, ChevronLeft, Ellipsis, Funnel, Layers, PanelLeftClose, Search, SlidersHorizontal, X } from 'lucide-react-native';
@@ -37,6 +37,10 @@ export function PcHeader({ name, kind, detail, pairingRejected = false, onReconn
 	const insets = useStableInsets();
 	// iPad のウィンドウアプリで左上に出る操作ボタンの右から始める（上段だけ。下段のツールバーはボタンより下）。
 	const controlsInset = useWindowControlsInset();
+	// ツールバーが狭い（iPad の2列の左の列など）ときは、並び順・グループの今の値の文字を隠してアイコンだけにする。
+	// 要素は出し入れせず、文字のスタイルだけを変える（ツリーの形を幅で変えない）。
+	const [toolbarWidth, setToolbarWidth] = useState(0);
+	const compact = toolbarWidth > 0 && toolbarWidth < COMPACT_TOOLBAR_WIDTH;
 	const goBack = () => {
 		haptic('move');
 		if (onBack !== undefined) {
@@ -94,7 +98,9 @@ export function PcHeader({ name, kind, detail, pairingRejected = false, onReconn
 					</PointerHover>
 				) : null}
 			</View>
-			<View style={styles.toolbar}>{toolbar}</View>
+			<View style={styles.toolbar} onLayout={event => setToolbarWidth(event.nativeEvent.layout.width)}>
+				<ToolbarCompact.Provider value={compact}>{toolbar}</ToolbarCompact.Provider>
+			</View>
 			{search}
 		</View>
 	);
@@ -121,8 +127,12 @@ export function FilterChip({ count, kind, onPress }: { count: number; kind?: str
 	);
 }
 
-/** 並び順・グループの切り替え（アイコンと今の値）。 */
+/** ツールバーが狭いか（`PcHeader` が幅から決める）。 */
+const ToolbarCompact = createContext(false);
+
+/** 並び順・グループの切り替え（アイコンと今の値）。ツールバーが狭いときは今の値の文字を隠す。 */
 export function ModeButton({ kind, label, onPress }: { kind: 'sort' | 'group'; label: string; onPress: () => void }) {
+	const compact = useContext(ToolbarCompact);
 	return (
 		<Pressable
 			style={({ pressed }) => [styles.mode, pressed ? styles.pressed : undefined]}
@@ -132,7 +142,7 @@ export function ModeButton({ kind, label, onPress }: { kind: 'sort' | 'group'; l
 			accessibilityLabel={kind === 'sort' ? `並び順、${label}` : `グループ、${label}`}
 		>
 			<Icon icon={kind === 'sort' ? SlidersHorizontal : Layers} size={iconSize.sm} color={colors.textDim} />
-			<Text style={styles.modeText} numberOfLines={1}>{label}</Text>
+			<Text style={[styles.modeText, compact ? styles.hidden : undefined]} numberOfLines={1}>{label}</Text>
 		</Pressable>
 	);
 }
@@ -238,6 +248,11 @@ const TOOL_ICON_GAP = space.md;
 /** 「サイドバーを隠す」の見た目の大きさ（pt。モックの `.sbcollapse`）。当たり判定は 44 に広げる。 */
 const COLLAPSE_SIZE = 28;
 const SEARCH_HEIGHT = 36;
+/**
+ * これより狭いツールバー（pt）では、並び順・グループの文字を隠す。375pt 以上の iPhone では出し、
+ * iPad の2列の左の列（280〜560。既定の幅で 340 前後）では隠す。
+ */
+const COMPACT_TOOLBAR_WIDTH = 360;
 const DOT_SIZE = 8;
 
 const styles = StyleSheet.create({
@@ -359,6 +374,9 @@ const styles = StyleSheet.create({
 	},
 	spacer: {
 		flex: 1,
+	},
+	hidden: {
+		display: 'none',
 	},
 	toolIcons: {
 		flexDirection: 'row',
