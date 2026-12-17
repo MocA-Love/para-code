@@ -22,11 +22,11 @@ export function voiceNotificationValue(voice: { readonly desired: boolean; reado
 	if (voice.status === 'live') {
 		return '受信中';
 	}
-	return voice.status === 'error' || voice.status === 'unsupported' ? '開始できず' : '接続中';
+	return voice.status === 'error' || voice.status === 'unsupported' ? '開始できず' : '接続中…';
 }
 
 /**
- * 設定 →「PC」の行の補足（モックの「接続中 · macOS 26 · バッテリー 82%」「オフライン · 最終接続: 2時間前」）。
+ * 設定 →「PC」の行の補足（モックの「オンライン · macOS 26 · バッテリー 82%」「オフライン · 最終接続: 2時間前」）。
  * 状態の言い方は既存の `pcStatusText`。つながっているノート PC はバッテリーを、
  * つながっていない PC は最後につながっていた時刻を添える。
  */

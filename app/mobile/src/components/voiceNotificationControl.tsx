@@ -9,6 +9,9 @@ import { colors, radius, squircle } from '../theme.js';
 import { haptic } from '../haptics.js';
 
 /**
+ * **今の画面（`app/`）からはたどれない。** 読むのは旧ホーム（`legacy-screens/`）と、テストからしか読まれない
+ * `homeHeaderActions.tsx` だけ（0.12.43 の ST-03 で確認）。音声通知の入口は設定 →「通知と音声」の {@link VoiceNotificationDrawer}。
+ *
  * 旧ホーム（`legacy-screens/`）のヘッダーの音声ボタン。押して開く中身は、設定 →「通知と音声」と同じ
  * {@link VoiceNotificationDrawer}（入口によって見た目と文言が変わらないよう、旧来のシートはここでは描かない）。
  * `visible` を渡すとボタンを出さず、ドロワーの見え隠れだけを呼び出し側が持つ。

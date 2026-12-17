@@ -23,8 +23,8 @@ describe('voiceNotificationValue', () => {
 	});
 
 	it('つながるまでは受信中と言い切らない', () => {
-		expect(voiceNotificationValue({ desired: true, status: 'connecting' })).toBe('接続中');
-		expect(voiceNotificationValue({ desired: true, status: 'reconnecting' })).toBe('接続中');
+		expect(voiceNotificationValue({ desired: true, status: 'connecting' })).toBe('接続中…');
+		expect(voiceNotificationValue({ desired: true, status: 'reconnecting' })).toBe('接続中…');
 		expect(voiceNotificationValue({ desired: true, status: 'live' })).toBe('受信中');
 	});
 
