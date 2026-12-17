@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Check, ChevronLeft, ChevronRight, CloudCheck, FileText, RefreshCw, X } from 'lucide-react-native';
 import type { ParadisMobileReviewState } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileDiffReview.js';
@@ -140,7 +140,10 @@ export function ReviewFileSummary({ entry, path, stats, state, stage, menu, comp
  * （Q548 案 A・Q549 U6 案 A。削除した行はコピーだけ）。ネイティブのメニューが無いビルドではアプリのシートで出す。
  *
  * `wrap` を false にすると長い行を折り返さず、横にスクロールして読む（すべての行を最長の行の幅にそろえ、追加・削除の地を
- * 途切れさせない）。メモの吹き出しは表示の幅のまま置く。折り返しの有無で木の形は変えず、横のスクロールの可否と幅だけを変える。
+ * 途切れさせない）。メモの吹き出しは表示の幅のまま置く。
+ *
+ * 横の ScrollView は横にスクロールするときだけ挟む。挟んだままだと中の文字が折り返さなくなる（2026-12-18 シミュレータで確認）。
+ * 切り替えは利用者の操作で、幅では変えないので、木の形の決まり（幅で再マウントしない）には触れない。
  */
 export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap = true }: {
 	rows: readonly DiffRow[];
@@ -156,46 +159,41 @@ export function DiffLines({ rows, path, notes, onLongPressRow, onPressNote, wrap
 	const menuSheet = useContextMenuSheet();
 	const [viewport, setViewport] = useState(0);
 	const scrolling = !wrap && viewport > 0;
-	const horizontal = useRef<ScrollView>(null);
-	// 横にずらしたまま折り返しへ戻すと、中身が縮んでも位置が残って左が切れることがあるので、先頭へ戻す
-	useEffect(() => {
-		if (!scrolling) {
-			horizontal.current?.scrollTo({ x: 0, animated: false });
-		}
-	}, [scrolling]);
 	const contentWidth = useMemo(() => scrolling ? diffScrollWidth(rows, { columnWidth: DIFF_COLUMN_WIDTH, gutter: DIFF_GUTTER, viewport }) : undefined, [scrolling, rows, viewport]);
 	// 吹き出しは横にスクロールしても表示の幅に収める（中身の幅に伸ばすと右端が画面の外へ出る）
 	const noteStyle = scrolling ? { width: viewport } : undefined;
+	const list = (
+		<FlatList
+			data={items}
+			keyExtractor={item => item.kind === 'row' ? String(item.index) : `note-${item.note.id}`}
+			style={contentWidth !== undefined ? { width: contentWidth } : styles.linesFill}
+			showsVerticalScrollIndicator={!scrolling}
+			contentContainerStyle={styles.linesContent}
+			initialNumToRender={60}
+			maxToRenderPerBatch={80}
+			windowSize={15}
+			ListHeaderComponent={notes !== undefined && onPressNote !== undefined ? <View style={noteStyle}><StaleNotes notes={notes.stale} onPress={onPressNote} /></View> : null}
+			renderItem={({ item }) => item.kind === 'row'
+				? <DiffLine row={item.row} path={path} onLongPress={onLongPressRow} sheetLongPress={menuSheet.longPress} scrolling={scrolling} />
+				: <View style={noteStyle}><NoteBubble note={item.note} onPress={note => onPressNote?.(note)} /></View>}
+		/>
+	);
 	return (
 		<>
 			{menuSheet.sheet}
-			<ScrollView
-				ref={horizontal}
-				horizontal
-				scrollEnabled={scrolling}
-				scrollsToTop={false}
-				directionalLockEnabled
-				bounces={false}
-				showsHorizontalScrollIndicator={scrolling}
-				style={styles.lines}
-				contentContainerStyle={styles.linesFrame}
-				onLayout={event => setViewport(event.nativeEvent.layout.width)}
-			>
-				<FlatList
-					data={items}
-					keyExtractor={item => item.kind === 'row' ? String(item.index) : `note-${item.note.id}`}
-					style={contentWidth !== undefined ? { width: contentWidth } : styles.linesFill}
-					showsVerticalScrollIndicator={!scrolling}
-					contentContainerStyle={styles.linesContent}
-					initialNumToRender={60}
-					maxToRenderPerBatch={80}
-					windowSize={15}
-					ListHeaderComponent={notes !== undefined && onPressNote !== undefined ? <View style={noteStyle}><StaleNotes notes={notes.stale} onPress={onPressNote} /></View> : null}
-					renderItem={({ item }) => item.kind === 'row'
-						? <DiffLine row={item.row} path={path} onLongPress={onLongPressRow} sheetLongPress={menuSheet.longPress} scrolling={scrolling} />
-						: <View style={noteStyle}><NoteBubble note={item.note} onPress={note => onPressNote?.(note)} /></View>}
-				/>
-			</ScrollView>
+			<View style={styles.lines} onLayout={event => setViewport(event.nativeEvent.layout.width)}>
+				{wrap ? list : (
+					<ScrollView
+						horizontal
+						scrollsToTop={false}
+						directionalLockEnabled
+						bounces={false}
+						contentContainerStyle={styles.linesFrame}
+					>
+						{list}
+					</ScrollView>
+				)}
+			</View>
 		</>
 	);
 }
