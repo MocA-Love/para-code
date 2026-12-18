@@ -74,6 +74,8 @@ config.watchFolders = [
 	// Sentry へ送る前に伏せる規則（paradisSentryCommon.ts。PC と同じ規則を使う。src/sentryPrivacy.ts）と、それが読む秘密の規則
 	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'contrib', 'sentry', 'common'),
 	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'common'),
+	// Rex 連携の取り決め（paradisRexProtocol.ts。app/protocol/src/rex.ts が再輸出する）
+	path.join(__dirname, '..', '..', 'src', 'vs', 'paradis', 'contrib', 'rexBridge', 'common'),
 ];
 
 module.exports = config;
