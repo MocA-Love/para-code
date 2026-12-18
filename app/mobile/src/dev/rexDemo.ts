@@ -147,10 +147,10 @@ export function installRexDemo(): void {
 			return true;
 		},
 		detach: ref => { attached.delete(keyOf(ref)); },
-		input: async (ref, input, _epoch) => {
+		input: async (ref, input) => {
 			const entry = attached.get(keyOf(ref));
 			if (entry === undefined || mode !== 'live') {
-				return false;
+				return 'failed';
 			}
 			// 入力をそのまま映す（Enter で改行）。見本なので実行はしない
 			const echo = input.kind === 'text' ? `${input.text}${input.execute ? '\r\n' : ''}`
@@ -160,7 +160,7 @@ export function installRexDemo(): void {
 				entry.seq++;
 				receiveRexFrame(ref, { kind: 'data', epoch: entry.epoch, seq: entry.seq, data: echo });
 			}
-			return true;
+			return 'sent';
 		},
 	});
 	setRexRefresher(() => rexDemo('live'));

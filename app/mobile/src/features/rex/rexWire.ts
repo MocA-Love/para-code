@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { PARADIS_REX_DATA_ENCODING, PARADIS_REX_MAX_UNACKED_CHARS, paradisParseRexPaneKey, paradisParseRexServerMessage } from '@para/protocol';
-import { onRexMessage, sendRexMessage, useAppStore } from '../../appState.js';
+import { onRexMessage, pcHasCapabilityFor, sendRexMessage, useAppStore } from '../../appState.js';
 import { PcCapability, pcHasCapability } from '../../pcCompat.js';
 import { receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexRefresher, setRexTransport } from './rexStore.js';
 import type { RexPaneRef } from './rexStream.js';
@@ -45,9 +45,9 @@ const watchHolds = new Map<string, number>();
 let inputCounter = 0;
 let started = false;
 
+/** その PC が Rex 連携に対応しているか（見ていない PC も、そのコントローラが最後に受けた広告で判断する）。 */
 function supported(pcId: string): boolean {
-	const state = useAppStore.getState();
-	return state.activePcId === pcId && pcHasCapability(state.workspace, REX_CAPABILITY);
+	return pcHasCapabilityFor(pcId, REX_CAPABILITY);
 }
 
 function openKey(pcId: string, pane: string): string {
@@ -85,7 +85,14 @@ function receiveData(pcId: string, message: { terminalKey: string; data?: unknow
 	if (message.snapshot === true || entry.unacked >= ACK_EVERY_CHARS) {
 		sendAck(pcId, message.terminalKey, entry);
 	} else if (entry.ackTimer === undefined) {
-		entry.ackTimer = setTimeout(() => sendAck(pcId, message.terminalKey, entry), ACK_DELAY_MS);
+		const key = openKey(pcId, message.terminalKey);
+		entry.ackTimer = setTimeout(() => {
+			entry.ackTimer = undefined;
+			// 取り直し・閉じた後の古い世代の ack は送らない
+			if (opened.get(key) === entry) {
+				sendAck(pcId, message.terminalKey, entry);
+			}
+		}, ACK_DELAY_MS);
 	}
 }
 
@@ -201,14 +208,17 @@ export function startRexWire(): void {
 			opened.delete(key);
 			sendRexMessage(ref.pcId, { t: 'rex-close', pane: ref.paneId });
 		},
-		input: async (ref, input, epoch) => {
-			// 複数に分かれる入力（貼り付け → Enter）は順に送り、途中で断られたら残りは送らない
+		input: async (ref, input, epoch, isCurrent) => {
+			// 複数に分かれる入力（貼り付け → Enter）は順に送る。途中で断られた・取り直し（新しい世代）が入ったら、
+			// 残りは送らない（古い世代の Enter を新しい画面へ流さない）
+			let sent = 0;
 			for (const body of rexInputBodies(input)) {
-				if (!await sendInput(ref, epoch, body)) {
-					return false;
+				if (!isCurrent() || !await sendInput(ref, epoch, body)) {
+					return sent === 0 ? 'failed' : 'partial';
 				}
+				sent++;
 			}
-			return true;
+			return 'sent';
 		},
 	});
 	setRexRefresher(refreshWatch);

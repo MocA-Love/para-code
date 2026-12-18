@@ -19,7 +19,7 @@ import { TerminalInputBar } from '../session/terminalInputBar.js';
 import { liveInputEnabled, useTerminalLiveInputChoices } from '../session/terminalLiveInputChoice.js';
 import { rexCanSend, type RexPaneState } from './rex.js';
 import { resyncRexPane, sendRexInput, subscribeRexPane } from './rexStore.js';
-import type { RexInput, RexPaneRef } from './rexStream.js';
+import type { RexInput, RexInputResult, RexPaneRef } from './rexStream.js';
 
 /**
  * Rex のペインのターミナルの部分（ライブ表示・入力・切断・つなぎ直し・見るだけ）。
@@ -66,10 +66,8 @@ export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomI
 	const [liveResync] = useState(() => new LiveInputResync(() => setLiveResetKey(key => key + 1)));
 	useEffect(() => liveResync.setReady(canSend), [liveResync, canSend]);
 
-	const deliver = async (payload: RexInput): Promise<boolean> => {
-		const accepted = canSend && await sendRexInput(paneRef, payload);
-		return accepted;
-	};
+	const deliverResult = async (payload: RexInput): Promise<RexInputResult> => (canSend ? sendRexInput(paneRef, payload) : 'failed');
+	const deliver = async (payload: RexInput): Promise<boolean> => (await deliverResult(payload)) === 'sent';
 	const settleKeys = (accepted: boolean) => {
 		liveResync.settle(accepted);
 		if (!accepted) {
@@ -93,12 +91,17 @@ export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomI
 		setSubmitting(true);
 		const submitted = input;
 		const plan = terminalSubmitPlan(submitted, enterless);
-		const accepted = plan.kind === 'enter'
-			? await deliver({ kind: 'keys', data: '\r' })
-			: await deliver({ kind: 'text', text: plan.text, execute: plan.execute });
-		if (accepted) {
+		const result = plan.kind === 'enter'
+			? await deliverResult({ kind: 'keys', data: '\r' })
+			: await deliverResult({ kind: 'text', text: plan.text, execute: plan.execute });
+		if (result !== 'failed') {
 			setInput(current => current === submitted ? '' : current);
-		} else {
+		}
+		if (result === 'partial') {
+			// 貼り付けは届いた。入力欄を空にし（送り直すと二重に貼り付く）、Enter が届かなかったことを知らせる
+			haptic('error');
+			useParaToast.getState().show({ key: 'rex-enter-dropped', text: '文字は届きましたが、Enter は送れませんでした', sub: '画面を確かめてから Enter を押してください', icon: 'alert-circle-outline', tone: 'warn' }, 3_500);
+		} else if (result === 'failed') {
 			// 届かなかった。入力欄の文字は残す（つながっても自動では送らない）
 			haptic('error');
 		}

@@ -13,7 +13,7 @@ function harness(connected = true) {
 		connected,
 		attach: (ref: RexPaneRef, epoch: number) => { sent.push(`attach ${ref.paneId} ${epoch}`); return transport.connected; },
 		detach: (ref: RexPaneRef) => { sent.push(`detach ${ref.paneId}`); },
-		input: async (ref: RexPaneRef, input: RexInput, epoch: number) => { sent.push(`input ${ref.paneId} ${epoch} ${JSON.stringify(input)}`); return true; },
+		input: async (ref: RexPaneRef, input: RexInput, epoch: number, isCurrent: () => boolean) => { sent.push(`input ${ref.paneId} ${epoch} ${isCurrent()} ${JSON.stringify(input)}`); return 'sent' as const; },
 	};
 	const streams = new RexStreams(transport, (_key, status) => statuses.push(status));
 	const events: TermStreamEvent[] = [];
@@ -81,10 +81,10 @@ describe('RexStreams', () => {
 		h.streams.receive(REF, { kind: 'closed' });
 		expect({ offline, refusedInput, acceptedInput, status: h.streams.status(REF), sent: h.sent, last: h.events[h.events.length - 1] }).toEqual({
 			offline: { phase: 'failed', hadSnapshot: false },
-			refusedInput: false,
-			acceptedInput: true,
+			refusedInput: 'failed',
+			acceptedInput: 'sent',
 			status: { phase: 'closed', hadSnapshot: true },
-			sent: ['attach p1 1', 'attach p1 2', 'input p1 2 {"kind":"text","text":"ls","execute":true}'],
+			sent: ['attach p1 1', 'attach p1 2', 'input p1 2 true {"kind":"text","text":"ls","execute":true}'],
 			last: { kind: 'exit' },
 		});
 	});

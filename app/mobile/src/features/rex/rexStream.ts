@@ -29,11 +29,20 @@ export interface RexPaneRef {
 	readonly paneId: string;
 }
 
-/** 送る口。`attach` は送れなければ false（つながっていない）。`input` の `epoch` は開いたときの世代（PC は違えば断る）。 */
+/**
+ * 入力の結果。`partial` は、2 段に分かれる入力（貼り付け → Enter）の途中までが届いたもの（貼り付けは届いたので、
+ * 同じ文字をもう一度送ると二重に貼り付く）。
+ */
+export type RexInputResult = 'sent' | 'partial' | 'failed';
+
+/**
+ * 送る口。`attach` は送れなければ false（つながっていない）。`input` の `epoch` は開いたときの世代（PC は違えば断る）。
+ * `isCurrent` は、入力の途中で取り直し（新しい世代）が入っていないか。false になったら残りを送らない。
+ */
 export interface RexStreamTransport {
 	attach(ref: RexPaneRef, epoch: number): boolean;
 	detach(ref: RexPaneRef): void;
-	input(ref: RexPaneRef, input: RexInput, epoch: number): Promise<boolean>;
+	input(ref: RexPaneRef, input: RexInput, epoch: number, isCurrent: () => boolean): Promise<RexInputResult>;
 }
 
 /** PC から届く配信 1 つ（`rexWire.ts` が読み替えたもの）。 */
@@ -197,12 +206,13 @@ export class RexStreams {
 	}
 
 	/** 入力を送る（積み置かない）。開いていないペインには送らない。 */
-	input(ref: RexPaneRef, input: RexInput): Promise<boolean> {
+	input(ref: RexPaneRef, input: RexInput): Promise<RexInputResult> {
 		const entry = this.entries.get(rexPaneKey(ref));
 		if (entry === undefined || entry.holds === 0 || entry.status.phase !== 'live') {
-			return Promise.resolve(false);
+			return Promise.resolve('failed');
 		}
-		return this.transport.input(ref, input, entry.epoch);
+		const epoch = entry.epoch;
+		return this.transport.input(ref, input, epoch, () => entry.holds > 0 && entry.epoch === epoch && entry.status.phase === 'live');
 	}
 
 	status(ref: RexPaneRef): RexStreamStatus {

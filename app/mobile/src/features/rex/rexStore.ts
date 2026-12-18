@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { TermStreamEvent } from '../../store.js';
 import type { RexState } from './rex.js';
-import { REX_STREAM_IDLE, RexStreams, rexPaneKey, type RexInput, type RexPaneRef, type RexStreamFrame, type RexStreamStatus, type RexStreamTransport } from './rexStream.js';
+import { REX_STREAM_IDLE, RexStreams, rexPaneKey, type RexInput, type RexInputResult, type RexPaneRef, type RexStreamFrame, type RexStreamStatus, type RexStreamTransport } from './rexStream.js';
 
 /**
  * Rex 連携の店。PC ごとの様子と一覧（`RexState`）と、開いたペインの配信の様子を持つ。
@@ -40,7 +40,7 @@ export function markRexPaneShown(pcId: string, paneId: string): () => void {
 const NOT_CONNECTED: RexStreamTransport = {
 	attach: () => false,
 	detach: () => { },
-	input: async () => false,
+	input: async () => 'failed',
 };
 
 let transport: RexStreamTransport = NOT_CONNECTED;
@@ -48,7 +48,7 @@ let transport: RexStreamTransport = NOT_CONNECTED;
 const streams = new RexStreams({
 	attach: (ref, epoch) => transport.attach(ref, epoch),
 	detach: ref => transport.detach(ref),
-	input: (ref, input, epoch) => transport.input(ref, input, epoch),
+	input: (ref, input, epoch, isCurrent) => transport.input(ref, input, epoch, isCurrent),
 }, (key, status) => {
 	useRexStore.setState(current => {
 		if (status === REX_STREAM_IDLE && current.streams[key] === undefined) {
@@ -122,7 +122,7 @@ export function subscribeRexPane(ref: RexPaneRef, listener: (event: TermStreamEv
 }
 
 /** 入力を送る（積み置かない。届かなければ false）。 */
-export function sendRexInput(ref: RexPaneRef, input: RexInput): Promise<boolean> {
+export function sendRexInput(ref: RexPaneRef, input: RexInput): Promise<RexInputResult> {
 	return streams.input(ref, input);
 }
 

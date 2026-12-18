@@ -52,6 +52,12 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 		}
 	};
 	useEffect(() => stopRepeat, []);
+	// 押せなくなったら（切断など）押し続けの繰り返しも止める（指を離す知らせが来ないことがあるため）
+	useEffect(() => {
+		if (disabled) {
+			stopRepeat();
+		}
+	}, [disabled]);
 	const onKeyRef = useRef(onKey);
 	onKeyRef.current = onKey;
 	const startRepeat = (id: TerminalKeyId) => {

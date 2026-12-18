@@ -2842,9 +2842,12 @@ export function onRexMessage(listener: (pcId: string, message: unknown) => void)
 	};
 }
 
-/** Rex 連携のメッセージを、いま見ている PC へ送る（`pcId` が今の PC でなければ送らない）。送れなければ false。 */
+/**
+ * Rex 連携のメッセージをその PC へ送る。送れなければ false。見ていない PC（切り替える前の PC）にも送れるので、
+ * 画面の後始末（`rex-close`・`rex-watch off`）は PC を切り替えた後でも元の PC へ届く。
+ */
 export function sendRexMessage(pcId: string, message: { readonly t: string; readonly [key: string]: unknown }): boolean {
-	return activePcId === pcId && controller !== undefined ? controller.sendRexMessage(message) : false;
+	return runtimeControllerOf(pcId)?.sendRexMessage(message) ?? false;
 }
 
 /**

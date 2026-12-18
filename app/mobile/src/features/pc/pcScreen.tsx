@@ -123,8 +123,10 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const rexSupported = useAppStore(s => active && pcHasCapability(s.workspace, REX_CAPABILITY));
 	const rexState = useRexStore(s => (pcId !== undefined ? s.states[pcId] : undefined));
 	const shownRexPane = useRexStore(s => (pcId !== undefined ? s.shown[pcId] : undefined));
-	// 画面が出ている間だけ Rex の一覧を購読する（PC は変わるたびに全量で送り直す）
-	useEffect(() => (pcId !== undefined && rexSupported ? holdRexWatch(pcId) : undefined), [pcId, rexSupported]);
+	// 画面が見えている間だけ Rex の一覧を購読する（PC は変わるたびに全量で送り直す）。iPhone で上にセッションを
+	// 積んでいる間は止める。iPad の左の列は詳細の列を開いていても見えているので止めない
+	const rexListVisible = focused || placement === 'column';
+	useEffect(() => (pcId !== undefined && rexSupported && rexListVisible ? holdRexWatch(pcId) : undefined), [pcId, rexSupported, rexListVisible]);
 	const { archivedKeys, pinnedKeys, preferences, setPreferences, notifications, setArchived, connectRelay } = useAppStore(useShallow(s => ({
 		archivedKeys: s.archivedKeys, pinnedKeys: s.pinnedKeys, preferences: s.homePreferences, setPreferences: s.setHomePreferences,
 		notifications: s.notifications, setArchived: s.setArchived, connectRelay: s.connectRelay,
