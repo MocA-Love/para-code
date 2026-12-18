@@ -58,7 +58,7 @@ export default function TerminalSettingsScreen() {
 					trailing={<SettingsSwitch value={terminalPrefs.matchPcRows} onValueChange={value => setTerminalPref('matchPcRows', value)} disabled={!terminalPrefs.matchPcWidth} accessibilityLabel="行数も合わせる" />}
 				/>
 			</ListGroup>
-			<GroupNote after>幅を変えるとシェルや Claude・Codex などの画面が描き直されるため、コマンドの実行中でも表示が一度作り直されます（出力が消えることはありません）。同じターミナルをほかの iPhone や iPad からも見ている場合は、いちばん狭い画面に合わせます。</GroupNote>
+			<GroupNote after>幅を変えるとシェルや Claude・Codex などの画面が描き直されるため、コマンドの実行中でも表示が一度作り直されます（出力が消えることはありません）。同じターミナルをほかの端末からも見ている場合は、いちばん狭い画面に合わせます。</GroupNote>
 
 			<GroupHeader title="文字サイズ" />
 			<GroupNote>

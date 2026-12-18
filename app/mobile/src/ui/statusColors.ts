@@ -32,9 +32,9 @@ export function connectionKind(connection: ConnectionState, pcOnline: boolean): 
 }
 
 const CONNECTION_STYLE: Record<ConnectionKind, { readonly color: string; readonly label: string }> = {
-	connected: { color: colors.green, label: '接続中' },
-	connecting: { color: colors.amber, label: '接続しています…' },
-	pcOffline: { color: colors.red, label: 'PCオフライン' },
+	connected: { color: colors.green, label: 'オンライン' },
+	connecting: { color: colors.amber, label: '接続中…' },
+	pcOffline: { color: colors.red, label: 'PC オフライン' },
 	offline: { color: colors.textMuted, label: 'オフライン' },
 };
 

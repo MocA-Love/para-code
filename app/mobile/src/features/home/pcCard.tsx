@@ -25,13 +25,18 @@ const BUCKET_LABEL = {
  *  - つながっていれば「3 スペース · 7 エージェント」と状態ごとの件数、切れていれば再接続の案内
  *  - 右端の ⋮ と長押しで PC のメニュー
  */
-export const PcCard = memo(function PcCard({ id, name, kind, connectionText, pairingRejected = false, detail, counts, lastKnown, onOpen, onMenu }: {
+export const PcCard = memo(function PcCard({ id, name, kind, connectionText, pairingRejected = false, selected = false, detail, counts, lastKnown, onOpen, onMenu }: {
 	id: string;
 	name: string;
 	kind: ConnectionKind;
 	connectionText: string;
 	/** リレーがこの端末の資格を拒んだ（`isPairingRejected`）。再接続ではなく再ペアリングへ案内する。 */
 	pairingRejected?: boolean;
+	/**
+	 * いま選んでいる PC（`activePcId`）。名前の横に「選択中」を出す。ホームの「新しいスペース」と使用量の
+	 * 対象はこの PC になる。PC が1台のときは渡さない。
+	 */
+	selected?: boolean;
 	/** 名前の下の補足（バッテリーなど）。無ければ出さない。 */
 	detail: string | undefined;
 	counts: PcCardCounts;
@@ -58,12 +63,16 @@ export const PcCard = memo(function PcCard({ id, name, kind, connectionText, pai
 					onMenu(id);
 				}}
 				accessibilityRole="button"
-				accessibilityLabel={`${name}、${connectionText}`}
+				accessibilityLabel={selected ? `${name}、選択中、${connectionText}` : `${name}、${connectionText}`}
 				accessibilityHint="長押しで PC の操作を開きます"
+				accessibilityState={{ selected }}
 			>
 				<IconTile><Icon icon={Monitor} size={HOST_ICON} color={connected ? colors.text : colors.textDim} /></IconTile>
 				<View style={styles.body}>
-					<Text style={[styles.name, connected ? undefined : styles.nameOffline]} numberOfLines={1}>{name}</Text>
+					<View style={styles.nameLine}>
+						<Text style={[styles.name, connected ? undefined : styles.nameOffline]} numberOfLines={1}>{name}</Text>
+						{selected ? <View style={styles.selected}><Text style={styles.selectedText}>選択中</Text></View> : null}
+					</View>
 					{detail !== undefined ? <Text style={styles.detail} numberOfLines={1}>{detail}</Text> : null}
 					<View style={styles.meta}>
 						<View style={[styles.dot, { backgroundColor: connected ? connectionColor(kind) : pairingRejected ? colors.red : kind === 'connecting' ? colors.amber : colors.textMuted }]} />
@@ -158,13 +167,33 @@ const styles = StyleSheet.create({
 		minWidth: 0,
 		marginRight: space.sm,
 	},
+	nameLine: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.sm,
+		minWidth: 0,
+	},
 	name: {
+		flexShrink: 1,
 		fontSize: type.input,
 		fontWeight: '600',
 		lineHeight: 20,
 		color: colors.text,
 	},
 	nameOffline: {
+		color: colors.textDim,
+	},
+	/** 「選択中」の札（塗らず、細い枠と通常の濃さの文字）。 */
+	selected: {
+		flexShrink: 0,
+		paddingHorizontal: space.sm,
+		paddingVertical: 1,
+		borderRadius: radius.pill,
+		borderWidth: 1,
+		borderColor: colors.border,
+	},
+	selectedText: {
+		fontSize: type.caption,
 		color: colors.textDim,
 	},
 	detail: {

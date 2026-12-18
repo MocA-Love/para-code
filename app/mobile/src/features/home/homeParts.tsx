@@ -111,28 +111,35 @@ export function ResumeCard({ title, subtitle, dotColor, onPress }: { title: stri
 	);
 }
 
-/** クイック操作2枚（デスクトップをペアリング・新しいスペース）。 */
-export function QuickActions({ onPair, onNewSpace, newSpaceDisabled }: { onPair: () => void; onNewSpace: () => void; newSpaceDisabled: boolean }) {
+/**
+ * クイック操作2枚（PC をペアリング・新しいスペース）。「新しいスペース」には作る先の PC か、押せない理由を添える
+ * （`newSpaceTarget`）。
+ */
+export function QuickActions({ onPair, onNewSpace, newSpace }: { onPair: () => void; onNewSpace: () => void; newSpace: { readonly enabled: boolean; readonly note: string } }) {
 	return (
 		<View style={styles.quickRow}>
-			<QuickAction icon={<Icon icon={QrCode} size={iconSize.md} color={colors.textDim} />} label="デスクトップをペアリング" onPress={onPair} />
-			<QuickAction icon={<Icon icon={Plus} size={iconSize.md} color={colors.textDim} />} label="新しいスペース" onPress={onNewSpace} disabled={newSpaceDisabled} />
+			<QuickAction icon={<Icon icon={QrCode} size={iconSize.md} color={colors.textDim} />} label="PC をペアリング" onPress={onPair} />
+			<QuickAction icon={<Icon icon={Plus} size={iconSize.md} color={colors.textDim} />} label="新しいスペース" note={newSpace.note} onPress={onNewSpace} disabled={!newSpace.enabled} />
 		</View>
 	);
 }
 
-function QuickAction({ icon, label, onPress, disabled = false }: { icon: ReactNode; label: string; onPress: () => void; disabled?: boolean }) {
+function QuickAction({ icon, label, note, onPress, disabled = false }: { icon: ReactNode; label: string; note?: string; onPress: () => void; disabled?: boolean }) {
 	return (
 		<Pressable
-			style={({ pressed }) => [styles.quick, pressed ? styles.quickPressed : undefined, disabled ? styles.disabled : undefined]}
+			style={({ pressed }) => [styles.quick, pressed ? styles.quickPressed : undefined]}
 			onPress={onPress}
 			disabled={disabled}
 			accessibilityRole="button"
-			accessibilityLabel={label}
+			accessibilityLabel={note !== undefined ? `${label}、${note}` : label}
 			accessibilityState={{ disabled }}
 		>
-			<View style={styles.quickIcon}>{icon}</View>
-			<Text style={styles.quickText} numberOfLines={2}>{label}</Text>
+			{/* 押せないときは操作だけを薄くし、理由の一文は読める濃さのまま残す。 */}
+			<View style={[styles.quickIcon, disabled ? styles.disabled : undefined]}>{icon}</View>
+			<View style={styles.quickBody}>
+				<Text style={[styles.quickText, disabled ? styles.disabled : undefined]} numberOfLines={note !== undefined ? 1 : 2}>{label}</Text>
+				{note !== undefined ? <Text style={styles.quickNote} numberOfLines={2}>{note}</Text> : null}
+			</View>
 		</Pressable>
 	);
 }
@@ -231,16 +238,16 @@ export function HomeEmptyState({ onPair }: { onPair: () => void }) {
 	return (
 		<View style={styles.empty}>
 			<View style={styles.emptyHero}>
-				<Text style={styles.emptyTitle} accessibilityRole="header">デスクトップをつなぐ</Text>
-				<Text style={styles.emptyBody}>PC の Para Code とペアリングすると、エージェントの様子を確かめたり、どのターミナルにも入ったり、スマホから作業を進めたりできます。</Text>
+				<Text style={styles.emptyTitle} accessibilityRole="header">PC をつなぐ</Text>
+				<Text style={styles.emptyBody}>PC の Para Code とペアリングすると、エージェントの様子を確かめたり、どのターミナルにも入ったり、この端末から作業を進めたりできます。</Text>
 				<Pressable
 					style={({ pressed }) => [styles.pairButton, { backgroundColor: theme.primary }, pressed ? styles.pairButtonPressed : undefined]}
 					onPress={onPair}
 					accessibilityRole="button"
-					accessibilityLabel="デスクトップとペアリング"
+					accessibilityLabel="PC とペアリング"
 				>
 					<Icon icon={QrCode} size={iconSize.lg} color={theme.onPrimary} />
-					<Text style={[styles.pairButtonText, { color: theme.onPrimary }]}>デスクトップとペアリング</Text>
+					<Text style={[styles.pairButtonText, { color: theme.onPrimary }]}>PC とペアリング</Text>
 				</Pressable>
 			</View>
 			<View style={styles.steps}>
@@ -405,8 +412,16 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		justifyContent: 'center',
 	},
-	quickText: {
+	quickBody: {
 		flex: 1,
+		minWidth: 0,
+	},
+	quickNote: {
+		marginTop: 2,
+		fontSize: type.caption,
+		color: colors.textMuted,
+	},
+	quickText: {
 		fontSize: type.meta,
 		fontWeight: '600',
 		color: colors.textDim,

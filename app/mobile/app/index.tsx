@@ -8,7 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../src/appState.js';
 import { unreadQuestionNotificationCount } from '../src/components/notificationCount.js';
 import { AccountUsageCard, HomeEmptyState, HomeTopBar, QuickActions, ResumeCard, StatCards } from '../src/features/home/homeParts.js';
-import { batteryLine, formatCost, lastKnownCardCounts, pcCardCounts, pcConnectionLine, statScopeNote, totalAttention, totalRunning } from '../src/features/home/homeSummary.js';
+import { batteryLine, formatCost, lastKnownCardCounts, pcCardCounts, newSpaceTarget, pcConnectionLine, statScopeNote, totalAttention, totalRunning } from '../src/features/home/homeSummary.js';
 import { lastKnownLabel } from '../src/features/pc/lastKnownPcList.js';
 import { lastSessionSubtitle } from '../src/features/home/lastSession.js';
 import { useLastSession } from '../src/features/home/lastSessionStore.js';
@@ -70,7 +70,14 @@ export default function HomeScreen() {
 	const pairingRequired = usePairingRequired();
 	const empty = (ready && pcs.length === 0) || pairingRequired;
 	const activePc = pcs.find(pc => pc.id === activePcId);
-	const activeConnected = activePc !== undefined && connectionKind(activePc.connection, activePc.pcOnline) === 'connected';
+	const newSpace = newSpaceTarget(activePc !== undefined ? {
+		name: activePc.name,
+		kind: connectionKind(activePc.connection, activePc.pcOnline),
+		pairingRejected: isPairingRejected(activePc),
+		updateRequired: activePc.updateRequired,
+	} : undefined);
+	// 「選択中」の印は PC が2台以上のときだけ出す（1台なら選ぶ余地が無い）。
+	const showSelected = pcs.length > 1;
 	const resumePc = lastSession !== undefined ? pcs.find(pc => pc.id === lastSession.pcId) : undefined;
 	// 外付けキーボードの ⌘N（iPad）。「新しいスペース」と同じシートを出す。
 	const focused = useIsFocused();
@@ -99,7 +106,7 @@ export default function HomeScreen() {
 						]}
 						note={statScopeNote(pcs)}
 					/>
-					<SectionHeader title="デスクトップ" />
+					<SectionHeader title="PC" />
 					{pcs.map(pc => {
 						const kind = connectionKind(pc.connection, pc.pcOnline);
 						return (
@@ -110,6 +117,7 @@ export default function HomeScreen() {
 								kind={kind}
 								connectionText={pcConnectionLine(kind, pc.lastOnlineAt, now, isPairingRejected(pc), pc.updateRequired)}
 								pairingRejected={isPairingRejected(pc)}
+								selected={showSelected && pc.id === activePcId}
 								detail={shouldShowBattery(pc) && pc.battery !== undefined ? batteryLine(pc.battery) : undefined}
 								// 見ていない PC は台帳の要約（要対応と実行中の数）から出す（全部の状態の内訳は見ている PC だけ）。
 								counts={pcCardCounts(pc, pc.id === activePcId ? terminals : undefined, archivedKeys)}
@@ -137,7 +145,7 @@ export default function HomeScreen() {
 					<QuickActions
 						onPair={() => { haptic('move'); router.push(routes.pair()); }}
 						onNewSpace={() => { haptic('move'); setLaunching(true); }}
-						newSpaceDisabled={!activeConnected}
+						newSpace={newSpace}
 					/>
 					<SectionHeader title="アカウントの使用量" style={styles.gapLarge} />
 					<AccountUsageCard

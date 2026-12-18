@@ -124,7 +124,7 @@ export default function WidgetSettingsScreen() {
 				/>
 				<ListRow label="「◯分前の状態」" value={WIDGET_FRESHNESS_LABELS[settings.freshness]} trailing="chevron" onPress={() => open('freshness')} />
 			</ListGroup>
-			<GroupNote after>ロック画面では、名前と質問文は iPhone の設定（ロック中にアクセスを許可）に従って隠れます。PC がオフラインのときは「◯分前」を必ず出します。</GroupNote>
+			<GroupNote after>ロック画面では、名前と質問文はこの端末の設定（ロック中にアクセスを許可）に従って隠れます。PC がオフラインのときは「◯分前」を必ず出します。</GroupNote>
 
 			<GroupHeader title="要対応" />
 			<ListGroup>

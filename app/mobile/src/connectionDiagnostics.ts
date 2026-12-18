@@ -94,7 +94,7 @@ export function diagnosePc(pc: DiagnosticPc): { readonly online: DiagnosticItem;
 		// 伝えてきている（pcOnline が false）なら、「接続しています…」ではなく PC 側の問題として出す。
 		online = { key: `pc:${pc.id}`, label: pc.name, status: 'warn', detail: 'リレーにはつながっていますが、PC の Para Code が応答していません（スリープ中・終了している）' };
 	} else if (pc.connection === 'connecting') {
-		online = { key: `pc:${pc.id}`, label: pc.name, status: 'unknown', detail: '接続しています…' };
+		online = { key: `pc:${pc.id}`, label: pc.name, status: 'unknown', detail: '接続中…' };
 	} else {
 		online = { key: `pc:${pc.id}`, label: pc.name, status: 'fail', detail: 'リレーにつながっていません' };
 	}

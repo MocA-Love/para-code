@@ -23,7 +23,7 @@ import { Screen, ScreenHeader, SectionHeader, useThemeColors } from '../../ui/in
  *
  * src/ui へ上げたい部品（段階6の担当から親へ依頼済み）。
  */
-export function SettingsScreen({ title, subtitle, right, children, refreshControl, footer }: {
+export function SettingsScreen({ title, subtitle, right, children, refreshControl, footer, onScrollBeginDrag }: {
 	title: string;
 	subtitle?: string;
 	/** ヘッダーの右（`HeaderButton` か、文字のボタン）。 */
@@ -32,6 +32,8 @@ export function SettingsScreen({ title, subtitle, right, children, refreshContro
 	refreshControl?: ReactElement<RefreshControlProps>;
 	/** スクロールの外、画面の下に置くもの（シートなど）。 */
 	footer?: ReactNode;
+	/** 指でスクロールし始めたとき（開いたままのスワイプの操作を畳むなど）。 */
+	onScrollBeginDrag?: () => void;
 }) {
 	const insets = useStableInsets();
 	// iPad の広い幅では読みやすい列幅に収める（iPhone では何もしない）
@@ -43,6 +45,7 @@ export function SettingsScreen({ title, subtitle, right, children, refreshContro
 				contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + space.xl + space.lg }, column]}
 				refreshControl={refreshControl}
 				keyboardShouldPersistTaps="handled"
+				{...(onScrollBeginDrag !== undefined ? { onScrollBeginDrag } : {})}
 			>
 				{children}
 			</ScrollView>

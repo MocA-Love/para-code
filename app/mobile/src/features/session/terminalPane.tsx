@@ -185,7 +185,7 @@ export function TerminalPane({ terminal, active, keyboardVisible, bottomInset, s
 	};
 	const openUrlOnPc = async (url: string) => {
 		if (!pcHasCapabilityFor(activePcId, PcCapability.BrowserOpenUrl)) {
-			paraAlert.alert('PC のブラウザで開けません', 'PC の Para Code を更新すると、PC の中でしか見られない URL（localhost など）をスマホから開けます。');
+			paraAlert.alert('PC のブラウザで開けません', 'PC の Para Code を更新すると、PC の中でしか見られない URL（localhost など）をこの端末から開けます。');
 			return;
 		}
 		const generation = ++openGeneration.current;

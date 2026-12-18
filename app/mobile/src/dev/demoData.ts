@@ -5,7 +5,7 @@ import { useBotRuns } from '../features/bots/botRunsStore.js';
 import type { MobileBot } from '../features/bots/bots.js';
 import { useHumanAsks } from '../features/humanAsks/humanAskStore.js';
 import type { HumanAsk } from '../features/humanAsks/humanAsks.js';
-import { useAppStore, usePcAgentSources, usePcResources } from '../appState.js';
+import { useAppStore, usePcAgentSources, usePcNotifications, usePcResources } from '../appState.js';
 import { pcSourceKey } from '../features/usage/usageAggregate.js';
 import { useUsageStore } from '../features/usage/usageStore.js';
 import { countRunningAgents } from '../attentionCount.js';
@@ -236,7 +236,15 @@ export function installDemoData(): void {
 		agentChats: demoChats(),
 		selectedWs: 'ws-para',
 		pinnedKeys: new Set(['demo-notes']),
+		// 通知の一覧の見本: 見ている PC のエージェント、もう無いエージェント。別の PC（状態の届いていない Mac mini）の分は下で入れる
+		notifications: [
+			{ kind: 'agent-question', id: 'demo-n1', title: 'para-code', subtitle: 'Claude', body: 'リレーの再接続を待つ時間を 30 秒にしてよいですか？', ws: 'ws-para', terminalKey: 'demo-relay', pcId: MBP, pcName: 'MacBook Pro', at: now - 3 * 60_000 },
+			{ kind: 'agent-done', id: 'demo-n2', title: 'web-app', subtitle: 'Codex', body: '型エラーの修正が終わりました', ws: 'ws-web', terminalKey: 'demo-gone', pcId: MBP, pcName: 'MacBook Pro', at: now - 40 * 60_000 },
+		],
 	});
+	usePcNotifications.setState({ byPc: { [MINI]: [
+		{ kind: 'agent-done', id: 'demo-n3', title: 'blog', subtitle: 'Claude', body: '下書きを3本まとめました', ws: 'ws-blog', terminalKey: 'demo-mini-1', pcId: MINI, pcName: 'Mac mini', at: now - 3 * 3_600_000 },
+	] } });
 	// 要対応の「質問と承認」の段（human-ask.v1）。印が同じなので取り直しには行かない
 	useHumanAsks.setState({ byPc: { [MBP]: { signature: 'demo', asks: DEMO_HUMAN_ASKS.map(ask => ({ ...ask, askedAt: now - ask.askedAt })) } } });
 	// Bot のページ（項目・提案・項目のページ・ファイル）。PC が無いので取り直しは失敗し、この値のまま残る

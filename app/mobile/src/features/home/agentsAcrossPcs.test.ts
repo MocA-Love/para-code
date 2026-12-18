@@ -96,7 +96,7 @@ describe('全 PC 横断の一覧', () => {
 			sections: [
 				{ pc: 'a', active: false, rows: ['a3@api', 'a1@docs'] },
 				{ pc: 'c', idle: '未接続', last: 1 },
-				{ pc: 'd', idle: '接続しています…', last: null },
+				{ pc: 'd', idle: '接続中…', last: null },
 				{ pc: 'e', idle: 'PC の更新が必要', last: null },
 				{ pc: 'f', idle: '受け取っています', last: null },
 			],
@@ -110,7 +110,7 @@ describe('全 PC 横断の一覧', () => {
 				{ pc: 'b', active: true, rows: ['b1@api'] },
 				{ pc: 'a', active: false, rows: ['a2@api'] },
 				{ pc: 'c', idle: '未接続', last: 0 },
-				{ pc: 'd', idle: '接続しています…', last: null },
+				{ pc: 'd', idle: '接続中…', last: null },
 				{ pc: 'e', idle: 'PC の更新が必要', last: null },
 				{ pc: 'f', idle: '受け取っています', last: null },
 			],

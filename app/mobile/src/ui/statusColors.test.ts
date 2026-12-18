@@ -15,10 +15,10 @@ import {
 } from './statusColors.js';
 
 describe('connectionKind', () => {
-	test('リレーにつながり Para Code も動いていれば接続中（緑）', () => {
+	test('リレーにつながり Para Code も動いていればオンライン（緑）', () => {
 		expect(connectionKind('online', true)).toBe('connected');
 		expect(connectionColor('connected')).toBe(colors.green);
-		expect(connectionLabel('connected')).toBe('接続中');
+		expect(connectionLabel('connected')).toBe('オンライン');
 	});
 
 	test('リレーにはつながっているが Para Code が落ちていれば PC オフライン（赤）で、ただのオフラインと分ける', () => {

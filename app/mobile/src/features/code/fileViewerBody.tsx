@@ -389,7 +389,7 @@ export function FileViewerBody({ path, kind, mode, content, focusLine, onSelectS
 	};
 
 	if (content?.unsupported === true) {
-		return <EmptyState icon={FileQuestion} title="この形式はまだ開けません" body="スマホではまだ表示できない形式です。PC で開いてください。" />;
+		return <EmptyState icon={FileQuestion} title="この形式はまだ開けません" body="この端末ではまだ表示できない形式です。PC で開いてください。" />;
 	}
 	if (content?.error !== undefined) {
 		return <EmptyState icon={CircleAlert} title="ファイルを開けませんでした" body={content.error} />;

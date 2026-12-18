@@ -30,7 +30,7 @@ const STEPS: readonly { readonly title: string; readonly body: string }[] = [
 
 /**
  * 未ペアリングのホームの本文（モックの「未ペアリング」、Orca の MobileHomeEmptyState）。
- * 見出し・説明・白い主ボタン「デスクトップとペアリング」と、下に「しくみ」の3手順。
+ * 見出し・説明・白い主ボタン「PC とペアリング」と、下に「しくみ」の3手順。
  * ホームの見出し（ロゴと設定のボタン）は置き場所（ホーム）が描く。
  */
 export function PairingEmptyState() {
@@ -39,16 +39,16 @@ export function PairingEmptyState() {
 	return (
 		<ScrollView contentContainerStyle={styles.root}>
 			<View style={styles.hero}>
-				<Text style={styles.title} accessibilityRole="header">デスクトップをつなぐ</Text>
-				<Text style={styles.body}>PC の Para Code とペアリングすると、エージェントの様子を確かめたり、どのターミナルにも入ったり、スマホから作業を進めたりできます。</Text>
+				<Text style={styles.title} accessibilityRole="header">PC をつなぐ</Text>
+				<Text style={styles.body}>PC の Para Code とペアリングすると、エージェントの様子を確かめたり、どのターミナルにも入ったり、この端末から作業を進めたりできます。</Text>
 				<Pressable
 					onPress={() => { haptic('move'); router.push(routes.pair()); }}
 					style={({ pressed }) => [styles.button, { backgroundColor: theme.primary }, pressed ? styles.buttonPressed : undefined]}
 					accessibilityRole="button"
-					accessibilityLabel="デスクトップとペアリング"
+					accessibilityLabel="PC とペアリング"
 				>
 					<Icon icon={QrCode} size={iconSize.md} color={theme.onPrimary} />
-					<Text style={[styles.buttonText, { color: theme.onPrimary }]}>デスクトップとペアリング</Text>
+					<Text style={[styles.buttonText, { color: theme.onPrimary }]}>PC とペアリング</Text>
 				</Pressable>
 			</View>
 			<View style={styles.steps}>

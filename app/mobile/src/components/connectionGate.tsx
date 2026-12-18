@@ -132,15 +132,15 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
 		: rejected
 			? PAIRING_REJECTED_HINT
 			: pcOffline
-				? 'PCがオフラインです。PCの Para Code が起動しているか確認してください。'
+				? 'PC がオフラインです。PC の Para Code が起動しているか確認してください。'
 				: connecting
-					? 'PCに接続しています…'
-					: 'PCに接続できていません';
+					? 'PC に接続しています…'
+					: 'PC に接続できていません';
 
 	return (
 		<View style={styles.gated}><View style={styles.center} accessibilityLiveRegion="polite">
 			{connecting ? <ActivityIndicator accessibilityLabel="PCへ接続中" size="large" color={colors.accent} /> : <Ionicons name={rejected ? 'key-outline' : 'cloud-offline-outline'} size={40} color={rejected ? colors.red : colors.textDim} />}
-			<Text style={styles.title}>{rejected ? `${PAIRING_REJECTED_LABEL}です` : connecting ? '接続中' : '未接続'}</Text>
+			<Text style={styles.title}>{rejected ? `${PAIRING_REJECTED_LABEL}です` : connecting ? '接続中…' : '未接続'}</Text>
 			<Text style={styles.dim}>{message}</Text>
 			{!connecting ? (
 				<Button

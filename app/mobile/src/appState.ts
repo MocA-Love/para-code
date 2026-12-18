@@ -309,9 +309,11 @@ interface AppState extends StoreState {
 	viewingTerminalKey: string | undefined;
 	setViewingTerminalKey(terminalKey: string | undefined): void;
 	/** 通知一覧を全消去する（通知一覧画面のクリアボタン）。 */
-	clearNotifications(): void;
+	/** `pcId` を渡すとその PC の通知を消す（省略時は見ている PC）。 */
+	clearNotifications(pcId?: string): void;
 	/** 通知一覧から単一項目を消す（項目タップで遷移した時）。他端末の一覧にも同期される。 */
-	dismissNotification(id: string): void;
+	/** `pcId` を渡すとその PC の通知を消す（省略時は見ている PC。通知の一覧はほかの PC の通知も並べる）。 */
+	dismissNotification(id: string, pcId?: string): void;
 	/**
 	 * その PC の通知を、この端末で見た（バナーのタップで開いた・通知のボタンで答えた。Q241 A）。ほかの端末からも消える。
 	 * 完了・エラーか、答えた許可・質問だけを渡すこと。`pcId` が無ければいま見ている PC。
@@ -488,6 +490,11 @@ interface AppState extends StoreState {
 	 * 見ていない PC も接続を保っていれば（`keepBackgroundPcs`）そのまま届く。ペアリングに無い PC なら undefined。
 	 */
 	usageRequesterFor(pcId: string): PcUsageRequester | undefined;
+	/**
+	 * その PC から最後に届いた状態（いま見ていない PC も、接続を保っていれば入る）。購読はしない。
+	 * 通知の一覧で、通知の PC の中に行き先があるかを確かめるのに使う。State を受けていなければ undefined。
+	 */
+	pcWorkspaceFor(pcId: string): StoreState['workspace'];
 	/** 使用量を取る先（ペアリング済みの全 PC の、手元のウィンドウと SSH の接続先）。台帳の順。 */
 	usageTargets(): PcUsageTarget[];
 	/** `scope` を渡すと、`browser.space.v1` の PC にはそのスペースのページだけを頼む。 */
@@ -701,6 +708,27 @@ export type { PcAgentSource } from './pcAgentSources.js';
  * State（workspace）を受けていない PC は入らない。
  */
 export const usePcAgentSources = create<{ readonly byPc: Readonly<Record<string, PcAgentSource>> }>(() => ({ byPc: {} }));
+
+/**
+ * PC ごとの通知の一覧。**いま見ていない PC のぶんも入る**（接続を保っている間に届いたもの）。
+ * 画面の状態（`useAppStore` の `notifications`）は見ている PC だけなので、通知の一覧の画面はここも読んで
+ * 全部の PC の通知を並べる。参照が変わった PC だけを差し替える。
+ */
+export const usePcNotifications = create<{ readonly byPc: Readonly<Record<string, readonly NotifyPayload[]>> }>(() => ({ byPc: {} }));
+
+function publishPcNotifications(pcId: string, notifications: readonly NotifyPayload[] | undefined): void {
+	const current = usePcNotifications.getState().byPc;
+	if (current[pcId] === notifications) {
+		return;
+	}
+	const next = { ...current };
+	if (notifications === undefined) {
+		delete next[pcId];
+	} else {
+		next[pcId] = notifications;
+	}
+	usePcNotifications.setState({ byPc: next });
+}
 
 function publishPcAgentSources(): void {
 	const current = usePcAgentSources.getState().byPc;
@@ -1008,6 +1036,7 @@ function applyControllerState(runtime: PcRuntime, next: StoreState): void {
 		playConnectionHaptic(runtime.state, next);
 	}
 	runtime.state = next;
+	publishPcNotifications(runtime.pc.id, next.notifications);
 	if (next.pcOnline) {
 		runtime.lastOnlineAt = Date.now();
 	}
@@ -1860,6 +1889,7 @@ export const useAppStore = create<AppState>(set => ({
 					throw error;
 				}
 				runtimes.delete(existing.pc.id);
+				publishPcNotifications(existing.pc.id, undefined);
 			}
 			const persistedOutbox = await createTerminalOperationOutboxStore(pc.id).loadCandidates();
 			runtimes.set(pc.id, createRuntime(pc, currentOperationRun, persistedOutbox));
@@ -1966,6 +1996,7 @@ export const useAppStore = create<AppState>(set => ({
 			throw error;
 		}
 		runtimes.delete(id);
+		publishPcNotifications(id, undefined);
 		notifyKeyCache.delete(id);
 		removingPcIds.delete(id);
 		// PC に届かない間に預かった送信（W2-29）も捨てる。
@@ -2383,12 +2414,14 @@ export const useAppStore = create<AppState>(set => ({
 		controller?.setTerminalViewport(viewport);
 	},
 
-	clearNotifications() {
-		controller?.clearNotifications();
+	clearNotifications(pcId?: string) {
+		const target = pcId === undefined || pcId === activePcId ? controller : runtimes.get(pcId)?.controller;
+		target?.clearNotifications();
 	},
 
-	dismissNotification(id: string) {
-		controller?.dismissNotification(id);
+	dismissNotification(id: string, pcId?: string) {
+		const target = pcId === undefined || pcId === activePcId ? controller : runtimes.get(pcId)?.controller;
+		target?.dismissNotification(id);
 	},
 
 	markNotificationSeen(pcId: string | undefined, id: string) {
@@ -2626,6 +2659,13 @@ export const useAppStore = create<AppState>(set => ({
 
 	usageRequesterFor(pcId: string) {
 		return runtimes.get(pcId)?.controller;
+	},
+
+	pcWorkspaceFor(pcId: string) {
+		// つながっていない間の状態は古い（切断しても消えない）。古い一覧で「もう無い」と決めつけないよう、
+		// PC とやり取りできている間だけ返す。
+		const state = runtimes.get(pcId)?.state;
+		return state !== undefined && state.connection === 'online' && state.pcOnline && state.sessionProtocolReady ? state.workspace : undefined;
 	},
 
 	usageTargets() {

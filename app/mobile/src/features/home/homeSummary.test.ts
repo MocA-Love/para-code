@@ -4,8 +4,9 @@ import { describe, expect, test, vi } from 'vitest';
 
 // time.ts はフック（useNow）のために react-native を読む。使うのは純粋な formatRelativeTime だけなので差し替える。
 vi.mock('../../hooks/useAppIsActive.js', () => ({ useAppIsActive: () => true }));
-import { batteryLine, formatCost, pcCardCounts, pcConnectionLine, pcCountState, statScopeNote, totalAttention, totalRunning } from './homeSummary.js';
+import { batteryLine, formatCost, newSpaceTarget, pcCardCounts, pcConnectionLine, pcCountState, statScopeNote, totalAttention, totalRunning } from './homeSummary.js';
 import { lastSessionSubtitle, parseLastSession } from './lastSession.js';
+import type { ConnectionKind } from '../../ui/statusColors.js';
 
 const pc = (id: string, waiting: number, online = true, running = 0) => ({ id, connection: online ? 'online' : 'offline', pcOnline: online, workspaces: 3, waiting, running });
 
@@ -46,7 +47,7 @@ describe('統計カード', () => {
 			'1 台の合計',
 			'2 台の合計',
 			'2 台の合計 · 1 台は未接続',
-			'1 台の合計 · 1 台は接続しています',
+			'1 台の合計 · 1 台は接続中…',
 			'1 台は更新が必要 · 2 台は未接続',
 			undefined,
 		]);
@@ -83,17 +84,38 @@ describe('PC のカード', () => {
 
 	test('接続の一文は、切れているときだけ最後につながっていた時刻を添える', () => {
 		const now = Date.UTC(2026, 0, 10, 12);
-		expect(pcConnectionLine('connected', now - 10_000, now)).toBe('接続中 · リレー経由');
-		expect(pcConnectionLine('connecting', now - 10_000, now)).toBe('接続しています…');
-		expect(pcConnectionLine('offline', now - 2 * 60 * 60_000, now)).toBe('オフライン · 2時間前まで接続');
-		expect(pcConnectionLine('pcOffline', undefined, now)).toBe('PCオフライン');
+		expect(pcConnectionLine('connected', now - 10_000, now)).toBe('オンライン');
+		expect(pcConnectionLine('connecting', now - 10_000, now)).toBe('接続中…');
+		expect(pcConnectionLine('offline', now - 2 * 60 * 60_000, now)).toBe('オフライン · 最終接続: 2時間前');
+		expect(pcConnectionLine('pcOffline', undefined, now)).toBe('PC オフライン');
 		// 資格を拒まれた PC は接続の語と最終接続時刻を出さず、再ペアリングが必要と出す（設定の PC 一覧と同じ文言）
 		expect([
 			pcConnectionLine('offline', now - 60_000, now, true),
 			pcConnectionLine('connecting', undefined, now, true),
 			pcConnectionLine('connected', now, now, true),
-		]).toEqual(['再ペアリングが必要', '再ペアリングが必要', '接続中 · リレー経由']);
+		]).toEqual(['再ペアリングが必要', '再ペアリングが必要', 'オンライン']);
 		expect(batteryLine({ level: 81.6, charging: true })).toBe('バッテリー 82%（充電中）');
+	});
+
+	test('新しいスペースには作る先の PC を、押せないときは理由を添える', () => {
+		const pc = (kind: ConnectionKind, extra: { pairingRejected?: boolean; updateRequired?: 'app' | 'pc' } = {}) => ({ name: 'Mac Studio', kind, pairingRejected: extra.pairingRejected ?? false, updateRequired: extra.updateRequired });
+		expect([
+			newSpaceTarget(pc('connected')),
+			newSpaceTarget(pc('connecting')),
+			newSpaceTarget(pc('pcOffline')),
+			newSpaceTarget(pc('offline')),
+			newSpaceTarget(pc('offline', { pairingRejected: true })),
+			newSpaceTarget(pc('connected', { updateRequired: 'pc' })),
+			newSpaceTarget(undefined),
+		]).toEqual([
+			{ enabled: true, note: 'Mac Studio に作成' },
+			{ enabled: false, note: 'Mac Studio に接続中…' },
+			{ enabled: false, note: 'Mac Studio がオフラインです' },
+			{ enabled: false, note: 'Mac Studio がオフラインです' },
+			{ enabled: false, note: 'Mac Studio は再ペアリングが必要です' },
+			{ enabled: false, note: 'Mac Studio の更新が必要です' },
+			{ enabled: false, note: 'PC を選ぶと作れます' },
+		]);
 	});
 });
 
