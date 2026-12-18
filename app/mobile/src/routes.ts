@@ -133,6 +133,11 @@ export const routes = {
 		pathname: '/pc/[pcId]/bot/[botId]/item/[uid]',
 		params: { pcId, botId, uid },
 	}),
+	/** Rex のペイン 1 つ（Rex 連携）。`hostId` は Rex のホスト（今はこの Mac のローカルだけ）。 */
+	rexPane: (pcId: string, hostId: string, paneId: string): RouteHref => ({
+		pathname: '/pc/[pcId]/rex/[hostId]/[paneId]',
+		params: { pcId, hostId, paneId },
+	}),
 	/**
 	 * エージェント（`terminalKey` のターミナル）のサブエージェントとタスク。`epoch` は開いたときの
 	 * 会話のセッション（`AgentChatState.epoch`）で、開いている間に親のセッションが替わったら知らせるのに使う。

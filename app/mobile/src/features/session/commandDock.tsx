@@ -30,16 +30,19 @@ const KEY_SLOP = { top: 8, bottom: 8, left: 0, right: 0 };
  * 矢印と ⌫ は押し続けるとリピートする（送るのは指を離したときか長押しの成立時。横にスクロールしようと
  * 触れただけでは送らない）。
  */
-export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched, onKey, onToggleDisplay, onToggleLive, onPaste }: {
+export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched, onKey, onToggleDisplay, onToggleLive, onPaste, disabled = false }: {
 	keyboardVisible: boolean;
 	/** PC 側のターミナルをこの画面の幅に合わせているか（設定の「PC の幅を合わせる」）。 */
 	phoneWidth: boolean;
 	live: boolean;
 	ctrlLatched: boolean;
 	onKey: (id: TerminalKeyId, repeat: boolean) => void;
-	onToggleDisplay: () => void;
+	/** 省くと表示モード（端末の幅 / PC の幅）のキーを出さない（Rex のペインは Mac 側の大きさを変えない）。 */
+	onToggleDisplay?: () => void;
 	onToggleLive: () => void;
 	onPaste: () => void;
+	/** 送れない間（切断中など）。キーを押せない見た目にする（キーボードを閉じるキーだけは押せる）。 */
+	disabled?: boolean;
 }) {
 	const repeatTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 	const stopRepeat = () => {
@@ -49,6 +52,12 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 		}
 	};
 	useEffect(() => stopRepeat, []);
+	// 押せなくなったら（切断など）押し続けの繰り返しも止める（指を離す知らせが来ないことがあるため）
+	useEffect(() => {
+		if (disabled) {
+			stopRepeat();
+		}
+	}, [disabled]);
 	const onKeyRef = useRef(onKey);
 	onKeyRef.current = onKey;
 	const startRepeat = (id: TerminalKeyId) => {
@@ -71,6 +80,7 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 			<Key
 				key={def.id}
 				on={latched}
+				disabled={disabled}
 				onPress={() => onKey(def.id, false)}
 				{...(def.repeat ? { onLongPress: () => startRepeat(def.id), onPressOut: stopRepeat } : {})}
 				role={def.id === 'ctrl' ? 'togglebutton' : 'button'}
@@ -95,15 +105,17 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 				</Key>
 			) : null}
 			{/* アイコンだけでは何のキーか分からないので、短い名前を添える。タブのメニューと同じく「切り替え先」を出す（メニューの「PC の幅に戻す」「この端末の幅に合わせる」に合わせる） */}
-			<Key onPress={() => { haptic('tick'); onToggleDisplay(); }} label={phoneWidth ? 'PC の幅に戻す' : 'この端末の幅に合わせる'}>
-				<Icon icon={phoneWidth ? Monitor : Smartphone} size={iconSize.sm} color={colors.textDim} />
-				<Text style={styles.keyText}>{phoneWidth ? 'PC の幅' : '端末の幅'}</Text>
-			</Key>
-			<Key on={live} role="togglebutton" onPress={() => { haptic('tick'); onToggleLive(); }} label="ライブ入力の切り替え">
+			{onToggleDisplay !== undefined ? (
+				<Key onPress={() => { haptic('tick'); onToggleDisplay(); }} label={phoneWidth ? 'PC の幅に戻す' : 'この端末の幅に合わせる'}>
+					<Icon icon={phoneWidth ? Monitor : Smartphone} size={iconSize.sm} color={colors.textDim} />
+					<Text style={styles.keyText}>{phoneWidth ? 'PC の幅' : '端末の幅'}</Text>
+				</Key>
+			) : null}
+			<Key on={live} role="togglebutton" disabled={disabled} onPress={() => { haptic('tick'); onToggleLive(); }} label="ライブ入力の切り替え">
 				<Icon icon={ChevronsRight} size={iconSize.sm} color={live ? colors.bg : colors.textDim} />
 				<Text style={[styles.keyText, live ? styles.keyTextOn : undefined]}>ライブ入力</Text>
 			</Key>
-			<Key onPress={() => { onPaste(); }} label="クリップボードを貼り付け">
+			<Key disabled={disabled} onPress={() => { onPaste(); }} label="クリップボードを貼り付け">
 				<Text style={styles.keyText}>貼付</Text>
 			</Key>
 			{TERMINAL_ACCESSORY_KEYS.map(renderKey)}
@@ -111,9 +123,10 @@ export function AccessoryKeyBar({ keyboardVisible, phoneWidth, live, ctrlLatched
 	);
 }
 
-function Key({ children, on = false, role = 'button', label, onPress, onLongPress, onPressOut }: {
+function Key({ children, on = false, disabled = false, role = 'button', label, onPress, onLongPress, onPressOut }: {
 	children: ReactNode;
 	on?: boolean;
+	disabled?: boolean;
 	role?: 'button' | 'togglebutton';
 	label: string;
 	onPress: () => void;
@@ -122,7 +135,8 @@ function Key({ children, on = false, role = 'button', label, onPress, onLongPres
 }) {
 	return (
 		<Pressable
-			style={({ pressed }) => [styles.key, pressed ? styles.keyPressed : undefined, on ? styles.keyOn : undefined]}
+			style={({ pressed }) => [styles.key, pressed ? styles.keyPressed : undefined, on ? styles.keyOn : undefined, disabled ? styles.keyDisabled : undefined]}
+			disabled={disabled}
 			hitSlop={KEY_SLOP}
 			onPress={onPress}
 			onLongPress={onLongPress}
@@ -130,7 +144,7 @@ function Key({ children, on = false, role = 'button', label, onPress, onLongPres
 			delayLongPress={onLongPress !== undefined ? TERMINAL_KEY_REPEAT_DELAY_MS : undefined}
 			accessibilityRole={role}
 			accessibilityLabel={label}
-			accessibilityState={role === 'togglebutton' ? { checked: on } : undefined}
+			accessibilityState={role === 'togglebutton' ? { checked: on, disabled } : { disabled }}
 		>
 			{children}
 		</Pressable>
@@ -167,6 +181,9 @@ const styles = StyleSheet.create({
 	},
 	keyOn: {
 		backgroundColor: colors.text,
+	},
+	keyDisabled: {
+		opacity: 0.4,
 	},
 	keyText: {
 		fontFamily: monoFamily,

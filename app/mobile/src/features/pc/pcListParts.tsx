@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChevronDown, ChevronRight, CircleArrowUp, Folder, KeyRound, Pin, Plus, TriangleAlert, Unplug } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, CircleArrowUp, Folder, KeyRound, Pin, Plus, SquareTerminal, TriangleAlert, Unplug } from 'lucide-react-native';
 import { hitSlopToMinimum } from '../../components/hitSlop.js';
 import { haptic } from '../../haptics.js';
 import type { HomeStatusBucket } from '../../homeSort.js';
@@ -21,22 +21,24 @@ export function bucketDotColor(bucket: HomeStatusBucket): string {
  * 頭の印はピン留めならピン、スペースならスペースの色のフォルダ、状態なら状態の点。
  * `top` は PC のセクションの見出し（一段大きな文字。`dotColor` があれば名前の前に色の点）。
  * `tag` はスペースのセクションの名前（名前の右の小さな札）。
+ * `terminal` の印と `indent` は Rex の節の中のセッションの小見出し（一段下げる）。
  */
-export function SectionToggle({ title, count, collapsed, onToggle, icon, iconColor, bucket, top = false, dotColor, tag }: {
+export function SectionToggle({ title, count, collapsed, onToggle, icon, iconColor, bucket, top = false, dotColor, tag, indent = false }: {
 	title: string;
 	count: number;
 	collapsed: boolean;
 	onToggle: () => void;
-	icon?: 'pin' | 'folder';
+	icon?: 'pin' | 'folder' | 'terminal';
 	iconColor?: string;
 	bucket?: HomeStatusBucket;
 	top?: boolean;
 	dotColor?: string;
 	tag?: string;
+	indent?: boolean;
 }) {
 	return (
 		<Pressable
-			style={[styles.section, top ? styles.sectionTop : undefined]}
+			style={[styles.section, top ? styles.sectionTop : undefined, indent ? styles.sectionIndent : undefined]}
 			hitSlop={hitSlopToMinimum(SECTION_HEIGHT)}
 			onPress={() => {
 				haptic('move');
@@ -49,6 +51,7 @@ export function SectionToggle({ title, count, collapsed, onToggle, icon, iconCol
 			<Icon icon={collapsed ? ChevronRight : ChevronDown} size={iconSize.xs} color={colors.textMuted} />
 			{icon === 'pin' ? <Icon icon={Pin} size={iconSize.xs} color={colors.textMuted} /> : null}
 			{icon === 'folder' ? <Icon icon={Folder} size={iconSize.sm} color={iconColor ?? colors.textMuted} /> : null}
+			{icon === 'terminal' ? <Icon icon={SquareTerminal} size={iconSize.sm} color={iconColor ?? colors.textMuted} /> : null}
 			{bucket !== undefined ? <View style={[styles.sectionDot, { backgroundColor: bucketDotColor(bucket) }]} /> : null}
 			{dotColor !== undefined ? <View style={[styles.sectionDot, { backgroundColor: dotColor }]} /> : null}
 			{/* スペースの見出し（「リポジトリ / ワークツリー」）は狭い列で末尾が切れると同じリポジトリのワークツリーを見分けられないので、中を省く */}
@@ -183,6 +186,10 @@ const styles = StyleSheet.create({
 	},
 	sectionTop: {
 		paddingTop: space.lg,
+	},
+	sectionIndent: {
+		paddingLeft: space.lg + space.md,
+		paddingTop: space.sm,
 	},
 	sectionTitleTop: {
 		fontSize: type.label,

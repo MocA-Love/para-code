@@ -8,7 +8,7 @@
  * （本番は expo-secure-store、テストはメモリ実装）。
  */
 
-import { BROWSER_JPEG_BINARY_ENCODING, FS_BINARY_RESPONSE_ENCODING, FS_BINARY_UPLOAD_ENCODING, JSON_GZIP_RESPONSE_ENCODING, TERMINAL_BINARY_DATA_ENCODING, type Frame, type Identity, type NotifyPayload, decodeBinaryBrowserJpegFrame, decodeBinaryFsResponse, decodeBinaryTerminalData, decodeGzipJsonResponse, decodeUtf8, decodeNotify, decodeNotifyControl, decodeNotifyDismissLog, decodeNotifyVisibility, deriveNotifyKey, encodeBinaryFsUpload, encodeNotifyDismiss, encodeNotifyDismissSync, encodeNotifyVisibility, generateIdentity, isBinaryBrowserJpegFrame, isGzipJsonResponse, openNotify, randomToken, sealNotify, toBase64, toBase64Url } from '@para/protocol';
+import { BROWSER_JPEG_BINARY_ENCODING, FS_BINARY_RESPONSE_ENCODING, FS_BINARY_UPLOAD_ENCODING, JSON_GZIP_RESPONSE_ENCODING, TERMINAL_BINARY_DATA_ENCODING, type Frame, type Identity, type NotifyPayload, decodeBinaryBrowserJpegFrame, decodeBinaryFsResponse, decodeBinaryTerminalData, decodeGzipJsonResponse, decodeUtf8, decodeNotify, decodeNotifyControl, decodeNotifyDismissLog, decodeNotifyVisibility, deriveNotifyKey, encodeBinaryFsUpload, encodeNotifyDismiss, encodeNotifyDismissSync, encodeNotifyVisibility, generateIdentity, isBinaryBrowserJpegFrame, isGzipJsonResponse, openNotify, paradisIsRexMessageType, paradisIsRexPaneKey, randomToken, sealNotify, toBase64, toBase64Url } from '@para/protocol';
 import { AGENT_LIVE_APPEND_ENCODING, AGENT_LIVE_APPEND_V2_ENCODING, applyAgentLiveAppendPatch } from './agentLivePatch.js';
 import { ContentHashResponseCache, type PreparedContentHashRequest } from './contentHashCache.js';
 import { SpeculativeAgentAttaches } from './speculativeAgentAttaches.js';
@@ -4415,6 +4415,27 @@ export class MobileController {
 	 * PC が `id` を付けずに scm / fs で送ってくるメッセージ（登録表の処理の `push`）を購読する。
 	 * 返り値の dispose で外す。接続が切れても購読は残り、つながり直した後のメッセージも届く。
 	 */
+	/** Rex 連携の term のメッセージ（`t` が `rex-` で始まる JSON と、鍵が `rex:` で始まる出力）の購読者。 */
+	private readonly rexListeners = new Set<(message: unknown) => void>();
+
+	/** Rex 連携の term のメッセージを受ける（features/rex/rexWire.ts）。返り値の dispose で外す。 */
+	onRexMessage(listener: (message: unknown) => void): MobileDisposable {
+		this.rexListeners.add(listener);
+		return { dispose: () => { this.rexListeners.delete(listener); } };
+	}
+
+	/**
+	 * Rex 連携のメッセージを term で送る。操作の台帳（アウトボックス）を通さず、つながっていなければ送らずに false
+	 * （切断中の入力を再接続の後に送らない。Rex のペインの決まり）。
+	 */
+	sendRexMessage(message: { readonly t: string; readonly [key: string]: unknown }): boolean {
+		if (!this.isLiveAvailable() || this.client === undefined) {
+			return false;
+		}
+		this.client.send('term', encoder.encode(JSON.stringify(message)));
+		return true;
+	}
+
 	onPcMessage(channel: 'scm' | 'fs', listener: (message: PcPushMessage) => void): MobileDisposable {
 		const listeners = this.pcMessageListeners[channel];
 		listeners.add(listener);
@@ -5495,6 +5516,13 @@ export class MobileController {
 					?? JSON.parse(decodeUtf8(frame.payload)) as { t: string; operationId?: string; terminalKey?: string; data?: string; snapshot?: boolean; epoch?: number; seq?: number; cols?: number; rows?: number; unicode?: string; status?: string };
 				if (msg.t === 'operation-result') {
 					this.handleTerminalOperationResult(msg.operationId, msg.status);
+					return;
+				}
+				// Rex 連携（rex.terminal.v1）の一覧・配信は Rex の受け口へ（features/rex/rexWire.ts）。Para Code のターミナルとは混ぜない
+				if (paradisIsRexMessageType(msg.t) || paradisIsRexPaneKey(msg.terminalKey)) {
+					for (const listener of [...this.rexListeners]) {
+						listener(msg);
+					}
 					return;
 				}
 				if (typeof msg.terminalKey !== 'string' || !this.state.workspace?.terminals.some(terminal => terminal.terminalKey === msg.terminalKey)) {

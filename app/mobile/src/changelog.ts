@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.44',
+		date: '2026-12-18',
+		items: [
+			{
+				icon: 'terminal-outline',
+				title: 'PC の画面に「Rex」の節を足し、Mac で動いている Rex のターミナルを一覧して開けるようにしました',
+				body: 'ペインを開くと画面をそのまま見て、キーや文字を送れます。PC の Para Code の設定で Rex 連携をオンにし、この端末を許可すると使えます。',
+			},
+		],
+	},
+	{
 		version: '0.12.43',
 		date: '2026-12-18',
 		items: [

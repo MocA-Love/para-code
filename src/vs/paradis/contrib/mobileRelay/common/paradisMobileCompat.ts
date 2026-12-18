@@ -464,6 +464,8 @@ export const PARADIS_MOBILE_APP_CAPABILITIES: readonly string[] = [
 	ParadisMobileCapability.AgentAsyncQuestions,
 	// PC はこれを見て、Antigravity CLI のペインの `info.resumeKey` を送る（古いアプリには送らない）。
 	ParadisMobileCapability.AgentQueuedSendConfirm,
+	// PC はこれを見て、Rex 連携（rex-*）に答える（古いアプリには答えない）。
+	ParadisMobileCapability.RexTerminal,
 ];
 
 /** 受け取る capability の上限。相手は信用しない前提で、表を無制限に膨らませない。 */

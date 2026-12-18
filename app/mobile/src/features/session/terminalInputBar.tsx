@@ -26,7 +26,7 @@ const FIELD_SLOP = hitSlopToMinimum(CONTROL);
  *    PC へ届く（⌫ は 1 文字削除、改行は Enter）。日本語は変換を確定したときに届き、変換中の文字は
  *    送らない。送る分の計算は `liveInput.ts`（入力欄を PC のプロンプトへ写す）
  */
-export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnected, input, onChangeInput, onSubmit, submitting, enterless, onToggleEnterless, uploading, onAttachImage, onLiveText, onLiveKey, onLiveArrow }: {
+export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnected, input, onChangeInput, onSubmit, submitting, enterless, onToggleEnterless, uploading, onAttachImage, onLiveText, onLiveKey, onLiveArrow, heldNote }: {
 	/** このターミナルの表示が出ているか（既定 true）。隠れたら入力欄の焦点を外し、外付けキーボードの操作も受けない。 */
 	shown?: boolean;
 	live: boolean;
@@ -44,7 +44,13 @@ export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnect
 	enterless: boolean;
 	onToggleEnterless: () => void;
 	uploading: boolean;
-	onAttachImage: () => void;
+	/** 省くと画像のボタンを出さない（Rex のペインには画像を置くスペースが無い）。 */
+	onAttachImage?: () => void;
+	/**
+	 * 渡すと送信を止め、送信ボタンの左にこの短い案内を出す（Rex のペインの切断中。「つながっても自動では送りません」）。
+	 * 入力欄の文字は残す。
+	 */
+	heldNote?: string;
 	/**
 	 * ライブ入力で打たれた文字。Ctrl が点いていて制御文字として送った（文字としては PC に載らなかった）
 	 * ときは true を返す。
@@ -163,7 +169,7 @@ export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnect
 		}
 		return false;
 	};
-	const imageButton = (
+	const imageButton = onAttachImage === undefined ? null : (
 		<Pressable
 			onPress={() => { onAttachImage(); }}
 			disabled={uploading}
@@ -256,6 +262,7 @@ export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnect
 				accessibilityLabel="コマンドの入力"
 			/>
 			{imageButton}
+			{heldNote !== undefined ? <Text style={styles.heldNote} numberOfLines={2}>{heldNote}</Text> : (
 			<Pressable
 				onPress={() => { haptic('tick'); onToggleEnterless(); }}
 				hitSlop={FIELD_SLOP}
@@ -267,13 +274,14 @@ export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnect
 			>
 				<Text style={[styles.toggleText, enterless ? styles.toggleTextOn : undefined]}>Enter なし</Text>
 			</Pressable>
+			)}
 			<Pressable
 				onPress={() => { haptic('commit'); onSubmit(); }}
-				disabled={submitting}
+				disabled={submitting || heldNote !== undefined}
 				hitSlop={ROUND_SLOP}
-				style={({ pressed }) => [styles.round, pressed ? styles.pressed : undefined]}
+				style={({ pressed }) => [styles.round, pressed ? styles.pressed : undefined, heldNote !== undefined ? styles.held : undefined]}
 				accessibilityRole="button"
-				accessibilityState={{ disabled: submitting }}
+				accessibilityState={{ disabled: submitting || heldNote !== undefined }}
 				accessibilityLabel={input.length === 0 ? 'Enter を送る' : enterless ? '入力欄に置く' : '送信して実行'}
 			>
 				<Icon icon={sendIcon} size={18} color={colors.textDim} strokeWidth={2.5} />
@@ -477,6 +485,15 @@ const styles = StyleSheet.create({
 	},
 	pressed: {
 		opacity: 0.7,
+	},
+	held: {
+		opacity: 0.4,
+	},
+	heldNote: {
+		maxWidth: 96,
+		fontSize: type.badge,
+		lineHeight: 13,
+		color: colors.textMuted,
 	},
 	toggle: {
 		height: CONTROL,
