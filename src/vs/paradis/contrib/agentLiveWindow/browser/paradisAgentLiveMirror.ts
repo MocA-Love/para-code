@@ -6,6 +6,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { paradisResetPenAtAltBuffer } from '../../mobileRelay/common/paradisTerminalSnapshotPen.js';
 import type { Terminal as RawXtermTerminal } from '@xterm/xterm';
 import { $, addDisposableListener, EventType } from '../../../../base/browser/dom.js';
 import { timeout } from '../../../../base/common/async.js';
@@ -495,7 +496,8 @@ export class ParadisAgentLiveMirror extends Disposable {
 		}
 		// タイムアウトした場合は「どこまでが snapshot に入ったか」が保証されないので待避分を
 		// 捨てない。二重に書かれる方が、欠けたまま残るよりましなため。
-		return addon.serialize({ scrollback: SNAPSHOT_SCROLLBACK_ROWS });
+		// 代替画面の本文にカーソルの色が持ち越されないよう直す（paradisTerminalSnapshotPen.ts）
+		return paradisResetPenAtAltBuffer(addon.serialize({ scrollback: SNAPSHOT_SCROLLBACK_ROWS }));
 	}
 
 	/**
