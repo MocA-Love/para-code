@@ -129,9 +129,9 @@ export default function WidgetSettingsScreen() {
 			<GroupHeader title="要対応" />
 			<ListGroup>
 				<ListRow label="並び順" value={WIDGET_ATTENTION_ORDER_LABELS[settings.attention.order]} trailing="chevron" onPress={() => open('attentionOrder')} />
-				<ListRow label="「許可」ボタン" hint="押すとアプリの許可カードを開きます" trailing={<SettingsSwitch value={settings.attention.showApprove} onValueChange={value => update({ ...settings, attention: { ...settings.attention, showApprove: value } })} accessibilityLabel="許可ボタン" />} />
-				<ListRow label="「答える」ボタン" hint="押すとアプリの質問を開きます" trailing={<SettingsSwitch value={settings.attention.showAnswer} onValueChange={value => update({ ...settings, attention: { ...settings.attention, showAnswer: value } })} accessibilityLabel="答えるボタン" />} />
-				<ListRow label="「確認済み」ボタン" hint="ウィジェットの中で確認済みにします" trailing={<SettingsSwitch value={settings.attention.showReview} onValueChange={value => update({ ...settings, attention: { ...settings.attention, showReview: value } })} accessibilityLabel="確認済みボタン" />} />
+				<ListRow label="「許可」ボタン" hint="押すとアプリの許可カードを開きます。" trailing={<SettingsSwitch value={settings.attention.showApprove} onValueChange={value => update({ ...settings, attention: { ...settings.attention, showApprove: value } })} accessibilityLabel="許可ボタン" />} />
+				<ListRow label="「答える」ボタン" hint="押すとアプリの質問を開きます。" trailing={<SettingsSwitch value={settings.attention.showAnswer} onValueChange={value => update({ ...settings, attention: { ...settings.attention, showAnswer: value } })} accessibilityLabel="答えるボタン" />} />
+				<ListRow label="「確認済み」ボタン" hint="ウィジェットの中で確認済みにします。" trailing={<SettingsSwitch value={settings.attention.showReview} onValueChange={value => update({ ...settings, attention: { ...settings.attention, showReview: value } })} accessibilityLabel="確認済みボタン" />} />
 			</ListGroup>
 
 			<GroupHeader title="エージェント" />

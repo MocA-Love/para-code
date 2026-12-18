@@ -417,7 +417,7 @@ function EditDiff({ oldText, newText }: { oldText: string; newText: string }) {
 				)}
 				{hidden > 0 || showAll ? (
 					<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} hitSlop={MORE_HIT_SLOP} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
-						<Text style={[ioStyles.listMore, { color: theme.accent }]}>{showAll ? (hidden > 0 ? `ほか ${hidden}行（長すぎるため省略）・畳む` : '畳む') : `ほか ${hidden}行を表示`}</Text>
+						<Text style={[ioStyles.listMore, { color: theme.accent }]}>{showAll ? (hidden > 0 ? `ほか ${hidden}行（長すぎるため省略） · 畳む` : '畳む') : `ほか ${hidden}行を表示`}</Text>
 					</Pressable>
 				) : null}
 			</View>
@@ -454,7 +454,7 @@ function HitList({ message, terminalKey }: { message: AgentChatMessage; terminal
 			{lines.length > HIT_LIST_LINES ? (
 				<Pressable onPress={() => { haptic('move'); setShowAll(value => !value); }} hitSlop={MORE_HIT_SLOP} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
 					<Text style={[ioStyles.listMore, { color: theme.accent }]}>
-						{!showAll ? `ほか ${lines.length - shown.length}件を表示` : lines.length > shown.length ? `ほか ${lines.length - shown.length}件（長すぎるため省略）・畳む` : '畳む'}
+						{!showAll ? `ほか ${lines.length - shown.length}件を表示` : lines.length > shown.length ? `ほか ${lines.length - shown.length}件（長すぎるため省略） · 畳む` : '畳む'}
 					</Text>
 				</Pressable>
 			) : null}

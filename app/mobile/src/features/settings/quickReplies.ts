@@ -54,7 +54,7 @@ export function quickReplyProblemMessage(problem: QuickReplyProblem): string {
 		case 'duplicate':
 			return '同じ返信がすでにあります';
 		case 'full':
-			return `${QUICK_REPLY_MAX_COUNT}件まで登録できます。どれかを削除すると追加できます`;
+			return `${QUICK_REPLY_MAX_COUNT}件まで登録できます。どれかを削除すると追加できます。`;
 	}
 }
 

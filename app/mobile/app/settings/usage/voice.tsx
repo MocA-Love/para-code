@@ -247,7 +247,7 @@ function AivisBody({ usage, period, metric, onMetric, selectionKey }: { usage: A
 			</View>
 			<Breakdown
 				title={breakdownTitle(`API キー別（${view.byApiKey.length}個）`, period, view.breakdownDays)}
-				rows={view.byApiKey.map(row => ({ label: row.name, value: `${row.requests.toLocaleString()}回・${formatCredits(row.credits)}` }))}
+				rows={view.byApiKey.map(row => ({ label: row.name, value: `${row.requests.toLocaleString()}回 · ${formatCredits(row.credits)}` }))}
 			/>
 		</>
 	);

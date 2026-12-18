@@ -140,7 +140,7 @@ export default function NotificationSettingsScreen() {
 			<ListGroup>
 				<ListRow
 					label="PC の操作中は鳴らさない"
-					hint="PC を操作している間はバナーを出しません"
+					hint="PC を操作している間はバナーを出しません。"
 					trailing={<SettingsSwitch value={notifyPrefs.suppressWhenPcFocused} onValueChange={value => setNotifyPref('suppressWhenPcFocused', value)} accessibilityLabel="PC の操作中は鳴らさない" />}
 				/>
 				<ListRow
@@ -155,7 +155,7 @@ export default function NotificationSettingsScreen() {
 			<ListGroup>
 				<ListRow
 					label="音声通知"
-					hint="PC で流れる読み上げを、この端末でも再生します"
+					hint="PC で流れる読み上げを、この端末でも再生します。"
 					value={voiceNotificationValue(voice)}
 					trailing="chevron"
 					onPress={() => { haptic('move'); setVoiceOpen(true); }}

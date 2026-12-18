@@ -59,7 +59,7 @@ export function relayProbeUrl(relayUrl: string): string | undefined {
 export function classifyRelayProbe(result: { readonly status: number } | { readonly error: 'timeout' | 'network' }): { readonly status: DiagnosticStatus; readonly detail: string } {
 	if ('error' in result) {
 		return result.error === 'timeout'
-			? { status: 'fail', detail: `${RELAY_PROBE_TIMEOUT_MS / 1_000}秒以内に応答がありません` }
+			? { status: 'fail', detail: `${RELAY_PROBE_TIMEOUT_MS / 1_000}秒以内に応答がありません。` }
 			: { status: 'fail', detail: 'リレーに届きません' };
 	}
 	if (result.status >= 500) {

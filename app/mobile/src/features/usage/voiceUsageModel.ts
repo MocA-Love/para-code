@@ -319,5 +319,5 @@ export function voiceSummaryHint(groups: VoiceUsageGroups): string | undefined {
 	} else if (groups.aivis.length > 0) {
 		parts.push('Aivis');
 	}
-	return parts.length > 0 ? parts.join('・') : undefined;
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

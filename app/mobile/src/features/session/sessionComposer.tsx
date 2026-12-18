@@ -745,8 +745,8 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 						{attachmentState.kind !== 'ok' ? (
 							<Text style={[textStyles.attachmentNote, attachmentState.kind === 'failed' ? styles.attachmentNoteFailed : undefined]} accessibilityLiveRegion="polite">
 								{attachmentState.kind === 'uploading'
-									? `画像をアップロードしています（残り ${attachmentState.uploading}枚）。終わるまで送信できません`
-									: `${attachmentState.failed}枚をアップロードできませんでした。画像をタップすると再試行します`}
+									? `画像をアップロードしています（残り ${attachmentState.uploading}枚）。終わるまで送信できません。`
+									: `${attachmentState.failed}枚をアップロードできませんでした。画像をタップすると再試行します。`}
 							</Text>
 						) : null}
 					</View>

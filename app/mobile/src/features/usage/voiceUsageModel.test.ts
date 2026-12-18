@@ -124,7 +124,7 @@ describe('期間の切り出しと表示', () => {
 
 	it('通知と音声の行の補足は、残りと残高をまとめる', () => {
 		const groups = groupVoiceUsage([entry('a', 'A', true, { fetchedAt: NOW, engine: 'elevenlabs', elevenLabs: elevenLabs('k', NOW), aivis: aivis('x', NOW) })], NOW);
-		expect(voiceSummaryHint(groups)).toBe(`ElevenLabs 残り ${(38_460).toLocaleString()}文字・Aivis 残高 ${(1000).toLocaleString()}`);
+		expect(voiceSummaryHint(groups)).toBe(`ElevenLabs 残り ${(38_460).toLocaleString()}文字 · Aivis 残高 ${(1000).toLocaleString()}`);
 	});
 });
 

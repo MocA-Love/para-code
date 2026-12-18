@@ -55,12 +55,12 @@ export function VoiceUsageSection({ entries, overview, now, onPress, dimmed = fa
 		...groups.aivis.map(group => {
 			const view = group.usage.days !== undefined ? aivisPeriodView(group.usage, 30) : undefined;
 			const balance = typeof group.usage.creditBalance === 'number' ? `残高 ${group.usage.creditBalance.toLocaleString()}` : undefined;
-			const title = showGroupLabel(groups.aivis.length) ? `Aivis（30日・${group.label}）` : 'Aivis（30日）';
+			const title = showGroupLabel(groups.aivis.length) ? `Aivis（30日 · ${group.label}）` : 'Aivis（30日）';
 			return (
 				<View key={group.key} style={group.old ? styles.old : undefined}>
 					<View style={styles.line}>
 						<Text style={styles.name} numberOfLines={1}>{title}</Text>
-						<Text style={styles.value}>{view !== undefined ? [`${view.requests.toLocaleString()}回`, balance].filter(part => part !== undefined).join('・') : '—'}</Text>
+						<Text style={styles.value}>{view !== undefined ? [`${view.requests.toLocaleString()}回`, balance].filter(part => part !== undefined).join(' · ') : '—'}</Text>
 					</View>
 					{group.usage.error !== undefined ? <Text style={styles.hint}>{view !== undefined ? '更新に失敗しました（前回の値）' : group.usage.error}</Text> : null}
 				</View>

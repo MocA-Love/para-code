@@ -151,7 +151,7 @@ export default function PcSettingsScreen() {
 			<ListGroup>
 				<ListRow
 					label="見ていない PC との接続を保つ"
-					hint="ほかの PC の様子も更新し続けます"
+					hint="ほかの PC の様子も更新し続けます。"
 					trailing={<SettingsSwitch value={keepBackgroundPcs} onValueChange={setKeepBackgroundPcs} accessibilityLabel="見ていない PC との接続を保つ" />}
 				/>
 			</ListGroup>

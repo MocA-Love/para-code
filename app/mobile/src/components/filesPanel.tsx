@@ -312,7 +312,7 @@ export function FilesPanel({ contentInsetTop = 0, searchOpen = false }: {
 									</Pressable>
 								))}
 							</View> : null}
-							{grepResult.matches.length === 0 && !searching ? <EmptyState icon="search-outline" title="一致する箇所がありません" message="ファイルの内容に検索語を含む行がありません" /> : null}
+							{grepResult.matches.length === 0 && !searching ? <EmptyState icon="search-outline" title="一致する箇所がありません" message="ファイルの内容に検索語を含む行がありません。" /> : null}
 							{grepResult.truncated ? <Text style={styles.dimNote}>結果が多いため一部のみ表示しています</Text> : null}
 						</>
 					) : searching ? (
