@@ -62,13 +62,21 @@ const RESIZE_SNAPSHOT_DELAY_MS = 100;
 const FORMAT_CHUNK_BYTES = 983_040;
 /** データ接続が切れたときのつなぎ直し。 */
 const RECONNECT_DELAYS_MS = [300, 1_500, 5_000];
+/** HELLO / RESUME を送ってから WELCOME を待つ上限。 */
+const WELCOME_TIMEOUT_MS = 5_000;
+/** 揃えている間に持っておく出力の上限（文字）。超えたら捨てて、揃え終えた後に取り直す。 */
+const HELD_MAX_CHARS = 2_000_000;
+/** format で読む画面と履歴の上限（バイト）。超えるペインは開けない。 */
+const FORMAT_MAX_BYTES = 64 * 1024 * 1024;
+/** 入力の待ち行列の上限（件）。 */
+const INPUT_QUEUE_MAX = 64;
 /** 書き込み 1 回の JSON の上限（Rex の上限から余裕を引く）。 */
 const WRITE_HEADROOM_BYTES = 4_096;
 
 interface ISubscriber extends IParadisTerminalRelayPendingState {
 	readonly mobileId: string;
 	readonly epoch: number;
-	readonly access: ParadisRexAccess;
+	access: ParadisRexAccess;
 	seq: number;
 	inflight: { readonly seq: number; readonly chars: number }[];
 	unackedChars: number;
@@ -121,6 +129,11 @@ export class ParadisRexPaneStream extends Disposable {
 	private outputCount = 0;
 	private phase: 'connecting' | 'aligning' | 'live' | 'ended' = 'connecting';
 	private held: string[] = [];
+	private heldChars = 0;
+	/** 揃えている間に出力を捨てた・データ接続を開き直した。揃え終えたらもう一度取り直す。 */
+	private realignAgain = false;
+	private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+	private inputQueued = 0;
 	private snapshotEnded = false;
 	private snapshotEndWaiters: (() => void)[] = [];
 	private cols = 0;
@@ -141,8 +154,14 @@ export class ParadisRexPaneStream extends Disposable {
 		super();
 		this.now = options.now ?? Date.now;
 		this._register(toDisposable(() => {
+			// 途中の処理（データ接続の握手・揃え・つなぎ直し）は ended を見て止まる
+			this.phase = 'ended';
+			for (const waiter of this.snapshotEndWaiters.splice(0)) {
+				waiter();
+			}
 			clearTimeout(this.dirtyTimer);
 			clearTimeout(this.resizeTimer);
+			clearTimeout(this.reconnectTimer);
 			for (const subscriber of this.subscribers.values()) {
 				clearTimeout(subscriber.coalesceTimer);
 			}
@@ -221,8 +240,9 @@ export class ParadisRexPaneStream extends Disposable {
 		if (access === undefined) {
 			this.sendJson(mobileId, { t: 'rex-closed', pane: this.pane, epoch: subscriber.epoch, reason: 'revoked' });
 			this.unsubscribe(mobileId);
-		} else if (access !== subscriber.access) {
-			this.subscribers.set(mobileId, { ...subscriber, access });
+		} else {
+			// 同じ購読者のまま書き換える（まとめ送りのタイマー・初期画面の送信がこのオブジェクトを見ている）
+			subscriber.access = access;
 		}
 	}
 
@@ -261,9 +281,25 @@ export class ParadisRexPaneStream extends Disposable {
 			reply(false, 'read-only');
 			return;
 		}
+		if (this.inputQueued >= INPUT_QUEUE_MAX) {
+			reply(false, 'failed');
+			return;
+		}
+		this.inputQueued++;
 		this.inputChain = this.inputChain.then(async () => {
-			if (this.phase === 'ended' || !this.subscribers.has(mobileId)) {
+			this.inputQueued--;
+			// 待っている間に開き直された・見るだけにされた・閉じた入力は送らない
+			const current = this.subscribers.get(mobileId);
+			if (this.ended || current === undefined) {
 				reply(false, 'not-open');
+				return;
+			}
+			if (current.epoch !== message.epoch) {
+				reply(false, 'stale');
+				return;
+			}
+			if (current.access !== 'input') {
+				reply(false, 'read-only');
 				return;
 			}
 			try {
@@ -318,12 +354,7 @@ export class ParadisRexPaneStream extends Disposable {
 	// ---- データ接続 ----
 
 	private async openData(resume: boolean): Promise<void> {
-		const socket = await paradisOpenRexSocket(this.options.control.socketPath, '/api/data', 'rex.data.terminal.v1');
-		if (this.phase === 'ended') {
-			socket.terminate();
-			return;
-		}
-		socket.binaryType = 'nodebuffer';
+		// チケットを先に取る（Rex はソケットを開いてから 5 秒以内の HELLO を求める）
 		let hello: Uint8Array | undefined;
 		if (resume && this.token !== undefined) {
 			hello = paradisRexDataResume(this.token, this.received);
@@ -333,22 +364,40 @@ export class ParadisRexPaneStream extends Disposable {
 			});
 			hello = typeof ticket.ticket === 'string' ? paradisRexDataHello(ticket.ticket) : undefined;
 			if (hello === undefined) {
-				socket.terminate();
 				throw new Error('Rex returned an unusable data ticket');
 			}
 		}
+		if (this.ended) {
+			return;
+		}
+		const socket = await paradisOpenRexSocket(this.options.control.socketPath, '/api/data', 'rex.data.terminal.v1');
+		socket.binaryType = 'nodebuffer';
 		await new Promise<void>((resolve, reject) => {
 			let welcomed = false;
+			const fail = (error: Error) => {
+				clearTimeout(timer);
+				if (this.socket === socket) {
+					this.socket = undefined;
+				}
+				socket.terminate();
+				reject(error);
+			};
+			const timer = setTimeout(() => fail(new Error('Rex did not answer the data handshake')), WELCOME_TIMEOUT_MS);
+			socket.on('error', () => { /* close が続いて来る */ });
 			socket.on('message', (raw: wsTypes.RawData) => {
 				const bytes = raw instanceof Buffer ? raw : Buffer.from(raw as ArrayBuffer);
 				if (!welcomed) {
 					const handshake = paradisParseRexDataHandshake(bytes);
 					if (handshake.kind !== 'welcome') {
-						reject(new Error(handshake.kind === 'reject' ? `Rex refused the data connection (${handshake.reason})` : 'Unexpected data handshake'));
-						socket.terminate();
+						fail(new Error(handshake.kind === 'reject' ? `Rex refused the data connection (${handshake.reason})` : 'Unexpected data handshake'));
+						return;
+					}
+					if (this.ended) {
+						fail(new Error('Rex pane stream was closed'));
 						return;
 					}
 					welcomed = true;
+					clearTimeout(timer);
 					this.token = handshake.token;
 					if (!resume || this.decoder === undefined) {
 						this.decoder = new ParadisRexStreamDecoder(handshake.nonce);
@@ -362,19 +411,20 @@ export class ParadisRexPaneStream extends Disposable {
 			});
 			socket.on('close', (code: number, reason: Buffer) => {
 				if (!welcomed) {
-					reject(new Error(`Rex closed the data connection before welcome (${code})`));
+					fail(new Error(`Rex closed the data connection before welcome (${code})`));
+					return;
 				}
 				if (this.socket === socket) {
 					this.socket = undefined;
-					// 握手の前に閉じたものは、開いた側（reject）が扱う
-					if (welcomed) {
-						this.onDataClosed(code, reason.toString());
-					}
+					this.onDataClosed(code, reason.toString());
 				}
 			});
-			socket.on('error', () => { /* close が続いて来る */ });
+			if (this.ended) {
+				fail(new Error('Rex pane stream was closed'));
+				return;
+			}
 			this.socket = socket;
-			socket.send(hello!);
+			socket.send(hello);
 		});
 	}
 
@@ -403,7 +453,8 @@ export class ParadisRexPaneStream extends Disposable {
 			return;
 		}
 		this.reconnectAttempt++;
-		setTimeout(() => void this.reconnect(code === 1013), delay);
+		clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = setTimeout(() => void this.reconnect(code === 1013), delay);
 	}
 
 	/** 切れたデータ接続をつなぎ直す。続きから読めなければ（Rex が捨てた）新しいチケットで開き直して取り直す。 */
@@ -423,9 +474,11 @@ export class ParadisRexPaneStream extends Disposable {
 			this.decoder = undefined;
 			this.snapshotEnded = false;
 			await this.openData(false);
+			// 揃えている最中なら、その結果は切れていた間の出力が抜けている。終わった後にもう一度取り直す
+			this.realignAgain = this.aligning !== undefined;
 			await this.realign();
-		} catch (error) {
-			this.onDataClosed(1006, String((error as Error)?.message ?? ''));
+		} catch {
+			this.onDataClosed(1006, '');
 		}
 	}
 
@@ -444,6 +497,9 @@ export class ParadisRexPaneStream extends Disposable {
 			} else if (event.kind === 'message') {
 				const message = event.message;
 				if (message.type === 'resize' && message.cols !== undefined && message.rows !== undefined) {
+					// 揃えている間の寸法の変化は、format の境目を曖昧にする（出力と同じに数える）
+					this.lastOutputAt = this.now();
+					this.outputCount++;
 					this.onResize(message.cols, message.rows);
 				} else if (message.type === 'child_exited') {
 					this.end('exited');
@@ -455,8 +511,14 @@ export class ParadisRexPaneStream extends Disposable {
 				this.outputCount++;
 				if (this.phase === 'live') {
 					this.applyOutput(event.data);
-				} else {
+				} else if (this.heldChars + event.data.length <= HELD_MAX_CHARS) {
 					this.held.push(event.data);
+					this.heldChars += event.data.length;
+				} else {
+					// 持ちきれない。捨てて、揃え終えた後に取り直す
+					this.held = [];
+					this.heldChars = 0;
+					this.realignAgain = true;
 				}
 			}
 		}
@@ -528,13 +590,24 @@ export class ParadisRexPaneStream extends Disposable {
 	private realign(): Promise<void> {
 		this.aligning ??= this.align()
 			.catch(error => this.end(error instanceof ParadisRexCallError && error.code === 'not_found' ? 'closed' : 'failed', error))
-			.finally(() => { this.aligning = undefined; });
+			.finally(() => {
+				this.aligning = undefined;
+				if (this.realignAgain && !this.ended) {
+					this.realignAgain = false;
+					void this.realign();
+				}
+			});
 		return this.aligning;
 	}
 
 	private async align(): Promise<void> {
+		if (this.ended) {
+			return;
+		}
 		this.phase = 'aligning';
 		this.held = [];
+		this.heldChars = 0;
+		this.realignAgain = false;
 		await this.waitSnapshotEnd();
 		let clean = false;
 		let content = '';
@@ -547,14 +620,19 @@ export class ParadisRexPaneStream extends Disposable {
 			if (this.outputCount === countAtRequest) {
 				// 頼む前に届いた出力は format に入っている
 				this.held = [];
+				this.heldChars = 0;
 				clean = true;
 				break;
 			}
 			if (attempt === ALIGN_ATTEMPTS) {
 				// 静かにならない。頼んだ後の出力を重ねて書く（format に入っていれば 1 行ずれる）。静まったら取り直す
 				this.held = this.held.slice(heldAtRequest);
+				this.heldChars = this.held.reduce((sum, data) => sum + data.length, 0);
 				break;
 			}
+			// 取り直す。頼む前の出力は次の format に入るので持たない
+			this.held = [];
+			this.heldChars = 0;
 		}
 		if (this.ended) {
 			return;
@@ -563,10 +641,17 @@ export class ParadisRexPaneStream extends Disposable {
 			const size = await this.options.control.call<{ columns?: number; rows?: number }>('com.superlogical.terminal.size', { session_id: this.options.sessionId, block_id: this.options.blockId, args: {} });
 			this.cols = size.columns ?? 80;
 			this.rows = size.rows ?? 24;
+			if (this.ended) {
+				return;
+			}
 		}
 		await this.buildMirror(content);
+		if (this.ended) {
+			return;
+		}
 		const kept = this.held;
 		this.held = [];
+		this.heldChars = 0;
 		this.escapeTail = '';
 		this.phase = 'live';
 		for (const data of kept) {
@@ -622,6 +707,9 @@ export class ParadisRexPaneStream extends Disposable {
 				const data = typeof next.data === 'string' ? next.data : '';
 				parts.push(data);
 				offset += Buffer.byteLength(data, 'utf8');
+				if (offset > FORMAT_MAX_BYTES) {
+					throw new Error('Rex terminal screen and scrollback are too large');
+				}
 				if (next.eof === true || data.length === 0) {
 					break;
 				}
@@ -633,6 +721,9 @@ export class ParadisRexPaneStream extends Disposable {
 
 	private async buildMirror(content: string): Promise<void> {
 		const { Terminal, SerializeAddon, Unicode11Addon } = await xtermModules();
+		if (this.ended) {
+			return;
+		}
 		this.mirror?.dispose();
 		const mirror = new Terminal({ cols: this.cols, rows: this.rows, scrollback: SNAPSHOT_SCROLLBACK_ROWS, allowProposedApi: true });
 		const unicode = new Unicode11Addon();
@@ -723,8 +814,8 @@ export class ParadisRexPaneStream extends Disposable {
 		}
 		this.phase = 'ended';
 		if (error !== undefined && reason === 'failed') {
-			// 中身（出力・チケット）は載せない
-			this.options.warn('[paradisRexBridge] pane stream failed', (error as Error)?.message);
+			// 中身（出力・チケット・ID）は載せない。種類だけ
+			this.options.warn('[paradisRexBridge] pane stream failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
 		}
 		for (const waiter of this.snapshotEndWaiters.splice(0)) {
 			waiter();

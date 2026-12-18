@@ -263,18 +263,20 @@ export class ParadisRexSettingsPanel extends Disposable {
 			const select = this.tableStore.add(new ParadisSelect(dom.append(row, $('td.access')), this.contextViewService, this.configurationService, [
 				{ value: 'input', label: STR_ACCESS_INPUT },
 				{ value: 'view', label: STR_ACCESS_VIEW },
-			], current ?? 'input', {
+			], current ?? 'view', {
 				// allow-any-unicode-next-line
 				ariaLabel: localize('paradis.rex.settings.accessFor', "{0} にできること", name),
 			}));
 			select.enabled = enabled && current !== undefined;
-			this.tableStore.add(toggle.onDidChange(checked => void this.setAccess(device.mobileId, checked ? (select.value === 'view' ? 'view' : 'input') : undefined)));
-			this.tableStore.add(select.onDidChange(value => void this.setAccess(device.mobileId, value === 'view' ? 'view' : 'input')));
+			// 新しく見せる端末の既定は「見るだけ」（入力まで許すのは選び直したときだけ）
+			this.tableStore.add(toggle.onDidChange(checked => this.setAccess(device.mobileId, checked ? (select.value === 'input' ? 'input' : 'view') : undefined)));
+			this.tableStore.add(select.onDidChange(value => this.setAccess(device.mobileId, value === 'input' ? 'input' : 'view')));
 		}
 	}
 
-	private async setAccess(mobileId: string, access: ParadisRexAccess | undefined): Promise<void> {
+	private setAccess(mobileId: string, access: ParadisRexAccess | undefined): void {
 		const next = paradisRexWithDeviceAccess(this.configurationService.getValue<unknown>(PARADIS_REX_DEVICES_SETTING), mobileId, access);
-		await this.configurationService.updateValue(PARADIS_REX_DEVICES_SETTING, next, ConfigurationTarget.USER);
+		// 書けなかったら表を今の設定で描き直す（スイッチだけが動いたままにしない）
+		this.configurationService.updateValue(PARADIS_REX_DEVICES_SETTING, next, ConfigurationTarget.USER).catch(() => this.renderTable());
 	}
 }

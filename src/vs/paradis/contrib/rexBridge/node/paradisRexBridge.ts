@@ -22,7 +22,7 @@ import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, paradisRexAccessFor, paradisRexSessionFromView, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
 import { type IParadisRexHost, type IParadisRexSession, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
-import { ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
+import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
 
 export type { IParadisRexServerStatus } from '../common/paradisRexModel.js';
@@ -61,6 +61,8 @@ export class ParadisRexBridge extends Disposable {
 	private status: IParadisRexServerStatus = { state: 'unknown' };
 	private version: string | undefined;
 	private readonly watchers = new Set<string>();
+	/** 開く要求の今の世代（`<mobileId>\n<pane>` → epoch）。待つ間に閉じた・開き直したら古い要求は捨てる。 */
+	private readonly openRequests = new Map<string, number>();
 	private readonly panes = new Map<string, ParadisRexPaneStream>();
 	private readonly opening = new Map<string, Promise<ParadisRexPaneStream | undefined>>();
 	private readonly sessions = new Map<string, ISessionEntry>();
@@ -131,12 +133,14 @@ export class ParadisRexBridge extends Disposable {
 				}
 				return;
 			case 'rex-open':
+				this.openRequests.set(`${mobileId}\n${message.pane}`, message.epoch);
 				void this.open(mobileId, message.pane, message.epoch);
 				return;
 			case 'rex-ack':
 				this.panes.get(message.pane)?.ack(mobileId, message.epoch, message.seq);
 				return;
 			case 'rex-close':
+				this.openRequests.delete(`${mobileId}\n${message.pane}`);
 				this.closeFor(mobileId, message.pane);
 				return;
 			case 'rex-input': {
@@ -162,6 +166,11 @@ export class ParadisRexBridge extends Disposable {
 	/** モバイルのセッションが終わった（切れた・ペアリングを外した）。 */
 	dropMobile(mobileId: string): void {
 		this.watchers.delete(mobileId);
+		for (const key of [...this.openRequests.keys()]) {
+			if (key.startsWith(`${mobileId}\n`)) {
+				this.openRequests.delete(key);
+			}
+		}
 		for (const [pane, stream] of this.panes) {
 			stream.unsubscribe(mobileId);
 			this.releaseIfUnused(pane, stream);
@@ -189,7 +198,15 @@ export class ParadisRexBridge extends Disposable {
 	}
 
 	private async open(mobileId: string, pane: string, epoch: number): Promise<void> {
-		const closed = (reason: ParadisRexClosedReason) => this.sendTo(mobileId, { t: 'rex-closed', pane, epoch, reason });
+		const requestKey = `${mobileId}\n${pane}`;
+		const current = () => this.openRequests.get(requestKey) === epoch;
+		const closed = (reason: ParadisRexClosedReason) => {
+			if (current()) {
+				this.openRequests.delete(requestKey);
+				this.sendTo(mobileId, { t: 'rex-closed', pane, epoch, reason });
+			}
+			this.scheduleIdleDisconnect();
+		};
 		const access = this.accessFor(mobileId);
 		if (access.status !== 'ok') {
 			closed(access.status);
@@ -220,6 +237,11 @@ export class ParadisRexBridge extends Disposable {
 			closed('not-found');
 			return;
 		}
+		// 待つ間に閉じた・開き直した・つながりが切れた要求は捨てる
+		if (!current()) {
+			this.releaseIfUnused(pane, stream);
+			return;
+		}
 		// 待つ間に許可が変わっていないか
 		const now = this.accessFor(mobileId);
 		if (now.status !== 'ok') {
@@ -242,7 +264,8 @@ export class ParadisRexBridge extends Disposable {
 				this.attached.add(sessionId);
 			}
 		} catch (error) {
-			this.host.warn('[paradisRexBridge] attach failed', (error as Error)?.message);
+			// Rex の文言には ID が入りうるので、種類だけ残す
+			this.host.warn('[paradisRexBridge] attach failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
 			return undefined;
 		}
 		const stream = new ParadisRexPaneStream({
@@ -389,6 +412,8 @@ export class ParadisRexBridge extends Disposable {
 			await control.connect();
 			this.controlListeners.clear();
 			this.controlListeners.add(control.onDidEvent(event => this.onEvent(event.type, event.payload)));
+			// 準備の途中で切れても取りこぼさないよう、すぐ付ける（this.control になる前は onControlClosed が無視する）
+			this.controlListeners.add(control.onDidClose(() => this.onControlClosed(control)));
 			// どのセッションにも付かずに、全体の出来事（題名・状態の知らせを含む）を受ける
 			const boot = await control.call<{ attach_all?: { sessions?: { session_id?: unknown; label?: unknown }[] } }>('session.bootstrap', { event_scope: 'all', attach_session_ids: [] });
 			const version = await control.call<{ rex_version?: unknown }>('server.version').catch(() => ({ rex_version: undefined }));
@@ -403,9 +428,14 @@ export class ParadisRexBridge extends Disposable {
 					this.sessions.set(session.session_id, { label: typeof session.label === 'string' ? session.label : '', view: undefined, listed: undefined });
 				}
 			}
+			if (!this.usable(control)) {
+				throw new ParadisRexConnectError('failed', 'Rex connection was closed during setup');
+			}
 			this.control = control;
-			this.controlListeners.add(control.onDidClose(() => this.onControlClosed(control)));
 			await Promise.all(this.sessionOrder.map(sessionId => this.loadSession(control, sessionId)));
+			if (!this.usable(control)) {
+				throw new ParadisRexConnectError('failed', 'Rex connection was closed during setup');
+			}
 			this.reconnectAttempt = 0;
 			this.setStatus({ state: 'running', ...(this.version !== undefined ? { version: this.version } : {}), checkedAt: Date.now() });
 			this.updateCounts();
@@ -417,6 +447,13 @@ export class ParadisRexBridge extends Disposable {
 			}
 			this.controlListeners.clear();
 			control.dispose();
+			if (this._store.isDisposed) {
+				return undefined;
+			}
+			if (!this.enabled) {
+				this.setStatus({ state: 'off' });
+				return undefined;
+			}
 			const reason = error instanceof ParadisRexConnectError ? error.reason : 'failed';
 			this.setStatus({
 				state: reason === 'not-running' ? 'not-running' : reason === 'outdated' ? 'outdated' : 'error',
@@ -467,7 +504,7 @@ export class ParadisRexBridge extends Disposable {
 
 	private scheduleReconnect(): void {
 		clearTimeout(this.reconnectTimer);
-		if (!this.enabled || this.watchers.size === 0) {
+		if (!this.enabled || this.allowedWatcherCount() === 0) {
 			return;
 		}
 		const delay = RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
@@ -477,14 +514,30 @@ export class ParadisRexBridge extends Disposable {
 
 	private scheduleIdleDisconnect(): void {
 		clearTimeout(this.idleTimer);
-		if (this.watchers.size > 0 || this.panes.size > 0) {
+		if (this.allowedWatcherCount() > 0 || this.panes.size > 0) {
 			return;
 		}
 		this.idleTimer = setTimeout(() => {
-			if (this.watchers.size === 0 && this.panes.size === 0) {
+			if (this.allowedWatcherCount() === 0 && this.panes.size === 0) {
 				this.dropControl();
 			}
 		}, IDLE_DISCONNECT_MS);
+	}
+
+	/** 準備の途中の接続をまだ使ってよいか（設定がオフになった・切れた・捨てられたら使わない）。 */
+	private usable(control: ParadisRexControl): boolean {
+		return !this._store.isDisposed && this.enabled && control.isOpen;
+	}
+
+	/** 一覧を見ていて、許可されている端末の数（許可の無い端末のために Rex へつなぎ続けない）。 */
+	private allowedWatcherCount(): number {
+		let count = 0;
+		for (const mobileId of this.watchers) {
+			if (this.accessFor(mobileId).status === 'ok') {
+				count++;
+			}
+		}
+		return count;
 	}
 
 	/** 今の Rex の接続と、それに付けた購読を捨てる（close フレームで閉じるので、Rex 側にクライアントは残らない）。 */
