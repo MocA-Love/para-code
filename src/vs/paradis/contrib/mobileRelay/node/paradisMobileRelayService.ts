@@ -1030,7 +1030,8 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	// （browser チャネルと同じ方針。renderer は経由しない）。
 	private readonly agentChat: ParadisMobileAgentChat;
 	// Rex 連携（rex.terminal.v1）。Mac の Rex のローカルのソケットへつなぎ、term チャネルの `rex-*` に答える。
-	private readonly rexBridge: ParadisRexBridge;
+	// 試験はサービスを Object.create で組み立てることがあり、そのときは無い。呼ぶ所はすべて ?. で呼ぶ
+	private readonly rexBridge: ParadisRexBridge | undefined;
 	private readonly remoteTranscriptMirror: ParadisRemoteTranscriptMirrorStore;
 	private readonly trafficDiagnostics: ParadisMobileTrafficDiagnostics | undefined;
 
@@ -1632,12 +1633,12 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	readonly onDidChangeRexStatus: Event<IParadisRexServerStatus>;
 
 	async getRexStatus(): Promise<IParadisRexServerStatus> {
-		return this.rexBridge.getStatus();
+		return this.rexBridge?.getStatus() ?? { state: 'unknown' };
 	}
 
 	/** 設定の「確かめる」。連携がオンなら Rex につないでみる。 */
 	probeRex(): Promise<IParadisRexServerStatus> {
-		return this.rexBridge.probe();
+		return this.rexBridge?.probe() ?? Promise.resolve({ state: 'unknown' });
 	}
 
 	/**
@@ -1669,7 +1670,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		}
 		const parsed = paradisParseRexClientMessage(message);
 		if (parsed !== undefined) {
-			this.rexBridge.handleInbound(mobileId, parsed);
+			this.rexBridge?.handleInbound(mobileId, parsed);
 		}
 		return true;
 	}
@@ -2479,7 +2480,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.dropVoiceSubscriber(mobileId);
 		this.browserMirror.stopSession(mobileId);
 		this.agentChat.dropSubscriber(mobileId);
-		this.rexBridge.dropMobile(mobileId);
+		this.rexBridge?.dropMobile(mobileId);
 		this._onDidChangeStatus.fire(this.snapshot());
 	}
 
@@ -2729,7 +2730,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				this.missedNotify.forget(m.mobileId);
 				this.browserMirror.stopSession(m.mobileId);
 				this.agentChat.dropSubscriber(m.mobileId);
-				this.rexBridge.dropMobile(m.mobileId);
+				this.rexBridge?.dropMobile(m.mobileId);
 				this.notifyKeyCache.delete(m.mobileId);
 				this.backgroundSessions.end(m.mobileId);
 				this.recentTrustedNotifies.forget(m.mobileId);
@@ -4175,7 +4176,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		for (const [id, session] of this.sessions) {
 			this.browserMirror.stopSession(id);
 			this.agentChat.dropSubscriber(id);
-			this.rexBridge.dropMobile(id);
+			this.rexBridge?.dropMobile(id);
 			session.close();
 		}
 		this.sessions.clear();
@@ -4610,7 +4611,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.missedNotify.forget(mobileId);
 		this.browserMirror.stopSession(mobileId);
 		this.agentChat.dropSubscriber(mobileId);
-		this.rexBridge.dropMobile(mobileId);
+		this.rexBridge?.dropMobile(mobileId);
 		this.forgetRexDevices();
 		this.updateEagerTailing();
 		this._onDidChangeStatus.fire(this.snapshot());
@@ -4618,7 +4619,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 
 	/** 外した端末の Rex の許可を設定から消す（端末の台帳から外した直後だけ呼ぶ）。 */
 	private forgetRexDevices(): void {
-		this.rexBridge.forgetUnpairedDevices().catch(error => this.logService.warn('[paradisMobileRelay] forgetting Rex device access failed', (error as Error)?.name));
+		(this.rexBridge?.forgetUnpairedDevices() ?? Promise.resolve()).catch(error => this.logService.warn('[paradisMobileRelay] forgetting Rex device access failed', (error as Error)?.name));
 	}
 
 	private async onPairingMessage(dataB64: string, pairId: string | undefined): Promise<void> {
