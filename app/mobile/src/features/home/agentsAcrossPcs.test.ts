@@ -145,9 +145,9 @@ describe('全 PC 横断の一覧', () => {
 			states: [parseAgentsAcrossState('running'), parseAgentsAcrossState('waiting'), parseAgentsAcrossState('other'), parseAgentsAcrossState(undefined)],
 		}).toEqual({
 			notes: [
-				'最終確認 2時間前の時点で実行中 1',
-				'まだ一覧を受け取っていません。つながると数えます',
-				'版が合わないため数えていません。更新すると数えます',
+				'最終確認 2時間前の時点で実行中 1件',
+				'まだ一覧を受け取っていません。つながると件数を出します',
+				'バージョンが合わないため件数を出していません。更新すると出します',
 				'PC から一覧を受け取っています',
 			],
 			states: ['running', 'waiting', 'waiting', 'waiting'],

@@ -7,7 +7,7 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../src/appState.js';
 import { unreadQuestionNotificationCount } from '../src/components/notificationCount.js';
-import { AccountUsageCard, HomeEmptyState, HomeTopBar, QuickActions, ResumeCard, StatCards } from '../src/features/home/homeParts.js';
+import { AccountUsageCard, HomeTopBar, QuickActions, ResumeCard, StatCards } from '../src/features/home/homeParts.js';
 import { batteryLine, formatCost, lastKnownCardCounts, pcCardCounts, newSpaceTarget, pcConnectionLine, statScopeNote, totalAttention, totalRunning } from '../src/features/home/homeSummary.js';
 import { lastKnownLabel } from '../src/features/pc/lastKnownPcList.js';
 import { lastSessionSubtitle } from '../src/features/home/lastSession.js';
@@ -20,6 +20,7 @@ import { LaunchDrawer } from '../src/features/launch/launchDrawer.js';
 import { openSession } from '../src/features/pc/openSession.js';
 import { startStatusSinceTracking } from '../src/features/pc/statusSinceStore.js';
 import { haptic } from '../src/haptics.js';
+import { useStableInsets } from '../src/hooks/useStableInsets.js';
 import { useContentColumnStyle } from '../src/ipad/useContentColumn.js';
 import { useShortcutSlot } from '../src/ipad/shortcutRegistry.js';
 import { settingsRoutes } from '../src/features/settings/settingsRoutes.js';
@@ -57,6 +58,7 @@ export default function HomeScreen() {
 	const emailMasked = useUsageEmailMask(s => s.masked);
 	const now = useNow();
 	const column = useContentColumnStyle();
+	const insets = useStableInsets();
 	const [menuPcId, setMenuPcId] = useState<string | undefined>(undefined);
 	const [launching, setLaunching] = useState(false);
 
@@ -76,6 +78,12 @@ export default function HomeScreen() {
 		pairingRejected: isPairingRejected(activePc),
 		updateRequired: activePc.updateRequired,
 	} : undefined);
+	// どの PC ともつながっておらず、つなごうともしていなければ、使用量は取りに行けない（「読み込み中…」のまま止めない）。
+	// 起動直後のつなぎ中は「読み込み中…」のままにする。
+	const allOffline = pcs.length > 0 && pcs.every(pc => {
+		const kind = connectionKind(pc.connection, pc.pcOnline);
+		return kind === 'offline' || kind === 'pcOffline';
+	});
 	// 「選択中」の印は PC が2台以上のときだけ出す（1台なら選ぶ余地が無い）。
 	const showSelected = pcs.length > 1;
 	const resumePc = lastSession !== undefined ? pcs.find(pc => pc.id === lastSession.pcId) : undefined;
@@ -92,9 +100,9 @@ export default function HomeScreen() {
 				onSettings={() => { haptic('move'); router.push(routes.settings()); }}
 			/>
 			{empty ? (
-				pairingRequired ? <PairingEmptyState /> : <HomeEmptyState onPair={() => { haptic('move'); router.push(routes.pair()); }} />
+				<PairingEmptyState />
 			) : (
-				<ScrollView contentContainerStyle={[styles.content, column]}>
+				<ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + BOTTOM_GAP }, column]}>
 					<StatCards
 						items={[
 							{ label: '要対応', value: String(attention), hot: attention > 0, hint: '全 PC の要対応のエージェントの一覧を開きます', onPress: () => router.push(routes.agents('waiting')) },
@@ -153,6 +161,7 @@ export default function HomeScreen() {
 						codex={usage.codex}
 						antigravity={usage.antigravity}
 						anyLimits={usage.anyLimits}
+						offline={allOffline}
 						showChips={usage.multiple}
 						numbers={emailMasked ? usage.numbers : undefined}
 						now={now}
@@ -169,13 +178,12 @@ export default function HomeScreen() {
 /** ホームの「新しいスペース」は、いま見ている PC に新しいスペースを作る形でシートを開く。 */
 const NEW_SPACE_PRESET = { kind: 'newSpace' } as const;
 
-/** 一覧の下の余白（モックの `.hlist` の 58）。 */
+/** 一覧の下の余白（モックの `.hlist` の 58）。ホームバーの分（`insets.bottom`）はこれに足す。 */
 const BOTTOM_GAP = 58;
 
 const styles = StyleSheet.create({
 	content: {
 		paddingHorizontal: space.lg,
-		paddingBottom: BOTTOM_GAP,
 	},
 	gapSmall: {
 		marginTop: space.sm,

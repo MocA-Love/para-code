@@ -111,7 +111,7 @@ export function RowActions({ pcId, target, onClose }: {
 					}, UNDO_ARCHIVE_MS);
 				},
 			},
-			{ label: '削除', icon: Trash2, destructive: true, onPress: () => setConfirmingDelete(true) },
+			{ label: held.agent ? '削除' : '閉じる', icon: Trash2, destructive: true, onPress: () => setConfirmingDelete(true) },
 		);
 	}
 
@@ -143,7 +143,7 @@ export function RowActions({ pcId, target, onClose }: {
 				visible={confirmingDelete}
 				title={held?.agent === true ? 'エージェントを削除しますか？' : 'ターミナルを閉じますか？'}
 				message={held !== undefined ? `「${held.title}」を PC のターミナルごと閉じます。元に戻せません。` : undefined}
-				confirmLabel="削除"
+				confirmLabel={held?.agent === true ? '削除する' : '閉じる'}
 				onConfirm={() => {
 					if (held !== undefined) {
 						closeTerminal(held.terminalKey);

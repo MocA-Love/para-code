@@ -125,7 +125,7 @@ export function PcOfflineState({ name, lastOnline, onReconnect, pairingRejected 
 /**
  * PC と版が合わないときの中身（W2-17）。再接続しても直らないので、どちらを更新すべきかを言い分ける。
  * `target` が `app` ならこのアプリ、`pc` なら PC の Para Code を更新する。
- * 更新した後は「確かめ直す」でつなぎ直せば、合う版の State が届いた時点で一覧に戻る。
+ * 更新した後は「再確認」でつなぎ直せば、合う版の State が届いた時点で一覧に戻る。
  */
 export function PcUpdateRequiredState({ name, target, onRecheck }: {
 	name: string;
@@ -143,7 +143,7 @@ export function PcUpdateRequiredState({ name, target, onRecheck }: {
 				icon={CircleArrowUp}
 				title={copy.title}
 				body={copy.body}
-				action={{ label: '確かめ直す', onPress: onRecheck }}
+				action={{ label: '再確認', onPress: onRecheck }}
 			/>
 		</View>
 	);

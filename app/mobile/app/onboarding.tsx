@@ -142,7 +142,8 @@ function OnboardingFlow({ steps, onDone }: { steps: readonly OnboardingStep[]; o
 				<Text style={styles.brandName}>Para Code</Text>
 				{steps.length > 1 ? (
 					<View
-						style={styles.progress}
+						// 中央に置くため、点の並びの幅の半分だけ左へずらす（ページの数で幅が変わる）
+						style={[styles.progress, { transform: [{ translateX: -progressWidth(steps.length) / 2 }] }]}
 						accessible
 						accessibilityRole="progressbar"
 						accessibilityLabel="はじめての設定の進み具合"
@@ -205,6 +206,11 @@ function OnboardingFlow({ steps, onDone }: { steps: readonly OnboardingStep[]; o
 const DOT = 7;
 const DOT_ACTIVE = 22;
 
+/** 進み具合の点の並びの幅（pt）。今のページの点（長い）1つと、残りの点と、その間（点と同じ幅）。 */
+function progressWidth(count: number): number {
+	return DOT_ACTIVE + Math.max(0, count - 1) * DOT * 2;
+}
+
 const styles = StyleSheet.create({
 	flow: {
 		flex: 1,
@@ -227,7 +233,6 @@ const styles = StyleSheet.create({
 		flexDirection: 'row',
 		alignItems: 'center',
 		gap: DOT,
-		transform: [{ translateX: -((DOT_ACTIVE + DOT * 3) / 2) }],
 	},
 	dot: {
 		width: DOT,
