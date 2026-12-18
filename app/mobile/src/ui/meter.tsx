@@ -12,27 +12,39 @@ import { meterColor, meterPercent, meterValueLabel } from './statusColors.js';
  *
  * ```tsx
  * <MeterRow>
- *   <Meter label="5時間" percent={42} reset="2時間10分後にリセット" />
+ *   <Meter label="5時間" percent={42} reset="残り 2時間10分" />
  *   <Meter label="7日" percent={71} />
  * </MeterRow>
  * ```
  */
-export function Meter({ label, percent, reset }: {
+export function Meter({ label, percent, reset, color, stacked = false }: {
 	label: string;
 	/** 使った割合（%）。範囲外や小数はそろえてから描く。 */
 	percent: number | undefined;
 	/** 棒の下に添えるリセットまでの時間など。 */
 	reset?: string;
+	/**
+	 * 棒の色。省けば使用率の帯（`meterColor`）で決める。CPU・メモリ・ディスクのように、別のしきい値
+	 * （`systemResources.ts`）で色を決めるものは、その色を渡す（画面ごとに色がずれないように）。
+	 */
+	color?: string;
+	/** ラベルと数字を棒の上に置く（3つ並べて1つずつが狭いとき）。 */
+	stacked?: boolean;
 }) {
 	const value = meterPercent(percent);
+	const fillColor = value === undefined ? meterColor(value) : color ?? meterColor(value);
 	return (
 		<View style={styles.column} accessible accessibilityLabel={`${label} ${meterValueLabel(value)}${reset !== undefined ? `、${reset}` : ''}`}>
+			<View style={stacked ? styles.stackedHead : styles.hidden}>
+				<Text style={styles.stackedLabel} numberOfLines={1}>{label}</Text>
+				<Text style={styles.stackedValue} numberOfLines={1}>{meterValueLabel(value)}</Text>
+			</View>
 			<View style={styles.bar}>
-				<Text style={styles.label} numberOfLines={1}>{label}</Text>
+				<Text style={[styles.label, stacked ? styles.hidden : undefined]} numberOfLines={1}>{label}</Text>
 				<View style={styles.track}>
-					<View style={[styles.fill, { width: `${value ?? 0}%`, backgroundColor: meterColor(value) }]} />
+					<View style={[styles.fill, { width: `${value ?? 0}%`, backgroundColor: fillColor }]} />
 				</View>
-				<Text style={styles.value}>{meterValueLabel(value)}</Text>
+				<Text style={[styles.value, stacked ? styles.hidden : undefined]}>{meterValueLabel(value)}</Text>
 			</View>
 			{reset !== undefined ? <Text style={styles.reset} numberOfLines={1}>{reset}</Text> : null}
 		</View>
@@ -44,7 +56,7 @@ export function MeterRow({ children }: { children: ReactNode }) {
 	return <View style={styles.row}>{children}</View>;
 }
 
-/** ラベルの幅・数字の幅（pt。モックの値）。リセットの行はラベルの幅＋間隔だけ字下げする。 */
+/** ラベルの幅・数字の幅（pt。モックの値）。リセットの行は字下げしない（2つ並べても切れないように）。 */
 const LABEL_WIDTH = 34;
 const VALUE_WIDTH = 36;
 const TRACK_HEIGHT = 6;
@@ -89,8 +101,27 @@ const styles = StyleSheet.create({
 		textAlign: 'right',
 	},
 	reset: {
-		marginLeft: LABEL_WIDTH + space.xs,
 		fontSize: type.meta,
 		color: colors.textMuted,
+	},
+	stackedHead: {
+		flexDirection: 'row',
+		alignItems: 'baseline',
+		gap: space.xs,
+	},
+	stackedLabel: {
+		flex: 1,
+		minWidth: 0,
+		fontSize: type.meta,
+		color: colors.textMuted,
+	},
+	stackedValue: {
+		fontSize: type.meta,
+		fontWeight: '600',
+		color: colors.text,
+		fontVariant: ['tabular-nums'],
+	},
+	hidden: {
+		display: 'none',
 	},
 });

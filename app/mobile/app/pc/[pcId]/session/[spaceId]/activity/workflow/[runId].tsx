@@ -68,7 +68,7 @@ export default function WorkflowDetailScreen() {
 			return <CenterSpinner label="会話を読み込んでいます…" />;
 		}
 		if (workflow === undefined) {
-			return <EmptyState icon={CircleAlert} title="この Workflow は見つかりません" body="PC が持つのは会話ごとに新しい 10 件までです。古い Workflow か、別の会話のものかもしれません。" />;
+			return <EmptyState icon={CircleAlert} title="このワークフローは見つかりません" body="PC に残るのは会話ごとに新しい 10 件までです。古いワークフローか、別の会話のものかもしれません。" />;
 		}
 		return undefined;
 	})();
@@ -80,8 +80,8 @@ export default function WorkflowDetailScreen() {
 		<ChatTextScaleProvider size={chatFontSize}>
 			<Screen>
 				<ScreenHeader
-					title={workflow?.name ?? 'Workflow'}
-					subtitle={runId !== undefined ? `Workflow · ${runId}` : 'Workflow'}
+					title={workflow?.name ?? 'ワークフロー'}
+					subtitle={runId !== undefined ? `ワークフロー · ${runId}` : 'ワークフロー'}
 					backLabel="ひとつ上へ戻る"
 				/>
 				<View style={styles.fill}>
@@ -93,7 +93,7 @@ export default function WorkflowDetailScreen() {
 								{ label: 'トークン', value: workflow.totalTokens !== undefined ? formatWorkflowTokens(workflow.totalTokens) : '—' },
 								{ label: 'ツール', value: workflow.totalToolCalls !== undefined ? workflow.totalToolCalls.toLocaleString('en-US') : '—' },
 							]} />
-							{workflow.status === 'running' ? <Text style={styles.note}>トークンとツールの回数は、Workflow が終わってから出ます。</Text> : null}
+							{workflow.status === 'running' ? <Text style={styles.note}>トークンとツールの回数は、ワークフローが終わってから出ます。</Text> : null}
 							<View style={styles.bar}>
 								<WorkflowPhaseBar workflow={workflow} withLabels />
 							</View>

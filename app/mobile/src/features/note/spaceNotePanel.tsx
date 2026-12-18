@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, TextInput, View, type NativeSyntheticEvent, type TextInputSelectionChangeEventData } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View, type NativeSyntheticEvent, type TextInputSelectionChangeEventData } from 'react-native';
 import { Check, ChevronDown, CircleCheck, Circle, Copy, Heading, List, ListChecks, Minus, Pencil, Trash2, Type, X } from 'lucide-react-native';
 import { haptic } from '../../haptics.js';
 import { usePcCapability } from '../../hooks/usePcCapability.js';
@@ -16,6 +16,7 @@ import {
 	applySpaceNotePrefix,
 	continueSpaceNoteChecklist,
 	parseSpaceNote,
+	spaceNoteRemainingLabel,
 	spaceNoteSummary,
 	trimSpaceNoteTrailingEmptyTask,
 	type SpaceNoteLine,
@@ -59,6 +60,12 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 
 	const [editing, setEditing] = useState(false);
 	const [adding, setAdding] = useState(false);
+	/** 上限が近いときの残りの文字数の案内（打鍵のたびに描き直さないよう、文言が変わったときだけ更新する）。 */
+	const [remaining, setRemaining] = useState<string | undefined>(undefined);
+	const trackLength = (length: number) => {
+		const label = spaceNoteRemainingLabel(length);
+		setRemaining(current => (current === label ? current : label));
+	};
 	const scrollRef = useRef<ScrollView>(null);
 
 	// 編集欄（uncontrolled）。こちらから書き換えるのは改行の直後と記号のバーだけ。
@@ -229,6 +236,7 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 		}
 		editorBaseline.current = next;
 		editorSelection.current = selection;
+		trackLength(next.length);
 		note.holdDraft(next);
 		editorRef.current?.setNativeProps({ text: next });
 		editorRef.current?.setSelection(selection, selection);
@@ -236,6 +244,7 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 	const onEditorChange = (next: string) => {
 		const previous = editorBaseline.current;
 		editorBaseline.current = next;
+		trackLength(next.length);
 		note.holdDraft(next);
 		// 改行は変換の確定より後にしか起きないので、ここで書き換えても変換途中の文字を壊さない。
 		const continued = continueSpaceNoteChecklist(previous, next);
@@ -252,6 +261,7 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 	const startEditing = () => {
 		editorInitial.current = text;
 		editorBaseline.current = text;
+		trackLength(text.length);
 		editorSelection.current = text.length;
 		note.holdDraft(text);
 		setEditorKey(key => key + 1);
@@ -347,25 +357,28 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 		}
 		if (editing) {
 			return (
-				<TextInput
-					key={editorKey}
-					ref={editorRef}
-					style={[styles.editor, column]}
-					// value は渡さない（描き直しのたびに変換途中の文字へ書き戻さないように）。
-					defaultValue={editorInitial.current}
-					onChangeText={onEditorChange}
-					onSelectionChange={(event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => { editorSelection.current = event.nativeEvent.selection.start; }}
-					multiline
-					autoFocus
-					spellCheck={false}
-					autoCorrect={false}
-					keyboardAppearance="dark"
-					// PC 側と同じ上限。超えたぶんは PC 側で切り詰められるので、入力の段階で止める。
-					maxLength={SPACE_NOTE_MAX_LENGTH}
-					placeholder={'やることを書けます\n下のボタンでチェックリストにできます'}
-					placeholderTextColor={colors.textMuted}
-					accessibilityLabel="メモの本文"
-				/>
+				<View style={styles.fill}>
+					<TextInput
+						key={editorKey}
+						ref={editorRef}
+						style={[styles.editor, column]}
+						// value は渡さない（描き直しのたびに変換途中の文字へ書き戻さないように）。
+						defaultValue={editorInitial.current}
+						onChangeText={onEditorChange}
+						onSelectionChange={(event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => { editorSelection.current = event.nativeEvent.selection.start; }}
+						multiline
+						autoFocus
+						spellCheck={false}
+						autoCorrect={false}
+						keyboardAppearance="dark"
+						// PC 側と同じ上限。超えたぶんは PC 側で切り詰められるので、入力の段階で止める。
+						maxLength={SPACE_NOTE_MAX_LENGTH}
+						placeholder={'やることを書けます\n下のボタンでチェックリストにできます'}
+						placeholderTextColor={colors.textMuted}
+						accessibilityLabel="メモの本文"
+					/>
+					{remaining !== undefined ? <Text style={[styles.remaining, column]} accessibilityLiveRegion="polite">{remaining}</Text> : null}
+				</View>
 			);
 		}
 		const total = summary.open + summary.done;
@@ -426,6 +439,12 @@ export function SpaceNotePanel({ target, dock }: { target?: CodeSpaceTarget; doc
 const styles = StyleSheet.create({
 	fill: {
 		flex: 1,
+	},
+	remaining: {
+		fontSize: type.caption,
+		color: colors.amber,
+		paddingHorizontal: space.lg,
+		paddingVertical: space.xs,
 	},
 	content: {
 		paddingHorizontal: space.lg,

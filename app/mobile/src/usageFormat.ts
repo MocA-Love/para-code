@@ -2,7 +2,7 @@
 
 import { colors } from './theme.js';
 import { formatRelativeTime } from './time.js';
-import type { UsageLevel } from './systemResources.js';
+import { resourcePercentLevel, type UsageLevel } from './systemResources.js';
 import type { RateLimitAccount, RateLimitProviderSnapshot, UsageAgent, UsageDashboardResult, UsageDayData } from './store.js';
 
 /**
@@ -82,6 +82,14 @@ export function usedRatio(used: number, limit: number): number {
  * 以前のシステム画面は RAM だけ平常時から黄色で描いており、警告なのかどうか区別できなかった。
  * 度合いの判定（しきい値）は `systemResources.ts` の `usageLevel` / `diskLevel` に任せる。
  */
+/**
+ * 使用率（%）だけが分かる CPU・メモリ・SSD のメーターの色（使用量の画面）。しきい値はシステムの画面と同じ
+ * （`systemResources.ts` の `resourcePercentLevel`）。値が無ければ undefined（メーターの既定の灰に任せる）。
+ */
+export function resourcePercentColor(kind: 'cpu' | 'memory' | 'disk', percent: number | undefined): string | undefined {
+	return percent !== undefined && Number.isFinite(percent) ? resourceLevelColor(resourcePercentLevel(kind, percent)) : undefined;
+}
+
 export function resourceLevelColor(level: UsageLevel): string {
 	return level === 'critical' ? colors.red : level === 'warn' ? colors.yellow : colors.green;
 }

@@ -26,6 +26,7 @@ import {
 	resetCreditsFacts,
 	resetCreditsSummary,
 	resetInLabel,
+	resetRemainingLabel,
 	usageFootNote,
 	withEmailMaskNote,
 } from './usageSummary.js';
@@ -53,6 +54,7 @@ function dashboard(days: { date: string; cost: number; agent?: 'claude' | 'codex
 describe('resetInLabel', () => {
 	it('1時間未満は分で', () => {
 		expect(resetInLabel(NOW + 35 * MINUTE, NOW)).toBe('35分後にリセット');
+		expect([resetRemainingLabel(NOW + 130 * MINUTE, NOW), resetRemainingLabel(NOW + 3 * 24 * 60 * MINUTE, NOW), resetRemainingLabel(NOW - 1, NOW)]).toEqual(['残り 2時間10分', '残り 3日', undefined]);
 	});
 
 	it('1日未満は時間と分で（分が0なら時間だけ）', () => {
@@ -220,6 +222,11 @@ describe('formatUsd / ratioPercent', () => {
 	it('ドルは小数2桁', () => {
 		expect(formatUsd(4.8231)).toBe('$4.82');
 		expect(formatUsd(0)).toBe('$0.00');
+		expect(formatUsd(999.994)).toBe('$999.99');
+	});
+
+	it('$1,000 以上は小数を省いてカンマで区切る', () => {
+		expect([formatUsd(1000), formatUsd(30551.15), formatUsd(1234567.5)]).toEqual(['$1,000', '$30,551', '$1,234,568']);
 	});
 
 	it('上限が取れていなければ undefined、範囲外は丸める', () => {

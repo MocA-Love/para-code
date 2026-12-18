@@ -45,7 +45,7 @@ export function VoiceUsageSection({ entries, overview, now, onPress, dimmed = fa
 						? <Text style={styles.hint}>{group.usage.days !== undefined ? '更新に失敗しました（前回の値）' : group.usage.error}</Text>
 						: reset !== undefined ? (
 							<View style={styles.line}>
-								<Text style={styles.hint}>上限に戻る日</Text>
+								<Text style={styles.hint}>リセット日</Text>
 								<Text style={styles.hint}>{reset}</Text>
 							</View>
 						) : quota === undefined ? <Text style={styles.hint}>残りを取得できませんでした</Text> : null}

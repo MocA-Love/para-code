@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { describe, expect, it } from 'vitest';
-import { appendSpaceNoteEntry, applySpaceNotePrefix, continueSpaceNoteChecklist, parseSpaceNote, removeSpaceNoteTask, replaceSpaceNoteTaskText, restoreSpaceNoteLines, spaceNoteSummary, spaceNoteTaskBlock, toggleSpaceNoteTask, trimSpaceNoteTrailingEmptyTask } from './spaceNote.js';
+import { appendSpaceNoteEntry, applySpaceNotePrefix, continueSpaceNoteChecklist, parseSpaceNote, removeSpaceNoteTask, replaceSpaceNoteTaskText, restoreSpaceNoteLines, spaceNoteRemainingLabel, spaceNoteSummary, spaceNoteTaskBlock, toggleSpaceNoteTask, trimSpaceNoteTrailingEmptyTask } from './spaceNote.js';
 
 describe('spaceNote', () => {
 	it('parses headings, checklists and plain text', () => {
@@ -33,6 +33,12 @@ describe('spaceNote', () => {
 			'task:false',
 			'text:false',
 		]);
+	});
+});
+
+describe('spaceNoteRemainingLabel', () => {
+	it('上限の 1 割を切ってから残りを出し、上限で達したと出す', () => {
+		expect([spaceNoteRemainingLabel(100, 8_000), spaceNoteRemainingLabel(7_300, 8_000), spaceNoteRemainingLabel(8_000, 8_000)]).toEqual([undefined, '残り 700 文字', '上限の 8,000 文字に達しました']);
 	});
 });
 

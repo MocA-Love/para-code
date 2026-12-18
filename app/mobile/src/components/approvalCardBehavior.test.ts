@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { AgentApprovalChoice } from '../store.js';
-import { approvalButtonLayout, isLongApprovalDetail, orderApprovalChoices } from './approvalCardBehavior.js';
+import { approvalButtonLayout, approvalCheckOnPcHint, isLongApprovalDetail, orderApprovalChoices } from './approvalCardBehavior.js';
 
 const allow: AgentApprovalChoice = { id: 'yes', label: '許可', tone: 'approve' };
 const deny: AgentApprovalChoice = { id: 'no', label: '拒否', tone: 'deny' };
@@ -49,5 +49,16 @@ describe('isLongApprovalDetail', () => {
 	it('detects many lines or long wrapped lines', () => {
 		expect(isLongApprovalDetail(['a', 'b', 'c', 'd', 'e', 'f', 'g'].join('\n'))).toBe(true);
 		expect(isLongApprovalDetail('x'.repeat(48 * 6 + 1))).toBe(true);
+	});
+});
+
+describe('approvalCheckOnPcHint', () => {
+	it('names the agent the approval came from, and falls back to a generic word', () => {
+		expect([approvalCheckOnPcHint('claude'), approvalCheckOnPcHint('codex'), approvalCheckOnPcHint(undefined), approvalCheckOnPcHint('unknown-agent')]).toEqual([
+			'PC の Claude Code の画面で、承認の内容を確認してください',
+			'PC の Codex の画面で、承認の内容を確認してください',
+			'PC のエージェントの画面で、承認の内容を確認してください',
+			'PC のエージェントの画面で、承認の内容を確認してください',
+		]);
 	});
 });

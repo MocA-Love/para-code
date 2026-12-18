@@ -9,6 +9,7 @@ import { agentDisplayName } from '../../agentKind.js';
 import { agentHasNoModelCatalog, claudeModelDisplayName, matchAgentModel } from '../../agentModels.js';
 import { useAppStore } from '../../appState.js';
 import { isMaximumEffort } from '../../components/effortSliderBehavior.js';
+import { effortLabel } from '../../effortLabel.js';
 import { hitSlopToMinimum } from '../../components/hitSlop.js';
 import { haptic } from '../../haptics.js';
 import { useClaudeModelOptions } from '../../hooks/useClaudeModelOptions.js';
@@ -152,7 +153,7 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 	const modelName = currentModel?.label ?? (agent === 'claude' && model !== undefined ? claudeModelDisplayName(model) : undefined) ?? model;
 	// effort 非対応のモデル（Haiku）では、前のモデルの effort が残っていても出さない
 	const shownEffort = currentModel !== undefined && currentModel.efforts.length === 0 ? undefined : effort;
-	const label = [modelName, shownEffort].filter(Boolean).join(' · ') || (agent === 'opencode' ? 'OpenCode' : 'モデル');
+	const label = [modelName, shownEffort !== undefined ? effortLabel(shownEffort) : undefined].filter(Boolean).join(' · ') || (agent === 'opencode' ? 'OpenCode' : 'モデル');
 	const isCodexBusy = agent === 'codex' && modelControl?.status !== 'ready';
 	const locked = isCodexBusy || submitting;
 
@@ -254,7 +255,7 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 				onPress={openDrawer}
 				disabled={readOnly || modelControl?.status === 'updating' || submitting}
 				accessibilityRole={readOnly ? 'text' : 'button'}
-				accessibilityLabel={agent === 'opencode' ? 'OpenCode のモデルは PC で変更します' : agent === 'antigravity' ? `モデルは ${label}。Antigravity CLI のモデルは PC で変更します` : readOnly ? `モデルと effort は ${label}。PC のターミナルの /model で変更します` : `モデルと effort を変更。いまは ${label}`}
+				accessibilityLabel={agent === 'opencode' ? 'OpenCode のモデルは PC で変更します' : agent === 'antigravity' ? `モデルは ${label}。Antigravity CLI のモデルは PC で変更します` : readOnly ? `モデルと推論の深さは ${label}。PC のターミナルの /model で変更します` : `モデルと推論の深さを変更。いまは ${label}`}
 			>
 				<Text style={styles.pillText} numberOfLines={1}>{label}</Text>
 				{readOnly ? null : <Icon icon={ChevronDown} size={iconSize.xs} color={colors.textDim} />}
@@ -369,7 +370,7 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 						) : null}
 						{selected !== undefined && selected.efforts.length > 0 ? (
 							<>
-								<Text ref={effortHeadingRef} style={styles.section} accessibilityRole="header">{`Effort（${selected.label}）`}</Text>
+								<Text ref={effortHeadingRef} style={styles.section} accessibilityRole="header">{`推論の深さ（${selected.label}）`}</Text>
 								<View style={styles.efforts}>
 									{selected.efforts.map(level => {
 										const on = level === effectiveEffort;
@@ -382,7 +383,7 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 												accessibilityRole="button"
 												accessibilityState={{ selected: on, disabled: locked }}
 											>
-												<Text style={[styles.effortText, on ? styles.effortTextOn : undefined]}>{level}</Text>
+												<Text style={[styles.effortText, on ? styles.effortTextOn : undefined]}>{effortLabel(level)}</Text>
 											</Pressable>
 										);
 									})}
@@ -391,8 +392,8 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 						) : null}
 						<Text style={styles.hint}>
 							{agent === 'codex'
-								? '適用すると、モデルと effort が次のターンから同時に変わります'
-								: submitting ? 'Claude Code へ設定を送っています…' : '適用すると、入力待ちであることを確かめてから、確認の画面を出さずにモデルと effort を変えます'}
+								? '適用すると、モデルと推論の深さが次のターンから同時に変わります'
+								: submitting ? 'Claude Code へ設定を送っています…' : '適用すると、入力待ちであることを確かめてから、確認の画面を出さずにモデルと推論の深さを変えます'}
 						</Text>
 						<Button label="適用" onPress={() => { void apply(); }} loading={submitting} disabled={locked || selected === undefined} style={styles.apply} />
 					</>

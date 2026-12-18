@@ -54,13 +54,13 @@ export const WorkflowCardRowView = memo(function WorkflowCardRowView({ row, term
 				onPress={open}
 				disabled={!openable}
 				accessibilityRole="button"
-				accessibilityLabel={`Workflow ${workflow.name}、${WORKFLOW_TONE_LABEL[tone]}、${chips.map(chip => chip.text).join('、')}。Workflow を開く`}
+				accessibilityLabel={`ワークフロー ${workflow.name}、${WORKFLOW_TONE_LABEL[tone]}、${chips.map(chip => chip.text).join('、')}。ワークフローを開く`}
 			>
 				<View style={styles.top}>
 					<WorkflowBadge />
 					<View style={styles.nameBlock}>
 						<Text style={styles.name} numberOfLines={1}>{workflow.name}</Text>
-						<Text style={styles.kind} numberOfLines={1}>{workflow.estimated === true ? 'Workflow · バックグラウンド · 推定' : 'Workflow · バックグラウンド'}</Text>
+						<Text style={styles.kind} numberOfLines={1}>{workflow.estimated === true ? 'ワークフロー · バックグラウンド · 推定' : 'ワークフロー · バックグラウンド'}</Text>
 					</View>
 					<WorkflowPill tone={tone} />
 				</View>
@@ -70,7 +70,7 @@ export const WorkflowCardRowView = memo(function WorkflowCardRowView({ row, term
 				{workflow.error !== undefined ? <Text style={styles.error} numberOfLines={3}>{workflow.error}</Text> : null}
 				{openable ? (
 					<View style={styles.foot}>
-						<Text style={[styles.footText, { color: theme.accent }]}>Workflow を開く ›</Text>
+						<Text style={[styles.footText, { color: theme.accent }]}>ワークフローを開く ›</Text>
 					</View>
 				) : null}
 			</Pressable>

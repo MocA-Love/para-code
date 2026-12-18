@@ -6,6 +6,7 @@ import { haptic } from '../../src/haptics.js';
 import { useParaToast } from '../../src/paraToast.js';
 import { colors, radius } from '../../src/theme.js';
 import {
+	ConfirmDrawer,
 	ListGroup,
 	ListRow,
 	THEME_COLOR_SLOTS,
@@ -36,6 +37,8 @@ export default function ColorSettingsScreen() {
 	/** 色を選んでいる場所（シートを閉じる途中も見出しが変わらないように、閉じても残す）。 */
 	const [editing, setEditing] = useState<ThemeColorSlot>('primary');
 	const [drawerOpen, setDrawerOpen] = useState(false);
+	/** 「すべて既定に戻す」の確かめ（3 か所の色を一度に消すので、押しただけでは戻さない。0.12.43 ST-05）。 */
+	const [confirmingReset, setConfirmingReset] = useState(false);
 	const allDefault = THEME_COLOR_SLOTS.every(slot => isDefaultThemeColor(settings, slot));
 
 	const open = (slot: ThemeColorSlot) => {
@@ -48,12 +51,22 @@ export default function ColorSettingsScreen() {
 		<SettingsScreen
 			title="色"
 			footer={(
-				<ColorPickerDrawer
-					visible={drawerOpen}
-					slot={editing}
-					onChange={(slot, hex) => { setThemeColor(slot, hex).catch(showSaveFailed); }}
-					onClose={() => setDrawerOpen(false)}
-				/>
+				<>
+					<ColorPickerDrawer
+						visible={drawerOpen}
+						slot={editing}
+						onChange={(slot, hex) => { setThemeColor(slot, hex).catch(showSaveFailed); }}
+						onClose={() => setDrawerOpen(false)}
+					/>
+					<ConfirmDrawer
+						visible={confirmingReset}
+						title="すべての色を既定に戻しますか？"
+						message="変えたすべての場所の色が既定に戻ります。"
+						confirmLabel="既定に戻す"
+						onConfirm={() => { resetThemeColors().catch(showSaveFailed); }}
+						onClose={() => setConfirmingReset(false)}
+					/>
+				</>
 			)}
 		>
 			<GroupHeader title="プレビュー" first />
@@ -85,8 +98,8 @@ export default function ColorSettingsScreen() {
 					label="すべて既定に戻す"
 					disabled={allDefault}
 					onPress={() => {
-						haptic('commit');
-						resetThemeColors().catch(showSaveFailed);
+						haptic('move');
+						setConfirmingReset(true);
 					}}
 				/>
 			</ListGroup>

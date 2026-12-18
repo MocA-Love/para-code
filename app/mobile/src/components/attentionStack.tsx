@@ -134,11 +134,11 @@ function AttentionBody({ agentStatus, chat, actions, onOpenAgent }: {
 						// PC の端末の確認の画面でしか許可できない（PC は拒否だけを選択肢に載せる）
 						<View style={styles.notice}>
 							<Text style={styles.noticeTitle}>PC で答えてください</Text>
-							<Text style={styles.noticeBody}>{approval.readOnly === true ? '読むだけの操作です。' : ''}この操作は PC の Claude Code の確認画面でしか許可できません。ここからは拒否だけできます</Text>
+							<Text style={styles.noticeBody}>{approval.readOnly === true ? '読み取り専用の操作です。' : ''}この操作は PC の Claude Code の確認画面でしか許可できません。ここからは拒否だけできます</Text>
 						</View>
 					) : approval.readOnly === true ? (
 						<View style={styles.notice}>
-							<Text style={styles.noticeTitle}>読むだけの操作です</Text>
+							<Text style={styles.noticeTitle}>読み取り専用の操作です</Text>
 						</View>
 					) : null}
 					<ApprovalCard
@@ -150,6 +150,7 @@ function AttentionBody({ agentStatus, chat, actions, onOpenAgent }: {
 						choices={approval.choices}
 						expired={approval.expired === true}
 						refreshing={refreshing}
+						agent={chat?.agent}
 					/>
 				</>
 			) : (

@@ -90,6 +90,24 @@ export function parseHexInput(text: string): string | undefined {
 	return isHexColor(withHash) ? withHash.toLowerCase() : undefined;
 }
 
+/**
+ * カラーコードの入力欄に出す誤り（入力途中は出さない）。使えない文字が入ったとき、または 6 桁を打ち終えたのに
+ * 色として読めないときだけ返す。
+ */
+export function hexInputError(text: string): string | undefined {
+	const body = text.trim().replace(/^#/, '');
+	if (body.length === 0) {
+		return undefined;
+	}
+	if (!/^[0-9a-f]*$/i.test(body)) {
+		return '0〜9 と A〜F だけで書いてください';
+	}
+	if (body.length >= 6 && parseHexInput(text) === undefined) {
+		return '#RRGGBB の 6 桁で書いてください';
+	}
+	return undefined;
+}
+
 function channels(hex: string): readonly [number, number, number] {
 	const value = hex.replace('#', '');
 	return [

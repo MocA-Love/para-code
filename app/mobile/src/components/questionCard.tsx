@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { memo, useEffect, useRef, useState } from 'react';
+import { forwardRef, memo, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { multiSelectAnswer, questionAllowsFreeText, questionHasPreview } from '../agentQuestionMod.js';
@@ -13,10 +13,11 @@ import { haptic, prepareHaptic } from '../haptics.js';
 import { setMobileSpanAttributes, startMobileSpan } from '../sentry.js';
 import { Button } from './button.js';
 import { AnswerSubmissionStatus } from './answerSubmissionStatus.js';
+import { REFRESHING_NOTE, RefreshingNote } from './refreshingNote.js';
 import { isSubmissionLocked } from './answerSubmission.js';
 import { useThemeColors } from '../ui/themeColorsStore.js';
 
-const REFRESHING_MESSAGE = '最新の内容を取得しています。届くまで回答できません';
+const REFRESHING_MESSAGE = REFRESHING_NOTE;
 /** 会話に残っている未回答の質問（PCがもう待っていないもの）に添える一文。 */
 const NO_LONGER_WAITING_MESSAGE = 'PC で回答済み、または対象外になりました';
 
@@ -76,7 +77,14 @@ export const QuestionCard = memo(function QuestionCard({ message, answered, refr
 	const selectedAccent = useSelectedAccent();
 	const [selected, setSelected] = useState<number | undefined>(undefined);
 	const [toggled, setToggled] = useState<Set<number>>(new Set());
-	const [freeText, setFreeText] = useState('');
+	// 自由入力の欄は uncontrolled（value を渡さない）。文字は ref に控え、送れるかどうかだけを state に持つ
+	// （value を渡すと、描き直しのたびに日本語の変換中の文字へ値が書き戻され、確定前の文字が崩れる）
+	const freeTextRef = useRef('');
+	const [hasFreeText, setHasFreeText] = useState(false);
+	const updateFreeText = (text: string) => {
+		freeTextRef.current = text;
+		setHasFreeText(text.trim().length > 0);
+	};
 	const multiSelect = message.multiSelect === true;
 	const options = message.options ?? [];
 	/** TUI上の形。回答をキー列に直すのに要る（agentQuestionKeys.ts）。 */
@@ -203,22 +211,19 @@ export const QuestionCard = memo(function QuestionCard({ message, answered, refr
 			) : null}
 			{!composerFreeText && !disabled && questionAllowsFreeText(message) ? (
 				<View style={styles.questionFreeRow}>
-					<TextInput
-						style={styles.questionFreeInput}
-						value={freeText}
-						onChangeText={setFreeText}
-						placeholder="自由に入力して回答…"
-						placeholderTextColor={colors.textDim}
-						autoCapitalize="none"
-						autoCorrect={false}
-						onFocus={() => prepareHaptic('commit')}
-					/>
+					<FreeAnswerInput initial={freeTextRef.current} onChangeText={updateFreeText} />
 					<Pressable
-						style={[styles.questionFreeSend, freeText.trim().length === 0 && styles.confirmBtnDisabled]}
-						disabled={freeText.trim().length === 0 || interactionId === undefined}
+						style={[styles.questionFreeSend, !hasFreeText && styles.confirmBtnDisabled]}
+						disabled={!hasFreeText || interactionId === undefined}
 						accessibilityRole="button"
-						accessibilityState={{ disabled: freeText.trim().length === 0 || interactionId === undefined }}
-						onPress={() => { if (interactionId !== undefined) { haptic('commit'); void submit('text', () => onFreeText(interactionId, question, withChecks(freeText.trim(), latestRef.current))); } }}
+						accessibilityState={{ disabled: !hasFreeText || interactionId === undefined }}
+						onPress={() => {
+							const text = freeTextRef.current.trim();
+							if (interactionId !== undefined && text.length > 0) {
+								haptic('commit');
+								void submit('text', () => onFreeText(interactionId, question, withChecks(text, latestRef.current)));
+							}
+						}}
 						accessibilityLabel="自由入力で回答"
 					>
 						<Ionicons name="arrow-up" size={16} color={colors.onPrimary} />
@@ -236,10 +241,10 @@ export const QuestionCard = memo(function QuestionCard({ message, answered, refr
 				/>
 			) : null}
 			{interactive && options.length === 0 ? (
-				<Text style={styles.hint}>選択肢を取得できませんでした。TUI側と番号がずれる可能性があるため、ターミナルタブでの回答が確実です</Text>
+				<Text style={styles.hint}>選択肢を取得できませんでした。PC の画面と番号がずれるおそれがあるため、ターミナルのタブで回答してください</Text>
 			) : null}
 			{!answered && readOnly !== true && interactionId === undefined ? <Text style={styles.hint}>この質問はモバイルから安全に回答できません。ターミナルタブで回答してください</Text> : null}
-			{interactive && refreshing === true ? <Text style={styles.hint}>{REFRESHING_MESSAGE}</Text> : null}
+			{interactive && refreshing === true ? <RefreshingNote textStyle={styles.hint} /> : null}
 			{!answered && readOnly === true ? <Text style={styles.hint}>{NO_LONGER_WAITING_MESSAGE}</Text> : null}
 			{error !== undefined ? <Text style={styles.questionError}>{error}</Text> : null}
 			{!disabled && otherSelected ? <Text style={styles.hint}>下の入力欄に回答を入力して送信してください</Text> : null}
@@ -271,7 +276,9 @@ export const QuestionGroupCard = memo(function QuestionGroupCard({ messages, ans
 	const selectedAccent = useSelectedAccent();
 	const [step, setStep] = useState(0);
 	const [answers, setAnswers] = useState<(QuestionGroupAnswer | undefined)[]>(() => messages.map(() => undefined));
-	const [freeTexts, setFreeTexts] = useState<string[]>(() => messages.map(() => ''));
+	// 自由入力の欄は uncontrolled（value を渡さない）。問いごとの文字は ref に控える（QuestionCard と同じ理由）
+	const freeTextsRef = useRef<string[]>(messages.map(() => ''));
+	const freeInputRef = useRef<TextInput>(null);
 	const interactionId = messages[0]?.questionGroup ?? messages[0]?.toolUseId;
 	// PC側で回答された（answered）か、対象が入れ替わったら送信状態・失敗表示は用済み。
 	const submission = useAnswerSubmission(`${answered ? 'answered' : 'open'}:${interactionId ?? ''}`);
@@ -295,7 +302,7 @@ export const QuestionGroupCard = memo(function QuestionGroupCard({ messages, ans
 	latestRef.current = { messages, refreshing };
 	useEffect(() => {
 		setAnswers(previous => messages.map((_, index) => previous[index]));
-		setFreeTexts(previous => messages.map((_, index) => previous[index] ?? ''));
+		freeTextsRef.current = messages.map((_, index) => freeTextsRef.current[index] ?? '');
 		setStep(previous => Math.min(previous, Math.max(0, messages.length - 1)));
 	}, [messages.length]);
 
@@ -406,7 +413,10 @@ export const QuestionGroupCard = memo(function QuestionGroupCard({ messages, ans
 							}
 							// 選択肢で答えたら自由入力欄は空に戻す。両方が残っていると、本文が見えているのに
 							// 回答は選択肢、という食い違った表示になる（回答として送れるのはどちらか一方だけ）。
-							setFreeTexts(prev => prev.map((v, j) => (j === step ? '' : v)));
+							if ((freeTextsRef.current[step] ?? '').length > 0) {
+								freeTextsRef.current[step] = '';
+								freeInputRef.current?.clear();
+							}
 							if (multiSelect) {
 								const next = toggledIndices.includes(i) ? toggledIndices.filter(v => v !== i) : [...toggledIndices, i].sort((a, b) => a - b);
 								setAnswer(step, next.length > 0 ? { kind: 'multi', indices: next } : undefined);
@@ -436,11 +446,13 @@ export const QuestionGroupCard = memo(function QuestionGroupCard({ messages, ans
 				</Pressable>
 			) : null}
 			{!composerFreeText && !disabled && current !== undefined && questionAllowsFreeText(current) ? (
-				<TextInput
-					style={styles.questionFreeInput}
-					value={freeTexts[step] ?? ''}
+				<FreeAnswerInput
+					// 問いを切り替えたら作り直し、その問いで書いていた文字から始める
+					key={step}
+					ref={freeInputRef}
+					initial={freeTextsRef.current[step] ?? ''}
 					onChangeText={text => {
-						setFreeTexts(prev => prev.map((v, i) => (i === step ? text : v)));
+						freeTextsRef.current[step] = text;
 						const trimmed = text.trim();
 						if (trimmed.length > 0) {
 							setAnswer(step, { kind: 'text', optionCount: options.length, text: trimmed });
@@ -450,11 +462,6 @@ export const QuestionGroupCard = memo(function QuestionGroupCard({ messages, ans
 							setAnswer(step, undefined);
 						}
 					}}
-					placeholder="自由に入力して回答…"
-					placeholderTextColor={colors.textDim}
-					autoCapitalize="none"
-					autoCorrect={false}
-					onFocus={() => prepareHaptic('commit')}
 				/>
 			) : null}
 			{locked ? (
@@ -484,6 +491,27 @@ export const QuestionGroupCard = memo(function QuestionGroupCard({ messages, ans
 	// messages は rows 再計算のたびに作り直される配列なので、要素の同一性で比較する。
 	&& prev.messages.length === next.messages.length
 	&& prev.messages.every((m, i) => m === next.messages[i]));
+
+/**
+ * 質問カードの中の自由入力の欄。**uncontrolled**（`value` を渡さない）。初めの文字は作られたときに 1 回だけ読む。
+ * `value` を渡すと、描き直しのたびに日本語の変換中の文字へ値が書き戻され、確定前の文字が崩れる。
+ */
+const FreeAnswerInput = forwardRef<TextInput, { initial: string; onChangeText: (text: string) => void }>(function FreeAnswerInput({ initial, onChangeText }, ref) {
+	const [seed] = useState(initial);
+	return (
+		<TextInput
+			ref={ref}
+			style={styles.questionFreeInput}
+			defaultValue={seed}
+			onChangeText={onChangeText}
+			placeholder="自由に入力して回答…"
+			placeholderTextColor={colors.textDim}
+			autoCapitalize="none"
+			autoCorrect={false}
+			onFocus={() => prepareHaptic('commit')}
+		/>
+	);
+});
 
 const styles = StyleSheet.create({
 	questionCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.card, ...squircle, padding: 14, gap: 8 },

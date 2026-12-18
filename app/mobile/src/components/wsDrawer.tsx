@@ -475,7 +475,11 @@ export function WsDrawerContent({ onClose, navigation }: { onClose: () => void; 
 					onPress={() => {
 						haptic('move');
 						onClose();
-						router.push({ pathname: '/space-note', params: { ws: ws.id } });
+						// 旧 `/space-note` は作り直しで無くなった。いまのメモの画面（PC → スペース → メモ）へ進む（0.12.43）
+						const pcId = useAppStore.getState().activePcId;
+						if (pcId !== undefined) {
+							router.push(routes.note(pcId, ws.id));
+						}
 					}}
 					accessibilityRole="button"
 					accessibilityLabel={(ws.note?.open ?? 0) > 0 ? `メモ（未完了 ${ws.note?.open} 件）` : 'メモ'}
@@ -570,7 +574,7 @@ export function WsDrawerContent({ onClose, navigation }: { onClose: () => void; 
 				{online && resources !== undefined ? (
 					<PcResourceRow
 						resources={resources}
-						onPress={() => { haptic('move'); onClose(); router.push('/system'); }}
+						onPress={() => { haptic('move'); onClose(); router.push('/settings/usage/system'); }}
 					/>
 				) : null}
 			</View>

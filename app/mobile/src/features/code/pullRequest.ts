@@ -140,11 +140,11 @@ export function prUnavailableText(reason: ParadisPullRequestUnavailable, message
 		case 'no-auth':
 			return { title: 'GitHub にログインしていません', body: 'PC で「gh auth login」を実行してください。' };
 		case 'no-pr':
-			return { title: 'このブランチのプルリクエストはありません', body: 'PR を作ると、ここで CI の結果を見てマージできます。' };
+			return { title: 'このブランチのプルリクエストはありません', body: 'プルリクエストを作ると、ここで CI の結果を見てマージできます。' };
 		case 'detached':
-			return { title: 'ブランチがありません', body: '特定のブランチではなくコミットを直接開いているため、PR を探せません。' };
+			return { title: 'ブランチがありません', body: '特定のブランチではなくコミットを直接開いているため、プルリクエストを探せません。' };
 		case 'error':
-			return { title: 'PR を取得できませんでした', body: message ?? 'しばらくしてから読み直してください。' };
+			return { title: 'プルリクエストを取得できませんでした', body: message ?? 'しばらくしてから読み直してください。' };
 	}
 }
 

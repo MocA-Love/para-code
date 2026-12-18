@@ -14,9 +14,9 @@ import { TerminalFontSizeDrawer } from '../../src/features/settings/terminalFont
  *
  * Para Code の端末の設定は「文字サイズ」と「PC 側の端末幅をこの画面に合わせるか」の2つ。
  * どちらもこの端末の中だけに保存し、PC へは送らない（複数のスマホで取り合いにならないように）。
- * PC へ届くのは、ターミナルを開いている間の寸法の申告だけで、それを出すかを「スマホの幅に合わせる」が決める。
+ * PC へ届くのは、ターミナルを開いている間の寸法の申告だけで、それを出すかを「この端末の幅に合わせる」が決める。
  *
- * 文字サイズが効くのは「スマホの幅に合わせる」がオンのとき。オフ（既定）の間は PC の桁数に合わせて
+ * 文字サイズが効くのは「この端末の幅に合わせる」がオンのとき。オフ（既定）の間は PC の桁数に合わせて
  * 自動で縮める（下限 7pt。`TERMINAL_FOLLOW_MIN_FONT_SIZE`）ので、説明をオン・オフで出し分ける。
  *
  * モックにある「アプリを離れたとき」「キーボード入力」は Para Code に無い設定なので置いていない。
@@ -42,22 +42,8 @@ export default function TerminalSettingsScreen() {
 				/>
 			)}
 		>
-			<GroupHeader title="文字サイズ" first />
-			<GroupNote>
-				{terminalPrefs.matchPcWidth
-					? 'この大きさで入る桁数に、PC のターミナルを合わせます。'
-					: `下の「この端末の幅に合わせる」をオンにしたときの大きさです。オフの間は、PC の桁数に合わせて自動で縮めます（最小 ${TERMINAL_FOLLOW_MIN_FONT_SIZE}pt）。`}
-			</GroupNote>
-			<ListGroup>
-				<ListRow
-					label="文字サイズ"
-					hint={`${terminalPrefs.fontSize}pt`}
-					trailing="chevron"
-					onPress={() => { haptic('move'); setSizeOpen(true); }}
-				/>
-			</ListGroup>
-
-			<GroupHeader title="PC 側の端末幅" />
+			{/* 親のスイッチ（幅を合わせるか）を上に、それがオンのときだけ効く項目を下に並べる（0.12.43 ST-06） */}
+			<GroupHeader title="PC 側の端末幅" first />
 			<GroupNote>見ている間だけ、PC のターミナルをこの画面に入る幅へ細くします。Claude や Codex の画面もその幅で描き直されます。見るのをやめると元に戻ります。</GroupNote>
 			<ListGroup>
 				<ListRow
@@ -72,7 +58,23 @@ export default function TerminalSettingsScreen() {
 					trailing={<SettingsSwitch value={terminalPrefs.matchPcRows} onValueChange={value => setTerminalPref('matchPcRows', value)} disabled={!terminalPrefs.matchPcWidth} accessibilityLabel="行数も合わせる" />}
 				/>
 			</ListGroup>
-			<GroupNote after>幅を変えるとシェルや TUI が画面を描き直すため、コマンドの実行中でも表示が一度作り直されます（出力が消えることはありません）。同じターミナルをほかの端末からも見ている場合は、いちばん狭い画面に合わせます。</GroupNote>
+			<GroupNote after>幅を変えるとシェルや Claude・Codex などの画面が描き直されるため、コマンドの実行中でも表示が一度作り直されます（出力が消えることはありません）。同じターミナルをほかの端末からも見ている場合は、いちばん狭い画面に合わせます。</GroupNote>
+
+			<GroupHeader title="文字サイズ" />
+			<GroupNote>
+				{terminalPrefs.matchPcWidth
+					? 'この大きさで入る桁数に、PC のターミナルを合わせます。'
+					: `上の「この端末の幅に合わせる」をオンにすると使います。オフの間は、PC の桁数に合わせて自動で縮めます（最小 ${TERMINAL_FOLLOW_MIN_FONT_SIZE}pt）。`}
+			</GroupNote>
+			<ListGroup>
+				<ListRow
+					label="文字サイズ"
+					hint={`${terminalPrefs.fontSize}pt`}
+					trailing="chevron"
+					disabled={!terminalPrefs.matchPcWidth}
+					onPress={() => { haptic('move'); setSizeOpen(true); }}
+				/>
+			</ListGroup>
 		</SettingsScreen>
 	);
 }

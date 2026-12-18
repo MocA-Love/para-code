@@ -78,12 +78,12 @@ describe('agentShells', () => {
 			backgroundPillSummary([monitor('m1', { status: 'completed', endedAt: NOW - 1_000 })], [shell('b1', { status: 'completed', endedAt: NOW - 5_000 })], NOW)?.label,
 			backgroundPillSummary(undefined, [shell('b1', { status: 'completed', endedAt: NOW - MONITOR_PILL_LINGER_MS })], NOW),
 		]).toEqual([
-			'Monitor',
-			'Shell',
-			'Shell 2',
-			{ tone: 'running', label: '実行中 3', accessibilityLabel: 'シェルが 2 件、Monitor が 1 件実行中。押すと一覧を開きます', tab: 'shells' },
-			'Shell 失敗',
-			'Monitor 終了',
+			'モニター',
+			'シェル',
+			'シェル 2',
+			{ tone: 'running', label: '実行中 3', accessibilityLabel: 'シェルが 2 件、モニターが 1 件実行中。押すと一覧を開きます', tab: 'shells' },
+			'シェル 失敗',
+			'モニター 終了',
 			undefined,
 		]);
 	});

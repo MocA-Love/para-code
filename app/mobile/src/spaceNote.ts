@@ -9,6 +9,18 @@
 /** 1スペースあたりの本文上限。PC側の PARADIS_SPACE_NOTE_MAX_LENGTH と同値。 */
 export const SPACE_NOTE_MAX_LENGTH = 8_000;
 
+/**
+ * 本文の残りの文字数の案内（上限の 1 割を切ったときだけ。それより前は出さない）。上限に達すると打鍵が無言で止まるので、
+ * 手前から残りを見せる。
+ */
+export function spaceNoteRemainingLabel(length: number, max: number = SPACE_NOTE_MAX_LENGTH): string | undefined {
+	const remaining = Math.max(0, max - length);
+	if (remaining > max / 10) {
+		return undefined;
+	}
+	return remaining === 0 ? `上限の ${max.toLocaleString('en-US')} 文字に達しました` : `残り ${remaining.toLocaleString('en-US')} 文字`;
+}
+
 export type SpaceNoteLineKind = 'blank' | 'heading' | 'text' | 'task';
 
 export interface SpaceNoteLine {

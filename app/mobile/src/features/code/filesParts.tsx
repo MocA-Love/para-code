@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useEffect, useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle } from 'react-native';
 import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react-native';
 import { ContextMenu, type ContextMenuSpec } from '../../components/contextMenu.js';
 import { hitSlopToMinimum } from '../../components/hitSlop.js';
@@ -13,7 +13,7 @@ import { HIT_SIZE, colors, radius, space, type } from '../../theme.js';
 import { Icon, iconSize, useThemeColors } from '../../ui/index.js';
 import type { FileDecoration } from './fileDecorations.js';
 import { FileTypeIcon } from './fileIcons.js';
-import { baseName, formatSize, parentPath, type TreeRow } from './fileTree.js';
+import { baseName, formatSize, parentPath, treeIndentDepth, type TreeRow } from './fileTree.js';
 
 /**
  * ファイルの画面の部品（Orca の mobile-file-explorer-row・検索欄・ビューアのパンくず。
@@ -46,7 +46,7 @@ export function TreeRowView({ pcId, row, expanded, highlighted, decoration, disa
 	onLongPress?: () => void;
 }) {
 	const theme = useThemeColors();
-	const indent = { paddingLeft: space.lg + row.depth * INDENT };
+	const indent = { paddingLeft: space.lg + treeIndentDepth(row.depth) * INDENT };
 	if (row.kind === 'loading') {
 		return (
 			<View style={[styles.statusRow, indent]}>
@@ -263,8 +263,19 @@ export function GrepResultRow({ path, line, text, query, onOpen, menu, onLongPre
  * どれを押してもツリーのそのフォルダへ移る。
  */
 export function ViewerCrumbs({ items, onSelect }: { items: readonly BreadcrumbItem[]; onSelect: (target: string) => void }) {
+	// 深いパスは横にスクロールして読む。いま開いている側（右端）が見えるよう、中身が変わったら右端へ寄せる
+	const scroll = useRef<ScrollView>(null);
 	return (
-		<View style={styles.crumbs}>
+		<ScrollView
+			ref={scroll}
+			horizontal
+			showsHorizontalScrollIndicator={false}
+			scrollsToTop={false}
+			style={styles.crumbs}
+			contentContainerStyle={styles.crumbsContent}
+			onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
+			onLayout={() => scroll.current?.scrollToEnd({ animated: false })}
+		>
 			{items.map((item, index) => (
 				<View key={item.target} style={styles.crumbItem}>
 					{index > 0 ? <Text style={styles.crumbSep}>/</Text> : null}
@@ -279,7 +290,7 @@ export function ViewerCrumbs({ items, onSelect }: { items: readonly BreadcrumbIt
 					</Pressable>
 				</View>
 			))}
-		</View>
+		</ScrollView>
 	);
 }
 
@@ -434,18 +445,16 @@ const styles = StyleSheet.create({
 		color: colors.text,
 	},
 	crumbs: {
-		flex: 1,
+		flexShrink: 1,
 		minWidth: 0,
+	},
+	crumbsContent: {
 		flexDirection: 'row',
 		alignItems: 'center',
-		flexWrap: 'nowrap',
-		overflow: 'hidden',
 	},
 	crumbItem: {
 		flexDirection: 'row',
 		alignItems: 'center',
-		flexShrink: 1,
-		minWidth: 0,
 	},
 	crumbSep: {
 		fontSize: type.meta,
@@ -453,8 +462,8 @@ const styles = StyleSheet.create({
 		marginHorizontal: 2,
 	},
 	crumbButton: {
-		flexShrink: 1,
-		minWidth: 0,
+		minHeight: CRUMB_HEIGHT,
+		justifyContent: 'center',
 	},
 	crumbText: {
 		fontSize: type.meta,

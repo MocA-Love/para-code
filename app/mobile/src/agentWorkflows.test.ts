@@ -63,7 +63,7 @@ describe('Workflow のカード（agent.workflows.v1）', () => {
 			phases: [['Find', 'done', 1], ['Verify', 'running', 1], ['Report', 'pending', 0]],
 			current: 1,
 			runningChips: ['段階 2/3 Verify', '子 2（実行中 1）', '38分', 'シェル 2'],
-			partialChips: [['段階 2/3 Verify', undefined], ['子 2', undefined], ['失敗 1', 'red'], ['9.1M tokens', undefined], ['ツール 3,361', undefined], ['1時間20分', undefined]],
+			partialChips: [['段階 2/3 Verify', undefined], ['子 2', undefined], ['失敗 1', 'red'], ['9.1M トークン', undefined], ['ツール 3,361', undefined], ['1時間20分', undefined]],
 		});
 	});
 

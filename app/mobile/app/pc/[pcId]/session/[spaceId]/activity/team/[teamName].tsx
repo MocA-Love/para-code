@@ -271,7 +271,7 @@ function MessageList({ team }: { team: AgentTeam }) {
 					<MessageRow key={message.id} message={message} team={team} now={now} open={opened.has(message.id)} first={index === 0 && hidden === 0} onToggle={toggle} />
 				))}
 			</Card>
-			{omitted > 0 ? <Text style={styles.note}>{`これより古い ${omitted} 件は PC が持っていません。`}</Text> : null}
+			{omitted > 0 ? <Text style={styles.note}>{`これより古い ${omitted} 件は PC に残っていません。`}</Text> : null}
 		</>
 	);
 }

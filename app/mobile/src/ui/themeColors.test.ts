@@ -7,6 +7,7 @@ import {
 	colorWarnings,
 	contrastRatio,
 	isDefaultThemeColor,
+	hexInputError,
 	parseHexInput,
 	parseThemeColorSettings,
 	pressedColorOf,
@@ -74,6 +75,18 @@ describe('parseHexInput', () => {
 		expect(parseHexInput('#fff')).toBeUndefined();
 		expect(parseHexInput('#gggggg')).toBeUndefined();
 		expect(parseHexInput('')).toBeUndefined();
+	});
+});
+
+describe('hexInputError', () => {
+	test('入力途中は出さず、使えない文字と 6 桁で読めないものだけ知らせる', () => {
+		expect(['', '#3b8', '#3b82f6', '#GGGGGG', '3b82f6z'].map(hexInputError)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+			'0〜9 と A〜F だけで書いてください',
+			'0〜9 と A〜F だけで書いてください',
+		]);
 	});
 });
 

@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { ChevronDown, ChevronRight, CircleAlert, ExternalLink, FileText, Folder, GitBranch, GitCommitHorizontal, GitPullRequest, Minus, Plus, Send, X } from 'lucide-react-native';
 import type { ParadisMobileSyncOperation } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileScmSync.js';
@@ -87,7 +87,7 @@ export function BranchCard({ branch, sync, counts, syncSummary, syncing, onSync,
 	);
 }
 
-const SYNC_LABELS: Record<ParadisMobileSyncOperation, string> = { fetch: 'フェッチ', pull: '取り込む', push: 'プッシュ' };
+const SYNC_LABELS: Record<ParadisMobileSyncOperation, string> = { fetch: 'フェッチ', pull: 'プル', push: 'プッシュ' };
 
 function prStateLabel(state: string): string {
 	return state === 'merged' ? 'マージ済み' : state === 'closed' ? 'クローズ' : state === 'draft' ? '下書き' : 'オープン';
@@ -253,19 +253,7 @@ export function CommitBar({ action, message, onChangeMessage, onCommit, onBlocke
 		<View style={[styles.commitBar, { paddingBottom: space.md + bottomInset }]} onLayout={onLayout}>
 			<View style={styles.commitRow}>
 				{action.showInput ? (
-					<TextInput
-						style={styles.commitInput}
-						value={message}
-						onChangeText={onChangeMessage}
-						placeholder="コミットメッセージ"
-						placeholderTextColor={colors.textMuted}
-						autoCapitalize="none"
-						autoCorrect={false}
-						returnKeyType="done"
-						onSubmitEditing={press}
-						editable={!action.busy}
-						accessibilityLabel="コミットメッセージ"
-					/>
+					<CommitMessageInput message={message} onChangeMessage={onChangeMessage} editable={!action.busy} />
 				) : (
 					<View style={styles.commitOff}>
 						<Text style={styles.commitOffText} numberOfLines={1}>コミットする変更はありません</Text>
@@ -285,6 +273,49 @@ export function CommitBar({ action, message, onChangeMessage, onCommit, onBlocke
 			</View>
 			<Text style={styles.commitHint}>{hint ?? 'ステージの操作は PC で行います。ここからは未追跡を含むすべての変更をまとめてコミットします。'}</Text>
 		</View>
+	);
+}
+
+/**
+ * コミットメッセージの入力欄。**uncontrolled**（`value` を渡さない）。
+ *
+ * ソース管理の画面は読み直しのたびに描き直すので、`value` を渡すと日本語の変換中の文字へ値が書き戻され、
+ * 確定前の文字が崩れる。打った文字は `onChangeMessage` で親へ流すだけにし、親が中身を変えたとき
+ * （コミットできて空に戻したとき）だけ欄へ書き戻す。
+ *
+ * 複数行を書けるようにし、改行キーではコミットしない（変換の確定や改行のつもりの Enter で、
+ * 書きかけのメッセージのままコミットされていた）。コミットは横の主ボタンだけで行う。
+ */
+function CommitMessageInput({ message, onChangeMessage, editable }: { message: string; onChangeMessage: (text: string) => void; editable: boolean }) {
+	const inputRef = useRef<TextInput>(null);
+	// 初めの文字は作られたときに 1 回だけ読む（コミットするものが無くなって欄が消え、また出たときは親の中身から始める）
+	const [seed] = useState(message);
+	// 欄が持っている文字（打鍵で親へ流した最後の値）。親の値がこれと違えば、親が書き換えたということ
+	const shown = useRef(message);
+	useEffect(() => {
+		if (message !== shown.current) {
+			shown.current = message;
+			inputRef.current?.setNativeProps({ text: message });
+		}
+	}, [message]);
+	return (
+		<TextInput
+			ref={inputRef}
+			style={styles.commitInput}
+			defaultValue={seed}
+			onChangeText={text => {
+				shown.current = text;
+				onChangeMessage(text);
+			}}
+			placeholder="コミットメッセージ"
+			placeholderTextColor={colors.textMuted}
+			autoCapitalize="none"
+			autoCorrect={false}
+			multiline
+			scrollEnabled
+			editable={editable}
+			accessibilityLabel="コミットメッセージ"
+		/>
 	);
 }
 
@@ -325,7 +356,7 @@ export function HistoryList({ log, now, commitFiles, onExpand, onOpenWeb, absolu
 									style={({ pressed }) => [styles.historyRow, pressed ? styles.fileRowPressed : undefined]}
 									accessibilityRole="button"
 									accessibilityState={{ expanded: open }}
-									accessibilityLabel={`${commit.subject}、変わったファイル`}
+									accessibilityLabel={`${commit.subject}、変更されたファイル`}
 								>
 									<Icon icon={open ? ChevronDown : GitCommitHorizontal} size={iconSize.md} color={colors.textMuted} />
 									<View style={styles.fileCol}>
@@ -350,8 +381,8 @@ export function HistoryList({ log, now, commitFiles, onExpand, onOpenWeb, absolu
 						{open ? (
 							<View style={styles.commitFiles}>
 								{detail === undefined || (detail.files === undefined && detail.error === undefined) ? <ActivityIndicator size="small" color={colors.textDim} style={styles.commitFilesSpinner} /> : null}
-								{detail?.error !== undefined ? <Text style={styles.commitFilesError}>{`変わったファイルを読み込めませんでした: ${detail.error}`}</Text> : null}
-								{detail?.files !== undefined && detail.files.length === 0 ? <Text style={styles.historyMeta}>変わったファイルはありません</Text> : null}
+								{detail?.error !== undefined ? <Text style={styles.commitFilesError}>{`変更されたファイルを読み込めませんでした: ${detail.error}`}</Text> : null}
+								{detail?.files !== undefined && detail.files.length === 0 ? <Text style={styles.historyMeta}>変更されたファイルはありません</Text> : null}
 								{(detail?.files ?? []).map(file => {
 									const meta = scmChangeMeta(commitFileKind(file.status), file.status);
 									const fileMenu = buildCommitFileMenu({ path: file.path, ...(absolutePath !== undefined ? { absolute: absolutePath(file.path) } : {}) }, menuOps);
@@ -478,12 +509,18 @@ const styles = StyleSheet.create({
 	},
 	commitRow: {
 		flexDirection: 'row',
+		// 欄が複数行に伸びても、主ボタンは下端（親指の届く側）にそろえる
+		alignItems: 'flex-end',
 		gap: space.sm,
 	},
 	commitInput: {
 		flex: 1,
 		minWidth: 0,
 		minHeight: COMMIT_BAR_CONTROL,
+		// 複数行は 4 行ぶんまで伸ばし、それより長ければ欄の中でスクロールする
+		maxHeight: COMMIT_BAR_CONTROL + type.input * 1.3 * 3,
+		paddingTop: (COMMIT_BAR_CONTROL - type.input * 1.3) / 2,
+		paddingBottom: (COMMIT_BAR_CONTROL - type.input * 1.3) / 2,
 		borderRadius: radius.input,
 		borderWidth: StyleSheet.hairlineWidth,
 		borderColor: colors.border,

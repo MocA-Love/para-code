@@ -15,7 +15,7 @@ describe('scmPrimaryAction', () => {
 			scmPrimaryAction(clean),
 		].map(action => [action.kind, action.label, action.disabled])).toEqual([
 			['commit', 'コミット', false],
-			['pull', '取り込む（3）', false],
+			['pull', 'プル（3）', false],
 			['push', 'プッシュ（2）', false],
 			['publish', 'ブランチを公開', false],
 			['commit', 'コミット', true],

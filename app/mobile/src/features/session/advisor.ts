@@ -23,7 +23,7 @@ export const ADVISOR_REDACTED_NOTE = '返答は暗号化されているため、
 export const ADVISOR_PENDING_GRACE_MS = 90_000;
 
 /** 何を聞いたかの説明（Advisor には質問文が無い）。 */
-export const ADVISOR_INPUT_NOTE = 'Advisor には質問文がありません。この時点までの会話全体が渡されます。';
+export const ADVISOR_INPUT_NOTE = 'アドバイザーには質問文がありません。この時点までの会話全体が渡されます。';
 
 /** Advisor の呼び出し・結果のメッセージなら、その印（届いた値は検証して読む）。 */
 export function advisorInfoOf(message: AgentChatMessage): AgentAdvisorInfo | undefined {
@@ -61,7 +61,7 @@ export function advisorModelLabel(model: string | undefined): string | undefined
 /** 生成中の表示の段階（「Advisor（Opus 5.5）に相談中」）。 */
 export function advisorLiveLabel(live: AgentLiveState | undefined): string {
 	const label = advisorModelLabel(live?.detail);
-	return label !== undefined ? `Advisor（${label}）に相談中` : 'Advisor に相談中';
+	return label !== undefined ? `アドバイザー（${label}）に相談中` : 'アドバイザーに相談中';
 }
 
 export type AdvisorStatus = AgentActivityAdvisor['status'];
@@ -88,14 +88,14 @@ export function advisorListMeta(advisor: AgentActivityAdvisor, now: number): str
 		advisorModelLabel(advisor.model),
 		formatAdvisorDuration(advisor.startedAt, running ? now : advisor.updatedAt),
 		`${formatMonitorClock(advisor.startedAt)}${running ? '〜' : ''}`,
-		advisor.status === 'failed' ? advisor.errorCode ?? 'unknown_error' : undefined,
+		advisor.status === 'failed' ? advisor.errorCode ?? '原因不明のエラー' : undefined,
 	].filter(Boolean).join(' · ');
 }
 
 /** 行の 1 段目（「Advisor · Opus 5.5」）。 */
 export function advisorTitle(model: string | undefined): string {
 	const label = advisorModelLabel(model);
-	return label !== undefined ? `Advisor · ${label}` : 'Advisor';
+	return label !== undefined ? `アドバイザー · ${label}` : 'アドバイザー';
 }
 
 /** 会話の 1 行（呼び出しと、届いていれば結果）。 */
@@ -148,7 +148,7 @@ export function advisorCallSummary(call: AdvisorCall, now: number): string {
 		case 'running':
 			return [model !== undefined ? `${model} に相談中` : '相談中', duration].filter(Boolean).join(' · ');
 		case 'failed':
-			return [call.errorCode ?? 'unknown_error', model, call.endedAt !== undefined ? duration : undefined].filter(Boolean).join(' · ');
+			return [call.errorCode ?? '原因不明のエラー', model, call.endedAt !== undefined ? duration : undefined].filter(Boolean).join(' · ');
 		case 'interrupted':
 			return ['返答なし', model].filter(Boolean).join(' · ');
 		case 'completed':

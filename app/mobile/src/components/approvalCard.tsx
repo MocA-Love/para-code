@@ -14,7 +14,8 @@ import { BottomSheet } from './bottomSheet.js';
 import { Button } from './button.js';
 import { AnswerSubmissionStatus } from './answerSubmissionStatus.js';
 import { isSubmissionLocked } from './answerSubmission.js';
-import { APPROVAL_DETAIL_LINES, approvalButtonLayout, isLongApprovalDetail, orderApprovalChoices } from './approvalCardBehavior.js';
+import { APPROVAL_DETAIL_LINES, approvalButtonLayout, approvalCheckOnPcHint, isLongApprovalDetail, orderApprovalChoices } from './approvalCardBehavior.js';
+import { RefreshingNote } from './refreshingNote.js';
 
 /**
  * エージェントの許可確認(permission)カード。Codex app-serverが広告した選択肢は
@@ -27,7 +28,7 @@ import { APPROVAL_DETAIL_LINES, approvalButtonLayout, isLongApprovalDetail, orde
  * - 送ったあとは「送信済み・PC の応答を待っています」。送信中のまま時間切れになったときだけ再送の導線を出す
  *   （PC が受け付けたあとに時間切れになったら、再送せず PC の画面での確認を促す）
  */
-export function ApprovalCard({ interactionId, onApprove, title, detail, choices, expired, refreshing }: {
+export function ApprovalCard({ interactionId, onApprove, title, detail, choices, expired, refreshing, agent }: {
 	interactionId: string;
 	onApprove: (interactionId: string, choice: string) => Promise<AgentMessageSendResult>;
 	title?: string;
@@ -37,6 +38,8 @@ export function ApprovalCard({ interactionId, onApprove, title, detail, choices,
 	expired?: boolean;
 	/** 再取得の応答待ち。カードは出したまま操作だけ止める（差し替えるとローカルの失敗表示が消える）。 */
 	refreshing?: boolean;
+	/** 承認を出したエージェントの種類（選択肢が無いときの案内に名前を出す）。 */
+	agent?: string | undefined;
 }) {
 	const submission = useAnswerSubmission(interactionId);
 	const [detailOpen, setDetailOpen] = useState(false);
@@ -96,8 +99,8 @@ export function ApprovalCard({ interactionId, onApprove, title, detail, choices,
 				</View>
 			) : null}
 			{error !== undefined ? <Text style={styles.approvalError}>{error}</Text> : null}
-			{refreshing === true ? <Text style={styles.approvalError}>最新の内容を取得しています。届くまで回答できません</Text> : null}
-			{!locked && expired !== true ? <Text style={styles.approvalHint}>{effectiveChoices.length > 0 ? 'PC側で回答した場合も自動的に閉じます' : 'PCのCodex画面で承認内容を確認してください'}</Text> : null}
+			{refreshing === true ? <RefreshingNote /> : null}
+			{!locked && expired !== true ? <Text style={styles.approvalHint}>{effectiveChoices.length > 0 ? 'PC 側で回答した場合も自動的に閉じます' : approvalCheckOnPcHint(agent)}</Text> : null}
 			{longDetail ? <ApprovalDetailSheet visible={detailOpen} title={title} detail={detail ?? ''} onClose={() => setDetailOpen(false)} /> : null}
 		</View>
 	);

@@ -15,7 +15,8 @@ import {
 	type UsageAgent,
 	type UsageDashboardResult,
 } from '../../store.js';
-import { dayCost, localDateKey } from '../../usageFormat.js';
+import { localDateKey } from '../../usageFormat.js';
+import { githubCallSiteLabel, githubResourceLabel, githubWorktreeLabel } from './usageGithubModel.js';
 
 /**
  * 使用量の詳細4画面（`/settings/usage/cost`・`rtk`・`github`・`system`）の表示の算出。
@@ -85,14 +86,28 @@ export const AGENT_LABEL: Record<UsageAgent, string> = {
 	other: 'その他',
 };
 
-export function formatCompactTokens(tokens: number): string {
-	if (tokens >= 1_000_000) {
-		return `${(tokens / 1_000_000).toFixed(1)}M`;
+/**
+ * モデルの表示名（`claude-opus-5-5` → `Opus 5.5`、`gpt-6.3-astra` → `GPT-6.3-astra`、`gemini-3-pro` → `Gemini 3 Pro`）。
+ * PC の AI コストのタブ（`paradisCcusageSection.ts` の `prettyModelName`）を写したもの。モバイルは PC のコードを
+ * import できないので、規則を変えるときは両方を直す。
+ */
+export function prettyModelName(modelName: string): string {
+	const lower = modelName.toLowerCase();
+	if (lower.startsWith('claude-')) {
+		const name = modelName.slice('claude-'.length).replace(/-\d{8}$/, '');
+		const parts = name.split('-');
+		const head = parts[0] ?? '';
+		const family = head.charAt(0).toUpperCase() + head.slice(1);
+		const version = parts.slice(1).join('.');
+		return version ? `${family} ${version}` : family;
 	}
-	if (tokens >= 1_000) {
-		return `${(tokens / 1_000).toFixed(1)}K`;
+	if (lower.startsWith('gpt')) {
+		return modelName.replace(/^gpt/i, 'GPT');
 	}
-	return String(tokens);
+	if (lower.startsWith('gemini')) {
+		return modelName.split('-').map(part => /^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+	}
+	return modelName;
 }
 
 export interface ModelCost {
@@ -140,7 +155,7 @@ export function aggregateModels(data: UsageDashboardResult, windowDays: number, 
  * 上位だけに切る前の一覧を渡すこと（金額 0 のモデルは並びの最後に来る）。
  */
 export function unpricedModelNote(models: readonly ModelCost[]): string | undefined {
-	const names = models.filter(model => model.tokens > 0 && !(model.cost > 0)).map(model => model.model);
+	const names = models.filter(model => model.tokens > 0 && !(model.cost > 0)).map(model => prettyModelName(model.model));
 	return names.length > 0 ? `${names.join('・')} は使用量の集計がまだ価格に対応していないため、金額に含まれていません` : undefined;
 }
 
@@ -148,44 +163,38 @@ export function unpricedModelNote(models: readonly ModelCost[]): string | undefi
  * 直近 windowDays 日のプロジェクト別の合計（コストの多い順、0 円は除く）。
  * プロジェクトの記録はエージェントの内訳を持たないので、エージェントの絞り込みは効かない。
  */
-export function aggregateProjects(data: UsageDashboardResult, windowDays: number, now: number = Date.now()): { name: string; cost: number }[] {
+export function aggregateProjects(data: UsageDashboardResult, windowDays: number, now: number = Date.now()): { name: string; rawName: string; cost: number }[] {
 	const cutoff = localDateKey(new Date(now - (windowDays - 1) * DAY_MS));
 	return data.projects
 		.map(project => ({
 			name: project.name,
+			rawName: project.rawName,
 			cost: project.dailyCosts.reduce((sum, entry) => (entry.date >= cutoff ? sum + entry.cost : sum), 0),
 		}))
 		.filter(project => project.cost > 0)
 		.sort((a, b) => b.cost - a.cost);
 }
 
-/** 直近 windowDays 日の日別のコスト（新しい日が先頭、記録の無い日は 0）。 */
-export function recentDailyCosts(data: UsageDashboardResult, windowDays: number, agent: AgentFilter, now: number = Date.now()): { date: string; cost: number }[] {
-	const byDate = new Map(data.days.map(day => [day.date, dayCost(day, agent)]));
-	const out: { date: string; cost: number }[] = [];
-	for (let i = 0; i < windowDays; i++) {
-		const date = localDateKey(new Date(now - i * DAY_MS));
-		out.push({ date, cost: byDate.get(date) ?? 0 });
-	}
-	return out;
-}
-
 // ---------------------------------------------------------------------------
 // RTK の節約
 // ---------------------------------------------------------------------------
 
+/**
+ * トークン数を短く書く（`1.5K`・`34M`・`82B`）。10 以上の桁は小数を省く。PC の AI コストのタブ（`paradisFormatTokens`）と
+ * 同じ規則。
+ */
 export function formatTokens(tokens: number): string {
 	if (!Number.isFinite(tokens)) {
 		return '0';
 	}
-	if (tokens >= 1_000_000_000) {
-		return `${(tokens / 1_000_000_000).toFixed(1)}B`;
+	if (tokens >= 1e9) {
+		return `${(tokens / 1e9).toFixed(tokens >= 1e10 ? 0 : 1)}B`;
 	}
-	if (tokens >= 1_000_000) {
-		return `${(tokens / 1_000_000).toFixed(1)}M`;
+	if (tokens >= 1e6) {
+		return `${(tokens / 1e6).toFixed(tokens >= 1e7 ? 0 : 1)}M`;
 	}
-	if (tokens >= 1_000) {
-		return `${(tokens / 1_000).toFixed(1)}K`;
+	if (tokens >= 1e3) {
+		return `${(tokens / 1e3).toFixed(tokens >= 1e4 ? 0 : 1)}K`;
 	}
 	return String(Math.round(tokens));
 }
@@ -231,17 +240,11 @@ export function githubSpaceLabel(space: string): string {
 	if (space === GITHUB_MONITOR_SPACE) {
 		return '残量の取得（自動監視）';
 	}
-	return space;
+	// worktree のパスは最後のフォルダ名だけを出す（フルパスは長く、ホームのユーザー名も写る）
+	return githubWorktreeLabel(space);
 }
 
-export function githubResourceLabel(resource: string): string {
-	switch (resource) {
-		case 'core': return 'REST';
-		case 'graphql': return 'GraphQL';
-		case 'search': return 'Search';
-		default: return resource;
-	}
-}
+export { githubResourceLabel };
 
 /** 内訳の1行。`coreRatio` は棒のうち Core（REST）が占める割合（0〜1）。 */
 export interface GithubBreakdownRow {
@@ -262,10 +265,15 @@ export function githubCallerRows(operations: readonly GithubOperationStat[], win
 	return operations
 		.map(operation => {
 			const counts = countsForWindow(operation, windowKey);
+			const callSite = githubCallSiteLabel(operation.callSite);
 			return {
 				key: operation.callSite,
-				name: operation.callSite,
-				sub: operation.topWorktreePath ? `most: ${githubSpaceLabel(operation.topWorktreePath)}` : githubResourceLabel(operation.resource),
+				name: callSite.label,
+				// 人向けの名前に直したときは元の識別子も添える（PC の画面や記録と照らし合わせられるように）
+				sub: [
+					callSite.raw,
+					operation.topWorktreePath ? `最多: ${githubSpaceLabel(operation.topWorktreePath)}` : githubResourceLabel(operation.resource),
+				].filter((part): part is string => part !== undefined).join(' · '),
 				coreRatio: resourceCoreRatio(operation.resource),
 				value: counts.calls,
 				counts,
@@ -282,7 +290,7 @@ export function githubSpaceRows(spaces: readonly GithubSpaceStat[], windowKey: G
 			return {
 				key: space.space,
 				name: githubSpaceLabel(space.space),
-				sub: space.topCallSite ? `most: ${space.topCallSite}` : '—',
+				sub: space.topCallSite ? `最多: ${githubCallSiteLabel(space.topCallSite).label}` : '—',
 				coreRatio: windowKey === '5m' ? space.rolling5mCoreRatio : windowKey === '1h' ? space.rolling1hCoreRatio : space.coreRatio,
 				value: counts.calls,
 				counts,
