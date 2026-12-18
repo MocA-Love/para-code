@@ -349,6 +349,50 @@ suite('ParadisRexBridge', function () {
 		});
 	});
 
+	test('ペアリングを外した端末は、許可が残っていても見せず、許可を設定から消す', async () => {
+		const paired = new Set(['phone', 'pad']);
+		const settings: { enabled: unknown; devices: unknown } = { enabled: true, devices: { phone: 'input', pad: 'view', gone: 'view' } };
+		const written: unknown[] = [];
+		const changed = store.add(new Emitter<void>());
+		const lists = new Map<string, string[]>();
+		const bridge = store.add(new ParadisRexBridge({
+			send: (mobileId, payload) => {
+				const message = paradisParseRexServerMessage(JSON.parse(new TextDecoder().decode(payload)));
+				if (message?.t === 'rex-list') {
+					lists.set(mobileId, [...(lists.get(mobileId) ?? []), message.status]);
+				}
+				notifyWaiters();
+			},
+			readSettings: () => settings,
+			onDidChangeSettings: changed.event,
+			clientVersion: 'test',
+			warn: () => { },
+			socketPath,
+			isPaired: mobileId => paired.has(mobileId),
+			writeDevices: async devices => {
+				written.push(devices);
+				settings.devices = devices;
+				changed.fire();
+			},
+		}));
+		// 設定に許可があっても、ペアリングの無い端末には見せない
+		bridge.handleInbound('gone', { t: 'rex-watch', on: true });
+		await until(() => lists.get('gone'), 'gone list');
+		await bridge.forgetUnpairedDevices();
+		// pad のペアリングを外す
+		paired.delete('pad');
+		await bridge.forgetUnpairedDevices();
+		bridge.handleInbound('pad', { t: 'rex-watch', on: true });
+		await until(() => lists.get('pad'), 'pad list');
+		// 外す端末が無ければ書かない
+		await bridge.forgetUnpairedDevices();
+		assert.deepStrictEqual({ gone: lists.get('gone'), pad: lists.get('pad'), written }, {
+			gone: ['denied'],
+			pad: ['denied'],
+			written: [{ phone: 'input', pad: 'view' }, { phone: 'input' }],
+		});
+	});
+
 	test('Rex が動いていなければ not-running', async () => {
 		await rex.stop();
 		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input' } });

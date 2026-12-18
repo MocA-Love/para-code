@@ -20,8 +20,8 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
-import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexAccessFor, paradisRexSessionFromView, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
-import { type IParadisRexHost, type IParadisRexSession, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
+import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexAccessFor, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
+import { type IParadisRexHost, type IParadisRexSession, type ParadisRexAccess, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
 
@@ -41,6 +41,13 @@ export interface IParadisRexBridgeHost {
 	/** Rex に名乗る版。 */
 	readonly clientVersion: string;
 	warn(message: string, error?: unknown): void;
+	/**
+	 * その端末が今ペアリングされているか。外された端末は、設定に許可が残っていても見せない。
+	 * 渡さなければ設定だけで決める（試験用）。
+	 */
+	isPaired?(mobileId: string): boolean;
+	/** 端末ごとの許可の設定を書き換える（ペアリングを外した端末の許可を消すのに使う）。 */
+	writeDevices?(devices: Record<string, ParadisRexAccess>): Promise<void>;
 	/** 試験用: ソケットの場所。 */
 	readonly socketPath?: string;
 }
@@ -182,7 +189,36 @@ export class ParadisRexBridge extends Disposable {
 
 	private accessFor(mobileId: string) {
 		const settings = this.host.readSettings();
-		return paradisRexAccessFor(settings.enabled, settings.devices, mobileId);
+		const access = paradisRexAccessFor(settings.enabled, settings.devices, mobileId);
+		if (access.status === 'ok' && this.host.isPaired !== undefined && !this.host.isPaired(mobileId)) {
+			return { status: 'denied' as const };
+		}
+		return access;
+	}
+
+	/**
+	 * ペアリングを外した端末の許可を設定から消す（許可の台帳に、もう無い端末を残さない）。
+	 * 端末の台帳を読み終えた後、端末を外したときだけ呼ぶ（読む前に呼ぶと全部の許可が消える）。
+	 */
+	async forgetUnpairedDevices(): Promise<void> {
+		const isPaired = this.host.isPaired;
+		const write = this.host.writeDevices;
+		if (isPaired === undefined || write === undefined) {
+			return;
+		}
+		const devices = this.host.readSettings().devices;
+		if (devices === null || typeof devices !== 'object' || Array.isArray(devices)) {
+			return;
+		}
+		let next = paradisRexWithDeviceAccess(devices, '', undefined);
+		const stale = Object.keys(next).filter(mobileId => !isPaired(mobileId));
+		if (stale.length === 0) {
+			return;
+		}
+		for (const mobileId of stale) {
+			next = paradisRexWithDeviceAccess(next, mobileId, undefined);
+		}
+		await write(next);
 	}
 
 	private sendTo(mobileId: string, message: ParadisRexServerMessage): void {

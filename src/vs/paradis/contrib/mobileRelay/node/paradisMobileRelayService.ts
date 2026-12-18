@@ -14,7 +14,7 @@ import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { join } from '../../../../base/common/path.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
-import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IEncryptionService } from '../../../../platform/encryption/common/encryptionService.js';
 import { NativeParsedArgs } from '../../../../platform/environment/common/argv.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -1141,6 +1141,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				: Event.signal(Event.filter(configurationService.onDidChangeConfiguration, e => e.affectsConfiguration(PARADIS_REX_ENABLED_SETTING) || e.affectsConfiguration(PARADIS_REX_DEVICES_SETTING))),
 			clientVersion: 'para-code',
 			warn: (message, error) => this.logService.warn(message, error),
+			isPaired: mobileId => this.state.mobiles.some(mobile => mobile.mobileId === mobileId),
+			writeDevices: async devices => {
+				await configurationService?.updateValue(PARADIS_REX_DEVICES_SETTING, devices, ConfigurationTarget.USER);
+			},
 		}));
 		this.onDidChangeRexStatus = this.rexBridge.onDidChangeStatus;
 		this.agentChat = this._register(new ParadisMobileAgentChat(
@@ -2637,6 +2641,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				// ペアリング済みモバイルも同時に無効になる。
 				this.state.mobiles = [];
 				this.disconnect();
+				this.forgetRexDevices();
 			}
 			this.state.device = { deviceId: body.deviceId, pcToken };
 			this.setUnauthorized(false);
@@ -2729,6 +2734,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				this.backgroundSessions.end(m.mobileId);
 				this.recentTrustedNotifies.forget(m.mobileId);
 			}
+			this.forgetRexDevices();
 			void this.drainRevokeOutbox(true);
 			this._onDidChangeStatus.fire(this.snapshot());
 		}
@@ -4605,8 +4611,14 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.browserMirror.stopSession(mobileId);
 		this.agentChat.dropSubscriber(mobileId);
 		this.rexBridge.dropMobile(mobileId);
+		this.forgetRexDevices();
 		this.updateEagerTailing();
 		this._onDidChangeStatus.fire(this.snapshot());
+	}
+
+	/** 外した端末の Rex の許可を設定から消す（端末の台帳から外した直後だけ呼ぶ）。 */
+	private forgetRexDevices(): void {
+		this.rexBridge.forgetUnpairedDevices().catch(error => this.logService.warn('[paradisMobileRelay] forgetting Rex device access failed', (error as Error)?.name));
 	}
 
 	private async onPairingMessage(dataB64: string, pairId: string | undefined): Promise<void> {
