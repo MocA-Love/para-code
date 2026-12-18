@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, MessageSquare, Send, Sparkles, Trash2, X } from 'lucide-react-native';
 import { haptic } from '../../haptics.js';
@@ -77,18 +77,26 @@ export function NoteComposer({ target, busy, error, currentLines, onSubmit, onDe
 	onClose: () => void;
 }) {
 	const theme = useThemeColors();
-	const [value, setValue] = useState('');
+	// 入力欄は uncontrolled（value を渡さない）。描き直しのたびに日本語の変換中の文字へ値が書き戻され、
+	// 確定前の文字が崩れるため。文字は ref に控え、保存を押せるかどうか（空でないか）だけを state に持つ
+	const valueRef = useRef('');
+	const [hasText, setHasText] = useState(false);
 	const [shown, setShown] = useState<NoteComposerTarget | undefined>(undefined);
-	// 開いた瞬間（別の行を開き直したときも）に入力を初期値へ戻す
+	// 開くたびに増やして欄を作り直す（同じメモを開き直したときも、前に書きかけた文字を残さない）
+	const [opened, setOpened] = useState(0);
+	// 開いた瞬間（別の行を開き直したときも）に入力を初期値へ戻す。欄は target ごとに作り直し、初期値から始める
 	if (target !== undefined && target !== shown) {
+		const initial = target.mode === 'edit' ? target.note.body : '';
 		setShown(target);
-		setValue(target.mode === 'edit' ? target.note.body : '');
+		setOpened(count => count + 1);
+		valueRef.current = initial;
+		setHasText(initial.trim().length > 0);
 	}
 	const current = target ?? shown;
 	const line = current === undefined ? undefined
 		: current.mode === 'add' ? { label: `${splitPath(current.path).name}:${current.line}`, text: current.lineText }
 			: { label: noteLocationLabel(current.note, currentLines?.get(current.note.id), splitPath(current.note.path).name), text: current.note.lineText };
-	const trimmed = value.trim();
+	const initialBody = current?.mode === 'edit' ? current.note.body : '';
 	return (
 		<BottomDrawer visible={target !== undefined} onClose={onClose} accessibilityLabel="メモ">
 			<DrawerTitle title={current?.mode === 'edit' ? 'メモを書き直す' : 'メモを書く'} />
@@ -99,9 +107,13 @@ export function NoteComposer({ target, busy, error, currentLines, onSubmit, onDe
 				</View>
 			) : null}
 			<TextInput
+				key={opened}
 				style={styles.input}
-				value={value}
-				onChangeText={setValue}
+				defaultValue={initialBody}
+				onChangeText={text => {
+					valueRef.current = text;
+					setHasText(text.trim().length > 0);
+				}}
 				placeholder="直してほしいこと・気になること"
 				placeholderTextColor={colors.textMuted}
 				selectionColor={theme.accent}
@@ -119,7 +131,7 @@ export function NoteComposer({ target, busy, error, currentLines, onSubmit, onDe
 				) : (
 					<Button label="キャンセル" variant="secondary" onPress={onClose} style={styles.button} />
 				)}
-				<Button label="保存" onPress={() => onSubmit(trimmed)} disabled={trimmed.length === 0 || busy} loading={busy} style={styles.button} />
+				<Button label="保存" onPress={() => { const body = valueRef.current.trim(); if (body.length > 0) { onSubmit(body); } }} disabled={!hasText || busy} loading={busy} style={styles.button} />
 			</View>
 		</BottomDrawer>
 	);

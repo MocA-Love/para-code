@@ -115,7 +115,7 @@ export function useReviewNotesController(space: CodeSpace, review: ReviewMarksCo
 		(await run({ t: 'reviewNoteDelete', ids }, 'メモを消せませんでした', 'sheet')) !== undefined, [run]);
 
 	const clear = useCallback(async () => {
-		const reply = await run({ t: 'reviewNotesClear' }, 'メモを片付けられませんでした', 'sheet');
+		const reply = await run({ t: 'reviewNotesClear' }, 'メモを削除できませんでした', 'sheet');
 		return reply !== undefined && typeof reply.removed === 'number' ? reply.removed : undefined;
 	}, [run]);
 

@@ -57,10 +57,10 @@ export function ChatChromeRow({ working, live, allToolsOpen, onToggleTools, pend
 					hitSlop={SMALL_SLOP}
 					style={styles.pending}
 					accessibilityRole="button"
-					accessibilityLabel={`送信予定 ${pendingCount}件。開いて内容を確かめる`}
+					accessibilityLabel={`処理待ち ${pendingCount}件（送信済み）。開いて内容を確かめる`}
 				>
 					<View style={styles.pendingDot} />
-					<Text style={styles.pendingText}>{`送信予定 ${pendingCount}`}</Text>
+					<Text style={styles.pendingText}>{`処理待ち ${pendingCount}`}</Text>
 					<Icon icon={ChevronRight} size={iconSize.xs} color={colors.textMuted} />
 				</Pressable>
 			) : null}
@@ -145,7 +145,7 @@ function WorkingIndicator({ live }: { live: AgentLiveState | undefined }) {
 }
 
 /**
- * 送信予定の中身（旧部品 `components/pendingMessages.tsx` のシートと同じ内容）。読まれる順に並べる。
+ * 処理待ち（送信済みでエージェントがまだ読んでいない発言）の中身（旧部品 `components/pendingMessages.tsx` のシートと同じ内容）。読まれる順に並べる。
  * すでにエージェントへ渡っているので、ここから取り消すことはできない。
  */
 export function PendingMessagesDrawer({ visible, messages, onClose }: {
@@ -154,9 +154,9 @@ export function PendingMessagesDrawer({ visible, messages, onClose }: {
 	onClose: () => void;
 }) {
 	return (
-		<BottomDrawer visible={visible} onClose={onClose} accessibilityLabel="送信予定">
-			<DrawerTitle title={`送信予定 ${messages.length}件`} />
-			<DrawerCaption message="エージェントが手を空けたら、この順で読まれます。送信済みのため、ここから取り消すことはできません。" />
+		<BottomDrawer visible={visible} onClose={onClose} accessibilityLabel="処理待ち">
+			<DrawerTitle title={`処理待ち ${messages.length}件`} />
+			<DrawerCaption message="PC へは送信済みです。エージェントの手が空くと、この順で処理されます。ここからは取り消せません。" />
 			<View style={styles.pendingList}>
 				{messages.map((message, index) => (
 					<View key={message.id} style={styles.pendingRow}>
@@ -266,7 +266,6 @@ const styles = StyleSheet.create({
 	workingText: {
 		flexShrink: 1,
 		fontSize: type.meta,
-		fontStyle: 'italic',
 		color: colors.textMuted,
 	},
 	dots: {

@@ -118,9 +118,9 @@ export default function WidgetSettingsScreen() {
 					trailing={<SettingsSwitch value={settings.showNames} onValueChange={value => update({ ...settings, showNames: value })} accessibilityLabel="名前を表示" />}
 				/>
 				<ListRow
-					label="質問文とコマンドを表示（ウィジェットと Live Activity）"
-					hint="オフのときはウィジェットにも Live Activity にも渡しません"
-					trailing={<SettingsSwitch value={settings.showDetail} onValueChange={value => update({ ...settings, showDetail: value })} accessibilityLabel="質問文とコマンドを表示（ウィジェットと Live Activity）" />}
+					label="質問文とコマンドを表示（ウィジェットとライブアクティビティ）"
+					hint="オフのときはウィジェットにもライブアクティビティにも渡しません"
+					trailing={<SettingsSwitch value={settings.showDetail} onValueChange={value => update({ ...settings, showDetail: value })} accessibilityLabel="質問文とコマンドを表示（ウィジェットとライブアクティビティ）" />}
 				/>
 				<ListRow label="「◯分前の状態」" value={WIDGET_FRESHNESS_LABELS[settings.freshness]} trailing="chevron" onPress={() => open('freshness')} />
 			</ListGroup>
@@ -172,7 +172,7 @@ export default function WidgetSettingsScreen() {
 											<HeaderButton icon={ArrowDown} label={`${WIDGET_PC_METRIC_LABELS[metric]}を下へ`} disabled={index >= settings.pc.metrics.length - 1} onPress={() => update({ ...settings, pc: { metrics: moveMetric(settings.pc.metrics, metric, 1) } })} />
 										</>
 									) : null}
-									<SettingsSwitch value={shown} onValueChange={() => update({ ...settings, pc: { metrics: toggleMetric(settings.pc.metrics, metric) } })} accessibilityLabel={`${WIDGET_PC_METRIC_LABELS[metric]}を出す`} />
+									<SettingsSwitch value={shown} disabled={shown && settings.pc.metrics.length === 1} onValueChange={() => update({ ...settings, pc: { metrics: toggleMetric(settings.pc.metrics, metric) } })} accessibilityLabel={`${WIDGET_PC_METRIC_LABELS[metric]}を出す`} />
 								</View>
 							)}
 						/>

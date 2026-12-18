@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 // time.ts がフックのために react-native を読む（vitest は Flow 構文を読めない）。純関数だけを使うので差し替える。
 vi.mock('../../hooks/useAppIsActive.js', () => ({ useAppIsActive: () => true }));
 import type { PcSummary } from '../../appState.js';
-import { pcRowHint, voiceNotificationValue } from './settingsSummary.js';
+import { pcRowHint, terminalSettingsSummary, voiceNotificationValue } from './settingsSummary.js';
 
 const NOW = new Date(2026, 8, 26, 12, 0, 0).getTime();
 
@@ -48,5 +48,11 @@ describe('pcRowHint', () => {
 
 	it('つながっていない PC の古いバッテリーは出さない', () => {
 		expect(pcRowHint(pc({ connection: 'offline', pcOnline: false, battery: { level: 82, charging: false } }), false, NOW)).toBe('オフライン');
+	});
+});
+
+describe('terminalSettingsSummary', () => {
+	it('幅を合わせるときだけ文字サイズを出し、合わせないときは自動', () => {
+		expect([terminalSettingsSummary({ fontSize: 10, matchPcWidth: true }), terminalSettingsSummary({ fontSize: 10, matchPcWidth: false })]).toEqual(['10pt', '自動']);
 	});
 });

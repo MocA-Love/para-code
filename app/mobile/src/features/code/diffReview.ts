@@ -119,7 +119,7 @@ export function reviewStageSkipNote(result: ReviewStageResult): string | undefin
 	const parts = [
 		result.changed > 0 ? `確認した後に変わっていた ${result.changed} 件は確認し直してください。` : undefined,
 		result.unverified > 0 ? `接続が不安定で確かめられなかった ${result.unverified} 件はステージしていません。もう一度お試しください。` : undefined,
-		other > 0 ? `ほかの ${other} 件は、衝突しているなどの理由でステージしていません。` : undefined,
+		other > 0 ? `ほかの ${other} 件は、競合しているなどの理由でステージしていません。` : undefined,
 	].filter((part): part is string => part !== undefined);
 	return parts.length > 0 ? parts.join(' ') : undefined;
 }

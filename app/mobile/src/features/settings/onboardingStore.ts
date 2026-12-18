@@ -79,6 +79,19 @@ export async function readNotificationPermission(): Promise<NotificationPermissi
 	}
 }
 
+/**
+ * OS の通知の許可の状態を、読めなかったことと分けて返す（設定トップの要約用。読めないのに「許可されていません」と
+ * 案内しないため）。
+ */
+export async function readNotificationPermissionOrUnknown(): Promise<NotificationPermissionState | 'unknown'> {
+	try {
+		const settings = await Notifications.getPermissionsAsync();
+		return normalizePermissionState(settings.status);
+	} catch {
+		return 'unknown';
+	}
+}
+
 /** いま聞くべきこと（空ならはじめての画面は出さない）。 */
 export async function loadOnboardingSteps(): Promise<OnboardingStep[]> {
 	const store = useSessionViewPreference.getState();

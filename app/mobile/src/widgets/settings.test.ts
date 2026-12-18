@@ -85,6 +85,8 @@ describe('widget settings', () => {
 		expect(toggleMetric(['battery', 'cost'], 'cpu')).toEqual(['battery', 'cpu', 'cost']);
 		expect(toggleMetric(['cost', 'battery'], 'codexWeek')).toEqual(['cost', 'battery', 'codexWeek']);
 		expect(toggleMetric(['battery', 'cpu'], 'cpu')).toEqual(['battery']);
+		// 最後の 1 つは外さない
+		expect(toggleMetric(['battery'], 'battery')).toEqual(['battery']);
 	});
 
 	it('never leaves the agent filter empty', () => {

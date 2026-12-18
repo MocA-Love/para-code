@@ -222,22 +222,22 @@ export function backgroundPillSummary(monitors: readonly AgentMonitor[] | undefi
 		return {
 			tone: 'running',
 			label: `実行中 ${total}`,
-			accessibilityLabel: `シェルが ${runningShells} 件、Monitor が ${runningMonitors} 件実行中。押すと一覧を開きます`,
+			accessibilityLabel: `シェルが ${runningShells} 件、モニターが ${runningMonitors} 件実行中。押すと一覧を開きます`,
 			tab: runningShells > 0 ? 'shells' : 'monitors',
 		};
 	}
 	if (runningShells > 0) {
 		return {
 			tone: 'running',
-			label: runningShells >= 2 ? `Shell ${runningShells}` : 'Shell',
+			label: runningShells >= 2 ? `シェル ${runningShells}` : 'シェル',
 			accessibilityLabel: `バックグラウンドのシェルが ${runningShells} 件実行中。押すと一覧を開きます`,
 			tab: 'shells',
 		};
 	}
 	// 終わったものだけ。失敗があれば失敗を、無ければいちばん最後に終わったものの終わり方を出す（両方あるときも同じ並べ方）。
 	const ended: { readonly tab: BackgroundTab; readonly tone: MonitorTone; readonly label: string; readonly word: string; readonly endedAt: number }[] = [
-		...shownShells.map(shell => ({ tab: 'shells' as const, tone: shellTone(shell), label: 'Shell', word: shellEndWord(shell), endedAt: shell.endedAt ?? 0 })),
-		...shownMonitors.filter(monitor => monitor.status !== 'running').map(monitor => ({ tab: 'monitors' as const, tone: monitorTone(monitor), label: 'Monitor', word: monitorEndWord(monitor), endedAt: monitor.endedAt ?? 0 })),
+		...shownShells.map(shell => ({ tab: 'shells' as const, tone: shellTone(shell), label: 'シェル', word: shellEndWord(shell), endedAt: shell.endedAt ?? 0 })),
+		...shownMonitors.filter(monitor => monitor.status !== 'running').map(monitor => ({ tab: 'monitors' as const, tone: monitorTone(monitor), label: 'モニター', word: monitorEndWord(monitor), endedAt: monitor.endedAt ?? 0 })),
 	];
 	const latest = ended.find(item => item.tone === 'failed') ?? [...ended].sort((a, b) => b.endedAt - a.endedAt)[0];
 	if (latest === undefined) {

@@ -82,7 +82,7 @@ export default function AgentActivityScreen() {
 			<ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + space.xl }, column]}>
 				<ActivityMetrics items={[
 					{ label: '実行中', value: String(overview.running) },
-					{ label: '履歴', value: String(activity.agents.length) },
+					{ label: '合計', value: String(activity.agents.length) },
 					...(advisors.length > 0 ? [{ label: 'アドバイザー', value: String(advisors.length) }] : []),
 					{ label: 'タスク', value: String(activity.tasks.length) },
 				]} />

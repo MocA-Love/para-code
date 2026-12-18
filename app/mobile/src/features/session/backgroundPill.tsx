@@ -89,7 +89,7 @@ export function BackgroundPill({ terminalKey, monitors, shells, shellsAccess }: 
 				importantForAccessibility={summary === undefined ? 'no-hide-descendants' : 'auto'}
 			>
 				<View style={[monitorStyles.dot, { backgroundColor: TONE_COLOR[summary?.tone ?? 'idle'] }]} />
-				<Text style={styles.pillText} numberOfLines={1}>{summary?.label ?? 'Monitor'}</Text>
+				<Text style={styles.pillText} numberOfLines={1}>{summary?.label ?? 'モニター'}</Text>
 				<Icon icon={ChevronDown} size={iconSize.xs} color={colors.textDim} />
 			</Pressable>
 			<BottomDrawer visible={open} onClose={close} onAfterClose={() => setDetailId(undefined)} accessibilityLabel="裏で動いているものの一覧">
@@ -113,7 +113,7 @@ export function BackgroundPill({ terminalKey, monitors, shells, shellsAccess }: 
 						{both ? (
 							<SegmentSwitch
 								value={shownTab}
-								options={[{ value: 'shells', label: `シェル ${shells?.length ?? 0}` }, { value: 'monitors', label: `Monitor ${monitors?.length ?? 0}` }]}
+								options={[{ value: 'shells', label: `シェル ${shells?.length ?? 0}` }, { value: 'monitors', label: `モニター ${monitors?.length ?? 0}` }]}
 								onChange={setTab}
 							/>
 						) : null}

@@ -24,6 +24,7 @@ import { useChatIconSize, useChatStyles } from '../../ui/chatTextScale.js';
 import { cardStyles as baseCardStyles } from './answerCardStyles.js';
 import { ChatAboutQuestionLink, QuestionNotesLine, QuestionPreviewBox, WithdrawingQuestionCard } from './askPreview.js';
 import { SubmissionStatus } from './submissionStatus.js';
+import { REFRESHING_NOTE, RefreshingNote } from '../../components/refreshingNote.js';
 
 /**
  * 質問を切り替える丸いタブの当たり判定（見た目 36、上下 4 ずつ。スクロールの内側に収まる）。
@@ -32,7 +33,7 @@ import { SubmissionStatus } from './submissionStatus.js';
  */
 const STEP_SLOP = { top: 4, bottom: 4, left: 0, right: 0 };
 
-const REFRESHING_MESSAGE = '最新の内容を取得しています。届くまで回答できません';
+const REFRESHING_MESSAGE = REFRESHING_NOTE;
 
 type SubmitAnswers = (interactionId: string, questions: readonly AgentQuestionShape[], answers: QuestionGroupAnswer[]) => Promise<AgentMessageSendResult>;
 type ClarifyQuestions = (interactionId: string, response: string | undefined, answers: readonly (QuestionGroupAnswer | null)[]) => Promise<AgentMessageSendResult>;
@@ -250,7 +251,7 @@ export function AskCard({ message, refreshing, features, onSubmit, onClarify, on
 			{features.chat && interactive && !locked ? <ChatAboutQuestionLink disabled={disabled} onPress={requestClarify} /> : null}
 			{interactive && options.length === 0 ? <Text style={cardStyles.hint}>選択肢を取得できませんでした。番号がずれる可能性があるため、ターミナル表示での回答が確実です</Text> : null}
 			{!interactive ? <Text style={cardStyles.hint}>この質問はモバイルから安全に回答できません。ターミナル表示で回答してください</Text> : null}
-			{interactive && refreshing ? <Text style={cardStyles.hint}>{REFRESHING_MESSAGE}</Text> : null}
+			{interactive && refreshing ? <RefreshingNote textStyle={cardStyles.hint} /> : null}
 			{error !== undefined ? <Text style={cardStyles.error}>{error}</Text> : null}
 			{!disabled && freeTextActive ? <Text style={cardStyles.hint}>{multiSelect && toggled.size > 0 ? `下の入力欄に入力して送信すると、チェックした${toggled.size}件と一緒に送ります` : '下の入力欄に回答を入力して送信してください'}</Text> : null}
 			{!disabled && !freeTextActive && options.length > 0 ? <Text style={cardStyles.hint}>{multiSelect ? 'タップで選び「回答する」で送信します' : '選んでから「回答する」で送信します'}</Text> : null}
@@ -519,7 +520,7 @@ export function AskGroupCard({ messages, refreshing, features, onSubmit, onClari
 			{!disabled && otherSelected ? <Text style={cardStyles.hint}>{multiSelect && toggledIndices.length > 0 ? `下の入力欄に入力すると、チェックした${toggledIndices.length}件と一緒に回答になります` : '下の入力欄に回答を入力して送信してください'}</Text> : null}
 			{!disabled ? <Text style={cardStyles.hint}>すべての質問に回答してから送信されます（1問ずつは送信されません）</Text> : null}
 			{!interactive ? <Text style={cardStyles.hint}>この質問はターミナル表示で回答してください</Text> : null}
-			{interactive && refreshing ? <Text style={cardStyles.hint}>{REFRESHING_MESSAGE}</Text> : null}
+			{interactive && refreshing ? <RefreshingNote textStyle={cardStyles.hint} /> : null}
 			{error !== undefined ? <Text style={cardStyles.error}>{error}</Text> : null}
 		</View>
 	);

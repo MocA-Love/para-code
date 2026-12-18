@@ -15,7 +15,7 @@ import type { AgentActivityAdvisor } from '../../../../../../../src/store.js';
 import { colors, space, type } from '../../../../../../../src/theme.js';
 import { useNow } from '../../../../../../../src/time.js';
 import { ChatTextScaleProvider } from '../../../../../../../src/ui/chatTextScale.js';
-import { Card, EmptyState, Screen, ScreenHeader, SectionHeader } from '../../../../../../../src/ui/index.js';
+import { Button, Card, EmptyState, Screen, ScreenHeader, SectionHeader } from '../../../../../../../src/ui/index.js';
 import { CenterSpinner, useReadableColumn } from '../../../../../../../src/features/code/codeParts.js';
 import { ActivityId, ActivityMetrics, useActivityRoute } from '../../../../../../../src/features/activity/activityParts.js';
 import {
@@ -45,6 +45,8 @@ export default function AdvisorDetailScreen() {
 	const now = useNow(1_000, running);
 	const model = advisorModelLabel(advisor?.model);
 	const wantsReply = advisor?.status === 'completed' && advisor.outcome === 'text';
+	// 返答の読み込みに失敗したら、画面を開き直さずに読み直せるようにする（増やすと下の effect が走り直す）
+	const [replyAttempt, setReplyAttempt] = useState(0);
 	const [reply, setReply] = useState<{ readonly text: string; readonly truncated: boolean } | 'loading' | 'failed' | undefined>(undefined);
 	useEffect(() => {
 		if (!wantsReply || terminalKey === undefined || advisorId === undefined) {
@@ -67,7 +69,7 @@ export default function AdvisorDetailScreen() {
 		return () => {
 			alive = false;
 		};
-	}, [wantsReply, terminalKey, advisorId, requestDetail]);
+	}, [wantsReply, terminalKey, advisorId, requestDetail, replyAttempt]);
 
 	const gate = (() => {
 		if (route.loading) {
@@ -92,7 +94,7 @@ export default function AdvisorDetailScreen() {
 		<ChatTextScaleProvider size={chatFontSize}>
 			<Screen>
 				<ScreenHeader
-					title="Advisor"
+					title="アドバイザー"
 					subtitle={[`親: ${owner?.label ?? (advisor?.ownerId !== undefined ? 'サブエージェント' : route.title ?? 'エージェント')}`, model].filter(Boolean).join(' · ')}
 					backLabel="ひとつ上へ戻る"
 				/>
@@ -110,7 +112,7 @@ export default function AdvisorDetailScreen() {
 							</Card>
 							<SectionHeader title="返答" style={styles.section} />
 							<Card style={styles.card}>
-								<AdvisorReply advisor={advisor} reply={reply} />
+								<AdvisorReply advisor={advisor} reply={reply} onRetry={() => setReplyAttempt(count => count + 1)} />
 								<ActivityId id={advisor.id} />
 							</Card>
 						</ScrollView>
@@ -121,14 +123,14 @@ export default function AdvisorDetailScreen() {
 	);
 }
 
-function AdvisorReply({ advisor, reply }: { advisor: AgentActivityAdvisor; reply: { readonly text: string; readonly truncated: boolean } | 'loading' | 'failed' | undefined }) {
+function AdvisorReply({ advisor, reply, onRetry }: { advisor: AgentActivityAdvisor; reply: { readonly text: string; readonly truncated: boolean } | 'loading' | 'failed' | undefined; onRetry: () => void }) {
 	switch (advisor.status) {
 		case 'running':
 			return <Text style={styles.caption}>相談中です。返答が届くとここに出ます。</Text>;
 		case 'interrupted':
 			return <Text style={styles.caption}>返答は届きませんでした。</Text>;
 		case 'failed':
-			return <Text style={[styles.code, { color: activityStatusColor('failed') }]} selectable>{`error_code: ${advisor.errorCode ?? 'unknown_error'}`}</Text>;
+			return <Text style={[styles.code, { color: activityStatusColor('failed') }]} selectable>{advisor.errorCode !== undefined ? `エラーコード: ${advisor.errorCode}` : '原因の分からないエラーで終わりました'}</Text>;
 		case 'completed':
 			if (advisor.outcome !== 'text') {
 				return <Text style={styles.caption}>{ADVISOR_REDACTED_NOTE}</Text>;
@@ -137,7 +139,12 @@ function AdvisorReply({ advisor, reply }: { advisor: AgentActivityAdvisor; reply
 				return <Text style={styles.caption}>返答を読み込んでいます…</Text>;
 			}
 			if (reply === 'failed') {
-				return <Text style={styles.caption}>返答を読み込めませんでした。PC との接続を確かめてください。</Text>;
+				return (
+					<View style={styles.retry}>
+						<Text style={styles.caption}>返答を読み込めませんでした。PC との接続を確かめてください。</Text>
+						<Button label="再試行" variant="secondary" size="sm" onPress={onRetry} style={styles.retryButton} />
+					</View>
+				);
 			}
 			return (
 				<>
@@ -149,6 +156,12 @@ function AdvisorReply({ advisor, reply }: { advisor: AgentActivityAdvisor; reply
 }
 
 const styles = StyleSheet.create({
+	retry: {
+		gap: space.sm,
+	},
+	retryButton: {
+		alignSelf: 'flex-start',
+	},
 	fill: {
 		flex: 1,
 	},

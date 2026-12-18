@@ -72,7 +72,7 @@ describe('agentSessionStatus', () => {
 			parsed: { agent: 'antigravity', cache: { requests: 4, hits: 2, misses: 0, expected: 0, cold: 2, hitRatio: 0.893 }, context: { tokens: 324_375, source: 'transcript' } },
 			halves: [{ agent: 'antigravity' }, { agent: 'antigravity' }],
 			cacheTime: { text: 'Antigravity では取れません', dim: true },
-			hitMiss: { text: 'hit 89% · ミス 0 回' },
+			hitMiss: { text: '89% · ミス 0 回' },
 			context: { text: '324.4K（上限は取れません）' },
 			ring: { percent: 0, arcTone: 'idle', dot: undefined, running: 0, accessibilityLabel: 'セッションの状態。コンテキスト 324.4K トークン。押すと開きます' },
 		});
@@ -142,7 +142,7 @@ describe('agentSessionStatus', () => {
 				{ text: 'OpenCode では取れません', dim: true },
 				{ text: 'まだありません', dim: true },
 			],
-			hitMiss: [{ text: 'hit 94% · ミス 2 回' }, { text: 'hit 50% · ミス 1 回（直近の分）' }, { text: 'まだありません', dim: true }],
+			hitMiss: [{ text: '94% · ミス 2 回' }, { text: '50% · ミス 1 回（直近の分）' }, { text: 'まだありません', dim: true }],
 			context: [{ text: '14%（142.8K / 1M）' }, { text: '93%（200K）', tone: 'danger' }, { text: 'まだありません', dim: true }],
 		});
 	});

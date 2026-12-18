@@ -82,7 +82,7 @@ export default function PresetSettingsScreen() {
 								key={preset.key}
 								leading={<Ionicons name={presetIonicon(preset.icon) as keyof typeof Ionicons.glyphMap} size={iconSize.md} color={colors.textDim} />}
 								label={preset.name}
-								hint={`${source}${count > 1 ? ` · ${count} 端末` : ''} · ${presetCommandSummary(preset)}`}
+								hint={`${source}${count > 1 ? ` · ${count} ターミナル` : ''} · ${presetCommandSummary(preset)}`}
 								trailing={<SettingsSwitch value={!hiddenKeys.has(preset.key)} onValueChange={value => setPresetHidden(preset.key, !value)} accessibilityLabel={`${preset.name} を一覧に出す`} />}
 							/>
 						);
