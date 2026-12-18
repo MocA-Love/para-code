@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { Fragment, memo, useCallback, useRef, useState, type ReactElement } from 'react';
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useIsFocused, useNavigation, useRouter } from 'expo-router';
 import { Archive, ChartColumn, Layers, SlidersHorizontal } from 'lucide-react-native';
@@ -17,7 +17,7 @@ import { botPageHrefOf } from '../bots/botPaneRoute.js';
 import { buildRexSection, type RexPaneRow } from '../rex/rex.js';
 import { RexSection } from '../rex/rexSection.js';
 import { useRexStore } from '../rex/rexStore.js';
-import { REX_CAPABILITY } from '../rex/rexWire.js';
+import { REX_CAPABILITY, holdRexWatch } from '../rex/rexWire.js';
 import { AgentListRow, EmptySpaceRow, RowSeparator } from './agentListRow.js';
 import { ArchiveDrawer } from './archiveDrawer.js';
 import { LastKnownPcList } from './lastKnownPcList.js';
@@ -123,6 +123,8 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const rexSupported = useAppStore(s => active && pcHasCapability(s.workspace, REX_CAPABILITY));
 	const rexState = useRexStore(s => (pcId !== undefined ? s.states[pcId] : undefined));
 	const shownRexPane = useRexStore(s => (pcId !== undefined ? s.shown[pcId] : undefined));
+	// 画面が出ている間だけ Rex の一覧を購読する（PC は変わるたびに全量で送り直す）
+	useEffect(() => (pcId !== undefined && rexSupported ? holdRexWatch(pcId) : undefined), [pcId, rexSupported]);
 	const { archivedKeys, pinnedKeys, preferences, setPreferences, notifications, setArchived, connectRelay } = useAppStore(useShallow(s => ({
 		archivedKeys: s.archivedKeys, pinnedKeys: s.pinnedKeys, preferences: s.homePreferences, setPreferences: s.setHomePreferences,
 		notifications: s.notifications, setArchived: s.setArchived, connectRelay: s.connectRelay,

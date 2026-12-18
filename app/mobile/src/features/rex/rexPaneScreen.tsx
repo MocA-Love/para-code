@@ -21,7 +21,7 @@ import { findRexPane, rexDraftKey, rexNoticeFor, rexPaneState, rexPaneSubtitle, 
 import { holdRexPane, markRexPaneShown, refreshRexState, resyncRexPane, rexStreamStatusOf, useRexStore } from './rexStore.js';
 import type { RexPaneRef } from './rexStream.js';
 import { RexTerminal } from './rexTerminal.js';
-import { REX_CAPABILITY } from './rexWire.js';
+import { REX_CAPABILITY, holdRexWatch } from './rexWire.js';
 
 /** 見出しの状態の点の色（ライブは緑、つなぎ直しは琥珀、切断は灰）。 */
 function dotColorOf(state: RexPaneState): string {
@@ -52,6 +52,7 @@ const NOTICE_ICON: Partial<Record<RexPaneState, LucideIcon>> = {
 	'deny': Lock,
 	'not-running': Server,
 	'rex-too-old': CircleArrowUp,
+	'rex-error': Server,
 	'pc-too-old': CircleArrowUp,
 };
 
@@ -111,6 +112,8 @@ export function RexPaneScreen() {
 	// 閉じた・案内に替わった後も表示の購読（最後の画面）を残すため、頼むのは条件の間だけにする
 	useEffect(() => (paneRef !== undefined && wantsStream ? holdRexPane(paneRef) : undefined), [paneRef, wantsStream]);
 	useEffect(() => (focused && pcId !== undefined && paneId !== undefined ? markRexPaneShown(pcId, paneId) : undefined), [focused, pcId, paneId]);
+	// 一覧（ペインの名前・閉じたか・連携の様子）を見ている間だけ購読する
+	useEffect(() => (pcId !== undefined && pcSupported ? holdRexWatch(pcId) : undefined), [pcId, pcSupported]);
 
 	const pcName = pc?.name ?? 'PC';
 	const notice = rexNoticeFor(state, pcName);
@@ -158,7 +161,7 @@ export function RexPaneScreen() {
 
 	const noticeAction = state === 'closed'
 		? { label: 'Rex の一覧へ戻る', onPress: backToList }
-		: state === 'not-running' && pcId !== undefined
+		: (state === 'not-running' || state === 'rex-error') && pcId !== undefined
 			? { label: 'もう一度確かめる', onPress: () => { haptic('move'); refreshRexState(pcId); } }
 			: undefined;
 

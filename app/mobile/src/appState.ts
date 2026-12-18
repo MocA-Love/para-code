@@ -603,6 +603,7 @@ function replaceActiveController(next: MobileController | undefined): number {
 	controller = transition.controller;
 	// pcId を省いた購読（いま見ている PC）を新しい PC のコントローラへ付け替える。
 	attachPcMessageSubscriptions(subscription => subscription.pcId === undefined, controller);
+	attachRexSubscription(controller);
 	return transition.controllerRevision;
 }
 /** ピン留め・アーカイブのPC別記録（保存形はPC ID → キー配列）。 */
@@ -2806,6 +2807,44 @@ function attachPcMessageSubscriptions(matches: (subscription: PcMessageSubscript
 		subscription.attached?.disposable.dispose();
 		subscription.attached = target !== undefined ? { controller: target, disposable: target.onPcMessage(subscription.channel, subscription.listener) } : undefined;
 	}
+}
+
+/** Rex 連携の受け口（いま見ている PC に付いて行く。1 つだけ。features/rex/rexWire.ts）。 */
+let rexSubscription: { readonly listener: (pcId: string, message: unknown) => void; attached: { readonly controller: MobileController; readonly disposable: MobileDisposable } | undefined } | undefined;
+
+function attachRexSubscription(target: MobileController | undefined): void {
+	const subscription = rexSubscription;
+	if (subscription === undefined || subscription.attached?.controller === target) {
+		return;
+	}
+	subscription.attached?.disposable.dispose();
+	subscription.attached = undefined;
+	const pcId = activePcId;
+	if (target !== undefined && pcId !== undefined) {
+		subscription.attached = { controller: target, disposable: target.onRexMessage(message => subscription.listener(pcId, message)) };
+	}
+}
+
+/** Rex 連携の term のメッセージを、いま見ている PC から受ける（PC を切り替えると付け替わる）。返り値の dispose で外す。 */
+export function onRexMessage(listener: (pcId: string, message: unknown) => void): MobileDisposable {
+	rexSubscription?.attached?.disposable.dispose();
+	const subscription: NonNullable<typeof rexSubscription> = { listener, attached: undefined };
+	rexSubscription = subscription;
+	attachRexSubscription(controller);
+	return {
+		dispose: () => {
+			subscription.attached?.disposable.dispose();
+			subscription.attached = undefined;
+			if (rexSubscription === subscription) {
+				rexSubscription = undefined;
+			}
+		},
+	};
+}
+
+/** Rex 連携のメッセージを、いま見ている PC へ送る（`pcId` が今の PC でなければ送らない）。送れなければ false。 */
+export function sendRexMessage(pcId: string, message: { readonly t: string; readonly [key: string]: unknown }): boolean {
+	return activePcId === pcId && controller !== undefined ? controller.sendRexMessage(message) : false;
 }
 
 /**

@@ -13,7 +13,7 @@ function harness(connected = true) {
 		connected,
 		attach: (ref: RexPaneRef, epoch: number) => { sent.push(`attach ${ref.paneId} ${epoch}`); return transport.connected; },
 		detach: (ref: RexPaneRef) => { sent.push(`detach ${ref.paneId}`); },
-		input: async (ref: RexPaneRef, input: RexInput) => { sent.push(`input ${ref.paneId} ${JSON.stringify(input)}`); return true; },
+		input: async (ref: RexPaneRef, input: RexInput, epoch: number) => { sent.push(`input ${ref.paneId} ${epoch} ${JSON.stringify(input)}`); return true; },
 	};
 	const streams = new RexStreams(transport, (_key, status) => statuses.push(status));
 	const events: TermStreamEvent[] = [];
@@ -84,7 +84,7 @@ describe('RexStreams', () => {
 			refusedInput: false,
 			acceptedInput: true,
 			status: { phase: 'closed', hadSnapshot: true },
-			sent: ['attach p1 1', 'attach p1 2', 'input p1 {"kind":"text","text":"ls","execute":true}'],
+			sent: ['attach p1 1', 'attach p1 2', 'input p1 2 {"kind":"text","text":"ls","execute":true}'],
 			last: { kind: 'exit' },
 		});
 	});

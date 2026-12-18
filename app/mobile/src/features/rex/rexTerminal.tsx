@@ -141,8 +141,8 @@ export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomI
 						output=""
 						subscribe={subscribe}
 						onNeedResync={resync}
-						// 寸法を申告しない（fontSize を渡さない＝追従モード。Mac 側の大きさに合わせて縮める）
-						{...(canSend ? { onScroll: (dir: 'up' | 'down', lines: number) => { void deliver({ kind: 'scroll', dir, lines }); } } : {})}
+						// 寸法を申告しない（fontSize を渡さない＝追従モード。Mac 側の大きさに合わせて縮める）。
+						// TUI のスワイプでのスクロールは送らない（Rex 連携の取り決めにスクロールが無い）
 						onOpenLink={openLink}
 					/>
 				</View>

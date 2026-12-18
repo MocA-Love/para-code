@@ -48,7 +48,7 @@ let transport: RexStreamTransport = NOT_CONNECTED;
 const streams = new RexStreams({
 	attach: (ref, epoch) => transport.attach(ref, epoch),
 	detach: ref => transport.detach(ref),
-	input: (ref, input) => transport.input(ref, input),
+	input: (ref, input, epoch) => transport.input(ref, input, epoch),
 }, (key, status) => {
 	useRexStore.setState(current => {
 		if (status === REX_STREAM_IDLE && current.streams[key] === undefined) {

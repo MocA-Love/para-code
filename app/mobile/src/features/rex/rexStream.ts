@@ -20,8 +20,7 @@ import type { RexStreamPhase } from './rex.js';
 export type RexInput =
 	| { readonly kind: 'text'; readonly text: string; readonly execute: boolean }
 	| { readonly kind: 'keys'; readonly data: string }
-	| { readonly kind: 'arrow'; readonly key: 'up' | 'down' | 'left' | 'right' }
-	| { readonly kind: 'scroll'; readonly dir: 'up' | 'down'; readonly lines: number };
+	| { readonly kind: 'arrow'; readonly key: 'up' | 'down' | 'left' | 'right' };
 
 /** ペインの鍵（PC・ホスト・ペイン）。 */
 export interface RexPaneRef {
@@ -30,11 +29,11 @@ export interface RexPaneRef {
 	readonly paneId: string;
 }
 
-/** 送る口。`attach` は送れなければ false（つながっていない）。 */
+/** 送る口。`attach` は送れなければ false（つながっていない）。`input` の `epoch` は開いたときの世代（PC は違えば断る）。 */
 export interface RexStreamTransport {
 	attach(ref: RexPaneRef, epoch: number): boolean;
 	detach(ref: RexPaneRef): void;
-	input(ref: RexPaneRef, input: RexInput): Promise<boolean>;
+	input(ref: RexPaneRef, input: RexInput, epoch: number): Promise<boolean>;
 }
 
 /** PC から届く配信 1 つ（`rexWire.ts` が読み替えたもの）。 */
@@ -203,7 +202,7 @@ export class RexStreams {
 		if (entry === undefined || entry.holds === 0 || entry.status.phase !== 'live') {
 			return Promise.resolve(false);
 		}
-		return this.transport.input(ref, input);
+		return this.transport.input(ref, input, entry.epoch);
 	}
 
 	status(ref: RexPaneRef): RexStreamStatus {

@@ -4,7 +4,7 @@ import { useAppStore } from '../appState.js';
 import type { RexState } from '../features/rex/rex.js';
 import { receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexRefresher, setRexTransport } from '../features/rex/rexStore.js';
 import type { RexPaneRef } from '../features/rex/rexStream.js';
-import { REX_CAPABILITY } from '../features/rex/rexWire.js';
+import { REX_CAPABILITY, startRexWire } from '../features/rex/rexWire.js';
 
 /**
  * 開発ビルド専用: PC とつながっていないシミュレータで、Rex 連携の一覧とペインの画面を見る見本。
@@ -133,6 +133,8 @@ export function installRexDemo(): void {
 	if (pcId === undefined) {
 		return;
 	}
+	// 本物のつなぎ込みを先に済ませ、送る口だけを見本に差し替える（後から画面がつなぎ込んでも上書きされない）
+	startRexWire();
 	setRexTransport({
 		attach: (ref, epoch) => {
 			if (mode === 'down') {
@@ -145,7 +147,7 @@ export function installRexDemo(): void {
 			return true;
 		},
 		detach: ref => { attached.delete(keyOf(ref)); },
-		input: async (ref, input) => {
+		input: async (ref, input, _epoch) => {
 			const entry = attached.get(keyOf(ref));
 			if (entry === undefined || mode !== 'live') {
 				return false;

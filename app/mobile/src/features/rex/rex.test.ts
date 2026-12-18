@@ -62,6 +62,7 @@ describe('buildRexSection', () => {
 			notRunning: buildRexSection({ ...STATE, server: 'not-found' }, ''),
 			tooOld: buildRexSection({ ...STATE, server: 'too-old' }, ''),
 			notRunningSearched: buildRexSection({ ...STATE, server: 'not-found' }, 'vim').kind,
+			error: buildRexSection({ ...STATE, server: 'error' }, '').kind,
 			empty: buildRexSection({ ...STATE, hosts: [{ id: 'local', name: 'Mac', local: true, sessions: [] }] }, ''),
 			query: (() => {
 				const model = buildRexSection(STATE, ' CLAUDE ');
@@ -75,6 +76,7 @@ describe('buildRexSection', () => {
 			notRunning: { kind: 'notice', notice: 'not-running', hostLabel: 'この Mac' },
 			tooOld: { kind: 'notice', notice: 'too-old', hostLabel: 'この Mac' },
 			notRunningSearched: 'hidden',
+			error: 'notice',
 			empty: { kind: 'notice', notice: 'empty', hostLabel: 'この Mac' },
 			query: [['p4']],
 			noMatch: 'hidden',
@@ -122,6 +124,7 @@ describe('rexPaneState', () => {
 		deny: { state: { ...STATE, access: 'none' } },
 		notRunning: { state: { ...STATE, server: 'not-found' } },
 		rexTooOld: { state: { ...STATE, server: 'too-old' } },
+		rexError: { state: { ...STATE, server: 'error' } },
 		pcTooOld: { pcSupported: false, state: undefined },
 		notYet: { state: undefined, phase: 'idle', hadSnapshot: false },
 	};
@@ -142,13 +145,14 @@ describe('rexPaneState', () => {
 			deny: 'deny',
 			notRunning: 'not-running',
 			rexTooOld: 'rex-too-old',
+			rexError: 'rex-error',
 			pcTooOld: 'pc-too-old',
 			notYet: 'connecting',
 		});
 	});
 
 	test('入力できるのはライブだけ。ターミナルを残すのは配信の状態だけ', () => {
-		const all = ['connecting', 'live', 'view', 'down', 'retry', 'closed', 'off', 'deny', 'not-running', 'rex-too-old', 'pc-too-old'] as const;
+		const all = ['connecting', 'live', 'view', 'down', 'retry', 'closed', 'off', 'deny', 'not-running', 'rex-too-old', 'rex-error', 'pc-too-old'] as const;
 		expect({
 			send: all.filter(rexCanSend),
 			terminal: all.filter(rexShowsTerminal),
@@ -156,7 +160,7 @@ describe('rexPaneState', () => {
 		}).toEqual({
 			send: ['live'],
 			terminal: ['connecting', 'live', 'view', 'down', 'retry'],
-			notices: ['closed', 'off', 'deny', 'not-running', 'rex-too-old', 'pc-too-old'],
+			notices: ['closed', 'off', 'deny', 'not-running', 'rex-too-old', 'rex-error', 'pc-too-old'],
 		});
 	});
 });

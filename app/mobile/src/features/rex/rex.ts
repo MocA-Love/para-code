@@ -47,7 +47,7 @@ export interface RexHost {
 export type RexAccess = 'none' | 'view' | 'input';
 
 /** PC から見た Rex のサーバーの様子。 */
-export type RexServerStatus = 'running' | 'not-found' | 'too-old' | 'unknown';
+export type RexServerStatus = 'running' | 'not-found' | 'too-old' | 'error';
 
 /** PC が知らせる Rex 連携の様子と一覧。 */
 export interface RexState {
@@ -86,8 +86,11 @@ export interface RexSessionBlock {
  */
 export type RexSectionModel =
 	| { readonly kind: 'hidden' }
-	| { readonly kind: 'notice'; readonly notice: 'not-running' | 'too-old' | 'empty'; readonly hostLabel: string }
+	| { readonly kind: 'notice'; readonly notice: RexSectionNotice; readonly hostLabel: string }
 	| { readonly kind: 'list'; readonly hostLabel: string; readonly total: number; readonly blocks: readonly RexSessionBlock[] };
+
+/** 節の中の 1 行の案内の種類。 */
+export type RexSectionNotice = 'not-running' | 'too-old' | 'error' | 'empty';
 
 /** 節の開閉の鍵（PC の画面の段の開閉と同じ保存先。スペースの鍵 `space:…` と重ならない）。 */
 export const REX_SECTION_KEY = 'rex';
@@ -152,8 +155,8 @@ export function buildRexSection(state: RexState | undefined, query: string): Rex
 	const host = state.hosts[0];
 	const hostLabel = rexHostLabel(host);
 	const needle = query.trim().toLocaleLowerCase();
-	if (state.server === 'not-found' || state.server === 'too-old') {
-		return needle.length > 0 ? { kind: 'hidden' } : { kind: 'notice', notice: state.server === 'too-old' ? 'too-old' : 'not-running', hostLabel };
+	if (state.server !== 'running') {
+		return needle.length > 0 ? { kind: 'hidden' } : { kind: 'notice', notice: state.server === 'too-old' ? 'too-old' : state.server === 'error' ? 'error' : 'not-running', hostLabel };
 	}
 	const blocks: RexSessionBlock[] = [];
 	for (const candidate of state.hosts) {
@@ -226,6 +229,7 @@ export type RexRelayStatus = 'online' | 'connecting' | 'offline';
  *  - `deny`: この端末は未許可
  *  - `not-running`: Rex が動いていない
  *  - `rex-too-old`: Rex の版が古い
+ *  - `rex-error`: Rex に問い合わせられなかった（そのほかの失敗）
  *  - `pc-too-old`: PC が Rex 連携に対応していない
  */
 export type RexPaneState =
@@ -239,6 +243,7 @@ export type RexPaneState =
 	| 'deny'
 	| 'not-running'
 	| 'rex-too-old'
+	| 'rex-error'
 	| 'pc-too-old';
 
 export interface RexPaneStateInput {
@@ -272,6 +277,9 @@ export function rexPaneState(input: RexPaneStateInput): RexPaneState {
 		}
 		if (state.server === 'too-old') {
 			return 'rex-too-old';
+		}
+		if (state.server === 'error') {
+			return 'rex-error';
 		}
 	}
 	if (input.relay === 'offline') {
@@ -323,6 +331,8 @@ export function rexNoticeFor(state: RexPaneState, pcName: string): RexNotice | u
 			return { title: 'Rex が起動していません', body: `${pcName} で Rex を起動すると、ここに一覧が出ます。Para Code から Rex を起動することはしません。` };
 		case 'rex-too-old':
 			return { title: 'Rex を更新してください', body: `${pcName} の Rex の版では、画面の配信に使う機能がありません。Rex を最新にすると使えるようになります。` };
+		case 'rex-error':
+			return { title: 'Rex に問い合わせられませんでした', body: `${pcName} の Para Code から Rex に届きませんでした。少し待ってから、もう一度確かめてください。` };
 		case 'pc-too-old':
 			return { title: `${pcName} の Para Code を更新してください`, body: 'Rex 連携には新しい Para Code が要ります。PC で更新すると使えるようになります。' };
 		default:
@@ -331,10 +341,11 @@ export function rexNoticeFor(state: RexPaneState, pcName: string): RexNotice | u
 }
 
 /** 節の中の 1 行の案内の文言。 */
-export function rexSectionNoticeText(notice: 'not-running' | 'too-old' | 'empty'): string {
+export function rexSectionNoticeText(notice: RexSectionNotice): string {
 	switch (notice) {
 		case 'not-running': return 'Rex が動いていません';
 		case 'too-old': return 'Rex の版が古いため開けません';
+		case 'error': return 'Rex に問い合わせられませんでした';
 		case 'empty': return 'Rex のペインはありません';
 	}
 }
