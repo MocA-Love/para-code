@@ -300,7 +300,8 @@ export function voiceResetLabel(resetAt: number | null): string | undefined {
 
 /** クレジットの書き方（PC の画面と同じく小数 2 桁）。 */
 export function formatCredits(value: number): string {
-	return value.toFixed(2);
+	// 隣の残高（toLocaleString）と桁の区切りをそろえる
+	return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** 通知と音声の「読み上げの使用量」の行の補足（例: `ElevenLabs 残り 38,460 文字・Aivis 残高 1,000`）。 */

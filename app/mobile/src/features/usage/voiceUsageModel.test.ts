@@ -9,6 +9,7 @@ vi.mock('../../hooks/useAppIsActive.js', () => ({ useAppIsActive: () => true }))
 import type { UsageEntry } from './usageAggregate.js';
 import { parseUsageRecord } from './usageCache.js';
 import {
+	formatCredits,
 	aivisPeriodView,
 	carryVoiceUsage,
 	elevenLabsPeriodView,
@@ -182,5 +183,11 @@ describe('parseVoiceUsageResult', () => {
 	it('PC のゴールデン（voice-usage.json）を何も落とさずに読む（PC とアプリの形の一致）', () => {
 		const golden = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../protocol/test/golden/voice-usage.json', import.meta.url)), 'utf8')) as { current: unknown; failed: unknown };
 		expect([parseVoiceUsageResult(golden.current), parseVoiceUsageResult(golden.failed)]).toEqual([golden.current, golden.failed]);
+	});
+});
+
+describe('formatCredits', () => {
+	it('小数2桁で、3桁ごとにカンマを入れる', () => {
+		expect([formatCredits(0), formatCredits(12.5), formatCredits(12345.678)]).toEqual(['0.00', '12.50', '12,345.68']);
 	});
 });

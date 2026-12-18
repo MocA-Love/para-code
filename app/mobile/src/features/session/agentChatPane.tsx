@@ -371,6 +371,7 @@ export function AgentChatPane({ terminal, latest, active, bottomInset }: {
 			readOnly={approval.readOnly === true}
 			expired={approval.expired === true}
 			refreshing={refreshing}
+			agent={chat?.agent}
 		/>
 	) : approvalUnavailable ? (
 		<Notice title="PC で内容を確認してください" body="許可の内容を取得できていないため、ここからは回答できません" />

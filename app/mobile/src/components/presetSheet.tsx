@@ -223,7 +223,7 @@ function PresetRow({ preset, first, onPress }: { preset: PresetDef; first: boole
 					<Text style={styles.rowTitle} numberOfLines={1}>{preset.name}</Text>
 					{preset.qualifier ? <Text style={[styles.tag, styles.tagQualifier]} numberOfLines={1}>{preset.qualifier}</Text> : null}
 					<Text style={styles.tag}>{preset.source === 'workspace' ? 'リポジトリ' : 'ユーザー'}</Text>
-					{count > 1 ? <Text style={[styles.tag, styles.tagCount]}>{count} 端末</Text> : null}
+					{count > 1 ? <Text style={[styles.tag, styles.tagCount]}>{count} ターミナル</Text> : null}
 				</View>
 				<Text style={styles.rowCommand} numberOfLines={1}>{preset.description ?? presetCommandSummary(preset)}</Text>
 			</View>

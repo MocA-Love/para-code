@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
 	contextBreakdownDisplay,
 	contextCategoryLines,
@@ -19,6 +19,8 @@ import { useAppStore } from '../../appState.js';
 import { pcRequestErrorText } from '../../pcRequestErrorText.js';
 import { formatRelativeTime } from '../../time.js';
 import { colors, radius, space, type } from '../../theme.js';
+import { haptic } from '../../haptics.js';
+import { Button, useThemeColors } from '../../ui/index.js';
 import { monitorStyles } from './monitorDrawer.js';
 
 /** PC の内訳の要求を待つ上限（PC は保存したものを読むだけなので短くてよい）。 */
@@ -48,6 +50,8 @@ export function ContextBreakdownView({ terminalKey, refreshKey }: { terminalKey:
 	const requestAgentReply = useAppStore(state => state.requestAgentReply);
 	const [fetchState, setFetchState] = useState<ContextFetchState>({ kind: 'loading', terminalKey });
 	const [loaded, setLoaded] = useState<ContextLoadedState | undefined>(undefined);
+	// 「再試行」で増やして聞き直す（シートを閉じて開き直さなくてよいように）
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		if (terminalKey === undefined) {
 			setFetchState({ kind: 'failed', terminalKey, message: '内訳を取得できません' });
@@ -77,11 +81,16 @@ export function ContextBreakdownView({ terminalKey, refreshKey }: { terminalKey:
 		return () => {
 			cancelled = true;
 		};
-	}, [terminalKey, refreshKey, requestAgentReply]);
+	}, [terminalKey, refreshKey, requestAgentReply, attempt]);
 
 	const display = contextBreakdownDisplay(terminalKey, fetchState, loaded);
 	if (display.kind === 'reason') {
-		return <Text style={[monitorStyles.caption, styles.reason]}>{display.message}</Text>;
+		return (
+			<View style={styles.reasonBox}>
+				<Text style={monitorStyles.caption}>{display.message}</Text>
+				{terminalKey !== undefined ? <Button label="再試行" variant="secondary" size="sm" onPress={() => setAttempt(count => count + 1)} style={styles.retryButton} /> : null}
+			</View>
+		);
 	}
 	if (display.kind === 'spinner') {
 		return (
@@ -146,10 +155,14 @@ export function ContextBreakdownView({ terminalKey, refreshKey }: { terminalKey:
 }
 
 function RowsSection({ title, rows, section }: { title: string; rows: readonly ContextRow[]; section: 'memory' | 'mcp' | 'agent' | 'skill' }) {
+	// 「ほか N 件」を押すと全部を出す（もう一度押すと畳む）。hooks は早期 return より前に呼ぶ（件数が 0 と 1 以上を行き来しても数が変わらないように）
+	const [expanded, setExpanded] = useState(false);
+	const theme = useThemeColors();
 	if (rows.length === 0) {
 		return null;
 	}
-	const { shown, rest } = shownRows(rows);
+	const { shown: head, rest } = shownRows(rows);
+	const shown = expanded ? rows : head;
 	return (
 		<>
 			<Text style={monitorStyles.section}>{title}</Text>
@@ -161,9 +174,14 @@ function RowsSection({ title, rows, section }: { title: string; rows: readonly C
 					</View>
 				))}
 				{rest > 0 ? (
-					<View style={[styles.row, monitorStyles.rowDivider]}>
-						<Text style={[styles.rowLabel, styles.dim]}>{`ほか ${rest} 件`}</Text>
-					</View>
+					<Pressable
+						style={[styles.row, monitorStyles.rowDivider]}
+						onPress={() => { haptic('move'); setExpanded(value => !value); }}
+						accessibilityRole="button"
+						accessibilityState={{ expanded }}
+					>
+						<Text style={[styles.rowLabel, { color: theme.accent }]}>{expanded ? '畳む' : `ほか ${rest} 件を表示`}</Text>
+					</Pressable>
 				) : null}
 			</View>
 		</>
@@ -175,8 +193,12 @@ const styles = StyleSheet.create({
 		paddingVertical: space.xl,
 		alignItems: 'center',
 	},
-	reason: {
+	reasonBox: {
 		paddingTop: space.md,
+		gap: space.sm,
+	},
+	retryButton: {
+		alignSelf: 'flex-start',
 	},
 	head: {
 		flexDirection: 'row',

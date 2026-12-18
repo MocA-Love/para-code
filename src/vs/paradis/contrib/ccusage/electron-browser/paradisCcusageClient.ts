@@ -133,11 +133,12 @@ export function paradisCcusageLocalTimeZone(): string | undefined {
 
 /**
  * ccusage の "-Users-example-projects-para-code" 形式のプロジェクト表記から表示名を作る。
- * パス区切りが '-' に潰されていて復元不能なため、ホームディレクトリ相当の前置きを
- * ヒューリスティックに取り除くだけに留める(元表記はツールチップで参照可能にする)。
+ * パス区切りが '-' に潰されていて復元不能なため、ホームディレクトリ相当と外付けのボリューム
+ * （"-Volumes-<名前>-"）の前置きをヒューリスティックに取り除くだけに留める(元表記はツールチップで参照可能にする)。
+ * モバイルの `app/mobile/src/features/settings/usageCostModel.ts` の `projectDisplayName` も同じ規則なので、変えるときは両方を直す。
  */
 export function paradisCcusageProjectDisplayName(rawName: string): string {
-	let name = rawName.replace(/^-(?:Users|home)-[^-]+-/, '');
+	let name = rawName.replace(/^-(?:Users|home)-[^-]+-/, '').replace(/^-Volumes-[^-]+-/, '');
 	name = name.replace(/^(?:github|projects|repos|src|dev|work)-/, '');
 	return name.length > 0 ? name : rawName;
 }

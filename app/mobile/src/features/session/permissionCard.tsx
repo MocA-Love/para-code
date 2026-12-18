@@ -5,7 +5,8 @@ import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle } fro
 import { ShieldQuestion, TriangleAlert } from 'lucide-react-native';
 import { PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT, type IParadisAgentApprovalRequest, type ParadisAgentApprovalSuggestionScope } from '../../../../../src/vs/paradis/contrib/mobileRelay/common/paradisAgentApprovalRequest.js';
 import { isSubmissionLocked } from '../../components/answerSubmission.js';
-import { approvalButtonLayout, APPROVAL_DETAIL_LINES } from '../../components/approvalCardBehavior.js';
+import { approvalButtonLayout, approvalCheckOnPcHint, APPROVAL_DETAIL_LINES } from '../../components/approvalCardBehavior.js';
+import { RefreshingNote } from '../../components/refreshingNote.js';
 import { hitSlopToMinimum } from '../../components/hitSlop.js';
 import type { QuestionFreeTextRequest } from '../../components/questionCard.js';
 import { approvalButtons, approvalDangers, approvalMeasureCopy, approvalEditDiff, approvalHeading, approvalLineCount, approvalSender, approvalUrlParts, type ApprovalButton, type ApprovalDiffLine } from '../../approvalDetail.js';
@@ -50,7 +51,7 @@ const DENY_WITH_MESSAGE_ID = 'deny-with-message';
  * ボタンは許可を左（縦に積むときは上）に置き、「以後は確認しない」は足されるルールを添えた 2 番手、拒否は「拒否」1 つ。
  * iPad の広い幅（カードの実際の幅で決める）では、コマンドを左、説明・札・警告を右に並べる（ツリーの形は変えない）。
  */
-export function PermissionCard({ interactionId, onApprove, title, detail, choices, screenLabels, request, warning, suggestions, suggestionScope, onDenyWithMessage, onRequestDenyMessage, denyMessageActive, answerOnPc, readOnly, expired, refreshing }: {
+export function PermissionCard({ interactionId, onApprove, title, detail, choices, screenLabels, request, warning, suggestions, suggestionScope, onDenyWithMessage, onRequestDenyMessage, denyMessageActive, answerOnPc, readOnly, expired, refreshing, agent }: {
 	interactionId: string;
 	onApprove: (interactionId: string, choice: string) => Promise<AgentMessageSendResult>;
 	title?: string;
@@ -78,6 +79,8 @@ export function PermissionCard({ interactionId, onApprove, title, detail, choice
 	/** 答えを待つのが終わった（PC の `expired`。選択肢は空）。「時間切れ」と出し、端末で答えてもらう。 */
 	expired?: boolean;
 	refreshing: boolean;
+	/** 承認を出したエージェントの種類（選択肢が無いときの案内に名前を出す）。 */
+	agent?: string | undefined;
 }) {
 	const submission = useAnswerSubmission(interactionId);
 	const theme = useThemeColors();
@@ -150,7 +153,7 @@ export function PermissionCard({ interactionId, onApprove, title, detail, choice
 				<Icon icon={ShieldQuestion} size={headIconSize} color={theme.accent} />
 				<Text style={cardStyles.title}>{heading}</Text>
 			</View>
-			{readOnly === true ? <View style={styles.chips}><Text style={cardStyles.chip}>読むだけ</Text></View> : null}
+			{readOnly === true ? <View style={styles.chips}><Text style={cardStyles.chip}>読み取り専用</Text></View> : null}
 			{sender !== undefined ? (
 				<Text style={styles.from}>送り元: <Text style={styles.fromName}>{sender.name}</Text>（{sender.role}）</Text>
 			) : null}
@@ -226,8 +229,8 @@ export function PermissionCard({ interactionId, onApprove, title, detail, choice
 				</View>
 			) : null}
 			{error !== undefined ? <Text style={cardStyles.error}>{error}</Text> : null}
-			{refreshing ? <Text style={cardStyles.hint}>最新の内容を取得しています。届くまで回答できません</Text> : null}
-			{!locked && expired !== true ? <Text style={cardStyles.hint}>{effectiveChoices.length > 0 ? 'PC 側で回答した場合も自動的に閉じます' : 'PC の Codex の画面で承認内容を確認してください'}</Text> : null}
+			{refreshing ? <RefreshingNote textStyle={cardStyles.hint} /> : null}
+			{!locked && expired !== true ? <Text style={cardStyles.hint}>{effectiveChoices.length > 0 ? 'PC 側で回答した場合も自動的に閉じます' : approvalCheckOnPcHint(agent)}</Text> : null}
 			<BottomDrawer visible={fullOpen} onClose={() => setFullOpen(false)} accessibilityLabel="確認の内容">
 				<DrawerTitle title={heading} />
 				<ApprovalFull request={request} detail={detail} />

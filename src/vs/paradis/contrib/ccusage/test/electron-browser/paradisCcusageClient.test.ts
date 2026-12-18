@@ -48,19 +48,23 @@ suite('ParadisCcusageClient', () => {
 		assert.strictEqual(paradisCcusageDateArg(new Date(2026, 10, 29, 0, 0, 1)), '20261129');
 	});
 
-	test('reduces encoded home and repository prefixes without damaging plain project names', () => {
+	test('reduces encoded home, external volume and repository prefixes without damaging plain project names', () => {
 		assert.deepStrictEqual([
 			paradisCcusageProjectDisplayName('-Users-user-github-para-code'),
 			paradisCcusageProjectDisplayName('-home-example-projects-sample-project'),
 			paradisCcusageProjectDisplayName('-Users-user-work-api'),
 			paradisCcusageProjectDisplayName('plain-project'),
 			paradisCcusageProjectDisplayName('-Users-user-github-'),
+			paradisCcusageProjectDisplayName('-Volumes-SSD-github-sample-project-2'),
+			paradisCcusageProjectDisplayName('-Volumes-Data-work-api'),
 		], [
 			'para-code',
 			'sample-project',
 			'api',
 			'plain-project',
 			'-Users-user-github-',
+			'sample-project-2',
+			'api',
 		]);
 	});
 

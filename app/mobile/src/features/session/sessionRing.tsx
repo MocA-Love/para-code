@@ -199,7 +199,7 @@ function SessionSection({ status, working, now, open, onNavigate, onOpenContext 
 	return (
 		<View style={monitorStyles.group}>
 			<SheetRow label={cacheRowLabel(status)} value={cacheTimeValue(cacheTimeState(status, now, working))} />
-			<SheetRow divider label="hit / miss" value={hitMissValue(status)} />
+			<SheetRow divider label="ヒット率" value={hitMissValue(status)} />
 			<SheetRow divider label="コンテキスト" value={contextValue(status)} onPress={onOpenContext} pressHint="内訳を開きます" />
 			<SheetRow divider label="プルリクエスト" value={pr} onPress={openPullRequest} pressHint="ソース管理を開きます" />
 		</View>
@@ -230,7 +230,7 @@ function RunningSection({ terminalKey, monitors, shells, shellsAccess, tab, onTa
 			{both ? (
 				<SegmentSwitch
 					value={shownTab}
-					options={[{ value: 'shells', label: `シェル ${shells?.length ?? 0}` }, { value: 'monitors', label: `Monitor ${monitors?.length ?? 0}` }]}
+					options={[{ value: 'shells', label: `シェル ${shells?.length ?? 0}` }, { value: 'monitors', label: `モニター ${monitors?.length ?? 0}` }]}
 					onChange={onTab}
 				/>
 			) : null}

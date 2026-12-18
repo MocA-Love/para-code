@@ -85,6 +85,12 @@ const RANGE_OPTIONS: readonly { value: SystemUsageRange; label: string }[] = [
 const LEGACY_UNSUPPORTED: readonly SystemUsageMetric[] = ['diskIo', 'network', 'swap'];
 
 type AxisKey = 'process' | 'scope' | 'volume';
+/** プロセス・スペースの内訳の並べ方（CPU とメモリを両方縦に並べると最大 24 行になるので、どちらか一方を出す）。 */
+type SortKey = 'cpu' | 'memory';
+const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
+	{ value: 'cpu', label: 'CPU 順' },
+	{ value: 'memory', label: 'メモリ順' },
+];
 const AXIS_OPTIONS: readonly { value: AxisKey; label: string }[] = [
 	{ value: 'process', label: 'プロセス' },
 	{ value: 'scope', label: 'スペース' },
@@ -225,6 +231,7 @@ function SystemDetailView() {
 	const [pullRefreshing, setPullRefreshing] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [axis, setAxis] = useState<AxisKey>('process');
+	const [sortKey, setSortKey] = useState<SortKey>('cpu');
 	const [spaceDisk, setSpaceDisk] = useState<SpaceDiskResult | undefined>();
 	const [spaceLoading, setSpaceLoading] = useState(false);
 	const [spaceError, setSpaceError] = useState<string | undefined>();
@@ -478,7 +485,7 @@ function SystemDetailView() {
 					)}
 				/>
 				{spaceError !== undefined ? <DetailMessage tone="error">{spaceError}</DetailMessage> : null}
-				{spaceDisk === undefined && spaceLoading ? <DetailCard><DetailEmptyLine>スペースごとの容量を数えています…</DetailEmptyLine></DetailCard> : null}
+				{spaceDisk === undefined && spaceLoading ? <DetailCard><DetailEmptyLine>スペースごとの容量を計測しています…</DetailEmptyLine></DetailCard> : null}
 				{spaceDisk === undefined && !spaceLoading && spaceError === undefined ? (
 					<DetailCard>
 						{/* 未接続を「PC がまだ数えていない」と書くと、PC 側の都合に見えて誤解される */}
@@ -603,7 +610,7 @@ function SystemDetailView() {
 									</View>
 								))}
 							</View>
-							{legacy ? <DetailMessage tone="note">接続先の Para Code を更新すると、CPU・メモリなどの推移とディスク I/O・帯域・スワップも出ます。いまは今の値だけです。</DetailMessage> : null}
+							{legacy ? <DetailMessage tone="note">接続先の Para Code を更新すると、CPU・メモリなどの推移とディスク I/O・帯域・スワップも出ます。現在の値だけを表示しています。</DetailMessage> : null}
 						</>
 					) : null}
 					{/* 履歴のグラフが出ているときは消すだけにする（木の形は変えない） */}
@@ -657,8 +664,13 @@ function SystemDetailView() {
 						</>
 					) : (
 						<>
-							{renderMetric('CPU の使用率順', cpuRows, 'cpu', maxCpu)}
-							{renderMetric('メモリの使用量順', memoryRows, 'memory', maxMemory)}
+							<View style={styles.sortChips}>
+								<ChoiceChips options={SORT_OPTIONS} selected={sortKey} onSelect={setSortKey} />
+							</View>
+							{/* 並べ方で中身だけを差し替える（木の形は変えない） */}
+							{sortKey === 'cpu'
+								? renderMetric('CPU の使用率順', cpuRows, 'cpu', maxCpu)
+								: renderMetric('メモリの使用量順', memoryRows, 'memory', maxMemory)}
 						</>
 					)}
 
@@ -680,6 +692,9 @@ const styles = StyleSheet.create({
 	},
 	hidden: {
 		display: 'none',
+	},
+	sortChips: {
+		marginTop: space.sm,
 	},
 	chartItemFull: {
 		width: '100%',

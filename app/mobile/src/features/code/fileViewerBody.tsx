@@ -182,18 +182,14 @@ export function MobileOfficeWebView({ path, kind, html, javaScriptEnabled, viewS
 		applyEffects(transition.effects);
 	};
 
-	const openExternally = () => {
-		const uri = /^[a-z][a-z\d+.-]*:/i.test(path) ? path : `file://${path}`;
-		void Linking.openURL(uri).catch(() => paraAlert.alert('ファイルを開けませんでした', path));
-	};
-
 	if (finalError) {
 		return (
 			<View style={styles.recoveryBox}>
-				<Text style={styles.dim}>Office ファイルの表示結果が空でした。</Text>
+				{/* 「既定のアプリで開く」は置かない。手元にあるのは PC が作った HTML だけで、ファイルそのもの（PC の相対パス）は
+				    この端末では開けない（以前は file:// で開こうとして必ず失敗していた。0.12.43 FG-05） */}
+				<Text style={styles.dim}>Office ファイルの表示結果が空でした。もう一度読み込むか、PC で開いてください。</Text>
 				<View style={styles.recoveryActions}>
 					<Button variant="secondary" size="sm" label="再試行" onPress={retry} />
-					<Button variant="secondary" size="sm" label="既定のアプリで開く" onPress={openExternally} />
 				</View>
 			</View>
 		);
@@ -238,7 +234,7 @@ export function MobileOfficeWebView({ path, kind, html, javaScriptEnabled, viewS
 }
 
 
-export function FileViewerBody({ path, kind, mode, content, focusLine, onSelectSheet, find, pathLinks }: {
+export function FileViewerBody({ path, kind, mode, content, focusLine, onSelectSheet, find, pathLinks, bottomInset }: {
 	path: string;
 	kind: ViewerKind;
 	mode: ViewerMode;
@@ -255,6 +251,8 @@ export function FileViewerBody({ path, kind, mode, content, focusLine, onSelectS
 	 * Markdown はスクリプトを有効にしている（`find` を渡した）ときだけ効く。
 	 */
 	pathLinks?: ViewerPathLinkSpace;
+	/** 下端の余白（画面の下端に接するとき、ページの帯をホームインジケーターに重ねないように）。 */
+	bottomInset?: number;
 }) {
 	const name = path.split('/').pop() ?? path;
 	const officeKind = kind === 'spreadsheet' || kind === 'docx';
@@ -471,7 +469,7 @@ export function FileViewerBody({ path, kind, mode, content, focusLine, onSelectS
 			) : null}
 			{view}
 			{codeView && totalLines > CODE_LINE_WINDOW ? (
-				<View style={styles.pageBar}>
+				<View style={[styles.pageBar, bottomInset !== undefined && bottomInset > 0 ? { paddingBottom: space.sm + bottomInset } : null]}>
 					<Button variant="secondary" size="sm" label="前へ" disabled={pageStart === 0} onPress={() => setPage({ key: pageKey, start: Math.max(0, pageStart - CODE_LINE_WINDOW) })} />
 					<Text style={styles.pageText} numberOfLines={1}>{`${(pageStart + 1).toLocaleString()}〜${Math.min(pageStart + CODE_LINE_WINDOW, totalLines).toLocaleString()} 行目 / 全 ${totalLines.toLocaleString()} 行`}</Text>
 					<Button variant="secondary" size="sm" label="続きを表示" disabled={pageStart + CODE_LINE_WINDOW >= totalLines} onPress={() => setPage({ key: pageKey, start: pageStart + CODE_LINE_WINDOW })} />

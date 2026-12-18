@@ -38,6 +38,7 @@ import { BookmarkLeading, BrowserBookmarkBar } from '../features/browser/browser
 import { BrowserListOverlay, type BrowserListItem, type BrowserPopoverAnchor } from '../features/browser/browserListOverlay.js';
 import { useBrowserAddressMode, useBrowserFullscreen } from '../features/browser/browserFullscreenStore.js';
 import { useBrowserBookmarks } from '../features/browser/useBrowserBookmarks.js';
+import { hitSlopToMinimum } from './hitSlop.js';
 
 /** RTCView（react-native-webrtc）。未リンクのビルドでは undefined（JPEGミラーのみ）。 */
 const RTCViewComponent = getRtcView() as ComponentType<{
@@ -59,6 +60,8 @@ interface BrowserTarget {
 
 /** WebRTC の経路を調べ直す間隔（ICE の再選択で変わるため）。 */
 const ROUTE_POLL_MS = 5_000;
+/** キーボードの控えのボタンの見た目の大きさ（当たり判定は hitSlop で 44pt に広げる）。 */
+const FAB_SIZE = 40;
 
 /**
  * ブラウザパネル（セッションのブラウザのタブの本体。案A、`mobile-browser-ux-mock.html`）。
@@ -815,7 +818,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 					{cursorOverlay}
 				</View>
 			) : (
-				<View style={styles.center}><ActivityIndicator /><Text style={styles.dim}>フレームを待っています…</Text></View>
+				<View style={styles.center}><ActivityIndicator /><Text style={styles.dim}>画面を読み込んでいます…</Text></View>
 			)}
 		</ScrollView>
 	);
@@ -879,7 +882,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 						{targets !== undefined && targets.length === 0 ? (
 							<>
 								<Text style={styles.emptyTitle}>{scoped ? 'このスペースにページがありません' : 'ミラーできるページがありません'}</Text>
-								<Text style={styles.dim}>{scoped ? 'PC の Para Code で、このスペースにブラウザのページを開くと、ここに写ります。' : 'PC の para-browser でページを開いてください。'}</Text>
+								<Text style={styles.dim}>{scoped ? 'PC の Para Code で、このスペースにブラウザのページを開くと、ここに写ります。' : 'PC の Para Code の内蔵ブラウザでページを開いてください。'}</Text>
 							</>
 						) : null}
 						{targets !== undefined ? (
@@ -917,6 +920,8 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 						disabled={!live}
 						style={({ pressed }) => [styles.glass, styles.fab, { right: (phoneFullscreen ? rawInsets.right : 0) + 12, bottom: (phoneFullscreen ? rawInsets.bottom : 0) + 12 }, pressed && styles.capsulePressed, !live && styles.disabled]}
 						onPress={() => { haptic('move'); dispatchKeyboard({ kind: 'open' }); }}
+						// 見た目は 40pt のまま、当たり判定を 44pt に広げる
+						hitSlop={hitSlopToMinimum(FAB_SIZE, FAB_SIZE)}
 						accessibilityRole="button"
 						accessibilityLabel="ページに文字を入力"
 					>
@@ -1006,7 +1011,7 @@ const styles = StyleSheet.create({
 	capsulePressed: { backgroundColor: colors.raised },
 	badge: { borderRadius: radius.pill, paddingVertical: 4, paddingHorizontal: 9, gap: 5, maxWidth: 220 },
 	badgeText: { flexShrink: 1, color: colors.text, fontSize: type.caption },
-	fab: { width: 40, height: 40, borderRadius: radius.pill, justifyContent: 'center' },
+	fab: { width: FAB_SIZE, height: FAB_SIZE, borderRadius: radius.pill, justifyContent: 'center' },
 	folderBack: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: 12 },
 	folderBackText: { fontSize: type.body },
 	routeInfo: { alignItems: 'center', gap: 8, paddingTop: 4, ...squircle },

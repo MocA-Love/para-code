@@ -296,7 +296,7 @@ export function ReviewFooter({ reviewed, changed, canOpen, canMove, bottomInset,
 				accessibilityLabel={reviewed ? '確認済み（押すと未確認に戻す）' : changed ? '変更後の中身を確認済みにする' : '確認済みにする'}
 			>
 				<Icon icon={Check} size={iconSize.md} color={reviewed ? colors.green : theme.onPrimary} strokeWidth={2.4} />
-				<Text style={[styles.markText, { color: theme.onPrimary }, reviewed ? styles.markTextDone : undefined]}>{reviewed ? '確認済み' : changed ? 'もう一度確認済みにする' : '確認済みにする'}</Text>
+				<Text style={[styles.markText, { color: theme.onPrimary }, reviewed ? styles.markTextDone : undefined]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{reviewed ? '確認済み' : changed ? '再確認済みにする' : '確認済みにする'}</Text>
 			</Pressable>
 			<Pressable
 				onPress={() => { haptic('tick'); onNext(); }}

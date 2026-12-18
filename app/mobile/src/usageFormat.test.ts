@@ -6,7 +6,7 @@ import { describe, expect, test, vi } from 'vitest';
 // react-native（Flow構文で vitest が読めない）を引かないようにフックの読み込み先だけ差し替える。
 vi.mock('./hooks/useAppIsActive.js', () => ({ useAppIsActive: () => true }));
 import {
-	dayCost, formatLimitCountdown, localDateKey, pickRateLimitAccount, resourceLevelColor, staleValueLabel,
+	dayCost, formatLimitCountdown, localDateKey, pickRateLimitAccount, resourceLevelColor, resourcePercentColor, staleValueLabel,
 	todayCost, updatedAtLabel, usedRatio,
 } from './usageFormat.js';
 import { colors } from './theme.js';
@@ -103,5 +103,14 @@ describe('usedRatio / resourceLevelColor', () => {
 		expect(resourceLevelColor('normal')).toBe(colors.green);
 		expect(resourceLevelColor('normal')).not.toBe(resourceLevelColor('warn'));
 		expect(resourceLevelColor('critical')).toBe(colors.red);
+	});
+});
+
+describe('resourcePercentColor', () => {
+	test('CPU・メモリ・SSD はシステムの画面と同じしきい値で色を決める（65% はどれも緑）', () => {
+		expect([
+			resourcePercentColor('cpu', 65), resourcePercentColor('memory', 65), resourcePercentColor('disk', 65),
+			resourcePercentColor('memory', 80), resourcePercentColor('disk', 97), resourcePercentColor('cpu', undefined),
+		]).toEqual([colors.green, colors.green, colors.green, colors.yellow, colors.red, undefined]);
 	});
 });

@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../appState.js';
+import { routes } from '../routes.js';
 import { pinKeyForTerminal } from '../store.js';
 import { BottomSheet, useSheetCloseThen } from './bottomSheet.js';
 import { AgentBadge } from './agentRow.js';
@@ -333,7 +334,14 @@ export function AgentInfoSheet({ visible, onClose, terminalKey, title, agentStat
 									<Pressable
 										hitSlop={8}
 										disabled={noteBusy || noteLoading}
-										onPress={() => { hapticSelection(); closeThen(() => router.push({ pathname: '/space-note', params: { ws: ws.id } })); }}
+										onPress={() => {
+											hapticSelection();
+											// 旧 `/space-note` は無くなった。いまのメモの画面へ進む（0.12.43）
+											const pcId = useAppStore.getState().activePcId;
+											if (pcId !== undefined) {
+												closeThen(() => router.push(routes.note(pcId, ws.id)));
+											}
+										}}
 										accessibilityRole="button"
 										accessibilityLabel="メモを全文で開く"
 									>
@@ -427,15 +435,12 @@ export function AgentInfoSheet({ visible, onClose, terminalKey, title, agentStat
 										setSelectedWs(ws.id);
 									}
 									setSelectedTerminalKey(terminalKey);
-									// スタック画面から navigate するとタブ群がもう1枚積まれるので、畳んで既存の (tabs) へ戻す
-									// （会話画面のリンク行と同じ作法）。
-									closeThen(() => {
-										if (router.canDismiss()) {
-											router.dismissTo('/terminal');
-											return;
-										}
-										router.navigate('/terminal');
-									});
+									// 旧 `/terminal`（タブ）は無くなった。いまのセッションの画面をこのターミナルのタブで開く（0.12.43）
+									const pcId = useAppStore.getState().activePcId;
+									if (pcId === undefined || ws === undefined) {
+										return;
+									}
+									closeThen(() => router.push(routes.session(pcId, ws.id, { tab: { kind: 'terminal', terminalKey } })));
 								}}
 							/>
 							<ActionButton

@@ -4,11 +4,12 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronRight, ChevronUp, RotateCcw } from 'lucide-react-native';
 import { ProviderLogo } from '../../components/providerLogo.js';
+import { hitSlopToMinimum } from '../../components/hitSlop.js';
 import { haptic } from '../../haptics.js';
 import type { ClaudeResetGrant, RateLimitAccount, RateLimitProvider, RateLimitProviderSnapshot, RateLimitResetCredits } from '../../store.js';
 import { alpha, colors, radius, space, type } from '../../theme.js';
 import { Icon, Meter, MeterRow, iconSize, useThemeColors, type LucideIcon } from '../../ui/index.js';
-import { accountHint, accountName, accountWindows, type AccountNumbers, claudeResetGrantRows, claudeResetGrantsSummary, hasPreviousValue, previousWindows, providerEmptyMessage, resetCreditRows, resetCreditsSummary, resetInLabel, WINDOW_RESET_UNKNOWN_LABEL } from './usageSummary.js';
+import { accountHint, accountName, accountWindows, type AccountNumbers, claudeResetGrantRows, claudeResetGrantsSummary, hasPreviousValue, previousWindows, providerEmptyMessage, resetCreditRows, resetCreditsSummary, resetRemainingLabel, WINDOW_RESET_UNKNOWN_LABEL } from './usageSummary.js';
 import { isWindowExpired, windowPercent } from '../usage/usageAggregate.js';
 
 /**
@@ -269,7 +270,7 @@ export function AccountRow({ account, now, remoteHost, extra, dimmed = false, ex
 										label={item.label}
 										// リセット時刻を過ぎた枠（オフラインの PC の最後の値・控えている間の前の値など）は、取り直すまで使用率を出さない。
 										percent={windowPercent(item.window, now)}
-										reset={isWindowExpired(item.window, now) ? WINDOW_RESET_UNKNOWN_LABEL : resetInLabel(item.window.resetsAt, now)}
+										reset={isWindowExpired(item.window, now) ? WINDOW_RESET_UNKNOWN_LABEL : resetRemainingLabel(item.window.resetsAt, now)}
 									/>
 								))}
 								{pair.length < metersPerRow ? <View style={styles.meterSpacer} /> : null}
@@ -333,6 +334,8 @@ function ResetLine({ summary, rows, defaultOpen }: { summary: { text: string; li
 			<Pressable
 				disabled={!summary.listable}
 				onPress={() => { haptic('tick'); setChosen(!open); }}
+				// 見た目の高さ 22 のまま、押せる範囲は 44 に広げる
+				hitSlop={hitSlopToMinimum(RESET_LINE_HEIGHT)}
 				style={({ pressed }) => [styles.resetLine, pressed ? styles.pressed : undefined]}
 				accessibilityRole={summary.listable ? 'button' : 'text'}
 				accessibilityState={summary.listable ? { expanded: open } : undefined}
@@ -360,6 +363,9 @@ function ResetLine({ summary, rows, defaultOpen }: { summary: { text: string; li
 		</View>
 	);
 }
+
+/** リセットの行の見た目の高さ（pt）。 */
+const RESET_LINE_HEIGHT = 22;
 
 const styles = StyleSheet.create({
 	section: {
@@ -451,7 +457,7 @@ const styles = StyleSheet.create({
 		flexDirection: 'row',
 		alignItems: 'center',
 		gap: space.snug,
-		minHeight: 22,
+		minHeight: RESET_LINE_HEIGHT,
 	},
 	resetText: {
 		flexShrink: 1,

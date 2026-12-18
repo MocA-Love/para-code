@@ -176,7 +176,6 @@ export const monitorStyles = StyleSheet.create({
 	},
 	outputEmpty: {
 		fontSize: type.caption,
-		fontStyle: 'italic',
 		color: colors.textMuted,
 	},
 	meta: {

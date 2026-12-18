@@ -3,25 +3,17 @@
 import React from 'react';
 import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import { colors } from '../theme.js';
+import { meterColor as statusMeterColor } from '../ui/statusColors.js';
 
 /**
- * 使用率に応じた色。60% 未満は緑、85% 未満は黄、それ以上は赤。
- *
- * しきい値は PC 版のタイトルバーの表示（limitsMonitor の SEVERITY_ELEVATED_PERCENT /
- * SEVERITY_HIGH_PERCENT）と同じにしている。Rate Limit 画面は PC と同じ値を並べて見せるので、
- * ここだけ変えると同じ使用率で PC とスマホの色が食い違う。
+ * 使用率に応じた色（0〜1）。帯は `ui/statusColors.ts` の `meterColor` と同じ（60% 未満は緑、80% 未満は琥珀、それ以上は赤）。
  *
  * 「残量」を表すメーターには使わない（意味が逆になる）。残量を見せたい場合も、
  * 使用率に直してからこのメーターで描く。
  */
 export function meterColor(ratio: number): string {
-	if (ratio >= 0.85) {
-		return colors.red;
-	}
-	if (ratio >= 0.6) {
-		return colors.yellow;
-	}
-	return colors.green;
+	// 使用率の帯は `ui/statusColors.ts` の1か所で決める（ここに別のしきい値を持たない）
+	return statusMeterColor(ratio * 100);
 }
 
 /** 0 より大きいのに見えなくなるのを防ぐ最小幅（割合）。 */

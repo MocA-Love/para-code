@@ -194,19 +194,24 @@ function ElevenLabsBody({ usage, period, selectionKey }: { usage: ElevenLabsVoic
 	const bars: VoiceChartBar[] = view.days.map(day => ({ key: day.date, value: day.chars, dayLabel: voiceDayLabel(day.date), valueLabel: `${day.chars.toLocaleString()} 文字` }));
 	return (
 		<>
-			<StatTiles>
-				<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period} 日の合計`} />
-				<StatTile label="上限" value={usage.subscription !== undefined ? usage.subscription.limit.toLocaleString() : '—'} sub={usage.subscription !== undefined ? `今の期間 ${usage.subscription.used.toLocaleString()} 使用` : '取得できませんでした'} />
-				<StatTile label="残り" value={quota !== undefined ? quota.remaining.toLocaleString() : '—'} sub={reset !== undefined ? `${reset} に戻る` : undefined}>
-					{quota !== undefined ? <Bar segments={[{ percent: quota.usedRatio * 100, color: meterColor(quota.usedRatio * 100) }]} /> : null}
-				</StatTile>
-			</StatTiles>
+			{/* 3枚を1段に押し込むと数字が縮むので、2枚と1枚の2段にする */}
+			<View style={styles.tiles}>
+				<StatTiles>
+					<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period} 日の合計`} />
+					<StatTile label="上限" value={usage.subscription !== undefined ? usage.subscription.limit.toLocaleString() : '—'} sub={usage.subscription !== undefined ? `今の期間 ${usage.subscription.used.toLocaleString()} 使用` : '取得できませんでした'} />
+				</StatTiles>
+				<StatTiles>
+					<StatTile label="残り" value={quota !== undefined ? quota.remaining.toLocaleString() : '—'} sub={reset !== undefined ? `${reset} にリセット` : undefined}>
+						{quota !== undefined ? <Bar segments={[{ percent: quota.usedRatio * 100, color: meterColor(quota.usedRatio * 100) }]} /> : null}
+					</StatTile>
+				</StatTiles>
+			</View>
 			{usage.subscriptionUnavailable === 'missing-permissions' ? <DetailMessage tone="note">PC の ElevenLabs の API キーに user_read の権限を付けると、上限と残りが出ます。</DetailMessage> : null}
 			<View style={styles.chart}>
 				<VoiceUsageChart bars={bars} emptyHint={CHART_HINT} selectionKey={selectionKey} {...chartEnds(view.days)} />
 			</View>
 			<Breakdown title={breakdownTitle('モデル別', period, view.breakdownDays)} rows={view.byModel.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()} 文字` }))} />
-			<Breakdown title={breakdownTitle('声別', period, view.breakdownDays)} rows={view.byVoice.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()} 文字` }))} />
+			<Breakdown title={breakdownTitle('ボイス別', period, view.breakdownDays)} rows={view.byVoice.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()} 文字` }))} />
 			<Text style={styles.note}>ElevenLabs は UTC で日を区切って集計します。</Text>
 		</>
 	);
@@ -225,11 +230,15 @@ function AivisBody({ usage, period, metric, onMetric, selectionKey }: { usage: A
 	}));
 	return (
 		<>
-			<StatTiles>
-				<StatTile label="回数" value={view.requests.toLocaleString()} sub={view.requests > 0 ? `平均 ${(view.chars / view.requests).toFixed(1)} 文字/回` : undefined} />
-				<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period} 日の合計`} />
-				<StatTile label="クレジット" value={formatCredits(view.credits)} sub={typeof usage.creditBalance === 'number' ? `残高 ${usage.creditBalance.toLocaleString()}` : undefined} />
-			</StatTiles>
+			<View style={styles.tiles}>
+				<StatTiles>
+					<StatTile label="回数" value={view.requests.toLocaleString()} sub={view.requests > 0 ? `平均 ${(view.chars / view.requests).toFixed(1)} 文字/回` : undefined} />
+					<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period} 日の合計`} />
+				</StatTiles>
+				<StatTiles>
+					<StatTile label="クレジット" value={formatCredits(view.credits)} sub={typeof usage.creditBalance === 'number' ? `残高 ${usage.creditBalance.toLocaleString()}` : undefined} />
+				</StatTiles>
+			</View>
 			<View style={styles.chart}>
 				<View style={styles.metric}>
 					<ChoiceChips options={AIVIS_METRIC_OPTIONS} selected={metric} onSelect={onMetric} />
@@ -259,6 +268,9 @@ function Breakdown({ title, rows }: { title: string; rows: readonly { readonly l
 }
 
 const styles = StyleSheet.create({
+	tiles: {
+		gap: space.row,
+	},
 	chart: {
 		marginTop: space.md,
 	},

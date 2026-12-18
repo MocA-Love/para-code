@@ -159,7 +159,7 @@ describe('reviewStageResult', () => {
 		const result = reviewStageResult({ staged: ['a.ts'], skipped: [{ path: 'b.ts', reason: 'changed' }, { path: 'c.ts', reason: 'unverified' }, { path: 'd.ts', reason: 'conflict' }] });
 		expect({ result, note: reviewStageSkipNote(result), none: reviewStageSkipNote(reviewStageResult({ staged: ['a.ts'], skipped: [] })) }).toEqual({
 			result: { staged: 1, skipped: 3, changed: 1, unverified: 1 },
-			note: '確認した後に変わっていた 1 件は確認し直してください。 接続が不安定で確かめられなかった 1 件はステージしていません。もう一度お試しください。 ほかの 1 件は、衝突しているなどの理由でステージしていません。',
+			note: '確認した後に変わっていた 1 件は確認し直してください。 接続が不安定で確かめられなかった 1 件はステージしていません。もう一度お試しください。 ほかの 1 件は、競合しているなどの理由でステージしていません。',
 			none: undefined,
 		});
 	});
