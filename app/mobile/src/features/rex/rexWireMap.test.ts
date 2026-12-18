@@ -69,7 +69,7 @@ describe('rexStateFromList', () => {
 });
 
 describe('rexInputBodies', () => {
-	test('入力欄の文字は貼り付け＋Enter、キーの列は生のバイト列、Enter と矢印は名前付きのキー', () => {
+	test('入力欄の 1 行は打った文字＋Enter、複数行は貼り付け＋Enter、キーの列は生のバイト列、Enter と矢印は名前付きのキー', () => {
 		expect({
 			execute: rexInputBodies({ kind: 'text', text: 'npm test\n', execute: true }),
 			enterless: rexInputBodies({ kind: 'text', text: 'echo 日本語', execute: false }),
@@ -79,8 +79,8 @@ describe('rexInputBodies', () => {
 			empty: rexInputBodies({ kind: 'keys', data: '' }),
 			arrow: rexInputBodies({ kind: 'arrow', key: 'up' }),
 		}).toEqual({
-			execute: [{ paste: 'npm test' }, { key: { name: 'enter' } }],
-			enterless: [{ paste: 'echo 日本語' }],
+			execute: [{ text: 'npm test' }, { key: { name: 'enter' } }],
+			enterless: [{ text: 'echo 日本語' }],
 			multiline: [{ paste: 'a\nb' }, { key: { name: 'enter' } }],
 			enter: [{ key: { name: 'enter' } }],
 			ctrlC: [{ data: '\u0003' }],

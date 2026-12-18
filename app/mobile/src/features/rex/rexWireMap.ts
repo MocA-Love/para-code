@@ -45,11 +45,13 @@ export function rexStateFromList(message: IParadisRexListMessage): RexState {
 export function rexInputBodies(input: RexInput): ({ readonly paste: string } | { readonly text: string } | { readonly key: IParadisRexKey } | { readonly data: string })[] {
 	switch (input.kind) {
 		case 'text': {
-			const bodies: ({ readonly paste: string } | { readonly key: IParadisRexKey })[] = [];
+			const bodies: ({ readonly paste: string } | { readonly text: string } | { readonly key: IParadisRexKey })[] = [];
 			const body = input.execute ? input.text.replace(/\r?\n$/, '') : input.text;
 			if (body.length > 0) {
-				// 入力欄から送る文字は貼り付けとして送る（複数行が 1 行目で実行されないよう、Rex が bracketed paste を判断する）
-				bodies.push({ paste: body });
+				// 1 行なら打った文字として送る（vim の `:q!` のように、TUI のコマンドとして効かせる。貼り付けにすると
+				// vim は本文へ挿入してしまう）。複数行は貼り付けとして送る（1 行目で実行されないよう、Rex が
+				// bracketed paste を判断する）
+				bodies.push(/[\r\n]/.test(body) ? { paste: body } : { text: body });
 			}
 			if (input.execute) {
 				bodies.push({ key: { name: 'enter' } });
