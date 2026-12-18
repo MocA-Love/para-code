@@ -14,6 +14,7 @@
 //  - renderer(window): 自ワークスペースのターミナル/状態を提供し、ペアリングUIを表示
 // 両者は ISharedProcessService の IPC チャネル（下記）で接続する。
 
+import type { IParadisRexServerStatus } from '../../rexBridge/common/paradisRexModel.js';
 import { Event } from '../../../../base/common/event.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { IParadisWorktreeGitCommandResult } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
@@ -432,6 +433,11 @@ export interface IParadisMobileRelayService {
 	// 状態
 	readonly onDidChangeStatus: Event<IParadisMobileStatus>;
 	getStatus(): Promise<IParadisMobileStatus>;
+	/** Rex 連携の「Rex サーバー」の様子（設定の画面）。 */
+	readonly onDidChangeRexStatus: Event<IParadisRexServerStatus>;
+	getRexStatus(): Promise<IParadisRexServerStatus>;
+	/** 設定の「確かめる」。連携がオンなら Rex につないでみる。 */
+	probeRex(): Promise<IParadisRexServerStatus>;
 	/**
 	 * そのモバイルが State の要求で広告した capability（W2-17）。オフライン・未交渉・W2-17 より前の
 	 * アプリは `undefined`（`paradisHasMobileCapability` に渡すと false になる）。

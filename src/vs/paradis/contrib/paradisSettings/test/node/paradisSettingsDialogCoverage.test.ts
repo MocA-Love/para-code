@@ -34,6 +34,8 @@ const NOT_IN_DIALOG = new Map<string, string>([
 	// 「ターミナルをアプリの終了・更新の後も残す」(paradis.terminal.daemon.reattachAcrossUpdates) にまとめた前のスイッチ。
 	// settings.json に残っている値を読むためだけに、非推奨の案内つきで登録を残している
 	['paradis.terminal.daemon.enabled', 'deprecated: superseded by paradis.terminal.daemon.reattachAcrossUpdates'],
+	// 「Rex 連携」の節が、ペアリングした端末ごとの表（見せる・見るだけ）として自前で描いている（paradisRexSettingsPanel.ts）
+	['paradis.rex.devices', 'drawn by the Rex section of the settings area as a per-device table'],
 	// 設定エディタにも出さない (included: false) 内部向けの切り替え
 	['paradis.officeViewer.engine', 'internal (included: false)'],
 	['paradis.officeViewer.kernelShadow', 'internal diagnostics (included: false)'],

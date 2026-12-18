@@ -1,0 +1,409 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// Rex ブリッジを、Unix ソケットで待つ偽の Rex（制御とデータの WebSocket）に向けて動かす。
+// 本物の Rex の取り決め（hello / welcome / request / response / event、データの HELLO / WELCOME と GHOSTSNP）を真似る。
+
+import assert from 'assert';
+import type * as http from 'http';
+import { tmpdir } from 'os';
+import { promises as fs } from 'fs';
+import { join } from '../../../../../base/common/path.js';
+import type * as wsTypes from 'ws';
+import { Emitter } from '../../../../../base/common/event.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { paradisParseRexServerMessage, paradisRexPaneKey, ParadisRexServerMessage } from '../../common/paradisRexProtocol.js';
+import { ParadisRexBridge } from '../../node/paradisRexBridge.js';
+
+const SESSION = 'session:01a28921-8d77-7616-a169-886a721b07fb';
+const BLOCK = 'block:01a28921-8d77-7a6b-a8a5-054e9765bc9f';
+const PANE = paradisRexPaneKey('local', BLOCK);
+const NONCE = BigInt('16691901261865071229');
+
+/** 偽の Rex。受けた要求を `calls` に残し、データ接続へ出力を流せる。 */
+class FakeRex {
+	readonly calls: { method: string; payload: Record<string, unknown> }[] = [];
+	private server!: http.Server;
+	private wss: wsTypes.WebSocketServer | undefined;
+	private readonly controls = new Set<wsTypes.WebSocket>();
+	private data: wsTypes.WebSocket | undefined;
+	/** 開いているデータ接続の数。 */
+	openData = 0;
+	/** 返事を遅らせるメソッド（ms）。 */
+	readonly delays = new Map<string, number>();
+	screen = '\x1b[31mhello\x1b[0m\r\n$ ';
+
+	constructor(readonly socketPath: string) { }
+
+	async start(): Promise<void> {
+		const { createServer } = await import('http');
+		this.server = createServer();
+		const { WebSocketServer } = await import('ws');
+		this.wss = new WebSocketServer({ noServer: true });
+		this.server.on('upgrade', (request, socket, head) => {
+			this.wss!.handleUpgrade(request, socket, head, ws => request.url === '/api/data' ? this.onData(ws) : this.onControl(ws));
+		});
+		await new Promise<void>(resolve => this.server.listen(this.socketPath, resolve));
+	}
+
+	private onControl(ws: wsTypes.WebSocket): void {
+		this.controls.add(ws);
+		ws.on('close', () => this.controls.delete(ws));
+		ws.on('message', raw => {
+			const message = JSON.parse(raw.toString()) as { type: string; id: string; method: string; payload?: Record<string, unknown> };
+			if (message.type === 'hello') {
+				ws.send(JSON.stringify({ type: 'welcome', protocol: 'rex.control.v1', limits: { max_message_bytes: 1_048_576 }, api_revision: 31 }));
+				return;
+			}
+			this.calls.push({ method: message.method, payload: message.payload ?? {} });
+			notifyWaiters();
+			const reply = () => ws.send(JSON.stringify({ type: 'response', id: message.id, seq: 0, payload: this.answer(message.method) }));
+			const delay = this.delays.get(message.method);
+			if (delay === undefined) {
+				reply();
+			} else {
+				setTimeout(reply, delay);
+			}
+		});
+	}
+
+	private answer(method: string): unknown {
+		switch (method) {
+			case 'session.bootstrap': return { client_id: 'client:1', attach_all: { sessions: [{ session_id: SESSION, label: 'work' }] } };
+			case 'server.version': return { rex_version: '1.0.1' };
+			case 'session.view': return {
+				revision: 1, label: 'work', active_window_id: 'window:1',
+				windows: [{ window_id: 'window:1', label: 'editor', focused_block_id: BLOCK, layers: [{ kind: 'tiled', blocks: [{ block_id: BLOCK, label: 'shell', creator_name: 'com.superlogical.terminal' }] }] }],
+			};
+			case 'session.list_blocks': return { blocks: [{ block_id: BLOCK, label: 'shell', creator_name: 'com.superlogical.terminal', placement: 'placed' }] };
+			case 'data.connect': return { ticket: 'AAECAwQFBgcICQoLDA0ODw', expires_in_ms: 60_000 };
+			case 'com.superlogical.terminal.format': return { content: this.screen };
+			case 'com.superlogical.terminal.write': return { bytes_written: 1 };
+			default: return {};
+		}
+	}
+
+	private onData(ws: wsTypes.WebSocket): void {
+		this.openData++;
+		notifyWaiters();
+		ws.on('close', () => {
+			this.openData--;
+			notifyWaiters();
+		});
+		ws.once('message', raw => {
+			const hello = raw as Buffer;
+			assert.strictEqual(hello[0], 0x01);
+			this.data = ws;
+			const welcome = Buffer.alloc(32);
+			welcome[0] = 0x81;
+			welcome.writeUInt32LE(60_000, 20);
+			welcome.writeBigUInt64LE(NONCE, 24);
+			ws.send(welcome);
+			// 先頭は GHOSTSNP（中身は読まれない）、続いて寸法の知らせ
+			const record = Buffer.alloc(10 + 4);
+			record.writeUInt16LE(1, 0);
+			record.writeUInt32LE(4, 2);
+			const finish = Buffer.alloc(10);
+			finish.writeUInt16LE(6, 0);
+			ws.send(Buffer.concat([Buffer.from('GHOSTSNP'), Buffer.from([1, 0]), record, finish, Buffer.from(`\x1b_rex1;${NONCE};{"type":"resize","cols":40,"rows":5,"owner":null}\x1b\\`)]));
+		});
+	}
+
+	output(text: string): void {
+		this.data?.send(Buffer.from(text));
+	}
+
+	event(payload: unknown): void {
+		for (const ws of this.controls) {
+			ws.send(JSON.stringify({ type: 'event', seq: 1, payload }));
+		}
+	}
+
+	async stop(): Promise<void> {
+		for (const ws of this.controls) {
+			ws.terminate();
+		}
+		this.data?.terminate();
+		this.wss?.close();
+		await new Promise<void>(resolve => this.server.close(() => resolve()));
+	}
+}
+
+interface IReceived {
+	readonly json: ParadisRexServerMessage[];
+	readonly data: { epoch: number; seq: number; snapshot: boolean; data: string; cols?: number; rows?: number }[];
+}
+
+/** PTD（terminal-binary-v1）を読む。 */
+function decodeData(payload: Uint8Array): IReceived['data'][number] | undefined {
+	if (payload[0] !== 0x50 || payload[1] !== 0x54 || payload[2] !== 0x44) {
+		return undefined;
+	}
+	const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+	const metadataLength = view.getUint16(6, false);
+	const metadata = JSON.parse(new TextDecoder().decode(payload.subarray(12, 12 + metadataLength))) as { terminalKey: string; epoch: number; seq: number; snapshot?: boolean; cols?: number; rows?: number };
+	assert.strictEqual(metadata.terminalKey, PANE);
+	return { epoch: metadata.epoch, seq: metadata.seq, snapshot: metadata.snapshot === true, data: new TextDecoder().decode(payload.subarray(12 + metadataLength)), ...(metadata.cols !== undefined ? { cols: metadata.cols, rows: metadata.rows } : {}) };
+}
+
+/** 届いたメッセージを見張り、`read` が値を返したら解決する（届くたびに確かめる。時計で回さない）。 */
+const waiters = new Set<() => void>();
+function notifyWaiters(): void {
+	for (const waiter of [...waiters]) {
+		waiter();
+	}
+}
+
+function until<T>(read: () => T | undefined, what: string, timeoutMs = 5_000): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const check = () => {
+			const value = read();
+			if (value !== undefined) {
+				waiters.delete(check);
+				clearTimeout(timer);
+				resolve(value);
+			}
+		};
+		const timer = setTimeout(() => {
+			waiters.delete(check);
+			reject(new Error(`timed out waiting for ${what}`));
+		}, timeoutMs);
+		waiters.add(check);
+		check();
+	});
+}
+
+suite('ParadisRexBridge', function () {
+	this.timeout(20_000);
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	let rex: FakeRex;
+	let socketPath: string;
+
+	setup(async () => {
+		// macOS の Unix ソケットのパスは 104 バイトまで。短い場所に置く
+		socketPath = join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `prx-${process.pid}-${Date.now()}.sock`);
+		rex = new FakeRex(socketPath);
+		await rex.start();
+	});
+
+	teardown(async () => {
+		await rex.stop();
+		await fs.rm(socketPath, { force: true });
+	});
+
+	function createBridge(settings: { enabled: unknown; devices: unknown }) {
+		const received = new Map<string, IReceived>();
+		const changed = store.add(new Emitter<void>());
+		const bridge = store.add(new ParadisRexBridge({
+			send: (mobileId, payload) => {
+				let entry = received.get(mobileId);
+				if (entry === undefined) {
+					entry = { json: [], data: [] };
+					received.set(mobileId, entry);
+				}
+				const data = decodeData(payload);
+				if (data !== undefined) {
+					entry.data.push(data);
+				} else {
+					const message = paradisParseRexServerMessage(JSON.parse(new TextDecoder().decode(payload)));
+					assert.ok(message, 'PC sent a message the app cannot read');
+					entry.json.push(message);
+				}
+				notifyWaiters();
+			},
+			readSettings: () => settings,
+			onDidChangeSettings: changed.event,
+			clientVersion: 'test',
+			warn: () => { },
+			socketPath,
+		}));
+		const of = (mobileId: string): IReceived => received.get(mobileId) ?? { json: [], data: [] };
+		return { bridge, of, changed, settings };
+	}
+
+	test('一覧・開く・初期画面・出力・入力・見るだけ・古い epoch・連携のオフ', async () => {
+		const { bridge, of, changed, settings } = createBridge({ enabled: true, devices: { phone: 'input', other: 'view' } });
+		bridge.handleInbound('phone', { t: 'rex-watch', on: true });
+		const list = await until(() => of('phone').json.find(m => m.t === 'rex-list' && m.status === 'ok' && m.hosts[0]?.sessions.length === 1), 'list');
+		assert.deepStrictEqual(list, {
+			t: 'rex-list', rev: list.t === 'rex-list' ? list.rev : 0, status: 'ok', access: 'input', rexVersion: '1.0.1',
+			hosts: [{ hostId: 'local', label: '', sessions: [{ sessionId: SESSION, label: 'work', windows: [{ windowId: 'window:1', label: 'editor', active: true, panes: [{ pane: PANE, blockId: BLOCK, label: 'shell', focused: true }] }] }] }],
+		});
+		// 見ていない端末・許可の無い端末
+		bridge.handleInbound('stranger', { t: 'rex-watch', on: true });
+		await until(() => of('stranger').json.find(m => m.t === 'rex-list'), 'denied list');
+
+		bridge.handleInbound('phone', { t: 'rex-open', pane: PANE, epoch: 7, dataEncoding: 'terminal-binary-v1' });
+		const opened = await until(() => of('phone').json.find(m => m.t === 'rex-opened'), 'opened');
+		const snapshot = await until(() => of('phone').data.find(d => d.snapshot), 'snapshot');
+		rex.output('world\x1b_rex1;1;{"type":"resize","cols":2,"rows":2}\x1b\\');
+		const live = await until(() => of('phone').data.find(d => !d.snapshot && d.data.includes('world')), 'live output');
+
+		// 入力: 名前付きのキー・文字・貼り付け
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 7, id: 'k1', key: { name: 'up' } });
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 7, id: 't1', text: '日本語' });
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 7, id: 'p1', paste: 'a\nb' });
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 6, id: 'old', text: 'x' });
+		await until(() => of('phone').json.filter(m => m.t === 'rex-input-result').length === 4 ? true : undefined, 'input results');
+
+		// 見るだけにすると入力は断る
+		settings.devices = { phone: 'view' };
+		changed.fire();
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 7, id: 'ro', text: 'y' });
+		await until(() => of('phone').json.find(m => m.t === 'rex-input-result' && m.id === 'ro'), 'read-only');
+
+		// 連携をオフにすると配信は止まり、一覧は off
+		settings.enabled = false;
+		changed.fire();
+		await until(() => of('phone').json.find(m => m.t === 'rex-closed'), 'closed');
+		await until(() => of('phone').json.find(m => m.t === 'rex-list' && m.status === 'off'), 'off list');
+
+		const inputCalls = rex.calls.filter(call => call.method === 'block.event' || call.method === 'com.superlogical.terminal.write').map(call => {
+			const event = call.payload.event as { type: string; payload: { key?: string; text?: string } } | undefined;
+			return event !== undefined ? [event.type, event.payload.key ?? event.payload.text] : ['write', (call.payload.args as { data: string }).data];
+		});
+		assert.deepStrictEqual({
+			stranger: of('stranger').json.map(m => m.t === 'rex-list' ? [m.status, m.hosts.length] : m.t),
+			opened,
+			snapshotHasScreen: snapshot.data.includes('hello') && snapshot.seq === 1 && snapshot.epoch === 7,
+			snapshotSize: [snapshot.cols, snapshot.rows],
+			// nonce の違う Rex の知らせはプログラムの出力
+			live: [live.epoch, live.seq > snapshot.seq, live.data.startsWith('world')],
+			inputs: of('phone').json.filter(m => m.t === 'rex-input-result').map(m => m.t === 'rex-input-result' ? [m.id, m.ok, m.code] : undefined),
+			inputCalls,
+			closed: of('phone').json.find(m => m.t === 'rex-closed'),
+			neverOwnedOrResized: rex.calls.some(call => call.method === 'session.own_block' || call.method === 'com.superlogical.terminal.resize' || call.method.startsWith('session.focus')),
+		}, {
+			// 連携をオフにしたら、見ている端末には許可に関わらず off を送る
+			stranger: [['denied', 0], ['off', 0]],
+			opened: { t: 'rex-opened', pane: PANE, epoch: 7, access: 'input', cols: 40, rows: 5 },
+			snapshotHasScreen: true,
+			snapshotSize: [40, 5],
+			live: [7, true, true],
+			inputs: [['old', false, 'stale'], ['k1', true, undefined], ['t1', true, undefined], ['p1', true, undefined], ['ro', false, 'read-only']],
+			inputCalls: [['key', 'arrow_up'], ['write', '日本語'], ['paste', 'a\nb']],
+			closed: { t: 'rex-closed', pane: PANE, epoch: 7, reason: 'revoked' },
+			neverOwnedOrResized: false,
+		});
+	});
+
+	test('Rex でペインが閉じたら知らせる', async () => {
+		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input' } });
+		bridge.handleInbound('phone', { t: 'rex-watch', on: true });
+		await until(() => of('phone').json.find(m => m.t === 'rex-list' && m.status === 'ok'), 'list');
+		bridge.handleInbound('phone', { t: 'rex-open', pane: PANE, epoch: 1, dataEncoding: 'terminal-binary-v1' });
+		await until(() => of('phone').data.find(d => d.snapshot), 'snapshot');
+		rex.event({ type: 'session_event', payload: { session_id: SESSION, event: { type: 'block_closed', payload: { block_id: BLOCK, reason: 'exit' } } } });
+		assert.deepStrictEqual(await until(() => of('phone').json.find(m => m.t === 'rex-closed'), 'closed'), { t: 'rex-closed', pane: PANE, epoch: 1, reason: 'closed' });
+	});
+
+	test('開いてすぐ閉じたら、データ接続も初期画面も残らない', async () => {
+		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input' } });
+		bridge.handleInbound('phone', { t: 'rex-watch', on: true });
+		await until(() => of('phone').json.find(m => m.t === 'rex-list' && m.status === 'ok'), 'list');
+		// format の返事を遅らせ、揃えている最中に閉じる
+		rex.delays.set('com.superlogical.terminal.format', 300);
+		bridge.handleInbound('phone', { t: 'rex-open', pane: PANE, epoch: 1, dataEncoding: 'terminal-binary-v1' });
+		await until(() => rex.openData === 1 ? true : undefined, 'data connection');
+		bridge.handleInbound('phone', { t: 'rex-close', pane: PANE });
+		const closedData = await until(() => rex.openData === 0 ? true : undefined, 'data connection closed');
+		// 遅れた format の返事が来ても、ミラーも初期画面も作らない
+		await new Promise(resolve => setTimeout(resolve, 400));
+		assert.deepStrictEqual({ closedData, data: of('phone').data.length, opened: of('phone').json.filter(m => m.t === 'rex-opened').length }, { closedData: true, data: 0, opened: 0 });
+	});
+
+	test('待っている入力は、送る直前に epoch と権限を確かめ直す。権限を変えても出力は止まらない', async () => {
+		const { bridge, of, changed, settings } = createBridge({ enabled: true, devices: { phone: 'input' } });
+		bridge.handleInbound('phone', { t: 'rex-watch', on: true });
+		await until(() => of('phone').json.find(m => m.t === 'rex-list' && m.status === 'ok'), 'list');
+		bridge.handleInbound('phone', { t: 'rex-open', pane: PANE, epoch: 1, dataEncoding: 'terminal-binary-v1' });
+		await until(() => of('phone').data.find(d => d.snapshot && d.epoch === 1), 'snapshot');
+		rex.delays.set('block.event', 200);
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 1, id: 'slow', key: { name: 'enter' } });
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 1, id: 'queued-epoch', text: 'a' });
+		// 待っている間に開き直す
+		bridge.handleInbound('phone', { t: 'rex-open', pane: PANE, epoch: 2, dataEncoding: 'terminal-binary-v1' });
+		await until(() => of('phone').json.find(m => m.t === 'rex-input-result' && m.id === 'queued-epoch'), 'queued epoch');
+		await until(() => of('phone').data.find(d => d.snapshot && d.epoch === 2), 'snapshot 2');
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 2, id: 'slow2', key: { name: 'enter' } });
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 2, id: 'queued-access', text: 'b' });
+		// slow2 が Rex に届いて待っている間に、見るだけにする
+		await until(() => rex.calls.filter(call => call.method === 'block.event').length === 2 ? true : undefined, 'slow2 sent');
+		settings.devices = { phone: 'view' };
+		changed.fire();
+		await until(() => of('phone').json.find(m => m.t === 'rex-input-result' && m.id === 'queued-access'), 'queued access');
+		rex.output('after-downgrade');
+		await until(() => of('phone').data.find(d => !d.snapshot && d.epoch === 2 && d.data.includes('after-downgrade')), 'output after downgrade');
+		const results = of('phone').json.filter(m => m.t === 'rex-input-result').map(m => m.t === 'rex-input-result' ? [m.id, m.ok, m.code] : undefined);
+		assert.deepStrictEqual({
+			results,
+			written: rex.calls.filter(call => call.method === 'com.superlogical.terminal.write').length,
+		}, {
+			results: [['slow', true, undefined], ['queued-epoch', false, 'stale'], ['slow2', true, undefined], ['queued-access', false, 'read-only']],
+			written: 0,
+		});
+	});
+
+	test('ペアリングを外した端末は、許可が残っていても見せず、許可を設定から消す', async () => {
+		const paired = new Set(['phone', 'pad']);
+		const settings: { enabled: unknown; devices: unknown } = { enabled: true, devices: { phone: 'input', pad: 'view', gone: 'view' } };
+		const written: unknown[] = [];
+		const changed = store.add(new Emitter<void>());
+		const lists = new Map<string, string[]>();
+		const bridge = store.add(new ParadisRexBridge({
+			send: (mobileId, payload) => {
+				const message = paradisParseRexServerMessage(JSON.parse(new TextDecoder().decode(payload)));
+				if (message?.t === 'rex-list') {
+					lists.set(mobileId, [...(lists.get(mobileId) ?? []), message.status]);
+				}
+				notifyWaiters();
+			},
+			readSettings: () => settings,
+			onDidChangeSettings: changed.event,
+			clientVersion: 'test',
+			warn: () => { },
+			socketPath,
+			isPaired: mobileId => paired.has(mobileId),
+			writeDevices: async devices => {
+				written.push(devices);
+				settings.devices = devices;
+				changed.fire();
+			},
+		}));
+		// 設定に許可があっても、ペアリングの無い端末には見せない
+		bridge.handleInbound('gone', { t: 'rex-watch', on: true });
+		await until(() => lists.get('gone'), 'gone list');
+		await bridge.forgetUnpairedDevices();
+		// pad のペアリングを外す
+		paired.delete('pad');
+		await bridge.forgetUnpairedDevices();
+		bridge.handleInbound('pad', { t: 'rex-watch', on: true });
+		await until(() => lists.get('pad'), 'pad list');
+		// 外す端末が無ければ書かない
+		await bridge.forgetUnpairedDevices();
+		assert.deepStrictEqual({ gone: lists.get('gone'), pad: lists.get('pad'), written }, {
+			gone: ['denied'],
+			pad: ['denied'],
+			written: [{ phone: 'input', pad: 'view' }, { phone: 'input' }],
+		});
+	});
+
+	test('Rex が動いていなければ not-running', async () => {
+		await rex.stop();
+		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input' } });
+		bridge.handleInbound('phone', { t: 'rex-watch', on: true });
+		const list = await until(() => of('phone').json.find(m => m.t === 'rex-list'), 'list');
+		bridge.handleInbound('phone', { t: 'rex-open', pane: PANE, epoch: 1, dataEncoding: 'terminal-binary-v1' });
+		const closed = await until(() => of('phone').json.find(m => m.t === 'rex-closed'), 'closed');
+		assert.deepStrictEqual([list.t === 'rex-list' ? list.status : undefined, closed, bridge.getStatus().state], ['not-running', { t: 'rex-closed', pane: PANE, epoch: 1, reason: 'not-running' }, 'not-running']);
+		// teardown で stop を二重に呼ばないよう、空のサーバーを立て直す
+		rex = new FakeRex(socketPath);
+		await fs.rm(socketPath, { force: true });
+		await rex.start();
+	});
+});

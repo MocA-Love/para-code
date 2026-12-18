@@ -1,0 +1,109 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md. */
+
+/* 「設定 (Para Code)」の「Rex 連携」の節の、Rex サーバーの行と許可する端末の表。表の見た目はモバイル連携の端末の表に合わせる。 */
+
+.paradis-settings-area .paradis-rex-settings .paradis-rex-devices-desc {
+	padding: 0 var(--vscode-spacing-size120, 12px) var(--vscode-spacing-size40, 4px);
+}
+
+.paradis-settings-area .paradis-rex-devices {
+	padding: 0 2px;
+	overflow-x: auto;
+}
+
+.paradis-settings-area .paradis-rex-devices.dimmed {
+	opacity: 0.5;
+}
+
+.paradis-settings-area .paradis-rex-devices-empty {
+	padding: var(--vscode-spacing-size80, 8px) var(--vscode-spacing-size120, 12px);
+}
+
+.paradis-rex-table {
+	width: 100%;
+	min-width: 480px;
+	border-collapse: collapse;
+	table-layout: fixed;
+}
+
+.paradis-rex-table th {
+	padding: 7px 10px;
+	border-top: 1px solid var(--vscode-paradis-lineSubtle, var(--vscode-panel-border));
+	border-bottom: 1px solid var(--vscode-paradis-lineSubtle, var(--vscode-panel-border));
+	color: var(--vscode-paradis-textMuted);
+	font-size: 11.5px;
+	font-weight: 600;
+	text-align: left;
+}
+
+.paradis-rex-table th.presence { width: 112px; }
+.paradis-rex-table th.rex { width: 64px; }
+.paradis-rex-table th.access { width: 180px; }
+
+.paradis-rex-table td {
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--vscode-paradis-lineSubtle, var(--vscode-panel-border));
+	vertical-align: middle;
+}
+
+.paradis-rex-table tbody tr:hover td {
+	background: var(--vscode-paradis-fillHover);
+}
+
+.paradis-rex-table .paradis-rex-device {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.paradis-rex-table .paradis-rex-device .codicon {
+	flex: none;
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-rex-device-name {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.paradis-rex-device-name > div {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--vscode-paradis-textStrong);
+}
+
+.paradis-rex-device-meta {
+	font-size: 11.5px;
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-rex-presence {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--vscode-paradis-textMuted);
+	white-space: nowrap;
+}
+
+.paradis-rex-presence-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--vscode-paradis-textMuted);
+}
+
+.paradis-rex-presence.online .paradis-rex-presence-dot {
+	background: var(--vscode-paradis-success);
+}
+
+.paradis-rex-table td.access .paradis-select {
+	width: 100%;
+}

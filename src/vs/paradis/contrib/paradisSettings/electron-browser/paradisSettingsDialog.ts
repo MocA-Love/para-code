@@ -30,6 +30,7 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
+import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
 import { paradisCanUseWindowTransparency } from '../../../../platform/window/common/paradisWindowTransparency.js';
@@ -54,6 +55,8 @@ import { PARADIS_PRESET_FOLDERS_SETTING } from '../../terminalPresets/common/par
 import { PARADIS_BROWSER_HOME_PAGE_SETTING, PARADIS_BROWSER_IMPORT_LOGINS_COMMAND_ID, PARADIS_BROWSER_SITE_PERMISSIONS_COMMAND_ID } from '../../browserSettings/common/paradisBrowserSettings.js';
 import { paradisResourceTitleBarFormatTitle, paradisResourceTitleBarItemLabel } from '../../resourceMonitor/common/paradisResourceTitleBar.js';
 import { PARADIS_TRANSPARENCY_ENABLED_KEY, paradisTransparencyRestartPending } from '../../windowTransparency/common/paradisTransparency.js';
+import { PARADIS_REX_ENABLED_SETTING } from '../../rexBridge/common/paradisRexModel.js';
+import { ParadisRexSettingsPanel } from '../../rexBridge/electron-browser/paradisRexSettingsPanel.js';
 import { PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../../bots/common/paradisBotsApi.js';
 import { PARADIS_AGENT_HIBERNATION_ENABLED_SETTING, PARADIS_AGENT_HIBERNATION_IDLE_MINUTES_SETTING } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import {
@@ -72,6 +75,8 @@ const $ = dom.$;
 
 /** 表示のオン/オフをまとめた節（Q537 の 35 A）。 */
 export const PARADIS_SETTINGS_TITLEBAR_SECTION_ID = 'psd-sec-titlebar';
+/** 「Rex 連携」の節（行の下に Rex サーバーの様子と許可する端末の表を描く）。 */
+const PARADIS_REX_SETTINGS_SECTION_ID = 'psd-sec-rex';
 /** 以前の「使用量」「通知」の節。いまは統合のモーダルの「使用量」「通知」の領域を開く。 */
 export const PARADIS_SETTINGS_LEGACY_USAGE_SECTION_ID = 'psd-sec-usage';
 export const PARADIS_SETTINGS_LEGACY_NOTIFICATIONS_SECTION_ID = 'psd-sec-notif';
@@ -218,6 +223,15 @@ const SECTIONS: readonly IParadisSettingsSectionSpec[] = [
 		navLabel: localize('paradis.settings.navMobile', "モバイル連携"),
 		// allow-any-unicode-next-line
 		heading: localize('paradis.settings.headMobile', "モバイル連携"),
+	},
+	{
+		id: PARADIS_REX_SETTINGS_SECTION_ID,
+		// allow-any-unicode-next-line
+		navLabel: localize('paradis.settings.navRex', "Rex 連携"),
+		// allow-any-unicode-next-line
+		heading: localize('paradis.settings.headRex', "Rex 連携"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.descRex', "この Mac で動いている Rex のターミナルを、ペアリングしたモバイル端末から一覧し、開いたペインの画面を見て入力できるようにします。モバイル連携と同じ暗号化リレーを通り、新しいポートは開きません。モバイルで見ているだけでは、Mac 側のペインの大きさとフォーカスは変えません。"),
 	},
 	{
 		id: 'psd-sec-remote',
@@ -1779,6 +1793,17 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		placeholder: localize('paradis.settings.mobileRelayUrlPlaceholder', "(既定のリレー)"),
 		keywords: 'mobile relay url server',
 	},
+	// --- Rex 連携 ---
+	{
+		sectionId: PARADIS_REX_SETTINGS_SECTION_ID,
+		key: PARADIS_REX_ENABLED_SETTING,
+		experimental: true,
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.rexEnabled', "Rex のターミナルをモバイルから使えるようにする"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.rexEnabledDesc', "オフの間は、Rex の一覧も画面もモバイルへ送りません。"),
+		keywords: 'rex terminal multiplexer mobile iphone ipad remote',
+	},
 	// --- リモート (SSH) ---
 	{
 		sectionId: 'psd-sec-remote',
@@ -2118,6 +2143,7 @@ export class ParadisSettingsArea extends Disposable implements IParadisHubAreaVi
 		@INativeWorkbenchEnvironmentService private readonly environmentService: INativeWorkbenchEnvironmentService,
 		@IContextViewService private readonly contextViewService: IContextViewService,
 		@IHoverService private readonly hoverService: IHoverService,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
 	) {
 		super();
 		this._register(paradisMarkSettingsDialogOpen());
@@ -2281,6 +2307,9 @@ export class ParadisSettingsArea extends Disposable implements IParadisHubAreaVi
 					}
 				}
 				this._buildRow(section, row, [spec.heading, group ?? ''].join(' '), groupHead);
+			}
+			if (spec.id === PARADIS_REX_SETTINGS_SECTION_ID) {
+				this._register(this.instantiationService.createInstance(ParadisRexSettingsPanel, section));
 			}
 		}
 	}
