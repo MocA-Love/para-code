@@ -6,6 +6,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { paradisResetPenAtAltBuffer } from '../common/paradisTerminalSnapshotPen.js';
 import type { Terminal as RawXtermTerminal } from '@xterm/xterm';
 import { IntervalTimer, raceTimeout, RunOnceScheduler, timeout } from '../../../../base/common/async.js';
 import { decodeBase64, encodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
@@ -4180,7 +4181,8 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 			timeout(1000),
 		]);
 		// 通常バッファのスクロールバックは行数で抑える（代替バッファ=TUIは常に全体が含まれる）。
-		return addon.serialize({ scrollback });
+		// 代替画面の本文にカーソルの色が持ち越されないよう直す（paradisTerminalSnapshotPen.ts）。
+		return paradisResetPenAtAltBuffer(addon.serialize({ scrollback }));
 	}
 
 	private sendTerm(id: number, mobileId: string, msg: TermOutbound): void {
