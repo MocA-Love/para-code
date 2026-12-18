@@ -49,6 +49,14 @@ export function usageLevel(percent: number, thresholds: UsageThresholds): UsageL
 	return 'normal';
 }
 
+/**
+ * 使用率（%）だけが分かるときの度合い（使用量の画面の CPU・メモリ・SSD のメーター）。しきい値はシステムの画面と同じ。
+ * ディスクは空き容量が分からないので使用率だけで決める。
+ */
+export function resourcePercentLevel(kind: 'cpu' | 'memory' | 'disk', percent: number): UsageLevel {
+	return usageLevel(percent, kind === 'cpu' ? CPU_THRESHOLDS : kind === 'memory' ? MEMORY_THRESHOLDS : DISK_THRESHOLDS);
+}
+
 /** ディスクは使用率と空き容量の厳しいほうを採る。 */
 export function diskLevel(total: number, free: number): UsageLevel {
 	const byPercent = usageLevel(usagePercent(Math.max(0, total - free), total), DISK_THRESHOLDS);

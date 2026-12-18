@@ -100,7 +100,7 @@ export default function RtkScreen() {
 				? <AggregatedFetchNotes items={fetchNoteItems(overview, 'rtk')} now={now} />
 				: <UsageFetchNote error={overview.errorOf(sourceKey ?? '', 'rtk')} hasPrevious={timed !== undefined} now={now} />}
 			{data !== undefined && data.failedReports.length > 0 ? (
-				<DetailMessage tone="warn">一部のレポートを取得できませんでした（{data.failedReports.join(', ')}）</DetailMessage>
+				<DetailMessage tone="warn">一部のレポートを取得できませんでした（{data.failedReports.join('・')}）</DetailMessage>
 			) : null}
 			{timed !== undefined && stale ? <DetailMessage tone="note">{staleValueLabel(timed.at, now)}</DetailMessage> : null}
 			{data === undefined && !online ? <DetailNotConnected /> : null}
@@ -112,7 +112,7 @@ export default function RtkScreen() {
 						<StatTile
 							label="今日"
 							value={formatTokens(today?.savedTokens ?? 0)}
-							sub={today !== undefined ? `${today.commands} コマンド` : '記録なし'}
+							sub={today !== undefined ? `${today.commands.toLocaleString()} コマンド` : '記録なし'}
 						/>
 						<StatTile
 							label="累計"
@@ -156,7 +156,7 @@ export default function RtkScreen() {
 								name={row.command}
 								value={formatTokens(row.savedTokens)}
 								segments={[{ percent: barPercent(row.savedTokens, maxCommandSaved), color: colors.blue }]}
-								footer={<Text style={styles.meta}>{row.count} 回 · 平均 {row.avgSavingsPct.toFixed(0)}% 削減</Text>}
+								footer={<Text style={styles.meta}>{row.count.toLocaleString()} 回 · 平均 {row.avgSavingsPct.toFixed(0)}% 削減</Text>}
 							/>
 						))}
 					</DetailCard>
@@ -170,7 +170,7 @@ export default function RtkScreen() {
 								<ListRow
 									key={`${entry.timestampLabel}-${index}`}
 									label={entry.command}
-									hint={`${entry.timestampLabel} · ${formatTokens(entry.tokens)} tok`}
+									hint={`${entry.timestampLabel} · ${formatTokens(entry.tokens)} トークン`}
 									value={`-${entry.savingsPct.toFixed(0)}%`}
 								/>
 							))}

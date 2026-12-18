@@ -14,6 +14,7 @@ import {
 	costPeriodDays,
 	costTotals,
 	dailyStacks,
+	failedReportsLabel,
 	formatClock,
 	formatDurationMinutes,
 	groupProjects,
@@ -150,6 +151,12 @@ describe('リポジトリ別', () => {
 			['git-worktrees-manager', '~/github', 0.4, ['git-worktrees-manager']],
 			['docs', '/Volumes/SSD/github', expect.closeTo(0.3), ['docs']],
 		]);
+	});
+});
+
+describe('取得できなかったレポート', () => {
+	it('名前を日本語にし、知らない名前はそのまま', () => {
+		expect(failedReportsLabel(['daily', 'blocks', 'other'])).toBe('日別・5時間ブロック・other');
 	});
 });
 

@@ -6,7 +6,7 @@ import { ChevronRight } from 'lucide-react-native';
 import { ProviderLogo } from '../../components/providerLogo.js';
 import { alpha, colors, radius, space, type } from '../../theme.js';
 import { formatRelativeTime } from '../../time.js';
-import { updatedAtLabel } from '../../usageFormat.js';
+import { resourcePercentColor, updatedAtLabel } from '../../usageFormat.js';
 import { Icon, Meter, MeterRow, iconSize } from '../../ui/index.js';
 import { AccountRow, HiddenAccountsGroup, UnavailableAccountsGroup, UsageRow, UsageRowTitle, UsageSection, UsageSeparator } from '../settings/usageSections.js';
 import { accountName, hasPreviousValue, providerEmptyMessage, type AccountNumbers } from '../settings/usageSummary.js';
@@ -194,18 +194,13 @@ export function UsageEntryRows({ entries, values, now, onOpen, showResources = t
 									{value?.value !== undefined ? <Text style={styles.entryValue}>{value.value}</Text> : null}
 								</View>
 								{hint.length > 0 ? <Text style={styles.entryHint} numberOfLines={2}>{hint}</Text> : null}
-								{/* メーターは2つずつ（3つ並べると iPhone の幅で数字が詰まる）。 */}
+								{/* 3つを1段に、ラベルと数字を棒の上に置いて並べる。色はシステムの画面と同じしきい値で決める。 */}
 								{resources !== undefined ? (
-									<>
-										<MeterRow>
-											<Meter label="CPU" percent={resources.cpu} />
-											<Meter label="メモリ" percent={resources.memPercent} />
-										</MeterRow>
-										<MeterRow>
-											<Meter label="SSD" percent={resources.diskPercent} />
-											<View style={styles.meterSpacer} />
-										</MeterRow>
-									</>
+									<MeterRow>
+										<Meter stacked label="CPU" percent={resources.cpu} color={resourcePercentColor('cpu', resources.cpu)} />
+										<Meter stacked label="メモリ" percent={resources.memPercent} color={resourcePercentColor('memory', resources.memPercent)} />
+										<Meter stacked label="SSD" percent={resources.diskPercent} color={resourcePercentColor('disk', resources.diskPercent)} />
+									</MeterRow>
 								) : null}
 							</View>
 							<View style={styles.trailing}><Icon icon={ChevronRight} color={colors.textMuted} /></View>
@@ -337,9 +332,6 @@ const styles = StyleSheet.create({
 		width: DOT,
 		height: DOT,
 		borderRadius: DOT / 2,
-	},
-	meterSpacer: {
-		flex: 1,
 	},
 	entryTitle: {
 		flex: 1,

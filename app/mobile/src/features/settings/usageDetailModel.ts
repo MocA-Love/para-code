@@ -16,6 +16,7 @@ import {
 	type UsageDashboardResult,
 } from '../../store.js';
 import { localDateKey } from '../../usageFormat.js';
+import { githubCallSiteLabel, githubResourceLabel, githubWorktreeLabel } from './usageGithubModel.js';
 
 /**
  * 使用量の詳細4画面（`/settings/usage/cost`・`rtk`・`github`・`system`）の表示の算出。
@@ -239,17 +240,11 @@ export function githubSpaceLabel(space: string): string {
 	if (space === GITHUB_MONITOR_SPACE) {
 		return '残量の取得（自動監視）';
 	}
-	return space;
+	// worktree のパスは最後のフォルダ名だけを出す（フルパスは長く、ホームのユーザー名も写る）
+	return githubWorktreeLabel(space);
 }
 
-export function githubResourceLabel(resource: string): string {
-	switch (resource) {
-		case 'core': return 'REST';
-		case 'graphql': return 'GraphQL';
-		case 'search': return 'Search';
-		default: return resource;
-	}
-}
+export { githubResourceLabel };
 
 /** 内訳の1行。`coreRatio` は棒のうち Core（REST）が占める割合（0〜1）。 */
 export interface GithubBreakdownRow {
@@ -270,10 +265,15 @@ export function githubCallerRows(operations: readonly GithubOperationStat[], win
 	return operations
 		.map(operation => {
 			const counts = countsForWindow(operation, windowKey);
+			const callSite = githubCallSiteLabel(operation.callSite);
 			return {
 				key: operation.callSite,
-				name: operation.callSite,
-				sub: operation.topWorktreePath ? `most: ${githubSpaceLabel(operation.topWorktreePath)}` : githubResourceLabel(operation.resource),
+				name: callSite.label,
+				// 人向けの名前に直したときは元の識別子も添える（PC の画面や記録と照らし合わせられるように）
+				sub: [
+					callSite.raw,
+					operation.topWorktreePath ? `最多: ${githubSpaceLabel(operation.topWorktreePath)}` : githubResourceLabel(operation.resource),
+				].filter((part): part is string => part !== undefined).join(' · '),
 				coreRatio: resourceCoreRatio(operation.resource),
 				value: counts.calls,
 				counts,
@@ -290,7 +290,7 @@ export function githubSpaceRows(spaces: readonly GithubSpaceStat[], windowKey: G
 			return {
 				key: space.space,
 				name: githubSpaceLabel(space.space),
-				sub: space.topCallSite ? `most: ${space.topCallSite}` : '—',
+				sub: space.topCallSite ? `最多: ${githubCallSiteLabel(space.topCallSite).label}` : '—',
 				coreRatio: windowKey === '5m' ? space.rolling5mCoreRatio : windowKey === '1h' ? space.rolling1hCoreRatio : space.coreRatio,
 				value: counts.calls,
 				counts,
