@@ -269,7 +269,7 @@ function PcResourceRow({ resources, onPress }: { resources: DesktopResources; on
 				<Pressable
 					style={styles.resourceHit}
 					onPress={onPress}
-					accessibilityLabel="PCのリソースを見る"
+					accessibilityLabel="PC のリソースを見る"
 				>
 					{items.map(item => (
 						<View key={item.label} style={styles.resourceItem}>
@@ -482,7 +482,7 @@ export function WsDrawerContent({ onClose, navigation }: { onClose: () => void; 
 						}
 					}}
 					accessibilityRole="button"
-					accessibilityLabel={(ws.note?.open ?? 0) > 0 ? `メモ（未完了 ${ws.note?.open} 件）` : 'メモ'}
+					accessibilityLabel={(ws.note?.open ?? 0) > 0 ? `メモ（未完了 ${ws.note?.open}件）` : 'メモ'}
 				>
 					<Ionicons name="checkbox-outline" size={12} color={(ws.note?.open ?? 0) > 0 ? colors.accent : colors.textDim} />
 					{(ws.note?.open ?? 0) > 0 ? <Text style={styles.noteBtnText}>{ws.note?.open}</Text> : null}
@@ -519,11 +519,11 @@ export function WsDrawerContent({ onClose, navigation }: { onClose: () => void; 
 		if (activePcId === undefined) {
 			return;
 		}
-		const name = pcs.find(pc => pc.id === activePcId)?.name ?? 'このPC';
+		const name = pcs.find(pc => pc.id === activePcId)?.name ?? 'この PC';
 		paraAlert.alert(
 			'ペアリング解除',
 			// 解除は「いま見ているPC」だけ。他のPCとのペアリングはそのまま残る。
-			`${name} とのペアリング情報を削除します。再接続にはPC側でQRコードを再発行してのペアリングが必要です。`,
+			`${name} とのペアリング情報を削除します。再接続には PC 側で QR コードを再発行してのペアリングが必要です。`,
 			[
 				{ text: 'キャンセル', style: 'cancel' },
 				{
@@ -637,7 +637,7 @@ export function WsDrawerContent({ onClose, navigation }: { onClose: () => void; 
 				})}
 				{orphans.map(ws => renderRow(ws))}
 				{list.length === 0 ? (
-					<Text style={styles.dim}>ワークスペース情報を取得中… PCの Para Code でリポジトリを登録すると表示されます。</Text>
+					<Text style={styles.dim}>ワークスペース情報を取得中… PC の Para Code でリポジトリを登録すると表示されます。</Text>
 				) : null}
 			</ScrollView>
 

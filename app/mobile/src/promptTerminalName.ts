@@ -31,7 +31,7 @@ export function promptTerminalName(current: string, onSubmit: (name: string) => 
 	}
 	paraAlert.prompt(
 		'ターミナル名',
-		'PCのターミナルタブ名にも反映されます',
+		'PC のターミナルタブ名にも反映されます',
 		[
 			{ text: 'キャンセル', style: 'cancel' },
 			{

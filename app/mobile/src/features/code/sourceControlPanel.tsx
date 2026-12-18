@@ -245,10 +245,10 @@ export function SourceControlPanel({ target, dock }: { target?: CodeSpaceTarget;
 				setActionError('一覧が古くなっていたため、変えませんでした。読み直してください。');
 				return;
 			}
-			const note = untouched > 0 ? `${untouched} 件は変えませんでした` : undefined;
+			const note = untouched > 0 ? `${untouched}件は変えませんでした` : undefined;
 			useParaToast.getState().show({
 				key: 'scm-bulk-stage',
-				text: operation === 'stage' ? `${done} 件をステージしました` : `${done} 件のステージを外しました`,
+				text: operation === 'stage' ? `${done}件をステージしました` : `${done}件のステージを外しました`,
 				...(note !== undefined ? { sub: note } : {}),
 				icon: untouched > 0 || outcome.failed ? 'alert-circle-outline' : 'checkmark-circle-outline',
 				tone: untouched > 0 || outcome.failed ? 'warn' : 'done',

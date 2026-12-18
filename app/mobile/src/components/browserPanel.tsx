@@ -709,7 +709,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 	const folderItems: BrowserListItem[] = folderView !== undefined && bookmarks !== undefined ? folderView.nodes.map(node => ({
 		key: node.id,
 		label: bookmarkLabel(node),
-		...(node.type === 'bookmark' ? { hint: addressHost(node.url) ?? node.url } : { hint: `${node.children.length} 件` }),
+		...(node.type === 'bookmark' ? { hint: addressHost(node.url) ?? node.url } : { hint: `${node.children.length}件` }),
 		leading: <BookmarkLeading node={node} bookmarks={bookmarks} size={16} />,
 		trailing: node.type === 'folder' ? 'chevron' : node.type === 'bookmark' && isCurrentBookmark(node.url, currentUrl) ? 'check' : 'none',
 		closes: node.type === 'bookmark',
@@ -956,7 +956,7 @@ export function BrowserPanel({ active: screenActive, preferredToken, scope, spac
 				popover={regular}
 				anchor={pagesAnchor}
 				title={scoped ? 'このスペースのページ' : 'ブラウザのページ'}
-				caption={`${scoped && spaceName !== undefined ? `${spaceName} · ` : ''}${targets?.length ?? 0} 件`}
+				caption={`${scoped && spaceName !== undefined ? `${spaceName} · ` : ''}${targets?.length ?? 0}件`}
 				items={pageItems}
 				onClose={() => setPagesOpen(false)}
 			/>

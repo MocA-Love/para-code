@@ -59,13 +59,13 @@ export function BranchCard({ branch, sync, counts, syncSummary, syncing, onSync,
 				) : sync !== undefined && syncSummary === undefined ? <Text style={styles.sync} numberOfLines={1}>{sync}</Text> : null}
 			</View>
 			<View style={styles.counts}>
-				<Text style={styles.countText}>{counts !== undefined ? `${counts.unstaged} 件の変更` : '変更を読み込み中'}</Text>
+				<Text style={styles.countText}>{counts !== undefined ? `${counts.unstaged}件の変更` : '変更を読み込み中'}</Text>
 				{counts !== undefined ? <Text style={styles.countText}>{counts.staged} 件ステージ済み</Text> : null}
 			</View>
 			{syncSummary !== undefined ? (
 				<View style={styles.syncRow}>
 					<Text style={[styles.syncText, syncSummary.diverged ? styles.syncWarn : undefined]} numberOfLines={2}>
-						{syncSummary.diverged ? `${syncSummary.text}・履歴が分かれています（PC で解決）` : syncSummary.text}
+						{syncSummary.diverged ? `${syncSummary.text} · 履歴が分かれています（PC で解決）` : syncSummary.text}
 					</Text>
 					{onSync !== undefined ? syncSummary.actions.map(operation => (
 						<Pressable

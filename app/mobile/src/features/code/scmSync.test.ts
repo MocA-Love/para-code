@@ -24,7 +24,7 @@ describe('scmPrimaryAction', () => {
 
 	it('履歴が分かれているときは押せず、PC での解決を案内する（強制 push は出さない）', () => {
 		const action = scmPrimaryAction({ ...clean, sync: { upstream: 'origin/main', ahead: 1, behind: 1 } });
-		expect(action).toMatchObject({ disabled: true, reason: '手元とリモートの履歴が分かれています。PC で解決してください' });
+		expect(action).toMatchObject({ disabled: true, reason: '手元とリモートの履歴が分かれています。PC で解決してください。' });
 		expect(action.label).not.toMatch(/force|強制/i);
 	});
 
@@ -65,7 +65,7 @@ describe('commitScope / commitHint', () => {
 
 	it('ファイルごとにステージできる PC で、ステージ済みがあればそれだけをコミットする', () => {
 		expect([commitScope(counts, true), commitScope({ ...counts, staged: 0 }, true), commitScope(counts, false)]).toEqual(['staged', 'all', 'all']);
-		expect(commitHint('staged', counts, true)).toBe('ステージ済みの 1 件の、ステージした分だけをコミットします（一部だけステージしたファイルの残りは入れません）。');
+		expect(commitHint('staged', counts, true)).toBe('ステージ済みの 1件の、ステージした分だけをコミットします（一部だけステージしたファイルの残りは入れません）。');
 		// 一部だけステージしたファイル（MM）しか無くても、ステージ済みだけのコミットにする（git add -A で残りまで入れない）
 		expect(commitScope({ unstaged: 1, staged: 1, total: 1 }, true)).toBe('staged');
 		expect(commitHint('all', counts, false)).toContain('ステージの操作は PC で行います');
@@ -79,7 +79,7 @@ describe('scmPushConfirm', () => {
 			scmPushConfirm({}, 'feat'),
 			scmPushConfirm({ upstream: 'origin/feat' }, undefined),
 		]).toEqual([
-			{ title: 'プッシュしますか？', message: '「feat」のコミット 2 件を origin/feat へプッシュします。強制プッシュはしません。', confirmLabel: 'プッシュ' },
+			{ title: 'プッシュしますか？', message: '「feat」のコミット 2件を origin/feat へプッシュします。強制プッシュはしません。', confirmLabel: 'プッシュ' },
 			{ title: 'ブランチを公開しますか？', message: '「feat」をリモートに公開し、上流に設定します。', confirmLabel: '公開' },
 			{ title: 'プッシュしますか？', message: 'このブランチを origin/feat へプッシュします。強制プッシュはしません。', confirmLabel: 'プッシュ' },
 		]);

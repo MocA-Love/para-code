@@ -146,7 +146,7 @@ export class MobileVoiceLifecycle {
 			return;
 		}
 		if (snapshot.protocolUnsupported) {
-			this.host.setState({ desired: false, status: 'unsupported', error: 'PC版のPara Codeを音声通知対応版へ更新してください' });
+			this.host.setState({ desired: false, status: 'unsupported', error: 'PC 版の Para Code を音声通知対応版へ更新してください' });
 			return;
 		}
 
@@ -226,11 +226,11 @@ export class MobileVoiceLifecycle {
 		const snapshot = this.host.getSnapshot();
 		if (snapshot.protocolUnsupported) {
 			this.stop();
-			this.host.setState({ desired: false, status: 'unsupported', error: 'PC版のPara Codeを音声通知対応版へ更新してください' });
+			this.host.setState({ desired: false, status: 'unsupported', error: 'PC 版の Para Code を音声通知対応版へ更新してください' });
 			return;
 		}
 		if (!snapshot.connectionReady) {
-			this.scheduleReconnect(generation, sid, 'PCへの接続を待っています');
+			this.scheduleReconnect(generation, sid, 'PC への接続を待っています');
 			return;
 		}
 		try {

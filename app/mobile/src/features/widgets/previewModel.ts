@@ -52,7 +52,7 @@ export function samplePc(now: number): WidgetPc {
 		attention: 2,
 		agents: [
 			{ key: 's-auth', title: '認証フローの整理', kind: 'claude', spaceId: 's1', state: 'approve', since: now - 3 * MINUTE, detail: 'Bash: pnpm test --filter relay' },
-			{ key: 's-relay', title: '再接続のテスト', kind: 'codex', spaceId: 's2', state: 'question', since: now - MINUTE, detail: '再接続の待ち時間の上限は 30 秒でよいですか' },
+			{ key: 's-relay', title: '再接続のテスト', kind: 'codex', spaceId: 's2', state: 'question', since: now - MINUTE, detail: '再接続の待ち時間の上限は 30秒でよいですか' },
 			{ key: 's-diff', title: '差分ビューの配色', kind: 'claude', spaceId: 's1', state: 'running', since: now - 12 * MINUTE },
 			{ key: 's-readme', title: 'README の更新', kind: 'codex', spaceId: 's3', state: 'unread', since: now - 25 * MINUTE },
 			{ key: 's-build', title: '夜間ビルドの確認', kind: 'codex', spaceId: 's3', state: 'idle' },

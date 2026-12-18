@@ -158,7 +158,7 @@ export function HomeAgentActionsMenu({ target, anchor, rect, rowData, onClose, o
 								</View>
 							</View>
 							<Text style={styles.alertTitle}>ターミナルを削除しますか？</Text>
-							<Text style={styles.alertSub}>「{target.title}」とPCの実ターミナルも閉じられます。この操作は取り消せません。</Text>
+							<Text style={styles.alertSub}>「{target.title}」と PC の実ターミナルも閉じられます。この操作は取り消せません。</Text>
 							<View style={styles.alertBtns}>
 								<Pressable style={styles.alertBtn} onPress={close} accessibilityRole="button">
 									<Text style={styles.alertBtnText}>キャンセル</Text>

@@ -36,7 +36,7 @@ const SORT_DESCRIPTION: Record<HomeSortKey, string> = {
 	status: '要対応 → 実行中 → 未確認 → 待機（見出しで区切る）',
 	space: 'ワークスペース一覧と同じ並び',
 	name: 'ターミナル名の順',
-	added: 'PCでターミナルを作った順',
+	added: 'PC でターミナルを作った順',
 };
 
 const SORT_ICON: Record<HomeSortKey, keyof typeof Ionicons.glyphMap> = {

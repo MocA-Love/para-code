@@ -103,7 +103,7 @@ export function hexInputError(text: string): string | undefined {
 		return '0〜9 と A〜F だけで書いてください';
 	}
 	if (body.length >= 6 && parseHexInput(text) === undefined) {
-		return '#RRGGBB の 6 桁で書いてください';
+		return '#RRGGBB の 6桁で書いてください';
 	}
 	return undefined;
 }

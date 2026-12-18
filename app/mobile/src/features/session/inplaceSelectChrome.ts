@@ -40,7 +40,7 @@ export function useInplaceSelectChrome(active: boolean, speaker: string, stop: (
 		});
 		const toastKey = `inplace-select:${++selectToastSerial}`;
 		if (!showInplaceSelectNotice({ key: toastKey, speaker, done: stop })) {
-			useParaToast.getState().show({ key: toastKey, text: '範囲を選んでコピー', sub: `${speaker}・外を押すと元に戻ります`, icon: 'text-outline', tone: 'info', action: { label: '完了', onPress: stop } });
+			useParaToast.getState().show({ key: toastKey, text: '範囲を選んでコピー', sub: `${speaker} · 外を押すと元に戻ります`, icon: 'text-outline', tone: 'info', action: { label: '完了', onPress: stop } });
 		}
 		return () => {
 			end();

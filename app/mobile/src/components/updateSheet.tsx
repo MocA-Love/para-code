@@ -107,9 +107,9 @@ export function UpdateSheet({ releases, onDismiss }: { releases: readonly Mobile
 							style={styles.badge}
 							label={single !== undefined ? `バージョン ${single.version}` : `${oldest?.version} → ${releases[0]?.version}`}
 						/>
-						<Text style={styles.title}>{single?.headline ?? (releases.length > 1 ? `${releases.length} 回ぶんの更新があります` : '今回の変更')}</Text>
+						<Text style={styles.title}>{single?.headline ?? (releases.length > 1 ? `${releases.length}回ぶんの更新があります` : '今回の変更')}</Text>
 						<Text style={styles.subtitle}>
-							{single !== undefined ? `前回のご利用から ${total} 件の改善があります` : `あわせて ${total} 件の改善があります`}
+							{single !== undefined ? `前回のご利用から ${total}件の改善があります` : `あわせて ${total}件の改善があります`}
 						</Text>
 					</View>
 					<ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} showsVerticalScrollIndicator={false}>

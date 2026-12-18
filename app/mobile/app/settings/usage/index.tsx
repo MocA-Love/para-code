@@ -306,7 +306,7 @@ function UsageAllView() {
 							<>
 								<UsageSeparator />
 								<UsageRow>
-									<Text style={styles.small}>{`直近5分の呼び出し ${github.merged.totals.rolling5mCalls.toLocaleString()} 件 · 全 PC の合計`}</Text>
+									<Text style={styles.small}>{`直近5分の呼び出し ${github.merged.totals.rolling5mCalls.toLocaleString()}件 · 全 PC の合計`}</Text>
 								</UsageRow>
 							</>
 						) : null}
@@ -462,7 +462,7 @@ function UsageSourceView() {
 											</MeterRow>
 										</>
 									) : (
-										<UsageRowTitle title="値が届いていません" hint="この PC からはリソースの値が届いていません（PC 側の更新で出るようになります）" />
+										<UsageRowTitle title="値が届いていません" hint="この PC からはリソースの値が届いていません（PC 側の更新で出るようになります）。" />
 									)}
 								</UsageRow>
 							</UsageSection>

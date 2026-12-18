@@ -77,9 +77,9 @@ const REMEASURE_SIZE = 28;
 /** 本文の幅がこれ以上なら、グラフを 2 列に並べる（iPad の詳細の列。画面の幅ではなく本文の幅で決める）。 */
 const TWO_COLUMN_MIN_WIDTH = 640;
 const RANGE_OPTIONS: readonly { value: SystemUsageRange; label: string }[] = [
-	{ value: '5m', label: '5 分' },
-	{ value: '1h', label: '1 時間' },
-	{ value: '24h', label: '24 時間' },
+	{ value: '5m', label: '5分' },
+	{ value: '1h', label: '1時間' },
+	{ value: '24h', label: '24時間' },
 ];
 /** 古い接続先（履歴の無い Para Code）で取れない項目。 */
 const LEGACY_UNSUPPORTED: readonly SystemUsageMetric[] = ['diskIo', 'network', 'swap'];
@@ -126,7 +126,7 @@ function SystemAllView() {
 	const pcCount = entries.filter(entry => entry.kind === 'pc').length;
 	const sshCount = entries.length - pcCount;
 	return (
-		<SettingsScreen title="システム" subtitle={sshCount > 0 ? `PC ${pcCount} 台 · 接続先 ${sshCount} 台` : `PC ${entries.length} 台`}>
+		<SettingsScreen title="システム" subtitle={sshCount > 0 ? `PC ${pcCount}台 · 接続先 ${sshCount}台` : `PC ${entries.length}台`}>
 			<GroupHeader title={sshCount > 0 ? 'マシンごと' : 'PC ごと'} first />
 			<UsageEntryRows
 				entries={entries}
@@ -435,7 +435,7 @@ function SystemDetailView() {
 			<GroupHeader title={title} />
 			<DetailCard>
 				{sorted.length === 0 ? <DetailEmptyLine>データがありません</DetailEmptyLine> : null}
-				{sorted.length > MAX_ROWS ? <DetailEmptyLine>{`使用量の多い ${MAX_ROWS} 件を表示しています（全 ${sorted.length} 件）`}</DetailEmptyLine> : null}
+				{sorted.length > MAX_ROWS ? <DetailEmptyLine>{`使用量の多い ${MAX_ROWS}件を表示しています（全 ${sorted.length}件）`}</DetailEmptyLine> : null}
 				{sorted.slice(0, MAX_ROWS).map(row => (
 					<BarItem
 						key={row.key}
@@ -498,7 +498,7 @@ function SystemDetailView() {
 					<>
 						<DetailCard>
 							{spaceRows.length === 0 ? <DetailEmptyLine>スペースがありません</DetailEmptyLine> : null}
-							{all.length > MAX_ROWS ? <DetailEmptyLine>{`容量の大きい ${MAX_ROWS} 件を表示しています（全 ${all.length} 件）`}</DetailEmptyLine> : null}
+							{all.length > MAX_ROWS ? <DetailEmptyLine>{`容量の大きい ${MAX_ROWS}件を表示しています（全 ${all.length}件）`}</DetailEmptyLine> : null}
 							{spaceRows.map(row => {
 								const opened = openSpaces.has(row.key);
 								const hasWorktrees = row.worktrees.length > 0;

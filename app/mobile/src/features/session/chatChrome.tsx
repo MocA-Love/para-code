@@ -222,7 +222,7 @@ export function InplaceSelectBar({ notice }: { notice: InplaceSelectNotice }) {
 			<Icon icon={TextCursorInput} size={iconSize.md} color={theme.accent} />
 			<Text style={styles.selectBarText} numberOfLines={1}>
 				<Text style={styles.selectBarTitle}>範囲を選んでコピー</Text>
-				{`  ${notice.speaker}・外を押すと元に戻ります`}
+				{`  ${notice.speaker} · 外を押すと元に戻ります`}
 			</Text>
 			<Pressable
 				onPress={() => { haptic('commit'); notice.done(); }}

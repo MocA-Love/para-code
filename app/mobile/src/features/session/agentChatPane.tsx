@@ -374,7 +374,7 @@ export function AgentChatPane({ terminal, latest, active, bottomInset }: {
 			agent={chat?.agent}
 		/>
 	) : approvalUnavailable ? (
-		<Notice title="PC で内容を確認してください" body="許可の内容を取得できていないため、ここからは回答できません" />
+		<Notice title="PC で内容を確認してください" body="許可の内容を取得できていないため、ここからは回答できません。" />
 	) : pinned?.type === 'question' ? (
 		<AskCard
 			key={pinnedId ?? pinned.m.rev}
@@ -400,7 +400,7 @@ export function AgentChatPane({ terminal, latest, active, bottomInset }: {
 			clarifying={clarifying}
 		/>
 	) : questionWithoutRow ? (
-		<Notice title="質問の内容を読み込んでいます…" body="表示されない場合は、ターミナル表示で回答してください" />
+		<Notice title="質問の内容を読み込んでいます…" body="表示されない場合は、ターミナル表示で回答してください。" />
 	) : undefined;
 	// 承認・質問のカードが無いときだけ、非同期の質問のカードを同じ場所に出す
 	const asyncCard = card === undefined && asyncGroup !== undefined ? (

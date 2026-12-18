@@ -273,7 +273,7 @@ export function AgentInfoSheet({ visible, onClose, terminalKey, title, agentStat
 						</View>
 						{/* 文言はホームの行メニューの確認ダイアログ（homeAgentActionsMenu.tsx）と揃える */}
 						<Text style={styles.confirmTitle}>ターミナルを削除しますか？</Text>
-						<Text style={styles.confirmBody}>「{title}」とPCの実ターミナルも閉じられます。この操作は取り消せません。</Text>
+						<Text style={styles.confirmBody}>「{title}」と PC の実ターミナルも閉じられます。この操作は取り消せません。</Text>
 						<View style={styles.dialogBtns}>
 							<Button label="キャンセル" variant="secondary" flex onPress={() => { hapticImpact('light'); setMode('main'); }} />
 							<Button

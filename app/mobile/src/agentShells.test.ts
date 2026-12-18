@@ -81,7 +81,7 @@ describe('agentShells', () => {
 			'モニター',
 			'シェル',
 			'シェル 2',
-			{ tone: 'running', label: '実行中 3', accessibilityLabel: 'シェルが 2 件、モニターが 1 件実行中。押すと一覧を開きます', tab: 'shells' },
+			{ tone: 'running', label: '実行中 3', accessibilityLabel: 'シェルが 2件、モニターが 1件実行中。押すと一覧を開きます', tab: 'shells' },
 			'シェル 失敗',
 			'モニター 終了',
 			undefined,

@@ -224,7 +224,7 @@ describe('terminal header behavior', () => {
 			terminalAttentionSubtitle(1, 'feat/x'),
 			terminalAttentionSubtitle(2, undefined),
 			terminalAttentionSubtitle(1, ''),
-		]).toEqual([undefined, '他 1 件 要対応 · feat/x', '他 2 件 要対応', '他 1 件 要対応']);
+		]).toEqual([undefined, '他 1件 要対応 · feat/x', '他 2件 要対応', '他 1件 要対応']);
 	});
 
 	test('names the state in menu titles instead of symbols', () => {

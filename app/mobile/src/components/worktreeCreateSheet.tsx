@@ -72,7 +72,7 @@ export function WorktreeCreateSheet({ visible, onClose }: {
 			return;
 		}
 		if (!live) {
-			setFormError('PCへ再接続すると作成フォームを読み込めます。');
+			setFormError('PC へ再接続すると作成フォームを読み込めます。');
 			return;
 		}
 		if (form !== undefined) {

@@ -80,7 +80,7 @@ describe('Bot の State', () => {
 		}).toEqual({
 			active: ['b', 'a', 'd', 'e'],
 			paused: ['c'],
-			lines: ['待機中', '待機中', '一時停止中', '3 件が要対応', '見回り中'],
+			lines: ['待機中', '待機中', '一時停止中', '3件が要対応', '見回り中'],
 			query: ['d'],
 		});
 	});
@@ -111,7 +111,7 @@ describe('Bot の State', () => {
 			['u', '操作が要ります', 'need', undefined],
 			['x', '待機中', 'idle', undefined],
 			['w', '作業中', 'work', undefined],
-			['a', '1 件が要対応', 'ask', undefined],
+			['a', '1件が要対応', 'ask', undefined],
 			['p', '一時停止中', 'paused', undefined],
 		]);
 	});

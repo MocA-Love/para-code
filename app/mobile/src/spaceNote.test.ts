@@ -38,7 +38,7 @@ describe('spaceNote', () => {
 
 describe('spaceNoteRemainingLabel', () => {
 	it('上限の 1 割を切ってから残りを出し、上限で達したと出す', () => {
-		expect([spaceNoteRemainingLabel(100, 8_000), spaceNoteRemainingLabel(7_300, 8_000), spaceNoteRemainingLabel(8_000, 8_000)]).toEqual([undefined, '残り 700 文字', '上限の 8,000 文字に達しました']);
+		expect([spaceNoteRemainingLabel(100, 8_000), spaceNoteRemainingLabel(7_300, 8_000), spaceNoteRemainingLabel(8_000, 8_000)]).toEqual([undefined, '残り 700文字', '上限の 8,000文字に達しました']);
 	});
 });
 

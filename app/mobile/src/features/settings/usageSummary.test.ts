@@ -125,10 +125,10 @@ describe('accountName / accountWindows', () => {
 
 	it('番号で出している間はサブタイトルに添える', () => {
 		expect([
-			withEmailMaskNote('2 台の PC の合計', false),
-			withEmailMaskNote('2 台の PC の合計', true),
+			withEmailMaskNote('2台の PC の合計', false),
+			withEmailMaskNote('2台の PC の合計', true),
 			withEmailMaskNote(undefined, true),
-		]).toEqual(['2 台の PC の合計', 'メールを番号で表示中 · 2 台の PC の合計', 'メールを番号で表示中']);
+		]).toEqual(['2台の PC の合計', 'メールを番号で表示中 · 2台の PC の合計', 'メールを番号で表示中']);
 	});
 
 	it('5時間 → 7日 → 追加の枠の順に並べる', () => {
@@ -248,12 +248,12 @@ describe('リセットの残りと期限', () => {
 			resetCreditsSummary({ availableCount: 3 }, NOW),
 			resetCreditsSummary({ availableCount: 0, credits: [] }, NOW),
 		]).toEqual([
-			{ text: 'リセット 残り 4 回 · 次は今日 11:12 に期限', listable: true, soon: true },
+			{ text: 'リセット 残り 4回 · 次は今日 11:12 に期限', listable: true, soon: true },
 			// 明細の無い古い PC は最も早い期限だけ。一覧は開けない
-			{ text: 'リセット 残り 2 回 · 次は明日 08:00 に期限', listable: false, soon: true },
-			{ text: 'リセット 残り 1 回 · 10/20 21:45 に期限', listable: false, soon: false },
-			{ text: 'リセット 残り 1 回 · 期限なし', listable: false, soon: false },
-			{ text: 'リセット 残り 3 回', listable: false, soon: false },
+			{ text: 'リセット 残り 2回 · 次は明日 08:00 に期限', listable: false, soon: true },
+			{ text: 'リセット 残り 1回 · 10/20 21:45 に期限', listable: false, soon: false },
+			{ text: 'リセット 残り 1回 · 期限なし', listable: false, soon: false },
+			{ text: 'リセット 残り 3回', listable: false, soon: false },
 			{ text: 'リセット 残りなし', listable: false, soon: false },
 		]);
 	});
@@ -270,8 +270,8 @@ describe('リセットの残りと期限', () => {
 				{ label: '10/3 09:00 まで', relative: '7日後', soon: false },
 				{ label: '期限なし', soon: false },
 			],
-			fewer: [{ label: '9/30 18:30 まで', relative: '4日後', soon: false }, { label: 'ほか 3 回（期限は不明）', soon: false }],
-			noDetails: [{ label: '2 回（期限は不明）', soon: false }],
+			fewer: [{ label: '9/30 18:30 まで', relative: '4日後', soon: false }, { label: 'ほか 3回（期限は不明）', soon: false }],
+			noDetails: [{ label: '2回（期限は不明）', soon: false }],
 			more: [{ label: '9/25 08:00 まで', relative: '期限切れ', soon: true }],
 		});
 	});
@@ -339,10 +339,10 @@ describe('控えている間の前の値', () => {
 			rateLimited: hasPreviousValue({ ...held, unavailableReason: 'rate_limited' }),
 			rateLimitedWindows: previousWindows({ ...held, unavailableReason: 'rate_limited' }),
 		}).toEqual({
-			shared: '12分前の値・ログインの更新を控えています（claude-swap と共有のため）',
-			sameLineage: '3時間前の値・ログインの更新は Claude Code に任せています',
-			notYet: '2日前の値・取り直しています',
-			hint: '12分前の値・ログインの更新を控えています（claude-swap と共有のため）',
+			shared: '12分前の値 · ログインの更新を控えています（claude-swap と共有のため）',
+			sameLineage: '3時間前の値 · ログインの更新は Claude Code に任せています',
+			notYet: '2日前の値 · 取り直しています',
+			hint: '12分前の値 · ログインの更新を控えています（claude-swap と共有のため）',
 			hintWithoutNow: 'claude-swap と同じログインを共有している可能性があるため、PC がログインの更新を控えています。PC でこのアカウントを使うと表示されます',
 			windows: [['5時間', 30], ['model', 5]],
 			oldPc: undefined,

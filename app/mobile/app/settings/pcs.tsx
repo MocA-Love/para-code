@@ -96,7 +96,7 @@ export default function PcSettingsScreen() {
 					<TextInputDrawer
 						visible={sheet?.kind === 'rename'}
 						title="PC の名前を変更"
-						message="この端末だけで使う呼び名です（PC 側の名前より優先されます）"
+						message="この端末だけで使う呼び名です（PC 側の名前より優先されます）。"
 						defaultValue={target?.name ?? ''}
 						onSubmit={name => {
 							if (target !== undefined) {
@@ -151,7 +151,7 @@ export default function PcSettingsScreen() {
 			<ListGroup>
 				<ListRow
 					label="見ていない PC との接続を保つ"
-					hint="ほかの PC の様子も更新し続けます"
+					hint="ほかの PC の様子も更新し続けます。"
 					trailing={<SettingsSwitch value={keepBackgroundPcs} onValueChange={setKeepBackgroundPcs} accessibilityLabel="見ていない PC との接続を保つ" />}
 				/>
 			</ListGroup>

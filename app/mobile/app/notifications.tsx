@@ -122,7 +122,7 @@ export default function NotificationsScreen() {
 					<ConfirmDrawer
 						visible={confirming}
 						title="通知をすべて消しますか？"
-						message={`${entries.length} 件の通知を消します。PC とほかの端末の一覧からも消え、取り消せません（まだ答えていない許可と質問は、PC とほかの端末では残ります）。`}
+						message={`${entries.length}件の通知を消します。PC とほかの端末の一覧からも消え、取り消せません（まだ答えていない許可と質問は、PC とほかの端末では残ります）。`}
 						confirmLabel="すべて消す"
 						onConfirm={clearAll}
 						onClose={() => setConfirming(false)}

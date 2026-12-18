@@ -159,7 +159,7 @@ function AttentionBody({ agentStatus, chat, actions, onOpenAgent }: {
 				// 押しても必ず無反応な二択カードが出ていた（「許可しか出ない・回答が効かない」の実体）。
 				// interaction が届かないまま終わる経路もあるため「同期中」とは書かない。
 				<View style={styles.notice}>
-					<Text style={styles.noticeTitle}>PCで内容を確認してください</Text>
+					<Text style={styles.noticeTitle}>PC で内容を確認してください</Text>
 					<Text style={styles.noticeBody}>回答の種類を取得できていないため、ここからは回答できません</Text>
 				</View>
 			)}

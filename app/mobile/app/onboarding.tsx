@@ -147,7 +147,7 @@ function OnboardingFlow({ steps, onDone }: { steps: readonly OnboardingStep[]; o
 						accessible
 						accessibilityRole="progressbar"
 						accessibilityLabel="はじめての設定の進み具合"
-						accessibilityValue={{ text: `${steps.length} ページ中 ${index + 1} ページ目` }}
+						accessibilityValue={{ text: `${steps.length}ページ中 ${index + 1}ページ目` }}
 					>
 						{steps.map((step, i) => <View key={step} style={[styles.dot, i === index ? styles.dotOn : undefined]} />)}
 					</View>

@@ -29,7 +29,7 @@ export function QueuedSendsBanner({ pcId, terminalKey, ws }: { pcId: string | un
 	const [open, setOpen] = useState(false);
 	const summary = useMemo(() => {
 		const attention = items.filter(item => item.status !== 'waiting' && item.status !== 'sending').length;
-		return attention > 0 ? `確認が必要な送信 ${attention} 件` : `PC に届き次第送る ${items.length} 件`;
+		return attention > 0 ? `確認が必要な送信 ${attention}件` : `PC に届き次第送る ${items.length}件`;
 	}, [items]);
 	if (items.length === 0 || pcId === undefined) {
 		return null;
@@ -99,7 +99,7 @@ function QueuedSendsDrawer({ visible, pcId, items, onClose }: { visible: boolean
 	return (
 		<BottomDrawer visible={visible} onClose={onClose} accessibilityLabel="預かっている送信">
 			<DrawerTitle title="預かっている送信" />
-			<DrawerCaption message="PC に届かない間に送ったものです。ターミナルが閉じていたものと過去の会話宛てのものは、会話を再開して送るか確かめてから送ります。24 時間を過ぎたものは送りません。" />
+			<DrawerCaption message="PC に届かない間に送ったものです。ターミナルが閉じていたものと過去の会話宛てのものは、会話を再開して送るか確かめてから送ります。24時間を過ぎたものは送りません。" />
 			{message !== undefined ? <Text style={styles.message}>{message}</Text> : null}
 			<View style={styles.list}>
 				{items.map(item => {

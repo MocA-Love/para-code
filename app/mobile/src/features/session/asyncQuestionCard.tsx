@@ -197,7 +197,7 @@ export function AsyncQuestionCard({ pane, questions, working, queueing, onSend, 
 					{...(typed.length > 0 ? { description: typed } : {})}
 					selected={otherSelected || typed.length > 0}
 					disabled={sending}
-					hint="下の入力欄が、この質問への回答の入力に切り替わります"
+					hint="下の入力欄が、この質問への回答の入力に切り替わります。"
 					onPress={requestFreeText}
 				/>
 			</View>

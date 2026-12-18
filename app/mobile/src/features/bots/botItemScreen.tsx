@@ -24,10 +24,10 @@ const HOUR = 3_600_000;
 
 /** 後回しの期限の選択肢（今からの長さ）。 */
 const SNOOZE_OPTIONS = [
-	{ value: '1h', label: '1 時間', ms: HOUR },
-	{ value: '4h', label: '4 時間', ms: 4 * HOUR },
+	{ value: '1h', label: '1時間', ms: HOUR },
+	{ value: '4h', label: '4時間', ms: 4 * HOUR },
 	{ value: '1d', label: '明日まで', ms: 24 * HOUR },
-	{ value: '1w', label: '1 週間', ms: 7 * 24 * HOUR },
+	{ value: '1w', label: '1週間', ms: 7 * 24 * HOUR },
 ] as const;
 
 type Sheet = 'comment' | 'snooze' | 'done' | 'cancel';

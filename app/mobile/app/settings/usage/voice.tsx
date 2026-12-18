@@ -49,8 +49,8 @@ const VOICE_KINDS: readonly UsageKind[] = ['voice'];
 
 const PROVIDER_LABEL: Record<VoiceProvider, string> = { elevenlabs: 'ElevenLabs', aivis: 'Aivis' };
 const PERIOD_OPTIONS: readonly ChoiceOption<'7' | '30'>[] = [
-	{ value: '7', label: '7 日' },
-	{ value: '30', label: '30 日' },
+	{ value: '7', label: '7日' },
+	{ value: '30', label: '30日' },
 ];
 type AivisMetric = 'requests' | 'chars' | 'credits';
 const AIVIS_METRIC_OPTIONS: readonly ChoiceOption<AivisMetric>[] = [
@@ -118,7 +118,7 @@ export default function VoiceUsageScreen() {
 	return (
 		<SettingsScreen
 			title="読み上げ"
-			subtitle={scope.kind === 'all' && entries.length > 1 ? `PC ${entries.length} 台` : entries[0]?.label}
+			subtitle={scope.kind === 'all' && entries.length > 1 ? `PC ${entries.length}台` : entries[0]?.label}
 			right={<DetailRefreshButton onPress={() => { void onPullRefresh(); }} disabled={pullRefreshing || loading || !online} />}
 			refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => { haptic('edge'); void onPullRefresh(); }} tintColor={colors.textDim} />}
 		>
@@ -166,7 +166,7 @@ export default function VoiceUsageScreen() {
 							<SeenOnChips chips={group.seenOn} />
 						</View>
 					) : null}
-					<Text style={styles.note}>{`取得: Para Code（${group.fromPc}）・${fetchedAtPhrase(group.usage.fetchedAt, now)}`}</Text>
+					<Text style={styles.note}>{`取得: Para Code（${group.fromPc}） · ${fetchedAtPhrase(group.usage.fetchedAt, now)}`}</Text>
 				</>
 			) : null}
 		</SettingsScreen>
@@ -181,7 +181,7 @@ function chartEnds(days: readonly { readonly date: string }[]): { firstLabel: st
 
 /** 内訳の見出し（7 日を見ていて 30 日の内訳しか無ければ、期間を添える）。 */
 function breakdownTitle(title: string, period: VoicePeriod, breakdownDays: VoicePeriod): string {
-	return breakdownDays !== period ? `${title}（${breakdownDays} 日）` : title;
+	return breakdownDays !== period ? `${title}（${breakdownDays}日）` : title;
 }
 
 function ElevenLabsBody({ usage, period, selectionKey }: { usage: ElevenLabsVoiceUsage; period: VoicePeriod; selectionKey: string }) {
@@ -191,13 +191,13 @@ function ElevenLabsBody({ usage, period, selectionKey }: { usage: ElevenLabsVoic
 	const view = elevenLabsPeriodView(usage, period);
 	const quota = usage.subscription !== undefined ? elevenLabsQuota(usage.subscription) : undefined;
 	const reset = usage.subscription !== undefined ? voiceResetLabel(usage.subscription.resetAt) : undefined;
-	const bars: VoiceChartBar[] = view.days.map(day => ({ key: day.date, value: day.chars, dayLabel: voiceDayLabel(day.date), valueLabel: `${day.chars.toLocaleString()} 文字` }));
+	const bars: VoiceChartBar[] = view.days.map(day => ({ key: day.date, value: day.chars, dayLabel: voiceDayLabel(day.date), valueLabel: `${day.chars.toLocaleString()}文字` }));
 	return (
 		<>
 			{/* 3枚を1段に押し込むと数字が縮むので、2枚と1枚の2段にする */}
 			<View style={styles.tiles}>
 				<StatTiles>
-					<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period} 日の合計`} />
+					<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period}日の合計`} />
 					<StatTile label="上限" value={usage.subscription !== undefined ? usage.subscription.limit.toLocaleString() : '—'} sub={usage.subscription !== undefined ? `今の期間 ${usage.subscription.used.toLocaleString()} 使用` : '取得できませんでした'} />
 				</StatTiles>
 				<StatTiles>
@@ -210,8 +210,8 @@ function ElevenLabsBody({ usage, period, selectionKey }: { usage: ElevenLabsVoic
 			<View style={styles.chart}>
 				<VoiceUsageChart bars={bars} emptyHint={CHART_HINT} selectionKey={selectionKey} {...chartEnds(view.days)} />
 			</View>
-			<Breakdown title={breakdownTitle('モデル別', period, view.breakdownDays)} rows={view.byModel.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()} 文字` }))} />
-			<Breakdown title={breakdownTitle('ボイス別', period, view.breakdownDays)} rows={view.byVoice.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()} 文字` }))} />
+			<Breakdown title={breakdownTitle('モデル別', period, view.breakdownDays)} rows={view.byModel.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()}文字` }))} />
+			<Breakdown title={breakdownTitle('ボイス別', period, view.breakdownDays)} rows={view.byVoice.map(row => ({ label: row.label, value: `${row.chars.toLocaleString()}文字` }))} />
 			<Text style={styles.note}>ElevenLabs は UTC で日を区切って集計します。</Text>
 		</>
 	);
@@ -226,14 +226,14 @@ function AivisBody({ usage, period, metric, onMetric, selectionKey }: { usage: A
 		key: day.date,
 		value: metric === 'requests' ? day.requests : metric === 'chars' ? day.chars : day.credits,
 		dayLabel: voiceDayLabel(day.date),
-		valueLabel: metric === 'requests' ? `${day.requests.toLocaleString()} 回` : metric === 'chars' ? `${day.chars.toLocaleString()} 文字` : `${formatCredits(day.credits)} クレジット`,
+		valueLabel: metric === 'requests' ? `${day.requests.toLocaleString()}回` : metric === 'chars' ? `${day.chars.toLocaleString()}文字` : `${formatCredits(day.credits)} クレジット`,
 	}));
 	return (
 		<>
 			<View style={styles.tiles}>
 				<StatTiles>
-					<StatTile label="回数" value={view.requests.toLocaleString()} sub={view.requests > 0 ? `平均 ${(view.chars / view.requests).toFixed(1)} 文字/回` : undefined} />
-					<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period} 日の合計`} />
+					<StatTile label="回数" value={view.requests.toLocaleString()} sub={view.requests > 0 ? `平均 ${(view.chars / view.requests).toFixed(1)}文字/回` : undefined} />
+					<StatTile label="文字数" value={view.chars.toLocaleString()} sub={`${period}日の合計`} />
 				</StatTiles>
 				<StatTiles>
 					<StatTile label="クレジット" value={formatCredits(view.credits)} sub={typeof usage.creditBalance === 'number' ? `残高 ${usage.creditBalance.toLocaleString()}` : undefined} />
@@ -246,8 +246,8 @@ function AivisBody({ usage, period, metric, onMetric, selectionKey }: { usage: A
 				<VoiceUsageChart bars={bars} emptyHint={CHART_HINT} selectionKey={selectionKey} {...chartEnds(view.days)} />
 			</View>
 			<Breakdown
-				title={breakdownTitle(`API キー別（${view.byApiKey.length} 個）`, period, view.breakdownDays)}
-				rows={view.byApiKey.map(row => ({ label: row.name, value: `${row.requests.toLocaleString()} 回・${formatCredits(row.credits)}` }))}
+				title={breakdownTitle(`API キー別（${view.byApiKey.length}個）`, period, view.breakdownDays)}
+				rows={view.byApiKey.map(row => ({ label: row.name, value: `${row.requests.toLocaleString()}回 · ${formatCredits(row.credits)}` }))}
 			/>
 		</>
 	);

@@ -309,7 +309,7 @@ export function voiceSummaryHint(groups: VoiceUsageGroups): string | undefined {
 	const parts: string[] = [];
 	const elevenLabs = groups.elevenLabs.find(group => group.usage.subscription !== undefined);
 	if (elevenLabs?.usage.subscription !== undefined) {
-		parts.push(`ElevenLabs 残り ${elevenLabsQuota(elevenLabs.usage.subscription).remaining.toLocaleString()} 文字`);
+		parts.push(`ElevenLabs 残り ${elevenLabsQuota(elevenLabs.usage.subscription).remaining.toLocaleString()}文字`);
 	} else if (groups.elevenLabs.length > 0) {
 		parts.push('ElevenLabs');
 	}
@@ -319,5 +319,5 @@ export function voiceSummaryHint(groups: VoiceUsageGroups): string | undefined {
 	} else if (groups.aivis.length > 0) {
 		parts.push('Aivis');
 	}
-	return parts.length > 0 ? parts.join('・') : undefined;
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

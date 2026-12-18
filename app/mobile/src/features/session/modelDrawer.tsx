@@ -313,7 +313,7 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 										const lastOne = shown && !canHideModel(options, hiddenIds, option.id);
 										const hint = currentModel?.id === option.id
 											? (shown ? '使用中' : '使用中のあいだはモデルを選ぶ画面に出ます')
-											: lastOne ? '1 つは表示が必要です' : option.isDefault === true ? '既定' : undefined;
+											: lastOne ? '1つは表示が必要です' : option.isDefault === true ? '既定' : undefined;
 										return (
 											<View key={option.id} style={[styles.row, index > 0 ? styles.rowDivider : undefined]}>
 												{/* 読み上げはスイッチ 1 つにまとめる（名前はラベル、補足はヒント） */}

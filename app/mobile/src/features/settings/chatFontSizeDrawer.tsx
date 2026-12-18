@@ -33,7 +33,7 @@ export function ChatFontSizeDrawer({ visible, fontSize, onSelect, onClose }: {
 						<Text style={[styles.bubbleText, { color: theme.onBubble }]}>テストを直してください</Text>
 					</View>
 				</View>
-				<Text style={styles.body}>失敗していた 2 件を直しました。<Text style={styles.bold}>日付の境界</Text>の扱いが原因です。</Text>
+				<Text style={styles.body}>失敗していた 2件を直しました。<Text style={styles.bold}>日付の境界</Text>の扱いが原因です。</Text>
 				<View style={styles.code}>
 					<Text style={styles.codeText} numberOfLines={1}>{"expect(parse('2026-10-01')).toBe(1)"}</Text>
 				</View>

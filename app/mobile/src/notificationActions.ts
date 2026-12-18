@@ -173,7 +173,7 @@ export function planNotificationActionSend(pending: PendingNotificationAction, c
 	// 通知がどの確認を指していたか分からない（PC が ID を付けられなかった）ときは答えない。後から来た別の確認に
 	// 答えてしまうため。
 	if (pending.interactionId === undefined || pending.interactionId !== interaction.id) {
-		return { kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください' };
+		return { kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください。' };
 	}
 	const choice = pending.request.kind === 'approve' ? 'yes' : 'no';
 	if (interaction.choices !== undefined && !interaction.choices.some(candidate => candidate.id === choice)) {

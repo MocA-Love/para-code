@@ -118,9 +118,9 @@ export function placeReviewNotes(rows: readonly DiffRow[], notes: readonly Revie
 	return { items, currentLines, stale };
 }
 
-/** メモの場所の表記。いまの行が書いたときと違えば両方を出す（例「a.ts:13（書いた時は 10 行目）」）。 */
+/** メモの場所の表記。いまの行が書いたときと違えば両方を出す（例「a.ts:13（書いた時は 10行目）」）。 */
 export function noteLocationLabel(note: ReviewNote, currentLine: number | undefined, fileName: string): string {
-	return currentLine === undefined || currentLine === note.line ? `${fileName}:${note.line}` : `${fileName}:${currentLine}（書いた時は ${note.line} 行目）`;
+	return currentLine === undefined || currentLine === note.line ? `${fileName}:${note.line}` : `${fileName}:${currentLine}（書いた時は ${note.line}行目）`;
 }
 
 /** 選んでいたメモのうち、まだ一覧にあるものだけ（片付け・別の端末での削除で消えたものを落とす）。 */
@@ -180,9 +180,9 @@ export function clearNotesConfirmMessage(notes: readonly ReviewNote[]): string {
 	const sent = notes.filter(note => note.sentAt !== undefined).length;
 	const unsent = notes.length - sent;
 	return [
-		sent > 0 ? `送信済みのメモ ${sent} 件を消します。` : '送信済みのメモはありません。',
+		sent > 0 ? `送信済みのメモ ${sent}件を消します。` : '送信済みのメモはありません。',
 		unsent > 0
-			? `未送信のメモ ${unsent} 件のうち、コミットされたものと行が見つからなくなったものも消えます。`
+			? `未送信のメモ ${unsent}件のうち、コミットされたものと行が見つからなくなったものも消えます。`
 			: '未送信のメモはありません。',
 		'消したメモは戻せません。',
 	].join('\n');

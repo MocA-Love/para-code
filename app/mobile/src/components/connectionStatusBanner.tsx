@@ -67,7 +67,7 @@ export function ConnectionStatusBanner() {
 				{unknownCount > 0 ? (
 					<Pressable accessibilityRole="button" style={styles.action} onPress={() => paraAlert.alert(
 						'結果不明の操作記録を破棄',
-						'PC側の状態を確認しましたか？ 記録を破棄してもPC上の操作は取り消されず、自動再実行もされません。',
+						'PC 側の状態を確認しましたか？ 記録を破棄しても PC 上の操作は取り消されず、自動再実行もされません。',
 						[{ text: 'キャンセル', style: 'cancel' }, { text: '記録を破棄', style: 'destructive', onPress: () => { void discardUnknown(); } }],
 					)}><Text style={styles.actionText}>確認して破棄</Text></Pressable>
 				) : null}

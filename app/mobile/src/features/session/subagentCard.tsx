@@ -280,7 +280,7 @@ function SubagentReport({ message, terminalKey, onFullText }: { message: AgentCh
 			{stats !== undefined ? <Text style={styles.stats}>{stats}</Text> : null}
 			{message.truncated === true && full === undefined ? (
 				<Pressable onPress={load} disabled={!available || loading} accessibilityRole="button" accessibilityLabel="報告の全文を表示">
-					<Text style={[styles.more, { color: theme.accent }]}>{loading ? '全文を取得しています…' : error ?? (available ? '全文を表示' : 'PCに接続すると全文を表示できます')}</Text>
+					<Text style={[styles.more, { color: theme.accent }]}>{loading ? '全文を取得しています…' : error ?? (available ? '全文を表示' : 'PC に接続すると全文を表示できます')}</Text>
 				</Pressable>
 			) : null}
 		</View>

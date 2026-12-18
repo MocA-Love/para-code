@@ -97,8 +97,8 @@ export default function QuickRepliesSettingsScreen() {
 						visible={editorOpen}
 						title={editorMode === 'add' ? '返信を追加' : '返信を編集'}
 						message={sendOnTap
-							? `${QUICK_REPLY_MAX_LENGTH} 文字まで。入力欄が空なら、押すとそのまま送ります。`
-							: `${QUICK_REPLY_MAX_LENGTH} 文字まで。押すと入力欄に入ります（送信はしません）。`}
+							? `${QUICK_REPLY_MAX_LENGTH}文字まで。入力欄が空なら、押すとそのまま送ります。`
+							: `${QUICK_REPLY_MAX_LENGTH}文字まで。押すと入力欄に入ります（送信はしません）。`}
 						defaultValue={editorMode === 'edit' ? targetText : ''}
 						placeholder="例: 続けて"
 						submitLabel={editorMode === 'add' ? '追加' : '保存'}
@@ -182,7 +182,7 @@ export default function QuickRepliesSettingsScreen() {
 				</ListGroup>
 			)}
 			<GroupNote after>
-				{`${QUICK_REPLY_MAX_COUNT} 件まで、1件 ${QUICK_REPLY_MAX_LENGTH} 文字まで登録できます。すべて削除すると、会話画面に返信の行を出しません。この端末の中だけの設定です。`}
+				{`${QUICK_REPLY_MAX_COUNT}件まで、1件 ${QUICK_REPLY_MAX_LENGTH}文字まで登録できます。すべて削除すると、会話画面に返信の行を出しません。この端末の中だけの設定です。`}
 			</GroupNote>
 			<GroupGap />
 			<ListGroup>

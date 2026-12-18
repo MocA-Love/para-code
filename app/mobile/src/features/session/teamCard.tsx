@@ -48,19 +48,19 @@ export const TeamCardRowView = memo(function TeamCardRowView({ row, terminalKey 
 				onPress={open}
 				disabled={!openable}
 				accessibilityRole="button"
-				accessibilityLabel={`エージェントチーム、${team.members.length} 人、${TEAM_TONE_LABEL[tone]}${summary.length > 0 ? `、${summary}` : ''}。チームを開く`}
+				accessibilityLabel={`エージェントチーム、${team.members.length}人、${TEAM_TONE_LABEL[tone]}${summary.length > 0 ? `、${summary}` : ''}。チームを開く`}
 			>
 				<View style={styles.top}>
 					<WorkflowBadge label="TM" />
 					<View style={styles.nameBlock}>
 						<Text style={styles.name} numberOfLines={1}>エージェントチーム</Text>
-						<Text style={styles.kind} numberOfLines={1}>{`${team.members.length} 人${summary.length > 0 ? ` · ${summary}` : ''}`}</Text>
+						<Text style={styles.kind} numberOfLines={1}>{`${team.members.length}人${summary.length > 0 ? ` · ${summary}` : ''}`}</Text>
 					</View>
 					<TeamPill tone={tone} />
 				</View>
 				<View style={styles.members}>
 					{shown.map(member => <TeamMemberSummary key={member.name} member={member} />)}
-					{hidden > 0 ? <Text style={styles.more}>{`ほか ${hidden} 人`}</Text> : null}
+					{hidden > 0 ? <Text style={styles.more}>{`ほか ${hidden}人`}</Text> : null}
 				</View>
 				{waiting.length > 0 ? <Text style={[styles.hint, { color: theme.accent }]}>許可はトークの許可カードで答えます</Text> : null}
 				{openable ? (

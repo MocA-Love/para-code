@@ -179,7 +179,7 @@ export function BrowserNavBar({
 						countRef.current?.measureInWindow((x, y, width, height) => onOpenPages({ top: y + height, x: x + width, align: 'right' }));
 					}}
 					accessibilityRole="button"
-					accessibilityLabel={`このスペースのページ ${pageCount} 件`}
+					accessibilityLabel={`このスペースのページ ${pageCount}件`}
 				>
 					<View style={styles.count}>
 						<Text style={styles.countText}>{pageCount > 99 ? '99+' : pageCount}</Text>

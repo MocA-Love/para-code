@@ -53,7 +53,7 @@ export function useFullText(message: AgentChatMessage, terminalKey: string | und
 			return full;
 		}
 		if (terminalKey === undefined) {
-			throw new Error('PCに接続すると全文をコピーできます');
+			throw new Error('PC に接続すると全文をコピーできます');
 		}
 		const text = await requestFull(terminalKey, message.rev);
 		setFull(text);
@@ -81,7 +81,7 @@ export function ExpandableText({ message, terminalKey, style }: { message: Agent
 			{message.truncated === true && full === undefined ? (
 				<Pressable onPress={load} disabled={!available || loading} hitSlop={plainNoteHitSlop} accessibilityRole="button" accessibilityLabel="全文を表示">
 					<Text style={plainNote}>
-						{loading ? '全文を取得しています…' : error ?? (available ? '全文を表示' : 'PCに接続すると全文を表示できます')}
+						{loading ? '全文を取得しています…' : error ?? (available ? '全文を表示' : 'PC に接続すると全文を表示できます')}
 					</Text>
 				</Pressable>
 			) : null}
@@ -115,8 +115,8 @@ export function IOBlock({ label, message, terminalKey, lines, text }: { label: s
 	};
 	const truncatedFoot = message.truncated === true && full === undefined ? (
 		<Pressable style={styles.ioFoot} onPress={load} disabled={!available || loading} accessibilityRole="button" accessibilityLabel="全文を表示">
-			<Text style={styles.ioFootText}>{loading ? '全文を取得しています…' : error ?? 'PC側で切り詰め済み'}</Text>
-			{error === undefined && !loading ? <Text style={[styles.fullLink, { color: theme.accent }]}>{available ? '全文を表示' : 'PCに接続が必要'}</Text> : null}
+			<Text style={styles.ioFootText}>{loading ? '全文を取得しています…' : error ?? 'PC 側で切り詰め済み'}</Text>
+			{error === undefined && !loading ? <Text style={[styles.fullLink, { color: theme.accent }]}>{available ? '全文を表示' : 'PC に接続が必要'}</Text> : null}
 		</Pressable>
 	) : null;
 	return (

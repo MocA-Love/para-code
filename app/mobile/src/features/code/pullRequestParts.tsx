@@ -66,7 +66,7 @@ export function PullRequestPanel({ view, loading, error, offline, canMerge, merg
 			<PrCard pr={pr} />
 			{canFixChecks(pr) ? (
 				<View style={styles.fix}>
-					<Text style={styles.fixText}>失敗したチェックを、失敗したジョブのログの末尾（3 件まで）を添えてこのスペースのエージェントに頼めます。</Text>
+					<Text style={styles.fixText}>失敗したチェックを、失敗したジョブのログの末尾（3件まで）を添えてこのスペースのエージェントに頼めます。</Text>
 					{handoff.result !== undefined ? (
 						<Text style={[styles.fixText, handoff.result.delivered ? styles.done : styles.warn]}>{handoff.result.text}</Text>
 					) : null}

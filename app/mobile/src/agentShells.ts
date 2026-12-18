@@ -222,7 +222,7 @@ export function backgroundPillSummary(monitors: readonly AgentMonitor[] | undefi
 		return {
 			tone: 'running',
 			label: `実行中 ${total}`,
-			accessibilityLabel: `シェルが ${runningShells} 件、モニターが ${runningMonitors} 件実行中。押すと一覧を開きます`,
+			accessibilityLabel: `シェルが ${runningShells}件、モニターが ${runningMonitors}件実行中。押すと一覧を開きます`,
 			tab: runningShells > 0 ? 'shells' : 'monitors',
 		};
 	}
@@ -230,7 +230,7 @@ export function backgroundPillSummary(monitors: readonly AgentMonitor[] | undefi
 		return {
 			tone: 'running',
 			label: runningShells >= 2 ? `シェル ${runningShells}` : 'シェル',
-			accessibilityLabel: `バックグラウンドのシェルが ${runningShells} 件実行中。押すと一覧を開きます`,
+			accessibilityLabel: `バックグラウンドのシェルが ${runningShells}件実行中。押すと一覧を開きます`,
 			tab: 'shells',
 		};
 	}

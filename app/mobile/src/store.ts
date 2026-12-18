@@ -2955,7 +2955,7 @@ export class MobileController {
 	sendAgentMessage(terminalKey: string, text: string, sendId?: string): Promise<AgentMessageSendResult> {
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCとの接続が切れています' });
+			return Promise.resolve({ status: 'rejected', message: 'PC との接続が切れています' });
 		}
 		if (chat === undefined || chat.none || chat.capabilities?.agentActions !== true) {
 			return Promise.resolve({ status: 'rejected', message: 'エージェントセッションを準備中です。少し待ってから再送してください。' });
@@ -2972,7 +2972,7 @@ export class MobileController {
 	answerAgentQuestion(terminalKey: string, interactionId: string, answers: readonly AgentQuestionAnswer[]): Promise<AgentMessageSendResult> {
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCとの接続が切れています' });
+			return Promise.resolve({ status: 'rejected', message: 'PC との接続が切れています' });
 		}
 		if (chat?.capabilities?.agentActions !== true) {
 			return Promise.resolve({ status: 'rejected', message: 'エージェントセッションを準備中です。少し待ってから試してください。' });
@@ -2992,7 +2992,7 @@ export class MobileController {
 	clarifyAgentQuestion(terminalKey: string, interactionId: string, response: string | undefined, answers: readonly (AgentQuestionAnswer | null)[]): Promise<AgentMessageSendResult> {
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCとの接続が切れています' });
+			return Promise.resolve({ status: 'rejected', message: 'PC との接続が切れています' });
 		}
 		if (chat?.capabilities?.agentActions !== true) {
 			return Promise.resolve({ status: 'rejected', message: 'エージェントセッションを準備中です。少し待ってから試してください。' });
@@ -3019,7 +3019,7 @@ export class MobileController {
 		const optionLabel = option?.label;
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCとの接続が切れています' });
+			return Promise.resolve({ status: 'rejected', message: 'PC との接続が切れています' });
 		}
 		if (chat?.capabilities?.agentActions !== true) {
 			return Promise.resolve({ status: 'rejected', message: 'エージェントセッションを準備中です。少し待ってから試してください。' });
@@ -3041,7 +3041,7 @@ export class MobileController {
 		}
 		if (denyMessage !== undefined && (choice !== 'no' || chat.interaction.answerVia !== 'mod' || message === undefined || message.length === 0
 			|| !this.hasPcCapability(PcCapability.AgentApprovalDetail))) {
-			return Promise.resolve({ status: 'rejected', message: '指示を添えて拒否できません。拒否だけを送るか、PC の画面で回答してください' });
+			return Promise.resolve({ status: 'rejected', message: '指示を添えて拒否できません。拒否だけを送るか、PC の画面で回答してください。' });
 		}
 		return this.watchAnsweredInteraction(terminalKey, interactionId, this.sendAgentActionResult(terminalKey, {
 			t: 'action/answerApproval', token: this.agentToken(terminalKey), epoch: chat.epoch, interactionId, choice,
@@ -3091,7 +3091,7 @@ export class MobileController {
 	updateClaudeSetting(terminalKey: string, setting: 'model' | 'effort', value: string): Promise<AgentMessageSendResult> {
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCとの接続が切れています' });
+			return Promise.resolve({ status: 'rejected', message: 'PC との接続が切れています' });
 		}
 		if (!agentHasModelControl(chat?.agent) || chat?.capabilities?.claudeSettings !== true) {
 			return Promise.resolve({ status: 'rejected', message: 'このセッションでは設定を変更できません' });
@@ -3116,7 +3116,7 @@ export class MobileController {
 	closeAgentPanel(terminalKey: string): Promise<AgentMessageSendResult> {
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCとの接続が切れています' });
+			return Promise.resolve({ status: 'rejected', message: 'PC との接続が切れています' });
 		}
 		if (!agentHasPanel(chat?.agent) || chat?.panel === undefined || !this.hasPcCapability(PcCapability.AgentPanel)) {
 			return Promise.resolve({ status: 'rejected', message: 'PC で開いている画面はありません' });
@@ -3132,13 +3132,13 @@ export class MobileController {
 		const known = chat?.activity?.agents.some(agent => agent.id === activityId && agent.role === 'subagent') === true
 			|| chat?.activity?.advisors?.some(advisor => advisor.id === activityId && advisor.outcome === 'text') === true;
 		if (!this.isLiveAvailable() || rendererTarget === undefined || chat === undefined || terminal === undefined || !known) {
-			return Promise.reject(new Error('SubAgentが見つかりません'));
+			return Promise.reject(new Error('SubAgent が見つかりません'));
 		}
 		const requestId = `${this.requestPrefix}-agent-detail-${this.requestCounter++}`;
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.pendingActivityDetails.delete(requestId);
-				reject(new Error('SubAgent詳細の取得がタイムアウトしました'));
+				reject(new Error('SubAgent 詳細の取得がタイムアウトしました'));
 			}, 15_000);
 			this.pendingActivityDetails.set(requestId, { terminalKey, rendererTarget, activityId, resolve, reject, timer });
 			this.client?.send('agent', encoder.encode(JSON.stringify({ t: 'activity-detail', id: terminal.id, token: this.agentToken(terminalKey), requestId, epoch: chat.epoch, activityId })));
@@ -3155,7 +3155,7 @@ export class MobileController {
 		const terminal = this.terminalForKey(terminalKey);
 		const rendererTarget = this.rendererTargetFor(terminalKey);
 		if (!this.isLiveAvailable() || rendererTarget === undefined || chat === undefined || terminal === undefined) {
-			return Promise.reject(new Error('PCへ再接続してから開いてください'));
+			return Promise.reject(new Error('PC へ再接続してから開いてください'));
 		}
 		const requestId = `${this.requestPrefix}-tool-full-${this.requestCounter++}`;
 		return new Promise((resolve, reject) => {
@@ -3178,7 +3178,7 @@ export class MobileController {
 		const terminal = this.terminalForKey(terminalKey);
 		const rendererTarget = this.rendererTargetFor(terminalKey);
 		if (!this.isLiveAvailable() || rendererTarget === undefined || chat === undefined || terminal === undefined) {
-			return Promise.reject(new Error('PCへ再接続してから開いてください'));
+			return Promise.reject(new Error('PC へ再接続してから開いてください'));
 		}
 		const requestId = `${this.requestPrefix}-tool-image-${this.requestCounter++}`;
 		return new Promise((resolve, reject) => {
@@ -3231,7 +3231,7 @@ export class MobileController {
 		const terminal = this.terminalForKey(terminalKey);
 		const rendererTarget = this.rendererTargetFor(terminalKey);
 		if (!this.isLiveAvailable() || rendererTarget === undefined || chat === undefined || terminal === undefined) {
-			return Promise.reject(new Error('PCへ再接続してから開いてください'));
+			return Promise.reject(new Error('PC へ再接続してから開いてください'));
 		}
 		const requestId = `${this.requestPrefix}-agent-reply-${this.requestCounter++}`;
 		return new Promise((resolve, reject) => {
@@ -3269,12 +3269,12 @@ export class MobileController {
 
 	private sendAgentActionResult(terminalKey: string, body: Record<string, unknown>, timeoutMs = 30_000, slashText?: string): Promise<AgentMessageSendResult> {
 		if (!this.isLiveAvailable()) {
-			return Promise.resolve({ status: 'rejected', message: 'PCへ再接続してから操作してください' });
+			return Promise.resolve({ status: 'rejected', message: 'PC へ再接続してから操作してください' });
 		}
 		const terminal = this.terminalForKey(terminalKey);
 		const rendererTarget = this.rendererTargetFor(terminalKey);
 		if (terminal === undefined || rendererTarget === undefined) {
-			return Promise.resolve({ status: 'rejected', message: 'PC画面の再接続が完了してから再送してください' });
+			return Promise.resolve({ status: 'rejected', message: 'PC 画面の再接続が完了してから再送してください' });
 		}
 		const requestId = `${this.requestPrefix}-agent-action-${this.requestCounter++}`;
 		return new Promise(resolve => {
@@ -3655,7 +3655,7 @@ export class MobileController {
 		}));
 		if (durableMutation && typeof body.t === 'string' && ['input', 'create', 'rename', 'close', 'ackStatus'].includes(body.t)) {
 			if (this.terminalOperationOutbox.size >= MAX_TERMINAL_OPERATION_OUTBOX) {
-				this.terminalOperationCapacityIssue = '未確認の操作が多いため、新しい操作を送信しませんでした。PCの状態を確認してからもう一度お試しください。';
+				this.terminalOperationCapacityIssue = '未確認の操作が多いため、新しい操作を送信しませんでした。PC の状態を確認してからもう一度お試しください。';
 				this.terminalOperationEnqueueIssue = this.terminalOperationCapacityIssue;
 				this.refreshTerminalOperationIssue();
 				this.emit();
@@ -3687,7 +3687,7 @@ export class MobileController {
 					}
 					return true;
 				} catch {
-					this.terminalOperationEnqueueIssue = '操作を安全に保存できなかったため、PCへ送信しませんでした。入力内容を確認して、もう一度お試しください。';
+					this.terminalOperationEnqueueIssue = '操作を安全に保存できなかったため、PC へ送信しませんでした。入力内容を確認して、もう一度お試しください。';
 					this.refreshTerminalOperationIssue();
 					this.emit();
 					return false;
@@ -3836,7 +3836,7 @@ export class MobileController {
 		const count = [...this.terminalOperationOutbox.values()].filter(operation => operation.state === 'unknown').length;
 		this.state.unknownTerminalOperationCount = count;
 		const unknownIssue = count > 0
-			? `結果を確認できなかった操作が${count}件あります。PCの状態を確認し、必要な操作だけ手動でやり直してください。`
+			? `結果を確認できなかった操作が${count}件あります。PC の状態を確認し、必要な操作だけ手動でやり直してください。`
 			: undefined;
 		this.state.terminalOperationIssue = this.terminalOperationEnqueueIssue ?? this.terminalOperationStorageIssue ?? this.terminalOperationCapacityIssue ?? unknownIssue;
 	}
@@ -3872,7 +3872,7 @@ export class MobileController {
 				} catch {
 					// memory上の保守的状態（unknown/削除）は維持する。同じIDの再出現はPC ledgerが
 					// final/unknownを再応答し、PC再起動時はdesktopEpoch gateが再実行を止める。
-					this.setTerminalOperationStorageIssue('操作結果を安全に保存できませんでした。再接続後にPCの状態を確認してください。');
+					this.setTerminalOperationStorageIssue('操作結果を安全に保存できませんでした。再接続後に PC の状態を確認してください。');
 				}
 				this.emit();
 			}
@@ -4151,7 +4151,7 @@ export class MobileController {
 		});
 		this.emit({ agentChats: true });
 		this.client?.send('agent', encoder.encode(JSON.stringify({ t: 'model-catalog', id: terminal.id, token: this.agentToken(terminalKey), requestId })));
-		this.scheduleAgentControlTimeout(terminalKey, requestId, rendererTarget, 'Codexのモデル一覧取得がタイムアウトしました');
+		this.scheduleAgentControlTimeout(terminalKey, requestId, rendererTarget, 'Codex のモデル一覧取得がタイムアウトしました');
 	}
 
 	/**
@@ -4223,7 +4223,7 @@ export class MobileController {
 		});
 		this.emit({ agentChats: true });
 		this.client?.send('agent', encoder.encode(JSON.stringify({ t: 'settings-update', id: terminal.id, token: this.agentToken(terminalKey), requestId, model, effort })));
-		this.scheduleAgentControlTimeout(terminalKey, requestId, rendererTarget, 'Codexの設定変更がタイムアウトしました');
+		this.scheduleAgentControlTimeout(terminalKey, requestId, rendererTarget, 'Codex の設定変更がタイムアウトしました');
 	}
 
 	private scheduleAgentControlTimeout(terminalKey: string, requestId: string, rendererTarget: string, message: string): void {
@@ -4325,7 +4325,7 @@ export class MobileController {
 	private request<T>(channel: 'scm' | 'fs' | 'browser', body: object, timeoutMs = 30_000, encodePayload?: (id: string, requestBody: object) => Uint8Array | undefined, contentHashCacheKey?: string, targetWindowId?: number): Promise<T> {
 		const client = this.client;
 		if (!client || !this.isLiveAvailable()) {
-			return Promise.reject(new PcUnreachableError('PCへ再接続してから操作してください'));
+			return Promise.reject(new PcUnreachableError('PC へ再接続してから操作してください'));
 		}
 		const contentHash = contentHashCacheKey !== undefined
 			? { key: contentHashCacheKey, prepared: this.fsContentHashCache.prepare(contentHashCacheKey) }
@@ -4336,7 +4336,7 @@ export class MobileController {
 			const desktop = this.state.workspace;
 			const renderer = desktop?.renderers.find(candidate => candidate.windowId === targetWindowId);
 			if (desktop === undefined || renderer?.ready !== true) {
-				return Promise.reject(new PcUnreachableError('この接続先のPC画面はいま応答していません'));
+				return Promise.reject(new PcUnreachableError('この接続先の PC 画面はいま応答していません'));
 			}
 			rendererTarget = { desktopEpoch: desktop.desktopEpoch, windowId: renderer.windowId, rendererGeneration: renderer.rendererGeneration };
 			requestBody = {
@@ -4357,7 +4357,7 @@ export class MobileController {
 			}
 			const renderer = desktop.renderers.find(candidate => candidate.windowId === workspace.windowId);
 			if (renderer?.ready !== true) {
-				return Promise.reject(new PcUnreachableError('PC画面の再接続が完了してから操作してください'));
+				return Promise.reject(new PcUnreachableError('PC 画面の再接続が完了してから操作してください'));
 			}
 			rendererTarget = { desktopEpoch: desktop.desktopEpoch, windowId: renderer.windowId, rendererGeneration: renderer.rendererGeneration };
 			requestBody = {
@@ -4406,7 +4406,7 @@ export class MobileController {
 		const renderer = desktop?.renderers.find(candidate => candidate.ready && candidate.windowId === activeWindowId)
 			?? desktop?.renderers.find(candidate => candidate.ready);
 		if (renderer === undefined) {
-			return Promise.reject(new PcUnreachableError('PC画面の再接続が完了してから操作してください'));
+			return Promise.reject(new PcUnreachableError('PC 画面の再接続が完了してから操作してください'));
 		}
 		return this.request<T>(channel, body, timeoutMs, undefined, undefined, renderer.windowId);
 	}
@@ -4508,38 +4508,38 @@ export class MobileController {
 				clearTimeout(entry.timer);
 				this.pending.delete(id);
 				this.fsTimings.abort(id, 'renderer-changed');
-				entry.reject(new PcUnreachableError('PC画面が再接続されたため操作を中断しました'));
+				entry.reject(new PcUnreachableError('PC 画面が再接続されたため操作を中断しました'));
 			}
 		}
 		for (const [requestId, pending] of this.pendingAgentActions) {
 			if (!this.isLiveAvailable() || this.rendererTargetFor(pending.terminalKey) !== pending.rendererTarget) {
 				clearTimeout(pending.timer);
 				this.pendingAgentActions.delete(requestId);
-				pending.resolve({ status: 'rejected', message: 'PC画面が再接続されたため操作を中断しました' });
+				pending.resolve({ status: 'rejected', message: 'PC 画面が再接続されたため操作を中断しました' });
 			}
 		}
 		for (const [requestId, pending] of this.pendingActivityDetails) {
 			if (!this.isLiveAvailable() || this.rendererTargetFor(pending.terminalKey) !== pending.rendererTarget) {
 				clearTimeout(pending.timer);
 				this.pendingActivityDetails.delete(requestId);
-				pending.reject(new Error('PC画面が再接続されたため取得を中断しました'));
+				pending.reject(new Error('PC 画面が再接続されたため取得を中断しました'));
 			}
 		}
 		for (const [requestId, pending] of this.pendingToolFulls) {
 			if (!this.isLiveAvailable() || this.rendererTargetFor(pending.terminalKey) !== pending.rendererTarget) {
 				clearTimeout(pending.timer);
 				this.pendingToolFulls.delete(requestId);
-				pending.reject(new Error('PC画面が再接続されたため取得を中断しました'));
+				pending.reject(new Error('PC 画面が再接続されたため取得を中断しました'));
 			}
 		}
 		for (const [requestId, pending] of this.pendingToolImages) {
 			if (!this.isLiveAvailable() || this.rendererTargetFor(pending.terminalKey) !== pending.rendererTarget) {
 				clearTimeout(pending.timer);
 				this.pendingToolImages.delete(requestId);
-				pending.reject(new Error('PC画面が再接続されたため取得を中断しました'));
+				pending.reject(new Error('PC 画面が再接続されたため取得を中断しました'));
 			}
 		}
-		this.rejectAgentReplies('PC画面が再接続されたため取得を中断しました', pending => !this.isLiveAvailable() || this.rendererTargetFor(pending.terminalKey) !== pending.rendererTarget);
+		this.rejectAgentReplies('PC 画面が再接続されたため取得を中断しました', pending => !this.isLiveAvailable() || this.rendererTargetFor(pending.terminalKey) !== pending.rendererTarget);
 		for (const [terminalKey, pending] of this.agentControlTimers) {
 			if (!this.isLiveAvailable() || this.rendererTargetFor(terminalKey) !== pending.rendererTarget) {
 				clearTimeout(pending.timer);
@@ -4548,7 +4548,7 @@ export class MobileController {
 				if (existing?.modelControl?.requestId === pending.requestId) {
 					this.state.agentChats.set(terminalKey, {
 						...existing,
-						modelControl: { status: 'error', models: existing.modelControl.models, errorCode: 'renderer-restarting', errorMessage: 'PC画面の再接続後にもう一度お試しください' },
+						modelControl: { status: 'error', models: existing.modelControl.models, errorCode: 'renderer-restarting', errorMessage: 'PC 画面の再接続後にもう一度お試しください' },
 					});
 					agentChatsChanged = true;
 				}
@@ -4562,7 +4562,7 @@ export class MobileController {
 				if (existing?.commandCatalog?.requestId === pending.requestId) {
 					this.state.agentChats.set(terminalKey, {
 						...existing,
-						commandCatalog: { status: 'error', commands: existing.commandCatalog.commands, errorMessage: 'PC画面の再接続後にもう一度お試しください' },
+						commandCatalog: { status: 'error', commands: existing.commandCatalog.commands, errorMessage: 'PC 画面の再接続後にもう一度お試しください' },
 					});
 					agentChatsChanged = true;
 				}
@@ -5293,8 +5293,8 @@ export class MobileController {
 					this.state.updateRequired = updateTargetOf(verdict);
 					// どちらを更新すべきかを言い分ける（画面は updateRequired を見て案内する。これは文章で要る場所向け）。
 					this.state.protocolError = verdict.reason === 'mobile-too-old'
-						? 'PC版と通信バージョンが合いません。このアプリを最新版へ更新してください（PCはそのままで大丈夫です）。'
-						: 'PC版と通信バージョンが合いません。PCのPara Codeを最新版へ更新してください（このアプリはそのままで大丈夫です）。';
+						? 'PC 版と通信バージョンが合いません。このアプリを最新版へ更新してください（PC はそのままで大丈夫です）。'
+						: 'PC 版と通信バージョンが合いません。PC の Para Code を最新版へ更新してください（このアプリはそのままで大丈夫です）。';
 					// 版数が合わないPCから預かったぶんは適用先が無い。抱えたままにしない。
 					this.resumeFrames.clear();
 					this.state.workspace = undefined;
@@ -5701,7 +5701,7 @@ export class MobileController {
 				this.pendingActivityDetails.delete(msg.requestId);
 				if (typeof msg.error === 'string') { pending.reject(new Error(msg.error)); return; }
 				const rawMessages = (msg as unknown as { messages?: unknown }).messages;
-				if (!Array.isArray(rawMessages)) { pending.reject(new Error('SubAgent詳細の応答が不正です')); return; }
+				if (!Array.isArray(rawMessages)) { pending.reject(new Error('SubAgent 詳細の応答が不正です')); return; }
 				const messages: AgentActivityDetailMessage[] = [];
 				for (const candidate of rawMessages.slice(-200)) {
 					if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) { continue; }
@@ -5920,7 +5920,7 @@ export class MobileController {
 					...existing,
 					modelControl: models.length > 0
 						? { status: 'ready', models }
-						: { status: 'error', models: [], errorCode: 'invalid-response', errorMessage: 'Codexのモデル一覧レスポンスが不正です' },
+						: { status: 'error', models: [], errorCode: 'invalid-response', errorMessage: 'Codex のモデル一覧レスポンスが不正です' },
 				});
 				this.emit({ agentChats: true });
 				return;

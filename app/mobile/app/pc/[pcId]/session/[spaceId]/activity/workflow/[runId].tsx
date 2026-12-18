@@ -68,7 +68,7 @@ export default function WorkflowDetailScreen() {
 			return <CenterSpinner label="会話を読み込んでいます…" />;
 		}
 		if (workflow === undefined) {
-			return <EmptyState icon={CircleAlert} title="このワークフローは見つかりません" body="PC に残るのは会話ごとに新しい 10 件までです。古いワークフローか、別の会話のものかもしれません。" />;
+			return <EmptyState icon={CircleAlert} title="このワークフローは見つかりません" body="PC に残るのは会話ごとに新しい 10件までです。古いワークフローか、別の会話のものかもしれません。" />;
 		}
 		return undefined;
 	})();
@@ -165,14 +165,14 @@ function PhaseSection({ phase, numbered, now, shellsByAgent, listedIds, onOpen }
 						<AgentRow key={agent.id} agent={agent} now={now} shells={shellsByAgent.get(agent.id)} listed={listedIds.has(agent.id)} onOpen={onOpen} first={index === 0} />
 					))}
 					{open.length > shownOpen.length ? (
-						<MoreRow text={`ほか ${open.length - shownOpen.length} 件を表示`} color={theme.accent} onPress={() => setShowMore(true)} first={shownOpen.length === 0} />
+						<MoreRow text={`ほか ${open.length - shownOpen.length}件を表示`} color={theme.accent} onPress={() => setShowMore(true)} first={shownOpen.length === 0} />
 					) : null}
 					{done.length > 0 ? (
 						showDone
 							? done.map((agent, index) => (
 								<AgentRow key={agent.id} agent={agent} now={now} shells={shellsByAgent.get(agent.id)} listed={listedIds.has(agent.id)} onOpen={onOpen} first={shownOpen.length === 0 && index === 0} />
 							))
-							: <MoreRow text={`完了 ${done.length} 件を表示`} color={theme.accent} onPress={() => setShowDone(true)} first={shownOpen.length === 0} />
+							: <MoreRow text={`完了 ${done.length}件を表示`} color={theme.accent} onPress={() => setShowDone(true)} first={shownOpen.length === 0} />
 					) : null}
 				</Card>
 			)}

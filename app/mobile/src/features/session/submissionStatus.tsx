@@ -68,7 +68,7 @@ export function SubmissionStatus({ state, onRetry, onReselect }: {
 	return (
 		<View style={styles.row} accessibilityLiveRegion="polite">
 			<ActivityIndicator size="small" color={colors.textDim} />
-			<Text style={styles.title}>{state.phase === 'sending' ? '送信しています…' : '送信済み・PC の応答を待っています'}</Text>
+			<Text style={styles.title}>{state.phase === 'sending' ? '送信しています…' : '送信済み · PC の応答を待っています'}</Text>
 		</View>
 	);
 }

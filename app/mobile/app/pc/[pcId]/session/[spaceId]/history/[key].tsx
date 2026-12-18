@@ -122,7 +122,7 @@ export default function AgentHistorySessionScreen() {
 				await enqueueAgentSend(pcId, prompt, { kind: 'resume', ws: sourceId, key, ...(preview !== undefined ? { title: preview.session.title, agent: preview.session.agent } : {}) });
 				haptic('warning');
 				clearText();
-				setNotice('PC に届かないため預かりました。つながったら、再開して送るか確かめます（24 時間まで）');
+				setNotice('PC に届かないため預かりました。つながったら、再開して送るか確かめます（24時間まで）');
 				return;
 			}
 			let result = await resumeAndSend(pcId, sourceId, key, prompt, undefined, 'ask');

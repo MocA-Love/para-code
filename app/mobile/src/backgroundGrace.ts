@@ -86,7 +86,7 @@ export class BackgroundGrace {
 				this.pending.delete(target.id);
 				const remaining = deadline - this.now();
 				if (!acked || remaining <= 0) {
-					this.log(target.id, { kind: 'grace-refused', detail: acked ? '確認が遅れた' : '2 秒以内に確認なし' });
+					this.log(target.id, { kind: 'grace-refused', detail: acked ? '確認が遅れた' : '2秒以内に確認なし' });
 					target.suspend();
 					return;
 				}
@@ -94,7 +94,7 @@ export class BackgroundGrace {
 				const timer = this.timers.setTimeout(() => {
 					if (this.held.get(target.id)?.timer === timer) {
 						this.held.delete(target.id);
-						this.log(target.id, { kind: 'grace-ended', detail: '30 秒たった' });
+						this.log(target.id, { kind: 'grace-ended', detail: '30秒たった' });
 						target.suspend();
 					}
 				}, remaining);

@@ -243,7 +243,7 @@ export function describeStep(step: AgentTimelineStep): AgentToolDescription {
 		case 'Grep':
 			return { label: 'Grep', icon: 'search-outline', tone, arg: grepArg(input) ?? oneLine(use.text) };
 		case 'web_search':
-			return { label: 'Web検索', icon: 'search-outline', tone, arg: oneLine(use.text) };
+			return { label: 'Web 検索', icon: 'search-outline', tone, arg: oneLine(use.text) };
 		case 'WebFetch':
 			return { label: 'ページ取得', icon: 'globe-outline', tone, arg: shortUrl(str(input?.['url'])) ?? oneLine(use.text) };
 		case 'TodoWrite':
@@ -384,7 +384,7 @@ function countEditLines(input: Record<string, unknown> | undefined): string | un
 	return content !== undefined ? `${countLines(content)}行` : undefined;
 }
 
-/** 集約行のサマリー（例: `思考 ×2 ・ ツール5件 (Bash, Read) ・ 48秒`）。 */
+/** 集約行のサマリー（例: `思考 ×2 · ツール5件 (Bash, Read) · 48秒`）。 */
 export function summarizeSteps(msgs: readonly AgentChatMessage[]): string {
 	const thinking = msgs.filter(m => m.kind === 'thinking').length;
 	const tools = msgs.filter(m => m.kind === 'tool_use');
@@ -415,5 +415,5 @@ export function summarizeSteps(msgs: readonly AgentChatMessage[]): string {
 		}
 	}
 	// allow-any-unicode-next-line
-	return parts.join(' ・ ');
+	return parts.join(' · ');
 }

@@ -68,7 +68,7 @@ export function useCrossSelect(rows: readonly ChatRow[], epoch: string, listRef:
 			});
 		});
 	}, [epoch, listRef, regular]);
-	useInplaceSelectChrome(across !== undefined, across !== undefined ? `前後の発言 ${across.segments.length} 件` : '', stop, overlayRef);
+	useInplaceSelectChrome(across !== undefined, across !== undefined ? `前後の発言 ${across.segments.length}件` : '', stop, overlayRef);
 	const provider = useCallback((children: ReactNode) => <CrossSelectContext.Provider value={start}>{children}</CrossSelectContext.Provider>, [start]);
 	const overlay = across !== undefined ? (
 		// 描き終えるまでは透明で触れも通す（下の一覧が見えたまま）。描き終えたら会話の地の色で一覧を覆う

@@ -8,7 +8,7 @@ const allOn: NotificationSettingsState = { agentDone: true, agentQuestion: true,
 describe('notificationSettingsSummary', () => {
 	test('通知が届くほうに働く4つを数える', () => {
 		expect(countEnabledNotificationSettings(allOn)).toBe(4);
-		expect(notificationSettingsSummary({ ...allOn, voice: false, notifyOtherPcs: false })).toBe('2 件オン');
+		expect(notificationSettingsSummary({ ...allOn, voice: false, notifyOtherPcs: false })).toBe('2件オン');
 	});
 
 	test('音声通知の開始も1件として数える', () => {
@@ -26,7 +26,7 @@ describe('notificationSettingsSummary', () => {
 		expect(notificationSettingsSummary({ agentDone: false, agentQuestion: false, notifyOtherPcs: false, voice: false })).toBe('すべてオフ');
 		// OS で通知を許可していなければ、スイッチがオンでも届かないのでそれを出す
 		expect(notificationSettingsSummary({ ...allOn, permission: 'denied' })).toBe('許可されていません');
-		expect(notificationSettingsSummary({ ...allOn, permission: 'granted' })).toBe('4 件オン');
+		expect(notificationSettingsSummary({ ...allOn, permission: 'granted' })).toBe('4件オン');
 		// 許可を読めなかったときは、拒否とは言わない
 		expect(notificationSettingsSummary({ ...allOn, permission: 'unknown' })).toBe('確認できません');
 	});

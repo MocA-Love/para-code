@@ -29,7 +29,7 @@ export function PairingRequiredNotice({ onStart }: { onStart: () => void }) {
 		<View style={styles.center}>
 			<Ionicons name="qr-code-outline" size={40} color={colors.textDim} />
 			<Text style={styles.title}>ペアリングが必要です</Text>
-			<Text style={styles.dim}>PCとペアリングすると、離れた場所からでも遠隔操作できます。</Text>
+			<Text style={styles.dim}>PC とペアリングすると、離れた場所からでも遠隔操作できます。</Text>
 			<Button label="ペアリングを開始" variant="primary" style={styles.btn} onPress={() => { haptic('move'); onStart(); }} />
 		</View>
 	);
@@ -139,7 +139,7 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
 
 	return (
 		<View style={styles.gated}><View style={styles.center} accessibilityLiveRegion="polite">
-			{connecting ? <ActivityIndicator accessibilityLabel="PCへ接続中" size="large" color={colors.accent} /> : <Ionicons name={rejected ? 'key-outline' : 'cloud-offline-outline'} size={40} color={rejected ? colors.red : colors.textDim} />}
+			{connecting ? <ActivityIndicator accessibilityLabel="PC へ接続中" size="large" color={colors.accent} /> : <Ionicons name={rejected ? 'key-outline' : 'cloud-offline-outline'} size={40} color={rejected ? colors.red : colors.textDim} />}
 			<Text style={styles.title}>{rejected ? `${PAIRING_REJECTED_LABEL}です` : connecting ? '接続中…' : '未接続'}</Text>
 			<Text style={styles.dim}>{message}</Text>
 			{!connecting ? (

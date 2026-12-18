@@ -446,7 +446,7 @@ export function widgetAccount(accounts: readonly AggregatedAccount[], now: numbe
 export function scopeCountLabel(entries: readonly UsageEntry[]): string {
 	const pcs = entries.filter(entry => entry.kind === 'pc').length;
 	const remotes = entries.length - pcs;
-	return remotes > 0 ? `PC ${pcs} 台・接続先 ${remotes}` : `PC ${pcs} 台`;
+	return remotes > 0 ? `PC ${pcs}台 · 接続先 ${remotes}` : `PC ${pcs}台`;
 }
 
 /** 上限を1つでも取れた出どころがあるか（「読み込み中」と「アカウントが無い」を分けるため）。 */

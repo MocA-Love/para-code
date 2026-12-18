@@ -203,7 +203,7 @@ export function AccountUsageCard({ claude, codex, antigravity = [], anyLimits, o
 							</MeterRow>
 						)}
 						{showChips && row.item !== undefined ? <SeenOnChips chips={row.item.seenOn} /> : null}
-						{row.more > 0 ? <Text style={styles.usageMore}>{`ほか ${row.more} 件`}</Text> : null}
+						{row.more > 0 ? <Text style={styles.usageMore}>{`ほか ${row.more}件`}</Text> : null}
 					</View>
 				</View>
 			))}
