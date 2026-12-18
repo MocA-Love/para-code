@@ -17,7 +17,7 @@ import { pcHasCapability } from '../../pcCompat.js';
 import { firstParam } from '../../routes.js';
 import { HIT_SIZE, colors, radius, space, type } from '../../theme.js';
 import { ActionSheet, EmptyState, HeaderButton, HeaderMetaText, Icon, Screen, ScreenHeader, type LucideIcon } from '../../ui/index.js';
-import { findRexPane, rexDraftKey, rexNoticeFor, rexPaneState, rexPaneSubtitle, rexPaneTitle, rexSessionRows, rexShowsTerminal, type RexPaneRow, type RexPaneState, type RexRelayStatus } from './rex.js';
+import { findRexPane, rexDraftKey, rexHostLabel, rexNoticeFor, rexPaneState, rexPaneSubtitle, rexPaneTitle, rexSessionRows, rexShowsTerminal, type RexPaneRow, type RexPaneState, type RexRelayStatus } from './rex.js';
 import { holdRexPane, markRexPaneShown, refreshRexState, resyncRexPane, rexStreamStatusOf, useRexStore } from './rexStore.js';
 import type { RexPaneRef } from './rexStream.js';
 import { RexTerminal } from './rexTerminal.js';
@@ -152,11 +152,12 @@ export function RexPaneScreen() {
 	};
 
 	const meta = (
-		<>
+		<View style={styles.metaRow}>
 			<View style={[styles.dot, { backgroundColor: dotColorOf(state) }]} />
 			<HeaderMetaText>{metaTextOf(state, subtitle)}</HeaderMetaText>
-			{state === 'live' || state === 'view' ? <Text style={styles.tag}>{state === 'view' ? '見るだけ' : 'Rex'}</Text> : null}
-		</>
+			{/* 見るだけの端末は見出しでも分かるようにする（入力欄の代わりの案内と同じ言葉） */}
+			{state === 'view' ? <Text style={styles.tag}>見るだけ</Text> : null}
+		</View>
 	);
 
 	const noticeAction = state === 'closed'
@@ -172,7 +173,7 @@ export function RexPaneScreen() {
 				surface="panel"
 				title={notice !== undefined && state !== 'closed' ? 'Rex' : title}
 				backLabel="一覧へ戻る"
-				meta={notice !== undefined && state !== 'closed' ? <HeaderMetaText>{location !== undefined ? 'この Mac' : pcName}</HeaderMetaText> : meta}
+				meta={notice !== undefined && state !== 'closed' ? <HeaderMetaText>{rexHostLabel(location?.host)}</HeaderMetaText> : meta}
 				{...(sidebarHidden ? {
 					leading: (
 						<HeaderButton icon={PanelLeftOpen} label="サイドバーを出す" round onPress={() => { haptic('move'); setSidebarCollapsed(false); }} />
@@ -264,6 +265,13 @@ function RexPaneTabStrip({ rows, activeId, onSelect }: { rows: readonly RexPaneR
 }
 
 const styles = StyleSheet.create({
+	metaRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.snug,
+		minWidth: 0,
+		flexShrink: 1,
+	},
 	dot: {
 		width: 8,
 		height: 8,

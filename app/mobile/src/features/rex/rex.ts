@@ -283,13 +283,14 @@ export function rexPaneState(input: RexPaneStateInput): RexPaneState {
 		}
 	}
 	if (input.relay === 'offline') {
-		return input.hadSnapshot ? 'down' : 'connecting';
+		return 'down';
 	}
 	if (input.phase === 'closed' || (state !== undefined && input.relay === 'online' && !input.paneListed)) {
 		return 'closed';
 	}
 	if (input.phase === 'failed') {
-		return input.hadSnapshot ? 'down' : 'connecting';
+		// 初期画面を受け取る前でも、読み込み中のまま止めずに「つなぎ直す」を出す
+		return 'down';
 	}
 	if (input.relay === 'connecting' || input.phase !== 'live') {
 		return input.hadSnapshot ? 'retry' : 'connecting';
