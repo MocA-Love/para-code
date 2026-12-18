@@ -241,3 +241,17 @@ export function paradisRexKeyEvent(key: IParadisRexKey): IParadisRexKeyEventPayl
 	}
 	return undefined;
 }
+
+// ---- 初期画面 ----
+
+const ALT_BUFFER_START = '\x1b[?1049h\x1b[H';
+
+/**
+ * xterm の serialize は、代替画面に切り替える前に、そのときのカーソルの色（代替画面の側のもの）を書き出し、
+ * 代替画面の中身をその色のまま書き始める。受け取った側では代替画面の色の無い文字に色が付く
+ * （vim の本文が `~` の色になる。2026-12-19 に実測）。代替画面の頭で色を戻す。
+ */
+export function paradisRexResetPenAtAltBuffer(serialized: string): string {
+	const index = serialized.indexOf(ALT_BUFFER_START);
+	return index === -1 ? serialized : `${serialized.slice(0, index + ALT_BUFFER_START.length)}\x1b[0m${serialized.slice(index + ALT_BUFFER_START.length)}`;
+}

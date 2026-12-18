@@ -30,7 +30,7 @@ import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { paradisEncodeBinaryTerminalData } from '../../mobileRelay/common/paradisMobileTerminalData.js';
 import { paradisTerminalEscapeTail } from '../../mobileRelay/common/paradisTerminalEscapeTail.js';
 import { IParadisTerminalRelayPendingState, paradisQueueTerminalRelayOutput } from '../../mobileRelay/common/paradisTerminalOutputHotPath.js';
-import { paradisRexKeyEvent } from '../common/paradisRexModel.js';
+import { paradisRexKeyEvent, paradisRexResetPenAtAltBuffer } from '../common/paradisRexModel.js';
 import { type IParadisRexInputMessage, type ParadisRexAccess, type ParadisRexClosedReason, type ParadisRexInputErrorCode, type ParadisRexServerMessage, PARADIS_REX_MAX_UNACKED_CHARS } from '../common/paradisRexProtocol.js';
 import { paradisParseRexDataHandshake, paradisRexDataHello, paradisRexDataResume, ParadisRexStreamDecoder } from '../common/paradisRexStream.js';
 import { ParadisRexCallError, ParadisRexControl, paradisOpenRexSocket } from './paradisRexConnection.js';
@@ -795,6 +795,7 @@ export class ParadisRexPaneStream extends Disposable {
 		if (data.length > SNAPSHOT_MAX_CHARS) {
 			data = serializer.serialize({ scrollback: SNAPSHOT_FALLBACK_SCROLLBACK_ROWS });
 		}
+		data = paradisRexResetPenAtAltBuffer(data);
 		if (opened) {
 			this.sendJson(subscriber.mobileId, { t: 'rex-opened', pane: this.pane, epoch: subscriber.epoch, access: subscriber.access, cols: mirror.cols, rows: mirror.rows });
 		}

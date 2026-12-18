@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisRexPaneLive, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexStatusFromRecord, paradisRexWithDeviceAccess } from '../../common/paradisRexModel.js';
+import { IParadisRexPaneLive, paradisRexAccessFor, paradisRexResetPenAtAltBuffer, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexStatusFromRecord, paradisRexWithDeviceAccess } from '../../common/paradisRexModel.js';
 
 const B1 = 'block:01a28921-8d77-7a6b-a8a5-054e9765bc9f';
 const B2 = 'block:01a28921-8d77-7a6b-a8a5-054e9765bca0';
@@ -113,6 +113,15 @@ suite('ParadisRexModel', () => {
 			{ state: 'done' },
 			{ state: 'idle' },
 			{},
+		]);
+	});
+	test('代替画面の頭で色を戻す（serialize が代替画面の前に書くカーソルの色を、本文に持ち越さない）', () => {
+		assert.deepStrictEqual([
+			paradisRexResetPenAtAltBuffer('$ \x1b[94m\x1b[?1049h\x1b[Hline one\r\n\x1b[94m~\x1b[1;1H\x1b[94m'),
+			paradisRexResetPenAtAltBuffer('$ ls\r\n'),
+		], [
+			'$ \x1b[94m\x1b[?1049h\x1b[H\x1b[0mline one\r\n\x1b[94m~\x1b[1;1H\x1b[94m',
+			'$ ls\r\n',
 		]);
 	});
 });
