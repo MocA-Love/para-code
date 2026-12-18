@@ -17,7 +17,7 @@ import { firstParam, routes } from '../../../../../../src/routes.js';
 import type { AgentActivityAgent, AgentActivityDetailMessage } from '../../../../../../src/store.js';
 import { colors, space, type } from '../../../../../../src/theme.js';
 import { useNow } from '../../../../../../src/time.js';
-import { Card, EmptyState, Icon, iconSize, ListGroup, Screen, ScreenHeader, SectionHeader } from '../../../../../../src/ui/index.js';
+import { Button, Card, EmptyState, Icon, iconSize, ListGroup, Screen, ScreenHeader, SectionHeader } from '../../../../../../src/ui/index.js';
 import { CenterSpinner, useReadableColumn } from '../../../../../../src/features/code/codeParts.js';
 import { activityDetailRefreshDelay, activityEndAt, formatActivityDuration, shouldRefreshActivityDetail } from '../../../../../../src/features/activity/activityModel.js';
 import { ActivityAgentRow, ActivityId, ActivityMetrics, chatProvider, providerLabel, useActivityRoute } from '../../../../../../src/features/activity/activityParts.js';
@@ -217,7 +217,13 @@ export default function AgentActivityDetailScreen() {
 
 	const historyEmpty = loading
 		? <CenterSpinner label="履歴を読み込んでいます…" />
-		: <Text style={styles.muted}>{failed ? '履歴を読み込めませんでした。PC との接続を確かめてください。' : '保存された履歴はありません。'}</Text>;
+		: failed ? (
+			<View style={styles.retry}>
+				<Text style={styles.muted}>履歴を読み込めませんでした。PC との接続を確かめてください。</Text>
+				{/* 戻って開き直さなくても、ここから読み直せる */}
+				<Button label="再試行" variant="secondary" size="sm" onPress={() => fetchDetail(true)} style={styles.retryButton} />
+			</View>
+		) : <Text style={styles.muted}>保存された履歴はありません。</Text>;
 
 	return (
 		<ChatTextScaleProvider size={chatFontSize}>
@@ -264,6 +270,12 @@ export default function AgentActivityDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+	retry: {
+		gap: space.sm,
+	},
+	retryButton: {
+		alignSelf: 'flex-start',
+	},
 	fill: {
 		flex: 1,
 	},

@@ -266,7 +266,6 @@ const styles = StyleSheet.create({
 	workingText: {
 		flexShrink: 1,
 		fontSize: type.meta,
-		fontStyle: 'italic',
 		color: colors.textMuted,
 	},
 	dots: {

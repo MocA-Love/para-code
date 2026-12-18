@@ -195,10 +195,15 @@ const ToolRunRow = memo(function ToolRunRow({ msgs, terminalKey, allOpen }: { ms
 	const expanded = open ?? allOpen;
 	const steps = buildTimelineSteps(msgs);
 	const names: string[] = [];
+	// 畳んだままでも、中に失敗したツールがあると分かるようにする（開かないと赤が見えなかった）
+	let failedCount = 0;
 	for (const step of steps) {
-		const name = describeStep(step).label;
-		if (!names.includes(name)) {
-			names.push(name);
+		const described = describeStep(step);
+		if (!names.includes(described.label)) {
+			names.push(described.label);
+		}
+		if (described.tone === 'error') {
+			failedCount++;
 		}
 	}
 	// 長押しで並びの全文とコピー（Q549 U8 案 A）。ネイティブのメニューが無いビルドではシート（中の行と共用）
@@ -215,11 +220,12 @@ const ToolRunRow = memo(function ToolRunRow({ msgs, terminalKey, allOpen }: { ms
 					onLongPress={menuSheet.longPress(runMenu)}
 					accessibilityRole="button"
 					accessibilityState={{ expanded }}
-					accessibilityLabel={`ツール実行 ${steps.length}件（${names.join('、')}）`}
+					accessibilityLabel={`ツール実行 ${steps.length}件（${names.join('、')}）${failedCount > 0 ? `、失敗 ${failedCount}件` : ''}`}
 				>
 					<Icon icon={expanded ? ChevronDown : SquareChevronRight} size={iconSize} color={colors.textMuted} />
 					<Text style={styles.runCount}>{`${steps.length}×`}</Text>
 					<Text style={styles.runLabel} numberOfLines={1}>{names.join(', ')}</Text>
+					{failedCount > 0 ? <Text style={styles.runFailed}>{`失敗 ${failedCount}`}</Text> : null}
 				</Pressable>
 			</ContextMenu>
 			{expanded ? (
@@ -556,6 +562,11 @@ const baseStyles = StyleSheet.create({
 		fontFamily: monoFamily,
 		fontSize: type.meta,
 		color: colors.textMuted,
+	},
+	runFailed: {
+		flexShrink: 0,
+		fontSize: type.caption,
+		color: colors.red,
 	},
 	runBody: {
 		marginTop: space.xs,
