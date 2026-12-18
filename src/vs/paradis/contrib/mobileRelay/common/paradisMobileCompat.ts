@@ -343,6 +343,12 @@ export const ParadisMobileCapability = {
 	 * だけ一覧のグループに「セクション」を出す。同じ版から、項目の `color` もパレット id ではなく `#rrggbb` で送る（広告の有無に関わらず。古いアプリも hex なら正しく描く）。
 	 */
 	StateSections: 'state.sections.v1',
+	/**
+	 * Rex 連携（`src/vs/paradis/contrib/rexBridge/common/paradisRexProtocol.ts`）。term チャネルの `t: 'rex-*'` の JSON と、
+	 * `terminalKey` が `rex:` で始まる出力の data。アプリは PC が広告しているときだけ `rex-*` を送り、PC はアプリが広告して
+	 * いるときだけ答える。連携のオン・オフや端末の許可は、広告ではなく `rex-list` の `status` で知らせる。
+	 */
+	RexTerminal: 'rex.terminal.v1',
 } as const;
 
 /** この PC のビルドが実装している capability。State の `capabilities` で広告する。 */
@@ -416,6 +422,7 @@ export const PARADIS_MOBILE_PC_CAPABILITIES: readonly string[] = [
 	ParadisMobileCapability.BotsChatCards,
 	ParadisMobileCapability.HumanAsk,
 	ParadisMobileCapability.StateSections,
+	ParadisMobileCapability.RexTerminal,
 ];
 
 /**
