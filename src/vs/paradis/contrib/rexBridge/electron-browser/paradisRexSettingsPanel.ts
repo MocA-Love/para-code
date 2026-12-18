@@ -239,7 +239,7 @@ export class ParadisRexSettingsPanel extends Disposable {
 			const access = paradisRexAccessFor(true, settings.devices, device.mobileId);
 			const current: ParadisRexAccess | undefined = access.status === 'ok' ? access.access : undefined;
 			const row = dom.append(body, $('tr'));
-			const nameCell = dom.append(row, $('td.device'));
+			const nameCell = dom.append(dom.append(row, $('td.device')), $('.paradis-rex-device'));
 			dom.append(nameCell, $(ThemeIcon.asCSSSelector(Codicon.deviceMobile)));
 			const nameText = dom.append(nameCell, $('.paradis-rex-device-name'));
 			dom.append(nameText, $('div')).textContent = deviceName(device);

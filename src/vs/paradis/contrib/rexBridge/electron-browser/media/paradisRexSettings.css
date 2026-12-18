@@ -55,14 +55,14 @@
 	background: var(--vscode-paradis-fillHover);
 }
 
-.paradis-rex-table td.device {
+.paradis-rex-table .paradis-rex-device {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
 }
 
-.paradis-rex-table td.device .codicon {
+.paradis-rex-table .paradis-rex-device .codicon {
 	flex: none;
 	color: var(--vscode-paradis-textMuted);
 }

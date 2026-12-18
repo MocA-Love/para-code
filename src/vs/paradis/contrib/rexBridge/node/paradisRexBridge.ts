@@ -20,7 +20,7 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
-import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, paradisRexAccessFor, paradisRexSessionFromView, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
+import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexAccessFor, paradisRexSessionFromView, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
 import { type IParadisRexHost, type IParadisRexSession, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
@@ -503,7 +503,38 @@ export class ParadisRexBridge extends Disposable {
 			}
 		} catch {
 			// 読む間に消えたセッションは、出来事で一覧から外れる
+			return;
 		}
+		await this.loadPaneInfo(control, sessionId, entry);
+	}
+
+	/**
+	 * まだ知らないペインの題名と状態を読む（以後は出来事で追う）。RexPocket も一覧を作るときに同じ 2 つを呼ぶ。
+	 * 読めなかったペインは名前だけで出す。
+	 */
+	private async loadPaneInfo(control: ParadisRexControl, sessionId: string, entry: ISessionEntry): Promise<void> {
+		const blockIds = new Set<string>();
+		for (const block of entry.listed ?? []) {
+			if (typeof block.block_id === 'string' && (block.creator_name === undefined || block.creator_name === PARADIS_REX_TERMINAL_CREATOR)) {
+				blockIds.add(block.block_id);
+			}
+		}
+		await Promise.all([...blockIds].filter(blockId => !this.live.has(blockId)).map(async blockId => {
+			const target = { session_id: sessionId, block_id: blockId, args: {} };
+			const [title, status] = await Promise.all([
+				control.call<{ title?: unknown }>('com.superlogical.terminal.title', target).catch(() => undefined),
+				control.call<{ records?: { id?: unknown }[] }>('com.superlogical.terminal.program_status', target).catch(() => undefined),
+			]);
+			// 読む間に出来事で埋まっていたら、そちらを残す
+			if (this.live.has(blockId)) {
+				return;
+			}
+			const root = status?.records?.find(record => record.id === undefined || record.id === null);
+			this.live.set(blockId, {
+				...(typeof title?.title === 'string' && title.title.length > 0 ? { title: title.title } : {}),
+				...(root !== undefined ? paradisRexStatusFromRecord(root) : {}),
+			});
+		}));
 	}
 
 	private onControlClosed(control: ParadisRexControl): void {

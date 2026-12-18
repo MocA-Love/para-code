@@ -45,7 +45,8 @@ const ALIGN_GRACE_MS = 30;
 const ALIGN_ATTEMPTS = 4;
 /** 境目が曖昧だったとき、取り直すまでの間隔と回数。 */
 const DIRTY_RESYNC_DELAY_MS = 2_000;
-const DIRTY_RESYNC_LIMIT = 5;
+/** 出力がこれだけ途切れたら、境目が曖昧だった画面を取り直す。 */
+const DIRTY_RESYNC_QUIET_MS = 500;
 /** ミラーとモバイルへ送る履歴の行数（今のターミナルと同じ）。 */
 const SNAPSHOT_SCROLLBACK_ROWS = 1000;
 const SNAPSHOT_FALLBACK_SCROLLBACK_ROWS = 200;
@@ -142,7 +143,8 @@ export class ParadisRexPaneStream extends Disposable {
 	private serializer: XtermSerializeAddon | undefined;
 	private primaryKnown = true;
 	private escapeTail = '';
-	private dirtyResyncs = 0;
+	/** 今のミラーは境目が曖昧なまま作った（静まったら取り直す）。 */
+	private dirty = false;
 	private dirtyTimer: ReturnType<typeof setTimeout> | undefined;
 	private resizeTimer: ReturnType<typeof setTimeout> | undefined;
 	private aligning: Promise<void> | undefined;
@@ -666,7 +668,7 @@ export class ParadisRexPaneStream extends Disposable {
 			this.applyOutput(data);
 		}
 		if (clean) {
-			this.dirtyResyncs = 0;
+			this.dirty = false;
 		} else {
 			this.scheduleDirtyResync();
 		}
@@ -755,15 +757,24 @@ export class ParadisRexPaneStream extends Disposable {
 		});
 	}
 
+	/**
+	 * 境目が曖昧だった画面を、出力が途切れたときに取り直す。出し続ける間は待ち続け（回数で打ち切らない。
+	 * 打ち切ると止まった後もずれたままになる）、2 秒ごとに途切れたかを見る。
+	 */
 	private scheduleDirtyResync(): void {
-		if (this.dirtyResyncs >= DIRTY_RESYNC_LIMIT) {
+		this.dirty = true;
+		if (this.dirtyTimer !== undefined) {
 			return;
 		}
-		this.dirtyResyncs++;
-		clearTimeout(this.dirtyTimer);
 		this.dirtyTimer = setTimeout(() => {
-			if (this.phase === 'live' && this.subscribers.size > 0) {
+			this.dirtyTimer = undefined;
+			if (!this.dirty || this.ended || this.subscribers.size === 0) {
+				return;
+			}
+			if (this.phase === 'live' && this.now() - this.lastOutputAt >= DIRTY_RESYNC_QUIET_MS) {
 				void this.realign();
+			} else {
+				this.scheduleDirtyResync();
 			}
 		}, DIRTY_RESYNC_DELAY_MS);
 	}
