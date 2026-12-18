@@ -247,7 +247,7 @@ export function GrepResultRow({ path, line, text, query, onOpen, menu, onLongPre
 				onLongPress={onLongPress}
 				style={({ pressed }) => [styles.row, styles.resultRow, pressed ? styles.pressed : undefined]}
 				accessibilityRole="button"
-				accessibilityLabel={`${path} の ${line} 行目`}
+				accessibilityLabel={`${path} の ${line}行目`}
 			>
 				<View style={styles.col}>
 					<Text style={styles.sub} numberOfLines={1}>{`${path}:${line}`}</Text>

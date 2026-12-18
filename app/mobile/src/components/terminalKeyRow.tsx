@@ -212,7 +212,7 @@ export function TerminalKeyRow({ keyboardVisible, ctrlLatched, enterless, onKey,
 				accessibilityState={{ checked: enterless }}
 			>
 				<Ionicons name={enterless ? 'checkbox' : 'square-outline'} size={14} color={enterless ? theme.accent : colors.textDim} />
-				<Text style={[styles.toggleText, enterless && [styles.toggleTextOn, onText]]}>Enterなし</Text>
+				<Text style={[styles.toggleText, enterless && [styles.toggleTextOn, onText]]}>Enter なし</Text>
 			</Pressable>
 		</>
 	);

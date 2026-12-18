@@ -59,11 +59,11 @@ export function runPresetInBackground(request: { ws: string; wsLabel: string; pr
 		// 「通信に失敗した」と読める文面にすると、内容が変わったことに気づけない。
 		const message = String(e instanceof Error ? e.message : e);
 		if (message.includes('confirmation required')) {
-			paraAlert.alert('実行の前の確認が必要です', 'PC側で、実行の前に確認する設定に変わりました。一覧を開き直してから実行してください。');
+			paraAlert.alert('実行の前の確認が必要です', 'PC 側で、実行の前に確認する設定に変わりました。一覧を開き直してから実行してください。');
 			return;
 		}
 		if (message.includes('preset changed')) {
-			paraAlert.alert('プリセットの内容が変わりました', 'PC側で書き換えられたため実行していません。一覧を開き直すと、新しい内容を確認してから実行できます。');
+			paraAlert.alert('プリセットの内容が変わりました', 'PC 側で書き換えられたため実行していません。一覧を開き直すと、新しい内容を確認してから実行できます。');
 			return;
 		}
 		paraAlert.alert('コマンドプリセットを実行できませんでした', message);

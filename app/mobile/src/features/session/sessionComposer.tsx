@@ -312,7 +312,7 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 			haptic('warning');
 			paraAlert.alert(
 				'送れなかった画像があります',
-				`アップロードできなかった ${sendState.failed} 枚を外して送りますか？`,
+				`アップロードできなかった ${sendState.failed}枚を外して送りますか？`,
 				[
 					{ text: 'キャンセル', style: 'cancel' },
 					{
@@ -469,7 +469,7 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 					clearActiveInput();
 				} else {
 					haptic('warning');
-					setSlashError({ message: 'いまはモデルを選べません。Claude Code が入力待ちになってから試してください', terminal: false });
+					setSlashError({ message: 'いまはモデルを選べません。Claude Code が入力待ちになってから試してください。', terminal: false });
 				}
 				return;
 			case 'model-switch':
@@ -606,7 +606,7 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 		const remaining = remainingAttachmentSlots(composerAttachmentsOf(key));
 		if (remaining <= 0) {
 			haptic('warning');
-			paraAlert.alert('これ以上添付できません', `画像は 1 回に ${ATTACHMENT_LIMIT} 枚まで添付できます。`);
+			paraAlert.alert('これ以上添付できません', `画像は 1回に ${ATTACHMENT_LIMIT}枚まで添付できます。`);
 			return;
 		}
 		let result: ImagePicker.ImagePickerResult;
@@ -745,8 +745,8 @@ export const SessionComposer = memo(forwardRef<SessionComposerHandle, SessionCom
 						{attachmentState.kind !== 'ok' ? (
 							<Text style={[textStyles.attachmentNote, attachmentState.kind === 'failed' ? styles.attachmentNoteFailed : undefined]} accessibilityLiveRegion="polite">
 								{attachmentState.kind === 'uploading'
-									? `画像をアップロードしています（残り ${attachmentState.uploading} 枚）。終わるまで送信できません`
-									: `${attachmentState.failed} 枚をアップロードできませんでした。画像をタップすると再試行します`}
+									? `画像をアップロードしています（残り ${attachmentState.uploading}枚）。終わるまで送信できません`
+									: `${attachmentState.failed}枚をアップロードできませんでした。画像をタップすると再試行します`}
 							</Text>
 						) : null}
 					</View>

@@ -150,7 +150,7 @@ export default function ConnectionLogScreen() {
 				</>
 			) : null}
 
-			<GroupHeader title={`記録（新しい順、最大 ${VISIBLE_ENTRIES} 件）`} />
+			<GroupHeader title={`記録（新しい順、最大 ${VISIBLE_ENTRIES}件）`} />
 			{entries.length === 0 ? (
 				<GroupNote>まだ記録はありません。接続・切断・再接続の待ち・回線の変化がここに残ります。</GroupNote>
 			) : (

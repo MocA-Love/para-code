@@ -105,16 +105,16 @@ export function statScopeNote(pcs: readonly CountStateInput[]): string | undefin
 	}
 	const parts: string[] = [];
 	if (tally.counted > 0) {
-		parts.push(`${tally.counted} 台の合計`);
+		parts.push(`${tally.counted}台の合計`);
 	}
 	if (tally.connecting > 0) {
-		parts.push(`${tally.connecting} 台は接続中…`);
+		parts.push(`${tally.connecting}台は接続中…`);
 	}
 	if (tally.updateRequired > 0) {
-		parts.push(`${tally.updateRequired} 台は更新が必要`);
+		parts.push(`${tally.updateRequired}台は更新が必要`);
 	}
 	if (tally.unconnected > 0) {
-		parts.push(`${tally.unconnected} 台は未接続`);
+		parts.push(`${tally.unconnected}台は未接続`);
 	}
 	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

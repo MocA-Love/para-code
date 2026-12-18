@@ -275,7 +275,7 @@ function ApprovalBody({ request, detail, overflow, onOverflow, onOpenFull, linkH
 				<>
 					<ClampText lines={APPROVAL_DETAIL_LINES} style={cardStyles.command} onOverflow={onOverflow}>{command}</ClampText>
 					{request.truncated === true ? <Text style={cardStyles.hint}>コマンドが長いため、途中までです。全体は PC で確認してください</Text> : null}
-					{overflow ? link(`すべて表示（${approvalLineCount(command)} 行）`) : null}
+					{overflow ? link(`すべて表示（${approvalLineCount(command)}行）`) : null}
 				</>
 			);
 		}

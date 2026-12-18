@@ -143,7 +143,7 @@ export function PresetSheet({ visible, ws, wsLabel, onClose }: {
 					))}
 					{confirming.truncated ? (
 						<Text style={styles.warn}>
-							コマンドが長い、または数が多いため、ここに出しているのは一部です。実行されるのはPCにある定義の全部です。
+							コマンドが長い、または数が多いため、ここに出しているのは一部です。実行されるのは PC にある定義の全部です。
 						</Text>
 					) : null}
 					{presetConfirmLevel(confirming) === 'type-name' ? (
@@ -152,7 +152,7 @@ export function PresetSheet({ visible, ws, wsLabel, onClose }: {
 					<Text style={styles.note}>
 						{presetConfirmLevel(confirming) !== undefined
 							? 'このプリセットは、実行の前に毎回確認する設定です。'
-							: 'このプリセットの確認はこれが最初の1回だけです。次からは押すとすぐ実行します（PC側でコマンドや作業ディレクトリが書き換わったら、もう一度ここに戻ります）。'}
+							: 'このプリセットの確認はこれが最初の1回だけです。次からは押すとすぐ実行します（PC 側でコマンドや作業ディレクトリが書き換わったら、もう一度ここに戻ります）。'}
 					</Text>
 					<Button
 						label="実行"
@@ -182,7 +182,7 @@ export function PresetSheet({ visible, ws, wsLabel, onClose }: {
 								? `一覧を取得できませんでした（${error}）`
 								: (presets.length > 0
 									? 'すべて非表示にしています。設定 →「コマンドプリセット」で戻せます'
-									: 'このスペースで使えるプリセットはまだありません。PCの設定、またはリポジトリの .paracode.json で作れます')}
+									: 'このスペースで使えるプリセットはまだありません。PC の設定、またはリポジトリの .paracode.json で作れます')}
 						</Text>
 					</View>
 				) : (

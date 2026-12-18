@@ -863,7 +863,7 @@ function isActiveWorkspace(ws: string): boolean {
 
 /** 上の判定に引っかかったときに返す拒否理由（画面にはそのまま出る）。 */
 function wrongPcWorkspaceError(): Error {
-	return new Error('このワークスペースは、いま接続しているPCのものではありません');
+	return new Error('このワークスペースは、いま接続している PC のものではありません');
 }
 
 /**
@@ -2233,26 +2233,26 @@ export const useAppStore = create<AppState>(set => ({
 
 	answerAgentQuestion(terminalKey: string, interactionId: string, answers: readonly AgentQuestionAnswer[]) {
 		return controller?.answerAgentQuestion(terminalKey, interactionId, answers)
-			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PCとの接続が切れています' });
+			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 
 	clarifyAgentQuestion(terminalKey: string, interactionId: string, response: string | undefined, answers: readonly (AgentQuestionAnswer | null)[]) {
 		return controller?.clarifyAgentQuestion(terminalKey, interactionId, response, answers)
-			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PCとの接続が切れています' });
+			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 
 	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string) {
 		return controller?.answerAgentApproval(terminalKey, interactionId, choice, option, denyMessage)
-			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PCとの接続が切れています' });
+			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 
 	requestAgentReply(terminalKey: string, body: { readonly t: string; readonly [key: string]: unknown }, replyType: string, timeoutMs?: number) {
-		return controller?.requestAgentReply(terminalKey, body, replyType, timeoutMs) ?? Promise.reject(new Error('PCとの接続が切れています'));
+		return controller?.requestAgentReply(terminalKey, body, replyType, timeoutMs) ?? Promise.reject(new Error('PC との接続が切れています'));
 	},
 
 	updateClaudeSetting(terminalKey: string, setting: 'model' | 'effort', value: string) {
 		return controller?.updateClaudeSetting(terminalKey, setting, value)
-			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PCとの接続が切れています' });
+			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 
 	requestAgentActivityDetail(terminalKey: string, activityId: string) {
@@ -2268,12 +2268,12 @@ export const useAppStore = create<AppState>(set => ({
 	},
 
 	requestAgentShellOutput(terminalKey: string, shellIds: readonly string[], lines: number) {
-		return controller?.requestAgentShellOutput(terminalKey, shellIds, lines) ?? Promise.reject(new Error('PCとの接続が切れています'));
+		return controller?.requestAgentShellOutput(terminalKey, shellIds, lines) ?? Promise.reject(new Error('PC との接続が切れています'));
 	},
 
 	stopAgentShell(terminalKey: string, shellId: string) {
 		return controller?.stopAgentShell(terminalKey, shellId)
-			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PCとの接続が切れています' });
+			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 
 	createTerminal(ws?: string) {
@@ -2309,7 +2309,7 @@ export const useAppStore = create<AppState>(set => ({
 	},
 
 	closeAgentPanel(terminalKey: string) {
-		return controller?.closeAgentPanel(terminalKey) ?? Promise.resolve({ status: 'rejected' as const, message: 'PCとの接続が切れています' });
+		return controller?.closeAgentPanel(terminalKey) ?? Promise.resolve({ status: 'rejected' as const, message: 'PC との接続が切れています' });
 	},
 
 	updateAgentSettings(terminalKey: string, model: string, effort: string) {

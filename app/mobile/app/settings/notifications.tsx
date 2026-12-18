@@ -130,7 +130,7 @@ export default function NotificationSettingsScreen() {
 			<ListGroup>
 				<ListRow
 					label="通知に内容を含める"
-					hint="完了は最後の発言、承認待ちはコマンド、質問は質問文を本文に出します"
+					hint="完了は最後の発言、承認待ちはコマンド、質問は質問文を本文に出します。"
 					trailing={<SettingsSwitch value={notifyPrefs.includeContent} onValueChange={value => setNotifyPref('includeContent', value)} accessibilityLabel="通知に内容を含める" />}
 				/>
 			</ListGroup>
@@ -145,7 +145,7 @@ export default function NotificationSettingsScreen() {
 				/>
 				<ListRow
 					label="他の PC からの通知も出す"
-					hint="アプリを開いている間の話です。オフにすると、いま見ている PC の通知だけがバナーで出ます"
+					hint="アプリを開いている間の話です。オフにすると、いま見ている PC の通知だけがバナーで出ます。"
 					trailing={<SettingsSwitch value={notifyOtherPcs} onValueChange={setNotifyOtherPcs} accessibilityLabel="他の PC からの通知も出す" />}
 				/>
 			</ListGroup>

@@ -182,7 +182,7 @@ export function sessionRingModel(status: AgentSessionStatus | undefined, monitor
 	const parts = [
 		percent !== undefined ? `コンテキスト ${percent}%` : status?.context?.tokens !== undefined ? `コンテキスト ${formatTokens(status.context.tokens)} トークン` : undefined,
 		cache.kind === 'alive' ? `キャッシュの残り ${formatCacheRemaining(cache.remainingMs)}` : cache.kind === 'expired' ? 'キャッシュは切れています' : undefined,
-		running > 0 ? `実行中 ${running} 件` : undefined,
+		running > 0 ? `実行中 ${running}件` : undefined,
 	].filter(part => part !== undefined);
 	return {
 		percent: percent ?? 0,
@@ -249,7 +249,7 @@ export function hitMissValue(status: AgentSessionStatus | undefined): SessionShe
 		return { text: 'まだありません', dim: true };
 	}
 	const rate = cache.hitRatio !== undefined ? `${Math.round(cache.hitRatio * 100)}%` : '—';
-	return { text: `${rate} · ミス ${cache.misses} 回${cache.partial === true ? '（直近の分）' : ''}` };
+	return { text: `${rate} · ミス ${cache.misses}回${cache.partial === true ? '（直近の分）' : ''}` };
 }
 
 /** トークン数の短い表記（「142.8K」「1M」）。 */

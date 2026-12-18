@@ -167,11 +167,11 @@ export function previousValueNote(account: RateLimitAccount, now: number): strin
 	const age = previousValueAge(account.previousFetchedAt!, now);
 	switch (account.statusDetail) {
 		case CLAUDE_DETAIL_SHARED_WITH_CLAUDE_SWAP:
-			return `${age}・ログインの更新を控えています（claude-swap と共有のため）`;
+			return `${age} · ログインの更新を控えています（claude-swap と共有のため）`;
 		case CLAUDE_DETAIL_SAME_LINEAGE:
-			return `${age}・ログインの更新は Claude Code に任せています`;
+			return `${age} · ログインの更新は Claude Code に任せています`;
 		default:
-			return `${age}・取り直しています`;
+			return `${age} · 取り直しています`;
 	}
 }
 
@@ -341,7 +341,7 @@ export function resetCreditRows(resetCredits: RateLimitResetCredits, now: number
 	}
 	const credits = resetCredits.credits;
 	if (credits === undefined) {
-		return [{ label: `${count} 回（期限は不明）`, soon: false }];
+		return [{ label: `${count}回（期限は不明）`, soon: false }];
 	}
 	const dated = credits
 		.map(credit => credit.expiresAt)
@@ -358,7 +358,7 @@ export function resetCreditRows(resetCredits: RateLimitResetCredits, now: number
 	const noExpiry = credits.filter(credit => credit.expiresAt === undefined).map((): ResetCreditRow => ({ label: '期限なし', soon: false }));
 	const rows = [...dated, ...noExpiry].slice(0, count);
 	if (rows.length < count) {
-		rows.push({ label: rows.length === 0 ? `${count} 回（期限は不明）` : `ほか ${count - rows.length} 回（期限は不明）`, soon: false });
+		rows.push({ label: rows.length === 0 ? `${count}回（期限は不明）` : `ほか ${count - rows.length}回（期限は不明）`, soon: false });
 	}
 	return rows;
 }
@@ -405,10 +405,10 @@ export function resetCreditsSummary(resetCredits: RateLimitResetCredits, now: nu
 	}
 	const soon = facts.nextDayOffset !== undefined && facts.nextDayOffset <= 1;
 	if (facts.nextExpiresAt === undefined) {
-		return { text: count === 1 && facts.hasNoExpiry ? 'リセット 残り 1 回 · 期限なし' : `リセット 残り ${count} 回`, listable, soon };
+		return { text: count === 1 && facts.hasNoExpiry ? 'リセット 残り 1回 · 期限なし' : `リセット 残り ${count}回`, listable, soon };
 	}
 	const when = expiryWhen(facts.nextExpiresAt, now);
-	return { text: count === 1 ? `リセット 残り 1 回 · ${when} に期限` : `リセット 残り ${count} 回 · 次は${when} に期限`, listable, soon };
+	return { text: count === 1 ? `リセット 残り 1回 · ${when} に期限` : `リセット 残り ${count}回 · 次は${when} に期限`, listable, soon };
 }
 
 /** Claude のリミットリセットの期限が近いとみなす日数（PC の PARADIS_CLAUDE_RESET_SOON_DAYS と同じ）。 */

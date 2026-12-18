@@ -388,6 +388,6 @@ export function agentSendStatusText(item: AgentSendQueueItem, terminalOpen?: boo
 				default: return item.target.kind === 'resume' ? '会話を再開して送るか確かめてください' : AGENT_SEND_TARGET_GONE_TEXT;
 			}
 		case 'failed': return item.error ?? '送れませんでした';
-		case 'expired': return '24 時間を過ぎたので送りませんでした';
+		case 'expired': return '24時間を過ぎたので送りませんでした';
 	}
 }

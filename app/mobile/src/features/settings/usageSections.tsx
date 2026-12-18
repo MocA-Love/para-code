@@ -160,7 +160,7 @@ export function UnavailableAccountsGroup({ names, separated, children }: {
 	children: ReactNode;
 }) {
 	return (
-		<FoldedAccountsGroup title={`取得できていないアカウント ${names.length} 件`} names={names} separated={separated} openHint="それぞれの理由を開きます">
+		<FoldedAccountsGroup title={`取得できていないアカウント ${names.length}件`} names={names} separated={separated} openHint="それぞれの理由を開きます">
 			{children}
 		</FoldedAccountsGroup>
 	);
@@ -176,7 +176,7 @@ export function HiddenAccountsGroup({ names, separated }: {
 	separated: boolean;
 }) {
 	return (
-		<FoldedAccountsGroup title={`非表示中のアカウント ${names.length} 件`} names={names} separated={separated} openHint="説明を開きます">
+		<FoldedAccountsGroup title={`非表示中のアカウント ${names.length}件`} names={names} separated={separated} openHint="説明を開きます">
 			<UsageRow>
 				<Text style={styles.rowHint}>PC の「AI 利用リミット」で隠したアカウントです。表示に戻すときは PC で操作してください。</Text>
 			</UsageRow>

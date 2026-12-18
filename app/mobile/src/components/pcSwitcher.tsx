@@ -152,25 +152,25 @@ function PcList({ onClose, closeThen }: { onClose: () => void; /** 遷移を伴�
 			<Pressable
 				style={styles.row}
 				onPress={() => { haptic('move'); closeThen(() => router.push('/pair')); }}
-				accessibilityLabel="新しいPCとペアリング"
+				accessibilityLabel="新しい PC とペアリング"
 			>
 				<View style={[styles.avatar, styles.addAvatar]}>
 					<Ionicons name="add" size={19} color={colors.textDim} />
 				</View>
 				<View style={styles.rowBody}>
-					<Text style={styles.addLabel}>新しいPCとペアリング</Text>
+					<Text style={styles.addLabel}>新しい PC とペアリング</Text>
 				</View>
 			</Pressable>
 			<Pressable
 				style={styles.row}
 				onPress={() => { haptic('move'); closeThen(() => router.push('/settings')); }}
-				accessibilityLabel="PCの管理"
+				accessibilityLabel="PC の管理"
 			>
 				<View style={[styles.avatar, styles.addAvatar]}>
 					<Ionicons name="settings-outline" size={17} color={colors.textDim} />
 				</View>
 				<View style={styles.rowBody}>
-					<Text style={styles.addLabel}>PCの管理</Text>
+					<Text style={styles.addLabel}>PC の管理</Text>
 				</View>
 			</Pressable>
 		</>
@@ -219,7 +219,7 @@ export function PcSwitcher({ visible, anchor, onClose }: {
 	// 木から外れてしまう。
 	if (inSheet) {
 		return (
-			<BottomSheet visible={visible} onClose={onClose} title="ペアリング済みのPC" glass>
+			<BottomSheet visible={visible} onClose={onClose} title="ペアリング済みの PC" glass>
 				<ScrollView style={styles.sheetScroll} contentContainerStyle={{ paddingBottom: insets.bottom + 16 }} bounces={false}>
 					<PcList onClose={onClose} closeThen={closeThen} />
 				</ScrollView>
@@ -240,7 +240,7 @@ export function PcSwitcher({ visible, anchor, onClose }: {
 				<Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="閉じる" />
 				<PopIn style={[styles.popoverPos, { top, left }]}>
 					<GlassSurface style={styles.popover}>
-						<SectionHeader title="ペアリング済みのPC" first style={styles.head} />
+						<SectionHeader title="ペアリング済みの PC" first style={styles.head} />
 						<ScrollView style={styles.popoverScroll} bounces={false}>
 							<PcList onClose={onClose} closeThen={closeThen} />
 						</ScrollView>
@@ -283,7 +283,7 @@ export function PcCardHeader({ onOpen, onOpenSettings }: {
 					const { pageX, pageY } = event.nativeEvent;
 					onOpen({ x: Math.max(12, pageX - 40), y: pageY + 18 });
 				}}
-				accessibilityLabel="PCを切り替え"
+				accessibilityLabel="PC を切り替え"
 			>
 				{active !== undefined
 					? <PcAvatar name={active.name} hue={active.hue} size={30} />

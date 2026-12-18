@@ -96,7 +96,7 @@ export default function PcSettingsScreen() {
 					<TextInputDrawer
 						visible={sheet?.kind === 'rename'}
 						title="PC の名前を変更"
-						message="この端末だけで使う呼び名です（PC 側の名前より優先されます）"
+						message="この端末だけで使う呼び名です（PC 側の名前より優先されます）。"
 						defaultValue={target?.name ?? ''}
 						onSubmit={name => {
 							if (target !== undefined) {

@@ -117,9 +117,9 @@ export function reviewStageResult(reply: { readonly staged?: unknown; readonly s
 export function reviewStageSkipNote(result: ReviewStageResult): string | undefined {
 	const other = result.skipped - result.changed - result.unverified;
 	const parts = [
-		result.changed > 0 ? `確認した後に変わっていた ${result.changed} 件は確認し直してください。` : undefined,
-		result.unverified > 0 ? `接続が不安定で確かめられなかった ${result.unverified} 件はステージしていません。もう一度お試しください。` : undefined,
-		other > 0 ? `ほかの ${other} 件は、競合しているなどの理由でステージしていません。` : undefined,
+		result.changed > 0 ? `確認した後に変わっていた ${result.changed}件は確認し直してください。` : undefined,
+		result.unverified > 0 ? `接続が不安定で確かめられなかった ${result.unverified}件はステージしていません。もう一度お試しください。` : undefined,
+		other > 0 ? `ほかの ${other}件は、競合しているなどの理由でステージしていません。` : undefined,
 	].filter((part): part is string => part !== undefined);
 	return parts.length > 0 ? parts.join(' ') : undefined;
 }

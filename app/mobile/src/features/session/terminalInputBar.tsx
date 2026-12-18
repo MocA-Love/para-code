@@ -265,7 +265,7 @@ export function TerminalInputBar({ shown = true, live, liveResetKey, liveConnect
 				accessibilityHint="オンにすると、送信しても Enter を押さずに入力だけします"
 				accessibilityState={{ checked: enterless }}
 			>
-				<Text style={[styles.toggleText, enterless ? styles.toggleTextOn : undefined]}>Enterなし</Text>
+				<Text style={[styles.toggleText, enterless ? styles.toggleTextOn : undefined]}>Enter なし</Text>
 			</Pressable>
 			<Pressable
 				onPress={() => { haptic('commit'); onSubmit(); }}

@@ -242,14 +242,14 @@ export function describeConnectionEntry(entry: ConnectionLogEntry): string {
 	switch (entry.kind) {
 		case 'connecting': {
 			const attempt = (entry as { attempt?: number }).attempt ?? 0;
-			return attempt > 0 ? `接続を開始（${attempt} 回目の再試行）` : '接続を開始';
+			return attempt > 0 ? `接続を開始（${attempt}回目の再試行）` : '接続を開始';
 		}
 		case 'online':
 			return 'つながりました（暗号化の確認が完了）';
 		case 'closed':
 			return `切断されました${codeText !== undefined ? `（${codeText}）` : ''}`;
 		case 'connect-timeout':
-			return '12 秒以内につながらず、打ち切りました';
+			return '12秒以内につながらず、打ち切りました';
 		case 'socket-error':
 			return `通信エラー${detail}`;
 		case 'auth-rejected':
@@ -272,7 +272,7 @@ export function describeConnectionEntry(entry: ConnectionLogEntry): string {
 		case 'grace-requested':
 			return 'バックグラウンドに移行したことを PC に知らせ、接続を保てるか確認しています';
 		case 'grace-held':
-			return 'PC が確認したので、30 秒まで接続を保ちます';
+			return 'PC が確認したので、30秒まで接続を保ちます';
 		case 'grace-refused':
 			return `PC の確認が無かったので、すぐ接続を閉じます${detail}`;
 		case 'grace-ended':
@@ -287,7 +287,7 @@ function formatDelay(ms: number): string {
 		return `${ms} ミリ秒`;
 	}
 	const seconds = ms / 1_000;
-	return seconds < 60 ? `${seconds.toFixed(seconds < 10 ? 1 : 0)} 秒` : `${Math.round(seconds / 60)} 分`;
+	return seconds < 60 ? `${seconds.toFixed(seconds < 10 ? 1 : 0)}秒` : `${Math.round(seconds / 60)}分`;
 }
 
 /** 報告に載せる時刻（端末のタイムゾーンの 24 時間表記）。 */

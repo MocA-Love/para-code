@@ -53,7 +53,7 @@ export default function TerminalSettingsScreen() {
 				/>
 				<ListRow
 					label="行数も合わせる"
-					hint="オフにすると桁だけを合わせ、行数は PC のままにします"
+					hint="オフにすると桁だけを合わせ、行数は PC のままにします。"
 					disabled={!terminalPrefs.matchPcWidth}
 					trailing={<SettingsSwitch value={terminalPrefs.matchPcRows} onValueChange={value => setTerminalPref('matchPcRows', value)} disabled={!terminalPrefs.matchPcWidth} accessibilityLabel="行数も合わせる" />}
 				/>

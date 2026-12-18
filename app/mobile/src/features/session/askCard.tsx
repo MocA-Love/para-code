@@ -234,7 +234,7 @@ export function AskCard({ message, refreshing, features, onSubmit, onClarify, on
 						selected={freeTextActive}
 						multiSelect={multiSelect}
 						disabled={disabled}
-						hint="下の入力欄が、この質問への回答の入力に切り替わります"
+						hint="下の入力欄が、この質問への回答の入力に切り替わります。"
 						onPress={requestFreeText}
 					/>
 				) : undefined}

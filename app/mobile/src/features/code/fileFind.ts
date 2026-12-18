@@ -272,7 +272,7 @@ export function findCountLabel(query: string, result: FindResult | undefined): s
 		return '';
 	}
 	if (result.count === 0) {
-		return '0 件';
+		return '0件';
 	}
 	return `${result.index + 1} / ${result.count}${result.capped ? '+' : ''}`;
 }

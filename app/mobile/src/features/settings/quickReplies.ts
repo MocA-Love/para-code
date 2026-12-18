@@ -50,11 +50,11 @@ export function quickReplyProblemMessage(problem: QuickReplyProblem): string {
 		case 'empty':
 			return '文字を入れてください';
 		case 'tooLong':
-			return `${QUICK_REPLY_MAX_LENGTH} 文字までです`;
+			return `${QUICK_REPLY_MAX_LENGTH}文字までです`;
 		case 'duplicate':
 			return '同じ返信がすでにあります';
 		case 'full':
-			return `${QUICK_REPLY_MAX_COUNT} 件まで登録できます。どれかを削除すると追加できます`;
+			return `${QUICK_REPLY_MAX_COUNT}件まで登録できます。どれかを削除すると追加できます`;
 	}
 }
 

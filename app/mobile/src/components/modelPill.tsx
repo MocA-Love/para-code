@@ -51,7 +51,7 @@ export function ModelPill({ agent, model, effort, modelControl, onClaudeSetting,
 		} else if (modelControl?.status === 'error') {
 			setCodexUpdatePending(false);
 			if (!open) {
-				paraAlert.alert('設定を変更できませんでした', modelControl.errorMessage ?? 'Codexから設定変更を確認できませんでした');
+				paraAlert.alert('設定を変更できませんでした', modelControl.errorMessage ?? 'Codex から設定変更を確認できませんでした');
 			}
 		}
 	}, [codexUpdatePending, modelControl?.errorMessage, modelControl?.status, open]);
@@ -133,7 +133,7 @@ export function ModelPill({ agent, model, effort, modelControl, onClaudeSetting,
 		// 失敗理由はPC側が返した内容をそのまま出す（固定文言だと、接続断・回答待ち・
 		// セッション未対応のどれで失敗したのか切り分けられない）。
 		const failureDetail = (result: AgentMessageSendResult): string =>
-			(result.status === 'rejected' && result.message) || 'Claude Codeが入力待ちであることを確認してください';
+			(result.status === 'rejected' && result.message) || 'Claude Code が入力待ちであることを確認してください';
 		if (modelChanged) {
 			const result = await onClaudeSetting('model', selected.id)
 				.catch((): AgentMessageSendResult => ({ status: 'rejected' }));
@@ -172,7 +172,7 @@ export function ModelPill({ agent, model, effort, modelControl, onClaudeSetting,
 				disabled={agent === 'opencode' || modelControl?.status === 'updating' || submitting}
 				accessibilityRole="button"
 				accessibilityState={{ disabled: agent === 'opencode' || modelControl?.status === 'updating' || submitting }}
-				accessibilityLabel="モデルとeffortを変更"
+				accessibilityLabel="モデルと effort を変更"
 			>
 				<Ionicons name="hardware-chip-outline" size={12} color={colors.textDim} />
 				<Text style={styles.pillText} numberOfLines={1}>{label}</Text>
@@ -188,7 +188,7 @@ export function ModelPill({ agent, model, effort, modelControl, onClaudeSetting,
 				<ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
 					<Text style={styles.sectionLabel}>モデル</Text>
 					{agent === 'codex' && modelControl?.status === 'loading' ? (
-						<View style={styles.loadingRow}><ActivityIndicator size="small" color={colors.accent} /><Text style={styles.hint}>Codexからモデル一覧を取得中…</Text></View>
+						<View style={styles.loadingRow}><ActivityIndicator size="small" color={colors.accent} /><Text style={styles.hint}>Codex からモデル一覧を取得中…</Text></View>
 					) : null}
 					{agent === 'codex' && modelControl?.status === 'error' ? (
 						<View style={styles.errorBox}>
@@ -232,8 +232,8 @@ export function ModelPill({ agent, model, effort, modelControl, onClaudeSetting,
 						</>
 					) : null}
 					{agent === 'codex'
-						? <Text style={styles.hint}>{isCodexUpdating ? 'Codexへ設定を適用中…' : '右上の✓で確定すると、モデルとEffortが次のターンへ同時に適用されます'}</Text>
-						: <Text style={styles.hint}>{submitting ? 'Claude Codeへ設定を適用中…' : '右上の✓で確定すると、入力待ち状態を確認してモデル・Effortを変更します'}</Text>}
+						? <Text style={styles.hint}>{isCodexUpdating ? 'Codex へ設定を適用中…' : '右上の✓で確定すると、モデルと Effort が次のターンへ同時に適用されます'}</Text>
+						: <Text style={styles.hint}>{submitting ? 'Claude Code へ設定を適用中…' : '右上の✓で確定すると、入力待ち状態を確認してモデル・Effort を変更します'}</Text>}
 				</ScrollView>
 			</BottomSheet>
 		</>

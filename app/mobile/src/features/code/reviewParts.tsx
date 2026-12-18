@@ -70,10 +70,10 @@ export function ReviewSummary({ reviewed, total, synced, position, filter, onFil
 						);
 					})}
 				</View>
-				<View style={styles.progress} accessible accessibilityLabel={[`${reviewed}/${total} 確認済み`, synced ? 'PC と同期' : undefined, position !== undefined ? `${position.index + 1} / ${position.count} 件目` : undefined].filter(Boolean).join('、')}>
+				<View style={styles.progress} accessible accessibilityLabel={[`${reviewed}/${total} 確認済み`, synced ? 'PC と同期' : undefined, position !== undefined ? `${position.index + 1} / ${position.count}件目` : undefined].filter(Boolean).join('、')}>
 					{synced ? <Icon icon={CloudCheck} size={iconSize.sm} color={colors.textMuted} /> : null}
 					<Text style={styles.progressText} numberOfLines={1}>
-						{[`${reviewed}/${total} 確認済み`, position !== undefined ? `${position.index + 1}/${position.count} 件目` : undefined].filter(Boolean).join(' · ')}
+						{[`${reviewed}/${total} 確認済み`, position !== undefined ? `${position.index + 1}/${position.count}件目` : undefined].filter(Boolean).join(' · ')}
 					</Text>
 				</View>
 			</View>}
@@ -84,10 +84,10 @@ export function ReviewSummary({ reviewed, total, synced, position, filter, onFil
 					hitSlop={hitSlopToMinimum(CHIP_HEIGHT)}
 					style={({ pressed }) => [styles.stage, compact ? undefined : styles.stageBelowRow, pressed || stage.busy ? styles.pressed : undefined]}
 					accessibilityRole="button"
-					accessibilityLabel={`確認済みの ${stage.count} 件をステージ`}
+					accessibilityLabel={`確認済みの ${stage.count}件をステージ`}
 				>
 					<Icon icon={Check} size={iconSize.sm} color={colors.green} strokeWidth={2.4} />
-					<Text style={styles.stageText}>{stage.busy ? 'ステージしています…' : `確認済みの ${stage.count} 件をステージ`}</Text>
+					<Text style={styles.stageText}>{stage.busy ? 'ステージしています…' : `確認済みの ${stage.count}件をステージ`}</Text>
 				</Pressable>
 			) : null}
 		</View>

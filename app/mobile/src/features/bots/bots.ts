@@ -243,7 +243,7 @@ export function botStatusLine(bot: Pick<MobileBot, 'paused' | 'needsYou' | 'acti
 		return '一時停止中';
 	}
 	if (bot.needsYou > 0) {
-		return `${bot.needsYou} 件が要対応`;
+		return `${bot.needsYou}件が要対応`;
 	}
 	// 会話が眠っていれば、見回りのペインが動いていても会話の状態を主にする（PC の帯と同じ）
 	const asleep = bot.sleeping === true;

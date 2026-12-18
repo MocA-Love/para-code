@@ -35,7 +35,7 @@ export function NoteBubble({ note, stale = false, onPress }: { note: ReviewNote;
 			<View style={styles.bubbleCol}>
 				<Text style={[styles.bubbleText, stale ? styles.bubbleTextStale : undefined]}>{note.body}</Text>
 				{note.sentAt !== undefined || stale ? (
-					<Text style={styles.bubbleMeta}>{[stale ? `古いメモ · ${note.line} 行目に書いたもの` : undefined, note.sentAt !== undefined ? '送信済み' : undefined].filter(Boolean).join(' · ')}</Text>
+					<Text style={styles.bubbleMeta}>{[stale ? `古いメモ · ${note.line}行目に書いたもの` : undefined, note.sentAt !== undefined ? '送信済み' : undefined].filter(Boolean).join(' · ')}</Text>
 				) : null}
 			</View>
 		</Pressable>
@@ -49,7 +49,7 @@ export function StaleNotes({ notes, onPress }: { notes: readonly ReviewNote[]; o
 	}
 	return (
 		<View style={styles.stale}>
-			<Text style={styles.staleTitle}>{`古いメモ ${notes.length} 件（行が変わったか、差分から外れました）`}</Text>
+			<Text style={styles.staleTitle}>{`古いメモ ${notes.length}件（行が変わったか、差分から外れました）`}</Text>
 			{notes.map(note => <NoteBubble key={note.id} note={note} stale onPress={onPress} />)}
 		</View>
 	);
@@ -168,7 +168,7 @@ export function ReviewNotesPanel({ notes, selected, currentLines, onToggle, onOp
 		<View>
 			<View style={styles.listHead}>
 				<Text style={styles.listTitle} accessibilityRole="header">{choosing ? '送り先' : 'メモ'}</Text>
-				<Text style={styles.listCount}>{choosing ? `${selected.size} 件を送る` : `${notes.length} 件`}</Text>
+				<Text style={styles.listCount}>{choosing ? `${selected.size}件を送る` : `${notes.length}件`}</Text>
 				<HeaderButton icon={X} label="閉じる" onPress={onClose} />
 			</View>
 			<InlineError message={error} style={styles.sheetError} />
@@ -229,11 +229,11 @@ export function ReviewNotesPanel({ notes, selected, currentLines, onToggle, onOp
 												style={[styles.check, on ? styles.checkOn : undefined]}
 												accessibilityRole="checkbox"
 												accessibilityState={{ checked: on }}
-												accessibilityLabel={`${note.path} ${note.line} 行目のメモを送るものに選ぶ`}
+												accessibilityLabel={`${note.path} ${note.line}行目のメモを送るものに選ぶ`}
 											>
 												{on ? <Icon icon={Check} size={iconSize.sm} color={colors.bg} strokeWidth={2.6} /> : null}
 											</Pressable>
-											<Pressable onPress={() => onOpenNote(note)} style={styles.rowCol} accessibilityRole="button" accessibilityLabel={`${note.path} ${note.line} 行目のメモ: ${note.body}`}>
+											<Pressable onPress={() => onOpenNote(note)} style={styles.rowCol} accessibilityRole="button" accessibilityLabel={`${note.path} ${note.line}行目のメモ: ${note.body}`}>
 												<Text style={styles.rowTitle} numberOfLines={2}>{note.body}</Text>
 												<Text style={styles.rowSub} numberOfLines={1}>{`${noteLocationLabel(note, currentLines?.get(note.id), splitPath(note.path).name)}${note.sentAt !== undefined ? ' · 送信済み' : ''}`}</Text>
 											</Pressable>
@@ -244,9 +244,9 @@ export function ReviewNotesPanel({ notes, selected, currentLines, onToggle, onOp
 						</View>
 					)}
 					<View style={styles.actions}>
-						<Button label={`選んだ ${selected.size} 件を送る`} icon={Send} onPress={() => setChoosing(true)} disabled={!canSend} />
+						<Button label={`選んだ ${selected.size}件を送る`} icon={Send} onPress={() => setChoosing(true)} disabled={!canSend} />
 						<Button label="送信済みと古いメモを消す" variant="secondary" onPress={onClear} disabled={busy || notes.length === 0} loading={busy} />
-						{sentCount > 0 ? <Text style={styles.hint}>{`送信済み ${sentCount} 件は、何を頼んだか見返せるよう残しています。`}</Text> : null}
+						{sentCount > 0 ? <Text style={styles.hint}>{`送信済み ${sentCount}件は、何を頼んだか見返せるよう残しています。`}</Text> : null}
 					</View>
 				</>
 			)}

@@ -180,7 +180,7 @@ function RowsSection({ title, rows, section }: { title: string; rows: readonly C
 						accessibilityRole="button"
 						accessibilityState={{ expanded }}
 					>
-						<Text style={[styles.rowLabel, { color: theme.accent }]}>{expanded ? '畳む' : `ほか ${rest} 件を表示`}</Text>
+						<Text style={[styles.rowLabel, { color: theme.accent }]}>{expanded ? '畳む' : `ほか ${rest}件を表示`}</Text>
 					</Pressable>
 				) : null}
 			</View>

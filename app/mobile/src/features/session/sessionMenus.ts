@@ -83,10 +83,10 @@ export function moreActions(options: {
 }): ActionSheetAction[] {
 	const actions: ActionSheetAction[] = [];
 	if (options.attentionCount > 0) {
-		actions.push({ label: `要対応 あと ${options.attentionCount} 件`, hint: '次のエージェントを開きます', icon: Siren, onPress: options.onNextAttention });
+		actions.push({ label: `要対応 あと ${options.attentionCount}件`, hint: '次のエージェントを開きます', icon: Siren, onPress: options.onNextAttention });
 	}
 	actions.push({ label: '差分レビュー', icon: GitCompare, onPress: options.onReview });
-	actions.push({ label: 'メモ', hint: options.noteOpen > 0 ? `未完了 ${options.noteOpen} 件` : 'このスペースのメモ', icon: NotebookPen, onPress: options.onNote });
+	actions.push({ label: 'メモ', hint: options.noteOpen > 0 ? `未完了 ${options.noteOpen}件` : 'このスペースのメモ', icon: NotebookPen, onPress: options.onNote });
 	if (options.activityHint !== undefined && options.onActivity !== undefined) {
 		actions.push({ label: 'サブエージェント', hint: options.activityHint, icon: Users, onPress: options.onActivity });
 	}

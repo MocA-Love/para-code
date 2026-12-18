@@ -59,7 +59,7 @@ export function relayProbeUrl(relayUrl: string): string | undefined {
 export function classifyRelayProbe(result: { readonly status: number } | { readonly error: 'timeout' | 'network' }): { readonly status: DiagnosticStatus; readonly detail: string } {
 	if ('error' in result) {
 		return result.error === 'timeout'
-			? { status: 'fail', detail: `${RELAY_PROBE_TIMEOUT_MS / 1_000} 秒以内に応答がありません` }
+			? { status: 'fail', detail: `${RELAY_PROBE_TIMEOUT_MS / 1_000}秒以内に応答がありません` }
 			: { status: 'fail', detail: 'リレーに届きません' };
 	}
 	if (result.status >= 500) {
@@ -86,13 +86,13 @@ async function probeRelay(url: string, fetcher: DiagnosticFetch, timeoutMs: numb
 export function diagnosePc(pc: DiagnosticPc): { readonly online: DiagnosticItem; readonly compat: DiagnosticItem } {
 	let online: DiagnosticItem;
 	if (pc.pairingRejected) {
-		online = { key: `pc:${pc.id}`, label: pc.name, status: 'fail', detail: 'リレーでこの端末の認証が拒否されています。PC とペアリングし直してください' };
+		online = { key: `pc:${pc.id}`, label: pc.name, status: 'fail', detail: 'リレーでこの端末の認証が拒否されています。PC とペアリングし直してください。' };
 	} else if (pc.connection === 'online' && pc.pcOnline) {
 		online = { key: `pc:${pc.id}`, label: pc.name, status: 'ok', detail: 'オンライン' };
 	} else if (pc.connection === 'online' || pc.connection === 'handshaking') {
 		// PC がいないと暗号の握手が終わらないので、接続は handshaking のまま止まる。リレーが PC の不在を
 		// 伝えてきている（pcOnline が false）なら、「接続しています…」ではなく PC 側の問題として出す。
-		online = { key: `pc:${pc.id}`, label: pc.name, status: 'warn', detail: 'リレーにはつながっていますが、PC の Para Code が応答していません（スリープ中・終了している）' };
+		online = { key: `pc:${pc.id}`, label: pc.name, status: 'warn', detail: 'リレーにはつながっていますが、PC の Para Code が応答していません（スリープ中・終了している）。' };
 	} else if (pc.connection === 'connecting') {
 		online = { key: `pc:${pc.id}`, label: pc.name, status: 'unknown', detail: '接続中…' };
 	} else {
@@ -142,7 +142,7 @@ export async function runConnectionDiagnostics(input: {
 	readonly timeoutMs?: number;
 }): Promise<DiagnosticItem[]> {
 	const items: DiagnosticItem[] = [
-		{ key: 'pcs', label: 'ペアリング済みの PC', status: input.pcs.length > 0 ? 'ok' : 'warn', detail: input.pcs.length > 0 ? `${input.pcs.length} 台` : 'まだありません' },
+		{ key: 'pcs', label: 'ペアリング済みの PC', status: input.pcs.length > 0 ? 'ok' : 'warn', detail: input.pcs.length > 0 ? `${input.pcs.length}台` : 'まだありません' },
 		diagnoseInternet(input.network),
 	];
 	const relays = [...new Set(input.pcs.map(pc => relayProbeUrl(pc.relayUrl)).filter((url): url is string => url !== undefined))];

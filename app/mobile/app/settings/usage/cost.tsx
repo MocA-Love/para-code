@@ -384,7 +384,7 @@ function BlockCard({ block, now, sources }: { block: UsageBlockData; now: number
 	const combined = sources > 1;
 	return (
 		<>
-			<GroupHeader title={combined ? `今の5時間ブロック（Claude Code・PC ${sources} 台の合計）` : '今の5時間ブロック（Claude Code）'} />
+			<GroupHeader title={combined ? `今の5時間ブロック（Claude Code・PC ${sources}台の合計）` : '今の5時間ブロック（Claude Code）'} />
 			<DetailCard>
 				<View style={styles.block}>
 					<View style={[styles.blockHead, combined ? styles.hidden : undefined]}>
@@ -417,7 +417,7 @@ function BlockStat({ label, value }: { label: string; value: string }) {
 /** リポジトリ1つ（worktree を束ねたものはタップで開く）。 */
 function ProjectGroupItem({ group, percent, expanded, onToggle }: { group: ProjectGroup; percent: number; expanded: boolean; onToggle: () => void }) {
 	const expandable = group.children.length > 1;
-	const name = expandable ? `${group.name}（worktree ${group.children.length} 件）` : group.name;
+	const name = expandable ? `${group.name}（worktree ${group.children.length}件）` : group.name;
 	const item = (
 		<BarItem
 			leading={expandable ? <Icon icon={expanded ? ChevronDown : ChevronRight} size={iconSize.sm} color={colors.textMuted} /> : undefined}

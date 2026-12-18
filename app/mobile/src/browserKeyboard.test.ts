@@ -89,7 +89,7 @@ describe('browser keyboard', () => {
 			captions: [browserFieldCaption(secret, 'password'), browserFieldCaption(search, 'search'), browserFieldCaption(area, undefined), browserFieldCaption(BROWSER_KEYBOARD_CLOSED, undefined)],
 		}).toEqual({
 			secret: { open: true, auto: true, text: '', baseline: '', secret: true, submit: { kind: 'replace', text: 'pw', fieldId: 1 } },
-			captions: ['ページの欄: パスワード（type=password） · 中身は受け取りません', 'ページの欄: 検索（type=search） · 入力済み 8 文字', 'ページの欄: 複数行の欄 · 入力済み 3 文字', undefined],
+			captions: ['ページの欄: パスワード（type=password） · 中身は受け取りません', 'ページの欄: 検索（type=search） · 入力済み 8文字', 'ページの欄: 複数行の欄 · 入力済み 3文字', undefined],
 		});
 	});
 

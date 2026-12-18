@@ -156,7 +156,7 @@ export function monitorPillSummary(monitors: readonly AgentMonitor[] | undefined
 		return {
 			tone: 'running',
 			label: running.length >= 2 ? `モニター ${running.length}` : 'モニター',
-			accessibilityLabel: `モニターが ${running.length} 件実行中。押すと一覧を開きます`,
+			accessibilityLabel: `モニターが ${running.length}件実行中。押すと一覧を開きます`,
 		};
 	}
 	// 終わったものだけ。失敗があれば失敗を、無ければいちばん最後に終わったものの終わり方を出す。

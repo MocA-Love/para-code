@@ -113,7 +113,7 @@ export default function PairScreen() {
 					<Centered>
 						<LogoTile><ParaLogo size={34} /></LogoTile>
 						<Text style={[styles.title, styles.sasTitle]}>確認コードを照らし合わせる</Text>
-						<Text style={styles.subtitle}>PC に表示されている 6 桁と同じか確かめてください。</Text>
+						<Text style={styles.subtitle}>PC に表示されている 6桁と同じか確かめてください。</Text>
 						<Text style={styles.sas} accessibilityLabel={`確認コード ${phase.code.split('').join(' ')}`}>{formatSasCode(phase.code)}</Text>
 						<Text style={styles.subtitle}>同じなら、PC で「接続を承認」を押すと完了します。通信は端末どうしで暗号化されます。</Text>
 						<View style={styles.waiting}>
@@ -173,7 +173,7 @@ export default function PairScreen() {
 			<TextInputDrawer
 				visible={pasteOpen}
 				title="リンクを貼り付ける"
-				message="PC に出たリンク（paracode-mobile://pair?d=…）を貼り付けます"
+				message="PC に出たリンク（paracode-mobile://pair?d=…）を貼り付けます。"
 				placeholder="paracode-mobile://pair?d=…"
 				submitLabel="接続"
 				selectTextOnFocus={false}

@@ -35,7 +35,7 @@ export function AgentActivityCard({ activity, onOpen }: { activity: AgentActivit
 						<View style={[styles.pill, { backgroundColor: tint(statusColor(agent.status), alpha.wash) }]}><Text style={[styles.pillText, { color: statusColor(agent.status) }]}>{statusLabel(agent.status)}</Text></View>
 					</Pressable>
 				))}
-				{activeTasks.length > 0 ? <View style={styles.tasks}><Text style={styles.taskTitle}>実行中のTask {activeTasks.length}</Text>{activeTasks.map(task => <View key={task.id} style={styles.taskRow}><Ionicons name="ellipse-outline" size={12} color={statusColor(task.status)} /><Text style={styles.taskText} numberOfLines={1}>{task.label}</Text></View>)}</View> : null}
+				{activeTasks.length > 0 ? <View style={styles.tasks}><Text style={styles.taskTitle}>実行中の Task {activeTasks.length}</Text>{activeTasks.map(task => <View key={task.id} style={styles.taskRow}><Ionicons name="ellipse-outline" size={12} color={statusColor(task.status)} /><Text style={styles.taskText} numberOfLines={1}>{task.label}</Text></View>)}</View> : null}
 			</View>
 			{latestCompaction?.status === 'completed' ? <View style={styles.compaction}><Ionicons name="diamond-outline" size={11} color={colors.purple} /><Text style={styles.compactionText}>コンテキストを圧縮しました</Text></View> : null}
 		</View>
@@ -52,7 +52,7 @@ export function AgentActivityStrip({ activity, onOpen }: { activity: AgentActivi
 	const allCompleted = allItems.every(item => item.status === 'completed');
 	const historyCount = activity.agents.length > 0 ? activity.agents.length : activity.tasks.length;
 	const statusSummary = hasActive ? `${activeAgents.length} agents${activeTasks.length > 0 ? ` · ${activeTasks.length} tasks` : ''}` : allCompleted ? `${historyCount}件完了` : `履歴 ${historyCount}件`;
-	return <Pressable accessibilityRole="button" accessibilityLabel={hasActive ? '実行中のSubAgentとTaskを開く' : 'SubAgent履歴を開く'} onPress={() => onOpen()}>
+	return <Pressable accessibilityRole="button" accessibilityLabel={hasActive ? '実行中の SubAgent と Task を開く' : 'SubAgent 履歴を開く'} onPress={() => onOpen()}>
 		<GlassSurface style={styles.strip} interactive>
 			{hasActive ? <View style={styles.dot} /> : <Ionicons name={allCompleted ? 'checkmark-circle-outline' : 'time-outline'} size={15} color={allCompleted ? colors.green : colors.textDim} />}<Text style={styles.stripTitle}>SubAgents</Text>
 			{hasActive ? <View style={styles.stripAvatars}>{activeAgents.slice(0, 3).map(agent => <View key={agent.id} style={styles.stripAvatar}><Text style={styles.stripAvatarText}>{agent.role === 'teammate' ? 'T' : 'A'}</Text></View>)}</View> : null}

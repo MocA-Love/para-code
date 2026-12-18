@@ -306,7 +306,7 @@ export function ShellDetail({ terminalKey, shell, access, now, visible }: { term
 		]);
 	};
 	const outputMeta = output !== undefined && output.error === undefined
-		? (output.truncated ? (outputs.receivedAt !== undefined ? `${formatMonitorClock(outputs.receivedAt)} 更新` : undefined) : `全 ${output.lines.length} 行`)
+		? (output.truncated ? (outputs.receivedAt !== undefined ? `${formatMonitorClock(outputs.receivedAt)} 更新` : undefined) : `全 ${output.lines.length}行`)
 		: undefined;
 	return (
 		<View style={styles.detail}>
@@ -324,7 +324,7 @@ export function ShellDetail({ terminalKey, shell, access, now, visible }: { term
 				<Text style={styles.command} selectable>{shell.command ?? shell.description ?? shell.id}</Text>
 			</View>
 			<View style={styles.outputHead}>
-				<Text style={[monitorStyles.section, styles.outputHeadTitle]}>{outputReason === undefined ? `出力（末尾 ${SHELL_DETAIL_OUTPUT_LINES} 行）` : '出力'}</Text>
+				<Text style={[monitorStyles.section, styles.outputHeadTitle]}>{outputReason === undefined ? `出力（末尾 ${SHELL_DETAIL_OUTPUT_LINES}行）` : '出力'}</Text>
 				{outputMeta !== undefined ? <Text style={styles.outputMeta}>{outputMeta}</Text> : null}
 			</View>
 			{outputReason !== undefined ? (

@@ -58,7 +58,7 @@ const NO_TARGET_RESULT: AgentMessageSendResult = { status: 'rejected', message: 
 // 特に回答APIを持たない古いPCへ生のキーを注入してしまわないよう、ここで止める。
 const REFRESHING_RESULT: AgentMessageSendResult = { status: 'rejected', message: '最新の内容を取得しています。少し待ってからもう一度お試しください。' };
 /** Antigravity CLI の質問・確認は、回答のキーを確かめていないので PC の端末で答えてもらう（PC の断りと同じ文）。 */
-const ANSWER_ON_PC_RESULT: AgentMessageSendResult = { status: 'rejected', message: 'Antigravity CLI の質問・確認には、まだアプリから答えられません。PC の端末で答えてください' };
+const ANSWER_ON_PC_RESULT: AgentMessageSendResult = { status: 'rejected', message: 'Antigravity CLI の質問・確認には、まだアプリから答えられません。PC の端末で答えてください。' };
 
 /** PTY注入（agentActions 非対応セッション向けのレガシー経路）の成否を同じ結果型へ揃える。 */
 function fromInjection(ok: boolean): AgentMessageSendResult {

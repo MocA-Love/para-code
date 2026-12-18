@@ -53,7 +53,7 @@ export function scmPrimaryAction(input: ScmPrimaryInput): ScmPrimaryAction {
 			: { ...commit, kind: 'commit' };
 	}
 	if (ahead > 0 && behind > 0) {
-		return { kind: 'pull', label: '同期', disabled: true, reason: '手元とリモートの履歴が分かれています。PC で解決してください', ...idle };
+		return { kind: 'pull', label: '同期', disabled: true, reason: '手元とリモートの履歴が分かれています。PC で解決してください。', ...idle };
 	}
 	if (behind > 0) {
 		return { kind: 'pull', label: `プル（${behind}）`, disabled: false, reason: undefined, ...idle };
@@ -76,7 +76,7 @@ export function scmPushConfirm(sync: IParadisMobileBranchSync | undefined, branc
 	if (sync?.upstream === undefined) {
 		return { title: 'ブランチを公開しますか？', message: `${name}をリモートに公開し、上流に設定します。`, confirmLabel: '公開' };
 	}
-	const count = sync.ahead !== undefined && sync.ahead > 0 ? `のコミット ${sync.ahead} 件` : '';
+	const count = sync.ahead !== undefined && sync.ahead > 0 ? `のコミット ${sync.ahead}件` : '';
 	return { title: 'プッシュしますか？', message: `${name}${count}を ${sync.upstream} へプッシュします。強制プッシュはしません。`, confirmLabel: 'プッシュ' };
 }
 
@@ -132,7 +132,7 @@ export function commitScope(counts: ScmCounts | undefined, canStageFiles: boolea
 /** コミットバーの下の注記。 */
 export function commitHint(scope: CommitScope, counts: ScmCounts | undefined, canStageFiles: boolean): string {
 	if (scope === 'staged' && counts !== undefined) {
-		return `ステージ済みの ${counts.staged} 件の、ステージした分だけをコミットします（一部だけステージしたファイルの残りは入れません）。`;
+		return `ステージ済みの ${counts.staged}件の、ステージした分だけをコミットします（一部だけステージしたファイルの残りは入れません）。`;
 	}
 	return canStageFiles
 		? 'ステージしたものが無いので、未追跡を含むすべての変更をまとめてコミットします。'

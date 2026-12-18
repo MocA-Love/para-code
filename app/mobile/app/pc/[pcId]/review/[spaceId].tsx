@@ -144,7 +144,7 @@ export default function ReviewScreen() {
 		? [
 			filter !== 'all' ? REVIEW_FILTERS.find(item => item.key === filter)?.label : undefined,
 			`${reviewedCount(entries, marks)}/${entries.length} 確認済み`,
-			at >= 0 ? `${at + 1}/${queue.length} 件目` : undefined,
+			at >= 0 ? `${at + 1}/${queue.length}件目` : undefined,
 		].filter(part => part !== undefined).join(' · ')
 		: [codeSpace.name, statusState.status?.branch ?? codeSpace.branch].filter(part => part !== undefined && part.length > 0).join(' · ');
 
@@ -263,7 +263,7 @@ export default function ReviewScreen() {
 		// 選んだ後に別の端末で消されたメモは送らない
 		const ids = notes.notes.filter(note => selectedNotes.has(note.id)).map(note => note.id);
 		if (ids.length > 0 && await notes.send(ids, target)) {
-			afterCloseToast.current = `メモを ${ids.length} 件送りました`;
+			afterCloseToast.current = `メモを ${ids.length}件送りました`;
 			setNotesOpen(false);
 		}
 	};
@@ -273,7 +273,7 @@ export default function ReviewScreen() {
 		const removed = await notes.clear();
 		if (removed !== undefined) {
 			// シートの中に出す（トーストはシートの裏に隠れる）
-			setPanelNotice(removed > 0 ? `メモを ${removed} 件消しました。` : '消せるメモはありませんでした。');
+			setPanelNotice(removed > 0 ? `メモを ${removed}件消しました。` : '消せるメモはありませんでした。');
 		}
 	};
 
@@ -307,7 +307,7 @@ export default function ReviewScreen() {
 		const skipNote = reviewStageSkipNote(result);
 		useParaToast.getState().show({
 			key: 'review-staged',
-			text: `${result.staged} 件をステージしました`,
+			text: `${result.staged}件をステージしました`,
 			...(skipNote !== undefined ? { sub: skipNote } : {}),
 			icon: result.skipped > 0 ? 'alert-circle-outline' : 'checkmark-circle-outline',
 			tone: result.skipped > 0 ? 'warn' : 'done',

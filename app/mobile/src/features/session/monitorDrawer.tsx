@@ -60,9 +60,9 @@ function MonitorRow({ monitor, now, divider }: { monitor: AgentMonitor; now: num
 	const statusLabel = monitorStatusLabel(monitor);
 	const limit = monitorLimitLabel(monitor);
 	const meta = monitor.status === 'running'
-		? [`出力 ${monitor.eventCount} 件`, limit]
+		? [`出力 ${monitor.eventCount}件`, limit]
 		// 起動を PC が読めなかったものは、本当の長さが分からないので終わるまでの時間を出さない。
-		: [monitor.endedAt !== undefined && monitor.startUnknown !== true ? `${formatMonitorDuration(monitor.endedAt - monitor.startedAt)}で終了` : undefined, `出力 ${monitor.eventCount} 件`];
+		: [monitor.endedAt !== undefined && monitor.startUnknown !== true ? `${formatMonitorDuration(monitor.endedAt - monitor.startedAt)}で終了` : undefined, `出力 ${monitor.eventCount}件`];
 	return (
 		<View style={[monitorStyles.row, divider ? monitorStyles.rowDivider : undefined]}>
 			<View style={monitorStyles.rowHead}>

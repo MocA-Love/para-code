@@ -264,14 +264,14 @@ function MessageList({ team }: { team: AgentTeam }) {
 			<Card style={styles.list}>
 				{hidden > 0 ? (
 					<Pressable style={styles.more} onPress={() => { haptic('move'); setShowAll(true); }} accessibilityRole="button">
-						<Text style={[styles.moreText, { color: theme.accent }]}>{`古いやりとり ${hidden} 件を表示`}</Text>
+						<Text style={[styles.moreText, { color: theme.accent }]}>{`古いやりとり ${hidden}件を表示`}</Text>
 					</Pressable>
 				) : null}
 				{shown.map((message, index) => (
 					<MessageRow key={message.id} message={message} team={team} now={now} open={opened.has(message.id)} first={index === 0 && hidden === 0} onToggle={toggle} />
 				))}
 			</Card>
-			{omitted > 0 ? <Text style={styles.note}>{`これより古い ${omitted} 件は PC に残っていません。`}</Text> : null}
+			{omitted > 0 ? <Text style={styles.note}>{`これより古い ${omitted}件は PC に残っていません。`}</Text> : null}
 		</>
 	);
 }

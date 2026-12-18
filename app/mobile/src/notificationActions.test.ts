@@ -61,8 +61,8 @@ describe('notification actions', () => {
 			{ kind: 'wait' },
 			{ kind: 'approval', interactionId: 'toolu_1', choice: 'yes' },
 			{ kind: 'approval', interactionId: 'toolu_1', choice: 'no' },
-			{ kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください' },
-			{ kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください' },
+			{ kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください。' },
+			{ kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください。' },
 			{ kind: 'drop', message: 'この確認はもう終わっています' },
 			{ kind: 'drop', message: 'この確認は画面の選択肢から答えてください' },
 		]);

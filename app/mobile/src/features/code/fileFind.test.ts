@@ -100,7 +100,7 @@ describe('件数と移動', () => {
 			findCountLabel('a', result),
 			findCountLabel('a', { ...result, count: 0, index: -1 }),
 			findCountLabel('a', { ...result, capped: true }),
-		]).toEqual(['', '', '2 / 5', '0 件', '2 / 5+']);
+		]).toEqual(['', '', '2 / 5', '0件', '2 / 5+']);
 	});
 
 	test('改行は空白にして探す', () => {

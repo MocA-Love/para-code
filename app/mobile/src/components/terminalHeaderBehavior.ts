@@ -70,7 +70,7 @@ export function terminalAttentionSubtitle(count: number, branch: string | undefi
 	if (count <= 0) {
 		return undefined;
 	}
-	const attention = `他 ${count} 件 ${status.attention.label}`;
+	const attention = `他 ${count}件 ${status.attention.label}`;
 	return branch !== undefined && branch !== '' ? `${attention} · ${branch}` : attention;
 }
 

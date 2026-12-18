@@ -345,7 +345,7 @@ describe('MobileController', () => {
 		expect(requests[0]?.ws).toBeUndefined();
 
 		// 存在しないwindowIdは「この接続先のPC画面はいま応答していません」で reject する。
-		await expect(controller.rtkSavings(false, 999)).rejects.toThrow('この接続先のPC画面はいま応答していません');
+		await expect(controller.rtkSavings(false, 999)).rejects.toThrow('この接続先の PC 画面はいま応答していません');
 	});
 
 	it('detaches a directly disposed warm lease even when its release send throws', async () => {
@@ -1777,7 +1777,7 @@ describe('MobileController Codex model control', () => {
 		}));
 		await flush();
 		expect(latestState()?.agentChats.get('terminal-7')?.modelControl).toEqual({
-			status: 'error', models: [], errorCode: 'invalid-response', errorMessage: 'Codexのモデル一覧レスポンスが不正です',
+			status: 'error', models: [], errorCode: 'invalid-response', errorMessage: 'Codex のモデル一覧レスポンスが不正です',
 		});
 	});
 

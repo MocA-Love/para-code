@@ -18,7 +18,7 @@ export function spaceNoteRemainingLabel(length: number, max: number = SPACE_NOTE
 	if (remaining > max / 10) {
 		return undefined;
 	}
-	return remaining === 0 ? `上限の ${max.toLocaleString('en-US')} 文字に達しました` : `残り ${remaining.toLocaleString('en-US')} 文字`;
+	return remaining === 0 ? `上限の ${max.toLocaleString('en-US')}文字に達しました` : `残り ${remaining.toLocaleString('en-US')}文字`;
 }
 
 export type SpaceNoteLineKind = 'blank' | 'heading' | 'text' | 'task';

@@ -34,5 +34,5 @@ export function notificationSettingsSummary(state: NotificationSettingsState): s
 		return '確認できません';
 	}
 	const count = countEnabledNotificationSettings(state);
-	return count === 0 ? 'すべてオフ' : `${count} 件オン`;
+	return count === 0 ? 'すべてオフ' : `${count}件オン`;
 }

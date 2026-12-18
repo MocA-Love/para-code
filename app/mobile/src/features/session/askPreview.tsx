@@ -153,7 +153,7 @@ export function WithdrawingQuestionCard({ count, disabled, onWithdraw, onCancel,
 		<View style={cardStyles.card}>
 			<View style={styles.compact}>
 				<Icon icon={CircleHelp} size={headIconSize} color={theme.accent} strokeWidth={2.2} />
-				<Text style={styles.compactText} numberOfLines={1}>{`${count}つの質問 ・ 答えずに話しています`}</Text>
+				<Text style={styles.compactText} numberOfLines={1}>{`${count}つの質問 · 答えずに話しています`}</Text>
 				<Button label="取り下げる" variant="ghost" size="sm" disabled={disabled} onPress={() => { haptic('commit'); onWithdraw(); }} />
 				<Button label="やめる" variant="ghost" size="sm" disabled={disabled} onPress={() => { haptic('move'); onCancel(); }} />
 			</View>

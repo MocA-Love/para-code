@@ -82,7 +82,7 @@ export default function SettingsScreenRoute() {
 				<ListRow
 					icon={MessageSquareReply}
 					label="クイック返信"
-					value={quickReplies === undefined ? undefined : quickReplies.length > 0 ? `${quickReplies.length} 件` : 'なし'}
+					value={quickReplies === undefined ? undefined : quickReplies.length > 0 ? `${quickReplies.length}件` : 'なし'}
 					trailing="chevron"
 					onPress={() => open(settingsRoutes.quickReplies())}
 				/>
@@ -90,7 +90,7 @@ export default function SettingsScreenRoute() {
 				<ListRow
 					icon={Palette}
 					label="色"
-					value={customColorCount > 0 ? `${customColorCount} か所を変更` : '既定'}
+					value={customColorCount > 0 ? `${customColorCount}か所を変更` : '既定'}
 					trailing="chevron"
 					onPress={() => open(settingsRoutes.colors())}
 				/>
@@ -114,7 +114,7 @@ export default function SettingsScreenRoute() {
 			</ListGroup>
 			<GroupHeader title="PC・接続" />
 			<ListGroup>
-				<ListRow icon={Monitor} label="PC" value={pcCount > 0 ? `${pcCount} 台` : undefined} trailing="chevron" onPress={() => open(routes.settings('pcs'))} />
+				<ListRow icon={Monitor} label="PC" value={pcCount > 0 ? `${pcCount}台` : undefined} trailing="chevron" onPress={() => open(routes.settings('pcs'))} />
 				<ListRow icon={ScrollText} label="接続の記録" trailing="chevron" onPress={() => open(settingsRoutes.connectionLog())} />
 			</ListGroup>
 			<GroupHeader title="その他" />

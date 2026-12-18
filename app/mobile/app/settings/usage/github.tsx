@@ -107,7 +107,7 @@ export default function GithubUsageScreen() {
 	const rows = data === undefined ? [] : groupKey === 'caller' ? githubCallerRows(data.operations, windowKey) : githubSpaceRows(data.spaces, windowKey);
 	const maxValue = Math.max(1, ...rows.map(row => row.value));
 	const label = scope.kind === 'all'
-		? `PC ${overview.entries.filter(entry => entry.kind === 'pc').length} 台の合計`
+		? `PC ${overview.entries.filter(entry => entry.kind === 'pc').length}台の合計`
 		: sourceParam !== undefined ? source?.pcName : undefined;
 	const subtitle = [
 		label,
@@ -224,7 +224,7 @@ export default function GithubUsageScreen() {
 							<GroupHeader title="PC ごとの呼び出し（セッション）" />
 							<UsageEntryRows
 								entries={overview.entries.filter(entry => entry.kind === 'pc')}
-								values={Object.fromEntries(summary.rows.map(row => [row.key, { value: row.sessionCalls !== undefined ? `${row.sessionCalls.toLocaleString()} 件` : '—', at: row.at }]))}
+								values={Object.fromEntries(summary.rows.map(row => [row.key, { value: row.sessionCalls !== undefined ? `${row.sessionCalls.toLocaleString()}件` : '—', at: row.at }]))}
 								now={now}
 								showResources={false}
 								onOpen={entry => { haptic('move'); router.push(settingsRoutes.usageDetail('github', entry.key)); }}

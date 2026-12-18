@@ -289,7 +289,7 @@ function WebSearchRow({ msgs, terminalKey }: { msgs: AgentChatMessage[]; termina
 	const use = msgs.find(message => message.kind === 'tool_use');
 	const results = msgs.filter(message => message.kind === 'tool_result');
 	const failed = results.some(message => message.text.startsWith('Web検索に失敗しました'));
-	const label = failed ? 'Web検索に失敗' : results.length > 0 ? 'Web検索' : 'Web を検索中';
+	const label = failed ? 'Web 検索に失敗' : results.length > 0 ? 'Web 検索' : 'Web を検索中';
 	return (
 		<View style={styles.row}>
 			<Pressable

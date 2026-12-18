@@ -112,7 +112,7 @@ export function PcHeader({ name, kind, detail, pairingRejected = false, onReconn
  */
 export function FilterChip({ count, kind, onPress }: { count: number; kind?: string; onPress: () => void }) {
 	const on = count > 0 || kind !== undefined;
-	const label = kind !== undefined ? (count > 0 ? `${kind}・${count}` : kind) : (count > 0 ? `絞り込み ${count}` : '絞り込み');
+	const label = kind !== undefined ? (count > 0 ? `${kind} · ${count}` : kind) : (count > 0 ? `絞り込み ${count}` : '絞り込み');
 	return (
 		<Pressable
 			style={({ pressed }) => [styles.chip, on ? styles.chipOn : undefined, pressed ? styles.pressed : undefined]}

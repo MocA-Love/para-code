@@ -380,7 +380,7 @@ describe('期限切れの枠とウィジェットのアカウント', () => {
 		expect([
 			scopeCountLabel(entries([pc('a'), pc('b'), ssh('a', 'srv')], {})),
 			scopeCountLabel(entries([pc('a'), pc('b')], {})),
-		]).toEqual(['PC 2 台・接続先 1', 'PC 2 台']);
+		]).toEqual(['PC 2台・接続先 1', 'PC 2台']);
 	});
 });
 

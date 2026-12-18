@@ -224,6 +224,6 @@ export function browserFieldCaption(state: BrowserKeyboardState, inputType: stri
 	const detail = state.secret
 		? '中身は受け取りません'
 		: state.field === 'contenteditable' ? '書式を残すため、打った文字を足します'
-			: state.baseline === undefined ? '長いので、打った文字を足します' : `入力済み ${[...state.baseline].length} 文字`;
+			: state.baseline === undefined ? '長いので、打った文字を足します' : `入力済み ${[...state.baseline].length}文字`;
 	return `ページの欄: ${kind}${typeNote} · ${detail}`;
 }

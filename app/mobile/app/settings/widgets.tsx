@@ -114,12 +114,12 @@ export default function WidgetSettingsScreen() {
 				<ListRow label="アクセントの色" hint="許可ボタンなどの色" value={WIDGET_ACCENT_LABELS[settings.accent]} trailing="chevron" onPress={() => open('accent')} />
 				<ListRow
 					label="名前を表示"
-					hint="エージェント名とスペース名。オフにすると種類だけを出します"
+					hint="エージェント名とスペース名。オフにすると種類だけを出します。"
 					trailing={<SettingsSwitch value={settings.showNames} onValueChange={value => update({ ...settings, showNames: value })} accessibilityLabel="名前を表示" />}
 				/>
 				<ListRow
 					label="質問文とコマンドを表示（ウィジェットとライブアクティビティ）"
-					hint="オフのときはウィジェットにもライブアクティビティにも渡しません"
+					hint="オフのときはウィジェットにもライブアクティビティにも渡しません。"
 					trailing={<SettingsSwitch value={settings.showDetail} onValueChange={value => update({ ...settings, showDetail: value })} accessibilityLabel="質問文とコマンドを表示（ウィジェットとライブアクティビティ）" />}
 				/>
 				<ListRow label="「◯分前の状態」" value={WIDGET_FRESHNESS_LABELS[settings.freshness]} trailing="chevron" onPress={() => open('freshness')} />
@@ -151,11 +151,11 @@ export default function WidgetSettingsScreen() {
 					/>
 				))}
 				<ListRow label="並び順" value={WIDGET_AGENTS_ORDER_LABELS[settings.agents.order]} trailing="chevron" onPress={() => open('agentsOrder')} />
-				<ListRow label="大サイズの行数" value={`${settings.agents.limit} 行`} trailing="chevron" onPress={() => open('agentsLimit')} />
+				<ListRow label="大サイズの行数" value={`${settings.agents.limit}行`} trailing="chevron" onPress={() => open('agentsLimit')} />
 			</ListGroup>
 
 			<GroupHeader title="PC の状態" />
-			<GroupNote>出す指標と並び。小サイズは上から 4 つを出します。</GroupNote>
+			<GroupNote>出す指標と並び。小サイズは上から 4つを出します。</GroupNote>
 			<ListGroup>
 				{orderedMetrics(settings).map(metric => {
 					const shown = settings.pc.metrics.includes(metric);
@@ -182,7 +182,7 @@ export default function WidgetSettingsScreen() {
 
 			<GroupHeader title="スペース" />
 			<ListGroup>
-				<ListRow label="既定のスペース" hint="ウィジェット側でスペースを選んでいないときに出します" value={defaultSpaceName} trailing="chevron" onPress={() => open('defaultSpace')} />
+				<ListRow label="既定のスペース" hint="ウィジェット側でスペースを選んでいないときに出します。" value={defaultSpaceName} trailing="chevron" onPress={() => open('defaultSpace')} />
 				<ListRow label="エージェントを出す" trailing={<SettingsSwitch value={settings.space.showAgents} onValueChange={value => update({ ...settings, space: { ...settings.space, showAgents: value } })} accessibilityLabel="エージェントを出す" />} />
 				<ListRow label="変更件数を出す" trailing={<SettingsSwitch value={settings.space.showChanges} onValueChange={value => update({ ...settings, space: { ...settings.space, showChanges: value } })} accessibilityLabel="変更件数を出す" />} />
 				<ListRow label="最新のコミットを出す" trailing={<SettingsSwitch value={settings.space.showCommits} onValueChange={value => update({ ...settings, space: { ...settings.space, showCommits: value } })} accessibilityLabel="最新のコミットを出す" />} />
@@ -243,7 +243,7 @@ function pickerFor(
 			}
 			return {
 				title: '大サイズの行数',
-				options: values.map(value => ({ value, label: `${value} 行` })),
+				options: values.map(value => ({ value, label: `${value}行` })),
 				selected: String(settings.agents.limit),
 				onSelect: value => update({ ...settings, agents: { ...settings.agents, limit: Number(value) } }),
 			};

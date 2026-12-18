@@ -471,7 +471,7 @@ export function FileViewerBody({ path, kind, mode, content, focusLine, onSelectS
 			{codeView && totalLines > CODE_LINE_WINDOW ? (
 				<View style={[styles.pageBar, bottomInset !== undefined && bottomInset > 0 ? { paddingBottom: space.sm + bottomInset } : null]}>
 					<Button variant="secondary" size="sm" label="前へ" disabled={pageStart === 0} onPress={() => setPage({ key: pageKey, start: Math.max(0, pageStart - CODE_LINE_WINDOW) })} />
-					<Text style={styles.pageText} numberOfLines={1}>{`${(pageStart + 1).toLocaleString()}〜${Math.min(pageStart + CODE_LINE_WINDOW, totalLines).toLocaleString()} 行目 / 全 ${totalLines.toLocaleString()} 行`}</Text>
+					<Text style={styles.pageText} numberOfLines={1}>{`${(pageStart + 1).toLocaleString()}〜${Math.min(pageStart + CODE_LINE_WINDOW, totalLines).toLocaleString()}行目 / 全 ${totalLines.toLocaleString()}行`}</Text>
 					<Button variant="secondary" size="sm" label="続きを表示" disabled={pageStart + CODE_LINE_WINDOW >= totalLines} onPress={() => setPage({ key: pageKey, start: pageStart + CODE_LINE_WINDOW })} />
 				</View>
 			) : null}
