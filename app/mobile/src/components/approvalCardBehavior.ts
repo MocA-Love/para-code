@@ -1,5 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { agentDisplayName } from '../agentKind.js';
 import type { AgentApprovalChoice } from '../store.js';
 import type { ButtonVariant } from './button.js';
 
@@ -56,4 +57,13 @@ export function isLongApprovalDetail(detail: string | undefined): boolean {
 		}
 	}
 	return false;
+}
+
+/**
+ * 選択肢を読めなかった承認に添える一文。どのエージェントの画面を見ればよいかを、そのエージェントの名前で出す
+ * （以前は Claude Code の承認でも「PC の Codex の画面」と出ていた）。種類が分からなければ「エージェント」。
+ */
+export function approvalCheckOnPcHint(agent: string | undefined): string {
+	const name = agentDisplayName(agent);
+	return name !== undefined ? `PC の ${name} の画面で、承認の内容を確認してください` : 'PC のエージェントの画面で、承認の内容を確認してください';
 }

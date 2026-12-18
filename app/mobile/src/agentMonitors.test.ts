@@ -40,11 +40,11 @@ describe('monitorPillSummary', () => {
 			stoppedLater: monitorPillSummary([ended, monitor('b5', { status: 'stopped', endedAt: NOW - 1_000 })], NOW)?.label,
 			afterLinger: monitorPillSummary([ended], NOW + MONITOR_PILL_LINGER_MS)?.label,
 		}).toEqual({
-			one: 'Monitor',
-			two: 'Monitor 2',
-			ended: { tone: 'done', label: 'Monitor 終了', accessibilityLabel: 'Monitor が終了しました。押すと一覧を開きます' },
-			failed: 'Monitor 失敗',
-			stoppedLater: 'Monitor 停止',
+			one: 'モニター',
+			two: 'モニター 2',
+			ended: { tone: 'done', label: 'モニター 終了', accessibilityLabel: 'モニターが終了しました。押すと一覧を開きます' },
+			failed: 'モニター 失敗',
+			stoppedLater: 'モニター 停止',
 			afterLinger: undefined,
 		});
 	});
@@ -116,12 +116,12 @@ describe('localizeAgentMonitors（PC との時計のずれ）', () => {
 		}).toEqual({
 			times: [[NOW - 70_000, NOW - 10_000, NOW - 20_000]],
 			// 直さないと、手元の時計では「まだ 5 分先に終わる」ものになり、1 分を過ぎても残り続ける
-			withoutShift: 'Monitor 終了',
-			shifted: 'Monitor 終了',
+			withoutShift: 'モニター 終了',
+			shifted: 'モニター 終了',
 			afterMinute: undefined,
 			legacyPc: pcNow - 10_000,
 		});
-		expect(monitorPillSummary(fromPc, NOW + 50_000)?.label).toBe('Monitor 終了');
+		expect(monitorPillSummary(fromPc, NOW + 50_000)?.label).toBe('モニター 終了');
 	});
 
 	test('起動を PC が読めなかったものの経過時間には「以上」を付ける', () => {

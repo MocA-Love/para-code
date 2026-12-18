@@ -155,8 +155,8 @@ export function monitorPillSummary(monitors: readonly AgentMonitor[] | undefined
 	if (running.length > 0) {
 		return {
 			tone: 'running',
-			label: running.length >= 2 ? `Monitor ${running.length}` : 'Monitor',
-			accessibilityLabel: `Monitor が ${running.length} 件実行中。押すと一覧を開きます`,
+			label: running.length >= 2 ? `モニター ${running.length}` : 'モニター',
+			accessibilityLabel: `モニターが ${running.length} 件実行中。押すと一覧を開きます`,
 		};
 	}
 	// 終わったものだけ。失敗があれば失敗を、無ければいちばん最後に終わったものの終わり方を出す。
@@ -168,8 +168,8 @@ export function monitorPillSummary(monitors: readonly AgentMonitor[] | undefined
 	const word = monitorEndWord(latest);
 	return {
 		tone: monitorTone(latest),
-		label: `Monitor ${word}`,
-		accessibilityLabel: `Monitor が${word}しました。押すと一覧を開きます`,
+		label: `モニター ${word}`,
+		accessibilityLabel: `モニターが${word}しました。押すと一覧を開きます`,
 	};
 }
 
