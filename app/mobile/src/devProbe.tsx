@@ -22,6 +22,7 @@ import { runAesGcmSelfTest, type AesGcmSelfTestOptions } from './dev/aesGcmSelfT
 import { runVoiceStreamHarness, type VoiceStreamHarnessOptions } from './dev/voiceStreamHarness.js';
 import { voicePlaybackStats } from '../modules/para-voice-session/index.js';
 import { appLinkMetrics } from './linkMetricsRuntime.js';
+import { rexDemo } from './dev/rexDemo.js';
 
 /**
  * 開発ビルド専用: いま開いている画面をデバッガ（Metro の CDP）から読めるようにする。
@@ -59,6 +60,8 @@ export function DevProbe() {
 			terminalDemo: installTerminalDemo,
 			// ファイルの一覧・メモ・差分の見本（`demo()` の後に呼ぶ。fs / scm の要求を見本に差し替える）。
 			filesDemo: installFilesDemo,
+			// Rex のペインの画面の状態（`demo()` の後。'live' | 'view' | 'down' | 'retry' | 'closed' | 'off' | 'deny' | 'noserver' | 'oldrex' | 'oldpc'。rexDemo.ts）。
+			rexDemo,
 			setWidth: setDevWidthOverride,
 			shortcut: (id: string) => dispatchShortcut(id, router),
 			orientation: (landscape: boolean) => devRequestOrientation(landscape),

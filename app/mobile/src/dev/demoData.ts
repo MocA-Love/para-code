@@ -11,6 +11,7 @@ import { useUsageStore } from '../features/usage/usageStore.js';
 import { countRunningAgents } from '../attentionCount.js';
 import type { AgentChatState, UsageDashboardResult, WorkspaceState } from '../store.js';
 import { localDateKey } from '../usageFormat.js';
+import { installRexDemo } from './rexDemo.js';
 
 /**
  * 開発ビルド専用: PC とペアリングしていないシミュレータで画面を確かめるための見本のデータ。
@@ -378,6 +379,8 @@ export function installDemoData(): void {
 		},
 		failed: {},
 	});
+	// Rex 連携の一覧とペイン（rex.v1。`__paraDev.rexDemo(mode)` で状態を切り替える）
+	installRexDemo();
 }
 
 /** Bot の見本（リリース係のペインは terminal 9）。 */

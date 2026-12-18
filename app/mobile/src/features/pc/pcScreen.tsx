@@ -14,6 +14,10 @@ import { BotSection } from '../bots/botSection.js';
 import { botSectionRows } from '../bots/bots.js';
 import { withoutBotPanes } from '../bots/botPanes.js';
 import { botPageHrefOf } from '../bots/botPaneRoute.js';
+import { buildRexSection, type RexPaneRow } from '../rex/rex.js';
+import { RexSection } from '../rex/rexSection.js';
+import { useRexStore } from '../rex/rexStore.js';
+import { REX_CAPABILITY } from '../rex/rexWire.js';
 import { AgentListRow, EmptySpaceRow, RowSeparator } from './agentListRow.js';
 import { ArchiveDrawer } from './archiveDrawer.js';
 import { LastKnownPcList } from './lastKnownPcList.js';
@@ -115,6 +119,10 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 	const loaded = useAppStore(s => active && s.workspace !== undefined);
 	// Bot の一覧（`bots.page.v1` の PC で、PC の設定で Bot がオンの間だけ届く）。古い PC・オフでは節を出さない
 	const bots = useAppStore(s => (active && pcHasCapability(s.workspace, PcCapability.BotsPage) ? s.workspace?.bots : undefined));
+	// Rex 連携（rex.v1 の PC で、PC の設定でオン・この端末を許可している間だけ節を出す。rex.ts の buildRexSection）
+	const rexSupported = useAppStore(s => active && pcHasCapability(s.workspace, REX_CAPABILITY));
+	const rexState = useRexStore(s => (pcId !== undefined ? s.states[pcId] : undefined));
+	const shownRexPane = useRexStore(s => (pcId !== undefined ? s.shown[pcId] : undefined));
 	const { archivedKeys, pinnedKeys, preferences, setPreferences, notifications, setArchived, connectRelay } = useAppStore(useShallow(s => ({
 		archivedKeys: s.archivedKeys, pinnedKeys: s.pinnedKeys, preferences: s.homePreferences, setPreferences: s.setHomePreferences,
 		notifications: s.notifications, setArchived: s.setArchived, connectRelay: s.connectRelay,
@@ -210,6 +218,16 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 		const rows = botSectionRows(bots, filter.query);
 		return rows.active.length + rows.paused.length > 0;
 	})();
+	// 絞り込み（状態・スペース・種類）をしている間は Rex の節も出さない（検索語はペインの名前に効かせる）
+	const rexModel = rexSupported && filterCount(filter) === 0 && filter.kind === 'all' ? buildRexSection(rexState, filter.query) : undefined;
+	const openRexPane = (row: RexPaneRow) => {
+		if (pcId === undefined) {
+			return;
+		}
+		// iPad の 2 列では詳細の列の中身を入れ替える（Bot の行と同じ開き方）
+		resetDetailColumnFor(pcId);
+		router.push(routes.rexPane(pcId, row.hostId, row.pane.id));
+	};
 	const openBot = (botId: string) => {
 		if (pcId === undefined) {
 			return;
@@ -269,11 +287,16 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 			onOpen={openBot}
 		/>
 	) : null;
-	// スペースや一致する行が無くても、Bot の節は出す（空の案内はその下）
-	const withBots = (empty: ReactElement) => (botBlock === null ? empty : (
+	// Rex の節は一覧の一番下（モックの案 A）
+	const rexBlock = rexModel !== undefined && rexModel.kind !== 'hidden' ? (
+		<RexSection model={rexModel} collapsed={collapsed} onToggle={toggleSection} currentPaneId={placement === 'column' ? shownRexPane : undefined} onOpen={openRexPane} />
+	) : null;
+	// スペースや一致する行が無くても、Bot と Rex の節は出す（空の案内はその間）
+	const withBots = (empty: ReactElement) => (botBlock === null && rexBlock === null ? empty : (
 		<ScrollView contentContainerStyle={[{ paddingBottom: insets.bottom + space.xl + FAB_SIZE + space.lg }, column]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
 			{botBlock}
 			{empty}
+			{rexBlock}
 		</ScrollView>
 	));
 
@@ -377,6 +400,7 @@ export const PcScreen = memo(function PcScreen({ placement, onCollapse }: {
 						</View>
 					);
 				})}
+				{rexBlock}
 			</ScrollView>
 		);
 	};
