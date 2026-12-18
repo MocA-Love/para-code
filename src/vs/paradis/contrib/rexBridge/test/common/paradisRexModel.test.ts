@@ -20,7 +20,7 @@ suite('ParadisRexModel', () => {
 
 	test('セッションの見え方から一覧を作る（ターミナルだけ、レイアウトの順、浮いた層と置かれていないペイン）', () => {
 		const live = new Map<string, IParadisRexPaneLive>([
-			[B1, { title: 'vim‮ app.ts', state: 'blocked', waitKind: 'question' }],
+			[B1, { title: 'vim\u202e app.ts', state: 'blocked', waitKind: 'question' }],
 			[B2, { state: 'working', waitKind: 'permission', exited: true }],
 		]);
 		const session = paradisRexSessionFromView('local', 'session:1', 'work', {

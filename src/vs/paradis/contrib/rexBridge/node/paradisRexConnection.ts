@@ -19,10 +19,10 @@
 
 import * as net from 'net';
 import { homedir } from 'os';
-import { join } from 'path';
 import type * as wsTypes from 'ws';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { join } from '../../../../base/common/path.js';
 
 /** この版が話す Rex の API の版（Rex 1.0.1 の revision 31 で確かめた）。 */
 export const PARADIS_REX_API_REVISION = 31;

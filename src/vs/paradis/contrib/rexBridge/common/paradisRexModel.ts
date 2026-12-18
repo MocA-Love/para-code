@@ -10,8 +10,7 @@
  * Rex 連携の純粋な変換（Rex の API の形 → モバイルへ送る形、モバイルのキー → Rex のキーの出来事、設定 → 権限）。
  */
 
-import type { IParadisRexKey, IParadisRexPane, IParadisRexSession, IParadisRexWindow, ParadisRexAccess, ParadisRexPaneState, ParadisRexPaneWaitKind, ParadisRexStatus } from './paradisRexProtocol.js';
-import { paradisRexPaneKey } from './paradisRexProtocol.js';
+import { type IParadisRexKey, type IParadisRexPane, type IParadisRexSession, type IParadisRexWindow, type ParadisRexAccess, type ParadisRexPaneState, type ParadisRexPaneWaitKind, type ParadisRexStatus, paradisRexPaneKey } from './paradisRexProtocol.js';
 
 /** Rex のターミナルを作る creator。ほかの種類（ファイル・トンネル）は一覧に出さない。 */
 export const PARADIS_REX_TERMINAL_CREATOR = 'com.superlogical.terminal';
@@ -115,8 +114,7 @@ function clip(value: string | undefined, max = 200): string {
 		return '';
 	}
 	// 制御文字は表示の崩れ・なりすましの元になるので外す
-	// eslint-disable-next-line no-control-regex
-	const clean = value.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮]/g, '');
+	const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e]/g, '');
 	return clean.length > max ? clean.slice(0, max) : clean;
 }
 

@@ -1645,9 +1645,14 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		if (payload.length < 12 || payload[0] !== 0x7b) {
 			return false;
 		}
+		const text = new TextDecoder().decode(payload);
+		// 今のターミナルの JSON（入力・ack）は数が多いので、読む前に印だけ見る
+		if (!text.includes('"rex-')) {
+			return false;
+		}
 		let message: unknown;
 		try {
-			message = JSON.parse(new TextDecoder().decode(payload));
+			message = JSON.parse(text);
 		} catch {
 			return false;
 		}

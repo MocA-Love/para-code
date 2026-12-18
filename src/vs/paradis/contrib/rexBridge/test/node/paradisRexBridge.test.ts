@@ -10,10 +10,10 @@
 // 本物の Rex の取り決め（hello / welcome / request / response / event、データの HELLO / WELCOME と GHOSTSNP）を真似る。
 
 import assert from 'assert';
-import * as http from 'http';
+import type * as http from 'http';
 import { tmpdir } from 'os';
-import { join } from 'path';
 import { promises as fs } from 'fs';
+import { join } from '../../../../../base/common/path.js';
 import type * as wsTypes from 'ws';
 import { Emitter } from '../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -28,17 +28,17 @@ const NONCE = BigInt('16691901261865071229');
 /** 偽の Rex。受けた要求を `calls` に残し、データ接続へ出力を流せる。 */
 class FakeRex {
 	readonly calls: { method: string; payload: Record<string, unknown> }[] = [];
-	private readonly server: http.Server;
+	private server!: http.Server;
 	private wss: wsTypes.WebSocketServer | undefined;
 	private readonly controls = new Set<wsTypes.WebSocket>();
 	private data: wsTypes.WebSocket | undefined;
 	screen = '\x1b[31mhello\x1b[0m\r\n$ ';
 
-	constructor(readonly socketPath: string) {
-		this.server = http.createServer();
-	}
+	constructor(readonly socketPath: string) { }
 
 	async start(): Promise<void> {
+		const { createServer } = await import('http');
+		this.server = createServer();
 		const { WebSocketServer } = await import('ws');
 		this.wss = new WebSocketServer({ noServer: true });
 		this.server.on('upgrade', (request, socket, head) => {
@@ -134,18 +134,31 @@ function decodeData(payload: Uint8Array): IReceived['data'][number] | undefined 
 	return { epoch: metadata.epoch, seq: metadata.seq, snapshot: metadata.snapshot === true, data: new TextDecoder().decode(payload.subarray(12 + metadataLength)), ...(metadata.cols !== undefined ? { cols: metadata.cols, rows: metadata.rows } : {}) };
 }
 
-async function until<T>(read: () => T | undefined, what: string, timeoutMs = 5_000): Promise<T> {
-	const started = Date.now();
-	for (; ;) {
-		const value = read();
-		if (value !== undefined) {
-			return value;
-		}
-		if (Date.now() - started > timeoutMs) {
-			throw new Error(`timed out waiting for ${what}`);
-		}
-		await new Promise(resolve => setTimeout(resolve, 10));
+/** 届いたメッセージを見張り、`read` が値を返したら解決する（届くたびに確かめる。時計で回さない）。 */
+const waiters = new Set<() => void>();
+function notifyWaiters(): void {
+	for (const waiter of [...waiters]) {
+		waiter();
 	}
+}
+
+function until<T>(read: () => T | undefined, what: string, timeoutMs = 5_000): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const check = () => {
+			const value = read();
+			if (value !== undefined) {
+				waiters.delete(check);
+				clearTimeout(timer);
+				resolve(value);
+			}
+		};
+		const timer = setTimeout(() => {
+			waiters.delete(check);
+			reject(new Error(`timed out waiting for ${what}`));
+		}, timeoutMs);
+		waiters.add(check);
+		check();
+	});
 }
 
 suite('ParadisRexBridge', function () {
@@ -184,6 +197,7 @@ suite('ParadisRexBridge', function () {
 					assert.ok(message, 'PC sent a message the app cannot read');
 					entry.json.push(message);
 				}
+				notifyWaiters();
 			},
 			readSettings: () => settings,
 			onDidChangeSettings: changed.event,
@@ -248,7 +262,8 @@ suite('ParadisRexBridge', function () {
 			closed: of('phone').json.find(m => m.t === 'rex-closed'),
 			neverOwnedOrResized: rex.calls.some(call => call.method === 'session.own_block' || call.method === 'com.superlogical.terminal.resize' || call.method.startsWith('session.focus')),
 		}, {
-			stranger: [['denied', 0]],
+			// 連携をオフにしたら、見ている端末には許可に関わらず off を送る
+			stranger: [['denied', 0], ['off', 0]],
 			opened: { t: 'rex-opened', pane: PANE, epoch: 7, access: 'input', cols: 40, rows: 5 },
 			snapshotHasScreen: true,
 			snapshotSize: [40, 5],

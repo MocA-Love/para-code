@@ -31,8 +31,7 @@ import { paradisEncodeBinaryTerminalData } from '../../mobileRelay/common/paradi
 import { paradisTerminalEscapeTail } from '../../mobileRelay/common/paradisTerminalEscapeTail.js';
 import { IParadisTerminalRelayPendingState, paradisQueueTerminalRelayOutput } from '../../mobileRelay/common/paradisTerminalOutputHotPath.js';
 import { paradisRexKeyEvent } from '../common/paradisRexModel.js';
-import type { IParadisRexInputMessage, ParadisRexAccess, ParadisRexClosedReason, ParadisRexInputErrorCode, ParadisRexServerMessage } from '../common/paradisRexProtocol.js';
-import { PARADIS_REX_MAX_UNACKED_CHARS } from '../common/paradisRexProtocol.js';
+import { type IParadisRexInputMessage, type ParadisRexAccess, type ParadisRexClosedReason, type ParadisRexInputErrorCode, type ParadisRexServerMessage, PARADIS_REX_MAX_UNACKED_CHARS } from '../common/paradisRexProtocol.js';
 import { paradisParseRexDataHandshake, paradisRexDataHello, paradisRexDataResume, ParadisRexStreamDecoder } from '../common/paradisRexStream.js';
 import { ParadisRexCallError, ParadisRexControl, paradisOpenRexSocket } from './paradisRexConnection.js';
 
@@ -55,6 +54,8 @@ const SNAPSHOT_MAX_CHARS = 2_000_000;
 const LOW_WATERMARK_CHARS = 5_000;
 /** 出力のまとめ送りの間隔。 */
 const COALESCE_MS = 16;
+/** Rex のスナップショットを読み終えるまでの上限。 */
+const SNAPSHOT_END_TIMEOUT_MS = 10_000;
 /** 寸法が変わってからスナップショットを送るまで（続けて変わる間は 1 回にまとめる）。 */
 const RESIZE_SNAPSHOT_DELAY_MS = 100;
 /** format の 1 回の読み取りの上限（Rex の上限 960 KiB）。 */
@@ -73,6 +74,7 @@ interface ISubscriber extends IParadisTerminalRelayPendingState {
 	unackedChars: number;
 	/** 初期画面を送り終えたか（それまでの出力は送らない。初期画面に入っている）。 */
 	ready: boolean;
+	coalesceTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 type XtermModules = {
@@ -158,6 +160,11 @@ export class ParadisRexPaneStream extends Disposable {
 		return this.options.sessionId;
 	}
 
+	/** 配信を終えたか（`phase` の絞り込みを await の後でも効かせないため、読み直す口にする）。 */
+	private get ended(): boolean {
+		return this.phase === 'ended';
+	}
+
 	get subscriberCount(): number {
 		return this.subscribers.size;
 	}
@@ -170,10 +177,11 @@ export class ParadisRexPaneStream extends Disposable {
 	async start(): Promise<void> {
 		try {
 			await this.openData(false);
-			await this.realign();
 		} catch (error) {
 			this.end(error instanceof ParadisRexCallError && error.code === 'not_found' ? 'not-found' : 'failed', error);
+			return;
 		}
+		await this.realign();
 	}
 
 	/** モバイルが開いた（同じモバイルが新しい epoch で開き直したら、状態を作り直して初期画面を送り直す）。 */
@@ -181,6 +189,10 @@ export class ParadisRexPaneStream extends Disposable {
 		const previous = this.subscribers.get(mobileId);
 		if (previous !== undefined) {
 			clearTimeout(previous.coalesceTimer);
+		}
+		if (this.phase === 'ended') {
+			this.sendJson(mobileId, { t: 'rex-closed', pane: this.pane, epoch, reason: 'failed' });
+			return;
 		}
 		const subscriber: ISubscriber = {
 			mobileId, epoch, access, seq: 0, inflight: [], unackedChars: 0, ready: false,
@@ -354,7 +366,10 @@ export class ParadisRexPaneStream extends Disposable {
 				}
 				if (this.socket === socket) {
 					this.socket = undefined;
-					this.onDataClosed(code, reason.toString());
+					// 握手の前に閉じたものは、開いた側（reject）が扱う
+					if (welcomed) {
+						this.onDataClosed(code, reason.toString());
+					}
 				}
 			});
 			socket.on('error', () => { /* close が続いて来る */ });
@@ -511,7 +526,9 @@ export class ParadisRexPaneStream extends Disposable {
 
 	/** format を取り直してミラーを作り直し、開いている全員へ初期画面を送る。 */
 	private realign(): Promise<void> {
-		this.aligning ??= this.align().finally(() => { this.aligning = undefined; });
+		this.aligning ??= this.align()
+			.catch(error => this.end(error instanceof ParadisRexCallError && error.code === 'not_found' ? 'closed' : 'failed', error))
+			.finally(() => { this.aligning = undefined; });
 		return this.aligning;
 	}
 
@@ -521,7 +538,7 @@ export class ParadisRexPaneStream extends Disposable {
 		await this.waitSnapshotEnd();
 		let clean = false;
 		let content = '';
-		for (let attempt = 1; attempt <= ALIGN_ATTEMPTS && this.phase !== 'ended'; attempt++) {
+		for (let attempt = 1; attempt <= ALIGN_ATTEMPTS && !this.ended; attempt++) {
 			await this.waitQuiet();
 			const countAtRequest = this.outputCount;
 			const heldAtRequest = this.held.length;
@@ -539,7 +556,7 @@ export class ParadisRexPaneStream extends Disposable {
 				break;
 			}
 		}
-		if (this.phase === 'ended') {
+		if (this.ended) {
 			return;
 		}
 		if (this.cols <= 0 || this.rows <= 0) {
@@ -569,12 +586,18 @@ export class ParadisRexPaneStream extends Disposable {
 		if (this.snapshotEnded) {
 			return Promise.resolve();
 		}
-		return new Promise<void>(resolve => this.snapshotEndWaiters.push(resolve));
+		return new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error('Rex did not finish the terminal snapshot')), SNAPSHOT_END_TIMEOUT_MS);
+			this.snapshotEndWaiters.push(() => {
+				clearTimeout(timer);
+				resolve();
+			});
+		});
 	}
 
 	private async waitQuiet(): Promise<void> {
 		const started = this.now();
-		while (this.phase !== 'ended' && this.now() - this.lastOutputAt < QUIET_MS && this.now() - started < QUIET_WAIT_MAX_MS) {
+		while (!this.ended && this.now() - this.lastOutputAt < QUIET_MS && this.now() - started < QUIET_WAIT_MAX_MS) {
 			await delay(10);
 		}
 	}
@@ -683,8 +706,9 @@ export class ParadisRexPaneStream extends Disposable {
 		if (payload !== undefined) {
 			this.options.send(subscriber.mobileId, payload);
 		} else {
-			// 2 進にできない（壊れた UTF-16）ときは JSON で送る（アプリは同じ形として読む）
-			this.sendJson(subscriber.mobileId, { t: 'data', terminalKey: this.pane, epoch: subscriber.epoch, seq, data, ...(snapshot ? { snapshot: true, cols, rows, unicode: '11' } : {}) } as unknown as ParadisRexServerMessage);
+			// 2 進にできない（壊れた UTF-16）ときは、今のターミナルと同じ JSON の data で送る（アプリは同じ形として読む）
+			const message = { t: 'data', terminalKey: this.pane, epoch: subscriber.epoch, seq, data, ...(snapshot ? { snapshot: true, cols, rows, unicode: '11' } : {}) };
+			this.options.send(subscriber.mobileId, encoder.encode(JSON.stringify(message)));
 		}
 	}
 
