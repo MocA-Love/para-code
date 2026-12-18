@@ -52,10 +52,14 @@ export function Bar({ segments }: { segments: readonly BarSegment[] }) {
 }
 
 /** 名前と値の行の下に棒を置く内訳の1行（モデル別・コマンド別・プロセス別など）。 */
-export function BarItem({ name, value, sub, segments, footer, accessibilityLabel }: {
+export function BarItem({ name, value, sub, segments, footer, accessibilityLabel, leading, valueNote }: {
 	name: string;
 	value: string;
 	sub?: string;
+	/** 名前の前に置くもの（モデルの色の点など）。 */
+	leading?: ReactNode;
+	/** 値の後ろに弱い色で添える短い文字（シェアの `(56.8%)` など）。 */
+	valueNote?: string;
 	segments: readonly BarSegment[];
 	/** 棒の下に添えるもの（回数・失敗の数など）。 */
 	footer?: ReactNode;
@@ -64,8 +68,12 @@ export function BarItem({ name, value, sub, segments, footer, accessibilityLabel
 	return (
 		<View style={styles.barItem} accessible={accessibilityLabel !== undefined} accessibilityLabel={accessibilityLabel}>
 			<View style={styles.barHead}>
+				{leading}
 				<Text style={styles.barName} numberOfLines={1}>{name}</Text>
-				<Text style={styles.barValue} numberOfLines={1}>{value}</Text>
+				<Text style={styles.barValue} numberOfLines={1}>
+					{value}
+					{valueNote !== undefined ? <Text style={styles.barValueNote}>{` ${valueNote}`}</Text> : null}
+				</Text>
 			</View>
 			{sub !== undefined ? <Text style={styles.barSub} numberOfLines={1}>{sub}</Text> : null}
 			<Bar segments={segments} />
@@ -248,6 +256,9 @@ const styles = StyleSheet.create({
 		fontSize: type.meta,
 		color: colors.textDim,
 		fontVariant: ['tabular-nums'],
+	},
+	barValueNote: {
+		color: colors.textMuted,
 	},
 	barSub: {
 		fontSize: type.caption,

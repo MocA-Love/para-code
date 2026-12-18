@@ -1,17 +1,18 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, View } from 'react-native';
+import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
+import { ChevronDown, ChevronRight } from 'lucide-react-native';
 import { useShallow } from 'zustand/react/shallow';
 import { haptic } from '../../../src/haptics.js';
 import { useAppStore } from '../../../src/appState.js';
 import { useAppIsActive } from '../../../src/hooks/useAppIsActive.js';
-import { MobileWarmLeaseLifecycle, type UsageAgent } from '../../../src/store.js';
-import { colors } from '../../../src/theme.js';
+import { MobileWarmLeaseLifecycle, type UsageAgent, type UsageBlockData } from '../../../src/store.js';
+import { colors, space, type } from '../../../src/theme.js';
 import { formatRelativeTime, useNow } from '../../../src/time.js';
 import { localDateKey, dayCost, staleValueLabel, updatedAtLabel } from '../../../src/usageFormat.js';
-import { ListGroup, ListRow } from '../../../src/ui/index.js';
+import { Icon, ListGroup, ListRow, iconSize } from '../../../src/ui/index.js';
 import { GroupHeader, SettingsScreen } from '../../../src/features/settings/settingsScaffold.js';
 import { UsageHostPicker } from '../../../src/features/settings/usageHost.js';
 import { settingsRoutes } from '../../../src/features/settings/settingsRoutes.js';
@@ -19,6 +20,7 @@ import { scopeCountLabel, summarizeCost, type UsageKind } from '../../../src/fea
 import { AggregatedFetchNotes, UsageEntryRows, UsageFetchNote, fetchNoteItems } from '../../../src/features/usage/usageOverviewParts.js';
 import { useUsageAutoRefresh, useUsageOverview, useUsageStore } from '../../../src/features/usage/usageStore.js';
 import { useUsageScope } from '../../../src/features/usage/useUsageScope.js';
+import { voiceDayLabel, voiceShortDate } from '../../../src/features/usage/voiceUsageModel.js';
 import { formatUsd } from '../../../src/features/settings/usageSummary.js';
 import {
 	AGENT_LABEL,
@@ -26,13 +28,35 @@ import {
 	aggregateModels,
 	aggregateProjects,
 	barPercent,
-	formatCompactTokens,
-	recentDailyCosts,
+	formatTokens,
+	prettyModelName,
 	unpricedModelNote,
 	updateCostWarmLeaseLifecycle,
 	type AgentFilter,
 } from '../../../src/features/settings/usageDetailModel.js';
 import {
+	COST_PERIOD_OPTIONS,
+	activeBlock,
+	blockProgress,
+	costChartDays,
+	costPeriodDays,
+	costPeriodLabel,
+	costTotals,
+	dailyStacks,
+	formatClock,
+	formatDurationMinutes,
+	groupProjects,
+	modelSeriesColors,
+	projectDisplayName,
+	seriesLegend,
+	sessionsInPeriod,
+	sharePercent,
+	type CostPeriod,
+	type ProjectGroup,
+} from '../../../src/features/settings/usageCostModel.js';
+import { CostDailyChart, SeriesDot } from '../../../src/features/settings/costDailyChart.js';
+import {
+	Bar,
 	BarItem,
 	ChoiceChips,
 	DetailCard,
@@ -41,39 +65,22 @@ import {
 	DetailMessage,
 	DetailNotConnected,
 	DetailRefreshButton,
-	InlineBarRow,
 	StatTile,
 	StatTiles,
 	staleStyle,
 } from '../../../src/features/settings/usageDetailParts.js';
 
-/** モデル・プロジェクト・セッションの表示上限。 */
+/** モデル・リポジトリ・セッションの表示上限。 */
 const TOP_MODELS = 6;
 const TOP_PROJECTS = 6;
 const TOP_SESSIONS = 10;
-/** 「日別」は最近の推移を見るためのものなので、集計期間とは別に直近7日で固定する。 */
-const DAILY_WINDOW_DAYS = 7;
-/** モデル別・プロジェクト別の集計期間（PC からは90日ぶん届いている）。 */
-type PeriodDays = '7' | '30' | '90';
-const PERIOD_OPTIONS: readonly { value: PeriodDays; label: string }[] = [
-	{ value: '7', label: '7日' },
-	{ value: '30', label: '30日' },
-	{ value: '90', label: '90日' },
-];
 
 const COST_KINDS: readonly UsageKind[] = ['cost'];
 
-/** モデルの棒の色（エージェントを見分ける。同じ画面では他の意味に使わない）。 */
-const AGENT_COLOR: Record<UsageAgent, string> = {
-	claude: colors.claude,
-	codex: colors.blue,
-	gemini: colors.purple,
-	other: colors.textDim,
-};
-
 /**
- * コスト（`/settings/usage/cost`）。ccusage が集計したトークンとコストを、日別・モデル別・
- * プロジェクト別・直近のセッションで見る（旧 `legacy-screens/(settings)/ccusage.tsx` の作り直し）。
+ * コスト（`/settings/usage/cost`）。ccusage が集計したトークンとコストを、PC の AI コストのタブと同じ形で見る。
+ * 最上部の期間（今日・7日・30日・90日）とエージェントの絞り込みを、KPI の4枚・日別の積み上げ・モデル別・
+ * リポジトリ別・セッションに効かせる。5時間ブロックは進行中のものだけを出す（算出は `usageCostModel.ts`）。
  *
  * PC が2台以上なら全 PC の合計（日付・モデルごとに足したもの）と「PC ごとの今日のコスト」を出し、行を押すと
  * その PC だけの値（`?source=`）へ進む。PC が1台なら今までどおり接続先（ローカル / SSH）を選んで見る。
@@ -120,7 +127,8 @@ export default function CostScreen() {
 	const sourceKeys = sourceKey !== undefined ? [sourceKey] : undefined;
 	useUsageAutoRefresh(COST_KINDS, sourceKeys);
 	const [pullRefreshing, setPullRefreshing] = useState(false);
-	const [periodDays, setPeriodDays] = useState<PeriodDays>('30');
+	const [period, setPeriod] = useState<CostPeriod>('30');
+	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 	const [agentFilter, setAgentFilter] = useState<AgentFilter>('all');
 
 	// 全 PC の合計（日付・モデルごとに足したもの）か、1つの出どころの値。
@@ -151,7 +159,9 @@ export default function CostScreen() {
 		}
 	}, [agentFilter, availableAgents, data]);
 
-	const period = Number(periodDays);
+	const windowDays = costPeriodDays(period);
+	const periodLabel = costPeriodLabel(period);
+	const agentFiltered = agentFilter !== 'all';
 	const todayCost = summary !== undefined
 		? summary.today
 		: data !== undefined
@@ -160,17 +170,44 @@ export default function CostScreen() {
 				return row !== undefined ? dayCost(row, agentFilter) : 0;
 			})()
 			: undefined;
-	const dailyCosts = data !== undefined ? recentDailyCosts(data, DAILY_WINDOW_DAYS, agentFilter, now) : [];
-	const maxDailyCost = Math.max(0.01, ...dailyCosts.map(d => d.cost));
-	const allModels = data !== undefined ? aggregateModels(data, period, agentFilter, now) : [];
+	const totals = data !== undefined ? costTotals(data, windowDays, agentFilter, now) : undefined;
+	const allModels = data !== undefined ? aggregateModels(data, windowDays, agentFilter, now) : [];
 	const models = allModels.slice(0, TOP_MODELS);
 	// 金額 0 のモデルは並びの最後に来るので、上位に切る前の一覧で判定する。
 	const unpricedNote = unpricedModelNote(allModels);
 	const maxModelCost = Math.max(0.01, ...models.map(m => m.cost));
-	const projects = data !== undefined ? aggregateProjects(data, period, now).slice(0, TOP_PROJECTS) : [];
-	const maxProjectCost = Math.max(0.01, ...projects.map(p => p.cost));
-	const sessions = (data?.sessions ?? []).slice(0, TOP_SESSIONS);
-	const agentFiltered = agentFilter !== 'all';
+	// 色はグラフの期間の合計で決め、グラフ・凡例・モデル別の点で同じものを使う。
+	const chartDays = costChartDays(period);
+	const chartModels = chartDays === windowDays ? allModels : (data !== undefined ? aggregateModels(data, chartDays, agentFilter, now) : []);
+	const seriesColors = modelSeriesColors(chartModels);
+	const stacks = data !== undefined ? dailyStacks(data, chartDays, agentFilter, now, seriesColors) : [];
+	const chartBars = stacks.map(day => ({
+		key: day.date,
+		total: day.total,
+		segments: day.segments,
+		dayLabel: voiceDayLabel(day.date),
+		valueLabel: day.topModel !== undefined && day.total > 0
+			? `${formatUsd(day.total)} · ${prettyModelName(day.topModel.model)} ${formatUsd(day.topModel.cost)}`
+			: formatUsd(day.total),
+	}));
+	const legend = seriesLegend(chartModels, seriesColors).map(item => ({ key: item.key, color: item.color, label: item.model !== undefined ? prettyModelName(item.model) : 'その他' }));
+	const projectGroups = data !== undefined ? groupProjects(aggregateProjects(data, windowDays, now)).slice(0, TOP_PROJECTS) : [];
+	const maxProjectCost = Math.max(0.01, ...projectGroups.map(p => p.cost));
+	const sessions = data !== undefined ? sessionsInPeriod(data.sessions, windowDays, now).slice(0, TOP_SESSIONS) : [];
+	// 5時間ブロックは Claude Code のもの。終わったブロックは出さない（取得から時間が経っていることがある）。
+	const block = activeBlock(data?.block, now);
+	// 全 PC の合計で進行中のブロックが2台以上にあると、時刻の範囲は PC ごとに違う（足した範囲は5時間を超える）。
+	const blockSources = scope.kind === 'all'
+		? overview.entries.filter(entry => activeBlock(entry.values.cost?.value.block, now) !== undefined).length
+		: 1;
+	const blockApplies = agentFilter === 'all' || agentFilter === 'claude';
+	const agentSplit = !agentFiltered && totals !== undefined && totals.agentCosts.length > 1
+		? totals.agentCosts.map(item => `${AGENT_LABEL[item.agent]} ${formatUsd(item.cost)}`).join(' · ')
+		: undefined;
+	const costSub = [
+		period !== 'today' && todayCost !== undefined ? `今日 ${formatUsd(todayCost)}` : undefined,
+		agentFiltered ? `${AGENT_LABEL[agentFilter]}のみ` : agentSplit,
+	].filter((part): part is string => part !== undefined).join('\n') || undefined;
 	const label = scope.kind === 'all'
 		? `${scopeCountLabel(overview.entries)}の合計`
 		: sourceParam !== undefined ? (source?.kind === 'ssh' ? source.hostLabel : source?.pcName) : undefined;
@@ -179,6 +216,16 @@ export default function CostScreen() {
 		label,
 		fetchedAt !== undefined ? updatedAtLabel(fetchedAt, now) : undefined,
 	].filter((part): part is string => part !== undefined && part.length > 0).join(' · ') || undefined;
+	const toggleGroup = (key: string) => {
+		haptic('tick');
+		setExpanded(prev => {
+			const next = new Set(prev);
+			if (!next.delete(key)) {
+				next.add(key);
+			}
+			return next;
+		});
+	};
 
 	return (
 		<SettingsScreen
@@ -201,38 +248,46 @@ export default function CostScreen() {
 			{timed !== undefined && stale ? <DetailMessage tone="note">{staleValueLabel(timed.at, now)}</DetailMessage> : null}
 			{data === undefined && !online ? <DetailNotConnected /> : null}
 
-			{data !== undefined ? (
+			{data !== undefined && totals !== undefined ? (
 				<View style={stale ? staleStyle : undefined}>
-					{/* 絞り込みは、それが効く数字より先に出す（後ろに置くと、押しても上の数字が変わったことに気づけない）。 */}
-					{availableAgents.length > 1 ? (
-						<>
-							<GroupHeader title="エージェント" first />
+					{/* 絞り込みは画面の最上部にまとめ、下のすべての数字に効かせる（押すと上の数字から変わる）。 */}
+					<View style={styles.filters}>
+						<ChoiceChips options={COST_PERIOD_OPTIONS} selected={period} onSelect={setPeriod} />
+						{availableAgents.length > 1 ? (
 							<ChoiceChips
-								options={[{ value: 'all' as AgentFilter, label: 'すべて' }, ...availableAgents.map(agent => ({ value: agent as AgentFilter, label: AGENT_LABEL[agent] }))]}
+								options={[{ value: 'all' as AgentFilter, label: 'すべてのエージェント' }, ...availableAgents.map(agent => ({ value: agent as AgentFilter, label: AGENT_LABEL[agent] }))]}
 								selected={agentFilter}
 								onSelect={setAgentFilter}
 							/>
-						</>
-					) : null}
-
-					<GroupHeader title={scope.kind === 'all' ? '今日（全 PC）' : '今日'} first={availableAgents.length <= 1} />
-					<StatTiles>
-						<StatTile
-							label="今日のコスト"
-							value={formatUsd(todayCost ?? 0)}
-							sub={agentFiltered ? `${AGENT_LABEL[agentFilter]}のみ` : undefined}
-						/>
-						{data.block !== undefined ? (
-							<StatTile
-								label="いまのブロック"
-								value={formatUsd(data.block.costUSD)}
-								// ブロックはエージェント別の内訳を持たないので、絞り込み中は隣と集計範囲が違うことを書く。
-								sub={agentFiltered
-									? 'すべてのエージェント'
-									: data.block.costPerHour !== undefined ? `${formatUsd(data.block.costPerHour)}/時` : undefined}
-							/>
 						) : null}
-					</StatTiles>
+					</View>
+
+					<View style={styles.kpis}>
+						<StatTiles>
+							<StatTile label={`コスト（${periodLabel}）`} value={formatUsd(totals.cost)} sub={costSub} />
+							<StatTile label="合計トークン" value={formatTokens(totals.totalTokens)} sub={`入力 ${formatTokens(totals.inputTokens)} · 出力 ${formatTokens(totals.outputTokens)}`} />
+						</StatTiles>
+						<StatTiles>
+							<StatTile
+								label="キャッシュ読み取り率"
+								value={totals.cacheReadRate !== undefined ? `${totals.cacheReadRate.toFixed(1)}%` : '—'}
+								sub={`読み取り ${formatTokens(totals.cacheReadTokens)} トークン`}
+							/>
+							<StatTile
+								label="今の消費ペース"
+								value={blockApplies && block?.tokensPerMinute !== undefined ? `${formatTokens(block.tokensPerMinute * 60)}/時` : '—'}
+								sub={!blockApplies
+									? 'Claude Code だけの値です'
+									: block === undefined
+										? '進行中のブロックはありません'
+										: block.costPerHour !== undefined ? `約 ${formatUsd(block.costPerHour)}/時` : undefined}
+							/>
+						</StatTiles>
+					</View>
+					{unpricedNote !== undefined ? <DetailMessage tone="note">{unpricedNote}</DetailMessage> : null}
+
+					{block !== undefined && blockApplies ? <BlockCard block={block} now={now} sources={blockSources} /> : null}
+
 					{summary !== undefined && overview.entries.length > 1 ? (
 						<>
 							<GroupHeader title={`PC ごとの今日のコスト${agentFiltered ? `（${AGENT_LABEL[agentFilter as UsageAgent]}のみ）` : ''}`} />
@@ -249,54 +304,54 @@ export default function CostScreen() {
 						</>
 					) : null}
 
-					<GroupHeader title={`日別（直近${DAILY_WINDOW_DAYS}日）`} />
-					<DetailCard>
-						{dailyCosts.map(day => (
-							<InlineBarRow
-								key={day.date}
-								label={day.date.slice(5)}
-								value={formatUsd(day.cost)}
-								percent={barPercent(day.cost, maxDailyCost)}
-								color={colors.blue}
-							/>
-						))}
-					</DetailCard>
+					<GroupHeader title={`日別（直近${chartDays}日）`} />
+					<CostDailyChart
+						bars={chartBars}
+						legend={legend}
+						firstLabel={stacks[0] !== undefined ? voiceShortDate(stacks[0].date) : undefined}
+						lastLabel={stacks.length > 0 ? voiceShortDate(stacks[stacks.length - 1]!.date) : undefined}
+						emptyHint="棒をタップするとその日の内訳を出します"
+						// 日付が変わると同じ位置が別の日を指すので、最初の日も選択を外す条件に入れる
+						selectionKey={`${period}:${agentFilter}:${stacks[0]?.date ?? ''}`}
+					/>
 
-					<GroupHeader title="集計期間" />
-					<ChoiceChips options={PERIOD_OPTIONS} selected={periodDays} onSelect={setPeriodDays} />
-
-					<GroupHeader title={`モデル別（直近${period}日）`} />
+					<GroupHeader title={`モデル別（${periodLabel}）`} />
 					<DetailCard>
 						{models.length === 0 ? <DetailEmptyLine>データがありません</DetailEmptyLine> : null}
-						{models.map(model => (
-							<BarItem
-								key={model.model}
-								name={model.model}
-								value={formatUsd(model.cost)}
-								sub={`${AGENT_LABEL[model.agent]} · ${formatCompactTokens(model.tokens)} tok`}
-								segments={[{ percent: barPercent(model.cost, maxModelCost), color: AGENT_COLOR[model.agent] }]}
-							/>
-						))}
+						{models.map(model => {
+							const color = seriesColors.get(model.model) ?? colors.textDim;
+							return (
+								<BarItem
+									key={model.model}
+									leading={<SeriesDot color={color} />}
+									name={prettyModelName(model.model)}
+									value={formatUsd(model.cost)}
+									valueNote={`(${sharePercent(model.cost, totals.cost).toFixed(1)}%)`}
+									sub={`${AGENT_LABEL[model.agent]} · ${formatTokens(model.tokens)} トークン`}
+									segments={[{ percent: barPercent(model.cost, maxModelCost), color }]}
+								/>
+							);
+						})}
 					</DetailCard>
-					{unpricedNote !== undefined ? <DetailMessage tone="note">{unpricedNote}</DetailMessage> : null}
 
-					<GroupHeader title={`プロジェクト別（直近${period}日）`} />
+					<GroupHeader title={`リポジトリ別（${periodLabel}）`} />
 					<DetailCard>
-						{projects.length === 0 ? <DetailEmptyLine>データがありません</DetailEmptyLine> : null}
-						{projects.map(project => (
-							<BarItem
-								key={project.name}
-								name={project.name}
-								value={formatUsd(project.cost)}
-								segments={[{ percent: barPercent(project.cost, maxProjectCost), color: colors.blue }]}
+						{projectGroups.length === 0 ? <DetailEmptyLine>データがありません</DetailEmptyLine> : null}
+						{projectGroups.map(group => (
+							<ProjectGroupItem
+								key={group.key}
+								group={group}
+								percent={barPercent(group.cost, maxProjectCost)}
+								expanded={expanded.has(group.key)}
+								onToggle={() => toggleGroup(group.key)}
 							/>
 						))}
 					</DetailCard>
-					{agentFiltered && projects.length > 0 ? (
-						<DetailMessage tone="note">プロジェクト別はエージェントの内訳を持たないため、すべてのエージェントの合計を出しています。</DetailMessage>
+					{agentFiltered && projectGroups.length > 0 ? (
+						<DetailMessage tone="note">リポジトリ別はエージェントの内訳を持たないため、すべてのエージェントの合計を出しています。</DetailMessage>
 					) : null}
 
-					{/* セッションは PC が「直近のもの」を選んで送ってくるので、期間もエージェントも効かない。 */}
+					{/* セッションは PC が「直近のもの」を選んで送ってくる。期間は最後の動きで絞るが、エージェントは効かない。 */}
 					<GroupHeader title={`直近のセッション${agentFiltered ? '（すべてのエージェント）' : ''}`} />
 					{sessions.length === 0 ? (
 						<DetailCard><DetailEmptyLine>データがありません</DetailEmptyLine></DetailCard>
@@ -305,8 +360,8 @@ export default function CostScreen() {
 							{sessions.map((session, index) => (
 								<ListRow
 									key={`${session.rawProject}-${index}`}
-									label={session.project}
-									hint={`${session.models.join(', ') || '—'} · ${formatCompactTokens(session.totalTokens)} tok · ${session.lastActivity !== undefined ? formatRelativeTime(session.lastActivity, now) : '—'}`}
+									label={session.rawProject.startsWith('-') ? projectDisplayName(session.rawProject) : session.project}
+									hint={`${session.models.map(prettyModelName).join('・') || '—'} · ${formatTokens(session.totalTokens)} トークン · ${session.lastActivity !== undefined ? formatRelativeTime(session.lastActivity, now) : '—'}`}
 									value={formatUsd(session.totalCost)}
 								/>
 							))}
@@ -317,3 +372,164 @@ export default function CostScreen() {
 		</SettingsScreen>
 	);
 }
+
+/**
+ * 進行中の5時間ブロック（Claude Code）。進み具合と残り時間は今の時刻から出し直す。
+ * 2台以上の PC のブロックを足したとき（`sources > 1`）は、時刻の範囲と進み具合が PC ごとに違うので出さず、
+ * コストと予測の合計だけを出す。
+ */
+function BlockCard({ block, now, sources }: { block: UsageBlockData; now: number; sources: number }) {
+	const progress = blockProgress(block, now);
+	const combined = sources > 1;
+	return (
+		<>
+			<GroupHeader title={combined ? `今の5時間ブロック（Claude Code・PC ${sources} 台の合計）` : '今の5時間ブロック（Claude Code）'} />
+			<DetailCard>
+				<View style={styles.block}>
+					<View style={[styles.blockHead, combined ? styles.hidden : undefined]}>
+						<Text style={styles.blockRange}>{`${formatClock(block.startTime)} – ${formatClock(block.endTime)}`}</Text>
+						<Text style={styles.blockRemaining}>{`残り ${formatDurationMinutes(progress.remainingMinutes)}`}</Text>
+					</View>
+					<View style={combined ? styles.hidden : undefined}>
+						<Bar segments={[{ percent: progress.ratio * 100, color: colors.blue }]} />
+					</View>
+					<View style={styles.blockStats}>
+						<BlockStat label="今のコスト" value={formatUsd(block.costUSD)} />
+						{block.projectedCost !== undefined ? <BlockStat label="予測コスト" value={formatUsd(block.projectedCost)} /> : null}
+						{block.projectedTokens !== undefined ? <BlockStat label="予測トークン" value={formatTokens(block.projectedTokens)} /> : null}
+					</View>
+				</View>
+			</DetailCard>
+		</>
+	);
+}
+
+function BlockStat({ label, value }: { label: string; value: string }) {
+	return (
+		<View style={styles.blockStat} accessible accessibilityLabel={`${label} ${value}`}>
+			<Text style={styles.blockStatLabel} numberOfLines={1}>{label}</Text>
+			<Text style={styles.blockStatValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+		</View>
+	);
+}
+
+/** リポジトリ1つ（worktree を束ねたものはタップで開く）。 */
+function ProjectGroupItem({ group, percent, expanded, onToggle }: { group: ProjectGroup; percent: number; expanded: boolean; onToggle: () => void }) {
+	const expandable = group.children.length > 1;
+	const name = expandable ? `${group.name}（worktree ${group.children.length} 件）` : group.name;
+	const item = (
+		<BarItem
+			leading={expandable ? <Icon icon={expanded ? ChevronDown : ChevronRight} size={iconSize.sm} color={colors.textMuted} /> : undefined}
+			name={name}
+			value={formatUsd(group.cost)}
+			sub={group.parent}
+			segments={[{ percent, color: colors.blue }]}
+		/>
+	);
+	if (!expandable) {
+		return item;
+	}
+	return (
+		<View>
+			<Pressable
+				onPress={onToggle}
+				accessibilityRole="button"
+				accessibilityState={{ expanded }}
+				accessibilityLabel={`${name} ${formatUsd(group.cost)}`}
+				accessibilityHint={expanded ? 'worktree ごとの内訳を閉じます' : 'worktree ごとの内訳を開きます'}
+				style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+			>
+				{item}
+			</Pressable>
+			{expanded ? (
+				<View style={styles.children}>
+					{group.children.map((child, index) => (
+						<View key={`${child.rawName}:${index}`} style={styles.childRow}>
+							<Text style={styles.childName} numberOfLines={1}>{child.label}</Text>
+							<Text style={styles.childValue} numberOfLines={1}>{formatUsd(child.cost)}</Text>
+						</View>
+					))}
+				</View>
+			) : null}
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	filters: {
+		gap: space.xs,
+		marginTop: space.sm,
+	},
+	kpis: {
+		gap: space.row,
+		marginTop: space.md,
+	},
+	block: {
+		paddingVertical: space.row,
+		gap: space.sm,
+	},
+	blockHead: {
+		flexDirection: 'row',
+		alignItems: 'baseline',
+		justifyContent: 'space-between',
+		gap: space.sm,
+	},
+	blockRange: {
+		fontSize: type.label,
+		fontWeight: '500',
+		color: colors.text,
+		fontVariant: ['tabular-nums'],
+	},
+	blockRemaining: {
+		fontSize: type.meta,
+		color: colors.textDim,
+		fontVariant: ['tabular-nums'],
+	},
+	blockStats: {
+		flexDirection: 'row',
+		gap: space.md,
+	},
+	blockStat: {
+		flex: 1,
+		minWidth: 0,
+		gap: 2,
+	},
+	blockStatLabel: {
+		fontSize: type.caption,
+		color: colors.textMuted,
+	},
+	blockStatValue: {
+		fontSize: type.body,
+		fontWeight: '600',
+		color: colors.text,
+		fontVariant: ['tabular-nums'],
+	},
+	pressed: {
+		opacity: 0.7,
+	},
+	// 木の形を変えずに隠す（条件で要素を出し入れしない）
+	hidden: {
+		display: 'none',
+	},
+	children: {
+		paddingBottom: space.row,
+		paddingLeft: space.lg,
+		gap: space.xs,
+	},
+	childRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.sm,
+	},
+	childName: {
+		flex: 1,
+		minWidth: 0,
+		fontSize: type.meta,
+		color: colors.textDim,
+	},
+	childValue: {
+		fontSize: type.meta,
+		color: colors.textDim,
+		fontVariant: ['tabular-nums'],
+	},
+});

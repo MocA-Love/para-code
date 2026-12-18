@@ -11,13 +11,12 @@ import {
 	aggregateModels,
 	aggregateProjects,
 	barPercent,
-	formatCompactTokens,
 	formatTokens,
+	prettyModelName,
 	githubCallerRows,
 	githubResetLabel,
 	githubSpaceLabel,
 	githubSpaceRows,
-	recentDailyCosts,
 	recentRtkDays,
 	savingsPercent,
 	unpricedModelNote,
@@ -66,12 +65,7 @@ describe('コスト', () => {
 	});
 
 	it('プロジェクト別は期間内の合計で、0 円は除く', () => {
-		expect(aggregateProjects(DASHBOARD, 30, NOW)).toEqual([{ name: 'b', cost: 4 }, { name: 'a', cost: 1 }]);
-	});
-
-	it('日別は新しい日から並べ、記録の無い日は 0', () => {
-		const days = recentDailyCosts(DASHBOARD, 3, 'all', NOW);
-		expect(days).toEqual([{ date: '2026-09-26', cost: 4 }, { date: '2026-09-25', cost: 0 }, { date: '2026-09-24', cost: 2 }]);
+		expect(aggregateProjects(DASHBOARD, 30, NOW)).toEqual([{ name: 'b', rawName: 'b', cost: 4 }, { name: 'a', rawName: 'a', cost: 1 }]);
 	});
 
 	it('トークンがあるのに金額が 0 のモデルだけを注記に出す', () => {
@@ -80,14 +74,21 @@ describe('コスト', () => {
 			{ model: 'claude-mythos-5-2', agent: 'claude', cost: 0, tokens: 20 },
 			{ model: 'gpt-6', agent: 'codex', cost: Number.NaN, tokens: 10 },
 			{ model: 'claude-haiku-5', agent: 'claude', cost: 0, tokens: 0 },
-		])).toBe('claude-mythos-5-2・gpt-6 は使用量の集計がまだ価格に対応していないため、金額に含まれていません');
+		])).toBe('Mythos 5.2・GPT-6 は使用量の集計がまだ価格に対応していないため、金額に含まれていません');
 		expect(unpricedModelNote([{ model: 'claude-opus-5', agent: 'claude', cost: 5, tokens: 30 }])).toBeUndefined();
 	});
 
 	it('トークン数を短く書く', () => {
-		expect(formatCompactTokens(999)).toBe('999');
-		expect(formatCompactTokens(1_500)).toBe('1.5K');
-		expect(formatCompactTokens(2_500_000)).toBe('2.5M');
+		expect(formatTokens(999)).toBe('999');
+		expect(formatTokens(1_500)).toBe('1.5K');
+		expect(formatTokens(2_500_000)).toBe('2.5M');
+		// 10 以上の桁は小数を省き、10 億を超えたら B にする（`81985.2M` と書かない）
+		expect([formatTokens(12_345), formatTokens(81_985_200_000), formatTokens(4_970_200_000)]).toEqual(['12K', '82B', '5.0B']);
+	});
+
+	it('モデル名を PC と同じ表示名にする', () => {
+		expect(['claude-opus-5-5', 'claude-sonnet-5-5-20261001', 'claude-haiku', 'gpt-6.3-astra', 'gemini-3-pro', 'Qwen4-35B'].map(prettyModelName))
+			.toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku', 'GPT-6.3-astra', 'Gemini 3 Pro', 'Qwen4-35B']);
 	});
 });
 

@@ -1,17 +1,17 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { useCallback, useState, type ReactNode } from 'react';
-import { RefreshControl, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, RefreshControl, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Activity, Cpu, Cuboid, Eye, EyeOff, GitPullRequest, Scissors, User } from 'lucide-react-native';
+import { Activity, ChevronRight, Cpu, Cuboid, Eye, EyeOff, GitPullRequest, Scissors, User } from 'lucide-react-native';
 import { useAppStore, usePcResources } from '../../../src/appState.js';
 import { useIsRegularWidth } from '../../../src/hooks/useSizeClass.js';
 import { USAGE_PROVIDER_COLUMN_GAP, usageMetersPerRowFor, usageProviderColumnWidthFor } from '../../../src/ipad/ipadLayout.js';
 import { haptic } from '../../../src/haptics.js';
-import { alpha, colors, space, type } from '../../../src/theme.js';
+import { alpha, colors, radius, space, type } from '../../../src/theme.js';
 import { useNow } from '../../../src/time.js';
 import { staleValueLabel, todayCost, updatedAtLabel } from '../../../src/usageFormat.js';
-import { HeaderButton, Icon, ListGroup, ListRow, Meter, MeterRow, iconSize } from '../../../src/ui/index.js';
+import { HeaderButton, Icon, Meter, MeterRow, iconSize } from '../../../src/ui/index.js';
 import { GroupHeader, SettingsScreen } from '../../../src/features/settings/settingsScaffold.js';
 import { settingsRoutes, type UsageDetailPage } from '../../../src/features/settings/settingsRoutes.js';
 import { UsageHostPicker } from '../../../src/features/settings/usageHost.js';
@@ -46,12 +46,19 @@ import { useUsageEmailMask } from '../../../src/features/usage/usageEmailMask.js
 import { useUsageScope } from '../../../src/features/usage/useUsageScope.js';
 import { VoiceUsageSection } from '../../../src/features/usage/voiceUsageSection.js';
 
-const DETAIL_LINKS: readonly { readonly page: UsageDetailPage; readonly label: string; readonly hint: string; readonly icon: typeof Activity }[] = [
-	{ page: 'cost', label: 'コスト', hint: 'トークンとコストを日別・モデル別に', icon: Activity },
-	{ page: 'rtk', label: 'RTK の節約', hint: 'コマンドの出力から削ったトークン', icon: Scissors },
-	{ page: 'github', label: 'GitHub API', hint: 'レート枠と、送ったリクエストの内訳', icon: GitPullRequest },
-	{ page: 'system', label: 'システム', hint: 'CPU・メモリ・ディスクと、何が使っているか', icon: Cuboid },
-];
+interface DetailLink {
+	readonly page: UsageDetailPage;
+	readonly label: string;
+	readonly hint: string;
+	readonly icon: typeof Activity;
+}
+
+/**
+ * 上にカードの無い詳細の画面への入り口（コスト・読み上げ・GitHub・PC の状態はカードを押して開くので、ここには
+ * 並べない。同じ画面への入り口を2か所に置かない）。
+ */
+const RTK_LINK: DetailLink = { page: 'rtk', label: 'RTK の節約', hint: '出力から削ったトークン', icon: Scissors };
+const SYSTEM_LINK: DetailLink = { page: 'system', label: 'システム', hint: 'CPU・メモリ・ディスクと、何が使っているか', icon: Cuboid };
 
 const KINDS: readonly UsageKind[] = ['limits', 'cost', 'github', 'voice'];
 
@@ -149,6 +156,34 @@ function useOpenDetail(source: string | undefined) {
 		haptic('move');
 		router.push(settingsRoutes.usageDetail(page, source));
 	};
+}
+
+/**
+ * カードの無い詳細の画面への入り口を、押せるタイルで並べる（2つなら左右に、1つなら全幅）。
+ * 中身の値はこの画面では取りに行かない（RTK の値は詳細の画面を開いたときに取る）。
+ */
+function DetailLinkTiles({ links, onOpen }: { links: readonly DetailLink[]; onOpen: (page: UsageDetailPage) => void }) {
+	return (
+		<View style={styles.linkTiles}>
+			{links.map(link => (
+				<Pressable
+					key={link.page}
+					onPress={() => onOpen(link.page)}
+					accessibilityRole="button"
+					accessibilityLabel={link.label}
+					accessibilityHint={link.hint}
+					style={({ pressed }) => [styles.linkTile, pressed ? styles.linkTilePressed : undefined]}
+				>
+					<View style={styles.linkTileHead}>
+						<Icon icon={link.icon} size={iconSize.sm} color={colors.textDim} />
+						<Text style={styles.linkTileLabel} numberOfLines={1}>{link.label}</Text>
+						<Icon icon={ChevronRight} size={iconSize.sm} color={colors.textMuted} />
+					</View>
+					<Text style={styles.linkTileHint} numberOfLines={2}>{link.hint}</Text>
+				</Pressable>
+			))}
+		</View>
+	);
 }
 
 // --- 全 PC の合計 ------------------------------------------------------------------
@@ -279,12 +314,7 @@ function UsageAllView() {
 						onOpen={entry => { haptic('move'); router.push(settingsRoutes.usageSource(entry.key)); }}
 					/>
 
-					<GroupHeader title="詳しく見る（全 PC）" first />
-					<ListGroup>
-						{DETAIL_LINKS.map(link => (
-							<ListRow key={link.page} icon={link.icon} label={link.label} hint={link.hint} trailing="chevron" onPress={() => openDetail(link.page)} />
-						))}
-					</ListGroup>
+					<DetailLinkTiles links={[RTK_LINK, SYSTEM_LINK]} onOpen={openDetail} />
 
 					<View style={styles.foot}>
 						<Icon icon={User} size={iconSize.sm} color={colors.textMuted} />
@@ -435,12 +465,7 @@ function UsageSourceView() {
 						</>
 					) : null}
 
-					<GroupHeader title="詳しく見る" first />
-					<ListGroup>
-						{DETAIL_LINKS.filter(link => isPc || link.page === 'cost' || link.page === 'rtk').map(link => (
-							<ListRow key={link.page} icon={link.icon} label={link.label} hint={link.hint} trailing="chevron" onPress={() => openDetail(link.page)} />
-						))}
-					</ListGroup>
+					<DetailLinkTiles links={[RTK_LINK]} onOpen={openDetail} />
 
 					<View style={styles.foot}>
 						<Icon icon={User} size={iconSize.sm} color={colors.textMuted} />
@@ -472,6 +497,40 @@ const styles = StyleSheet.create({
 		alignItems: 'flex-start',
 		// 段の間は束の下の余白（UsageSection の marginBottom）に任せ、列の間だけ空ける
 		columnGap: USAGE_PROVIDER_COLUMN_GAP,
+	},
+	linkTiles: {
+		flexDirection: 'row',
+		gap: space.row,
+		marginTop: space.xl,
+	},
+	linkTile: {
+		flex: 1,
+		minWidth: 0,
+		backgroundColor: colors.panel,
+		borderRadius: radius.card,
+		paddingHorizontal: space.rowInset,
+		paddingVertical: space.md,
+		gap: space.xs,
+	},
+	linkTilePressed: {
+		opacity: 0.7,
+	},
+	linkTileHead: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.snug,
+	},
+	linkTileLabel: {
+		flex: 1,
+		minWidth: 0,
+		fontSize: type.body,
+		fontWeight: '500',
+		color: colors.text,
+	},
+	linkTileHint: {
+		fontSize: type.meta,
+		lineHeight: 17,
+		color: colors.textDim,
 	},
 	foot: {
 		flexDirection: 'row',
