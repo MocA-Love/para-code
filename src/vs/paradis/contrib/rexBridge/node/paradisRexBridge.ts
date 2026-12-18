@@ -496,7 +496,7 @@ export class ParadisRexBridge extends Disposable {
 		control?.dispose();
 	}
 
-		private setStatus(status: IParadisRexServerStatus): void {
+	private setStatus(status: IParadisRexServerStatus): void {
 		this.status = status;
 		this._onDidChangeStatus.fire(status);
 	}
