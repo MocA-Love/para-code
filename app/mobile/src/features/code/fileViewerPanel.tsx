@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { useIsFocused, useNavigation, useRouter } from 'expo-router';
 import { CloudOff, Code, Eye, Search, X } from 'lucide-react-native';
 import { useShortcutSlot } from '../../ipad/shortcutRegistry.js';
+import { useStableInsets } from '../../hooks/useStableInsets.js';
 import { colors, space } from '../../theme.js';
 import { EmptyState, HeaderButton, Screen, ScreenHeader } from '../../ui/index.js';
 import { codeCacheKey, useCodeCache } from './codeCache.js';
@@ -32,6 +33,7 @@ import type { ViewerPathLinkSpace } from './useViewerPathLinks.js';
  */
 export function FileViewerPanel({ codeSpace, path, focusLine }: { codeSpace: CodeSpace; path: string; focusLine: number | undefined }) {
 	const router = useRouter();
+	const insets = useStableInsets();
 	const navigation = useNavigation();
 	const kind = viewerKindOf(path);
 	const [mode, setMode] = useState<ViewerMode>(defaultViewerMode(kind, focusLine));
@@ -117,7 +119,7 @@ export function FileViewerPanel({ codeSpace, path, focusLine }: { codeSpace: Cod
 					{waiting ? (
 						<EmptyState icon={CloudOff} title="ファイルを読み込めません" body={`${codeSpace.unavailable ?? ''}。つながると読み込みます。`} />
 					) : (
-						<FileViewerBody path={path} kind={kind} mode={mode} content={content} focusLine={focusLine} onSelectSheet={selectSheet} find={find.binding} pathLinks={pathLinks} />
+						<FileViewerBody path={path} kind={kind} mode={mode} content={content} focusLine={focusLine} onSelectSheet={selectSheet} find={find.binding} pathLinks={pathLinks} bottomInset={insets.bottom} />
 					)}
 				</View>
 			</SpaceGateBody>

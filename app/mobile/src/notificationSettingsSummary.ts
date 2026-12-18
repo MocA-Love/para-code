@@ -14,6 +14,11 @@ export interface NotificationSettingsState {
 	readonly notifyOtherPcs: boolean;
 	/** 音声通知を開始しているか（`voiceNotifications.desired`）。 */
 	readonly voice: boolean;
+	/**
+	 * この端末の通知の許可（OS の設定）。`denied` だとスイッチがオンでも通知は届かないので、件数ではなくそれを出す。
+	 * 読み込み中は省き、読めなかったときは `unknown`（件数の代わりに「確認できません」）。
+	 */
+	readonly permission?: 'granted' | 'denied' | 'undetermined' | 'unknown';
 }
 
 export function countEnabledNotificationSettings(state: NotificationSettingsState): number {
@@ -22,6 +27,12 @@ export function countEnabledNotificationSettings(state: NotificationSettingsStat
 }
 
 export function notificationSettingsSummary(state: NotificationSettingsState): string {
+	if (state.permission === 'denied') {
+		return '許可されていません';
+	}
+	if (state.permission === 'unknown') {
+		return '確認できません';
+	}
 	const count = countEnabledNotificationSettings(state);
 	return count === 0 ? 'すべてオフ' : `${count} 件オン`;
 }

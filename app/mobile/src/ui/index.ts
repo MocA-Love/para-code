@@ -40,6 +40,7 @@ export {
 	colorWarnings,
 	contrastRatio,
 	isDefaultThemeColor,
+	hexInputError,
 	parseHexInput,
 	textColorOn,
 	textToneOn,

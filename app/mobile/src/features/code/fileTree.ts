@@ -59,6 +59,14 @@ export function parentPath(path: string): string {
 	return at < 0 ? '' : path.slice(0, at);
 }
 
+/** ツリーの字下げを深くする階層の上限。これより深い階層は同じ字下げのまま並べる（狭い画面で名前が潰れないように）。 */
+export const TREE_MAX_INDENT_DEPTH = 6;
+
+/** 行の字下げに使う階層（{@link TREE_MAX_INDENT_DEPTH} で頭打ち）。 */
+export function treeIndentDepth(depth: number): number {
+	return Math.min(Math.max(0, depth), TREE_MAX_INDENT_DEPTH);
+}
+
 export function baseName(path: string): string {
 	const at = path.lastIndexOf('/');
 	return at < 0 ? path : path.slice(at + 1);

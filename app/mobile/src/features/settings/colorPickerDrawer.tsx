@@ -13,6 +13,7 @@ import {
 	THEME_COLOR_SLOT_LABELS,
 	colorWarnings,
 	contrastRatio,
+	hexInputError,
 	parseHexInput,
 	textColorOn,
 	textToneOn,
@@ -114,8 +115,9 @@ export function ColorPickerDrawer({ visible, slot, onChange, onClose }: {
 				maxLength={HEX_MAX_LENGTH}
 				keyboardAppearance="dark"
 				returnKeyType="done"
-				accessibilityLabel="色の hex"
+				accessibilityLabel="カラーコード"
 			/>
+			{hexInputError(text) !== undefined ? <Text style={styles.warning} accessibilityLiveRegion="polite">{hexInputError(text)}</Text> : null}
 			<Text style={styles.info}>{`上の文字は${tone}（コントラスト比 ${ratio}）`}</Text>
 			{warnings.length > 0 ? <Text style={styles.warning}>{warnings.join('、')}</Text> : null}
 			<View style={styles.preview}>

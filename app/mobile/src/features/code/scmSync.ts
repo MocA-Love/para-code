@@ -28,7 +28,7 @@ export interface ScmPrimaryInput extends CommitActionInput {
 	readonly branch: string | undefined;
 }
 
-const SYNCING_LABEL: Record<ParadisMobileSyncOperation, string> = { push: 'プッシュ中…', pull: '取り込み中…', fetch: 'フェッチ中…' };
+const SYNCING_LABEL: Record<ParadisMobileSyncOperation, string> = { push: 'プッシュ中…', pull: 'プル中…', fetch: 'フェッチ中…' };
 
 /**
  * コミットバーの主ボタン。変更があればコミット、無ければ 遅れ → 取り込み（pull）、先行 → プッシュ、上流が無い →
@@ -56,7 +56,7 @@ export function scmPrimaryAction(input: ScmPrimaryInput): ScmPrimaryAction {
 		return { kind: 'pull', label: '同期', disabled: true, reason: '手元とリモートの履歴が分かれています。PC で解決してください', ...idle };
 	}
 	if (behind > 0) {
-		return { kind: 'pull', label: `取り込む（${behind}）`, disabled: false, reason: undefined, ...idle };
+		return { kind: 'pull', label: `プル（${behind}）`, disabled: false, reason: undefined, ...idle };
 	}
 	if (ahead > 0) {
 		return { kind: 'push', label: `プッシュ（${ahead}）`, disabled: false, reason: undefined, ...idle };
