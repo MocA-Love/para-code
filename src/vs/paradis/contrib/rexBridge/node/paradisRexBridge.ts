@@ -63,6 +63,8 @@ export class ParadisRexBridge extends Disposable {
 	private readonly watchers = new Set<string>();
 	/** 開く要求の今の世代（`<mobileId>\n<pane>` → epoch）。待つ間に閉じた・開き直したら古い要求は捨てる。 */
 	private readonly openRequests = new Map<string, number>();
+	/** ペインごとの、処理中の開く要求の数。その間はストリームを捨てない（重なった要求が待っている）。 */
+	private readonly pendingOpens = new Map<string, number>();
 	private readonly panes = new Map<string, ParadisRexPaneStream>();
 	private readonly opening = new Map<string, Promise<ParadisRexPaneStream | undefined>>();
 	private readonly sessions = new Map<string, ISessionEntry>();
@@ -198,6 +200,24 @@ export class ParadisRexBridge extends Disposable {
 	}
 
 	private async open(mobileId: string, pane: string, epoch: number): Promise<void> {
+		this.pendingOpens.set(pane, (this.pendingOpens.get(pane) ?? 0) + 1);
+		try {
+			await this.openOnce(mobileId, pane, epoch);
+		} finally {
+			const left = (this.pendingOpens.get(pane) ?? 1) - 1;
+			if (left > 0) {
+				this.pendingOpens.set(pane, left);
+			} else {
+				this.pendingOpens.delete(pane);
+				const stream = this.panes.get(pane);
+				if (stream !== undefined) {
+					this.releaseIfUnused(pane, stream);
+				}
+			}
+		}
+	}
+
+	private async openOnce(mobileId: string, pane: string, epoch: number): Promise<void> {
 		const requestKey = `${mobileId}\n${pane}`;
 		const current = () => this.openRequests.get(requestKey) === epoch;
 		const closed = (reason: ParadisRexClosedReason) => {
@@ -239,17 +259,17 @@ export class ParadisRexBridge extends Disposable {
 		}
 		// 待つ間に閉じた・開き直した・つながりが切れた要求は捨てる
 		if (!current()) {
-			this.releaseIfUnused(pane, stream);
 			return;
 		}
 		// 待つ間に許可が変わっていないか
 		const now = this.accessFor(mobileId);
 		if (now.status !== 'ok') {
 			closed(now.status);
-			this.releaseIfUnused(pane, stream);
 			return;
 		}
-		stream.subscribe(mobileId, epoch, now.access);
+		if (!stream.subscribe(mobileId, epoch, now.access)) {
+			this.openRequests.delete(requestKey);
+		}
 	}
 
 	private async createStream(control: ParadisRexControl, pane: string, blockId: string): Promise<ParadisRexPaneStream | undefined> {
@@ -296,7 +316,7 @@ export class ParadisRexBridge extends Disposable {
 	}
 
 	private releaseIfUnused(pane: string, stream: ParadisRexPaneStream): void {
-		if (stream.subscriberCount > 0 || this.panes.get(pane) !== stream) {
+		if (stream.subscriberCount > 0 || this.panes.get(pane) !== stream || (this.pendingOpens.get(pane) ?? 0) > 0) {
 			return;
 		}
 		this.panes.delete(pane);
@@ -706,7 +726,7 @@ export class ParadisRexBridge extends Disposable {
 			for (const [pane, stream] of [...this.panes]) {
 				this.releaseIfUnused(pane, stream);
 			}
-			if (this.watchers.size > 0) {
+			if (this.allowedWatcherCount() > 0) {
 				void this.ensureControl();
 			}
 		}

@@ -204,14 +204,14 @@ export class ParadisRexPaneStream extends Disposable {
 	}
 
 	/** モバイルが開いた（同じモバイルが新しい epoch で開き直したら、状態を作り直して初期画面を送り直す）。 */
-	subscribe(mobileId: string, epoch: number, access: ParadisRexAccess): void {
+	subscribe(mobileId: string, epoch: number, access: ParadisRexAccess): boolean {
 		const previous = this.subscribers.get(mobileId);
 		if (previous !== undefined) {
 			clearTimeout(previous.coalesceTimer);
 		}
 		if (this.phase === 'ended') {
 			this.sendJson(mobileId, { t: 'rex-closed', pane: this.pane, epoch, reason: 'failed' });
-			return;
+			return false;
 		}
 		const subscriber: ISubscriber = {
 			mobileId, epoch, access, seq: 0, inflight: [], unackedChars: 0, ready: false,
@@ -221,6 +221,7 @@ export class ParadisRexPaneStream extends Disposable {
 		if (this.phase === 'live') {
 			void this.sendSnapshot(subscriber, true);
 		}
+		return true;
 	}
 
 	unsubscribe(mobileId: string): void {
@@ -268,7 +269,13 @@ export class ParadisRexPaneStream extends Disposable {
 	/** 入力を Rex へ送る。ペインごとに届いた順に 1 つずつ送る。 */
 	input(mobileId: string, message: IParadisRexInputMessage): void {
 		const subscriber = this.subscribers.get(mobileId);
-		const reply = (ok: boolean, code?: ParadisRexInputErrorCode) => this.sendJson(mobileId, { t: 'rex-input-result', pane: this.pane, id: message.id, ok, ...(code !== undefined ? { code } : {}) });
+		const reply = (ok: boolean, code?: ParadisRexInputErrorCode) => {
+			try {
+				this.sendJson(mobileId, { t: 'rex-input-result', pane: this.pane, id: message.id, ok, ...(code !== undefined ? { code } : {}) });
+			} catch {
+				// 送れなくても入力の列は止めない
+			}
+		};
 		if (subscriber === undefined) {
 			reply(false, 'not-open');
 			return;
@@ -594,7 +601,8 @@ export class ParadisRexPaneStream extends Disposable {
 				this.aligning = undefined;
 				if (this.realignAgain && !this.ended) {
 					this.realignAgain = false;
-					void this.realign();
+					// 出し続けるペインで取り直しが止まらないよう、曖昧だったときと同じ回数・間隔に抑える
+					this.scheduleDirtyResync();
 				}
 			});
 		return this.aligning;
@@ -704,6 +712,9 @@ export class ParadisRexPaneStream extends Disposable {
 			let offset = Buffer.byteLength(content, 'utf8');
 			for (; ;) {
 				const next = await this.options.control.call<{ data?: unknown; eof?: unknown }>('com.superlogical.terminal.blob_read', { ...target, args: { id: first.id, offset, max_bytes: FORMAT_CHUNK_BYTES } });
+				if (this.ended) {
+					throw new Error('Rex pane stream was closed');
+				}
 				const data = typeof next.data === 'string' ? next.data : '';
 				parts.push(data);
 				offset += Buffer.byteLength(data, 'utf8');
