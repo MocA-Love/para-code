@@ -50,6 +50,9 @@ import { ParadisAgentSessionStore } from './paradisAgentSessionStore.js';
 import { paradisMobileDismissTags, paradisMobilePushIds } from './paradisMobilePushIds.js';
 import { IParadisRelayPairedMobile, IParadisRelayPersistedState, ParadisRelayStoreProblem, paradisMoveRelayStateAside, paradisPruneRelayStateLeftovers, paradisReadRelayState, paradisShouldPersistMobileLastSeen, paradisWriteRelayState } from './paradisMobileRelayStateFile.js';
 import { ParadisMobileBrowserMirror } from './paradisMobileBrowserMirror.js';
+import { ParadisRexBridge } from '../../rexBridge/node/paradisRexBridge.js';
+import { IParadisRexServerStatus, PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING } from '../../rexBridge/common/paradisRexModel.js';
+import { paradisIsRexMessageType, paradisParseRexClientMessage } from '../../rexBridge/common/paradisRexProtocol.js';
 import { IParadisMobileBrowserScopeSnapshot, paradisMobileBrowserViewsInSpace, paradisSanitizeMobileBrowserScopeSnapshot } from '../common/paradisMobileBrowserScope.js';
 import { BrowserSearchEngineSettingId } from '../../../../workbench/contrib/browserView/common/browserSearch.js';
 import { ParadisMobileTerminalRegistry } from './paradisMobileTerminalRegistry.js';
@@ -1026,6 +1029,8 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	// ファイルI/O・hookバス購読とも shared process 側の仕事なのでここで直接処理する
 	// （browser チャネルと同じ方針。renderer は経由しない）。
 	private readonly agentChat: ParadisMobileAgentChat;
+	// Rex 連携（rex.terminal.v1）。Mac の Rex のローカルのソケットへつなぎ、term チャネルの `rex-*` に答える。
+	private readonly rexBridge: ParadisRexBridge;
 	private readonly remoteTranscriptMirror: ParadisRemoteTranscriptMirrorStore;
 	private readonly trafficDiagnostics: ParadisMobileTrafficDiagnostics | undefined;
 
@@ -1120,6 +1125,24 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		// SSH 接続先の transcript は shared process からは開けない。接続中のウィンドウに写して
 		// もらい、tailer にはその写しを読ませる。
 		this.remoteTranscriptMirror = this._register(new ParadisRemoteTranscriptMirrorStore(this.userDataPath, this.logService));
+		this.rexBridge = this._register(new ParadisRexBridge({
+			send: (mobileId, payload) => {
+				const session = this.sessions.get(mobileId);
+				if (session?.hasCurrentProtocol) {
+					session.sendFrame(Channels.Terminal, undefined, payload).catch(err => this.logService.warn('[paradisMobileRelay] rex reply failed', err));
+				}
+			},
+			readSettings: () => ({
+				enabled: configurationService?.getValue<unknown>(PARADIS_REX_ENABLED_SETTING),
+				devices: configurationService?.getValue<unknown>(PARADIS_REX_DEVICES_SETTING),
+			}),
+			onDidChangeSettings: configurationService === undefined
+				? Event.None
+				: Event.signal(Event.filter(configurationService.onDidChangeConfiguration, e => e.affectsConfiguration(PARADIS_REX_ENABLED_SETTING) || e.affectsConfiguration(PARADIS_REX_DEVICES_SETTING))),
+			clientVersion: 'para-code',
+			warn: (message, error) => this.logService.warn(message, error),
+		}));
+		this.onDidChangeRexStatus = this.rexBridge.onDidChangeStatus;
 		this.agentChat = this._register(new ParadisMobileAgentChat(
 			(mobileId, payload) => {
 				const session = this.sessions.get(mobileId);
@@ -1599,6 +1622,47 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 
 	async getStatus(): Promise<IParadisMobileStatus> {
 		return this.snapshot();
+	}
+
+	/** 設定の「Rex 連携」の「Rex サーバー」の行。 */
+	readonly onDidChangeRexStatus: Event<IParadisRexServerStatus>;
+
+	async getRexStatus(): Promise<IParadisRexServerStatus> {
+		return this.rexBridge.getStatus();
+	}
+
+	/** 設定の「確かめる」。連携がオンなら Rex につないでみる。 */
+	probeRex(): Promise<IParadisRexServerStatus> {
+		return this.rexBridge.probe();
+	}
+
+	/**
+	 * term チャネルの Rex のメッセージ（`t: 'rex-*'`）なら Rex ブリッジへ渡して true。そうでなければ false（今のターミナルの経路へ）。
+	 * Rex のメッセージは操作台帳を通さない。アプリが rex.terminal.v1 を広告していなければ答えない。
+	 */
+	private handleRexFrame(mobileId: string, payload: Uint8Array): boolean {
+		// 2 進（PTD）や JSON でないものは今の経路のもの
+		if (payload.length < 12 || payload[0] !== 0x7b) {
+			return false;
+		}
+		let message: unknown;
+		try {
+			message = JSON.parse(new TextDecoder().decode(payload));
+		} catch {
+			return false;
+		}
+		if (message === null || typeof message !== 'object' || !paradisIsRexMessageType((message as { t?: unknown }).t)) {
+			return false;
+		}
+		const session = this.sessions.get(mobileId);
+		if (!session?.hasCurrentProtocol || !paradisHasMobileCapability(session.capabilities, ParadisMobileCapability.RexTerminal)) {
+			return true;
+		}
+		const parsed = paradisParseRexClientMessage(message);
+		if (parsed !== undefined) {
+			this.rexBridge.handleInbound(mobileId, parsed);
+		}
+		return true;
 	}
 
 	async getConfirmedAgentPanes(): Promise<IParadisConfirmedAgentPanes> {
@@ -2406,6 +2470,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.dropVoiceSubscriber(mobileId);
 		this.browserMirror.stopSession(mobileId);
 		this.agentChat.dropSubscriber(mobileId);
+		this.rexBridge.dropMobile(mobileId);
 		this._onDidChangeStatus.fire(this.snapshot());
 	}
 
@@ -2654,6 +2719,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				this.missedNotify.forget(m.mobileId);
 				this.browserMirror.stopSession(m.mobileId);
 				this.agentChat.dropSubscriber(m.mobileId);
+				this.rexBridge.dropMobile(m.mobileId);
 				this.notifyKeyCache.delete(m.mobileId);
 				this.backgroundSessions.end(m.mobileId);
 				this.recentTrustedNotifies.forget(m.mobileId);
@@ -4098,6 +4164,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		for (const [id, session] of this.sessions) {
 			this.browserMirror.stopSession(id);
 			this.agentChat.dropSubscriber(id);
+			this.rexBridge.dropMobile(id);
 			session.close();
 		}
 		this.sessions.clear();
@@ -4198,6 +4265,9 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 					// （rendererはCDP・ワークスペース外ファイルに触れないため）。それ以外は renderer へ配送。
 					if (frame.ch === Channels.Agent) {
 						this.agentChat.handleInbound(idStr, frame.payload.buffer);
+						return;
+					}
+					if (frame.ch === Channels.Terminal && this.handleRexFrame(idStr, frame.payload.buffer)) {
 						return;
 					}
 					if (frame.ch === Channels.Terminal) {
@@ -4529,6 +4599,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.missedNotify.forget(mobileId);
 		this.browserMirror.stopSession(mobileId);
 		this.agentChat.dropSubscriber(mobileId);
+		this.rexBridge.dropMobile(mobileId);
 		this.updateEagerTailing();
 		this._onDidChangeStatus.fire(this.snapshot());
 	}
