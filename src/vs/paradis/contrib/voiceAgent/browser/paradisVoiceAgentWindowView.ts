@@ -45,6 +45,8 @@ function toolLine(name: string, failed: boolean): string {
 		case 'read_terminal': return failed ? localize('paradis.voiceAgent.window.toolReadFailed', "ターミナルの画面を読めませんでした") : localize('paradis.voiceAgent.window.toolRead', "ターミナルの画面を読みました");
 		case 'send_terminal_input': return failed ? localize('paradis.voiceAgent.window.toolSendFailed', "ターミナルへ送れませんでした") : localize('paradis.voiceAgent.window.toolSend', "ターミナルへ送りました");
 		case 'send_terminal_key': return failed ? localize('paradis.voiceAgent.window.toolKeyFailed', "キーを押せませんでした") : localize('paradis.voiceAgent.window.toolKey', "キーを押しました");
+		case 'list_agent_requests': return failed ? localize('paradis.voiceAgent.window.toolRequestsFailed', "待っている承認・質問を読めませんでした") : localize('paradis.voiceAgent.window.toolRequests', "待っている承認・質問を読みました");
+		case 'answer_agent_request': return failed ? localize('paradis.voiceAgent.window.toolAnswerFailed', "承認・質問に答えられませんでした") : localize('paradis.voiceAgent.window.toolAnswer', "承認・質問に答えました");
 		case 'watch_terminal': return failed ? localize('paradis.voiceAgent.window.toolWatchFailed', "見張りを足せませんでした") : localize('paradis.voiceAgent.window.toolWatch', "見張りを足しました（終わったら知らせます）");
 		case 'remind_me': return failed ? localize('paradis.voiceAgent.window.toolRemindFailed', "知らせる時刻を足せませんでした") : localize('paradis.voiceAgent.window.toolRemind', "知らせる時刻を足しました");
 		case 'list_watches': return failed ? localize('paradis.voiceAgent.window.toolListWatchesFailed', "見張りの一覧を読めませんでした") : localize('paradis.voiceAgent.window.toolListWatches', "見張りの一覧を読みました");
@@ -257,7 +259,9 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			this.logStore.add(allow.onDidClick(() => this.conversation.approve()));
 			const decline = this.logStore.add(new ParadisButton(buttons, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.decline', "やめる") }));
 			this.logStore.add(decline.onDidClick(() => this.conversation.decline()));
-			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
+			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = this.conversation.approval?.requiresHold
+				? localize('paradis.voiceAgent.window.approveHoldHint', "エージェントへの答えは、窓の「許可」か、押して話すで「はい」と言ったときだけ送ります。2 分で取り下げます。")
+				: localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
 			return;
 		}
 		dom.append(card, $('.paradis-voice-agent-approval-result')).textContent = decision === 'approved'

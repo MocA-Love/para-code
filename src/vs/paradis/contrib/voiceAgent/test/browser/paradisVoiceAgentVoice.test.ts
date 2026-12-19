@@ -202,6 +202,36 @@ suite('Paradis voice agent: voice in the window', () => {
 		await controller.stop();
 	});
 
+	test('does not take a spoken yes for an answer to an agent unless the talk key is held', async () => {
+		const toolUse = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_1', name: 'answer_agent_request', input: { key: 'k', action: 'yes' } }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 10 } });
+		const toolCalls: unknown[] = [];
+		const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+			listTools: async () => [],
+			prepare: async () => ({ kind: 'confirm', text: 'api の承認に「許可」と答えます' }),
+			callTool: async (name: string, _args: unknown, humanPressed?: boolean) => { toolCalls.push([name, humanPressed]); return { text: 'ok', isError: false }; },
+		});
+		const { controller, conversation, session, settle } = create({ reply: [{ status: 200, body: toolUse }, { status: 200, body: HAIKU_REPLY }], tools });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const asked = Event.toPromise(conversation.onDidRequestApproval);
+		session.emitter.fire({ type: 'turn', text: '許可して', supersedes: false });
+		const question = await asked;
+		session.emitter.fire({ type: 'turn', text: 'はい', supersedes: false });
+		await settle();
+		const pendingAfterVoice = conversation.approval?.requiresHold;
+		// 窓の「許可」なら通る
+		const done = Event.toPromise(Event.filter(session.spoke.event, text => text === 'ターミナルは三つです。'));
+		conversation.approve();
+		await done;
+		assert.deepStrictEqual({ question, pendingAfterVoice, toolCalls, notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text) }, {
+			question: 'api の承認に「許可」と答えます。よろしければ、押して話すで「はい」と言うか、窓の「許可」を押してください。',
+			pendingAfterVoice: true,
+			toolCalls: [['answer_agent_request', true]],
+			notes: ['この許可は声だけでは決めません。窓の「許可」を押してください（設定で「押している間だけ聞く」をオンにすると、押しながら「はい」とも言えます）。'],
+		});
+		await controller.stop();
+	});
+
 	test('takes the listening language from the dictation language setting, and Japanese for auto', () => {
 		assert.deepStrictEqual(['en-US', 'ja-JP', 'auto', '', undefined, 'zh-Hant-TW', '-x'].map(paradisVoiceAgentListeningLanguage), ['en', 'ja', 'ja', 'ja', 'ja', 'zh', 'ja']);
 	});

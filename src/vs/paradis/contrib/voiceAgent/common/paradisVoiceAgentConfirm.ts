@@ -18,9 +18,22 @@ import { paradisToolConfirmation, paradisToolTier, ParadisToolConfirmation } fro
 import type { IParadisVoiceAgentToolCall } from './paradisVoiceAgentLlm.js';
 import { paradisNormalizeJa } from './paradisVoiceAgentEchoGuard.js';
 
+/**
+ * Para Code の中だけで動く音声エージェントの道具の確かめ方（段の表には載せていない。表は MCP の道具の表のため）。
+ * 見張りの道具と、待ちの一覧は確かめない。エージェントの承認・質問への答えは人の段（holdKey）。
+ */
+const LOCAL_TOOL_CONFIRMATION: Readonly<Record<string, ParadisToolConfirmation>> = {
+	watch_terminal: 'none',
+	remind_me: 'none',
+	list_watches: 'none',
+	cancel_watch: 'none',
+	list_agent_requests: 'none',
+	answer_agent_request: 'holdKey',
+};
+
 /** その道具を声で使う前の確かめ方。表に無い道具は human の段（holdKey）になる。 */
 export function paradisVoiceAgentToolConfirmation(name: string): ParadisToolConfirmation {
-	return paradisToolConfirmation(paradisToolTier(name));
+	return Object.prototype.hasOwnProperty.call(LOCAL_TOOL_CONFIRMATION, name) ? LOCAL_TOOL_CONFIRMATION[name] : paradisToolConfirmation(paradisToolTier(name));
 }
 
 /** 声の確かめ（restate）が要る呼び出しがあるか。 */
@@ -97,8 +110,14 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 
 /** 確かめの問い（読み上げと、窓の確かめのカードの文）。 */
 export function paradisVoiceAgentRestate(calls: readonly IParadisVoiceAgentToolCall[]): string {
-	const lines = calls.filter(call => paradisVoiceAgentToolConfirmation(call.name) === 'restate').map(paradisVoiceAgentRestateCall);
-	return localize('paradis.voiceAgent.confirm.question', "{0}。よろしいですか？", lines.join('。'));
+	return paradisVoiceAgentQuestion(calls.filter(call => paradisVoiceAgentToolConfirmation(call.name) === 'restate').map(paradisVoiceAgentRestateCall), false);
+}
+
+/** 読み上げる文を並べて問いにする。`requiresHold` なら、許可のしかた（押しながら・窓のボタン）も添える。 */
+export function paradisVoiceAgentQuestion(lines: readonly string[], requiresHold: boolean): string {
+	return requiresHold
+		? localize('paradis.voiceAgent.confirm.questionHold', "{0}。よろしければ、押して話すで「はい」と言うか、窓の「許可」を押してください。", lines.join('。'))
+		: localize('paradis.voiceAgent.confirm.question', "{0}。よろしいですか？", lines.join('。'));
 }
 
 const YES = /^(はい|うん|ええ|おねがい|お願い|おねがいします|お願いします|いいよ|いいです|いいですよ|ok|okay|オーケー|おけ|どうぞ|やって|やってください|送って|おくって|許可|きょか|実行|じっこう|それで|よろしく)+(します|してください|お願いします|おねがいします)?$/;

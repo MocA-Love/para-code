@@ -10,7 +10,7 @@
 // 呼び元のチャネルを呼ぶ）。届け先の窓・段・確かめ方は shared process が決める。
 
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
-import type { IParadisVoiceAgentToolDeclaration } from '../common/paradisVoiceAgentLlm.js';
+import type { IParadisVoiceAgentToolCall, IParadisVoiceAgentToolDeclaration } from '../common/paradisVoiceAgentLlm.js';
 
 export const IParadisVoiceAgentToolsService = createDecorator<IParadisVoiceAgentToolsService>('paradisVoiceAgentToolsService');
 
@@ -28,4 +28,9 @@ export interface IParadisVoiceAgentToolsService {
 	 * 決める。コマンドの引数からは受けない）。
 	 */
 	callTool(name: string, args: unknown, humanPressed?: boolean): Promise<IParadisVoiceAgentToolResultText>;
+	/**
+	 * 確かめる前に、その呼び出しの読み上げる文を Para Code の中身から作る（エージェントの承認・質問への答えなど）。
+	 * 引数が合わない・もう待っていないなら error（確かめずに LLM へ返す）。特に無ければ undefined。
+	 */
+	prepare?(call: IParadisVoiceAgentToolCall): Promise<{ readonly kind: 'confirm'; readonly text: string } | { readonly kind: 'error'; readonly text: string } | undefined>;
 }

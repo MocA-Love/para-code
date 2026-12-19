@@ -315,6 +315,11 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private async answerApproval(text: string): Promise<void> {
 		const conversation = this.conversation;
 		const answer = paradisVoiceAgentConfirmAnswer(text);
+		if (answer === 'yes' && conversation.approval?.requiresHold && !this._pushToTalk) {
+			// 人の段は、押して話すで（キーを押しながら）言った「はい」か、窓の「許可」だけで行う。押し続けて聞く設定では受けない
+			conversation.addNote(localize('paradis.voiceAgent.voice.approvalNeedsHold', "この許可は声だけでは決めません。窓の「許可」を押してください（設定で「押している間だけ聞く」をオンにすると、押しながら「はい」とも言えます）。"));
+			return;
+		}
 		if (answer === 'yes') {
 			// 声を登録しているときは、「はい」も登録した声か確かめる（別の人の声なら通さない）
 			const verdict = this.speakerCheck ? await this.speakerCheck.verifyLastUtterance() : 'unavailable';

@@ -195,6 +195,7 @@ function surfaceLabel(surface: ParadisHumanAskSurface): string {
 		case 'board': return localize('paradis.inbox.ask.surface.board', "ボード");
 		case 'bot': return localize('paradis.inbox.ask.surface.bot', "Bot のページ");
 		case 'pane': return localize('paradis.inbox.ask.surface.pane', "ペイン");
+		case 'voice': return localize('paradis.inbox.ask.surface.voice', "音声エージェント");
 	}
 }
 
