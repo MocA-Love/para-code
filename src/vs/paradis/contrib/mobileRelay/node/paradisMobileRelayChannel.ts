@@ -6,6 +6,9 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING } from '../../agentIde/common/paradisAgentIde.js';
+import { ParadisSessionResumeService } from '../../sessionResume/node/paradisSessionResumeChannel.js';
+import { paradisAgentPastHistory } from './paradisAgentPastHistory.js';
 import { paradisRegisterMcpToolProvider } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 import { ParadisAgentHistoryToolProvider } from './paradisAgentHistoryToolProvider.js';
 import { Event } from '../../../../base/common/event.js';
@@ -67,7 +70,10 @@ export function registerParadisMobileRelay(server: IPCServer, userDataPath: stri
 		void publish();
 	}
 	// 会話の履歴を構造化して返す MCP の道具（`para agent sessions` / `history`）。会話の持ち主はこの中継なので、ここで登録する
-	store.add(paradisRegisterMcpToolProvider(new ParadisAgentHistoryToolProvider(service.agentHistorySource())));
+	// 過去の会話は、セッション履歴の台帳（使うときに作る）と記録ファイルを後ろから読む部品で読む
+	let resume: ParadisSessionResumeService | undefined;
+	const past = paradisAgentPastHistory(() => resume ??= new ParadisSessionResumeService(undefined, logService));
+	store.add(paradisRegisterMcpToolProvider(new ParadisAgentHistoryToolProvider(service.agentHistorySource(() => configurationService.getValue(PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING) === true, past))));
 	server.registerChannel(PARADIS_MOBILE_RELAY_CHANNEL, ProxyChannel.fromService(service, store));
 	return store;
 }
