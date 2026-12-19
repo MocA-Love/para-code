@@ -129,8 +129,8 @@ function keyWarning(has: boolean, required: boolean, verdict: ParadisVoiceAgentK
 	if (saveError === 'malformed') {
 		return { text: localize('paradis.voiceAgent.settings.malformed', "キーとして読めませんでした。空白や改行を含めずに、キーだけを貼り付けてください。"), danger: true };
 	}
-	if (saveError === 'notPersisted') {
-		return { text: localize('paradis.voiceAgent.settings.notPersisted', "この環境ではキーを暗号化して保存できないため、保存しませんでした。"), danger: true };
+	if (saveError === 'plaintextOnDisk') {
+		return { text: localize('paradis.voiceAgent.settings.plaintextOnDisk', "キーチェーンが使えないため、このキーは暗号化しないまま残ってしまいます。保存しませんでした。"), danger: true };
 	}
 	if (has && verdict === 'invalid') {
 		return { text: localize('paradis.voiceAgent.settings.invalid', "このキーは通りませんでした（認証に失敗）。キーを貼り直して「確かめる」を押してください。"), danger: true };
@@ -281,7 +281,7 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		const providerRow = this.row(localize('paradis.voiceAgent.settings.provider', "会社"), dimmed ? STR_NOT_USED_IN_LIVE : localize('paradis.voiceAgent.settings.providerDesc', "考える役の LLM の会社です。キーはこの下の「API キー」に入れます。"), { dimmed });
 		const providerSelect = this.body.add(new ParadisSelect(providerRow.row, this.contextViewService, this.configurationService,
 			PARADIS_VOICE_AGENT_LLM_PROVIDERS.map(value => ({ value, label: PROVIDER_LABELS[value] })), provider,
-			{ ariaLabel: localize('paradis.voiceAgent.settings.provider', "会社") }));
+			{ ariaLabel: localize('paradis.voiceAgent.settings.provider', "会社"), className: 'psd-select' }));
 		providerSelect.enabled = !dimmed;
 		// 会社を変えたら、前の会社のモデルとエフォートは捨てる（既定に戻す）
 		this.body.add(providerSelect.onDidChange(value => {
@@ -293,7 +293,7 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		const modelRow = this.row(localize('paradis.voiceAgent.settings.model', "モデル"), dimmed ? undefined : localize('paradis.voiceAgent.settings.modelDesc', "先頭が既定です。速く安いモデルほど、声の返事が早く返ります。"), { dimmed });
 		const modelSelect = this.body.add(new ParadisSelect(modelRow.row, this.contextViewService, this.configurationService,
 			PARADIS_VOICE_AGENT_MODELS[provider].map(candidate => ({ value: candidate.id, label: candidate.id })), model.id,
-			{ ariaLabel: localize('paradis.voiceAgent.settings.model', "モデル") }));
+			{ ariaLabel: localize('paradis.voiceAgent.settings.model', "モデル"), className: 'psd-select' }));
 		modelSelect.enabled = !dimmed;
 		this.body.add(modelSelect.onDidChange(value => {
 			this.write(PARADIS_VOICE_AGENT_LLM_MODEL_SETTING, value);
@@ -303,7 +303,7 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		const effortRow = this.row(localize('paradis.voiceAgent.settings.effort', "エフォート（考える深さ）"), dimmed ? undefined : localize('paradis.voiceAgent.settings.effortDesc', "深いほど返事が遅く、高くなります。選べる段はモデルごとに違います。"), { dimmed });
 		const effortSelect = this.body.add(new ParadisSelect(effortRow.row, this.contextViewService, this.configurationService,
 			model.efforts.map(value => ({ value, label: value })), effort,
-			{ ariaLabel: localize('paradis.voiceAgent.settings.effort', "エフォート（考える深さ）") }));
+			{ ariaLabel: localize('paradis.voiceAgent.settings.effort', "エフォート（考える深さ）"), className: 'psd-select' }));
 		effortSelect.enabled = !dimmed;
 		this.body.add(effortSelect.onDidChange(value => this.write(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING, value)));
 	}
@@ -314,7 +314,7 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		const { row } = this.row(localize('paradis.voiceAgent.settings.rate', "話す速さ"), localize('paradis.voiceAgent.settings.rateDesc', "再生の側で速さを変えます（声の高さは変わりません）。読み上げは ElevenLabs の Eleven v4 Turbo で、声は通知の読み上げと同じです。"));
 		const select = this.body.add(new ParadisSelect(row, this.contextViewService, this.configurationService,
 			PARADIS_VOICE_AGENT_PLAYBACK_RATES.map(value => ({ value: String(value), label: value === 1 ? localize('paradis.voiceAgent.settings.rateNormal', "1.0 倍（標準）") : localize('paradis.voiceAgent.settings.rateValue', "{0} 倍", value.toFixed(1)) })),
-			String(rate), { ariaLabel: localize('paradis.voiceAgent.settings.rate', "話す速さ") }));
+			String(rate), { ariaLabel: localize('paradis.voiceAgent.settings.rate', "話す速さ"), className: 'psd-select' }));
 		this.body.add(select.onDidChange(value => this.write(PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING, Number(value))));
 	}
 
@@ -343,6 +343,11 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 			line.classList.toggle('paradis-voice-agent-danger', warning.danger);
 			dom.append(line, $(ThemeIcon.asCSSSelector(warning.danger ? Codicon.error : Codicon.warning)));
 			dom.append(line, $('span')).textContent = warning.text;
+		}
+		if (has && provider !== 'elevenlabs' && this.keys.isSessionOnly()) {
+			// キーチェーンが使えない起動（開発版の --use-inmemory-secretstorage など）では、メモリにだけ置いている
+			const note = dom.append(main, $('.psd-row-desc.paradis-voice-agent-session-only'));
+			note.textContent = localize('paradis.voiceAgent.settings.sessionOnly', "この起動の間だけ覚えます（キーチェーンが使えないため）。");
 		}
 
 		const controls = dom.append(row, $('.paradis-voice-agent-key-controls'));

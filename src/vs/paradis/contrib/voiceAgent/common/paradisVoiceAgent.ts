@@ -161,6 +161,12 @@ export function paradisVoiceAgentCleanKey(input: string): string | undefined {
 	return /^[\x21-\x7E]+$/.test(value) ? value : undefined;
 }
 
+/**
+ * 窓（renderer）から Anthropic の API を呼ぶときに要るヘッダー。renderer の要求はブラウザと同じく CORS の確認を通り、
+ * Anthropic はこのヘッダーが無い要求を断る（2026-12-20、開発版で preflight を確かめた）。ほかの 3 社は CORS を許している。
+ */
+export const PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER = 'anthropic-dangerous-direct-browser-access';
+
 /** キーが通るかを確かめる要求（料金の掛からない一覧の API を 1 回読む）。 */
 export interface IParadisVoiceAgentKeyCheckRequest {
 	readonly url: string;
@@ -174,7 +180,7 @@ export function paradisVoiceAgentKeyCheckRequest(provider: ParadisVoiceAgentKeyP
 		case 'gemini':
 			return { url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headers: { 'x-goog-api-key': key } };
 		case 'anthropic':
-			return { url: 'https://api.anthropic.com/v1/models?limit=1', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } };
+			return { url: 'https://api.anthropic.com/v1/models?limit=1', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', [PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER]: 'true' } };
 		case 'openai':
 			return { url: 'https://api.openai.com/v1/models', headers: { 'Authorization': `Bearer ${key}` } };
 	}
@@ -207,4 +213,36 @@ export function paradisVoiceAgentKeyVerdict(statusCode: number | undefined, body
 		return 'limited';
 	}
 	return 'error';
+}
+
+// ---------- 今月の使用量 ----------
+
+/** 今月の使用量（米ドル）。月が替わると 0 から数え直す。月は利用者の手元の暦で数える。 */
+export interface IParadisVoiceAgentMonthlyUsage {
+	/** `YYYY-MM`。 */
+	readonly month: string;
+	readonly usd: number;
+}
+
+export function paradisVoiceAgentMonthKey(now: Date): string {
+	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 保存した値を読む。形が違う・月が替わったなら今月の 0。 */
+export function paradisVoiceAgentReadMonthlyUsage(raw: string | undefined, now: Date): IParadisVoiceAgentMonthlyUsage {
+	const month = paradisVoiceAgentMonthKey(now);
+	try {
+		const parsed = raw === undefined ? undefined : JSON.parse(raw) as { month?: unknown; usd?: unknown };
+		if (parsed && parsed.month === month && typeof parsed.usd === 'number' && Number.isFinite(parsed.usd) && parsed.usd >= 0) {
+			return { month, usd: parsed.usd };
+		}
+	} catch {
+		// 読めなければ 0 から
+	}
+	return { month, usd: 0 };
+}
+
+/** 上限を超えたか（上限 0 は「上限なし」）。 */
+export function paradisVoiceAgentOverBudget(usage: IParadisVoiceAgentMonthlyUsage, budget: number): boolean {
+	return budget > 0 && usage.usd >= budget;
 }

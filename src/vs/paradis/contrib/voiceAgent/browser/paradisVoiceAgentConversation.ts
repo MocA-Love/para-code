@@ -1,0 +1,242 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// 音声エージェントの会話 1 つ（窓を閉じると捨てる。保存しない）。利用者の発言を文字の LLM へ投げ、返事・費用・
+// 失敗の理由を記録に足す。この段は文字の往復だけで、声（聞き取り・読み上げ）と道具は後の PR で足す。
+//
+// 費用は今月の使用量として application の storage に足し、1 か月の上限を超えたら投げない。
+// 会社の API は IRequestService で呼ぶ（renderer の CSP を通さず、プロキシの設定も効く）。
+
+import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
+import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { asText, IRequestService } from '../../../../platform/request/common/request.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import {
+	IParadisVoiceAgentMonthlyUsage,
+	PARADIS_VOICE_AGENT_LISTENING_SETTING,
+	PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING,
+	PARADIS_VOICE_AGENT_LLM_MODEL_SETTING,
+	PARADIS_VOICE_AGENT_LLM_PROVIDER_SETTING,
+	PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING,
+	paradisVoiceAgentEffort,
+	paradisVoiceAgentListening,
+	paradisVoiceAgentLlmProvider,
+	paradisVoiceAgentModel,
+	paradisVoiceAgentMonthlyBudget,
+	paradisVoiceAgentOverBudget,
+	paradisVoiceAgentReadMonthlyUsage,
+	ParadisVoiceAgentLlmProvider,
+	ParadisVoiceAgentListening,
+} from '../common/paradisVoiceAgent.js';
+import {
+	IParadisVoiceAgentTurn,
+	paradisVoiceAgentLlmCostUsd,
+	paradisVoiceAgentLlmFailure,
+	paradisVoiceAgentLlmKeyHeaders,
+	paradisVoiceAgentLlmReply,
+	paradisVoiceAgentLlmRequest,
+	paradisVoiceAgentRecentTurns,
+	ParadisVoiceAgentLlmFailure,
+} from '../common/paradisVoiceAgentLlm.js';
+import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
+
+/** 今月の使用量の保存先（この機能だけが読み書きする）。 */
+const USAGE_STORAGE_KEY = 'paradis.voiceAgent.monthlyUsage';
+/** 1 回の返事を待つ上限。 */
+const REPLY_TIMEOUT_MS = 60_000;
+
+/** 記録の 1 件。 */
+export interface IParadisVoiceAgentEntry {
+	readonly role: 'user' | 'assistant';
+	readonly text: string;
+	readonly at: number;
+	/** 返事の費用（米ドル）。 */
+	readonly costUsd?: number;
+	/** 投げてから返事が来るまで（ミリ秒）。 */
+	readonly latencyMs?: number;
+	/** 返事を作ったモデル。 */
+	readonly model?: string;
+}
+
+/** 返事を作れなかった理由（窓の帯に出す）。 */
+export type ParadisVoiceAgentProblem =
+	| { readonly kind: 'noKey'; readonly provider: ParadisVoiceAgentLlmProvider }
+	| { readonly kind: 'failure'; readonly provider: ParadisVoiceAgentLlmProvider; readonly failure: ParadisVoiceAgentLlmFailure }
+	| { readonly kind: 'refused' }
+	| { readonly kind: 'unreadable' }
+	| { readonly kind: 'overBudget'; readonly budget: number }
+	/** Gemini Live の作りは声の PR で足す。 */
+	| { readonly kind: 'liveNotYet' };
+
+export type ParadisVoiceAgentState = 'idle' | 'thinking';
+
+export class ParadisVoiceAgentConversation extends Disposable {
+	private readonly _onDidChange = this._register(new Emitter<void>());
+	readonly onDidChange: Event<void> = this._onDidChange.event;
+
+	private readonly _entries: IParadisVoiceAgentEntry[] = [];
+	private _state: ParadisVoiceAgentState = 'idle';
+	private _problem: ParadisVoiceAgentProblem | undefined;
+	private _costUsd = 0;
+	private pending: CancellationTokenSource | undefined;
+
+	constructor(
+		private readonly now: () => number,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@IRequestService private readonly requestService: IRequestService,
+		@IStorageService private readonly storageService: IStorageService,
+		@IParadisVoiceAgentKeysService private readonly keys: IParadisVoiceAgentKeysService,
+	) {
+		super();
+		this._register(toDisposable(() => this.cancel()));
+	}
+
+	get entries(): readonly IParadisVoiceAgentEntry[] {
+		return this._entries;
+	}
+
+	get state(): ParadisVoiceAgentState {
+		return this._state;
+	}
+
+	get problem(): ParadisVoiceAgentProblem | undefined {
+		return this._problem;
+	}
+
+	/** この会話の費用（米ドル）。 */
+	get costUsd(): number {
+		return this._costUsd;
+	}
+
+	get monthlyUsage(): IParadisVoiceAgentMonthlyUsage {
+		return paradisVoiceAgentReadMonthlyUsage(this.storageService.get(USAGE_STORAGE_KEY, StorageScope.APPLICATION), new Date(this.now()));
+	}
+
+	get monthlyBudget(): number {
+		return paradisVoiceAgentMonthlyBudget(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING));
+	}
+
+	get listening(): ParadisVoiceAgentListening {
+		return paradisVoiceAgentListening(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LISTENING_SETTING));
+	}
+
+	/** 今使う会社・モデル・エフォート。 */
+	get brain(): { readonly provider: ParadisVoiceAgentLlmProvider; readonly model: string; readonly effort: string } {
+		const provider = paradisVoiceAgentLlmProvider(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_PROVIDER_SETTING));
+		const model = paradisVoiceAgentModel(provider, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_MODEL_SETTING));
+		return { provider, model: model.id, effort: paradisVoiceAgentEffort(model, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING)) };
+	}
+
+	/** 利用者の発言を足して、返事を待つ。返事を待っている間の発言は、前の返事を捨ててから投げ直す。 */
+	async send(text: string): Promise<void> {
+		const trimmed = text.trim();
+		if (!trimmed) {
+			return;
+		}
+		this.cancel();
+		this._entries.push({ role: 'user', text: trimmed, at: this.now() });
+		this._problem = undefined;
+		if (this.listening === 'live') {
+			this.finish({ kind: 'liveNotYet' });
+			return;
+		}
+		const budget = this.monthlyBudget;
+		if (paradisVoiceAgentOverBudget(this.monthlyUsage, budget)) {
+			this.finish({ kind: 'overBudget', budget });
+			return;
+		}
+		const provider = paradisVoiceAgentLlmProvider(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_PROVIDER_SETTING));
+		const model = paradisVoiceAgentModel(provider, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_MODEL_SETTING));
+		const effort = paradisVoiceAgentEffort(model, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING));
+		const turns: IParadisVoiceAgentTurn[] = this._entries.map(entry => ({ role: entry.role, text: entry.text }));
+		const request = paradisVoiceAgentLlmRequest(provider, model, effort, paradisVoiceAgentRecentTurns(turns));
+
+		const source = new CancellationTokenSource();
+		this.pending = source;
+		this._state = 'thinking';
+		this._onDidChange.fire();
+		const started = this.now();
+		type Outcome = { readonly status: number | undefined; readonly body: string | undefined };
+		let outcome: Outcome | undefined;
+		try {
+			outcome = await this.keys.useKey<Outcome>(provider, async key => {
+				const context = await this.requestService.request({
+					type: 'POST',
+					url: request.url,
+					headers: { ...request.headers, ...paradisVoiceAgentLlmKeyHeaders(provider, key) },
+					data: request.body,
+					timeout: REPLY_TIMEOUT_MS,
+					callSite: 'paradisVoiceAgent.reply',
+				}, source.token);
+				return { status: context.res.statusCode, body: await asText(context) ?? undefined };
+			});
+		} catch {
+			outcome = { status: undefined, body: undefined };
+		}
+		if (source.token.isCancellationRequested || this.pending !== source) {
+			source.dispose();
+			return;
+		}
+		this.pending = undefined;
+		source.dispose();
+		if (outcome === undefined) {
+			this.finish({ kind: 'noKey', provider });
+			return;
+		}
+		if (outcome.status === undefined || outcome.status < 200 || outcome.status >= 300) {
+			const failure = paradisVoiceAgentLlmFailure(outcome.status, outcome.body);
+			if (failure === 'invalidKey') {
+				this.keys.markInvalid(provider);
+			}
+			this.finish({ kind: 'failure', provider, failure });
+			return;
+		}
+		const reply = paradisVoiceAgentLlmReply(provider, outcome.body ?? '');
+		if (reply.kind === 'unreadable') {
+			this.finish({ kind: 'unreadable' });
+			return;
+		}
+		const cost = paradisVoiceAgentLlmCostUsd(model, reply.inputTokens, reply.outputTokens);
+		this.addCost(cost);
+		if (reply.kind === 'refused') {
+			this.finish({ kind: 'refused' });
+			return;
+		}
+		this._entries.push({ role: 'assistant', text: reply.text, at: this.now(), costUsd: cost, latencyMs: this.now() - started, model: model.id });
+		this.finish(undefined);
+	}
+
+	/** 待っている返事を捨てる（窓を閉じた・試験の機能を切った・次の発言が来た）。 */
+	cancel(): void {
+		const pending = this.pending;
+		if (!pending) {
+			return;
+		}
+		this.pending = undefined;
+		pending.dispose(true);
+		this._state = 'idle';
+		this._onDidChange.fire();
+	}
+
+	private finish(problem: ParadisVoiceAgentProblem | undefined): void {
+		this._problem = problem;
+		this._state = 'idle';
+		this._onDidChange.fire();
+	}
+
+	private addCost(usd: number): void {
+		if (!(usd > 0)) {
+			return;
+		}
+		this._costUsd += usd;
+		const usage = this.monthlyUsage;
+		this.storageService.store(USAGE_STORAGE_KEY, JSON.stringify({ month: usage.month, usd: usage.usd + usd }), StorageScope.APPLICATION, StorageTarget.MACHINE);
+	}
+}
