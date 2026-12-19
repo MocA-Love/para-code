@@ -43,6 +43,7 @@ import { ILifecycleService } from '../../../../workbench/services/lifecycle/comm
 import { ITerminalEditorService, ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisCollectLivePaneInstances } from '../../agentBrowser/browser/paradisLivePaneInstances.js';
+import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
 import { IParadisAgentModelCatalogService } from '../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import {
 	IParadisAgentStatusStore,
@@ -134,8 +135,10 @@ interface IResolvedTerminal {
 interface ICreatedSpaceInfo {
 	/** create_space が新しく作ったブランチ。既存のブランチ（existing_branch）を開いたときは undefined（消さない）。 */
 	readonly newBranch?: string;
-	/** setup スクリプトを走らせて作った（消すときに teardown が要るかもしれない）。 */
+	/** setup スクリプトを走らせて作った。 */
 	readonly setup: boolean;
+	/** 作った先のリポジトリ（別名の付け替えを、同じリポジトリのワークツリーに限るため）。 */
+	readonly repositoryId?: string;
 }
 
 interface ICallerLedger {
@@ -159,8 +162,8 @@ function storedSpaceInfo(value: unknown): Map<string, ICreatedSpaceInfo> {
 		if (!entry || typeof entry !== 'object') {
 			continue;
 		}
-		const { newBranch, setup } = entry as { newBranch?: unknown; setup?: unknown };
-		info.set(space, { ...(typeof newBranch === 'string' && newBranch.length > 0 ? { newBranch } : {}), setup: setup !== false });
+		const { newBranch, setup, repositoryId } = entry as { newBranch?: unknown; setup?: unknown; repositoryId?: unknown };
+		info.set(space, { ...(typeof newBranch === 'string' && newBranch.length > 0 ? { newBranch } : {}), setup: setup !== false, ...(typeof repositoryId === 'string' ? { repositoryId } : {}) });
 	}
 	return info;
 }
@@ -266,6 +269,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 		}));
 		this._register(this.workspaceSwitchService.onDidRetireScope(stateKey => {
+			this._spaceAliases.delete(stateKey);
 			let changed = false;
 			for (const ledger of this._ledgers.values()) {
 				ledger.spaceInfo.delete(stateKey);
@@ -415,7 +419,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		}
 		let changed = false;
 		for (const key of stray) {
-			const canonical = (await this._findSpaceOfFolder(URI.parse(key.slice(WORKTREE_KEY_PREFIX.length))))?.space;
+			const repositoryId = [...this._ledgers.values()].map(ledger => ledger.spaceInfo.get(key)?.repositoryId).find(id => id !== undefined);
+			const canonical = await this._findWorktreeSpaceOfFolder(URI.parse(key.slice(WORKTREE_KEY_PREFIX.length)), repositoryId);
 			if (canonical === undefined || canonical === key) {
 				continue;
 			}
@@ -450,6 +455,26 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 		}
 		return space;
+	}
+
+	/**
+	 * 同じフォルダ（シンボリックリンクを解いて比べる）のワークツリーのスペースのキー。リポジトリのスペースと、作った先と
+	 * 違うリポジトリのワークツリーには付け替えない（付け替えると、利用者のスペースを自分のものとして扱ってしまう）。
+	 */
+	private async _findWorktreeSpaceOfFolder(uri: URI, repositoryId: string | undefined): Promise<string | undefined> {
+		const candidates = this._spaces().filter(entry => entry.kind === 'worktree' && (repositoryId === undefined || entry.repositoryId === repositoryId));
+		const target = await this.fileService.realpath(uri).catch(() => undefined);
+		if (!target) {
+			return undefined;
+		}
+		const extUri = this.uriIdentityService.extUri;
+		for (const entry of candidates) {
+			const resolved = await this.fileService.realpath(entry.uri).catch(() => undefined);
+			if (resolved && extUri.isEqual(resolved, target)) {
+				return entry.space;
+			}
+		}
+		return undefined;
 	}
 
 	/** スペースのキーと、その別名（作ったときのキー）。 */
@@ -1140,7 +1165,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const ledger = this._ledger(callerId);
 		ledger.spaces.add(space);
 		// 新しく作ったブランチだけを控える（既存のブランチを開いたスペースでは、ブランチを消さない）
-		ledger.spaceInfo.set(space, { ...(request.existingBranch === undefined && result.branch ? { newBranch: result.branch } : {}), setup: runSetup });
+		ledger.spaceInfo.set(space, { ...(request.existingBranch === undefined && result.branch ? { newBranch: result.branch } : {}), setup: runSetup, repositoryId });
 		const agentTerminal = result.agent?.paneToken !== undefined ? this._id(result.agent.paneToken) : undefined;
 		if (agentTerminal !== undefined && result.agent) {
 			this._instanceIds.set(result.agent.instanceId, agentTerminal);
@@ -1329,23 +1354,34 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			case 'refuse': return fail(decision.error);
 			case 'ask': return this._askUserToRemove(callerToken, canonical, worktree, decision.reason);
 		}
-		// 確認なしで消す。先に、呼び出し元が作ったそのスペースのターミナルを閉じる（エディタのターミナルが生きていると、
-		// 片付けの準備が「終了してよいか」の確認を出す）
+		// 確認なしで消す。削除の台帳を取った後で、呼び出し元が作ったそのスペースのターミナルを閉じ（エディタのターミナルが
+		// 生きていると、片付けの準備が「終了してよいか」の確認を出す）、利用者が見ていない・使っていないことを確かめ直す
+		// （判定から今までの待ちの間に、利用者が切り替えたりターミナルを開いたりしたかもしれない）
 		const keys = this._spaceKeys(canonical);
-		const own = this._terminals().filter(terminal => terminal.space !== undefined && keys.has(terminal.space));
-		for (const terminal of own) {
-			await this._disposeTerminal(terminal);
-		}
+		const closed: string[] = [];
 		const info = ledger.spaceInfo.get(canonical);
 		const branch = request.deleteBranch === true ? info?.newBranch : undefined;
-		const removal = await this.instantiationService.invokeFunction(paradisRemoveAgentSpace, repository, worktree, decision.force, branch);
+		const removal = await this.instantiationService.invokeFunction(paradisRemoveAgentSpace, repository, worktree, keys, decision.force, branch, async () => {
+			const blocked = this._userPresenceIn(callerToken, ledger, keys);
+			if (blocked !== undefined) {
+				return blocked;
+			}
+			for (const terminal of this._terminals().filter(candidate => candidate.space !== undefined && keys.has(candidate.space) && ledger.terminals.has(candidate.id))) {
+				await this._disposeTerminal(terminal);
+				closed.push(terminal.id);
+			}
+			return undefined;
+		});
+		const closedNote = closed.length > 0 ? ' The terminals you created in it were closed.' : '';
 		switch (removal.kind) {
 			case 'busy':
-				return fail('Para Code is already removing that space (the user or another request started it). Call list_spaces later to see the result.');
+				return fail(`Para Code is already removing that space (the user or another request started it), so it did not touch it. Call list_spaces later to see the result.`);
+			case 'ask':
+				return this._askUserToRemove(callerToken, canonical, worktree, removal.reason, closedNote);
 			case 'notPrepared':
-				return fail(`Para Code did not remove the space: ${removal.reason}. Nothing was deleted${own.length > 0 ? ', but the terminals you created in it were closed' : ''}.`);
+				return fail(`Para Code did not remove the space: ${removal.reason}. Nothing was deleted.${closedNote}`);
 			case 'failed':
-				return fail(`Para Code could not remove the worktree, so the space is still there${own.length > 0 ? ' (the terminals you created in it were closed)' : ''}: ${removal.error}`);
+				return fail(`Para Code could not remove the worktree, so the space is still there: ${removal.error}${closedNote}`);
 		}
 		ledger.spaces.delete(canonical);
 		ledger.spaceInfo.delete(canonical);
@@ -1369,7 +1405,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				space: canonical,
 				removed: true,
 				discarded_changes: decision.force,
-				closed_terminals: own.map(terminal => terminal.id),
+				closed_terminals: closed,
 				deleted_branch: removal.deletedBranch ?? null,
 				...(removal.keptBranch !== undefined ? { kept_branch: removal.keptBranch } : {}),
 				...(notes.length > 0 ? { note: notes.join(' ') } : {}),
@@ -1391,17 +1427,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (worktree.missing === true) {
 			return { kind: 'ask', reason: 'its folder is missing' };
 		}
-		const keys = this._spaceKeys(space);
-		if (keys.has(this.workspaceSwitchService.activeStateKey ?? '')) {
-			return { kind: 'ask', reason: 'the user is looking at it' };
-		}
-		const terminals = this._terminals().filter(terminal => terminal.space !== undefined && keys.has(terminal.space));
-		if (terminals.some(terminal => terminal.token === callerToken)) {
-			return { kind: 'ask', reason: 'your own terminal runs in it' };
-		}
-		const foreign = terminals.filter(terminal => !ledger.terminals.has(terminal.id)).length;
-		if (foreign > 0) {
-			return { kind: 'ask', reason: `${foreign} terminal(s) that you did not create are open in it` };
+		const blocked = this._userPresenceIn(callerToken, ledger, this._spaceKeys(space));
+		if (blocked !== undefined) {
+			return { kind: 'ask', reason: blocked };
 		}
 		const inspection = await this.instantiationService.invokeFunction(paradisInspectAgentSpace, repository, worktree.uri);
 		if (inspection instanceof Error) {
@@ -1410,8 +1438,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (inspection.locked) {
 			return { kind: 'ask', reason: 'git has locked the worktree' };
 		}
-		if (info.setup && inspection.teardownScript) {
-			return { kind: 'ask', reason: 'it was created with run_setup and the repository has a teardown script' };
+		if (inspection.teardownScript) {
+			// setup を走らせずに作っても、エージェントが自分でコンテナなどを起こしているかもしれない。後片付けを飛ばして消さない
+			return { kind: 'ask', reason: 'the repository has a teardown script, which the user decides whether to run' };
 		}
 		if (inspection.changedFiles === 0) {
 			return { kind: 'remove', force: false };
@@ -1424,8 +1453,34 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			: { kind: 'ask', reason: `it has ${inspection.changedFiles} uncommitted change(s) or untracked file(s) and the user did not allow agents to discard changes without asking (setting ${PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING})` };
 	}
 
+	/**
+	 * 利用者がそのスペースを見ている・使っているなら、その理由。見ている（画面に出ている）か、呼び出し元自身のターミナルが
+	 * あるか、呼び出し元が作っていないターミナルがある（ペイントークンの無いターミナルや、退避中のものも数える）。
+	 */
+	private _userPresenceIn(callerToken: string, ledger: ICallerLedger, keys: ReadonlySet<string>): string | undefined {
+		if (keys.has(this.workspaceSwitchService.activeStateKey ?? '')) {
+			return 'the user is looking at it';
+		}
+		const callerInstance = this._caller(callerToken)?.instance.instanceId;
+		const own = new Set(this._terminals().filter(terminal => ledger.terminals.has(terminal.id)).map(terminal => terminal.instance.instanceId));
+		let foreign = 0;
+		for (const instance of paradisCollectAllTerminalInstances(this.terminalService, this.terminalGroupService)) {
+			const space = this._spaceOf(instance.instanceId);
+			if (space === undefined || !keys.has(space)) {
+				continue;
+			}
+			if (instance.instanceId === callerInstance) {
+				return 'your own terminal runs in it';
+			}
+			if (!own.has(instance.instanceId)) {
+				foreign++;
+			}
+		}
+		return foreign > 0 ? `${foreign} terminal(s) that you did not create are open in it` : undefined;
+	}
+
 	/** 削除を利用者の確認ダイアログに任せる。ダイアログを待つとツールの呼び出しが時間切れになるので、出したところで返す。 */
-	private _askUserToRemove(callerToken: string, space: string, worktree: IParadisWorktree, reason: string): ParadisAgentIdeResult {
+	private _askUserToRemove(callerToken: string, space: string, worktree: IParadisWorktree, reason: string, extraNote = ''): ParadisAgentIdeResult {
 		if (this._pendingRemoval || this._staleSpaces.pending) {
 			return fail(`Para Code is already asking the user about another removal, so it did not ask about this one (it needs the user because ${reason}). Wait until they answer.`);
 		}
@@ -1434,6 +1489,6 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		this.commandService.executeCommand(PARADIS_REMOVE_WORKTREE_COMMAND_ID, worktree, { requestedByAgent: this._describeCaller(callerToken) })
 			.catch(error => this.logService.warn('[ParadisAgentIde] remove worktree failed', error))
 			.finally(() => { this._pendingRemoval = false; });
-		return { ok: true, data: { space, requested: true, note: `Para Code asked the user to confirm the deletion, because ${reason}. It is deleted only if they agree; call list_spaces later to see the result.` } };
+		return { ok: true, data: { space, requested: true, note: `Para Code asked the user to confirm the deletion, because ${reason}. It is deleted only if they agree; call list_spaces later to see the result.${extraNote}` } };
 	}
 }

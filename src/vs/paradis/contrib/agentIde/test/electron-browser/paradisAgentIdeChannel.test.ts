@@ -95,7 +95,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean; inspection?: Partial<IParadisAgentSpaceInspection>; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -143,7 +143,8 @@ suite('ParadisAgentIdeChannel', () => {
 		let createdWorktrees: IParadisWorktree[] = options.existingCreatedWorktree ? [{ repositoryId: REPOSITORY.id, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI }] : [];
 		// 確認なしの削除に渡された引数（ワークツリーの名前・force・消すブランチ）
 		const silentRemovals: { name: string; force: boolean; branch: string | undefined }[] = [];
-		const worktreesOf = (repositoryId: string): IParadisWorktree[] => repositoryId === REPOSITORY.id ? [WORKTREE, ...createdWorktrees, ...goneWorktrees] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE] : [];
+		const createdIn = (repositoryId: string) => createdWorktrees.filter(worktree => worktree.repositoryId === repositoryId);
+		const worktreesOf = (repositoryId: string): IParadisWorktree[] => repositoryId === REPOSITORY.id ? [WORKTREE, ...createdIn(repositoryId), ...goneWorktrees] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE, ...createdIn(repositoryId)] : [];
 		let projectSections = options.otherRepository ? [{ id: 'project-2', name: 'Other' }] : [];
 		let spaceSections = options.otherRepository ? [{ id: 'inside-2', name: 'Review', repositoryId: OTHER_REPOSITORY.id }] : [];
 		const repositoryMember = new Map<string, string>(options.otherRepository ? [[OTHER_REPOSITORY.id, 'project-2']] : []);
@@ -210,10 +211,15 @@ suite('ParadisAgentIdeChannel', () => {
 			upcastPartial<IInstantiationService>({
 				invokeFunction: (async (fn: unknown, request: { stateKey?: string; repositoryId?: string; agentId?: string }, ...rest: unknown[]) => {
 					if (fn === paradisInspectAgentSpace) {
+						options.onInspect?.({ add: (instanceId, space) => add(instanceId, space) });
 						return { changedFiles: 0, locked: false, teardownScript: false, ...options.inspection };
 					}
 					if (fn === paradisRemoveAgentSpace) {
-						const [worktree, force, branch] = rest as [IParadisWorktree, boolean, string | undefined];
+						const [worktree, , force, branch, beforeRemoval] = rest as [IParadisWorktree, ReadonlySet<string>, boolean, string | undefined, () => Promise<string | undefined>];
+						const blocked = await beforeRemoval();
+						if (blocked !== undefined) {
+							return { kind: 'ask', reason: blocked };
+						}
 						silentRemovals.push({ name: worktree.name, force, branch });
 						const removal = options.removal ?? { kind: 'removed', ...(branch !== undefined ? { deletedBranch: branch } : {}) };
 						if (removal.kind === 'removed') {
@@ -225,7 +231,7 @@ suite('ParadisAgentIdeChannel', () => {
 						// worktree の作成フロー: 新しいスペースを作り、頼まれたらエージェントを起動したことにする
 						const worktree = { repositoryId: request.repositoryId, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI };
 						// 一覧は、後で git の一覧（リンクを解いたパス）に置き換わることがある
-						createdWorktrees = [options.listedThroughSymlink ? { ...worktree, uri: LISTED_NEW_WORKTREE_URI } : worktree];
+						createdWorktrees = [options.listedThroughSymlink ? { ...worktree, uri: LISTED_NEW_WORKTREE_URI, ...(options.listedThroughSymlink === 'otherRepository' ? { repositoryId: OTHER_REPOSITORY.id } : {}) } : worktree];
 						const created = request.agentId !== 'none' ? add(20, NEW_WORKTREE_KEY) : undefined;
 						return { name: 'child', branch: 'child', worktree, ...(created ? { agent: { instanceId: created.instanceId, paneToken: created.token } } : {}) };
 					}
@@ -599,6 +605,30 @@ suite('ParadisAgentIdeChannel', () => {
 		});
 	});
 
+	test('remove_space: a failed or busy removal keeps the space in the ledger, and a symlink never resolves to another repository', async () => {
+		const attempt = async (removal: Parameters<typeof setup>[0]) => {
+			const env = setup(removal);
+			await env.channel.run(env.caller.token, { op: 'createSpace', prompt: 'fix it' });
+			const first = await env.channel.run(env.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY });
+			const listed = await env.channel.run(env.caller.token, { op: 'listSpaces' });
+			return {
+				first: first.ok ? 'ok' : first.error.split(':')[0],
+				stillYours: listed.ok && (listed.data as { spaces: { space: string; created_by_you?: boolean }[] }).spaces.some(entry => entry.space === NEW_WORKTREE_KEY && entry.created_by_you === true),
+			};
+		};
+		const other = setup({ listedThroughSymlink: 'otherRepository', otherRepository: true });
+		await other.channel.run(other.caller.token, { op: 'createSpace', prompt: 'fix it' });
+		assert.deepStrictEqual({
+			busy: await attempt({ removal: { kind: 'busy' } }),
+			failed: await attempt({ removal: { kind: 'failed', error: 'git said no' } }),
+			otherRepository: outcome(await other.channel.run(other.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY })),
+		}, {
+			busy: { first: 'Para Code is already removing that space (the user or another request started it), so it did not touch it. Call list_spaces later to see the result.', stillYours: true },
+			failed: { first: 'Para Code could not remove the worktree, so the space is still there', stillYours: true },
+			otherRepository: `Unknown space "${NEW_WORKTREE_KEY}". Call list_spaces for the space keys.`,
+		});
+	});
+
 	test('remove_space: uncommitted changes are refused without force; force asks the user unless the setting allows it', async () => {
 		const run = async (options: Parameters<typeof setup>[0], force: boolean) => {
 			const env = setup(options);
@@ -630,14 +660,17 @@ suite('ParadisAgentIdeChannel', () => {
 			onScreen: await reasonOf({ activeStateKey: NEW_WORKTREE_KEY }),
 			userTerminal: await reasonOf({}, env => env.add(40, NEW_WORKTREE_KEY)),
 			locked: await reasonOf({ inspection: { locked: true } }),
-			teardown: await reasonOf({ shellCommands: true, inspection: { teardownScript: true } }),
-			teardownWithoutSetup: await reasonOf({ inspection: { teardownScript: true } }),
+			teardown: await reasonOf({ inspection: { teardownScript: true } }),
+			// 判定の後の待ち（git status）の間に利用者がターミナルを開いたら、消さずに確認へ回す
+			userTerminalDuringInspection: await reasonOf({ onInspect: env => env.add(42, NEW_WORKTREE_KEY) }),
+			ownTerminal: await reasonOf({}, env => { (env.caller as { space: string }).space = NEW_WORKTREE_KEY; }),
 		}, {
 			onScreen: 'the user is looking at it',
 			userTerminal: '1 terminal(s) that you did not create are open in it',
 			locked: 'git has locked the worktree',
-			teardown: 'it was created with run_setup and the repository has a teardown script',
-			teardownWithoutSetup: 'removed',
+			teardown: 'the repository has a teardown script, which the user decides whether to run',
+			userTerminalDuringInspection: '1 terminal(s) that you did not create are open in it',
+			ownTerminal: 'your own terminal runs in it',
 		});
 	});
 

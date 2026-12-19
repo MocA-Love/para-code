@@ -19,6 +19,7 @@ import { IFileService } from '../../../../platform/files/common/files.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IStorageService } from '../../../../platform/storage/common/storage.js';
+import { IParadisSpaceNotesService } from '../../workspaceSwitch/common/paradisSpaceNotes.js';
 import { IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisRemoveWorktreeRequest, IParadisRemoveWorktreeResult, IParadisWorktreeGitCommandResult, IParadisWorktreeLockInfo, IParadisWorktreeLockQuery } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { paradisWorktreeRemovalGuard } from '../../workspaceSwitch/common/paradisWorktreeRemoval.js';
@@ -41,6 +42,8 @@ export type ParadisAgentSpaceRemoval =
 	| { readonly kind: 'busy' }
 	/** 片付けの準備で止まった（未保存のエディタを保存できなかった、など）。何も消していない。 */
 	| { readonly kind: 'notPrepared'; readonly reason: string }
+	/** 確認なしでは消せないと分かった（利用者のメモ・エディタ・ターミナルがある、など）。何も消していない。 */
+	| { readonly kind: 'ask'; readonly reason: string }
 	| { readonly kind: 'failed'; readonly error: string };
 
 /** 作業ツリーの状態を読む。リポジトリのあるマシンへ届かないときは Error。 */
@@ -78,18 +81,22 @@ export async function paradisInspectAgentSpace(accessor: ServicesAccessor, repos
 }
 
 /**
- * ワークツリーを確認なしで消す。呼ぶ前に、呼び出し側がそのスペースのターミナル（自分で作ったもの）を閉じておくこと
- * （生きたエディタのターミナルが残っていると、片付けの準備が「終了してよいか」の確認を出す）。
+ * ワークツリーを確認なしで消す。
+ * @param keys そのスペースのキーと別名（メモ・エディタの有無を見る）
  * @param force 未コミットの変更と未追跡のファイルを捨てて消す（`git worktree remove --force`）
  * @param deleteBranch 一緒に消してよいブランチ（マージ済みのときだけ消える。main・master・origin の既定のブランチは消えない）
+ * @param beforeRemoval 削除の台帳（画面の［削除］と共有）を取った後に呼ぶ。呼び出し側はここで自分のターミナルを閉じ
+ * （生きたエディタのターミナルが残っていると、片付けの準備が「終了してよいか」の確認を出す）、利用者がそのスペースを
+ * 見ていない・使っていないことを確かめ直す。理由を返すと消さずに `ask` を返す
  */
-export async function paradisRemoveAgentSpace(accessor: ServicesAccessor, repository: IParadisWorkspaceRepository, worktree: IParadisWorktree, force: boolean, deleteBranch: string | undefined): Promise<ParadisAgentSpaceRemoval> {
+export async function paradisRemoveAgentSpace(accessor: ServicesAccessor, repository: IParadisWorkspaceRepository, worktree: IParadisWorktree, keys: ReadonlySet<string>, force: boolean, deleteBranch: string | undefined, beforeRemoval: () => Promise<string | undefined>): Promise<ParadisAgentSpaceRemoval> {
 	const switchService = accessor.get(IParadisWorkspaceSwitchService);
 	const worktreeService = accessor.get(IParadisWorktreeService);
 	const storageService = accessor.get(IStorageService);
 	const notificationService = accessor.get(INotificationService);
 	const commandService = accessor.get(ICommandService);
 	const logService = accessor.get(ILogService);
+	const spaceNotesService = accessor.get(IParadisSpaceNotesService);
 	const host = paradisWorktreeGitWriteHostResolver(accessor)(repository.uri);
 	if (!host) {
 		return { kind: 'failed', error: `The repository "${repository.name}" is not on a machine this Para Code window is connected to.` };
@@ -100,7 +107,23 @@ export async function paradisRemoveAgentSpace(accessor: ServicesAccessor, reposi
 		return { kind: 'busy' };
 	}
 	let scopeRetired = false;
+	let prepareStarted = false;
 	try {
+		const blocked = await beforeRemoval();
+		if (blocked !== undefined) {
+			return { kind: 'ask', reason: blocked };
+		}
+		// メモは退役でいっしょに消え、戻せない。前に開いたエディタのタブ・未保存の変更も、利用者のものかもしれない
+		// （見つからないワークツリーの自動の片付けと同じ条件）
+		for (const key of keys) {
+			if (spaceNotesService.read(key).trim().length > 0) {
+				return { kind: 'ask', reason: 'it has a note' };
+			}
+			if (await switchService.hasScopeRetirementData(key)) {
+				return { kind: 'ask', reason: 'editor tabs or unsaved changes are kept in it' };
+			}
+		}
+		prepareStarted = true;
 		const prepared = await switchService.prepareScopeRetirementResult(stateKey);
 		if (prepared !== 'prepared') {
 			return { kind: 'notPrepared', reason: prepared === 'cancelled' ? 'the user cancelled closing its editors' : 'Para Code could not close its editors (an unsaved editor could not be saved)' };
@@ -130,7 +153,7 @@ export async function paradisRemoveAgentSpace(accessor: ServicesAccessor, reposi
 			...(kept !== undefined ? { keptBranch: kept.name } : {}),
 		};
 	} finally {
-		if (!scopeRetired) {
+		if (prepareStarted && !scopeRetired) {
 			await switchService.cancelScopeRetirement(stateKey).catch(error => logService.warn('[ParadisAgentIde] cancelling the scope retirement failed', error));
 		}
 		end();
