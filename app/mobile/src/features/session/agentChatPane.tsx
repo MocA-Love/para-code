@@ -442,7 +442,7 @@ export function AgentChatPane({ terminal, latest, active, bottomInset }: {
 					<EmptyState
 						icon={RotateCw}
 						title="会話を特定できません"
-						body={'同じフォルダで複数のエージェントの会話が動いているため、このターミナルの会話を決められません。\nこのターミナルで発言すると表示されます。'}
+						body={'同じフォルダで複数のエージェントの会話が動いているため、このターミナルの会話を決められません。\n画面はターミナル表示で確認できます。'}
 						action={{ label: '再試行', onPress: () => { haptic('commit'); refreshAgent(terminalKey); } }}
 					/>
 				) : chat.none === true ? (

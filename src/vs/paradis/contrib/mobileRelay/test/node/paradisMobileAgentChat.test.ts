@@ -96,8 +96,15 @@ async function scanOnePane(chat: ParadisMobileAgentChat, cwd: string): Promise<'
 	const access = chat as unknown as {
 		paneSessions: Map<string, { readonly agent: 'claude' | 'codex' }>;
 		scanPanesForUnclaimedSessions(): Promise<void>;
+		paneProcessSnapshot(pid: number): Promise<unknown>;
 	};
-	assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token, cwd }]), true);
+	// ペインのシェルの子孫で Claude Code と Codex が動いている（常駐スキャンは、動いているエージェントの会話だけを結ぶ）
+	access.paneProcessSnapshot = async (pid: number) => new Map([
+		[pid, { pid, ppid: 1, startKey: 'a', command: '/bin/zsh -il' }],
+		[pid + 1, { pid: pid + 1, ppid: pid, startKey: 'b', command: '/usr/local/bin/claude' }],
+		[pid + 2, { pid: pid + 2, ppid: pid, startKey: 'c', command: '/usr/local/bin/codex --no-daemon' }],
+	]);
+	assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token, cwd, pid: 4242 }]), true);
 	await access.scanPanesForUnclaimedSessions();
 	return access.paneSessions.get(token)?.agent;
 }
@@ -2698,12 +2705,12 @@ suite('ParadisMobileAgentChat', () => {
 				const now = Date.now();
 				const row = (id: string, updatedAt: number): IThreadRow => ({ id, path: rolloutPath(codexHome, id), cwd: workspace, createdAt: now - 600_000, updatedAt });
 				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
-				const access = chat as unknown as ICodexForkAccess & { listPaneProcesses(pid: number): Promise<unknown> };
+				const access = chat as unknown as ICodexForkAccess & { paneProcessSnapshot(pid: number): Promise<unknown> };
 				const processes = { codex: false };
-				const lister = sinon.stub(access, 'listPaneProcesses').callsFake(async (pid: number) => ({
-					name: 'zsh', cmd: '/bin/zsh -il', pid, ppid: 1, load: 0, mem: 0,
-					children: processes.codex ? [{ name: 'codex', cmd: '/opt/homebrew/bin/codex --no-daemon', pid: pid + 1, ppid: pid, load: 0, mem: 0 }] : [],
-				}));
+				const lister = sinon.stub(access, 'paneProcessSnapshot').callsFake(async (pid: number) => new Map([
+					[pid, { pid, ppid: 1, startKey: 'a', command: '/bin/zsh -il' }],
+					...(processes.codex ? [[pid + 1, { pid: pid + 1, ppid: pid, startKey: 'b', command: '/opt/homebrew/bin/codex --no-daemon' }] as const] : []),
+				]));
 				try {
 					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-shell', cwd: workspace, pid: 4242 }]), true);
 					// 外の Codex が同じフォルダで動いている。ペインは素のシェル

@@ -56,9 +56,7 @@ import { PARADIS_JSON_GZIP_RESPONSE_ENCODING } from '../common/paradisMobileGzip
 import { paradisEncodeAgentOutboundPayload } from './paradisAgentChatGzip.js';
 import { paradisMobileLinkMetrics } from '../common/paradisMobileLinkMetricsRecorder.js';
 import { fireParadisAgentTranscriptEntries } from '../../agentBrowser/node/paradisAgentTranscriptEntryBus.js';
-import { paradisHookAgentKindFromCommandLine } from '../../agentBrowser/node/paradisAgentHookOwnership.js';
-import { listProcesses } from '../../../../base/node/ps.js';
-import type { ProcessItem } from '../../../../base/common/processes.js';
+import { IParadisHookProcessInfo, ParadisDefaultHookProcessInspector, paradisHookAgentKindFromCommandLine, paradisIsTerminalMultiplexerCommand } from '../../agentBrowser/node/paradisAgentHookOwnership.js';
 import { PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE, paradisClaudeWorkflowRunLastWrite, paradisDiscoverClaudeSubagentFiles, paradisFindClaudeSubagentTranscript, paradisParseClaudeSubagentTranscriptPath } from './paradisClaudeSubagentFiles.js';
 import { IParadisAgentQuestionKeyCheck, paradisAgentApprovalKeySequence, paradisAgentQuestionKeyPlan, paradisQuestionChecksMaxWaitMs } from '../common/paradisAgentQuestionKeys.js';
 import { PARADIS_AGENT_QUESTION_NOTES_LIMIT, PARADIS_AGENT_QUESTION_RESPONSE_LIMIT, paradisAgentQuestionClarifyDeny, paradisBuildModQuestionAnswer } from '../common/paradisAgentQuestionModAnswer.js';
@@ -10638,8 +10636,14 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.clearPaneAmbiguous(token);
 			return;
 		}
-		if (trigger === 'scan' && !exactSession && await this.paneRunsAgent(token, discovered.agent) === false) {
-			return;
+		if (trigger === 'scan' && !exactSession) {
+			const runs = await this.paneRunsAgent(token, discovered.agent);
+			if (runs === 'no') {
+				this.clearPaneAmbiguous(token); // ペインのエージェントが終わった
+			}
+			if (runs !== 'yes' && runs !== 'legacy') {
+				return;
+			}
 		}
 		if (previous !== undefined && !exactSession && !(await this.canGuessReplaceSession(token, previous, discovered, trigger))) {
 			this.logService.trace(`[paradisAgentChat] kept the pane session: a ${agent} session in the same folder is not known to run in this pane`);
@@ -10696,22 +10700,30 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * ペインの hook が届いている・コマンドに書かれた id や hook で結んだ会話は、推測しないので決められないことは無い。
 	 * 常駐スキャン（CLI を見ていない）では、ペインのシェルの子孫にそのエージェントが居るときだけ。
 	 */
-	private async guessIsAmbiguous(token: string, agent: ParadisAgentKind, previous: IPaneSessionInfo | undefined, discovered: { readonly transcriptPath: string } | undefined, ambiguousOthers: boolean, minMtime: number | undefined, trigger: 'command' | 'guess' | 'scan'): Promise<boolean> {
+	private async guessIsAmbiguous(token: string, agent: ParadisAgentKind, previous: IPaneSessionInfo | undefined, discovered: { readonly transcriptPath: string; readonly createdAt?: number } | undefined, ambiguousOthers: boolean, minMtime: number | undefined, trigger: 'command' | 'guess' | 'scan'): Promise<boolean> {
 		if (this.hookReachedTokens.get(token)?.has(agent) === true || (previous !== undefined && this.evidenceBoundTokens.has(token))) {
+			return false;
+		}
+		// WSL のペインは作業フォルダが唯一の手がかりなので、これまでどおり推測で追う（canGuessReplaceSession）
+		const cwd = this.tokenToCwd.get(token);
+		if (cwd !== undefined && paradisResolveAgentHomes(cwd).wsl !== undefined) {
 			return false;
 		}
 		let ambiguous = ambiguousOthers && discovered === undefined;
 		// CLI を打ち直した探索では、打つ前の会話は前の起動のもの（動いていても、今の CLI の会話と並べて数えない）
 		const previousIsBeforeCommand = trigger === 'command' && previous !== undefined && this.cliReplaceableTranscripts.get(token)?.transcriptPath === previous.transcriptPath;
 		if (!ambiguous && !previousIsBeforeCommand && discovered !== undefined && previous !== undefined && previous.agent === agent && discovered.transcriptPath !== previous.transcriptPath) {
+			// 今の会話が、別の会話ができた後も書かれている（TUI の /new・/resume なら、今の会話はそこで止まる）
 			const previousMtime = (await fs.stat(previous.transcriptPath).catch(() => undefined))?.mtimeMs;
+			const discoveredBornAt = discovered.createdAt ?? (await fs.stat(discovered.transcriptPath).catch(() => undefined))?.birthtimeMs;
 			const forkOfPrevious = agent === 'codex' && previous.sessionId !== undefined && await paradisCodexForkedFromId(discovered.transcriptPath) === previous.sessionId;
-			ambiguous = !forkOfPrevious && previousMtime !== undefined && (minMtime === undefined || previousMtime >= minMtime);
+			ambiguous = !forkOfPrevious && previousMtime !== undefined && discoveredBornAt !== undefined && previousMtime > discoveredBornAt
+				&& (minMtime === undefined || previousMtime >= minMtime);
 		}
 		if (!ambiguous) {
 			return false;
 		}
-		return trigger !== 'scan' || await this.paneRunsAgent(token, agent) === true;
+		return trigger !== 'scan' || await this.paneRunsAgent(token, agent) === 'yes';
 	}
 
 	/** どの会話か決められない。推測で結んでいた会話は外し、PC とスマホに「会話を特定できません」を出す。 */
@@ -10733,6 +10745,9 @@ export class ParadisMobileAgentChat extends Disposable {
 	private clearPaneAmbiguous(token: string): void {
 		if (this.ambiguousPanes.delete(token)) {
 			this.scheduleDesktopChatCheck();
+			if (!this.paneSessions.has(token)) {
+				this.pushToSubscribers(token); // スマホの「特定できません」を、ふつうの「見つかりません」へ戻す
+			}
 		}
 	}
 
@@ -10742,38 +10757,55 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/**
-	 * ペインのシェルの子孫に、そのエージェントのプロセスが居るか。シェルの pid が分からない（古いウィンドウ・pty の起動前）
-	 * ときと、子孫を見られない WSL のペインは undefined。
+	 * ペインのシェル（とその子孫）に、そのエージェントのプロセスが居るか。
+	 * - `legacy`: 子孫を見られない（WSL のペイン・tmux などの配下）。これまでどおり作業フォルダから推測する
+	 * - `unknown`: シェルの pid が分からない・プロセス表を取れなかった。推測では結ばない
 	 */
-	private async paneRunsAgent(token: string, agent: ParadisAgentKind): Promise<boolean | undefined> {
+	private async paneRunsAgent(token: string, agent: ParadisAgentKind): Promise<'yes' | 'no' | 'unknown' | 'legacy'> {
 		const cwd = this.tokenToCwd.get(token);
 		if (cwd !== undefined && paradisResolveAgentHomes(cwd).wsl !== undefined) {
-			return undefined;
+			return 'legacy';
 		}
 		const shellPid = this.paneRegistry.allEntries().find(entry => entry.token === token)?.pid;
 		if (shellPid === undefined || !Number.isSafeInteger(shellPid) || shellPid <= 0) {
-			return undefined;
+			return 'unknown';
 		}
-		let tree: ProcessItem | undefined;
-		try {
-			tree = await this.listPaneProcesses(shellPid);
-		} catch {
-			return undefined;
+		const snapshot = await this.paneProcessSnapshot(shellPid).catch(() => undefined);
+		if (snapshot === undefined || !snapshot.has(shellPid)) {
+			return 'unknown';
 		}
-		const stack = [...(tree?.children ?? [])];
-		while (stack.length > 0) {
-			const item = stack.pop()!;
-			if (paradisHookAgentKindFromCommandLine(item.cmd) === agent) {
-				return true;
+		const children = new Map<number, IParadisHookProcessInfo[]>();
+		for (const info of snapshot.values()) {
+			if (info.ppid !== undefined) {
+				const list = children.get(info.ppid);
+				if (list !== undefined) { list.push(info); } else { children.set(info.ppid, [info]); }
 			}
-			stack.push(...(item.children ?? []));
 		}
-		return false;
+		// シェルそのもの（`exec codex` で置き換わる）から子孫まで
+		const stack = [snapshot.get(shellPid)!];
+		const seen = new Set<number>();
+		let multiplexer = false;
+		while (stack.length > 0) {
+			const info = stack.pop()!;
+			if (seen.has(info.pid)) {
+				continue;
+			}
+			seen.add(info.pid);
+			if (paradisHookAgentKindFromCommandLine(info.command) === agent) {
+				return 'yes';
+			}
+			multiplexer ||= paradisIsTerminalMultiplexerCommand(info.command);
+			stack.push(...(children.get(info.pid) ?? []));
+		}
+		return multiplexer ? 'legacy' : 'no';
 	}
 
-	/** ペインのシェルの子孫（テストで差し替える）。 */
-	protected listPaneProcesses(shellPid: number): Promise<ProcessItem | undefined> {
-		return listProcesses(shellPid);
+	private paneProcessInspector: ParadisDefaultHookProcessInspector | undefined;
+
+	/** ペインのシェルとその子孫を含むプロセス表（テストで差し替える）。 */
+	protected paneProcessSnapshot(shellPid: number): Promise<ReadonlyMap<number, IParadisHookProcessInfo> | undefined> {
+		this.paneProcessInspector ??= new ParadisDefaultHookProcessInspector();
+		return this.paneProcessInspector.snapshot({ pids: [shellPid], descendantsOf: shellPid });
 	}
 
 	/**

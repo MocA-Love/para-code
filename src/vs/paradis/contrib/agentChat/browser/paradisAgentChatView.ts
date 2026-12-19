@@ -811,7 +811,7 @@ export class ParadisAgentChatView extends Disposable {
 		this.notice.textContent = this.guide()?.notice ?? (!loaded
 			? localize('paradisAgentChat.loading', "会話を読み込んでいます…")
 			: this.session?.unavailable === 'ambiguous'
-				? localize('paradisAgentChat.ambiguous', "同じフォルダで複数のエージェントの会話が動いているため、このターミナルの会話を特定できません。このターミナルで発言すると表示されます。")
+				? localize('paradisAgentChat.ambiguous', "同じフォルダで複数のエージェントの会話が動いているため、このターミナルの会話を特定できません。")
 				: localize('paradisAgentChat.empty', "このターミナルのエージェントの会話が見つかりません。エージェントが会話を始めると、ここに表示されます。"));
 		this.notice.style.display = '';
 	}
