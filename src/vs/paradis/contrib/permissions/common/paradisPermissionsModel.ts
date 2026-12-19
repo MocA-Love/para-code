@@ -23,6 +23,7 @@ export const enum ParadisPermissionCategory {
 	Mac = 'macos',
 	AgentIde = 'agentide',
 	Cli = 'cli',
+	VoiceAgent = 'voiceagent',
 	Agent = 'agent',
 	Bots = 'bots',
 	ComputerUse = 'computeruse',
@@ -40,6 +41,7 @@ export const PARADIS_PERMISSION_CATEGORIES: readonly ParadisPermissionCategory[]
 	ParadisPermissionCategory.Mac,
 	ParadisPermissionCategory.AgentIde,
 	ParadisPermissionCategory.Cli,
+	ParadisPermissionCategory.VoiceAgent,
 	ParadisPermissionCategory.Agent,
 	ParadisPermissionCategory.Bots,
 	ParadisPermissionCategory.ComputerUse,
@@ -182,6 +184,8 @@ const KEY = {
 	copilotRemote: 'paradis.remote.copilotAgentHost',
 	dictation: 'dictation.enabled',
 	keepAlive: 'paradis.terminal.daemon.keepAliveOnClose',
+	voiceAgent: 'paradis.voiceAgent.enabled',
+	voiceAgentShare: 'paradis.voiceAgent.shareScreenText',
 } as const;
 
 /** 行が読み書きする設定キー（変更の通知を拾う範囲）。 */
@@ -647,6 +651,33 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 			cannot: () => localize('paradis.permissions.botWake.no', "一時停止中の Bot を起こすこと"),
 		},
 
+		// ---- 音声エージェント（試験中） ----
+		{
+			id: 'voiceAgent', category: ParadisPermissionCategory.VoiceAgent, kind: 'setting', experimental: true,
+			// allow-any-unicode-next-line
+			label: localize('paradis.permissions.voiceAgent', "音声エージェントを使う"),
+			control: { kind: 'switch', key: KEY.voiceAgent },
+			can: v => on(v, KEY.voiceAgent)
+				// allow-any-unicode-next-line
+				? localize('paradis.permissions.voiceAgent.on', "声でエージェントの状況を聞く。選んだ会社（ElevenLabs・Gemini・Anthropic・OpenAI）へ、あなたの API キーで声と文字を送ります")
+				// allow-any-unicode-next-line
+				: localize('paradis.permissions.voiceAgent.off', "使っていない（画面・ボタン・キーの設定を出さない）"),
+			// allow-any-unicode-next-line
+			cannot: v => on(v, KEY.voiceAgent) ? localize('paradis.permissions.voiceAgent.no', "マイクの許可が無いときに聞くこと、上限を超えて費用を使うこと") : undefined,
+			wide: v => on(v, KEY.voiceAgent),
+		},
+		{
+			id: 'voiceAgentShare', category: ParadisPermissionCategory.VoiceAgent, kind: 'setting', experimental: true,
+			// allow-any-unicode-next-line
+			label: localize('paradis.permissions.voiceAgentShare', "画面の文字を外部へ送る"),
+			control: { kind: 'switch', key: KEY.voiceAgentShare },
+			can: v => on(v, KEY.voiceAgentShare)
+				// allow-any-unicode-next-line
+				? localize('paradis.permissions.voiceAgentShare.on', "ターミナルを読んだ結果（エージェントの画面の文字）を、選んだ LLM の会社へ送る")
+				// allow-any-unicode-next-line
+				: localize('paradis.permissions.voiceAgentShare.off', "状態（作業中・許可待ちなど）とペインの名前だけを送る"),
+			wide: v => on(v, KEY.voiceAgent) && on(v, KEY.voiceAgentShare),
+		},
 		// ---- Computer Use ----
 		{
 			id: 'computerUse', category: ParadisPermissionCategory.ComputerUse, kind: 'setting',

@@ -36,6 +36,15 @@ const NOT_IN_DIALOG = new Map<string, string>([
 	['paradis.terminal.daemon.enabled', 'deprecated: superseded by paradis.terminal.daemon.reattachAcrossUpdates'],
 	// 「Rex 連携」の節が、ペアリングした端末ごとの表（見せる・見るだけ）として自前で描いている（paradisRexSettingsPanel.ts）
 	['paradis.rex.devices', 'drawn by the Rex section of the settings area as a per-device table'],
+	// 「音声エージェント」の節が、試験の機能がオンの間だけ自前で描いている（paradisVoiceAgentSettingsPanel.ts。作りと会社で選択肢と薄くする行が変わるため）
+	['paradis.voiceAgent.listening', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.llm.provider', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.llm.model', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.llm.effort', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.playbackRate', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.monthlyBudgetUsd', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.shareScreenText', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.maskSecretsInScreenText', 'drawn by the voice agent section while the experiment is on'],
 	// 設定エディタにも出さない (included: false) 内部向けの切り替え
 	['paradis.officeViewer.engine', 'internal (included: false)'],
 	['paradis.officeViewer.kernelShadow', 'internal diagnostics (included: false)'],

@@ -1,0 +1,71 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/* PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md. */
+
+/* 「設定 (Para Code)」の「音声エージェント」の節（paradisVoiceAgentSettingsPanel.ts）。行の形は設定の領域の psd-row のまま。 */
+
+.paradis-settings-area .paradis-voice-agent-settings.hidden {
+	display: none;
+}
+
+/* 選んだ作りでは使わない行（Gemini Live の間の文字の LLM、要らず未設定のキー） */
+.paradis-settings-area .paradis-voice-agent-settings .psd-row.paradis-voice-agent-dimmed .psd-row-main {
+	opacity: 0.6;
+}
+
+/* キーの欄と「確かめる」「消す」（または「保存」）を 1 つの塊として右端に置く */
+.paradis-settings-area .paradis-voice-agent-key-controls {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	width: 360px;
+}
+
+.paradis-settings-area .paradis-voice-agent-key-controls > .paradis-field {
+	flex: 1;
+	min-width: 0;
+}
+
+.paradis-settings-area .paradis-voice-agent-masked {
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-settings-area .paradis-voice-agent-masked > .codicon {
+	flex: none;
+	font-size: var(--vscode-codiconFontSize-compact);
+	color: var(--vscode-paradis-textFaint);
+}
+
+.paradis-settings-area .paradis-voice-agent-masked-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	letter-spacing: 1px;
+}
+
+.paradis-settings-area .paradis-voice-agent-key-controls > .paradis-field > .codicon {
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.paradis-settings-area .psd-row-warning.paradis-voice-agent-danger {
+	color: var(--vscode-paradis-danger);
+}
+
+.paradis-settings-area .psd-row > .paradis-field.paradis-voice-agent-budget {
+	flex: none;
+	width: 120px;
+}
+
+@container (max-width: 560px) {
+	.paradis-settings-area .psd-row:has(> .paradis-voice-agent-key-controls) > .psd-row-main {
+		flex-basis: 100%;
+	}
+
+	.paradis-settings-area .paradis-voice-agent-key-controls {
+		width: 100%;
+	}
+}
