@@ -246,3 +246,15 @@ export function paradisVoiceAgentReadMonthlyUsage(raw: string | undefined, now: 
 export function paradisVoiceAgentOverBudget(usage: IParadisVoiceAgentMonthlyUsage, budget: number): boolean {
 	return budget > 0 && usage.usd >= budget;
 }
+
+// ---------- 声の費用 ----------
+
+/** Scribe v3 Live の 1 時間あたり（米ドル）。音声会話の試作の調査資料の値（公式の料金表とは未照合）。 */
+export const PARADIS_VOICE_AGENT_SCRIBE_USD_PER_HOUR = 0.22;
+/** ElevenLabs v4 Turbo の 1,000 文字あたり（米ドル）。2026-10-05 に公式で確認した値。 */
+export const PARADIS_VOICE_AGENT_SPEECH_USD_PER_1K_CHARS = 0.04;
+
+/** 聞き取った秒数と読み上げた文字数から、声の費用（米ドル）を出す。 */
+export function paradisVoiceAgentVoiceCostUsd(listenSeconds: number, speechChars: number): number {
+	return listenSeconds / 3600 * PARADIS_VOICE_AGENT_SCRIBE_USD_PER_HOUR + speechChars / 1000 * PARADIS_VOICE_AGENT_SPEECH_USD_PER_1K_CHARS;
+}

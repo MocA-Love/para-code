@@ -131,6 +131,24 @@
 	background-color: var(--vscode-paradis-raised);
 }
 
+/* 声の会話の知らせ（発話を渡さなかった理由など）。会話ではないので吹き出しにしない */
+.paradis-voice-agent-message.note {
+	align-self: center;
+	max-width: 100%;
+	padding: 0;
+	border-color: transparent;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+	text-align: center;
+}
+
+/* 聞き取りの途中（確定するか消えるまで） */
+.paradis-voice-agent-message.user.interim {
+	border: 1px dashed var(--vscode-paradis-lineStrong);
+	background-color: transparent;
+	color: var(--vscode-paradis-textMuted);
+}
+
 .paradis-voice-agent-meta {
 	margin-top: calc(-1 * var(--vscode-spacing-size40));
 	font-size: var(--vscode-fontSize-label2);
@@ -176,6 +194,32 @@
 
 .monaco-workbench.monaco-enable-motion .paradis-voice-agent-status.thinking::before {
 	animation: paradis-status-pulse 1.6s ease-in-out infinite;
+}
+
+.paradis-voice-agent-status.listening::before {
+	background-color: var(--vscode-paradis-success);
+}
+
+.paradis-voice-agent-status.speaking::before {
+	background-color: var(--vscode-paradis-accent);
+}
+
+.monaco-workbench.monaco-enable-motion .paradis-voice-agent-status.speaking::before {
+	animation: paradis-status-pulse 1.6s ease-in-out infinite;
+}
+
+.paradis-voice-agent-mic.hidden {
+	display: none;
+}
+
+/* 声の会話中。押すと止まる */
+.paradis-voice-agent-mic.active {
+	color: var(--vscode-paradis-primaryForeground);
+	background-color: var(--vscode-paradis-primary);
+}
+
+.paradis-voice-agent-mic.active:hover {
+	background-color: var(--vscode-paradis-primaryHover);
 }
 
 .paradis-voice-agent-bar > .paradis-field.paradis-voice-agent-input {

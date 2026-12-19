@@ -25,6 +25,7 @@ import { paradisApplyAuxiliaryWindowTransparency, paradisIsAuxiliaryWindowTransp
 import { IParadisAuxiliaryWindowScopeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { PARADIS_VOICE_AGENT_ENABLED_SETTING } from '../common/paradisVoiceAgent.js';
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
+import { ParadisVoiceAgentVoiceController } from './paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentWindowView } from './paradisVoiceAgentWindowView.js';
 
 /** 「声」の窓の中にフォーカスがあるか（この窓でだけキーを横取りする）。 */
@@ -118,7 +119,8 @@ export class ParadisVoiceAgentWindowService extends Disposable implements IParad
 			const scopedInstantiationService = disposables.add(this.instantiationService.createChild(new ServiceCollection([IContextKeyService, scopedContextKeyService])));
 
 			const conversation = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentConversation, () => Date.now()));
-			const view = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentWindowView, auxiliaryWindow.container, conversation));
+			const voice = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentVoiceController, conversation));
+			const view = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentWindowView, auxiliaryWindow.container, conversation, voice));
 			disposables.add(auxiliaryWindow.onUnload(() => this.onWindowClosed(disposables, auxiliaryWindow.createState())));
 			disposables.add(auxiliaryWindow.onWillLayout(() => view.layout()));
 
