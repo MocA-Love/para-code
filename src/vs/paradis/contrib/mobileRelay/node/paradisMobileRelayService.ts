@@ -6,6 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { IParadisAgentHistorySource } from './paradisAgentHistoryToolProvider.js';
+import { paradisIsRexAgentToken } from '../../rexBridge/node/paradisRexAgentPanes.js';
 import type { ParadisAgentQuestionAnswer } from '../common/paradisAgentQuestionKeys.js';
 import { paradisAgentHookRemoteHostId } from '../../agentBrowser/common/paradisAgentHooks.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
@@ -1761,6 +1763,17 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 
 	async getAgentChatUnavailable(token: string): Promise<'ambiguous' | undefined> {
 		return paradisIsAgentChatToken(token) ? this.agentChat.getDesktopChatUnavailable(token) : undefined;
+	}
+
+	/**
+	 * 会話の履歴の道具（paradisAgentHistoryToolProvider.ts）へ渡す、読むだけの口。Rex のペインは含めない
+	 * （Rex のペインの会話は端末ごとの許可で見せているため）。チャネルには載せない（同じ shared process の中だけ）。
+	 */
+	agentHistorySource(): IParadisAgentHistorySource {
+		return {
+			tokens: () => this.agentChat.getConfirmedAgentPaneTokens().filter(token => paradisIsAgentChatToken(token) && !paradisIsRexAgentToken(token)),
+			chat: (token, cursor) => paradisIsAgentChatToken(token) && !paradisIsRexAgentToken(token) ? this.agentChat.getDesktopChat(token, cursor) : Promise.resolve(undefined),
+		};
 	}
 
 	async getAgentChat(token: string, cursor: IParadisAgentChatCursor | undefined): Promise<IParadisAgentChatView | undefined> {

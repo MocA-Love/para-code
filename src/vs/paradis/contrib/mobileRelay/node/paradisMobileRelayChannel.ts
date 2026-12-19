@@ -6,6 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { paradisRegisterMcpToolProvider } from '../../agentBrowser/common/paradisMcpToolProvider.js';
+import { ParadisAgentHistoryToolProvider } from './paradisAgentHistoryToolProvider.js';
 import { Event } from '../../../../base/common/event.js';
 import { IParadisMobileHumanAskSummary } from '../common/paradisMobileHumanAsks.js';
 import { IDisposable, DisposableStore } from '../../../../base/common/lifecycle.js';
@@ -64,6 +66,8 @@ export function registerParadisMobileRelay(server: IPCServer, userDataPath: stri
 		store.add(humanAskSummary.onDidChange(publish));
 		void publish();
 	}
+	// 会話の履歴を構造化して返す MCP の道具（`para agent sessions` / `history`）。会話の持ち主はこの中継なので、ここで登録する
+	store.add(paradisRegisterMcpToolProvider(new ParadisAgentHistoryToolProvider(service.agentHistorySource())));
 	server.registerChannel(PARADIS_MOBILE_RELAY_CHANNEL, ProxyChannel.fromService(service, store));
 	return store;
 }
