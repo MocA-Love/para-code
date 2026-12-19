@@ -125,6 +125,14 @@ function mainManifest(revision: number, windowIds: readonly number[]): unknown {
 	};
 }
 
+/**
+ * 接続元の照合を、ペインの属性どおりに通す（手元のペインは pane、接続先のペインは tunnel）。テストの要求には
+ * ソケットが無く、そのままでは照合が unverified になるため。
+ */
+function allowPaneCallers(service: object): void {
+	Reflect.set(service, '_classifyCaller', async (token: string) => Reflect.get(service, '_paneRemoteAuthorityOf').call(service, token) !== undefined ? 'tunnel' : 'pane');
+}
+
 function createFixture(): {
 	readonly service: ParadisAgentBrowserService;
 	readonly authority: ParadisBindingAuthority<string, object, IParadisExactBrowserViewDescriptor, ITestBinding>;
@@ -151,6 +159,8 @@ function createFixture(): {
 	const mainCalls: { command: string; args: readonly unknown[] }[] = [];
 	const backgroundThrottlingCoordinator = new ParadisExactViewBackgroundThrottlingCoordinator();
 	const service = Object.assign(Object.create(ParadisAgentBrowserService.prototype) as object, {
+		_lastCallerUnverifiedReason: new Map<string, string>(),
+		_callerUnverifiedCounts: new Map<string, number>(),
 		_bindings: bindings,
 		_agentTabGrants: new Map(),
 		_selectedTabs: new Map<string, string>(),
@@ -3002,6 +3012,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('suppresses a delayed preview result after its owner retires', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3035,6 +3046,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('genericizes renderer preview failures before returning them to MCP clients', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3384,6 +3396,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('tells the caller a preview was queued for a space that is not on screen', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3407,6 +3420,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('asks the caller to retry a preview requested during a space switch', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3428,6 +3442,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('does not ask the caller to retry a preview for a space that cannot be reached', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3450,6 +3465,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('service disposal aborts a delayed preview without waiting for IPC or mutating a response', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -4106,7 +4122,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		assert.strictEqual(Reflect.get(fixture.authority, 'connectionStates').size, 0);
 	});
 
-	test('a process inside another pane cannot read or operate a pane\'s tabs with its token through the embedded DevTools tools or the para-browser tools, and provider tools keep their own checks', async () => {
+	test('a process outside the pane it names (another pane, or one detached from any terminal) cannot read or operate that pane\'s tabs, notes or files with its token, while the pane itself and the SSH return tunnel can, and provider tools keep their own checks', async () => {
 		const fixture = createFixture();
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
@@ -4117,8 +4133,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 			listTools: () => [{ name: 'provider_tool', description: '', inputSchema: { type: 'object' } }],
 			callTool: async (_token: string, name: string) => { if (name !== 'provider_tool') { return undefined; } providerCalls.push(name); return { content: [{ type: 'text', text: 'ok' }] }; },
 		}]);
-		// 接続元がほかのペイン（Bot のペインなど）の中だと分かった／分からない
+		// 接続元の分類（pane / tunnel / unverified）と、unverified のときにほかのペインの中だと分かったか
+		let caller: 'pane' | 'tunnel' | 'unverified' = 'unverified';
 		let fromOtherPane = true;
+		Reflect.set(fixture.service, '_classifyCaller', async () => caller);
 		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => fromOtherPane);
 		Reflect.set(fixture.service, '_callDevtoolsTool', async (_lease: { token: string }, name: string) => {
 			forwarded.push(name);
@@ -4131,9 +4149,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 			request.emit('data', Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })));
 			request.emit('end');
 			await pending;
-			return response.body.includes('cannot read or operate another terminal') ? 'refused' : response.body.includes('"ok"') ? 'passed' : 'other';
+			return response.body.includes('cannot read or operate another terminal') ? 'other-pane'
+				: response.body.includes('Processes detached from the terminal') ? 'detached'
+					: response.body.includes('"ok"') ? 'passed' : 'other';
 		};
-		const stolen = {
+		const otherPane = {
 			evaluateScript: await call('evaluate_script', { function: '() => document.cookie' }),
 			takeSnapshot: await call('take_snapshot', {}),
 			getSharedPage: await call('get_shared_page', {}),
@@ -4141,18 +4161,87 @@ suite('ParadisAgentBrowser authority integration', () => {
 			providerTool: await call('provider_tool', {}),
 		};
 		fromOtherPane = false;
+		const detached = {
+			takeSnapshot: await call('take_snapshot', {}),
+			listBrowserTabs: await call('list_browser_tabs', {}),
+			readSpaceNote: await call('read_space_note', { space: 'x' }),
+			previewFile: await call('preview_file', { path: '/tmp/x' }),
+			listViewports: await call('list_viewports', {}) === 'detached' ? 'refused' : 'not refused',
+		};
+		caller = 'pane';
 		const own = { takeSnapshot: await call('take_snapshot', {}) };
-		assert.deepStrictEqual({ stolen, own, forwarded, providerCalls }, {
-			stolen: { evaluateScript: 'refused', takeSnapshot: 'refused', getSharedPage: 'refused', getCdpEndpoint: 'refused', providerTool: 'passed' },
+		caller = 'tunnel';
+		const tunnel = { takeSnapshot: await call('take_snapshot', {}) };
+		assert.deepStrictEqual({ otherPane, detached, own, tunnel, forwarded, providerCalls }, {
+			otherPane: { evaluateScript: 'other-pane', takeSnapshot: 'other-pane', getSharedPage: 'other-pane', getCdpEndpoint: 'other-pane', providerTool: 'passed' },
+			detached: { takeSnapshot: 'detached', listBrowserTabs: 'detached', readSpaceNote: 'detached', previewFile: 'detached', listViewports: 'not refused' },
 			own: { takeSnapshot: 'passed' },
-			forwarded: ['take_snapshot'],
+			tunnel: { takeSnapshot: 'passed' },
+			forwarded: ['take_snapshot', 'take_snapshot'],
 			providerCalls: ['provider_tool'],
 		});
 		fixture.service.dispose();
 	});
 
+	test('the CDP gateway lets in the pane itself, the SSH return tunnel and Para Code\'s own chrome-devtools-mcp child for that key, and refuses a detached process, a child of another key and a failed check', async () => {
+		const fixture = createFixture();
+		const port = 47286;
+		Reflect.set(fixture.service, '_port', port);
+		// キー victim|t1 の子は PID 700、キー other|t2 の子は PID 800
+		const children = new Map([['victim|t1', 700], ['other|t2', 800]]);
+		Object.assign(Reflect.get(fixture.service, '_devtoolsProxy'), { childPidFor: (key: string) => children.get(key) });
+		// 接続の相手の祖先（接続の相手の PID → 祖先の PID の並び）。probe が失敗するときは投げる
+		let peerChain: readonly number[] = [];
+		let probeFails = false;
+		Reflect.set(fixture.service, '_classifyPeer', async (_remotePort: number, _serverPort: number, _ownPid: number, expectation: { ancestorPids?: readonly number[] }) => {
+			if (probeFails) {
+				throw new Error('probe failed');
+			}
+			return peerChain.some(pid => expectation.ancestorPids?.includes(pid)) ? 'descendant' : 'unknown';
+		});
+		let caller: 'pane' | 'tunnel' | 'unverified' = 'unverified';
+		Reflect.set(fixture.service, '_classifyCaller', async () => caller);
+		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => false);
+		const verify = (key: string) => Reflect.get(fixture.service, '_verifyCdpIngressPeer').call(fixture.service, key, { remotePort: 50000, localPort: port }) as Promise<boolean>;
+		peerChain = [900, 1];
+		const detached = await verify('victim|t1');
+		peerChain = [700, 50];
+		const ownChild = await verify('victim|t1');
+		peerChain = [800, 50];
+		const otherKeysChild = await verify('victim|t1');
+		peerChain = [700, 50];
+		probeFails = true;
+		const failedCheck = await verify('victim|t1');
+		probeFails = false;
+		peerChain = [];
+		caller = 'pane';
+		const own = await verify('victim|t1');
+		caller = 'tunnel';
+		const tunnel = await verify('victim');
+		assert.deepStrictEqual({ detached, ownChild, otherKeysChild, failedCheck, own, tunnel }, { detached: false, ownChild: true, otherKeysChild: false, failedCheck: false, own: true, tunnel: true });
+		fixture.service.dispose();
+	});
+
+	test('the refusal of the remaining browser tools says to retry when the pane is not registered yet or the check could not finish, and names a detached process otherwise', async () => {
+		const fixture = createFixture();
+		const message = (token: string) => Reflect.get(fixture.service, '_paneToolsRefusalMessage').call(fixture.service, token, undefined, undefined) as Promise<string>;
+		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => false);
+		const note = (token: string, reason: string) => Reflect.get(fixture.service, '_noteCallerUnverified').call(fixture.service, token, reason, 1);
+		note('a', 'pane-not-registered');
+		note('b', 'probe-failed');
+		note('c', 'not-expected');
+		const kinds = {
+			notRegistered: (await message('a')).includes('has not registered this terminal pane yet'),
+			probeFailed: (await message('b')).includes('could not finish checking'),
+			detached: (await message('c')).includes('Processes detached from the terminal'),
+		};
+		assert.deepStrictEqual(kinds, { notRegistered: true, probeFailed: true, detached: true });
+		fixture.service.dispose();
+	});
+
 	test('local file arguments of the embedded DevTools tools are refused for a remote pane before reaching the bridge (upload_file reads the remote machine through the owning window instead), and forwarded for a local pane', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
@@ -4199,6 +4288,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('preview_file accepts filePath and reaches the window of a remote pane whose shell PID is not known yet', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
@@ -4297,6 +4387,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('preview_file from a remote pane asks the window to open the path on that remote machine', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
