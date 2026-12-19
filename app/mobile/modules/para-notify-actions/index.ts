@@ -11,6 +11,8 @@ export interface ParaNotifyActionsNative {
 	/** 実行時間を頼む（持っていれば期限を延ばす。上限は約 28 秒）。 */
 	beginHold(timeoutMs: number): void;
 	endHold(): void;
+	/** 今の実行時間を頼んだ時刻（UNIX 時刻のミリ秒）。持っていなければ null。JS の締め切りはここから数える。 */
+	heldSince(): number | null;
 }
 
 /** このモジュールを含まない古いバイナリと Android では `null`（裏で止められるかもしれないまま送る）。 */

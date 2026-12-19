@@ -234,19 +234,21 @@ function RootLayout() {
 				switchedForPendingRef.current = undefined;
 				pendingWaitSinceRef.current = undefined;
 			}
+			const plan = response.notification.request.content.categoryIdentifier === PLAN_APPROVAL_CATEGORY;
+			// 通知に PC が無ければ、見ている PC（止まっていたアプリでは、準備ができた後に決まる。notificationActionRunner.ts）。
+			// どのエージェントの通知か分からない許可・拒否は、黙って消えないように結果の通知で知らせる（同じ所で扱う）。
 			const pcId = link?.pcId ?? useAppStore.getState().activePcId;
-			if (action !== undefined && link?.terminalKey !== undefined && pcId !== undefined) {
+			if (action !== undefined) {
 				const interactionId = readNotificationInteractionId(response.notification.request);
 				const notifyId = readNotificationId(response.notification.request);
-				const plan = response.notification.request.content.categoryIdentifier === PLAN_APPROVAL_CATEGORY;
 				queueNotificationAction(`${response.notification.request.identifier}\n${response.actionIdentifier}`, {
-					pcId, terminalKey: link.terminalKey, request: action,
+					pcId, terminalKey: link?.terminalKey, request: action,
 					at: Number.isFinite(response.notification.date) ? trayDateMs(response.notification.date) : Date.now(),
 					queuedAt: Date.now(),
 					...(interactionId !== undefined ? { interactionId } : {}),
 					...(notifyId !== undefined ? { notifyId } : {}),
 					...(plan ? { plan: true as const } : {}),
-					...(link.ws !== undefined ? { ws: link.ws } : {}),
+					...(link?.ws !== undefined ? { ws: link.ws } : {}),
 				});
 			}
 			// バナー・ロック画面の通知のタップで開いた完了・エラーは、ほかの端末からも消す（Q241 A）。許可・質問は回答で消える。

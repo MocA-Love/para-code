@@ -17,6 +17,14 @@ final class ParaNotifyBackgroundHold {
 
 	private var task: UIBackgroundTaskIdentifier = .invalid
 	private var timeoutWork: DispatchWorkItem?
+	/// 今の実行時間を頼んだ時刻（UNIX 時刻のミリ秒）。iOS の持ち時間はここから数えるので、JS の締め切りもここから数える。
+	/// JS のスレッドからも読むので、鍵をかけて読み書きする。
+	private var startedAtMsValue: Double?
+	private let startedAtLock = NSLock()
+	var startedAtMs: Double? {
+		get { startedAtLock.lock(); defer { startedAtLock.unlock() }; return startedAtMsValue }
+		set { startedAtLock.lock(); startedAtMsValue = newValue; startedAtLock.unlock() }
+	}
 
 	/// 実行時間を頼む（持っていれば期限だけ延ばす）。
 	func begin(timeout: TimeInterval = holdTimeout) {
@@ -24,6 +32,9 @@ final class ParaNotifyBackgroundHold {
 			if self.task == .invalid {
 				self.task = UIApplication.shared.beginBackgroundTask(withName: "para.notify-action") { [weak self] in
 					self?.end()
+				}
+				if self.task != .invalid {
+					self.startedAtMs = Date().timeIntervalSince1970 * 1000
 				}
 			}
 			self.timeoutWork?.cancel()
@@ -42,6 +53,7 @@ final class ParaNotifyBackgroundHold {
 				UIApplication.shared.endBackgroundTask(self.task)
 				self.task = .invalid
 			}
+			self.startedAtMs = nil
 		}
 	}
 
@@ -88,6 +100,11 @@ public class ParaNotifyActionsModule: Module {
 
 		Function("endHold") {
 			ParaNotifyBackgroundHold.shared.end()
+		}
+
+		/// 今の実行時間を頼んだ時刻（UNIX 時刻のミリ秒）。持っていなければ null。
+		Function("heldSince") { () -> Double? in
+			ParaNotifyBackgroundHold.shared.startedAtMs
 		}
 	}
 }

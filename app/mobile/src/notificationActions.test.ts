@@ -1,7 +1,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { describe, expect, test } from 'vitest';
-import { NOTIFICATION_ACTION_MAX_AGE_MS, NOTIFICATION_ACTION_MAX_WAIT_MS, NOTIFY_CATEGORIES, isBackgroundNotificationAction, notificationActionOutcomeText, notificationActionReadiness, notifyCategoryIdentifier, planNotificationActionSend, readNotificationAction, type PendingNotificationAction } from './notificationActions.js';
+import { NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS, NOTIFICATION_ACTION_MAX_AGE_MS, notificationActionBackgroundDeadline, NOTIFICATION_ACTION_MAX_WAIT_MS, NOTIFY_CATEGORIES, isBackgroundNotificationAction, notificationActionOutcomeText, notificationActionReadiness, notifyCategoryIdentifier, planNotificationActionSend, readNotificationAction, type PendingNotificationAction } from './notificationActions.js';
 
 const approve: PendingNotificationAction = { pcId: 'pc-a', terminalKey: 't1', request: { kind: 'approve' }, interactionId: 'toolu_1', at: 1000, queuedAt: 1000 };
 
@@ -33,6 +33,16 @@ describe('notification actions', () => {
 			notifyCategoryIdentifier('done'), notifyCategoryIdentifier(undefined), notifyCategoryIdentifier('bogus'),
 		]).toEqual(['para.approval', 'para.approval.open', 'para.approval.open', 'para.approval.plan', 'para.approval.open', 'para.approval', 'para.done', undefined, undefined]);
 		expect([{ kind: 'approve' as const }, { kind: 'deny' as const }, { kind: 'reply' as const, text: 'x' }].map(isBackgroundNotificationAction)).toEqual([true, true, false]);
+	});
+
+	test('裏で送る締め切りは、ネイティブが実行時間を頼んだ時刻から数える（分からなければ今から）', () => {
+		const budget = NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS;
+		expect([
+			notificationActionBackgroundDeadline(10_000, undefined),
+			notificationActionBackgroundDeadline(10_000, 4_000),
+			// 未来の時刻は信用しない（時計のずれ）
+			notificationActionBackgroundDeadline(10_000, 12_000),
+		]).toEqual([10_000 + budget, 4_000 + budget, 10_000 + budget]);
 	});
 
 	test('裏で送った結果の文（送れた・もう答え済み・届かない）', () => {

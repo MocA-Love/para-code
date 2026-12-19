@@ -140,6 +140,15 @@ export interface PendingNotificationAction {
  * 過ぎると止められて結果の通知も出せないため、少し手前で打ち切って「届かない」を知らせる。
  */
 export const NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS = 25_000;
+/**
+ * 裏で送るボタンの締め切り。iOS の持ち時間はネイティブが実行時間を頼んだ時刻（`heldSince`）から数えるので、
+ * 分かればそこから、分からなければ（古いバイナリ・前面）今から数える。
+ */
+export function notificationActionBackgroundDeadline(now: number, heldSince: number | undefined): number {
+	const fromNow = now + NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS;
+	return heldSince !== undefined && heldSince <= now ? Math.min(fromNow, heldSince + NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS) : fromNow;
+}
+
 /** 預かってからこれを過ぎたら送らない（Face ID に手間取った・PC につながらない）。 */
 export const NOTIFICATION_ACTION_MAX_WAIT_MS = 60_000;
 /** 届いてからこれを過ぎた通知のボタンは送らない（起動時に取り出した古い応答で送らないため。バナーの上限と同じ 30 分）。 */

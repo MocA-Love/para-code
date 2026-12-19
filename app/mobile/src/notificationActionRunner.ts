@@ -18,13 +18,13 @@
 
 import { useEffect, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
-import { holdConnectionForNotificationAction, useAppStore } from './appState.js';
+import { holdConnectionForNotificationAction, notificationActionPc, useAppStore, type NotificationActionPc } from './appState.js';
 import { agentSendIds } from './agentSendIds.js';
 import { useAppLocked } from './appLock.js';
 import { appLastUnlockedAt, isAppLockedNow, requestAppReauthentication } from './appLockState.js';
-import { isLive, useAgentSendLive } from './agentSendQueue.js';
+import { useAgentSendLive } from './agentSendQueue.js';
 import {
-	NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS, NOTIFICATION_ACTION_MAX_AGE_MS, isBackgroundNotificationAction, notificationActionOutcomeText,
+	NOTIFICATION_ACTION_MAX_AGE_MS, isBackgroundNotificationAction, notificationActionBackgroundDeadline, notificationActionOutcomeText,
 	notificationActionReadiness, planNotificationActionSend, type NotificationActionOutcome, type PendingNotificationAction,
 } from './notificationActions.js';
 import type { AgentMessageSendResult } from './store.js';
@@ -54,9 +54,10 @@ function kick(): void {
 
 /**
  * ボタンの操作を預ける。`key` は通知とボタンの組（同じ応答が起動時の取り出しとリスナーの両方から来ても、
- * 一度しか送らない）。後から押したものが前のものを置き換える（待っているのは 1 件だけ）。
+ * 一度しか送らない）。許可・拒否はすぐ裏で送る。返信は後から押したものが前のものを置き換える（待っているのは 1 件だけ）。
+ * 通知に PC が無ければ、許可・拒否はアプリの準備ができた後に見ている PC へ送り、返信は見ている PC へ送る。
  */
-export function queueNotificationAction(key: string, next: PendingNotificationAction): void {
+export function queueNotificationAction(key: string, received: Omit<BackgroundNotificationAction, 'terminalKey'> & { readonly terminalKey: string | undefined }): void {
 	if (handledKeys.includes(key)) {
 		return;
 	}
@@ -64,10 +65,24 @@ export function queueNotificationAction(key: string, next: PendingNotificationAc
 	if (handledKeys.length > HANDLED_LIMIT) {
 		handledKeys.shift();
 	}
-	if (isBackgroundNotificationAction(next.request)) {
-		void runBackgroundNotificationAction(next);
+	const terminalKey = received.terminalKey;
+	if (terminalKey === undefined) {
+		// どのエージェントの通知か分からない。許可・拒否は画面が出ないので、黙って消えないように知らせる
+		if (isBackgroundNotificationAction(received.request)) {
+			report({ ...received, pcId: received.pcId ?? '', terminalKey: '' }, { kind: 'failed', message: 'どのエージェントの通知か分かりませんでした。アプリで確かめてください' });
+		}
 		return;
 	}
+	const raw: BackgroundNotificationAction = { ...received, terminalKey };
+	if (isBackgroundNotificationAction(raw.request)) {
+		void runBackgroundNotificationAction(raw);
+		return;
+	}
+	const pcId = raw.pcId ?? useAppStore.getState().activePcId;
+	if (pcId === undefined) {
+		return;
+	}
+	const next: PendingNotificationAction = { ...raw, pcId };
 	// 返信の id はボタンを押した 1 回につき 1 つ（ロックの解除待ちで送り直しても同じ id）
 	replacePending(next.request.kind === 'reply' && next.sendId === undefined
 		? { ...next, sendId: agentSendIds.idFor(next.terminalKey, next.request.text) }
@@ -126,12 +141,29 @@ async function sendReply(action: PendingNotificationAction, text: string): Promi
 	return result;
 }
 
-async function run(action: PendingNotificationAction, budgetDeadline?: number): Promise<void> {
-	const app = useAppStore.getState();
+/**
+ * 答えを送る先。前面の返信は「いま見ている PC」（{@link activePcTarget}）、裏の許可・拒否は通知の PC
+ * （`notificationActionPc`。見ている PC を変えない）。
+ */
+type ActionTarget = Pick<NotificationActionPc, 'chat' | 'attachAgent' | 'detachAgent' | 'refreshAgent' | 'answerAgentApproval' | 'markNotificationSeen'>;
+
+function activePcTarget(pcId: string): ActionTarget {
+	const store = () => useAppStore.getState();
+	return {
+		chat: terminalKey => store().agentChats.get(terminalKey),
+		attachAgent: terminalKey => store().attachAgent(terminalKey),
+		detachAgent: terminalKey => store().detachAgent(terminalKey),
+		refreshAgent: terminalKey => store().refreshAgent(terminalKey),
+		answerAgentApproval: (terminalKey, interactionId, choice) => store().answerAgentApproval(terminalKey, interactionId, choice),
+		markNotificationSeen: notifyId => store().markNotificationSeen(pcId, notifyId),
+	};
+}
+
+async function run(action: PendingNotificationAction, target: ActionTarget, budgetDeadline?: number): Promise<void> {
 	const since = Date.now();
-	app.attachAgent(action.terminalKey);
+	target.attachAgent(action.terminalKey);
 	try {
-		const decide = () => planNotificationActionSend(action, useAppStore.getState().agentChats.get(action.terminalKey), since);
+		const decide = () => planNotificationActionSend(action, target.chat(action.terminalKey), since);
 		const deadline = Math.min(since + CHAT_READY_TIMEOUT_MS, budgetDeadline ?? Number.POSITIVE_INFINITY);
 		let refreshed = false;
 		let decision = decide();
@@ -139,7 +171,7 @@ async function run(action: PendingNotificationAction, budgetDeadline?: number): 
 			// 既に開いていた会話は attach し直しても何も届かないので、少し待っても来なければ取り直しを頼む。
 			if (!refreshed && Date.now() - since > CHAT_REFRESH_AFTER_MS) {
 				refreshed = true;
-				useAppStore.getState().refreshAgent(action.terminalKey);
+				target.refreshAgent(action.terminalKey);
 			}
 			await new Promise<void>(resolve => setTimeout(resolve, 200));
 			decision = decide();
@@ -162,9 +194,8 @@ async function run(action: PendingNotificationAction, budgetDeadline?: number): 
 			}
 			return;
 		}
-		const store = useAppStore.getState();
 		const sending = decision.kind === 'approval'
-			? store.answerAgentApproval(action.terminalKey, decision.interactionId, decision.choice)
+			? target.answerAgentApproval(action.terminalKey, decision.interactionId, decision.choice)
 			: sendReply(action, decision.text);
 		const result = budgetDeadline === undefined ? await sending : await withDeadline(sending, budgetDeadline);
 		if (result === undefined) {
@@ -174,7 +205,7 @@ async function run(action: PendingNotificationAction, budgetDeadline?: number): 
 		if (result.status === 'accepted') {
 			// 答えられた通知は、ほかの端末からも消す（Q241 A。PC も回答の成立で片付けるが、hook の無い経路でも消えるように）
 			if (action.notifyId !== undefined) {
-				useAppStore.getState().markNotificationSeen(action.pcId, action.notifyId);
+				target.markNotificationSeen(action.notifyId);
 			}
 			if (action.request.kind === 'reply') {
 				showResult(true, '返信を送りました');
@@ -183,14 +214,12 @@ async function run(action: PendingNotificationAction, budgetDeadline?: number): 
 			}
 			return;
 		}
-		fail(action, result.message ?? '送れませんでした', result.status === 'rejected' && result.code === STALE_INTERACTION_CODE);
+		// PC の断りは「答え済み」とは限らない（PC で答えてほしい・今は送れない、も同じ code で来る）ので、届かなかった扱いにする
+		fail(action, result.message ?? '送れませんでした');
 	} finally {
-		app.detachAgent(action.terminalKey);
+		target.detachAgent(action.terminalKey);
 	}
 }
-
-/** PC が「その確認はもう終わっている」と断るときの code（PC の stale-interaction）。 */
-const STALE_INTERACTION_CODE = 'stale-interaction';
 
 /** `promise` が `deadline` までに決まらなければ undefined。 */
 async function withDeadline<T>(promise: Promise<T>, deadline: number): Promise<T | undefined> {
@@ -214,61 +243,71 @@ async function waitUntil(ready: () => boolean, deadline: number): Promise<boolea
 	return true;
 }
 
-/** 裏で送っている許可・拒否（同じ PC へは 1 件ずつ送る）。 */
-let backgroundChain: Promise<void> = Promise.resolve();
+/** PC ごとの、裏で送っている許可・拒否（同じ PC へは 1 件ずつ送る。ほかの PC へは並べて送る）。 */
+const backgroundChains = new Map<string, Promise<void>>();
+/** 裏で送っている件数（0 になったら iOS の実行時間を手放す）。 */
+let backgroundRunning = 0;
+
+/** 裏で送るボタンの操作（`pcId` は通知に無ければ、アプリの準備ができた後に見ている PC を使う）。 */
+export type BackgroundNotificationAction = Omit<PendingNotificationAction, 'pcId'> & { readonly pcId: string | undefined };
 
 /**
  * 許可・拒否のボタンを、アプリを前面に出さずに送る（冒頭のコメント）。iOS が裏で動かしてくれる時間（ネイティブが
- * ボタンを受けた時点で頼んでいる）の中で終わらせ、終わったら手放す。
+ * ボタンを受けた時点で頼んでいる）の中で終わらせ、終わったら手放す。締め切りはネイティブが頼んだ時刻から数える
+ * （止まっていたアプリが起こされたときは、JS が動き出すまでに数秒使っている）。
  */
-export function runBackgroundNotificationAction(action: PendingNotificationAction): Promise<void> {
-	const deadline = Date.now() + NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS;
-	paraNotifyActionsModule?.beginHold(NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS + 2_000);
-	const task = backgroundChain.then(() => sendInBackground(action, deadline))
-		.catch(error => fail(action, error instanceof Error ? error.message : '送れませんでした'));
-	backgroundChain = task;
-	void task.finally(() => {
-		if (backgroundChain === task) {
+export function runBackgroundNotificationAction(action: BackgroundNotificationAction): Promise<void> {
+	const deadline = notificationActionBackgroundDeadline(Date.now(), paraNotifyActionsModule?.heldSince() ?? undefined);
+	paraNotifyActionsModule?.beginHold(Math.max(1_000, deadline - Date.now() + 2_000));
+	backgroundRunning++;
+	const key = action.pcId ?? '';
+	const task = (backgroundChains.get(key) ?? Promise.resolve())
+		.then(() => sendInBackground(action, deadline))
+		.catch(error => fail(withPc(action), error instanceof Error ? error.message : '送れませんでした'));
+	backgroundChains.set(key, task);
+	return task.finally(() => {
+		if (backgroundChains.get(key) === task) {
+			backgroundChains.delete(key);
+		}
+		backgroundRunning--;
+		if (backgroundRunning === 0) {
 			paraNotifyActionsModule?.endHold();
 		}
 	});
-	return task;
 }
 
-async function sendInBackground(action: PendingNotificationAction, deadline: number): Promise<void> {
-	if (Date.now() - action.at > NOTIFICATION_ACTION_MAX_AGE_MS) {
-		fail(action, '通知が古いため送っていません');
+/** 結果の知らせのために PC を埋める（分からなければ空。結果の通知を押したときの遷移に使うだけ）。 */
+function withPc(action: BackgroundNotificationAction): PendingNotificationAction {
+	return { ...action, pcId: action.pcId ?? useAppStore.getState().activePcId ?? '' };
+}
+
+async function sendInBackground(raw: BackgroundNotificationAction, deadline: number): Promise<void> {
+	if (Date.now() - raw.at > NOTIFICATION_ACTION_MAX_AGE_MS) {
+		fail(withPc(raw), '通知が古いため送っていません');
 		return;
 	}
 	// 止まっていたアプリが起こされたときは、PC の台帳を読み終えるまで待つ
 	if (!await waitUntil(() => useAppStore.getState().ready, deadline)) {
-		fail(action, 'アプリの準備が間に合いませんでした');
+		fail(withPc(raw), 'アプリの準備が間に合いませんでした');
 		return;
 	}
-	const app = useAppStore.getState();
-	if (!app.pcs.some(pc => pc.id === action.pcId)) {
-		fail(action, 'ペアリングしていない PC の通知です');
+	const action = withPc(raw);
+	const pc = action.pcId.length > 0 ? notificationActionPc(action.pcId) : undefined;
+	if (pc === undefined) {
+		fail(action, 'どの PC の通知か分かりませんでした');
 		return;
 	}
-	if (app.manualOffline) {
+	if (useAppStore.getState().manualOffline) {
 		fail(action, 'オフラインにしているため送っていません');
 		return;
 	}
-	// 答えは「いま見ている PC」へ送るので、通知の PC を選ぶ（前面で通知を押したときと同じ）
-	if (app.activePcId !== action.pcId) {
-		app.switchPc(action.pcId);
-	}
 	const release = holdConnectionForNotificationAction(action.pcId);
 	try {
-		const live = await waitUntil(() => {
-			const state = useAppStore.getState();
-			return state.activePcId === action.pcId && isLive(state);
-		}, deadline);
-		if (!live) {
+		if (!await waitUntil(() => pc.live(), deadline)) {
 			fail(action, 'PC につながりませんでした');
 			return;
 		}
-		await run(action, deadline);
+		await run(action, pc, deadline);
 	} finally {
 		release();
 	}
@@ -308,7 +347,7 @@ export function NotificationActionRunner(): null {
 		}
 		pending = undefined;
 		running = true;
-		void run(current)
+		void run(current, activePcTarget(current.pcId))
 			.catch(error => fail(current, error instanceof Error ? error.message : '送れませんでした'))
 			.finally(() => {
 				running = false;
