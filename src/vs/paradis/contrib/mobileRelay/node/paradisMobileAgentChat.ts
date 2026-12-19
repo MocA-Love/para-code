@@ -2065,6 +2065,11 @@ interface ITailerDelegate {
 	 * interactionId）。PostToolUse を取りこぼしても、記録の答えで通知を片付けるため。
 	 */
 	onLiveQuestionsAnswered?(groups: readonly string[]): void;
+	/**
+	 * 承認が決着した（列から外れた・答え終えた印が付いた）。ID は承認の interactionId で、その許可の通知を片付けるため。
+	 * ターミナルで拒否したとき（hook が来ず、記録の結果だけで外れる）と、合成 ID の承認でも届く。
+	 */
+	onApprovalsSettled?(interactionIds: readonly string[]): void;
 	/** ライブ追記でターン終了（task_complete / error / turn_aborted）を検出した。 */
 	/**
 	 * `startedAfter`: 同じ読み込みの中で、このターンの終わりより後に次のターンが始まっている（時系列で後ろの turnStart）。
@@ -3348,14 +3353,21 @@ class TranscriptTailer {
 
 	/** 承認を列から外す（該当が無ければ何もしない）。外したら true。 */
 	private removeApprovals(predicate: (entry: IParadisApprovalEntry) => boolean): boolean {
-		let removed = false;
+		let removedAny = false;
+		const settled: string[] = [];
 		for (let index = this.approvalQueue.length - 1; index >= 0; index--) {
 			if (predicate(this.approvalQueue[index])) {
-				this.noteHeldApprovalsSettled(this.approvalQueue.splice(index, 1));
-				removed = true;
+				const removed = this.approvalQueue.splice(index, 1);
+				this.noteHeldApprovalsSettled(removed);
+				// 答え終えた印の付いたものも知らせる（画面からの推測の印では知らせていない。台帳は片付け済みの通知を二度は片付けない）
+				settled.push(...removed.map(entry => entry.interaction.id));
+				removedAny = true;
 			}
 		}
-		return removed;
+		if (settled.length > 0) {
+			this.delegate.onApprovalsSettled?.(settled);
+		}
+		return removedAny;
 	}
 
 	/** 出すのを待っていた承認が、出す前に列から外れた（決着した）最後の時刻。 */
@@ -3478,9 +3490,8 @@ class TranscriptTailer {
 				? this.removeApprovals(() => true)
 				: toolUseId !== undefined && this.removeApprovals(entry => entry.interaction.id === toolUseId);
 			if (!removed && force && this.approvalQueue.length > 0) {
-				const popped = this.approvalQueue.pop();
-				this.noteHeldApprovalsSettled(popped !== undefined ? [popped] : []);
-				removed = true;
+				const last = this.approvalQueue[this.approvalQueue.length - 1];
+				removed = this.removeApprovals(entry => entry === last);
 			}
 			if (!removed) {
 				return;
@@ -3631,18 +3642,25 @@ class TranscriptTailer {
 	 * ペインが許可待ちのままになる。印を付け終えたら解ける（キューの他の処理の後）。
 	 */
 	markApprovalsSeenAnswered(interactionIds: readonly string[]): Promise<void> {
-		return this.markApprovalsAnswered(entry => interactionIds.includes(entry.interaction.id));
+		// 画面からの推測なので、通知は片付けない（見誤ると、まだ待っている許可の通知が消える）。ツールの完了・記録の結果で
+		// 列から外れたときに片付ける
+		return this.markApprovalsAnswered(entry => interactionIds.includes(entry.interaction.id), false);
 	}
 
-	private markApprovalsAnswered(predicate: (entry: IParadisApprovalEntry) => boolean): Promise<void> {
+	private markApprovalsAnswered(predicate: (entry: IParadisApprovalEntry) => boolean, settleNotifications = true): Promise<void> {
 		return this.enqueue(async () => {
 			let changed = false;
+			const answeredIds: string[] = [];
 			for (let index = 0; index < this.approvalQueue.length; index++) {
 				const entry = this.approvalQueue[index];
 				if (!entry.answered && predicate(entry)) {
 					this.approvalQueue[index] = { ...entry, answered: true, key: `answered:${entry.key}:${index}:${Date.now()}` };
+					answeredIds.push(entry.interaction.id);
 					changed = true;
 				}
+			}
+			if (settleNotifications && answeredIds.length > 0) {
+				this.delegate.onApprovalsSettled?.(answeredIds);
 			}
 			if (changed) {
 				this.notifyInteractionChanged();
@@ -4391,9 +4409,12 @@ export class ParadisMobileAgentChat extends Disposable {
 	private readonly _onDidAnswerAsyncQuestions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
 	/** Codex の非同期の質問の呼び出しが台帳から離れた（全部答えた・答えずに消えた。その質問の通知を片付けるため）。 */
 	readonly onDidAnswerAsyncQuestions = this._onDidAnswerAsyncQuestions.event;
-	private readonly _onDidSettleLiveQuestions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
-	/** hook で注入した質問の答えが決まった（PostToolUse・記録の答え）。ID は群キーで、その質問の通知を片付けるため。 */
-	readonly onDidSettleLiveQuestions = this._onDidSettleLiveQuestions.event;
+	private readonly _onDidSettleInteractions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
+	/**
+	 * 許可・質問の決着（承認が列から外れた・答え終えた、hook で注入した質問の答えが PostToolUse・記録で決まった）。
+	 * ID は通知の interactionId（承認の ID・質問の群キー）で、その通知を片付けるため。
+	 */
+	readonly onDidSettleInteractions = this._onDidSettleInteractions.event;
 	/** 最後に送った非同期の質問の一覧の印（epoch・台帳の版。変わったときだけ delta に載せる）。 */
 	private readonly asyncQuestionsSent = new Map<string, string>();
 	/** チームのファイルを読み直す予約（ペインごと）。 */
@@ -11631,7 +11652,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				void settledTailer.afterQueue(() => {
 					const settledGroup = settledTailer.liveQuestionGroupForHook(settledToolUseId);
 					if (settledGroup !== undefined) {
-						this._onDidSettleLiveQuestions.fire({ token: event.token, interactionIds: [settledGroup] });
+						this._onDidSettleInteractions.fire({ token: event.token, interactionIds: [settledGroup] });
 					}
 				});
 			}
@@ -11808,7 +11829,9 @@ export class ParadisMobileAgentChat extends Disposable {
 				// エディタのターミナル右上の使用率（Codex の token_count はメッセージを伴わないので、onDelta だけでは知らせが出ない）
 				this.scheduleDesktopInsightCheck();
 			},
-			onLiveQuestionsAnswered: groups => this._onDidSettleLiveQuestions.fire({ token, interactionIds: groups }),
+			onLiveQuestionsAnswered: groups => this._onDidSettleInteractions.fire({ token, interactionIds: groups }),
+			// 許可の通知も同じ口で片付ける（台帳は ID の完全一致だけを見るので、許可と質問を区別しなくてよい）
+			onApprovalsSettled: interactionIds => this._onDidSettleInteractions.fire({ token, interactionIds }),
 			onAsyncQuestions: (added, settledCalls) => {
 				this.pushAsyncQuestionsIfChanged(token);
 				this.scheduleDesktopInsightCheck();

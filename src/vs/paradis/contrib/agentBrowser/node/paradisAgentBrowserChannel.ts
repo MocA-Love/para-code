@@ -139,7 +139,7 @@ export class ParadisAgentBrowserChannel implements IServerChannel<string> {
 			}
 			case 'notifyTerminalExit': {
 				const args = requireArgs(arg, 1);
-				return this.service.notifyTerminalExit(this.rendererConnection, requireToken(args[0])) as Promise<T>;
+				return this.service.notifyTerminalExit(this.rendererConnection, requireToken(args[0]), args[1] === true) as Promise<T>;
 			}
 			// 「終わったらタブを閉じる」: 閉じる前に、配下に裏の作業が残っていないか確かめる
 			case 'paneBackgroundWork': {

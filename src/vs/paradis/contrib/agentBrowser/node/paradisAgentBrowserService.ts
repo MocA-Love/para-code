@@ -4318,6 +4318,29 @@ export class ParadisAgentBrowserService extends Disposable {
 	}
 
 	/**
+	 * シェルの PID がまだ届いていない接続先（SSH）のペインへの呼び出しが、Para Code の張った戻り経路の ssh そのものから
+	 * 来たか。戻り経路の照合はシェルの PID を使わないので、窓の再読み込み・つなぎ直しの直後でも確かめられる。
+	 * ブラウザの道具と CDP ゲートウェイだけが使う（hook の受け口は接続先かどうかを `_paneShells` で決めているので、
+	 * {@link _classifyCaller} 自体は変えない）。戻り経路がまだ無い・確かめられないときは false。
+	 */
+	private async _isTunnelCallerOfUnshelledRemotePane(token: string, socket: Socket | undefined): Promise<boolean> {
+		const remoteAuthority = this._paneShells.has(token) ? undefined : this._paneRemoteAuthorities.get(token);
+		const port = this._port;
+		if (remoteAuthority === undefined || !socket || port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
+			return false;
+		}
+		const tunnelPids = this._remoteTunnels.processPidsFor(remoteAuthority);
+		if (tunnelPids.length === 0) {
+			return false;
+		}
+		try {
+			return await this._classifyPeer(socket.remotePort, port, process.pid, { tunnelPids }) === 'tunnel';
+		} catch {
+			return false;
+		}
+	}
+
+	/**
 	 * ブラウザの残りの道具を断るときの文。照合を通れなかった理由で選ぶ（ペインがまだ登録されていない・機械が忙しくて
 	 * 確かめられなかったときは、やり直せば通ることを伝える。そうでなければ、ほかのペインの中から名乗ったか、端末から
 	 * 切り離したプロセスかを分ける）。
@@ -4336,13 +4359,11 @@ export class ParadisAgentBrowserService extends Disposable {
 	/**
 	 * CDP ゲートウェイへの接続を通すか（paradisPaneCallerCheck.ts）。名乗ったペインの中（pane）・SSH の戻り経路（tunnel）か、
 	 * Para Code が起こしたそのキーの chrome-devtools-mcp の子プロセス（`?pane=` で名乗る）だと確かめられたときだけ通す。
-	 * MCP の道具の照合（{@link _callerRefusalBeforeLane}）と同じ厳しさにそろえる。ペインの照合は接続ごとに覚えるので先に見る。
+	 * MCP の道具の照合（{@link _callerRefusalBeforeLane}）と同じ厳しさにそろえる。ゲートウェイの主な客はその子なので、子の照合を先に見る
+	 * （ペインの照合を先にすると、子の接続のたびに必ず外れる照合が走り、断った理由の記録も上書きする）。
 	 */
 	private async _verifyCdpIngressPeer(key: string, socket: Socket): Promise<boolean> {
 		const token = paradisPaneTokenOfScopeKey(key);
-		if (await this._classifyCaller(token, socket) !== 'unverified') {
-			return true;
-		}
 		const childPid = this._devtoolsProxy.childPidFor(key);
 		const port = this._port;
 		if (childPid !== undefined && port !== undefined && typeof socket.remotePort === 'number' && socket.localPort === port) {
@@ -4352,8 +4373,11 @@ export class ParadisAgentBrowserService extends Disposable {
 					return true;
 				}
 			} catch {
-				// 確かめられなければ断る
+				// 確かめられなければ、ペインの照合へ進む
 			}
+		}
+		if (await this._classifyCaller(token, socket) !== 'unverified' || await this._isTunnelCallerOfUnshelledRemotePane(token, socket)) {
+			return true;
 		}
 		// Windows はまだ以前の決まり（{@link _callerRefusalBeforeLane} と同じ理由）
 		return isWindows ? !await this._isOtherPaneCaller(token, socket) : false;
@@ -5985,7 +6009,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * ここで実行状態と実績を掃除し、hookバスへ TerminalExit を流してチャットミラーの
 	 * ライブ状態（考え中表示）も解除する。
 	 */
-	async notifyTerminalExit(connection: object, token: string): Promise<boolean> {
+	async notifyTerminalExit(connection: object, token: string, processGone = false): Promise<boolean> {
 		// The pane's shell process is gone, so there is no reason to keep this token isolated and its
 		// quarantined binding can never be referenced again. Release before the eligibility gate: a
 		// closed/reloaded window drops the connection (so eligibility can fail), and a token whose shell
@@ -6003,7 +6027,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._hibernatingTokens.delete(token);
 		this._cleanupTokenLocalState(token, generation, true);
 		this._hookOwnership.clear(token);
-		this._runNonThrowingCleanup('terminal-exit-hook', () => fireParadisAgentHookEvent({ token, event: 'TerminalExit', sessionId: undefined, transcriptPath: undefined, cwd: undefined, observedExit: true, at: Date.now() }));
+		this._runNonThrowingCleanup('terminal-exit-hook', () => fireParadisAgentHookEvent({ token, event: 'TerminalExit', sessionId: undefined, transcriptPath: undefined, cwd: undefined, observedExit: true, ...(processGone ? { processGone: true as const } : {}), at: Date.now() }));
 		this._runNonThrowingCleanup('terminal-exit-acknowledgement', () => this._onDidAcknowledgePane.fire(token));
 		return true;
 	}
@@ -7320,7 +7344,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			// 戻り経路（tunnel）だと確かめられたときだけ通す（paradisPaneCallerCheck.ts）。プロバイダの道具は各自の決まりで確かめる
 			const caller = await this._classifyCaller(ingressLease.token, socket, signal);
 			this._requireIngressLease(ingressLease);
-			if (caller !== 'unverified') {
+			if (caller !== 'unverified' || await this._isTunnelCallerOfUnshelledRemotePane(ingressLease.token, socket)) {
+				this._requireIngressLease(ingressLease);
 				return undefined;
 			}
 			if (isWindows) {

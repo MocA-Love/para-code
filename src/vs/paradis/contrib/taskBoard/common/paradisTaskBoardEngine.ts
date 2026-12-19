@@ -1060,11 +1060,12 @@ export class TaskBoardEngine {
 
 	/**
 	 * ターミナルに出ていた質問・許可に、ボードの外（ターミナルのキーなど）で答えられた。出していた質問を閉じる。
-	 * エージェントが board_ask_human で聞いた質問（origin が agent）は人の回答を待つので閉じない。
+	 * エージェントが board_ask_human で聞いた質問（origin が agent）は人の回答を待つので、`agentQuestion` で
+	 * 「聞いたターンが終わった後にエージェントが動き出した（人がターミナルで答えた）」と言われたときだけ閉じる。
 	 */
-	reportQuestionAnsweredElsewhere(taskId: string, attempt: number, questionId: string): void {
+	reportQuestionAnsweredElsewhere(taskId: string, attempt: number, questionId: string, agentQuestion = false): void {
 		const task = this.live(taskId, attempt);
-		if (!task || task.question?.id !== questionId || task.question.origin === 'agent' || (task.status !== 'question' && task.status !== 'permission')) {
+		if (!task || task.question?.id !== questionId || (task.question.origin === 'agent' && !agentQuestion) || (task.status !== 'question' && task.status !== 'permission')) {
 			return;
 		}
 		task.question = undefined;

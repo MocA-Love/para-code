@@ -1,0 +1,79 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md. */
+
+/* The Permissions area of the unified modal (paradisPermissionsArea.ts). The body, sections and rows reuse the Settings
+	area's classes (paradisSettingsDialog.css: psd-content, psd-section, psd-row ...), so both areas look the same. Only
+	the "can / cannot" line and the chips on a row's name are added here. */
+
+/* "Can: ... / Cannot: ..." under a row's name: the muted description size; only the two leading words are in the
+	normal text color so the eye finds them. */
+.paradis-permissions-area .ppm-cando {
+	margin-top: 2px;
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 1.5;
+	color: var(--vscode-paradis-textMuted);
+	overflow-wrap: anywhere;
+}
+
+.paradis-permissions-area .ppm-cando-lead {
+	color: var(--vscode-paradis-text);
+}
+
+.paradis-permissions-area .ppm-cando + .ppm-cando {
+	margin-top: 0;
+}
+
+/* Chips next to a row's name stay on the name's line and never shrink the name to nothing. */
+.paradis-permissions-area .psd-row-label > .paradis-chip {
+	flex: none;
+}
+
+/* A row's right-end parts: a button, a switch or a drop-down, kept at their own width. */
+.paradis-permissions-area .psd-row > .ppm-control {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+}
+
+.paradis-permissions-area .psd-row > .ppm-control > .paradis-select {
+	width: 200px;
+}
+
+.paradis-permissions-area .psd-row > .ppm-control > .paradis-select > select {
+	width: 100%;
+}
+
+/* A section with nothing to list yet (the CLI connections, no bots). */
+.paradis-permissions-area .ppm-empty {
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-permissions-area .ppm-empty.hidden,
+.paradis-permissions-area .psd-section.hidden,
+.paradis-permissions-area .psd-row.hidden,
+.paradis-permissions-area .psd-group-head.hidden {
+	display: none;
+}
+
+@container (max-width: 560px) {
+	.paradis-permissions-area .psd-row:has(> .ppm-control) {
+		flex-wrap: wrap;
+		row-gap: var(--vscode-spacing-size80);
+	}
+
+	.paradis-permissions-area .psd-row:has(> .ppm-control) > .psd-row-main {
+		flex-basis: 100%;
+	}
+}
+
+/* The nav chip that counts what needs attention, in the warning color (the kit's count of things to act on). */
+.paradis-hub .phub-nav-chip.ppm-nav-attention {
+	color: var(--vscode-paradis-warning);
+}
