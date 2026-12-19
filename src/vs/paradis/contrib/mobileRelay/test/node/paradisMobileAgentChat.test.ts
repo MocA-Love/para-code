@@ -2622,6 +2622,71 @@ suite('ParadisMobileAgentChat', () => {
 			});
 		});
 
+		test('fills an empty pane only with a session it could have started, and lets a CLI switch the pane only where its hooks do not reach', async () => {
+			await withDirectoryWalkFixture(async ({ workspace, codexHome, claudeHome }) => {
+				await mkdir(join(codexHome, 'sessions', '2026', '10', '04'), { recursive: true });
+				const claudeTranscript = join(claudeHome, 'projects', workspace.replace(/[^a-zA-Z0-9]/g, '-'), '11111111-1111-4111-8111-111111111111.jsonl');
+				await mkdir(join(claudeTranscript, '..'), { recursive: true });
+				await writeFile(claudeTranscript, '');
+				const ids = ['01a10509-0000-7000-8000-0000000000b1', '01a10509-0000-7000-8000-0000000000b2', '01a10509-0000-7000-8000-0000000000b3', '01a10509-0000-7000-8000-0000000000b4'] as const;
+				const [outsideId, ownId, oldId, retiredId] = ids;
+				for (const id of ids) {
+					await writeFile(rolloutPath(codexHome, id), jsonl([meta(id, workspace), user(1, id)]));
+				}
+				const row = (id: string, createdAt: number, updatedAt: number): IThreadRow => ({ id, path: rolloutPath(codexHome, id), cwd: workspace, createdAt, updatedAt });
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const access = chat as unknown as ICodexForkAccess & {
+					readonly retiredSessions: Map<string, { readonly session: { readonly token: string; readonly agent: string; readonly transcriptPath: string; readonly sessionId?: string }; readonly retiredAt: number }>;
+				};
+				try {
+					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-empty', cwd: workspace }]), true);
+					// 外の Codex はペインの codex より前から動いていて、今も更新されている。ペインの codex は最初の発言まで行を作らない
+					const startedAt = Date.now();
+					await writeStateDatabase(codexHome, [row(outsideId, startedAt - 60_000, startedAt + 5_000)]);
+					chat.onCliCommandDetected('pane-empty', 'codex', 'new', workspace);
+					const generation = access.cliDiscoveryGenerations.get('pane-empty') ?? 0;
+					// 5 秒ごとの照合と同じ形（会話の無いペインは、起動の種類の鮮度で見る）
+					await access.discoverAndNotify('pane-empty', 'codex', 'new', workspace, startedAt - 15_000, generation);
+					const emptyAfterOutside = access.paneSessions.get('pane-empty')?.sessionId;
+					await writeStateDatabase(codexHome, [row(outsideId, startedAt - 60_000, startedAt + 5_000), row(ownId, startedAt + 1_000, startedAt + 1_000)]);
+					await access.discoverAndNotify('pane-empty', 'codex', 'new', workspace, startedAt - 15_000, generation);
+					const filled = access.paneSessions.get('pane-empty')?.sessionId;
+					// Claude Code の hook が届いたペインでも、hook の届かない Codex を打ち直せば、打つ前の会話を置き換える
+					fireParadisAgentHookEvent({ token: 'pane-empty', event: 'UserPromptSubmit', sessionId: '11111111-1111-4111-8111-111111111111', transcriptPath: claudeTranscript, cwd: workspace, payload: { prompt: 'hi' }, at: Date.now() });
+					await waitFor(() => access.paneSessions.get('pane-empty')?.transcriptPath === claudeTranscript, 'the Claude hook was not applied');
+					chat.onCliCommandDetected('pane-empty', 'codex', 'resume', workspace);
+					const resumeGeneration = access.cliDiscoveryGenerations.get('pane-empty') ?? 0;
+					const resumedAt = Date.now();
+					// id の無い再開: コマンドの後に作られた会話（外の新しい会話）は採らず、前からある会話を採る
+					await writeStateDatabase(codexHome, [row(outsideId, resumedAt + 1_000, resumedAt + 2_000)]);
+					await access.discoverAndNotify('pane-empty', 'codex', 'resume', workspace, resumedAt - 15_000, resumeGeneration, undefined, undefined, undefined, undefined, 'command');
+					const afterNewOutside = access.paneSessions.get('pane-empty')?.transcriptPath === claudeTranscript ? 'claude' : 'switched';
+					await writeStateDatabase(codexHome, [row(oldId, resumedAt - 600_000, resumedAt + 2_000)]);
+					await access.discoverAndNotify('pane-empty', 'codex', 'resume', workspace, resumedAt - 15_000, resumeGeneration, undefined, undefined, undefined, undefined, 'command');
+					const resumed = access.paneSessions.get('pane-empty')?.sessionId;
+					// 閉じたペインの会話は、推測では採らないが、id を書いた再開なら採る
+					access.retiredSessions.set('pane-closed', { session: { token: 'pane-closed', agent: 'codex', transcriptPath: rolloutPath(codexHome, retiredId), sessionId: retiredId }, retiredAt: Date.now() });
+					await writeStateDatabase(codexHome, [row(oldId, resumedAt - 600_000, resumedAt - 600_000), row(retiredId, resumedAt - 600_000, Date.now() + 1_000)]);
+					chat.onCliCommandDetected('pane-empty', 'codex', 'resume', workspace, undefined, retiredId);
+					const exactGeneration = access.cliDiscoveryGenerations.get('pane-empty') ?? 0;
+					await access.discoverAndNotify('pane-empty', 'codex', 'resume', workspace, Date.now() - 15_000, exactGeneration, undefined, undefined, undefined, undefined, 'command');
+					const guessedRetired = access.paneSessions.get('pane-empty')?.sessionId;
+					await access.discoverAndNotify('pane-empty', 'codex', 'resume', workspace, Date.now() - 15_000, exactGeneration, retiredId, undefined, undefined, undefined, 'command');
+					assert.deepStrictEqual({ emptyAfterOutside, filled, afterNewOutside, resumed, guessedRetired, exactRetired: access.paneSessions.get('pane-empty')?.sessionId }, {
+						emptyAfterOutside: undefined,
+						filled: ownId,
+						afterNewOutside: 'claude',
+						resumed: oldId,
+						guessedRetired: oldId,
+						exactRetired: retiredId,
+					});
+				} finally {
+					chat.onCliCommandFinished('pane-empty');
+					chat.dispose();
+				}
+			});
+		});
+
 		test('codex fork X binds the new fork of X, not X itself, and leaves X with the pane that runs it', async () => {
 			await withDirectoryWalkFixture(async ({ workspace, codexHome }) => {
 				await mkdir(join(codexHome, 'sessions', '2026', '10', '04'), { recursive: true });
