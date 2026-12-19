@@ -143,6 +143,8 @@ function categoryTitle(category: ParadisPermissionCategory | 'overview'): string
 		// allow-any-unicode-next-line
 		case ParadisPermissionCategory.Cli: return localize('paradis.permissions.cat.cli', "CLI の接続先");
 		// allow-any-unicode-next-line
+		case ParadisPermissionCategory.VoiceAgent: return localize('paradis.permissions.cat.voiceAgent', "音声エージェント（試験中）");
+		// allow-any-unicode-next-line
 		case ParadisPermissionCategory.Agent: return localize('paradis.permissions.cat.agent', "エージェントの起動と承認");
 		case ParadisPermissionCategory.Bots: return localize('paradis.permissions.cat.bots', "Bot");
 		case ParadisPermissionCategory.ComputerUse: return localize('paradis.permissions.cat.computerUse', "Computer Use");
@@ -175,6 +177,8 @@ function categoryDescription(category: ParadisPermissionCategory | 'overview'): 
 		case ParadisPermissionCategory.AgentIde: return localize('paradis.permissions.desc.agentIde', "エージェントが Para Code の MCP ツールと para コマンドでできることです。para コマンドは MCP と同じ道具なので、できることも同じです。");
 		// allow-any-unicode-next-line
 		case ParadisPermissionCategory.Cli: return localize('paradis.permissions.desc.cli', "Para Code の外のターミナルやスクリプトから para コマンドを使う接続先です。");
+		// allow-any-unicode-next-line
+		case ParadisPermissionCategory.VoiceAgent: return localize('paradis.permissions.desc.voiceAgent', "声でエージェントを読み・動かす試験中の機能です。API キーとモデルは「設定」の「音声エージェント」で選びます。");
 		// allow-any-unicode-next-line
 		case ParadisPermissionCategory.Bots: return localize('paradis.permissions.desc.bots', "Bot ごとの権限・見回り・定期実行・GitHub の見張りと、すべての Bot に効く決まりです。");
 		// allow-any-unicode-next-line

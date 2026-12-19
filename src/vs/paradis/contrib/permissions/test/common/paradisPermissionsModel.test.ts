@@ -96,6 +96,17 @@ suite('ParadisPermissionsModel', () => {
 		});
 	});
 
+	test('the voice agent counts as a wide permission only while it is on, and sharing the screen text only with it', () => {
+		const rows = paradisPermissionRows().filter(row => row.id === 'voiceAgent' || row.id === 'voiceAgentShare');
+		const wide = (settings: Record<string, unknown>) => paradisPermissionOverview(rows, values(settings, {})).wideRows.map(row => row.id);
+		assert.deepStrictEqual([
+			wide({}),
+			wide({ 'paradis.voiceAgent.shareScreenText': true }),
+			wide({ 'paradis.voiceAgent.enabled': true }),
+			wide({ 'paradis.voiceAgent.enabled': true, 'paradis.voiceAgent.shareScreenText': true }),
+		], [[], [], ['voiceAgent'], ['voiceAgent', 'voiceAgentShare']]);
+	});
+
 	test('a macOS permission needs attention only when the feature that uses it is on', () => {
 		const helper = { ok: true, accessibility: false, screenRecording: true };
 		const mac = { macintosh: true, states: { microphone: 'denied' as const, fullDiskAccess: 'denied' as const } };
