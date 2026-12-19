@@ -23,6 +23,7 @@ export function rexStateFromList(message: IParadisRexListMessage): RexState {
 				: message.status === 'error' ? 'error' as const
 					: 'running' as const,
 		...(message.rexVersion !== undefined ? { version: message.rexVersion } : {}),
+		...(message.fit === true ? { fit: true as const } : {}),
 	};
 	return {
 		...base,

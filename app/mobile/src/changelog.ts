@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.45',
+		date: '2026-12-19',
+		items: [
+			{
+				icon: 'resize-outline',
+				title: 'Rex のペインを開いている間、ペインの大きさをスマホの画面に合わせられるようにしました',
+				body: 'PC の Para Code の設定「スマホの大きさに合わせる」をオンにすると、縮めずに読みやすい文字の大きさで表示します。閉じると Mac 側の元の大きさに戻ります。Mac の Rex で使い始めたときは「Mac 側で操作中」と出し、Mac に譲ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.44',
 		date: '2026-12-18',
 		items: [

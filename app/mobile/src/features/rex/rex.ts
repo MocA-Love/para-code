@@ -8,7 +8,8 @@
  *
  * 決まり（引き継ぎメモ）:
  *  - 一覧は全件、画面の配信は開いたペインだけ
- *  - 見ているだけで Mac 側のペインの大きさとフォーカスを変えない（寸法の申告をしない）
+ *  - 見ているだけで Mac 側のペインの大きさとフォーカスを変えない（寸法の申告をしない）。PC の設定
+ *    「スマホの大きさに合わせる」がオンのときだけ、開いている間ペインをこの端末の大きさにする（`rexFit.ts`）
  *  - 切断中の入力は送らず、つながっても自動では送らない
  */
 
@@ -57,6 +58,8 @@ export interface RexState {
 	readonly server: RexServerStatus;
 	/** 見つかった Rex の版（あれば）。 */
 	readonly version?: string;
+	/** PC の設定「スマホの大きさに合わせる」がオンで、この端末が合わせてよい。 */
+	readonly fit?: true;
 	readonly hosts: readonly RexHost[];
 }
 

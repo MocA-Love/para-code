@@ -27,7 +27,12 @@ const NONCE = BigInt('16691901261865071229');
 
 /** 偽の Rex。受けた要求を `calls` に残し、データ接続へ出力を流せる。 */
 class FakeRex {
-	readonly calls: { method: string; payload: Record<string, unknown> }[] = [];
+	readonly calls: { method: string; payload: Record<string, unknown>; client: string }[] = [];
+	/** ブロックの持ち主（Rex の `client.id`）と寸法。 */
+	owner: string | undefined;
+	size = { columns: 120, rows: 30 };
+	private readonly desired = new Map<string, { columns: number; rows: number }>();
+	private clientCount = 0;
 	private server!: http.Server;
 	private wss: wsTypes.WebSocketServer | undefined;
 	private readonly controls = new Set<wsTypes.WebSocket>();
@@ -53,16 +58,24 @@ class FakeRex {
 
 	private onControl(ws: wsTypes.WebSocket): void {
 		this.controls.add(ws);
-		ws.on('close', () => this.controls.delete(ws));
+		const client = `client:${++this.clientCount}`;
+		ws.on('close', () => {
+			this.controls.delete(ws);
+			// 切れた接続の持ち主は外れる（列は真似ない）
+			if (this.owner === client) {
+				this.owner = undefined;
+			}
+		});
 		ws.on('message', raw => {
 			const message = JSON.parse(raw.toString()) as { type: string; id: string; method: string; payload?: Record<string, unknown> };
 			if (message.type === 'hello') {
-				ws.send(JSON.stringify({ type: 'welcome', protocol: 'rex.control.v1', limits: { max_message_bytes: 1_048_576 }, api_revision: 31 }));
+				ws.send(JSON.stringify({ type: 'welcome', protocol: 'rex.control.v1', limits: { max_message_bytes: 1_048_576 }, client: { id: client, reconnect_token: 'x' }, api_server_revision: 31 }));
 				return;
 			}
-			this.calls.push({ method: message.method, payload: message.payload ?? {} });
+			this.calls.push({ method: message.method, payload: message.payload ?? {}, client });
 			notifyWaiters();
-			const reply = () => ws.send(JSON.stringify({ type: 'response', id: message.id, seq: 0, payload: this.answer(message.method) }));
+			const payload = this.answer(message.method, message.payload ?? {}, client);
+			const reply = () => ws.send(JSON.stringify({ type: 'response', id: message.id, seq: 0, payload }));
 			const delay = this.delays.get(message.method);
 			if (delay === undefined) {
 				reply();
@@ -72,8 +85,52 @@ class FakeRex {
 		});
 	}
 
-	private answer(method: string): unknown {
+	/** 別のクライアント（Mac の Rex.app の代わり）が持ち主になる。 */
+	takeOver(client: string, size: { columns: number; rows: number }): void {
+		this.setOwner(client, 'take');
+		this.resizeTo(size);
+	}
+
+	private setOwner(owner: string | undefined, reason: string): void {
+		const previous = this.owner;
+		this.owner = owner;
+		this.event({ type: 'session_event', payload: { session_id: SESSION, event: { type: 'block_owner_changed', payload: { block_id: BLOCK, ...(owner !== undefined ? { owner } : {}), ...(previous !== undefined ? { previous } : {}), reason } } } });
+	}
+
+	private resizeTo(size: { columns: number; rows: number }): void {
+		this.size = size;
+		this.data?.send(Buffer.from(`\x1b_rex1;${NONCE};{"type":"resize","cols":${size.columns},"rows":${size.rows},"owner":null}\x1b\\`));
+	}
+
+	private answer(method: string, payload: Record<string, unknown>, client: string): unknown {
 		switch (method) {
+			case 'block.method': {
+				const args = payload.args as { columns?: number; rows?: number };
+				if (payload.method === 'size') {
+					return { ...this.size, owner: this.owner ?? null, desired: [] };
+				}
+				if (payload.method === 'resize') {
+					// 持ち主でない間は「望んだ寸法」に控え、持ち主になった時点で効く
+					this.desired.set(client, { columns: args.columns!, rows: args.rows! });
+					if (this.owner === undefined || this.owner === client) {
+						this.resizeTo({ columns: args.columns!, rows: args.rows! });
+					}
+				}
+				return {};
+			}
+			case 'session.own_block':
+				// 本物と同じく、出来事が応答より先に届く
+				this.setOwner(client, 'take');
+				if (this.desired.has(client)) {
+					this.resizeTo(this.desired.get(client)!);
+				}
+				return { blocks: [{ block_id: BLOCK, owner: client }] };
+			case 'session.disown_block':
+				if (this.owner === client) {
+					this.setOwner(undefined, 'disown');
+				}
+				return { blocks: [{ block_id: BLOCK, ...(this.owner !== undefined ? { owner: this.owner } : {}) }] };
+			case 'client.list': return { clients: [{ client_id: 'client:mac', info: { kind: 'app', platform: 'macos' } }, { client_id: 'client:ipad-rex', info: { kind: 'app', platform: 'ios' } }] };
 			case 'session.bootstrap': return { client_id: 'client:1', attach_all: { sessions: [{ session_id: SESSION, label: 'work' }] } };
 			case 'server.version': return { rex_version: '1.0.1' };
 			case 'session.view': return {
@@ -196,7 +253,7 @@ suite('ParadisRexBridge', function () {
 		await fs.rm(socketPath, { force: true });
 	});
 
-	function createBridge(settings: { enabled: unknown; devices: unknown }) {
+	function createBridge(settings: { enabled: unknown; devices: unknown; fit?: unknown }) {
 		const received = new Map<string, IReceived>();
 		const changed = store.add(new Emitter<void>());
 		const bridge = store.add(new ParadisRexBridge({
@@ -277,7 +334,8 @@ suite('ParadisRexBridge', function () {
 			inputs: of('phone').json.filter(m => m.t === 'rex-input-result').map(m => m.t === 'rex-input-result' ? [m.id, m.ok, m.code] : undefined),
 			inputCalls,
 			closed: of('phone').json.find(m => m.t === 'rex-closed'),
-			neverOwnedOrResized: rex.calls.some(call => call.method === 'session.own_block' || call.method === 'com.superlogical.terminal.resize' || call.method.startsWith('session.focus')),
+			// 「スマホの大きさに合わせる」がオフなら、見ている間も持ち主・寸法・フォーカスを変えない
+			neverOwnedOrResized: rex.calls.some(call => call.method === 'session.own_block' || call.method === 'com.superlogical.terminal.resize' || (call.method === 'block.method' && call.payload.method === 'resize') || call.method.startsWith('session.focus')),
 		}, {
 			// 連携をオフにしたら、見ている端末には許可に関わらず off を送る
 			stranger: [['denied', 0], ['off', 0]],
@@ -390,6 +448,165 @@ suite('ParadisRexBridge', function () {
 			gone: ['denied'],
 			pad: ['denied'],
 			written: [{ phone: 'input', pad: 'view' }, { phone: 'input' }],
+		});
+	});
+
+	/** Para Code が Rex に呼んだ、持ち主と寸法の操作（読み取りの size は除く）。 */
+	function fitCalls(since = 0): string[] {
+		return rex.calls.flatMap(call => {
+			if (call.method === 'block.method' && call.payload.method === 'resize') {
+				const args = call.payload.args as { columns: number; rows: number };
+				return [`resize ${args.columns}x${args.rows}`];
+			}
+			if (call.method === 'session.own_block') {
+				return [`take ${(call.payload.block_ids as string[]).join(',')}`];
+			}
+			if (call.method === 'session.disown_block') {
+				return [`disown ${(call.payload.block_ids as string[]).join(',')}`];
+			}
+			return call.method === 'session.detach' ? ['detach'] : [];
+		}).slice(since);
+	}
+
+	function fitStates(of: (mobileId: string) => IReceived, mobileId: string): unknown[] {
+		return of(mobileId).json.filter(m => m.t === 'rex-fit-state').map(m => m.t === 'rex-fit-state' ? [m.holder, m.cols, m.rows, m.reason].filter(v => v !== undefined).join(' ') : undefined);
+	}
+
+	async function openPane(bridge: ParadisRexBridge, of: (mobileId: string) => IReceived, mobileId: string, epoch: number): Promise<void> {
+		bridge.handleInbound(mobileId, { t: 'rex-watch', on: true });
+		await until(() => of(mobileId).json.find(m => m.t === 'rex-list' && m.status === 'ok'), `${mobileId} list`);
+		bridge.handleInbound(mobileId, { t: 'rex-open', pane: PANE, epoch, dataEncoding: 'terminal-binary-v1' });
+		await until(() => of(mobileId).data.find(d => d.snapshot && d.epoch === epoch), `${mobileId} snapshot`);
+	}
+
+	test('スマホの大きさに合わせる: 持ち主になって合わせ、Mac に取られたら譲り、閉じたら元の大きさに戻して手放す', async () => {
+		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input', viewer: 'view' }, fit: true });
+		await openPane(bridge, of, 'phone', 1);
+		const list = of('phone').json.find(m => m.t === 'rex-list' && m.status === 'ok');
+
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 1 ? true : undefined, 'fitted');
+		// 合わせた寸法の画面を取り直して送る
+		const resized = await until(() => of('phone').data.find(d => d.snapshot && d.cols === 50 && d.rows === 20), 'resized snapshot');
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 60, rows: 22 });
+		await until(() => fitStates(of, 'phone').length === 2 ? true : undefined, 'refitted');
+		const afterFit = fitCalls();
+
+		// Mac の Rex.app が取り戻した: 取り返さず、列から抜け、Mac で操作中と知らせる
+		rex.takeOver('client:mac', { columns: 120, rows: 30 });
+		await until(() => fitStates(of, 'phone').length === 3 ? true : undefined, 'yielded');
+		await until(() => fitCalls(afterFit.length).length === 1 ? true : undefined, 'left the queue');
+		const afterYield = fitCalls();
+		// 手放し終えた後（譲った印だけが残る）の回転でも取り返さない
+		await new Promise(resolve => setTimeout(resolve, 100));
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 70, rows: 25 });
+		await until(() => fitStates(of, 'phone').length === 4 ? true : undefined, 'still yielded');
+		// 利用者が選び直したら取り直す（Mac の今の寸法を戻す先として控える）
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 70, rows: 25, takeover: true });
+		await until(() => fitStates(of, 'phone').length === 5 ? true : undefined, 'taken over');
+		// 見るだけの端末は合わせられない
+		await openPane(bridge, of, 'viewer', 3);
+		bridge.handleInbound('viewer', { t: 'rex-fit', pane: PANE, epoch: 3, cols: 40, rows: 10 });
+		await until(() => fitStates(of, 'viewer').length === 1 ? true : undefined, 'viewer refused');
+		bridge.handleInbound('viewer', { t: 'rex-close', pane: PANE });
+
+		const beforeClose = fitCalls().length;
+		bridge.handleInbound('phone', { t: 'rex-close', pane: PANE });
+		await until(() => fitCalls(beforeClose).includes('detach') ? true : undefined, 'detached');
+
+		assert.deepStrictEqual({
+			listFit: list?.t === 'rex-list' ? list.fit : undefined,
+			resized: [resized.cols, resized.rows],
+			afterFit,
+			yieldCalls: afterYield.slice(afterFit.length),
+			phone: fitStates(of, 'phone'),
+			viewer: fitStates(of, 'viewer'),
+			// 閉じたら元の寸法（Mac の 120×30）へ戻してから手放し、その後でセッションから離れる
+			close: fitCalls(beforeClose),
+			owner: rex.owner,
+			size: rex.size,
+		}, {
+			listFit: true,
+			resized: [50, 20],
+			afterFit: [`resize 50x20`, `take ${BLOCK}`, `resize 60x22`],
+			yieldCalls: [`disown ${BLOCK}`],
+			phone: ['self 50 20', 'self 60 22', 'mac', 'mac', 'self 70 25'],
+			viewer: ['none read-only'],
+			close: ['resize 120x30', `disown ${BLOCK}`, 'detach'],
+			owner: undefined,
+			size: { columns: 120, rows: 30 },
+		});
+	});
+
+	test('スマホの大きさに合わせる: 後から合わせた端末を優先し、切れた端末の分は元に戻す。設定がオフなら合わせない', async () => {
+		const { bridge, of, changed, settings } = createBridge({ enabled: true, devices: { phone: 'input', pad: 'input' }, fit: true });
+		await openPane(bridge, of, 'phone', 1);
+		await openPane(bridge, of, 'pad', 1);
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 1 ? true : undefined, 'phone fitted');
+		bridge.handleInbound('pad', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 100, rows: 40 });
+		await until(() => fitStates(of, 'pad').length === 1 ? true : undefined, 'pad fitted');
+		// 裏へ行った・切れた端末は手放す（pad が合わせているので phone の分は何もしない）
+		bridge.releaseFitsOf('phone');
+		const beforeDrop = fitCalls().length;
+		bridge.dropMobile('pad');
+		await until(() => fitCalls(beforeDrop).includes(`disown ${BLOCK}`) ? true : undefined, 'pad released');
+		const dropped = fitCalls(beforeDrop);
+
+		// 設定をオフにすると、合わせている分を戻して手放し、一覧から fit が消える
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 50, rows: 20, takeover: true });
+		await until(() => fitStates(of, 'phone').length === 4 ? true : undefined, 'phone refitted');
+		const beforeOff = fitCalls().length;
+		settings.fit = false;
+		changed.fire();
+		await until(() => fitStates(of, 'phone').length === 5 ? true : undefined, 'off state');
+		await until(() => fitCalls(beforeOff).includes(`disown ${BLOCK}`) ? true : undefined, 'released by setting');
+		const lastList = await until(() => {
+			const lists = of('phone').json.filter(m => m.t === 'rex-list');
+			const last = lists[lists.length - 1];
+			return last?.t === 'rex-list' && last.fit === undefined ? last : undefined;
+		}, 'list without fit');
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 6 ? true : undefined, 'off reply');
+		assert.deepStrictEqual({
+			phone: fitStates(of, 'phone'),
+			pad: fitStates(of, 'pad'),
+			dropped,
+			off: fitCalls(beforeOff),
+			lastListFit: lastList.fit,
+			size: rex.size,
+		}, {
+			// pad に譲り、pad が抜けたら譲った印が外れる。選び直して取り直し、設定をオフにしたら off
+			phone: ['self 50 20', 'device', 'none', 'self 50 20', 'none off', 'none off'],
+			pad: ['self 100 40'],
+			dropped: ['resize 120x30', `disown ${BLOCK}`],
+			off: ['resize 120x30', `disown ${BLOCK}`],
+			lastListFit: undefined,
+			size: { columns: 120, rows: 30 },
+		});
+	});
+
+	test('スマホの大きさに合わせる: 裏へ行ったら手放し、その間に Mac が取ったら、前面に戻っても取り返さない', async () => {
+		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input' }, fit: true });
+		await openPane(bridge, of, 'phone', 1);
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 1 ? true : undefined, 'fitted');
+		const before = fitCalls().length;
+		bridge.releaseFitsOf('phone');
+		await until(() => fitCalls(before).includes(`disown ${BLOCK}`) ? true : undefined, 'released in background');
+		const background = fitCalls(before);
+		// 裏にいる間に Mac の Rex.app が取る
+		rex.takeOver('client:mac', { columns: 100, rows: 28 });
+		await until(() => fitStates(of, 'phone').length === 2 ? true : undefined, 'yielded while parked');
+		// 前面に戻って頼み直しても取り返さない
+		const beforeResume = fitCalls().length;
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 3 ? true : undefined, 'still yielded');
+		assert.deepStrictEqual({ background, phone: fitStates(of, 'phone'), resumed: fitCalls(beforeResume), owner: rex.owner }, {
+			background: ['resize 120x30', `disown ${BLOCK}`],
+			phone: ['self 50 20', 'mac', 'mac'],
+			resumed: [],
+			owner: 'client:mac',
 		});
 	});
 
