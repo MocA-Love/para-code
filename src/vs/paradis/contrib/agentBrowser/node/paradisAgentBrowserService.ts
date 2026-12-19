@@ -4289,7 +4289,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				rpc = undefined;
 			}
 			const method = rpc?.method ?? '(invalid)';
-			const verification = await this._cliClients.verify(authorization, req.method, req.headers.host ?? '', req.url ?? '/', paradisCliClientBodySha256(bodyBytes));
+			// 署名した受け口は、要求の Host ではなくこのサーバー自身の番号で確かめる（偽の受け口が Host ごと流し直しても通さない）
+			const verification = await this._cliClients.verify(authorization, req.method, `127.0.0.1:${this._port ?? 0}`, req.url ?? '/', paradisCliClientBodySha256(bodyBytes));
 			if (!verification.ok) {
 				return refusedVerification(verification, method);
 			}
@@ -4399,14 +4400,17 @@ export class ParadisAgentBrowserService extends Disposable {
 	private async _confirmCliPairing(prompt: IParadisCliPairingPrompt, signal: AbortSignal): Promise<IParadisCliPairingAnswer> {
 		const contexts = [...new Set(this.ipcServer.connections.map(connection => connection.ctx))].filter(ctx => this._knownRendererContexts.has(ctx));
 		const channelOf = (ctx: string) => this.ipcServer.getChannel(PARADIS_CLI_PAIRING_CHANNEL, client => client.ctx === ctx);
-		const focused = await Promise.all(contexts.map(async ctx => {
+		// 確認を出せるのは、このチャネルに答えた窓だけ（Agent Sessions の窓などには無く、確認を頼むと答えが返らない）
+		const answers = await Promise.all(contexts.map(async ctx => {
 			try {
-				return await Promise.race([channelOf(ctx).call<boolean>(ParadisCliPairingMethod.HasFocus), timeout(2000).then(() => false)]) === true;
+				const focused = await Promise.race([channelOf(ctx).call<boolean>(ParadisCliPairingMethod.HasFocus), timeout(2000).then(() => undefined)]);
+				return typeof focused === 'boolean' ? { ctx, focused } : undefined;
 			} catch {
-				return false;
+				return undefined;
 			}
 		}));
-		const target = contexts[focused.indexOf(true)] ?? contexts[contexts.length - 1];
+		const able = answers.filter((answer): answer is { ctx: string; focused: boolean } => answer !== undefined);
+		const target = (able.find(answer => answer.focused) ?? able[able.length - 1])?.ctx;
 		if (target === undefined || signal.aborted) {
 			return { approved: false };
 		}
