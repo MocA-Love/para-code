@@ -82,6 +82,12 @@ export const PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX = 'builtin-';
 export const PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX = `${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}`;
 /** 窓が受ける組み込みの呼び元の ID（agentBrowser/common/paradisBuiltinCaller.ts の PARADIS_BUILTIN_CALLERS と揃える）。 */
 export const PARADIS_AGENT_IDE_BUILTIN_IDS: ReadonlySet<string> = new Set([`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}voice`]);
+/** 組み込みの呼び元だけに開く、ターミナルへ書く op（外の接続先の {@link PARADIS_AGENT_IDE_CLIENT_OPS} には入れない）。 */
+export const PARADIS_AGENT_IDE_BUILTIN_WRITE_OPS: ReadonlyMap<string, ParadisAgentIdeClientTier> = new Map<string, ParadisAgentIdeClientTier>([
+	['resolveWriteTarget', 'act'],
+	['sendInput', 'act'],
+	['sendKey', 'act'],
+]);
 
 /** スキルファイルの設置を受け持つ shared process のチャネル名。 */
 export const PARADIS_AGENT_IDE_SKILLS_CHANNEL = 'paradisAgentIdeSkills';

@@ -25,7 +25,7 @@ import { ParadisToolCallLanes } from '../../common/paradisToolCallLanes.js';
 import { ParadisSubagentToolUses } from '../../common/paradisSubagentToolCalls.js';
 import { ParadisRemoteFileTransfer } from '../../node/paradisRemoteFileTransfer.js';
 import { clearParadisAgentPaneActivity, getParadisAgentPaneActivity, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity } from '../../node/paradisAgentHookBus.js';
-import { IParadisMcpToolCallContext } from '../../common/paradisMcpToolProvider.js';
+import { IParadisMcpBuiltinWriter, IParadisMcpBuiltinWriteRoute, IParadisMcpToolCallContext, IParadisMcpToolProvider, paradisRegisterMcpToolProvider } from '../../common/paradisMcpToolProvider.js';
 import { paradisOpenCodeBridge } from '../../node/paradisOpenCodeBridge.js';
 import { paradisAntigravityApprovalHold } from '../../node/paradisAntigravityApprovalHold.js';
 import { paradisOpenCodeCliRegistry } from '../../node/paradisOpenCodeCliRegistry.js';
@@ -4729,5 +4729,66 @@ suite('ParadisAgentBrowser authority integration', () => {
 			],
 		});
 		fixture.service.dispose();
+	});
+	test('a built-in caller writes through the registered writer: Enter in a shell needs the human mark, and Touch ID goes only with the first write when elevated', async () => {
+		const fixture = createFixture();
+		let elevate = false;
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => elevate);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push(`${(args[1] as { op: string }).op}:${args[3]}:${JSON.stringify(args[5])}`);
+					return { ok: true, data: {} };
+				},
+			}),
+		});
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, _args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				const refusal = await route.confirm({ agent: false, pressesEnter: true });
+				if (refusal !== undefined) {
+					return { isError: true, content: [{ type: 'text', text: refusal }] };
+				}
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				await route.callWindow({ op: 'sendInput' });
+				await route.callWindow({ op: 'sendKey' });
+				return { content: [{ type: 'text', text: 'sent' }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const call = (humanPressed: boolean) => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text: 'ls', press_enter: true }, humanPressed }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+			const unmarked = await call(false);
+			const marked = await call(true);
+			elevate = true;
+			const elevated = await call(true);
+			assert.deepStrictEqual({
+				unmarked: unmarked.content[0].text.startsWith('send_terminal_input needs the user to confirm it'),
+				marked: marked.content[0].text,
+				elevated: elevated.content[0].text,
+				windowCalls,
+			}, {
+				unmarked: true,
+				marked: 'sent',
+				elevated: 'sent',
+				windowCalls: [
+					'resolveWriteTarget:delegate:{"humanPressed":true,"requireTouchId":false}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":false}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false}',
+					'resolveWriteTarget:delegate:{"humanPressed":true,"requireTouchId":false}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":true}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false}',
+				],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
 	});
 });

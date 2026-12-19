@@ -104,6 +104,7 @@ import {
 	PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_IDS,
+	PARADIS_AGENT_IDE_BUILTIN_WRITE_OPS,
 	PARADIS_AGENT_IDE_CLIENT_METHOD,
 	PARADIS_AGENT_IDE_CLIENT_OPS,
 } from '../common/paradisAgentIde.js';
@@ -324,7 +325,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		}
 		// 外の接続先は、段の足りる要求だけを窓のすべての範囲で受ける。ペインの口からは接続先の印を名乗らせない
 		const clientTier: ParadisAgentIdeClientTier = args[3] === 'act' || args[3] === 'delegate' ? args[3] : 'read';
-		const requiredTier = PARADIS_AGENT_IDE_CLIENT_OPS.get(request.op);
+		const builtinCaller = command === PARADIS_AGENT_IDE_CLIENT_METHOD && first.startsWith(PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX);
+		// 組み込みの呼び元（声など）だけ、ターミナルへ書く op も受ける（外の接続先には開かない）
+		const requiredTier = PARADIS_AGENT_IDE_CLIENT_OPS.get(request.op) ?? (builtinCaller ? PARADIS_AGENT_IDE_BUILTIN_WRITE_OPS.get(request.op) : undefined);
 		if (command === PARADIS_AGENT_IDE_CLIENT_METHOD && (requiredTier === undefined || !paradisAgentIdeClientTierAllows(clientTier, requiredTier))) {
 			return fail(`Outside terminals cannot run ${request.op} yet.`) as T;
 		}
@@ -341,7 +344,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		// 組み込みの呼び元（shared process が許可リストと確かめ方を決めて送る。知っている ID だけ受ける）。
 		// 段・人の印・Touch ID の要否はこの 1 回の要求のものなので、呼び元ごとの記録に置かず run へ渡す
 		let context: IParadisAgentIdeCallContext = { clientTier };
-		if (command === PARADIS_AGENT_IDE_CLIENT_METHOD && first.startsWith(PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX)) {
+		if (builtinCaller) {
 			if (!PARADIS_AGENT_IDE_BUILTIN_IDS.has(first)) {
 				return fail('Unknown built-in caller.') as T;
 			}
@@ -384,8 +387,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 					? { ok: true, data: { terminal: target.value.id }, internal: { paneToken: target.value.token, status: this._status(target.value), agent: this._runsAgent(target.value), screen: this._screen(target.value.instance, 0), ...(target.value.instance.remoteAuthority ? { remote: true } : {}) } }
 					: target;
 			}
-			case 'sendInput': return this._sendInput(callerToken, request.terminal, request.text);
-			case 'sendKey': return this._sendKey(callerToken, request.terminal, request.key, request.typedText);
+			case 'sendInput': return this._sendInput(callerToken, request.terminal, request.text, context);
+			case 'sendKey': return this._sendKey(callerToken, request.terminal, request.key, request.typedText, context);
 			case 'launchAgent': return this._launchAgent(callerToken, request, context);
 			case 'createTerminal': return this._createTerminal(callerToken, request.space);
 			case 'createSpace': return this._createSpace(callerToken, request, context);
@@ -727,6 +730,13 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	 * 範囲の外でも送れる。それ以外は同じスペース（設定でウィンドウ全体）。
 	 */
 	private _checkWritable(callerToken: string, target: IResolvedTerminal): string | undefined {
+		// 組み込みの呼び元にはペインが無い。「自分のスペース」は今ウィンドウで開いているスペースと読む
+		if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
+			if (this._windowScope()) {
+				return undefined;
+			}
+			return target.space !== undefined && target.space === this.workspaceSwitchService.activeStateKey ? undefined : OUT_OF_SCOPE;
+		}
 		const caller = this._caller(callerToken);
 		if (!caller) {
 			return CALLER_UNKNOWN;
@@ -821,7 +831,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	 * 外の接続先がエージェントを起こす前に、利用者の Touch ID で確かめる（main プロセスのチャネル）。断るときは理由の文。
 	 * Touch ID を使えない Mac では断る（窓の中の確認はエージェントでも押せるため）。
 	 */
-	private async _confirmClientDelegation(reason: string): Promise<string | undefined> {
+	private async _confirmClientDelegation(reason: string, refusedAction = 'start the agent'): Promise<string | undefined> {
 		const channel = this.mainProcessService.getChannel(PARADIS_CLI_TOUCH_ID_CHANNEL);
 		let result: ParadisCliTouchIdResult;
 		try {
@@ -831,9 +841,18 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		}
 		switch (result) {
 			case 'ok': return undefined;
-			case 'unavailable': return 'This request needs Touch ID on this Mac, which is not available. Start the agent in Para Code instead.';
-			default: return 'The user did not confirm with Touch ID, so Para Code did not start the agent.';
+			case 'unavailable': return `This request needs Touch ID on this Mac, which is not available, so Para Code did not ${refusedAction}. Do it in Para Code instead.`;
+			default: return `The user did not confirm with Touch ID, so Para Code did not ${refusedAction}.`;
 		}
+	}
+
+	/** 組み込みの呼び元がターミナルへ書く前の Touch ID（shared process が求めたときだけ。書く前に確かめる）。断るときは理由の文。 */
+	private async _confirmBuiltinWrite(callerToken: string, context: IParadisAgentIdeCallContext, target: IResolvedTerminal): Promise<string | undefined> {
+		if (!callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) || context.requireTouchId !== true) {
+			return undefined;
+		}
+		// allow-any-unicode-next-line
+		return this._confirmClientDelegation(localize('paradis.agentIde.touchIdBuiltinWrite', "{0} がターミナル「{1}」でコマンドを実行します", this._describeCaller(callerToken, context), paradisAgentIdeUntrustedTitle(target.instance.title)), 'send anything');
 	}
 
 	/** この要求でエージェントを起こす前に Touch ID が要るか。外の接続先は毎回、組み込みの呼び元は shared process の指定どおり。 */
@@ -1043,7 +1062,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	// --- 送信 ----------------------------------------------------------------------------------
 
 	/** 貼り付けだけ行う。Enter は shared process が状態を確かめ直してから `sendKey` で送る。 */
-	private async _sendInput(callerToken: string, id: string, text: string): Promise<ParadisAgentIdeResult> {
+	private async _sendInput(callerToken: string, id: string, text: string, context: IParadisAgentIdeCallContext = {}): Promise<ParadisAgentIdeResult> {
 		const resolved = this._resolveWritable(callerToken, id);
 		if (!resolved.ok) {
 			return resolved;
@@ -1068,6 +1087,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		// 受け取ったエージェントが「利用者の指示」と取り違えないよう、エージェントからだと印を付ける
 		// 印は利用者が設定で外せる（外すと、受け取ったエージェントが利用者の指示と取り違えうる）
 		const agent = this._runsAgent(target);
+		const touchIdRefusal = await this._confirmBuiltinWrite(callerToken, context, target);
+		if (touchIdRefusal !== undefined) {
+			return fail(touchIdRefusal);
+		}
 		const marked = agent && paradisAgentIdeMarkAgentInput(this.configurationService.getValue(PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING));
 		const body = agent ? paradisAgentIdeAgentMessageBody(text, this._id(callerToken), marked) : text;
 		await target.instance.sendText(body, false, true);
@@ -1075,12 +1098,16 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			severity: Severity.Info,
 			priority: NotificationPriority.SILENT,
 			// allow-any-unicode-next-line
-			message: localize('paradis.agentIde.notify.sent', "エージェント「{0}」がターミナル「{1}」へ入力しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)),
+			message: callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)
+				// allow-any-unicode-next-line
+				? localize('paradis.agentIde.notify.sentByBuiltin', "{0}がターミナル「{1}」へ入力しました。", this._describeCaller(callerToken, context), paradisAgentIdeUntrustedTitle(target.instance.title))
+				// allow-any-unicode-next-line
+				: localize('paradis.agentIde.notify.sent', "エージェント「{0}」がターミナル「{1}」へ入力しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)),
 		});
 		return { ok: true, data: { terminal: id, typed: true, pressed_enter: false, ...(marked ? { marked_as_agent_message: true } : {}) } };
 	}
 
-	private async _sendKey(callerToken: string, id: string, key: ParadisAgentIdeKey, typedText?: string): Promise<ParadisAgentIdeResult> {
+	private async _sendKey(callerToken: string, id: string, key: ParadisAgentIdeKey, typedText?: string, context: IParadisAgentIdeCallContext = {}): Promise<ParadisAgentIdeResult> {
 		const resolved = this._resolveWritable(callerToken, id);
 		if (!resolved.ok) {
 			return resolved;
@@ -1115,9 +1142,17 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				if (!this._setting(PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING)) {
 					return fail(PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE);
 				}
+				// 組み込みの呼び元が段を決めた後にエージェントが終わってシェルへ戻っても、人の印なしではコマンドを実行しない
+				if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) && context.humanPressed !== true) {
+					return fail('That terminal is now a plain shell, so pressing Enter there runs a command, which needs the user to confirm it (hold the talk key and say allow, or press the button).');
+				}
 			} else if (status === 'working') {
 				return fail('The agent in that terminal is working right now, so Para Code does not press Enter there.');
 			}
+		}
+		const touchIdRefusal = await this._confirmBuiltinWrite(callerToken, context, target);
+		if (touchIdRefusal !== undefined) {
+			return fail(touchIdRefusal);
 		}
 		const applicationMode = target.instance.xterm?.raw.modes.applicationCursorKeysMode === true;
 		await target.instance.sendText(paradisAgentIdeKeySequence(key, applicationMode), false);
@@ -1127,9 +1162,13 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				severity: Severity.Info,
 				message: key === 'enter'
 					// allow-any-unicode-next-line
-					? localize('paradis.agentIde.notify.enter', "エージェント「{0}」がターミナル「{1}」で Enter を押しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title))
+					? callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)
+						// allow-any-unicode-next-line
+						? localize('paradis.agentIde.notify.enterByBuiltin', "{0}がターミナル「{1}」で Enter を押しました。", this._describeCaller(callerToken, context), paradisAgentIdeUntrustedTitle(target.instance.title))
+						// allow-any-unicode-next-line
+						: localize('paradis.agentIde.notify.enter', "エージェント「{0}」がターミナル「{1}」で Enter を押しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title))
 					// allow-any-unicode-next-line
-					: localize('paradis.agentIde.notify.interrupt', "エージェント「{0}」がターミナル「{1}」を中断しました（Ctrl+C）。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)),
+					: localize('paradis.agentIde.notify.interrupt', "エージェント「{0}」がターミナル「{1}」を中断しました（Ctrl+C）。", this._describeCaller(callerToken, context), paradisAgentIdeUntrustedTitle(target.instance.title)),
 			});
 		}
 		return { ok: true, data: { terminal: id, key } };

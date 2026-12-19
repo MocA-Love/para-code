@@ -622,6 +622,42 @@ suite('ParadisAgentIdeChannel', () => {
 		], [false, true, false, false, true, false]);
 	});
 
+	test('a built-in caller writes only to the open space, needs the human mark for Enter in a shell, and types nothing when Touch ID fails', async () => {
+		const env = setup({ shellCommands: true, touchId: 'failed' });
+		const shell = env.add(4, REPOSITORY.id, undefined, null);
+		const agent = env.add(5, REPOSITORY.id);
+		const elsewhere = env.add(6, WORKTREE_KEY);
+		const call = (request: object, options: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'act', 'Voice Agent', options]);
+		const outside = await call({ op: 'sendInput', terminal: id(elsewhere), text: 'hi' }, { humanPressed: true });
+		const unmarked = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, { humanPressed: false });
+		const touchIdFailed = await call({ op: 'sendInput', terminal: id(shell), text: 'ls' }, { humanPressed: true, requireTouchId: true });
+		const marked = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, { humanPressed: true });
+		const toAgent = await call({ op: 'sendInput', terminal: id(agent), text: 'go' }, { humanPressed: true });
+		const external = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: 'go' }, 'workspace-1', 'delegate', 'Warp']);
+		const messages = env.notifications.map(notification => String(notification.message));
+		assert.deepStrictEqual({
+			outside: [outside.ok, elsewhere.sent.length],
+			unmarked: [unmarked.ok, unmarked.error?.startsWith('That terminal is now a plain shell')],
+			touchIdFailed: [touchIdFailed.ok, touchIdFailed.error, env.touchIdReasons.length],
+			marked: marked.ok,
+			shellSent: shell.sent.length,
+			toAgent: [toAgent.ok, agent.sent.length],
+			external: external.ok,
+			enterNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）がターミナル') && message.includes('で Enter を押しました')),
+			sentNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）がターミナル') && message.includes('へ入力しました')),
+		}, {
+			outside: [false, 0],
+			unmarked: [false, true],
+			touchIdFailed: [false, 'The user did not confirm with Touch ID, so Para Code did not send anything.', 1],
+			marked: true,
+			shellSent: 1,
+			toAgent: [true, 1],
+			external: false,
+			enterNamed: true,
+			sentNamed: true,
+		});
+	});
+
 	test('multi-line text is only pasted into an agent in the foreground', async () => {
 		const { channel, caller, sameSpace } = setup();
 		sameSpace.executing = 'bash';

@@ -17,7 +17,7 @@
 
 import { IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
-import { IParadisMcpToolCallContext, IParadisMcpToolDefinition, IParadisMcpToolProvider, paradisMcpToolError as toolError } from '../../agentBrowser/common/paradisMcpToolProvider.js';
+import { IParadisMcpBuiltinWriter, IParadisMcpBuiltinWriteRoute, IParadisMcpBuiltinWriteTarget, IParadisMcpToolCallContext, IParadisMcpToolDefinition, IParadisMcpToolProvider, paradisMcpToolError as toolError } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 import {
 	IParadisAgentIdeInternal,
 	PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE,
@@ -149,7 +149,21 @@ function tailOf(screen: string | undefined, lines: number): string {
 	return all.slice(Math.max(0, all.length - lines)).join('\n');
 }
 
-export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
+/** 送り先の状態を確かめるのに使う、shared process の hook の状態。 */
+type IParadisAgentIdeHookState = Pick<IParadisMcpToolCallContext, 'getPaneAgentStatus' | 'getUnconfirmedRelease' | 'hasAgentHookHistory'>;
+
+/** ターミナルへ書く経路（ペインのエージェントか、組み込みの呼び元か）。 */
+interface IParadisAgentIdeWriteRoute {
+	/** 窓の IDE のチャネルを 1 回呼ぶ。 */
+	call(request: ParadisAgentIdeRequest, toolName: string): Promise<ParadisAgentIdeResult>;
+	readonly hooks: IParadisAgentIdeHookState;
+	/** 素のシェルへ Enter を送ってよいか（設定 `allowShellCommands`）。 */
+	shellCommands(): boolean;
+	/** 送ってよい相手と分かった後、最初に書く前に 1 回だけ呼ぶ。断る理由を返す。 */
+	confirm?(target: IParadisMcpBuiltinWriteTarget): Promise<string | undefined>;
+}
+
+export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IParadisMcpBuiltinWriter {
 	readonly cliGroup = 'ide';
 
 	private readonly _waitsByPane = new Map<string, number>();
@@ -209,11 +223,11 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 			return this._withWaitSlot(paneToken, () => this._wait(paneToken, parsed.terminal, parsed.until, parsed.text, parsed.timeoutSeconds, context, signal));
 		}
 		if (parsed.kind === 'input') {
-			return this._sendInput(paneToken, parsed.terminal, parsed.text, parsed.pressEnter, context, signal);
+			return this._sendInput(this._paneRoute(paneToken, context, signal), parsed.terminal, parsed.text, parsed.pressEnter, signal);
 		}
 		const request = parsed.request;
 		if (request.op === 'sendKey') {
-			const refusal = await this._checkTarget(paneToken, request.terminal, request.key === 'enter', name, context, signal);
+			const refusal = await this._checkTarget(this._paneRoute(paneToken, context, signal), request.terminal, request.key === 'enter', name);
 			if (refusal !== undefined) {
 				return toolError(refusal);
 			}
@@ -245,17 +259,67 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 	}
 
 	/**
+	 * 組み込みの呼び元（声など）の send_terminal_input・send_terminal_key。ペインのエージェントと同じ確かめ
+	 * （信頼の確認・選択画面・許可待ち・hook の履歴・画面の確認・貼った後の確かめ直し）を通し、窓へは呼び元の経路で送る。
+	 * 段（素のシェルへの Enter かどうか）は送り先を引いた後に `route.confirm` で決める。
+	 */
+	async callBuiltinWrite(name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute, signal?: AbortSignal): Promise<unknown> {
+		const parsed = paradisParseAgentIdeCall(name, args);
+		if (parsed.kind === 'error') {
+			return toolError(parsed.error);
+		}
+		if (!this.settings.actionsEnabled()) {
+			return toolError(PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE);
+		}
+		const writeRoute: IParadisAgentIdeWriteRoute = {
+			call: async request => {
+				const result = await route.callWindow(request);
+				return result && typeof result === 'object' && typeof (result as { ok?: unknown }).ok === 'boolean'
+					? result as ParadisAgentIdeResult
+					: { ok: false, error: `Para Code returned an unexpected response for ${name}.` };
+			},
+			hooks: route.hooks,
+			shellCommands: () => this.settings.shellCommands(),
+			confirm: target => route.confirm(target),
+		};
+		if (parsed.kind === 'input') {
+			return this._sendInput(writeRoute, parsed.terminal, parsed.text, parsed.pressEnter, signal);
+		}
+		if (parsed.kind !== 'window' || parsed.request.op !== 'sendKey') {
+			return toolError(`${name} cannot be used here.`);
+		}
+		const request = parsed.request;
+		const refusal = await this._checkTarget(writeRoute, request.terminal, request.key === 'enter', name, undefined, true);
+		if (refusal !== undefined) {
+			return toolError(refusal);
+		}
+		const result = await writeRoute.call(request, name);
+		return result.ok ? toolText(result.data) : toolError(result.error);
+	}
+
+	/**
 	 * 送ってよい相手かを、ウィンドウの範囲判定と hook の最新の状態で確かめる。断る理由を返す。
 	 * @param wantsEnter Enter を送るか（コマンドの実行・プロンプトの送信になる）
 	 */
 	/**
 	 * @param typedText 直前に貼った本文。画面の確認ではその部分を除いて探す（本文に確認の文言が入っていても止めない）
 	 */
-	private async _checkTarget(paneToken: string, terminal: string, wantsEnter: boolean, toolName: string, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined, typedText?: string): Promise<string | undefined> {
-		const target = await this._callWindow(paneToken, { op: 'resolveWriteTarget', terminal }, toolName, context, signal);
+	private async _checkTarget(route: IParadisAgentIdeWriteRoute, terminal: string, wantsEnter: boolean, toolName: string, typedText?: string, confirm?: boolean): Promise<string | undefined> {
+		const target = await route.call({ op: 'resolveWriteTarget', terminal }, toolName);
 		if (!target.ok) {
 			return target.error;
 		}
+		const refusal = this._targetRefusal(target.internal, wantsEnter, route.hooks, typedText, route.shellCommands());
+		if (refusal !== undefined || !confirm || !route.confirm) {
+			return refusal;
+		}
+		// 送ってよい相手と分かってから、呼び元の確かめ方を決める（段は送り先がエージェントかシェルかで変わる）
+		return route.confirm({ agent: target.internal?.agent === true, pressesEnter: wantsEnter });
+	}
+
+	/** 送り先の状態から、送ってはいけない理由を返す（hook の状態は shared process のものを優先）。 */
+	private _targetRefusal(internal: IParadisAgentIdeInternal | undefined, wantsEnter: boolean, context: IParadisAgentIdeHookState, typedText: string | undefined, shellCommands: boolean): string | undefined {
+		const target = { internal };
 		// 起動直後の信頼の確認には、貼り付けも Enter も送らない（数字は選択肢を選び、Enter は既定の答えを選ぶ）
 		if (this._showsTrustDialog(target.internal, context)) {
 			return PARADIS_AGENT_TRUST_DIALOG_MESSAGE;
@@ -307,7 +371,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 			return PROMPT_ON_SCREEN_MESSAGE;
 		}
 		if (target.internal?.agent !== true) {
-			return this.settings.shellCommands() ? undefined : PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE;
+			return shellCommands ? undefined : PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE;
 		}
 		if (status === 'working') {
 			return WORKING_MESSAGE;
@@ -323,14 +387,14 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 	 * 本文を貼り付け、必要なら Enter を送る。貼り付けと Enter を別の呼び出しに分け、その間に hook の
 	 * 状態を確かめ直す（貼り付けている間に許可ダイアログが出たら、Enter でそれを承認してしまうため）。
 	 */
-	private async _sendInput(paneToken: string, terminal: string, text: string, pressEnter: boolean, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined): Promise<unknown> {
+	private async _sendInput(route: IParadisAgentIdeWriteRoute, terminal: string, text: string, pressEnter: boolean, signal: AbortSignal | undefined): Promise<unknown> {
 		const toolName = 'send_terminal_input';
-		const before = await this._checkTarget(paneToken, terminal, pressEnter, toolName, context, signal);
+		const before = await this._checkTarget(route, terminal, pressEnter, toolName, undefined, true);
 		if (before !== undefined) {
 			return toolError(before);
 		}
 		if (text.length > 0) {
-			const pasted = await this._callWindow(paneToken, { op: 'sendInput', terminal, text }, toolName, context, signal);
+			const pasted = await route.call({ op: 'sendInput', terminal, text }, toolName);
 			if (!pasted.ok) {
 				return toolError(pasted.error);
 			}
@@ -339,12 +403,12 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 			}
 			await this.clock.sleep(PASTE_SETTLE_MS, signal);
 			// 貼った後の画面では、貼った本文の部分を除いて確認の文言を探す
-			const after = await this._checkTarget(paneToken, terminal, true, toolName, context, signal, text);
+			const after = await this._checkTarget(route, terminal, true, toolName, text);
 			if (after !== undefined) {
 				return toolError(`The text was typed, but Enter was not pressed: ${after}`);
 			}
 		}
-		const submitted = await this._callWindow(paneToken, { op: 'sendKey', terminal, key: 'enter', ...(text.length > 0 ? { typedText: text } : {}) }, toolName, context, signal);
+		const submitted = await route.call({ op: 'sendKey', terminal, key: 'enter', ...(text.length > 0 ? { typedText: text } : {}) }, toolName);
 		if (!submitted.ok) {
 			return toolError(text.length > 0 ? `The text was typed, but Enter was not pressed: ${submitted.error}` : submitted.error);
 		}
@@ -355,7 +419,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 	 * 状態は hook（shared process）を優先し、無ければウィンドウの見立てを使う。
 	 * 起動直後の信頼の確認は hook が届く前に出るので、画面に出ていれば答え待ちとする。
 	 */
-	private _statusOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisMcpToolCallContext): ParadisAgentIdeTerminalStatus {
+	private _statusOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisAgentIdeHookState): ParadisAgentIdeTerminalStatus {
 		if (this._showsTrustDialog(internal, context)) {
 			return 'waiting_for_permission';
 		}
@@ -363,11 +427,11 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 	}
 
 	/** 前面のエージェントが出している選択画面（Codex の Plan メニュー・更新の案内など）。 */
-	private _choiceMenuOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisMcpToolCallContext): IParadisAgentChoiceMenu | undefined {
+	private _choiceMenuOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisAgentIdeHookState): IParadisAgentChoiceMenu | undefined {
 		return paradisAgentIdeChoiceMenuOf(internal?.screen, internal?.agent, this._reportedStatusOf(internal, context));
 	}
 
-	private _reportedStatusOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisMcpToolCallContext): ParadisAgentIdeTerminalStatus {
+	private _reportedStatusOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisAgentIdeHookState): ParadisAgentIdeTerminalStatus {
 		const hookStatus = internal?.paneToken !== undefined ? context.getPaneAgentStatus(internal.paneToken) : undefined;
 		if (hookStatus !== undefined) {
 			return paradisAgentIdeStatusLabel(hookStatus.status);
@@ -380,7 +444,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 	 * hook の状態をまだ一度も受け取っていないペインか、エージェントのツールで起動してから猶予の間の
 	 * ペインでだけ見る（動いているエージェントが画面に同じ文言を出しても、止めない）。
 	 */
-	private _showsTrustDialog(internal: IParadisAgentIdeInternal | undefined, context: IParadisMcpToolCallContext): boolean {
+	private _showsTrustDialog(internal: IParadisAgentIdeInternal | undefined, context: IParadisAgentIdeHookState): boolean {
 		if (internal?.agent !== true || this._reportedStatusOf(internal, context) === 'working') {
 			return false;
 		}
@@ -388,6 +452,15 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 		const neverReported = token === undefined || !context.hasAgentHookHistory(token);
 		const justLaunched = internal.launchedAt !== undefined && this.clock.now() - internal.launchedAt <= PARADIS_AGENT_IDE_LAUNCH_GRACE_MS;
 		return (neverReported || justLaunched) && paradisAgentStartupScreenState(internal.screen) === 'trust_dialog';
+	}
+
+	/** ペインのエージェント（MCP・para CLI）の送り先の経路。 */
+	private _paneRoute(paneToken: string, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined): IParadisAgentIdeWriteRoute {
+		return {
+			call: (request, toolName) => this._callWindow(paneToken, request, toolName, context, signal),
+			hooks: context,
+			shellCommands: () => this.settings.shellCommands(),
+		};
 	}
 
 	private async _callWindow(paneToken: string, request: ParadisAgentIdeRequest, toolName: string, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined): Promise<ParadisAgentIdeResult> {
