@@ -3035,7 +3035,7 @@ suite('ParadisMobileAgentChat', () => {
 					for (const mobileId of ['phone', 'stranger']) {
 						chat.handleInbound(mobileId, new TextEncoder().encode(JSON.stringify({ t: 'attach', id: 1_000_000_000, token })));
 					}
-					await waitFor(() => sent.get('phone')?.some(message => message.t === 'snapshot'), 'the allowed device got no snapshot');
+					await waitFor(() => sent.get('phone')?.some(message => message.t === 'snapshot') === true, 'the allowed device got no snapshot');
 					// 許可を外したら、購読していても送らない
 					allowed.delete('phone');
 					const before = sent.get('phone')!.length;
