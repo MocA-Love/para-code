@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import { Eye, Unplug } from 'lucide-react-native';
+import { Eye, Monitor, Unplug } from 'lucide-react-native';
+import { useAppStore } from '../../appState.js';
 import { haptic } from '../../haptics.js';
 import { useTerminalKeyInput } from '../../components/terminalKeyRow.js';
 import { TermView } from '../../components/termView.js';
@@ -18,23 +19,28 @@ import { useTerminalDrafts } from '../session/terminalDrafts.js';
 import { TerminalInputBar } from '../session/terminalInputBar.js';
 import { liveInputEnabled, useTerminalLiveInputChoices } from '../session/terminalLiveInputChoice.js';
 import { rexCanSend, type RexPaneState } from './rex.js';
-import { resyncRexPane, sendRexInput, subscribeRexPane } from './rexStore.js';
-import type { RexInput, RexInputResult, RexPaneRef } from './rexStream.js';
+import { rexFitsToPhone, rexFitYieldCopy, rexFitYieldOf } from './rexFit.js';
+import { requestRexFit, resyncRexPane, retakeRexFit, sendRexInput, subscribeRexPane, useRexStore } from './rexStore.js';
+import { rexPaneKey, type RexInput, type RexInputResult, type RexPaneRef } from './rexStream.js';
 
 /**
  * Rex のペインのターミナルの部分（ライブ表示・入力・切断・つなぎ直し・見るだけ）。
  *
  * Para Code のターミナルの画面（`terminalPane.tsx`）の部品（`TermView`・`AccessoryKeyBar`・`TerminalInputBar`）を
  * そのまま使い、違うところだけを変える:
- *  - 寸法を申告しない（Mac 側のペインの大きさを変えない）。表示は追従モード（Mac 側の桁数に合わせて文字を縮める）
+ *  - 既定では寸法を申告しない（Mac 側のペインの大きさを変えない）。表示は追従モード（Mac 側の桁数に合わせて文字を縮める）。
+ *    PC の設定「スマホの大きさに合わせる」がオンなら、文字サイズの設定のまま入る桁・行を PC へ頼み、ペインをこの端末の
+ *    大きさにする（`rexFit.ts`）。Mac の Rex などに取られたら縮めて表示に戻し、上に「Mac 側で操作中」を出す
  *  - 「端末の幅」のキーを出さない。画像の添付も出さない（置き先のスペースが無い）
  *  - 入力は積み置かない。切断中は送らず、入力欄の文字は残し、つながっても自動では送らない
  *  - 切断・つなぎ直しの間は最後の画面を薄くして残し、上に案内を重ねる（表示は外さない）
  *  - 見るだけの端末には、キーの列と入力欄の代わりに 1 行の案内を出す
  */
-export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomInset, onReconnect }: {
+export function RexTerminal({ paneRef, state, fitAllowed, draftKey, keyboardVisible, bottomInset, onReconnect }: {
 	paneRef: RexPaneRef;
 	state: RexPaneState;
+	/** PC が「スマホの大きさに合わせる」に対応していて、設定がオンで、この端末が合わせてよい。 */
+	fitAllowed: boolean;
 	draftKey: string;
 	keyboardVisible: boolean;
 	bottomInset: number;
@@ -51,6 +57,24 @@ export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomI
 		}
 	};
 	const stale = state === 'down' || state === 'retry';
+
+	// スマホの大きさに合わせる（譲った・合わせられないときは縮めて表示する）
+	const fitStatus = useRexStore(s => s.fits[rexPaneKey(paneRef)]);
+	const fitYield = rexFitYieldOf(fitStatus);
+	const fitsToPhone = rexFitsToPhone({ pcSupportsFit: fitAllowed, listFit: fitAllowed, paneState: state, status: fitStatus });
+	const fontSize = useAppStore(s => s.terminalPrefs.fontSize);
+	// 合わせてよくなくなった（設定がオフ・見るだけ）ら、PC に元の大きさへ戻してもらう
+	useEffect(() => {
+		if (!fitAllowed) {
+			requestRexFit(paneRef, undefined);
+		}
+	}, [fitAllowed, paneRef]);
+	// 測った格子を頼む。譲った間は測らない（fontSize を渡さない）ので届かない
+	const onGridChange = (grid: { readonly cols: number; readonly rows: number } | undefined) => {
+		if (grid !== undefined) {
+			requestRexFit(paneRef, grid);
+		}
+	};
 	const subscribe = useMemo(() => (listener: Parameters<typeof subscribeRexPane>[1]) => subscribeRexPane(paneRef, listener), [paneRef]);
 	const resync = useMemo(() => () => resyncRexPane(paneRef), [paneRef]);
 
@@ -137,6 +161,16 @@ export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomI
 
 	return (
 		<View style={styles.root}>
+			{fitYield !== undefined && fitAllowed ? (
+				<View style={styles.yieldBar} accessibilityRole="summary">
+					<Icon icon={Monitor} size={iconSize.sm} color={colors.textMuted} />
+					<View style={styles.yieldText}>
+						<Text style={styles.yieldTitle} numberOfLines={1}>{rexFitYieldCopy(fitYield).title}</Text>
+						<Text style={styles.yieldBody} numberOfLines={2}>{rexFitYieldCopy(fitYield).body}</Text>
+					</View>
+					<Button size="sm" variant="secondary" label="スマホに合わせる" disabled={!canSend} onPress={() => { haptic('move'); retakeRexFit(paneRef); }} />
+				</View>
+			) : null}
 			<View style={styles.frame} onLayout={onFrameLayout}>
 				<View style={[styles.output, outputHeight > 0 ? { height: outputHeight } : styles.fill, stale ? styles.outputStale : undefined]}>
 					<TermView
@@ -144,8 +178,11 @@ export function RexTerminal({ paneRef, state, draftKey, keyboardVisible, bottomI
 						output=""
 						subscribe={subscribe}
 						onNeedResync={resync}
-						// 寸法を申告しない（fontSize を渡さない＝追従モード。Mac 側の大きさに合わせて縮める）。
+						// 合わせる間だけ文字サイズを渡し（固定モード）、入る桁・行を PC へ頼む。それ以外は渡さない
+						// （追従モード。Mac 側の大きさに合わせて縮める）。
 						// TUI のスワイプでのスクロールは送らない（Rex 連携の取り決めにスクロールが無い）
+						fontSize={fitsToPhone ? fontSize : undefined}
+						onGridChange={onGridChange}
 						onOpenLink={openLink}
 					/>
 				</View>
@@ -296,5 +333,29 @@ const styles = StyleSheet.create({
 	},
 	bottom: {
 		backgroundColor: colors.panel,
+	},
+	yieldBar: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.sm,
+		paddingVertical: space.sm,
+		paddingHorizontal: space.md,
+		borderBottomWidth: 1,
+		borderBottomColor: colors.border,
+		backgroundColor: colors.panel,
+	},
+	yieldText: {
+		flex: 1,
+		minWidth: 0,
+		gap: 2,
+	},
+	yieldTitle: {
+		fontSize: type.caption,
+		fontWeight: '600',
+		color: colors.text,
+	},
+	yieldBody: {
+		fontSize: type.badge,
+		color: colors.textMuted,
 	},
 });

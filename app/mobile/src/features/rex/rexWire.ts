@@ -1,10 +1,12 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { AppState as RNAppState } from 'react-native';
 import { PARADIS_REX_DATA_ENCODING, PARADIS_REX_MAX_UNACKED_CHARS, paradisParseRexPaneKey, paradisParseRexServerMessage } from '@para/protocol';
 import { onRexMessage, pcHasCapabilityFor, sendRexMessage, useAppStore } from '../../appState.js';
 import { PcCapability, pcHasCapability } from '../../pcCompat.js';
-import { receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexRefresher, setRexTransport } from './rexStore.js';
-import type { RexPaneRef } from './rexStream.js';
+import { REX_FIT_SEND_DELAY_MS, rexFitYieldOf } from './rexFit.js';
+import { receiveRexFit, receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexFitter, setRexRefresher, setRexTransport, useRexStore } from './rexStore.js';
+import { rexPaneKey, type RexPaneRef } from './rexStream.js';
 import { rexClosedFrame, rexInputBodies, rexStateFromList } from './rexWireMap.js';
 
 /**
@@ -20,6 +22,8 @@ import { rexClosedFrame, rexInputBodies, rexStateFromList } from './rexWireMap.j
 
 /** PC が Rex 連携に対応している印（capability）。 */
 export const REX_CAPABILITY = PcCapability.RexTerminal;
+/** PC が「スマホの大きさに合わせる」に対応している印。 */
+export const REX_FIT_CAPABILITY = PcCapability.RexFit;
 
 /** 入力の結果を待つ時間。過ぎたら届かなかったとみなす（入力欄の文字は残る）。 */
 const INPUT_RESULT_TIMEOUT_MS = 10_000;
@@ -39,6 +43,14 @@ interface OpenedPane {
 }
 
 const opened = new Map<string, OpenedPane>();
+/** スマホの大きさに合わせたいペイン（`openKey` ごと）。最後に測った寸法を持つ（譲った後に取り直すときに使う）。 */
+interface FitWant {
+	readonly ref: RexPaneRef;
+	cols: number;
+	rows: number;
+	timer?: ReturnType<typeof setTimeout>;
+}
+const fitWants = new Map<string, FitWant>();
 const pendingInputs = new Map<string, (ok: boolean) => void>();
 const lastRev = new Map<string, number>();
 const watchHolds = new Map<string, number>();
@@ -96,6 +108,68 @@ function receiveData(pcId: string, message: { terminalKey: string; data?: unknow
 	}
 }
 
+/** 合わせたい寸法を PC へ送る（開いていて、PC が対応しているときだけ。譲った後は `takeover` のときだけ）。 */
+function sendFit(key: string, takeover: boolean): void {
+	const want = fitWants.get(key);
+	if (want === undefined) {
+		return;
+	}
+	clearTimeout(want.timer);
+	want.timer = undefined;
+	const entry = opened.get(key);
+	if (entry === undefined || !pcHasCapabilityFor(want.ref.pcId, REX_FIT_CAPABILITY)) {
+		return;
+	}
+	const yielded = rexFitYieldOf(useRexStore.getState().fits[rexPaneKey(want.ref)]) !== undefined;
+	if (yielded && !takeover) {
+		return;
+	}
+	sendRexMessage(want.ref.pcId, { t: 'rex-fit', pane: want.ref.paneId, epoch: entry.epoch, cols: want.cols, rows: want.rows, ...(takeover ? { takeover: true } : {}) });
+}
+
+/** 画面から: 合わせたい寸法（`undefined` でやめる）。`takeover` は譲った後に選び直したとき（最後に測った寸法で送る）。 */
+function requestFit(ref: RexPaneRef, grid: { readonly cols: number; readonly rows: number } | undefined, takeover: boolean): void {
+	const key = openKey(ref.pcId, ref.paneId);
+	const want = fitWants.get(key);
+	if (takeover) {
+		if (want !== undefined) {
+			sendFit(key, true);
+		}
+		return;
+	}
+	if (grid === undefined) {
+		if (want === undefined) {
+			return;
+		}
+		clearTimeout(want.timer);
+		fitWants.delete(key);
+		if (opened.has(key)) {
+			sendRexMessage(ref.pcId, { t: 'rex-unfit', pane: ref.paneId });
+		}
+		receiveRexFit(ref, undefined);
+		return;
+	}
+	if (want !== undefined && want.cols === grid.cols && want.rows === grid.rows) {
+		return;
+	}
+	const next: FitWant = want ?? { ref, cols: grid.cols, rows: grid.rows };
+	next.cols = grid.cols;
+	next.rows = grid.rows;
+	fitWants.set(key, next);
+	// 回転・iPad の列幅の変化が続く間は 1 回にまとめる
+	clearTimeout(next.timer);
+	next.timer = setTimeout(() => sendFit(key, false), REX_FIT_SEND_DELAY_MS);
+}
+
+/** 前面に戻った（PC は裏にいた間、元の大きさへ戻している）・開き直した。合わせたいペインを頼み直す。 */
+function resendFits(pcId?: string): void {
+	for (const [key, want] of fitWants) {
+		if (pcId === undefined || want.ref.pcId === pcId) {
+			sendFit(key, false);
+		}
+	}
+}
+
 function receive(pcId: string, raw: unknown): void {
 	if (typeof raw !== 'object' || raw === null) {
 		return;
@@ -124,7 +198,24 @@ function receive(pcId: string, raw: unknown): void {
 			if (entry !== undefined && entry.epoch === message.epoch) {
 				entry.cols = message.cols;
 				entry.rows = message.rows;
+				// 開き直した（つなぎ直した）ペインは、PC 側では合わせる前の状態から始まる
+				if (fitWants.has(openKey(pcId, message.pane))) {
+					sendFit(openKey(pcId, message.pane), false);
+				}
 			}
+			return;
+		}
+		case 'rex-fit-state': {
+			const entry = opened.get(openKey(pcId, message.pane));
+			const key = paradisParseRexPaneKey(message.pane);
+			if (entry === undefined || entry.epoch !== message.epoch || key === undefined) {
+				return;
+			}
+			receiveRexFit({ pcId, hostId: key.hostId, paneId: message.pane }, {
+				holder: message.holder,
+				...(message.cols !== undefined && message.rows !== undefined ? { cols: message.cols, rows: message.rows } : {}),
+				...(message.reason !== undefined ? { reason: message.reason } : {}),
+			});
 			return;
 		}
 		case 'rex-closed': {
@@ -206,6 +297,10 @@ export function startRexWire(): void {
 				clearTimeout(entry.ackTimer);
 			}
 			opened.delete(key);
+			// 閉じると PC が元の大きさへ戻して手放す
+			clearTimeout(fitWants.get(key)?.timer);
+			fitWants.delete(key);
+			receiveRexFit(ref, undefined);
 			sendRexMessage(ref.pcId, { t: 'rex-close', pane: ref.paneId });
 		},
 		input: async (ref, input, epoch, isCurrent) => {
@@ -222,6 +317,13 @@ export function startRexWire(): void {
 		},
 	});
 	setRexRefresher(refreshWatch);
+	setRexFitter(requestFit);
+	// 裏にいた間、PC は合わせたペインを元の大きさへ戻している。前面に戻ったら頼み直す
+	RNAppState.addEventListener('change', next => {
+		if (next === 'active') {
+			resendFits();
+		}
+	});
 	// つながった（オンライン・セッションの取り決めの準備ができた・広告が届いた）瞬間を拾う
 	let wasLive = false;
 	let livePc: string | undefined;

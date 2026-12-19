@@ -51,7 +51,7 @@ import { paradisMobileDismissTags, paradisMobilePushIds } from './paradisMobileP
 import { IParadisRelayPairedMobile, IParadisRelayPersistedState, ParadisRelayStoreProblem, paradisMoveRelayStateAside, paradisPruneRelayStateLeftovers, paradisReadRelayState, paradisShouldPersistMobileLastSeen, paradisWriteRelayState } from './paradisMobileRelayStateFile.js';
 import { ParadisMobileBrowserMirror } from './paradisMobileBrowserMirror.js';
 import { ParadisRexBridge } from '../../rexBridge/node/paradisRexBridge.js';
-import { IParadisRexServerStatus, PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING } from '../../rexBridge/common/paradisRexModel.js';
+import { IParadisRexServerStatus, PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING, PARADIS_REX_FIT_SETTING } from '../../rexBridge/common/paradisRexModel.js';
 import { paradisIsRexMessageType, paradisParseRexClientMessage } from '../../rexBridge/common/paradisRexProtocol.js';
 import { IParadisMobileBrowserScopeSnapshot, paradisMobileBrowserViewsInSpace, paradisSanitizeMobileBrowserScopeSnapshot } from '../common/paradisMobileBrowserScope.js';
 import { BrowserSearchEngineSettingId } from '../../../../workbench/contrib/browserView/common/browserSearch.js';
@@ -1136,10 +1136,11 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			readSettings: () => ({
 				enabled: configurationService?.getValue<unknown>(PARADIS_REX_ENABLED_SETTING),
 				devices: configurationService?.getValue<unknown>(PARADIS_REX_DEVICES_SETTING),
+				fit: configurationService?.getValue<unknown>(PARADIS_REX_FIT_SETTING),
 			}),
 			onDidChangeSettings: configurationService === undefined
 				? Event.None
-				: Event.signal(Event.filter(configurationService.onDidChangeConfiguration, e => e.affectsConfiguration(PARADIS_REX_ENABLED_SETTING) || e.affectsConfiguration(PARADIS_REX_DEVICES_SETTING))),
+				: Event.signal(Event.filter(configurationService.onDidChangeConfiguration, e => e.affectsConfiguration(PARADIS_REX_ENABLED_SETTING) || e.affectsConfiguration(PARADIS_REX_DEVICES_SETTING) || e.affectsConfiguration(PARADIS_REX_FIT_SETTING))),
 			clientVersion: 'para-code',
 			warn: (message, error) => this.logService.warn(message, error),
 			isPaired: mobileId => this.state.mobiles.some(mobile => mobile.mobileId === mobileId),
@@ -2434,6 +2435,8 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			// 裏にいる間は画面が見えないので、ブラウザミラーのキャプチャはすぐ止める
 			// （アプリは前面に戻ったら張り直す）。
 			this.browserMirror.stopSession(mobileId);
+			// 見ていない間は Rex のペインをスマホの大きさのままにしない（アプリは前面に戻ったら頼み直す）
+			this.rexBridge?.releaseFitsOf(mobileId);
 			if (keep === 'voice') {
 				// 音声通知のために裏でもソケットを保つアプリ（notify.visibility-voice.v1）。プッシュには切り替えるが、
 				// セッションは捨てない（捨てると音声が止まる）。アプリは心拍を続けるので、死んだら presence offline で片付く

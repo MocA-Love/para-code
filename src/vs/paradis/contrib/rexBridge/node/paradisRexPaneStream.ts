@@ -20,7 +20,8 @@
  * （1 行ずれることがある）、静まったら取り直す。代替画面のまま取った画面は通常の画面を知らないので、
  * プログラムが代替画面を抜けたら取り直す。
  *
- * Mac 側の寸法・フォーカス・持ち主は変えない（own_block・resize を呼ばない）。
+ * Mac 側の寸法・フォーカス・持ち主は変えない（own_block・resize を呼ばない。スマホの大きさに合わせるのは
+ * `paradisRexPaneFit.ts`）。
  */
 
 import type { Terminal as XtermHeadless } from '@xterm/headless';
@@ -58,7 +59,7 @@ const LOW_WATERMARK_CHARS = 5_000;
 const COALESCE_MS = 16;
 /** Rex のスナップショットを読み終えるまでの上限。 */
 const SNAPSHOT_END_TIMEOUT_MS = 10_000;
-/** 寸法が変わってからスナップショットを送るまで（続けて変わる間は 1 回にまとめる）。 */
+/** 寸法が変わってから画面を取り直すまで（続けて変わる間は 1 回にまとめる）。 */
 const RESIZE_SNAPSHOT_DELAY_MS = 100;
 /** format の 1 回の読み取りの上限（Rex の上限 960 KiB）。 */
 const FORMAT_CHUNK_BYTES = 983_040;
@@ -193,6 +194,11 @@ export class ParadisRexPaneStream extends Disposable {
 
 	subscriberIds(): string[] {
 		return [...this.subscribers.keys()];
+	}
+
+	/** その端末が開いている epoch（開いていなければ `undefined`）。 */
+	subscriberEpoch(mobileId: string): number | undefined {
+		return this.subscribers.get(mobileId)?.epoch;
 	}
 
 	/** データ接続を開き、初期画面を取る。失敗したら `onEnded` を出す。 */
@@ -551,11 +557,9 @@ export class ParadisRexPaneStream extends Disposable {
 			}
 		});
 		clearTimeout(this.resizeTimer);
-		this.resizeTimer = setTimeout(() => {
-			for (const subscriber of this.subscribers.values()) {
-				void this.sendSnapshot(subscriber, false);
-			}
-		}, RESIZE_SNAPSHOT_DELAY_MS);
+		// 折り返し直しは xterm と Ghostty で違いうる（長い行・履歴）。寸法が落ち着いたら Rex の画面を取り直して送る
+		// （スマホの大きさに合わせる・Mac の窓の大きさを変える、のどちらでも）
+		this.resizeTimer = setTimeout(() => void this.realign(), RESIZE_SNAPSHOT_DELAY_MS);
 	}
 
 	private applyOutput(data: string): void {

@@ -26,8 +26,15 @@
  *   xterm.js がそのまま描ける VT の列）、以後は生の出力を seq 1, 2, … で送る。PC が取り直すときは同じ epoch で
  *   `snapshot: true` の data を送る（アプリは reset してから書く。今のターミナルの term.sync.v1 と同じ）。
  *   アプリは `rex-ack` で受け取った seq を返す。未 ack が多いと PC は出力を止め、ack が追い付いたら取り直す。
- * - **大きさとフォーカスは変えない。** PC は Rex のペインの持ち主にならず、寸法もフォーカスも変えない。
+ * - **大きさとフォーカスは既定では変えない。** PC は Rex のペインの持ち主にならず、寸法もフォーカスも変えない。
  *   画面の cols / rows は Mac 側の値で、アプリは縮めて表示する。
+ * - **スマホの大きさに合わせる（`rex.fit.v1`）。** PC の設定がオンで、`rex-list` に `fit: true` が載り、PC が
+ *   `rex.fit.v1` を広告しているときだけ、入力できる端末は `rex-fit` でペインの桁・行を頼める。PC はペインの持ち主に
+ *   なって（`session.own_block` の take）その寸法にし、合わせる前の寸法を控える。`rex-unfit`・`rex-close`・切断・
+ *   アプリが裏へ行った・設定がオフになった、のどれでも控えた寸法へ戻してから手放す。ほかの Rex のクライアント
+ *   （Mac の Rex.app など）に持ち主を取られたら取り返さずに譲り、`rex-fit-state` で知らせる。譲った後は、
+ *   `takeover: true` の `rex-fit`（利用者の操作）が来るまで合わせ直さない。PC は 1 つの Rex のクライアントなので、
+ *   ペイン 1 つに合わせる端末は 1 台（後から合わせた端末が優先）。
  * - **入力。** `rex-input` は `text`（打った文字。日本語を含む）・`paste`（貼り付け。Rex が bracketed paste を判断する）・
  *   `key`（矢印・Enter・Esc などの名前付きのキー。Rex が端末のモードに合わせて送る）・`data`（生のバイト列）の
  *   どれか 1 つ。PC は 1 ペインの入力を届いた順に 1 つずつ送り、`rex-input-result` を返す。
@@ -50,6 +57,13 @@ export const PARADIS_REX_DATA_ENCODING = 'terminal-binary-v1';
 export const PARADIS_REX_MAX_UNACKED_CHARS = 100_000;
 /** `text` / `paste` / `data` の長さの上限（文字）。 */
 export const PARADIS_REX_INPUT_MAX_CHARS = 256 * 1024;
+/** スマホの大きさに合わせる口（`rex-fit`・`rex-unfit`・`rex-fit-state`）。PC が広告する。 */
+export const PARADIS_REX_FIT_CAPABILITY = 'rex.fit.v1';
+/** `rex-fit` で頼める寸法の範囲（外れた値はこの範囲に丸める）。 */
+export const PARADIS_REX_FIT_MIN_COLS = 20;
+export const PARADIS_REX_FIT_MAX_COLS = 400;
+export const PARADIS_REX_FIT_MIN_ROWS = 4;
+export const PARADIS_REX_FIT_MAX_ROWS = 200;
 
 /**
  * 一覧・ペインの状態。
@@ -125,6 +139,8 @@ export interface IParadisRexListMessage {
 	readonly rexVersion?: string;
 	/** `outdated` のとき、必要な Rex の版。 */
 	readonly minRexVersion?: string;
+	/** この端末はペインをスマホの大きさに合わせてよい（PC の設定がオンで、入力できる端末）。 */
+	readonly fit?: true;
 	/** `status: 'ok'` 以外では空。 */
 	readonly hosts: readonly IParadisRexHost[];
 }
@@ -176,7 +192,30 @@ export interface IParadisRexInputResultMessage {
 	readonly code?: ParadisRexInputErrorCode;
 }
 
-export type ParadisRexServerMessage = IParadisRexListMessage | IParadisRexOpenedMessage | IParadisRexClosedMessage | IParadisRexInputResultMessage;
+/**
+ * ペインの大きさを誰が決めているか（この端末から見て）。
+ * - `self`: この端末の大きさに合わせている
+ * - `device`: ほかのモバイル端末が合わせている
+ * - `mac`: Mac の Rex（Rex.app など、この Mac のほかのクライアント）が持ち主になった
+ * - `other`: ほかの Rex のクライアント（別の機械のアプリなど）が持ち主になった
+ * - `none`: 合わせていない（手放した・合わせられなかった）
+ */
+export type ParadisRexFitHolder = 'self' | 'device' | 'mac' | 'other' | 'none';
+/** `holder: 'none'` のときの理由。`off`: 設定がオフ。`read-only`: 見るだけの端末。`failed`: Rex が断った。 */
+export type ParadisRexFitReason = 'off' | 'read-only' | 'failed';
+
+export interface IParadisRexFitStateMessage {
+	readonly t: 'rex-fit-state';
+	readonly pane: string;
+	readonly epoch: number;
+	readonly holder: ParadisRexFitHolder;
+	/** `self` のとき、合わせた寸法。 */
+	readonly cols?: number;
+	readonly rows?: number;
+	readonly reason?: ParadisRexFitReason;
+}
+
+export type ParadisRexServerMessage = IParadisRexListMessage | IParadisRexOpenedMessage | IParadisRexClosedMessage | IParadisRexInputResultMessage | IParadisRexFitStateMessage;
 
 // ---- モバイル → PC ----
 
@@ -237,7 +276,26 @@ export interface IParadisRexInputMessage {
 	readonly data?: string;
 }
 
-export type ParadisRexClientMessage = IParadisRexWatchMessage | IParadisRexOpenMessage | IParadisRexAckMessage | IParadisRexCloseMessage | IParadisRexInputMessage;
+/**
+ * ペインをこの端末の大きさに合わせる（寸法が変わったら同じペインへ送り直す）。開いているペインの今の epoch だけ。
+ * 譲った後（`rex-fit-state` が `mac`・`other`・`device`）は、利用者が選び直したときだけ `takeover: true` で送る。
+ */
+export interface IParadisRexFitMessage {
+	readonly t: 'rex-fit';
+	readonly pane: string;
+	readonly epoch: number;
+	readonly cols: number;
+	readonly rows: number;
+	readonly takeover?: true;
+}
+
+/** 合わせるのをやめる（PC は控えた寸法へ戻して手放す）。 */
+export interface IParadisRexUnfitMessage {
+	readonly t: 'rex-unfit';
+	readonly pane: string;
+}
+
+export type ParadisRexClientMessage = IParadisRexWatchMessage | IParadisRexOpenMessage | IParadisRexAckMessage | IParadisRexCloseMessage | IParadisRexInputMessage | IParadisRexFitMessage | IParadisRexUnfitMessage;
 
 // ---- 鍵 ----
 
@@ -291,6 +349,8 @@ const CLOSED_REASONS: ReadonlySet<string> = new Set<ParadisRexClosedReason>(['ex
 const INPUT_ERRORS: ReadonlySet<string> = new Set<ParadisRexInputErrorCode>(['read-only', 'stale', 'not-open', 'invalid', 'failed']);
 const PANE_STATES: ReadonlySet<string> = new Set<ParadisRexPaneState>(['idle', 'working', 'done', 'blocked', 'error']);
 const WAIT_KINDS: ReadonlySet<string> = new Set<ParadisRexPaneWaitKind>(['permission', 'question', 'auth']);
+const FIT_HOLDERS: ReadonlySet<string> = new Set<ParadisRexFitHolder>(['self', 'device', 'mac', 'other', 'none']);
+const FIT_REASONS: ReadonlySet<string> = new Set<ParadisRexFitReason>(['off', 'read-only', 'failed']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -302,6 +362,14 @@ function isEpoch(value: unknown): value is number {
 
 function isShortString(value: unknown, max: number): value is string {
 	return typeof value === 'string' && value.length <= max;
+}
+
+function isSize(value: unknown): value is number {
+	return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+	return Math.min(max, Math.max(min, value));
 }
 
 function isInputId(value: unknown): value is string {
@@ -343,6 +411,17 @@ export function paradisParseRexClientMessage(value: unknown): ParadisRexClientMe
 				: undefined;
 		case 'rex-close':
 			return paradisParseRexPaneKey(value.pane) !== undefined ? { t: 'rex-close', pane: value.pane as string } : undefined;
+		case 'rex-fit':
+			return paradisParseRexPaneKey(value.pane) !== undefined && isEpoch(value.epoch) && isSize(value.cols) && isSize(value.rows)
+				? {
+					t: 'rex-fit', pane: value.pane as string, epoch: value.epoch,
+					cols: clamp(value.cols, PARADIS_REX_FIT_MIN_COLS, PARADIS_REX_FIT_MAX_COLS),
+					rows: clamp(value.rows, PARADIS_REX_FIT_MIN_ROWS, PARADIS_REX_FIT_MAX_ROWS),
+					...(value.takeover === true ? { takeover: true as const } : {}),
+				}
+				: undefined;
+		case 'rex-unfit':
+			return paradisParseRexPaneKey(value.pane) !== undefined ? { t: 'rex-unfit', pane: value.pane as string } : undefined;
 		case 'rex-input': {
 			if (paradisParseRexPaneKey(value.pane) === undefined || !isEpoch(value.epoch) || !isInputId(value.id)) {
 				return undefined;
@@ -446,6 +525,7 @@ export function paradisParseRexServerMessage(value: unknown): ParadisRexServerMe
 				...(value.access === 'input' || value.access === 'view' ? { access: value.access } : {}),
 				...(isShortString(value.rexVersion, 100) ? { rexVersion: value.rexVersion } : {}),
 				...(isShortString(value.minRexVersion, 100) ? { minRexVersion: value.minRexVersion } : {}),
+				...(status === 'ok' && value.fit === true ? { fit: true as const } : {}),
 			};
 		}
 		case 'rex-opened':
@@ -463,6 +543,16 @@ export function paradisParseRexServerMessage(value: unknown): ParadisRexServerMe
 				? {
 					t: 'rex-input-result', pane: value.pane as string, id: value.id, ok: value.ok,
 					...(value.ok ? {} : { code: typeof value.code === 'string' && INPUT_ERRORS.has(value.code) ? value.code as ParadisRexInputErrorCode : 'failed' }),
+				}
+				: undefined;
+		case 'rex-fit-state':
+			// 知らない holder は none として読む（新しい PC が足しても、古いアプリは「合わせていない」と出せる）
+			return paradisParseRexPaneKey(value.pane) !== undefined && isEpoch(value.epoch)
+				? {
+					t: 'rex-fit-state', pane: value.pane as string, epoch: value.epoch,
+					holder: typeof value.holder === 'string' && FIT_HOLDERS.has(value.holder) ? value.holder as ParadisRexFitHolder : 'none',
+					...(isSize(value.cols) && isSize(value.rows) ? { cols: value.cols, rows: value.rows } : {}),
+					...(typeof value.reason === 'string' && FIT_REASONS.has(value.reason) ? { reason: value.reason as ParadisRexFitReason } : {}),
 				}
 				: undefined;
 		default:
