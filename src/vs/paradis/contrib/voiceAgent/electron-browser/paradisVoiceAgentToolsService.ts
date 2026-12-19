@@ -7,8 +7,25 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 // 音声エージェントの道具を、shared process の組み込みの呼び元のチャネルで呼ぶ（外の CLI と同じ許可リストと窓の口）。
+// 見張りの道具（watch_terminal など）は、shared process の見張りの台帳を直接呼ぶ。見張るペインのトークン（秘密）は、
+// LLM から受けたターミナルの ID から、この窓のペインを見て引く。
 
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { ITerminalGroupService, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
+import { paradisCollectLivePaneInstances } from '../../agentBrowser/browser/paradisLivePaneInstances.js';
+import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
+import { paradisAgentIdeTerminalId } from '../../agentIde/common/paradisAgentIde.js';
+import { IParadisWatch, IParadisWatchRequest, ParadisWatchRejection, PARADIS_WATCHES_CHANNEL } from '../../watches/common/paradisWatches.js';
+import {
+	PARADIS_VOICE_AGENT_CANCEL_WATCH_TOOL,
+	PARADIS_VOICE_AGENT_LIST_WATCHES_TOOL,
+	PARADIS_VOICE_AGENT_REMIND_TOOL,
+	PARADIS_VOICE_AGENT_WATCH_TERMINAL_TOOL,
+	paradisVoiceAgentRemindRequest,
+	paradisVoiceAgentWatchRejectionText,
+	paradisVoiceAgentWatchSummary,
+	paradisVoiceAgentWatchTerminalArgs,
+} from '../common/paradisVoiceAgentWatchTools.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { PARADIS_BUILTIN_CALLER_CHANNEL, ParadisBuiltinCallerMethod } from '../../agentBrowser/common/paradisBuiltinCaller.js';
 import { IParadisVoiceAgentToolsService, IParadisVoiceAgentToolResultText } from '../browser/paradisVoiceAgentToolsService.js';
@@ -30,6 +47,9 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 
 	constructor(
 		@ISharedProcessService private readonly sharedProcessService: ISharedProcessService,
+		@ITerminalService private readonly terminalService: ITerminalService,
+		@ITerminalGroupService private readonly terminalGroupService: ITerminalGroupService,
+		@IParadisPaneTokenService private readonly paneTokenService: IParadisPaneTokenService,
 	) { }
 
 	async listTools(): Promise<readonly IParadisVoiceAgentToolDeclaration[]> {
@@ -48,12 +68,67 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 	}
 
 	async callTool(name: string, args: unknown): Promise<IParadisVoiceAgentToolResultText> {
+		switch (name) {
+			case PARADIS_VOICE_AGENT_WATCH_TERMINAL_TOOL: return this.watchTerminal(args);
+			case PARADIS_VOICE_AGENT_REMIND_TOOL: return this.addWatch(paradisVoiceAgentRemindRequest(args, Date.now()));
+			case PARADIS_VOICE_AGENT_LIST_WATCHES_TOOL: return this.listWatches();
+			case PARADIS_VOICE_AGENT_CANCEL_WATCH_TOOL: return this.cancelWatch(args);
+		}
 		try {
 			const result = await this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call<IMcpToolResult>(ParadisBuiltinCallerMethod.CallTool, { caller: CALLER_ID, name, arguments: args, humanPressed: false });
 			const text = (result?.content ?? []).filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
 			return { text, isError: result?.isError === true };
 		} catch {
 			return { text: `Para Code could not run ${name}.`, isError: true };
+		}
+	}
+
+	private async watchTerminal(args: unknown): Promise<IParadisVoiceAgentToolResultText> {
+		const parsed = paradisVoiceAgentWatchTerminalArgs(args);
+		if (typeof parsed === 'string') {
+			return { text: parsed, isError: true };
+		}
+		const pane = paradisCollectLivePaneInstances(this.terminalService, this.terminalGroupService, this.paneTokenService).find(candidate => paradisAgentIdeTerminalId(candidate.token) === parsed.terminal);
+		if (!pane) {
+			return { text: `No terminal ${parsed.terminal} in this window. Call list_terminals again.`, isError: true };
+		}
+		return this.addWatch({ origin: 'voice', label: parsed.label, ...(parsed.note ? { note: parsed.note } : {}), trigger: { kind: 'agent', paneToken: pane.token, ends: parsed.ends }, action: { kind: 'notify' } });
+	}
+
+	private async addWatch(request: IParadisWatchRequest | string): Promise<IParadisVoiceAgentToolResultText> {
+		if (typeof request === 'string') {
+			return { text: request, isError: true };
+		}
+		try {
+			const result = await this.sharedProcessService.getChannel(PARADIS_WATCHES_CHANNEL).call<IParadisWatch | ParadisWatchRejection>('add', [request]);
+			return typeof result === 'string'
+				? { text: paradisVoiceAgentWatchRejectionText(result), isError: true }
+				: { text: JSON.stringify({ added: paradisVoiceAgentWatchSummary(result, Date.now()) }), isError: false };
+		} catch {
+			return { text: 'Para Code could not save the watch.', isError: true };
+		}
+	}
+
+	private async listWatches(): Promise<IParadisVoiceAgentToolResultText> {
+		try {
+			const watches = await this.sharedProcessService.getChannel(PARADIS_WATCHES_CHANNEL).call<IParadisWatch[]>('list', []);
+			const now = Date.now();
+			return { text: JSON.stringify({ watches: watches.map(watch => paradisVoiceAgentWatchSummary(watch, now)) }), isError: false };
+		} catch {
+			return { text: 'Para Code could not read the watches.', isError: true };
+		}
+	}
+
+	private async cancelWatch(args: unknown): Promise<IParadisVoiceAgentToolResultText> {
+		const id = args !== null && typeof args === 'object' && typeof (args as { id?: unknown }).id === 'string' ? (args as { id: string }).id : '';
+		if (!id) {
+			return { text: 'id is required (from list_watches).', isError: true };
+		}
+		try {
+			const removed = await this.sharedProcessService.getChannel(PARADIS_WATCHES_CHANNEL).call<boolean>('cancel', [id]);
+			return removed ? { text: JSON.stringify({ cancelled: id }), isError: false } : { text: `No watch ${id}. Call list_watches again.`, isError: true };
+		} catch {
+			return { text: 'Para Code could not cancel the watch.', isError: true };
 		}
 	}
 }

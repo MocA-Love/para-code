@@ -138,7 +138,7 @@ suite('ParadisVoiceAgentConversation', () => {
 			cost: Number(conversation.costUsd.toFixed(6)),
 		}, {
 			// 画面の文字を送らない設定では read_terminal を渡さない。読むだけでない道具も渡さない
-			offered: ['list_spaces', 'list_terminals'],
+			offered: ['list_spaces', 'list_terminals', 'watch_terminal', 'remind_me', 'list_watches', 'cancel_watch'],
 			calls: [['list_terminals', {}]],
 			followUp: [
 				{ role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'launch_agent', input: { space: 'a' } }] },
