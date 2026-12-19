@@ -91,8 +91,14 @@ final class NotificationService: UNNotificationServiceExtension {
 		// ボタン（許可・拒否・返信・開く）と長押しの画面（ParaCodeNotifyContent）のカテゴリ。
 		// アプリの登録（app/mobile/src/notificationActions.ts の NOTIFY_CATEGORIES と notifyCategoryIdentifier）と一致させる。
 		// どの承認かの ID が無い承認は、許可・拒否のボタンが無いカテゴリにする（通知から答えさせない）。
+		// 計画の確認（approvalKind: plan）は、ボタンが「承認」「却下」のカテゴリにする（答える値は許可・拒否と同じ）。
 		let hasInteractionId = (json["interactionId"] as? String).map { !$0.isEmpty } ?? false
-		bestAttempt.categoryIdentifier = category.map { $0 == "approval" && !hasInteractionId ? "para.approval.open" : "para.\($0)" } ?? ""
+		let isPlanApproval = (json["approvalKind"] as? String) == "plan"
+		bestAttempt.categoryIdentifier = category.map {
+			if $0 == "approval" && !hasInteractionId { return "para.approval.open" }
+			if $0 == "approval" && isPlanApproval { return "para.approval.plan" }
+			return "para.\($0)"
+		} ?? ""
 
 		// ディープリンクと対象検証に必要な識別子を userInfo へ残す。
 		var userInfo = bestAttempt.userInfo

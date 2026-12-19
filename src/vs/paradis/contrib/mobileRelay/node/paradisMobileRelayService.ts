@@ -2413,6 +2413,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			...(agent !== undefined ? { agent } : {}),
 			...(tab !== undefined ? { tab } : {}),
 			...(resolution.interactionId !== undefined ? { interactionId: resolution.interactionId } : {}),
+			...(resolution.approvalKind !== undefined ? { approvalKind: resolution.approvalKind } : {}),
 		};
 		delete base.subtitle;
 		delete base.detail;

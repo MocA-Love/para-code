@@ -403,6 +403,11 @@ export interface NotifyPayload {
 	readonly detail?: string;
 	/** 承認・質問の ID（通知のボタンで答えるとき、同じ確認かを確かめるため）。 */
 	readonly interactionId?: string;
+	/**
+	 * 承認の種類。`plan` は計画の確認（Claude Code の ExitPlanMode など）で、アプリは通知のボタンを「承認」「却下」にする
+	 * （iOS のカテゴリ `para.approval.plan`）。旧アプリ・旧通知拡張は読まずに「許可」「拒否」を出す（答える値は同じ yes / no）。
+	 */
+	readonly approvalKind?: 'plan';
 }
 
 export function encodeNotify(payload: NotifyPayload): Uint8Array {

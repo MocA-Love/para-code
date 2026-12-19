@@ -9,7 +9,7 @@
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
 import { readTrayData, trayDateMs, type TrayNotification } from './notificationTray.js';
-import { NOTIFY_CATEGORIES } from './notificationActions.js';
+import { notifyCategories } from './notificationActions.js';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import type { KeyStore, TerminalOperationOutboxStore } from './store.js';
 import type { SocketFactory, SocketLike } from './relayClient.js';
@@ -343,8 +343,8 @@ export const rnSocketFactory: SocketFactory = (url: string, protocols?: string |
  * 通知のカテゴリとボタン（許可・拒否・返信・開く）を OS へ登録する（`notificationActions.ts`）。
  * 失敗しても通知そのものは出る（ボタンが出ないだけ）。起動のたびに登録し直してよい（同じ識別子は置き換わる）。
  */
-export async function registerNotificationCategories(): Promise<void> {
-	for (const category of NOTIFY_CATEGORIES) {
+export async function registerNotificationCategories(answerInBackground: boolean): Promise<void> {
+	for (const category of notifyCategories(answerInBackground)) {
 		try {
 			await Notifications.setNotificationCategoryAsync(category.identifier, category.actions.map(action => ({
 				identifier: action.identifier,

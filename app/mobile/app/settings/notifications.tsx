@@ -59,11 +59,13 @@ const PERMISSION_VALUE: Record<NotificationPermissionState, string> = {
  * プッシュは止めない（Q228 A）。
  */
 export default function NotificationSettingsScreen() {
-	const { notifyPrefs, setNotifyPref, notifyOtherPcs, setNotifyOtherPcs, voice } = useAppStore(useShallow(s => ({
+	const { notifyPrefs, setNotifyPref, notifyOtherPcs, setNotifyOtherPcs, answerFromNotifications, setAnswerFromNotifications, voice } = useAppStore(useShallow(s => ({
 		notifyPrefs: s.notifyPrefs,
 		setNotifyPref: s.setNotifyPref,
 		notifyOtherPcs: s.notifyOtherPcs,
 		setNotifyOtherPcs: s.setNotifyOtherPcs,
+		answerFromNotifications: s.answerFromNotifications,
+		setAnswerFromNotifications: s.setAnswerFromNotifications,
 		voice: s.voiceNotifications,
 	})));
 	const [voiceOpen, setVoiceOpen] = useState(false);
@@ -125,6 +127,16 @@ export default function NotificationSettingsScreen() {
 					trailing={<SettingsSwitch value={notifyPrefs.agentDone} onValueChange={value => setNotifyPref('agentDone', value)} accessibilityLabel="完了を通知" />}
 				/>
 			</ListGroup>
+
+			<GroupHeader title="通知のボタン" />
+			<ListGroup>
+				<ListRow
+					label="通知から答える"
+					hint="許可待ちの通知の「許可」「拒否」を、アプリを開かずに送ります。"
+					trailing={<SettingsSwitch value={answerFromNotifications} onValueChange={setAnswerFromNotifications} accessibilityLabel="通知から答える" />}
+				/>
+			</ListGroup>
+			<GroupNote after>Apple Watch からは、ロックの確認なしで許可できます。iPhone のロック中に「許可」を押したときは、Face ID で解除してから送ります。オフにすると、ボタンはアプリを開いてから送ります。</GroupNote>
 
 			<GroupHeader title="通知の中身" />
 			<ListGroup>

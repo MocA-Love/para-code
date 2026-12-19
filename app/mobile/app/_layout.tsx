@@ -14,7 +14,7 @@ import { OverlayHost } from '../src/components/overlayHost.js';
 import { UpdateSheetHost } from '../src/components/updateSheet.js';
 import { AgentSendQueueRunner } from '../src/agentSendQueue.js';
 import { NotificationActionRunner, queueNotificationAction } from '../src/notificationActionRunner.js';
-import { readNotificationAction } from '../src/notificationActions.js';
+import { PLAN_APPROVAL_CATEGORY, isBackgroundNotificationAction, readNotificationAction } from '../src/notificationActions.js';
 import { trayDateMs } from '../src/notificationTray.js';
 import { ToastHost } from '../src/ui/toast.js';
 import { DevProbe } from '../src/devProbe.js';
@@ -225,22 +225,30 @@ function RootLayout() {
 		const handleResponse = (response: Notifications.NotificationResponse) => {
 			// プッシュは中身が trigger.payload、ローカル通知は content.data にある（readNotificationDeepLink）。
 			const link = readNotificationDeepLink(response.notification.request);
-			pendingRef.current = link;
-			switchedForPendingRef.current = undefined;
-			pendingWaitSinceRef.current = undefined;
-			// 通知のボタン（許可・拒否・返信）は、遷移と同じ通知の先へ、アプリのロックが解けてから送る
-			// （notificationActionRunner.ts）。ロックされたまま裏で送ることはしない。
+			// 通知のボタン（notificationActionRunner.ts）。許可・拒否はアプリを前面に出さずに裏で送り、画面は動かさない。
+			// 返信は遷移と同じ通知の先へ、アプリのロックが解けてから送る。
 			const action = readNotificationAction(response.actionIdentifier, response.userText);
+			const background = action !== undefined && isBackgroundNotificationAction(action, useAppStore.getState().answerFromNotifications);
+			if (!background) {
+				pendingRef.current = link;
+				switchedForPendingRef.current = undefined;
+				pendingWaitSinceRef.current = undefined;
+			}
+			const plan = response.notification.request.content.categoryIdentifier === PLAN_APPROVAL_CATEGORY;
+			// 通知に PC が無ければ、見ている PC（止まっていたアプリでは、準備ができた後に決まる。notificationActionRunner.ts）。
+			// どのエージェントの通知か分からない許可・拒否は、黙って消えないように結果の通知で知らせる（同じ所で扱う）。
 			const pcId = link?.pcId ?? useAppStore.getState().activePcId;
-			if (action !== undefined && link?.terminalKey !== undefined && pcId !== undefined) {
+			if (action !== undefined) {
 				const interactionId = readNotificationInteractionId(response.notification.request);
 				const notifyId = readNotificationId(response.notification.request);
 				queueNotificationAction(`${response.notification.request.identifier}\n${response.actionIdentifier}`, {
-					pcId, terminalKey: link.terminalKey, request: action,
+					pcId, terminalKey: link?.terminalKey, request: action,
 					at: Number.isFinite(response.notification.date) ? trayDateMs(response.notification.date) : Date.now(),
 					queuedAt: Date.now(),
 					...(interactionId !== undefined ? { interactionId } : {}),
 					...(notifyId !== undefined ? { notifyId } : {}),
+					...(plan ? { plan: true as const } : {}),
+					...(link?.ws !== undefined ? { ws: link.ws } : {}),
 				});
 			}
 			// バナー・ロック画面の通知のタップで開いた完了・エラーは、ほかの端末からも消す（Q241 A）。許可・質問は回答で消える。
@@ -253,6 +261,10 @@ function RootLayout() {
 			tryNavigate();
 		};
 		const sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
+		// 開発ビルドだけ、通知のボタンを押したときと同じ処理をデバッガから呼べるようにする（通知の UI を操作できない試験用）
+		if (__DEV__) {
+			(globalThis as { __paraDevNotificationResponse?: unknown }).__paraDevNotificationResponse = handleResponse;
+		}
 		// コールドスタート（通知タップでアプリが起動された）対応。取り出したら消す（次の起動で同じボタンの操作を
 		// もう一度送らないように）。
 		void Notifications.getLastNotificationResponseAsync().then(response => {

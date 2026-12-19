@@ -152,6 +152,20 @@ suite('paradisResolveNotifyContent', () => {
 		]);
 	});
 
+	test('要対応: 計画の確認（ExitPlanMode）は approvalKind を付ける。答える ID が無ければ付けない', () => {
+		const now = 10_000;
+		assert.deepStrictEqual([
+			// tailer の承認がツール名を知っている
+			paradisResolveNotifyContent({ kind: 'agent-question', pane: { interaction: { kind: 'approval', id: 'toolu_p1', text: '計画', toolName: 'ExitPlanMode' } }, now }),
+			// tailer はツール名を知らず、同じ ID の hook が ExitPlanMode
+			paradisResolveNotifyContent({ kind: 'agent-question', hookApproval: { toolName: 'ExitPlanMode', toolInput: { plan: '計画' }, toolUseId: 'toolu_p2', at: now }, pane: { interaction: { kind: 'approval', id: 'toolu_p2', text: '計画' } }, now }),
+			// hook は別の承認のもの → 付けない
+			paradisResolveNotifyContent({ kind: 'agent-question', hookApproval: { toolName: 'ExitPlanMode', toolInput: { plan: '計画' }, toolUseId: 'toolu_old', at: now }, pane: { interaction: { kind: 'approval', id: 'toolu_p3', text: 'Edit: a.ts' } }, now }),
+			// 待っている承認が無い（ID が付かない）→ 付けない
+			paradisResolveNotifyContent({ kind: 'agent-question', hookApproval: { toolName: 'ExitPlanMode', toolInput: { plan: '計画' }, toolUseId: 'toolu_p4', at: now }, now }),
+		].map(resolution => resolution?.approvalKind), ['plan', 'plan', undefined, undefined]);
+	});
+
 	test('承認の中身: 長い・複数行のコマンドはコードの枠に入れる', () => {
 		assert.deepStrictEqual([
 			paradisApprovalNotifyContent('Edit', { file_path: '/repo/a.ts', old_string: 'x' }),
