@@ -52,7 +52,7 @@ import { IParadisRelayPairedMobile, IParadisRelayPersistedState, ParadisRelaySto
 import { ParadisMobileBrowserMirror } from './paradisMobileBrowserMirror.js';
 import { ParadisRexBridge } from '../../rexBridge/node/paradisRexBridge.js';
 import { IParadisRexServerStatus, PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING } from '../../rexBridge/common/paradisRexModel.js';
-import { paradisIsRexMessageType, paradisParseRexClientMessage } from '../../rexBridge/common/paradisRexProtocol.js';
+import { paradisIsRexMessageType, paradisParseRexClientMessage, PARADIS_REX_AGENT_WINDOW_ID } from '../../rexBridge/common/paradisRexProtocol.js';
 import { IParadisMobileBrowserScopeSnapshot, paradisMobileBrowserViewsInSpace, paradisSanitizeMobileBrowserScopeSnapshot } from '../common/paradisMobileBrowserScope.js';
 import { BrowserSearchEngineSettingId } from '../../../../workbench/contrib/browserView/common/browserSearch.js';
 import { ParadisMobileTerminalRegistry } from './paradisMobileTerminalRegistry.js';
@@ -1146,6 +1146,24 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			writeDevices: async devices => {
 				await configurationService?.updateValue(PARADIS_REX_DEVICES_SETTING, devices, ConfigurationTarget.USER);
 			},
+			// Rex のペインの Claude Code・Codex を、会話の写しに仮のペイン（ウィンドウの番号は PARADIS_REX_AGENT_WINDOW_ID）として載せる
+			agents: {
+				syncPanes: (windowSession, revision, entries) => { this.agentChat.syncPanes(PARADIS_REX_AGENT_WINDOW_ID, windowSession, 1, revision, entries); },
+				removePanes: windowSession => { this.agentChat.removePanes(PARADIS_REX_AGENT_WINDOW_ID, windowSession, 1); },
+				cliStarted: (token, agent, mode, cwd, sessionId) => { this.agentChat.onCliCommandDetected(token, agent, mode, cwd, undefined, sessionId); },
+				cliFinished: token => { this.agentChat.onCliCommandFinished(token, 'exited'); },
+				chatState: token => this.agentChat.rexPaneChatState(token),
+				sendAgent: (mobileId, payload) => {
+					const session = this.sessions.get(mobileId);
+					if (session?.hasCurrentProtocol) {
+						session.sendFrame(Channels.Agent, undefined, payload).catch(err => this.logService.warn('[paradisMobileRelay] rex agent reply failed', err));
+					}
+				},
+				claimAction: (mobileId, requestId, token, epoch, windowSession) => this.agentChat.claimSendMessageAction(mobileId, requestId, token, epoch, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
+				validateAction: (mobileId, requestId, token, epoch, terminalId, windowSession) => this.agentChat.validateClaimedAction(mobileId, requestId, token, epoch, terminalId, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
+				finishInteraction: (mobileId, requestId, token, windowSession) => { this.agentChat.finalizeInteractionAction(mobileId, requestId, token, 'failed', PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
+				noteSendRejected: (mobileId, requestId, token, windowSession) => { this.agentChat.noteWindowSendRejected(mobileId, requestId, token, PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
+			},
 		}));
 		this.onDidChangeRexStatus = this.rexBridge.onDidChangeStatus;
 		this.agentChat = this._register(new ParadisMobileAgentChat(
@@ -1156,6 +1174,13 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				}
 			},
 			(mobileId, windowId, windowSession, rendererGeneration, payload) => {
+				if (windowId === PARADIS_REX_AGENT_WINDOW_ID) {
+					// Rex のペインの会話への操作は、ウィンドウではなく Rex ブリッジが打つ
+					if (mobileId.length > 0) {
+						this.rexBridge?.handleAgentAction(mobileId, payload).catch(error => this.logService.warn('[paradisMobileRelay] rex agent action failed', error));
+					}
+					return;
+				}
 				const owner = { windowId, windowSession, rendererGeneration };
 				this.withCurrentRegisteredLease(owner, async () => {
 					// 空の mobileId は shared process 自身の頼み（Codex の自動の continue）。ウィンドウはモバイルの操作と分けて扱う
@@ -1167,8 +1192,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			// 発火しないことがあるため、こちらが質問通知の主経路。
 			info => this.notifyAgentQuestion(info),
 			this.logService,
-			owner => this.withCurrentRegisteredLease(owner, async () => true, `agent:${owner.windowId}`).then(result => result === true, () => false),
-			owner => this._onDidRequestAgentPaneSync.fire({
+			owner => owner.windowId === PARADIS_REX_AGENT_WINDOW_ID
+				? Promise.resolve(this.rexBridge?.ownsAgentOwner(owner) === true)
+				: this.withCurrentRegisteredLease(owner, async () => true, `agent:${owner.windowId}`).then(result => result === true, () => false),
+			owner => owner.windowId === PARADIS_REX_AGENT_WINDOW_ID ? undefined : this._onDidRequestAgentPaneSync.fire({
 				windowId: owner.windowId,
 				windowSession: owner.windowSession,
 				rendererGeneration: owner.rendererGeneration,
@@ -1185,6 +1212,9 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.agentChat.setCodexAutoContinueStoppedNotifier((token, terminalId, owner) => this.notifyAgentAutoContinueStopped(token, terminalId, owner));
 		// Codex の非同期の質問に全部答えた: その質問の通知を片付ける（ほかの端末とロック画面からも消す）
 		this._register(this.agentChat.onDidAnswerAsyncQuestions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
+		// Rex のペインの会話は、Rex 連携で許可した端末にだけ見せる（許可を外したら送らない）
+		this.agentChat.setPaneAccessCheck((mobileId, owner) => owner.windowId !== PARADIS_REX_AGENT_WINDOW_ID || this.rexBridge?.agentAccessFor(mobileId) !== undefined);
+		this._register(this.agentChat.onDidCheckDesktopPanes(() => this.rexBridge?.refreshAgents()));
 		// PC の入力欄の書きかけ（agent.pc-draft.v1）は、広告したアプリへだけ送る
 		this.agentChat.setMobileCapabilityCheck(async (mobileId, name) => paradisHasMobileCapability(await this.getMobileCapabilities(mobileId), name));
 		this._register(toDisposable(() => { void agentSessionStore.flush(); }));
@@ -2036,6 +2066,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 
 	/** transcript に現れた質問を Notify として全モバイルへ届ける（オフラインへはAPNsプッシュ）。 */
 	private notifyAgentQuestion(info: { terminalId: number; agent: ParadisAgentKind; text: string; ws?: string; agentToken: string; owner: IParadisMobilePaneOwner; interactionId?: string }): void {
+		if (info.owner.windowId === PARADIS_REX_AGENT_WINDOW_ID) {
+			// Rex のペインの質問の通知は開く先（スペースのターミナル）が無いので出さない
+			return;
+		}
 		// 本文には質問文の原文を入れ、`category: 'question'` を付けて出口へ渡す。種類の言葉・Markdown の除去・
 		// 伏せ字・長さの調整は出口（composeNotifyVariants）がまとめて行う（プッシュの 3800B に収まるまで削るのも出口）。
 		// タイトルはワークツリー名だけに使い、質問の見出し（header）は本文に譲る。

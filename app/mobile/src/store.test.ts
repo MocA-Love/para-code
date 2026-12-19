@@ -1536,6 +1536,61 @@ describe('MobileController', () => {
 	});
 });
 
+describe('MobileController Rex pane agents', () => {
+	it('opens the conversation of a Rex pane by the id and token in rex-list, and drops it when the pane loses its agent', async () => {
+		const mobile = generateIdentity();
+		const pc = generateIdentity();
+		const pair = new FakePair();
+		const creds: PairedCredentials = { relayUrl: 'wss://r', deviceId: 'd', mobileId: 'AAAAAAAAAAAAAAAAAAAAAA', mobileToken: 't', pcPublicKey: pc.publicKey };
+		let latest: import('./store.js').StoreState | undefined;
+		const controller = new MobileController(mobile, () => pair.client, state => { latest = state; });
+		const pcMuxPromise = drivePc(pair, pc, mobile.publicKey);
+		controller.connect(creds);
+		pair.fireOpen();
+		const pcMux = await pcMuxPromise;
+		await flush();
+		const encode = (value: object) => new TextEncoder().encode(JSON.stringify(value));
+		const requests: Record<string, unknown>[] = [];
+		pcMux.on(Channels.Agent, frame => requests.push(JSON.parse(new TextDecoder().decode(frame.payload))));
+		pcMux.send(Channels.State, encode(desktopState([])));
+		await flush();
+		const pane = 'rex:local|block:aaa';
+		const rexList = (agent: object | undefined) => encode({
+			t: 'rex-list', rev: 1, status: 'ok', access: 'input',
+			hosts: [{ hostId: 'local', label: '', sessions: [{ sessionId: 'session:1', label: 'work', windows: [{ windowId: 'window:1', label: 'w', active: true, panes: [
+				{ pane, blockId: 'block:aaa', label: 'shell', focused: true, ...(agent !== undefined ? { agent } : {}) },
+			] }] }] }],
+		});
+		pcMux.send(Channels.Terminal, rexList({ kind: 'claude', running: true, chat: { id: 1_000_000_000, token: 'rex-agent-a' } }));
+		await flush();
+		controller.attachAgent(pane);
+		await flush();
+		pcMux.send(Channels.Agent, encode({ t: 'snapshot', id: 1_000_000_000, token: 'rex-agent-a', agent: 'claude', epoch: 'e1', rev: 1, messages: [{ rev: 0, role: 'assistant', kind: 'text', text: 'こんにちは' }] }));
+		await flush();
+		const opened = latest?.agentChats.get(pane);
+		// State が届き直しても、Rex のペインの会話は消さない
+		pcMux.send(Channels.State, encode(desktopState([])));
+		await flush();
+		const afterState = latest?.agentChats.has(pane);
+		// エージェントの印が消えたら会話を片付ける
+		pcMux.send(Channels.Terminal, rexList(undefined));
+		await flush();
+		expect({
+			attach: requests.find(request => request.t === 'attach'),
+			terminals: latest?.rexAgentTerminals.length,
+			opened: opened?.messages.map(message => message.text),
+			afterState,
+			afterGone: latest?.agentChats.has(pane),
+		}).toMatchObject({
+			attach: { t: 'attach', id: 1_000_000_000, token: 'rex-agent-a' },
+			terminals: 0,
+			opened: ['こんにちは'],
+			afterState: true,
+			afterGone: false,
+		});
+	});
+});
+
 describe('MobileController agent live append protocol', () => {
 	it('negotiates append patches, applies exact revisions, and requests one full resync after invalid input', async () => {
 		const mobile = generateIdentity();

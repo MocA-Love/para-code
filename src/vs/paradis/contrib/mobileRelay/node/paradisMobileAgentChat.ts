@@ -93,6 +93,7 @@ import { PARADIS_ANTIGRAVITY_APPROVAL_TOOLS, paradisAntigravityApprovalCardInput
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
 import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { paradisIsStructuredAgentToken, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { paradisIsRexAgentToken } from '../../rexBridge/node/paradisRexAgentPanes.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisAgentMonitor, ParadisAgentMonitorWatch, paradisMonitorsForStoppedPane } from '../../agentChat/common/paradisAgentMonitors.js';
@@ -4992,8 +4993,9 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		this.lastPersistedSessionSignature = signature;
-		// 構造化した会話（ペインを持たない子）の身元のトークンは保存しない（#1293。子ごとに新しく、起動し直すと意味が無い）
-		const persistable = (session: IPaneSessionInfo) => !paradisIsStructuredAgentToken(session.token);
+		// 構造化した会話（ペインを持たない子）の身元のトークンは保存しない（#1293。子ごとに新しく、起動し直すと意味が無い）。
+		// Rex のペインのトークンも同じ（Rex とのつながりごとに新しい）
+		const persistable = (session: IPaneSessionInfo) => !paradisIsStructuredAgentToken(session.token) && !paradisIsRexAgentToken(session.token);
 		this.sessionStore.persist([
 			...[...this.paneSessions.values()].filter(persistable).map(session => ({
 				token: session.token, agent: session.agent, transcriptPath: session.transcriptPath,
@@ -6322,6 +6324,29 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/**
+	 * 端末ごとに、そのペインの会話を見せてよいか（Rex のペインは端末ごとの許可がある）。購読と送るたびに確かめる。
+	 * 渡さなければどの端末にも見せる（今のターミナル）。
+	 */
+	setPaneAccessCheck(check: (mobileId: string, owner: IParadisMobilePaneOwner) => boolean): void {
+		this.paneAccessCheck = check;
+	}
+
+	private paneAccessCheck: (mobileId: string, owner: IParadisMobilePaneOwner) => boolean = () => true;
+
+	/** Rex のペインの状態の点に使う、会話の写しの様子（モバイルへは何も送らない）。 */
+	rexPaneChatState(token: string): { readonly bound: boolean; readonly interaction?: 'approval' | 'question'; readonly turnActive?: boolean } | undefined {
+		if (!this.isLiveToken(token)) {
+			return undefined;
+		}
+		const kind = this.tailers.get(token)?.currentInteraction()?.kind;
+		return {
+			bound: this.paneSessions.has(token),
+			...(kind === 'approval' || kind === 'question' ? { interaction: kind } : {}),
+			...(this.activeTurnTokens.has(token) ? { turnActive: true } : {}),
+		};
+	}
+
+	/**
 	 * そのモバイルが agent.queued-send-confirm.v1 を広告しているかを、購読の記録に残す（{@link withResumeKeyForSubscriber} が読む）。
 	 * 購読の記録は attach のたびに作り直すので、attach のたびに確かめ直す。確かめられなければ広告していない扱い。
 	 */
@@ -7268,6 +7293,10 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		this.clearPendingAttach(pendingKey);
+		if (!this.paneAccessCheck(mobileId, owner)) {
+			this.clearAttachGeneration(pendingKey, attachGeneration);
+			return;
+		}
 		try {
 			const currentSession = this.paneSessions.get(token);
 			if (currentSession === undefined) {
@@ -12173,7 +12202,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			return false;
 		}
 		try {
-			const authorized = await this.authorizeOwner(owner);
+			const authorized = await this.authorizeOwner(owner) && this.paneAccessCheck(mobileId, owner);
 			const current = this.paneRegistry.ownerOf(token);
 			const subscribed = this.subscribers.get(token)?.get(mobileId)?.owner;
 			if (authorized && current !== undefined && subscribed !== undefined

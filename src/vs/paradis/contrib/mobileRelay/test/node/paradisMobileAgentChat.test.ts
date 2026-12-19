@@ -3013,6 +3013,53 @@ suite('ParadisMobileAgentChat', () => {
 			});
 		});
 
+		test('a Rex pane (window -7) follows the conversation named by its id, answers attach only to allowed devices, and is not persisted', async () => {
+			await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
+				const project = projectDirOf(claudeHome, workspace);
+				await mkdir(project, { recursive: true });
+				await writeFile(join(project, `${ORIGINAL}.jsonl`), transcript(ORIGINAL));
+				const sent = new Map<string, Record<string, unknown>[]>();
+				const allowed = new Set(['phone']);
+				const persisted: string[][] = [];
+				const sessionStore = { persist: (entries: readonly { readonly token: string }[]) => persisted.push(entries.map(entry => entry.token)), load: async () => [] } as unknown as ParadisAgentSessionStore;
+				const chat = createParadisTestAgentChat((mobileId, payload) => {
+					sent.set(mobileId, [...(sent.get(mobileId) ?? []), JSON.parse(new TextDecoder().decode(payload))]);
+				}, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore);
+				chat.setPaneAccessCheck((mobileId, owner) => owner.windowId !== -7 || allowed.has(mobileId));
+				const access = chat as unknown as IForkAccess;
+				const token = 'rex-agent-test';
+				try {
+					assert.strictEqual(chat.syncPanes(-7, 'rex-session', 1, 1, [{ terminalId: 1_000_000_000, token, cwd: workspace }]), true);
+					chat.onCliCommandDetected(token, 'claude', 'attach', workspace, undefined, ORIGINAL);
+					await waitFor(() => access.paneSessions.has(token), 'the Rex pane was not bound');
+					for (const mobileId of ['phone', 'stranger']) {
+						chat.handleInbound(mobileId, new TextEncoder().encode(JSON.stringify({ t: 'attach', id: 1_000_000_000, token })));
+					}
+					await waitFor(() => sent.get('phone')?.some(message => message.t === 'snapshot'), 'the allowed device got no snapshot');
+					// 許可を外したら、購読していても送らない
+					allowed.delete('phone');
+					const before = sent.get('phone')!.length;
+					await (chat as unknown as { pushToSubscribers(token: string): void }).pushToSubscribers(token);
+					await new Promise(resolve => setTimeout(resolve, 50));
+					assert.deepStrictEqual({
+						session: access.paneSessions.get(token),
+						state: chat.rexPaneChatState(token),
+						stranger: sent.get('stranger') ?? [],
+						afterRevoke: sent.get('phone')!.length - before,
+						persistedRex: persisted.some(tokens => tokens.includes(token)),
+					}, {
+						session: { token, agent: 'claude', transcriptPath: join(project, `${ORIGINAL}.jsonl`), sessionId: ORIGINAL },
+						state: { bound: true },
+						stranger: [],
+						afterRevoke: 0,
+						persistedRex: false,
+					});
+				} finally {
+					chat.dispose();
+				}
+			});
+		});
+
 		test('tells the subscribers of a pane whose session a hook took away', async () => {
 			await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
 				const project = projectDirOf(claudeHome, workspace);

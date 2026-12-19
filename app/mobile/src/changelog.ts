@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.45',
+		date: '2026-12-19',
+		items: [
+			{
+				icon: 'chatbubbles-outline',
+				title: 'Rex のペインで動いている Claude Code・Codex を見分け、チャット表示で読めるようにしました',
+				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられます。許可や質問には、ターミナル表示か Mac の Rex で答えてください。',
+			},
+		],
+	},
+	{
 		version: '0.12.44',
 		date: '2026-12-18',
 		items: [

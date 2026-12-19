@@ -8,7 +8,7 @@
  * （本番は expo-secure-store、テストはメモリ実装）。
  */
 
-import { BROWSER_JPEG_BINARY_ENCODING, FS_BINARY_RESPONSE_ENCODING, FS_BINARY_UPLOAD_ENCODING, JSON_GZIP_RESPONSE_ENCODING, TERMINAL_BINARY_DATA_ENCODING, type Frame, type Identity, type NotifyPayload, decodeBinaryBrowserJpegFrame, decodeBinaryFsResponse, decodeBinaryTerminalData, decodeGzipJsonResponse, decodeUtf8, decodeNotify, decodeNotifyControl, decodeNotifyDismissLog, decodeNotifyVisibility, deriveNotifyKey, encodeBinaryFsUpload, encodeNotifyDismiss, encodeNotifyDismissSync, encodeNotifyVisibility, generateIdentity, isBinaryBrowserJpegFrame, isGzipJsonResponse, openNotify, paradisIsRexMessageType, paradisIsRexPaneKey, randomToken, sealNotify, toBase64, toBase64Url } from '@para/protocol';
+import { BROWSER_JPEG_BINARY_ENCODING, FS_BINARY_RESPONSE_ENCODING, FS_BINARY_UPLOAD_ENCODING, JSON_GZIP_RESPONSE_ENCODING, TERMINAL_BINARY_DATA_ENCODING, type Frame, type Identity, type NotifyPayload, decodeBinaryBrowserJpegFrame, decodeBinaryFsResponse, decodeBinaryTerminalData, decodeGzipJsonResponse, decodeUtf8, decodeNotify, decodeNotifyControl, decodeNotifyDismissLog, decodeNotifyVisibility, deriveNotifyKey, encodeBinaryFsUpload, encodeNotifyDismiss, encodeNotifyDismissSync, encodeNotifyVisibility, generateIdentity, isBinaryBrowserJpegFrame, isGzipJsonResponse, openNotify, paradisIsRexMessageType, paradisIsRexPaneKey, paradisParseRexServerMessage, randomToken, sealNotify, toBase64, toBase64Url } from '@para/protocol';
 import { AGENT_LIVE_APPEND_ENCODING, AGENT_LIVE_APPEND_V2_ENCODING, applyAgentLiveAppendPatch } from './agentLivePatch.js';
 import { ContentHashResponseCache, type PreparedContentHashRequest } from './contentHashCache.js';
 import { SpeculativeAgentAttaches } from './speculativeAgentAttaches.js';
@@ -40,6 +40,7 @@ import { paradisIsMetricsPongPayload, paradisParseMetricsPong } from '../../../s
 import { appLinkMetrics } from './linkMetricsRuntime.js';
 import type { VoiceDelivery } from './voiceLifecycle.js';
 import { applyBrowserCursor, EMPTY_BROWSER_CURSORS, pruneBrowserCursors, type BrowserCursors } from './browserCursors.js';
+import { isRexAgentTerminal, rexAgentRendererTarget, rexAgentTerminalsFromList, sameRexAgentTerminals, type RexAgentTerminal } from './features/rex/rexAgentTerminals.js';
 import { paradisParseMobileBookmarks, paradisParseMobileBrowserCursor, paradisParseMobileBrowserFocus, paradisParseMobileBrowserInputRejected, paradisParseMobileBrowserPage, type IParadisMobileBookmarks, type IParadisMobileBrowserFocus, type IParadisMobileBrowserInputRejected, type IParadisMobileBrowserPage } from '../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileBrowserProtocol.js';
 
 /** ワークスペースの現在ブランチに紐づくGitHub PRの状態（PC版WorkspacesビューのPRチップと同じ供給源）。 */
@@ -1865,6 +1866,11 @@ export interface StoreState {
 	browserCursors: BrowserCursors;
 	/** ターミナルID → エージェントチャット状態（agentチャネル）。 */
 	agentChats: Map<string, AgentChatState>;
+	/**
+	 * Rex のペインで動く Claude Code・Codex（PC の `rex-list` の `agent`）。会話表示はこれを今のターミナルと同じ形の
+	 * 宛先として使う（`terminalKey` は Rex のペインの鍵）。PC の一覧が届くたびに置き換える。
+	 */
+	rexAgentTerminals: readonly RexAgentTerminal[];
 	/** アプリ起動処理（init）が走っている間。コールドスタート直後に誤った「未接続」を
 	    出さないための準備中表示（connectionGate で消費する）。 */
 	initializing: boolean;
@@ -1898,6 +1904,7 @@ export function createEmptyStoreState(): StoreState {
 		browserInputRejected: undefined,
 		browserCursors: EMPTY_BROWSER_CURSORS,
 		agentChats: new Map(),
+		rexAgentTerminals: [],
 	};
 }
 
@@ -4284,11 +4291,54 @@ export class MobileController {
 	}
 
 	private terminalForKey(terminalKey: string): WorkspaceState['terminals'][number] | undefined {
-		return this.state.workspace?.terminals.find(terminal => terminal.terminalKey === terminalKey);
+		return this.state.workspace?.terminals.find(terminal => terminal.terminalKey === terminalKey)
+			?? this.state.rexAgentTerminals.find(terminal => terminal.terminalKey === terminalKey);
+	}
+
+	/**
+	 * PC の `rex-list` から、会話を開ける Rex のペインを控える。宛先（id・token）が替わったペインは購読し直し、
+	 * 一覧から消えたペインの会話は片付ける（今のターミナルが State から消えたときと同じ）。
+	 */
+	private receiveRexAgentTerminals(raw: unknown): void {
+		const message = paradisParseRexServerMessage(raw);
+		if (message?.t !== 'rex-list') {
+			return;
+		}
+		const next = rexAgentTerminalsFromList(message);
+		if (sameRexAgentTerminals(this.state.rexAgentTerminals, next)) {
+			return;
+		}
+		this.state.rexAgentTerminals = next;
+		const live = new Set(next.map(terminal => terminal.terminalKey));
+		let chatsChanged = false;
+		for (const terminalKey of [...this.state.agentChats.keys()]) {
+			if (paradisIsRexPaneKey(terminalKey) && !live.has(terminalKey)) {
+				this.state.agentChats.delete(terminalKey);
+				chatsChanged = true;
+			}
+		}
+		for (const terminalKey of [...this.attachedAgents.keys()]) {
+			if (!paradisIsRexPaneKey(terminalKey)) {
+				continue;
+			}
+			if (!live.has(terminalKey)) {
+				// 画面はまだ購読しているかもしれない（ペインが戻れば購読し直す）。送った先の印だけ外す
+				this.attachedAgentTargets.delete(terminalKey);
+				continue;
+			}
+			const target = this.rendererTargetFor(terminalKey);
+			if (target !== undefined && target !== this.attachedAgentTargets.get(terminalKey)) {
+				this.sendAgentAttach(terminalKey);
+			}
+		}
+		this.emit(chatsChanged ? { agentChats: true } : undefined);
 	}
 
 	private rendererTargetFor(terminalKey: string): string | undefined {
 		const terminal = this.terminalForKey(terminalKey);
+		if (terminal !== undefined && isRexAgentTerminal(terminal)) {
+			return rexAgentRendererTarget(terminal as RexAgentTerminal);
+		}
 		const desktopEpoch = this.state.workspace?.desktopEpoch;
 		if (terminal === undefined || desktopEpoch === undefined) {
 			return undefined;
@@ -4307,7 +4357,8 @@ export class MobileController {
 		if (agentToken === undefined) {
 			return undefined;
 		}
-		return this.state.workspace?.terminals.find(terminal => terminal.id === terminalId && terminal.agentToken === agentToken)?.terminalKey;
+		return (this.state.workspace?.terminals.find(terminal => terminal.id === terminalId && terminal.agentToken === agentToken)
+			?? this.state.rexAgentTerminals.find(terminal => terminal.id === terminalId && terminal.agentToken === agentToken))?.terminalKey;
 	}
 
 	// --- scm / fs（リクエスト/レスポンス） ------------------------------------
@@ -5456,7 +5507,8 @@ export class MobileController {
 				}
 				// 切断中に exit 通知を取り逃したケースに備え、現存しないターミナルの
 				// agentChats エントリを掃除する。
-				const live = new Set(this.state.workspace.terminals.map(terminal => terminal.terminalKey));
+				// Rex のペインの会話（rexAgentTerminals）は State ではなく Rex の一覧で片付ける
+				const live = new Set([...this.state.workspace.terminals, ...this.state.rexAgentTerminals].map(terminal => terminal.terminalKey));
 				for (const terminalKey of this.state.agentChats.keys()) {
 					if (!live.has(terminalKey)) {
 						this.state.agentChats.delete(terminalKey);
@@ -5520,6 +5572,9 @@ export class MobileController {
 				}
 				// Rex 連携（rex.terminal.v1）の一覧・配信は Rex の受け口へ（features/rex/rexWire.ts）。Para Code のターミナルとは混ぜない
 				if (paradisIsRexMessageType(msg.t) || paradisIsRexPaneKey(msg.terminalKey)) {
+					if (msg.t === 'rex-list') {
+						this.receiveRexAgentTerminals(msg);
+					}
 					for (const listener of [...this.rexListeners]) {
 						listener(msg);
 					}
@@ -6105,6 +6160,7 @@ export class MobileController {
 			initError: this.state.initError,
 			notifications: (!prev || changed?.notifications) ? [...this.state.notifications] : prev.notifications,
 			agentChats: (!prev || changed?.agentChats) ? new Map(this.state.agentChats) : prev.agentChats,
+			rexAgentTerminals: this.state.rexAgentTerminals,
 		};
 		this.lastEmitted = next;
 		this.onChange(next);

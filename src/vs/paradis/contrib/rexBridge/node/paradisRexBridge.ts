@@ -16,13 +16,20 @@
  * - 連携のオン・オフと端末ごとの許可（見るだけ／入力も）は、一覧・開く・入力のすべてで確かめる。設定が変わったら
  *   一覧を送り直し、許可を外された端末の配信は止める。
  * - Rex の持ち主・寸法・フォーカスは変えない。Rex を起動もしない。ログに端末の出力・チケット・ID を残さない。
+ * - ペインの手前の Claude Code・Codex を見分け（{@link ParadisRexAgentPanes}）、会話の写し（agent チャネル）へ仮のペインとして
+ *   載せる。一覧のペインにエージェントの印と会話を開く鍵を付ける。会話への発言はこのブリッジが Rex へ打つ
+ *   （{@link handleAgentAction}）。承認・質問のキーは画面を確かめられないので打たない。
  */
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
-import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexAccessFor, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
-import { type IParadisRexHost, type IParadisRexSession, type ParadisRexAccess, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
+import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
+import { type IParadisRexHost, type IParadisRexPaneAgent, type IParadisRexSession, type ParadisRexAccess, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_AGENT_WINDOW_ID, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
+import { paradisRexReadProcess } from '../common/paradisRexAgent.js';
+import { paradisDecodeMobileAgentAction } from '../../mobileRelay/common/paradisMobileAgentAction.js';
+import { paradisSendAgentMessageToTui } from '../../mobileRelay/common/paradisAgentMessageSender.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
+import { type IParadisRexAgentHost, ParadisRexAgentPanes } from './paradisRexAgentPanes.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
 
 export type { IParadisRexServerStatus } from '../common/paradisRexModel.js';
@@ -50,6 +57,22 @@ export interface IParadisRexBridgeHost {
 	writeDevices?(devices: Record<string, ParadisRexAccess>): Promise<void>;
 	/** 試験用: ソケットの場所。 */
 	readonly socketPath?: string;
+	/** Rex のペインのエージェントを会話の写しへ載せる口（無ければエージェントは見分けない）。 */
+	readonly agents?: IParadisRexBridgeAgentHost;
+}
+
+/** Rex のペインのエージェントの会話と操作の口（relay サービスが ParadisMobileAgentChat へつなぐ）。 */
+export interface IParadisRexBridgeAgentHost extends IParadisRexAgentHost {
+	/** agent チャネルでモバイルへ送る。 */
+	sendAgent(mobileId: string, payload: Uint8Array): void;
+	/** 操作を引き受ける（{@link ParadisMobileAgentChat.claimSendMessageAction}）。 */
+	claimAction(mobileId: string, requestId: string, token: string, epoch: string, windowSession: string): 'claimed' | 'stale' | 'expired';
+	/** 引き受けた操作がまだ有効か（打つ直前に確かめる）。 */
+	validateAction(mobileId: string, requestId: string, token: string, epoch: string, terminalId: number, windowSession: string): boolean;
+	/** 引き受けた承認・質問を打たずに終えた（答えの claim を外す）。 */
+	finishInteraction(mobileId: string, requestId: string, token: string, windowSession: string): void;
+	/** 打たずに断った発言の送信 ID を忘れさせる。 */
+	noteSendRejected(mobileId: string, requestId: string, token: string, windowSession: string): void;
 }
 
 interface ISessionEntry {
@@ -84,12 +107,18 @@ export class ParadisRexBridge extends Disposable {
 	private idleTimer: ReturnType<typeof setTimeout> | undefined;
 	private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 	private reconnectAttempt = 0;
+	/** ペインのエージェント（host.agents があるときだけ）。 */
+	private readonly agentPanes: ParadisRexAgentPanes | undefined;
+	/** 一覧に載せたエージェントの指紋（変わったら一覧を送り直す）。 */
+	private agentsSignature = '';
 
 	private readonly _onDidChangeStatus = this._register(new Emitter<IParadisRexServerStatus>());
 	readonly onDidChangeStatus: Event<IParadisRexServerStatus> = this._onDidChangeStatus.event;
 
 	constructor(private readonly host: IParadisRexBridgeHost) {
 		super();
+		this.agentPanes = host.agents !== undefined ? new ParadisRexAgentPanes(host.agents, () => this.refreshAgents()) : undefined;
+		this._register(toDisposable(() => this.agentPanes?.dispose()));
 		this._register(host.onDidChangeSettings(() => this.onSettingsChanged()));
 		this._register(toDisposable(() => {
 			clearTimeout(this.listTimer);
@@ -219,6 +248,124 @@ export class ParadisRexBridge extends Disposable {
 			next = paradisRexWithDeviceAccess(next, mobileId, undefined);
 		}
 		await write(next);
+	}
+
+	// ---- ペインのエージェント ----
+
+	/** 会話の写しの様子が変わったかもしれない（relay サービスが会話の写しの確かめ直しのたびに呼ぶ）。印が変わったら一覧を送り直す。 */
+	refreshAgents(): void {
+		if (this.agentPanes === undefined || this.watchers.size === 0) {
+			return;
+		}
+		if (agentsSignature(this.agentPanes.agents()) !== this.agentsSignature) {
+			this.scheduleListPush();
+		}
+	}
+
+	/** agent チャネルの仮のペインの持ち主か。 */
+	ownsAgentOwner(owner: { readonly windowId: number; readonly windowSession: string; readonly terminalId: number; readonly token: string }): boolean {
+		return this.enabled && this.control !== undefined && this.agentPanes?.ownsOwner(owner) === true;
+	}
+
+	/** その端末が Rex のペインの会話を見てよいか（`input` なら発言も送れる）。 */
+	agentAccessFor(mobileId: string): ParadisRexAccess | undefined {
+		const access = this.accessFor(mobileId);
+		return access.status === 'ok' ? access.access : undefined;
+	}
+
+	/**
+	 * Rex のペインの会話への操作（agent チャネルの `action/*` を会話の写しが確かめて回してきたもの）。今のターミナルでは
+	 * 持ち主のウィンドウが画面を読んでから打つ。Rex のペインはここで打つ。
+	 *
+	 * - 発言: 貼り付けてから Enter（今のターミナルと同じ順。打つ前と Enter の前に、引き受けた操作がまだ有効かを確かめる）
+	 * - 承認・質問: 画面を確かめずにキーを打つと、別の確認に答えてしまう。打たずに、ターミナルの表示か Mac で答えてもらう
+	 * - 設定の変更・画面を閉じる: 同じ理由で打たない
+	 */
+	async handleAgentAction(mobileId: string, payload: Uint8Array): Promise<void> {
+		const agents = this.host.agents;
+		if (agents === undefined || this.agentPanes === undefined) {
+			return;
+		}
+		let raw: unknown;
+		try {
+			raw = JSON.parse(new TextDecoder().decode(payload));
+		} catch {
+			return;
+		}
+		const msg = paradisDecodeMobileAgentAction(raw);
+		if (msg === undefined || msg.windowId !== PARADIS_REX_AGENT_WINDOW_ID) {
+			return;
+		}
+		const target = this.agentPanes.entryFor(msg.id, msg.token);
+		if (target === undefined) {
+			return;
+		}
+		const windowSession = target.windowSession;
+		const result = (status: 'accepted' | 'rejected', code?: string, message?: string, consumed?: boolean) => {
+			if (status === 'rejected' && consumed !== true && msg.kind === 'sendMessage') {
+				agents.noteSendRejected(mobileId, msg.requestId, msg.token, windowSession);
+			}
+			agents.sendAgent(mobileId, encoder.encode(JSON.stringify({
+				t: 'action-result', id: msg.id, token: msg.token, requestId: msg.requestId, status,
+				...(code !== undefined ? { code } : {}), ...(message !== undefined ? { message } : {}), ...(consumed === true ? { consumed: true } : {}),
+			})));
+		};
+		const claim = agents.claimAction(mobileId, msg.requestId, msg.token, msg.epoch, windowSession);
+		if (claim === 'expired') {
+			return;
+		}
+		if (claim === 'stale') {
+			result('rejected', 'stale-session', '操作対象のエージェントセッションが変わりました');
+			return;
+		}
+		if (msg.kind === 'interaction') {
+			agents.finishInteraction(mobileId, msg.requestId, msg.token, windowSession);
+			result('rejected', 'agent-unsupported', REX_ANSWER_ON_TERMINAL_MESSAGE);
+			return;
+		}
+		if (msg.kind !== 'sendMessage') {
+			agents.finishInteraction(mobileId, msg.requestId, msg.token, windowSession);
+			result('rejected', 'agent-unsupported', REX_SETTING_UNSUPPORTED_MESSAGE);
+			return;
+		}
+		if (this.agentAccessFor(mobileId) !== 'input') {
+			result('rejected', 'read-only', REX_READ_ONLY_MESSAGE);
+			return;
+		}
+		const control = this.control;
+		const sessionId = this.sessionOf(target.blockId);
+		if (control === undefined || sessionId === undefined) {
+			result('rejected', 'stale-session', '操作対象のエージェントセッションが変わりました');
+			return;
+		}
+		const where = { session_id: sessionId, block_id: target.blockId };
+		const enter = paradisRexKeyEvent({ name: 'enter' });
+		const validate = async () => this.control === control && this.agentAccessFor(mobileId) === 'input' && this.agentPanes?.entryFor(msg.id, msg.token)?.blockId === target.blockId
+			&& agents.validateAction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, windowSession);
+		try {
+			if (!this.attached.has(sessionId)) {
+				// 書き込みには、そのセッションへの attach が要る。寸法・フォーカスは変わらない
+				await control.call('session.attach', { session_id: sessionId });
+				this.attached.add(sessionId);
+			}
+			const outcome = await paradisSendAgentMessageToTui(msg.text, async (text, _execute, bracketed) => {
+				if (bracketed === true) {
+					await control.call('block.event', { ...where, event: { type: 'paste', payload: { text } } });
+				} else {
+					await control.call('block.event', { ...where, event: { type: 'key', payload: enter } });
+				}
+			}, validate);
+			if (!outcome.executed) {
+				result('rejected', 'stale-session', outcome.consumed ? 'メッセージの貼り付け後にエージェントセッションが変わりました' : '送信前にエージェントセッションが変わりました', outcome.consumed);
+				return;
+			}
+			result('accepted');
+		} catch (error) {
+			this.host.warn('[paradisRexBridge] agent message failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
+			result('rejected', 'failed', 'Rex へ送れませんでした');
+		} finally {
+			this.detachIfUnused(sessionId);
+		}
 	}
 
 	private sendTo(mobileId: string, message: ParadisRexServerMessage): void {
@@ -389,10 +536,12 @@ export class ParadisRexBridge extends Disposable {
 
 	private buildHosts(): IParadisRexHost[] {
 		const sessions: IParadisRexSession[] = [];
+		const agents = this.agentPanes?.agents();
+		this.agentsSignature = agentsSignature(agents);
 		for (const sessionId of this.sessionOrder) {
 			const entry = this.sessions.get(sessionId);
 			if (entry !== undefined) {
-				sessions.push(paradisRexSessionFromView(PARADIS_REX_LOCAL_HOST_ID, sessionId, entry.label, entry.view, entry.listed, this.live));
+				sessions.push(paradisRexSessionFromView(PARADIS_REX_LOCAL_HOST_ID, sessionId, entry.label, entry.view, entry.listed, this.live, agents));
 			}
 		}
 		return [{ hostId: PARADIS_REX_LOCAL_HOST_ID, label: '', sessions }];
@@ -557,15 +706,21 @@ export class ParadisRexBridge extends Disposable {
 		}
 		await Promise.all([...blockIds].filter(blockId => !this.live.has(blockId)).map(async blockId => {
 			const target = { session_id: sessionId, block_id: blockId, args: {} };
-			const [title, status] = await Promise.all([
+			const [title, status, process] = await Promise.all([
 				control.call<{ title?: unknown }>('com.superlogical.terminal.title', target).catch(() => undefined),
 				control.call<{ records?: { id?: unknown }[] }>('com.superlogical.terminal.program_status', target).catch(() => undefined),
+				this.agentPanes !== undefined ? control.call<{ foreground?: unknown }>('com.superlogical.terminal.process', target).catch(() => undefined) : undefined,
 			]);
+			const root = status?.records?.find(record => record.id === undefined || record.id === null);
+			if (this.control === control && process !== undefined) {
+				// 前から動いていたエージェント（起動は見ていない）
+				this.agentPanes?.noteProgramStatus(blockId, root !== undefined ? paradisRexStatusFromRecord(root) : undefined);
+				this.agentPanes?.observe(blockId, paradisRexReadProcess(process.foreground), false);
+			}
 			// 読む間に出来事で埋まっていたら、そちらを残す
 			if (this.live.has(blockId)) {
 				return;
 			}
-			const root = status?.records?.find(record => record.id === undefined || record.id === null);
 			this.live.set(blockId, {
 				...(typeof title?.title === 'string' && title.title.length > 0 ? { title: title.title } : {}),
 				...(root !== undefined ? paradisRexStatusFromRecord(root) : {}),
@@ -631,6 +786,7 @@ export class ParadisRexBridge extends Disposable {
 	private dropControl(): void {
 		const control = this.control;
 		this.control = undefined;
+		this.agentPanes?.clear();
 		this.attached.clear();
 		this.controlListeners.clear();
 		control?.dispose();
@@ -661,6 +817,11 @@ export class ParadisRexBridge extends Disposable {
 			case 'session_destroyed': {
 				const sessionId = payload.session_id;
 				if (typeof sessionId === 'string') {
+					for (const block of this.sessions.get(sessionId)?.listed ?? []) {
+						if (typeof block.block_id === 'string') {
+							this.agentPanes?.forget(block.block_id);
+						}
+					}
 					this.sessions.delete(sessionId);
 					this.sessionOrder = this.sessionOrder.filter(id => id !== sessionId);
 					this.attached.delete(sessionId);
@@ -694,6 +855,7 @@ export class ParadisRexBridge extends Disposable {
 				}
 				if (event.type === 'block_closed' && typeof inner.block_id === 'string') {
 					this.live.delete(inner.block_id);
+					this.agentPanes?.forget(inner.block_id);
 					for (const [pane, stream] of this.panes) {
 						if (paradisParseRexPaneKey(pane)?.blockId === inner.block_id) {
 							stream.end('closed');
@@ -720,6 +882,11 @@ export class ParadisRexBridge extends Disposable {
 			return;
 		}
 		const payload = event.payload !== null && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
+		if (name === 'process_changed') {
+			// 手前のプロセスが替わった（エージェントの起動・終了を今見た）
+			this.agentPanes?.observe(blockId, paradisRexReadProcess(payload.foreground), true);
+			return;
+		}
 		const current = this.live.get(blockId) ?? {};
 		let next: IParadisRexPaneLive | undefined;
 		if (name === 'title_changed' && typeof payload.title === 'string') {
@@ -738,6 +905,7 @@ export class ParadisRexBridge extends Disposable {
 		}
 		if (next !== undefined) {
 			this.live.set(blockId, next);
+			this.agentPanes?.noteProgramStatus(blockId, next.state !== undefined ? { state: next.state, ...(next.waitKind !== undefined ? { waitKind: next.waitKind } : {}) } : undefined);
 			this.scheduleListPush();
 		}
 	}
@@ -803,4 +971,12 @@ export class ParadisRexBridge extends Disposable {
 	private subscribersOf(stream: ParadisRexPaneStream): string[] {
 		return stream.subscriberIds();
 	}
+}
+
+const REX_ANSWER_ON_TERMINAL_MESSAGE = 'Rex のペインの許可・質問には、ターミナルの表示か Mac の Rex で答えてください';
+const REX_SETTING_UNSUPPORTED_MESSAGE = 'Rex のペインでは、この操作はターミナルの表示か Mac の Rex で行ってください';
+const REX_READ_ONLY_MESSAGE = 'この端末は Rex のペインを見るだけに設定されています';
+
+function agentsSignature(agents: ReadonlyMap<string, IParadisRexPaneAgent> | undefined): string {
+	return agents === undefined ? '' : JSON.stringify([...agents]);
 }

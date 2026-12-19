@@ -19,6 +19,17 @@ export interface RexPane {
 	readonly title: string;
 	/** 動いているコマンド（`vim`・`zsh` など）。 */
 	readonly command?: string;
+	/** 手前で動いている Claude Code・Codex（会話表示で開ける）。 */
+	readonly agent?: RexPaneAgentMark;
+}
+
+/** 一覧・タブに出すエージェントの印。 */
+export interface RexPaneAgentMark {
+	readonly kind: 'claude' | 'codex';
+	/** 今も動いている（終わった後も会話は開ける）。 */
+	readonly running: boolean;
+	/** 今のターミナルと同じ言葉の状態（`agentStatus.ts` が読む）。分からなければ無い。 */
+	readonly status?: string;
 }
 
 /** Rex のウィンドウ（タブ）。中に分割したペインが並ぶ。 */

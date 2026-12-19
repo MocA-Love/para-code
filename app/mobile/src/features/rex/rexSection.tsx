@@ -7,7 +7,10 @@ import { haptic } from '../../haptics.js';
 import { PointerHover } from '../../ipad/pointerHover.js';
 import { monoFamily } from '../../monoFont.js';
 import { colors, space, type } from '../../theme.js';
-import { Icon, iconSize } from '../../ui/index.js';
+import { AgentSpinner, Icon, iconSize } from '../../ui/index.js';
+import { agentDisplayName } from '../../agentKind.js';
+import { agentStatusKind, agentStatusLabel } from '../../agentStatus.js';
+import { AgentLogo } from '../pc/agentLogo.js';
 import { RowSeparator } from '../pc/agentListRow.js';
 import { SectionToggle } from '../pc/pcListParts.js';
 import { REX_SECTION_KEY, rexPaneTitle, rexSectionNoticeText, type RexPaneRow, type RexSectionModel } from './rex.js';
@@ -16,8 +19,8 @@ import { REX_SECTION_KEY, rexPaneTitle, rexSectionNoticeText, type RexPaneRow, t
  * PC の画面の「Rex」の節（モックの案 A）。見出しの右に「この Mac」の札、中はセッションごとの小見出しと
  * ペインの行。ウィンドウの段は作らず、行の補足（「editor · ペイン 1」）に畳む。
  *
- * 一覧は全件を出し、行に画面の縮小表示は出さない（画面の配信は開いたペインだけ）。行には状態の点を出さない
- * （Rex の公開の機能では実行中・入力待ちを取れないため）。
+ * 一覧は全件を出し、行に画面の縮小表示は出さない（画面の配信は開いたペインだけ）。状態の点は、Claude Code・Codex が
+ * 動いているペインにだけ出す（PC が手前のプロセスと会話の写しから決める。ほかのペインは Rex の公開の機能では取れない）。
  *
  * 開閉は PC の画面の段と同じ保存先（`collapsed`・`onToggle`）を使う。節の鍵は `rex`、セッションは `rex:…`。
  */
@@ -77,23 +80,31 @@ export const RexSection = memo(function RexSection({ model, collapsed, onToggle,
 const RexPaneListRow = memo(function RexPaneListRow({ row, current, onOpen }: { row: RexPaneRow; current: boolean; onOpen: (row: RexPaneRow) => void }) {
 	const title = rexPaneTitle(row.pane);
 	const command = row.pane.command;
+	const agent = row.pane.agent;
+	const agentLine = agent !== undefined ? rexAgentLine(agent) : undefined;
 	return (
 		<PointerHover effect="tint" cornerRadius={0}>
 			<Pressable
 				style={({ pressed }) => [styles.row, current ? styles.rowCurrent : undefined, pressed ? styles.rowPressed : undefined]}
 				onPress={() => { haptic('move'); onOpen(row); }}
 				accessibilityRole="button"
-				accessibilityLabel={`Rex のペイン ${title}、${row.meta}${command !== undefined ? `、${command}` : ''}`}
+				accessibilityLabel={`Rex のペイン ${title}、${row.meta}${agentLine !== undefined ? `、${agentLine}` : command !== undefined ? `、${command}` : ''}`}
 			>
 				<View style={styles.indicator}>
-					<Icon icon={SquareTerminal} size={iconSize.sm} color={colors.textDim} />
+					{agent !== undefined ? <AgentSpinner kind={agentStatusKind(agent.status)} /> : <Icon icon={SquareTerminal} size={iconSize.sm} color={colors.textDim} />}
 				</View>
 				<View style={styles.main}>
 					<Text style={styles.name} numberOfLines={1}>{title}</Text>
 					<View style={styles.metaRow}>
 						<Text style={styles.meta} numberOfLines={1}>{row.meta}</Text>
-						{command !== undefined && command.length > 0 ? <Text style={styles.command} numberOfLines={1}>{command}</Text> : null}
+						{agent === undefined && command !== undefined && command.length > 0 ? <Text style={styles.command} numberOfLines={1}>{command}</Text> : null}
 					</View>
+					{agent !== undefined && agentLine !== undefined ? (
+						<View style={styles.agentRow}>
+							<AgentLogo kind={agent.kind} size={AGENT_LOGO_SIZE} />
+							<Text style={styles.agentLabel} numberOfLines={1}>{agentLine}</Text>
+						</View>
+					) : null}
 				</View>
 			</Pressable>
 		</PointerHover>
@@ -101,6 +112,16 @@ const RexPaneListRow = memo(function RexPaneListRow({ row, current, onOpen }: { 
 });
 
 const INDICATOR_WIDTH = 20;
+const AGENT_LOGO_SIZE = 12;
+
+/** エージェントの行の補足（「Claude Code · 作業中」。終わった後は「Claude Code · 終了」）。 */
+function rexAgentLine(agent: NonNullable<RexPaneRow['pane']['agent']>): string {
+	const name = agentDisplayName(agent.kind) ?? agent.kind;
+	if (!agent.running) {
+		return `${name} · 終了`;
+	}
+	return agent.status !== undefined ? `${name} · ${agentStatusLabel(agent.status)}` : name;
+}
 
 const styles = StyleSheet.create({
 	divider: {
@@ -163,6 +184,18 @@ const styles = StyleSheet.create({
 		flexShrink: 1,
 		fontSize: type.caption,
 		color: colors.textDim,
+	},
+	agentRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: space.xs,
+		marginTop: 2,
+		minWidth: 0,
+	},
+	agentLabel: {
+		flexShrink: 1,
+		fontSize: type.caption,
+		color: colors.textMuted,
 	},
 	command: {
 		flexShrink: 2,
