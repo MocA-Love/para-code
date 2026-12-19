@@ -38,6 +38,7 @@ import {
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
 	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
+	PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
 	ParadisAgentIdeRequest,
 	ParadisAgentIdeResult,
@@ -97,7 +98,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -132,6 +133,8 @@ suite('ParadisAgentIdeChannel', () => {
 			[PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING]: options.readOtherSpaces ?? false,
 			[PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING]: options.shellCommands ?? false,
 			[PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING]: options.forceRemove ?? false,
+			// 既定（未設定）は印を付ける。設定したときだけ値を入れる
+			...(options.markAgentInput !== undefined ? { [PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING]: options.markAgentInput } : {}),
 		});
 		const commands: unknown[][] = [];
 		const notifications: INotification[] = [];
@@ -439,6 +442,16 @@ suite('ParadisAgentIdeChannel', () => {
 			waitingSent: waiting.sent.length,
 			notified: notifications.length,
 		}, { results: ['ok', true, true, true], marked: true, otherSent: 0, waitingSent: 0, notified: 1 });
+	});
+
+	test('sending: with the agent marker turned off, the text is pasted as is and not reported as marked', async () => {
+		const { channel, caller, sameSpace } = setup({ markAgentInput: false });
+		const result = await channel.run(caller.token, { op: 'sendInput', terminal: id(sameSpace), text: 'ls' });
+		assert.deepStrictEqual({
+			ok: result.ok,
+			marked: result.ok ? (result.data as { marked_as_agent_message?: boolean }).marked_as_agent_message : undefined,
+			sent: sameSpace.sent.map(sent => sent.text),
+		}, { ok: true, marked: undefined, sent: ['ls'] });
 	});
 
 	test('a Codex menu on screen (Plan mode "Implement this plan?") gets no keys or text, and is listed as waiting for a choice', async () => {

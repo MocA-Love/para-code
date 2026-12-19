@@ -7,12 +7,13 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { TelemetryLevel } from '../../../../../platform/telemetry/common/telemetry.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisMacPermissionsSnapshot, PARADIS_MAC_APP_PERMISSIONS, PARADIS_MAC_HELPER_PERMISSIONS, PARADIS_MAC_PERMISSION_URLS, paradisMacPermissionUrl, paradisCombineFullDiskAccess, paradisFullDiskAccessFromReadResult, paradisMacStateFromMediaStatus, paradisParseMacPermissionsSnapshot } from '../../common/paradisMacPermissions.js';
-import { IParadisHelperPermissions, IParadisPermissionValues, PARADIS_PERMISSION_CATEGORIES, PARADIS_PERMISSION_SETTING_KEYS, paradisMacPermissionInfos, paradisMacPermissionNeeded, paradisPermissionOverview, paradisPermissionRows } from '../../common/paradisPermissionsModel.js';
+import { IParadisEffectiveTelemetry, IParadisHelperPermissions, IParadisPermissionValues, paradisEffectiveTelemetry, PARADIS_PERMISSION_CATEGORIES, PARADIS_PERMISSION_SETTING_KEYS, paradisMacPermissionInfos, paradisMacPermissionNeeded, paradisPermissionOverview, paradisPermissionRows } from '../../common/paradisPermissionsModel.js';
 
-function values(settings: Record<string, unknown>, options: { readonly mac?: IParadisMacPermissionsSnapshot; readonly helper?: IParadisHelperPermissions } = {}): IParadisPermissionValues {
-	return { setting: key => settings[key], mac: options.mac, computerUseHelper: options.helper };
+function values(settings: Record<string, unknown>, options: { readonly mac?: IParadisMacPermissionsSnapshot; readonly helper?: IParadisHelperPermissions; readonly telemetry?: IParadisEffectiveTelemetry } = {}): IParadisPermissionValues {
+	return { setting: key => settings[key], mac: options.mac, computerUseHelper: options.helper, telemetry: options.telemetry };
 }
 
 suite('ParadisPermissionsModel', () => {
@@ -150,5 +151,39 @@ suite('ParadisPermissionsModel', () => {
 			row.attention!(values(on)) !== undefined,
 			row.attention!(values({ 'paradis.computerUse.enabled': false }, { helper: { ok: false, accessibility: false, screenRecording: false } })) !== undefined,
 		], [true, false, false, false]);
+	});
+
+	test('the telemetry row shows what is really sent: a command-line or crash-reporter opt-out wins over the setting', () => {
+		const effective = (level: TelemetryLevel, flags: { disableTelemetry?: boolean; crashReporterOff?: boolean; development?: boolean } = {}) =>
+			paradisEffectiveTelemetry({ level, disableTelemetry: !!flags.disableTelemetry, crashReporterOff: !!flags.crashReporterOff, development: !!flags.development });
+		const row = paradisPermissionRows().find(candidate => candidate.id === 'telemetry')!;
+		const all = { 'telemetry.telemetryLevel': 'all' };
+		assert.deepStrictEqual({
+			levels: [effective(TelemetryLevel.USAGE), effective(TelemetryLevel.ERROR), effective(TelemetryLevel.CRASH), effective(TelemetryLevel.NONE)],
+			stops: [effective(TelemetryLevel.USAGE, { disableTelemetry: true }), effective(TelemetryLevel.USAGE, { crashReporterOff: true }), effective(TelemetryLevel.USAGE, { development: true, disableTelemetry: true })],
+			// 設定は「すべて」でも、引数で止めていれば広い許可に数えず、文も変わる
+			wideWhenStopped: row.wide!(values(all, { telemetry: effective(TelemetryLevel.USAGE, { disableTelemetry: true }) })),
+			wideWhenSending: row.wide!(values(all, { telemetry: effective(TelemetryLevel.USAGE) })),
+			textDiffers: row.can(values(all, { telemetry: effective(TelemetryLevel.USAGE, { disableTelemetry: true }) })) !== row.can(values(all, { telemetry: effective(TelemetryLevel.USAGE) })),
+			// 古い設定で止めたもの（本家の getTelemetryLevel が NONE を返す）も「送らない」
+			wideWhenLegacyOff: row.wide!(values(all, { telemetry: effective(TelemetryLevel.NONE) })),
+		}, {
+			levels: [{ level: 'all' }, { level: 'error' }, { level: 'crash' }, { level: 'off' }],
+			stops: [{ level: 'off', stoppedBy: 'flag' }, { level: 'off', stoppedBy: 'crashReporter' }, { level: 'off', stoppedBy: 'development' }],
+			wideWhenStopped: false,
+			wideWhenSending: true,
+			textDiffers: true,
+			wideWhenLegacyOff: false,
+		});
+	});
+
+	test('turning the agent marker off counts as a wide permission while agents may send input', () => {
+		const row = paradisPermissionRows().find(candidate => candidate.id === 'markAgentInput')!;
+		assert.deepStrictEqual([
+			row.wide!(values({ 'paradis.agentIde.allowActions': true })),
+			row.wide!(values({ 'paradis.agentIde.allowActions': true, 'paradis.agentIde.markAgentInput': false })),
+			row.wide!(values({ 'paradis.agentIde.allowActions': false, 'paradis.agentIde.markAgentInput': false })),
+			row.can(values({})) !== row.can(values({ 'paradis.agentIde.markAgentInput': false })),
+		], [false, true, false, true]);
 	});
 });

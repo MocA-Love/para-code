@@ -27,7 +27,7 @@ import {
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
 	PARADIS_AGENT_IDE_CHANNEL,
-	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
+	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING, PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	PARADIS_AGENT_IDE_INSTALL_SKILLS_COMMAND_ID,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
 	PARADIS_AGENT_IDE_SKILLS_CHANNEL,
@@ -85,6 +85,14 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			restricted: true,
 			// allow-any-unicode-next-line
 			markdownDescription: localize('paradis.agentIde.allowShellCommands', "エージェントが、Claude Code / Codex の動いていないシェルへ Enter を送る（コマンドを実行する）こと、シェルのターミナルを開くこと、スペースを作るときに setup スクリプトと自動実行のコマンドを走らせることを許可します。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n**これらのコマンドは、エージェント自身のサンドボックスと許可設定の外で、あなたの権限のまま実行されます。**"),
+		},
+		[PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING]: {
+			type: 'boolean',
+			default: true,
+			scope: ConfigurationScope.APPLICATION,
+			restricted: true,
+			// allow-any-unicode-next-line
+			markdownDescription: localize('paradis.agentIde.markAgentInput', "エージェントがほかのエージェントのターミナルへ送った文の先頭に、「別のエージェントからの文で、利用者が打ったものではない」という印を付けます。\n\n**オフにすると、受け取ったエージェントが、別のエージェントからの文をあなたの指示と取り違えるおそれがあります。** Web ページなどに仕込まれた指示が、あなたの指示として別のエージェントへ伝わりやすくなります。"),
 		},
 		[PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING]: {
 			type: 'boolean',
