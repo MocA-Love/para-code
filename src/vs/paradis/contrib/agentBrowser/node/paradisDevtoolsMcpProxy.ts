@@ -659,6 +659,16 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 		}
 	}
 
+	/**
+	 * そのキーの、今動いている chrome-devtools-mcp の子プロセスの PID（無い・止めている途中なら undefined）。
+	 * CDP ゲートウェイが、`?pane=` で名乗った接続を Para Code 自身の子だと確かめるのに使う。
+	 */
+	childPidFor(token: string): number | undefined {
+		const entry = this._children.get(token);
+		const pid = entry?.child.pid;
+		return entry !== undefined && !entry.killed && typeof pid === 'number' && pid > 1 ? pid : undefined;
+	}
+
 	/** そのキーの子プロセスを、エージェントの知らないうちに入れ替えた（作り直した・落ちた・使われず止めた）。 */
 	private _markReplaced(token: string, entry: IChildEntry, reason: ParadisDevtoolsReplacedReason): void {
 		if (this._children.get(token) !== entry) {
