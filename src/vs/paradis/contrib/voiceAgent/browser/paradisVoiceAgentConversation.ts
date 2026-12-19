@@ -24,7 +24,9 @@ import {
 	PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING,
 	PARADIS_VOICE_AGENT_LLM_MODEL_SETTING,
 	PARADIS_VOICE_AGENT_LLM_PROVIDER_SETTING,
+	PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING,
 	PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING,
+	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	paradisVoiceAgentEffort,
 	paradisVoiceAgentListening,
 	paradisVoiceAgentLlmProvider,
@@ -36,6 +38,10 @@ import {
 	ParadisVoiceAgentListening,
 } from '../common/paradisVoiceAgent.js';
 import {
+	IParadisVoiceAgentLlmRequest,
+	IParadisVoiceAgentToolDeclaration,
+	IParadisVoiceAgentToolResult,
+	IParadisVoiceAgentToolRound,
 	IParadisVoiceAgentTurn,
 	paradisVoiceAgentLlmCostUsd,
 	paradisVoiceAgentLlmFailure,
@@ -48,6 +54,8 @@ import {
 import type { ParadisVoiceAgentServiceFailure } from '../common/paradisVoiceAgentSession.js';
 import type { ParadisVoiceIoErrorCode } from '../common/paradisVoiceIo.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
+import { IParadisVoiceAgentToolsService } from './paradisVoiceAgentToolsService.js';
+import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentReadTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
 
 /** 今月の使用量の保存先（この機能だけが読み書きする）。 */
 const USAGE_STORAGE_KEY = 'paradis.voiceAgent.monthlyUsage';
@@ -57,7 +65,7 @@ const REPLY_TIMEOUT_MS = 60_000;
 /** 記録の 1 件。 */
 export interface IParadisVoiceAgentEntry {
 	/** note は声の会話の知らせ（聞き取った発話を渡さなかった理由など）。LLM には渡さない */
-	readonly role: 'user' | 'assistant' | 'note';
+	readonly role: 'user' | 'assistant' | 'note' | 'tool';
 	readonly text: string;
 	readonly at: number;
 	/** 返事の費用（米ドル）。 */
@@ -66,6 +74,8 @@ export interface IParadisVoiceAgentEntry {
 	readonly latencyMs?: number;
 	/** 返事を作ったモデル。 */
 	readonly model?: string;
+	/** 道具（role が tool）が失敗したか。 */
+	readonly failed?: boolean;
 }
 
 /** 返事を作れなかった理由（窓の帯に出す）。 */
@@ -74,6 +84,8 @@ export type ParadisVoiceAgentProblem =
 	| { readonly kind: 'failure'; readonly provider: ParadisVoiceAgentLlmProvider; readonly failure: ParadisVoiceAgentLlmFailure }
 	| { readonly kind: 'refused' }
 	| { readonly kind: 'unreadable' }
+	/** 道具を呼び続けて、答えにたどり着かなかった */
+	| { readonly kind: 'toolLoop' }
 	| { readonly kind: 'overBudget'; readonly budget: number }
 	/** Gemini Live の作りは後の PR で足す。 */
 	| { readonly kind: 'liveNotYet' }
@@ -97,6 +109,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	private _problem: ParadisVoiceAgentProblem | undefined;
 	private _costUsd = 0;
 	private pending: CancellationTokenSource | undefined;
+	private declarations: Promise<readonly IParadisVoiceAgentToolDeclaration[]> | undefined;
 
 	constructor(
 		private readonly now: () => number,
@@ -104,6 +117,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		@IRequestService private readonly requestService: IRequestService,
 		@IStorageService private readonly storageService: IStorageService,
 		@IParadisVoiceAgentKeysService private readonly keys: IParadisVoiceAgentKeysService,
+		@IParadisVoiceAgentToolsService private readonly tools: IParadisVoiceAgentToolsService,
 	) {
 		super();
 		this._register(toDisposable(() => this.cancel()));
@@ -168,21 +182,111 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		const effort = paradisVoiceAgentEffort(model, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING));
 		const turns: IParadisVoiceAgentTurn[] = [];
 		for (const entry of this._entries) {
-			if (entry.role !== 'note') {
+			if (entry.role === 'user' || entry.role === 'assistant') {
 				turns.push({ role: entry.role, text: entry.text });
 			}
 		}
-		const request = paradisVoiceAgentLlmRequest(provider, model, effort, paradisVoiceAgentRecentTurns(turns));
+		const recent = paradisVoiceAgentRecentTurns(turns);
 
 		const source = new CancellationTokenSource();
 		this.pending = source;
 		this._state = 'thinking';
 		this._onDidChange.fire();
 		const started = this.now();
+		const cancelled = () => source.token.isCancellationRequested || this.pending !== source;
+		const shareScreen = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
+		const maskSecrets = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING) !== false;
+		const tools = paradisVoiceAgentReadTools(await this.toolDeclarations(), shareScreen);
+		if (cancelled()) {
+			source.dispose();
+			return;
+		}
+		const allowed = new Set(tools.map(tool => tool.name));
+		const rounds: IParadisVoiceAgentToolRound[] = [];
+		let cost = 0;
+		// 道具を呼ぶたびに、その結果を添えて同じ返事を続けさせる（上限の回数まで）
+		for (let round = 0; ; round++) {
+			const request = paradisVoiceAgentLlmRequest(provider, model, effort, recent, { tools, rounds });
+			const outcome = await this.post(provider, request, source);
+			if (cancelled()) {
+				this.addCost(cost);
+				source.dispose();
+				return;
+			}
+			if (outcome === undefined) {
+				this.endPending(source);
+				this.finish({ kind: 'noKey', provider });
+				return;
+			}
+			if (outcome.status === undefined || outcome.status < 200 || outcome.status >= 300) {
+				const failure = paradisVoiceAgentLlmFailure(outcome.status, outcome.body);
+				if (failure === 'invalidKey') {
+					this.keys.markInvalid(provider);
+				}
+				this.endPending(source);
+				this.addCost(cost);
+				this.finish({ kind: 'failure', provider, failure });
+				return;
+			}
+			const reply = paradisVoiceAgentLlmReply(provider, outcome.body ?? '');
+			if (reply.kind === 'unreadable') {
+				this.endPending(source);
+				this.addCost(cost);
+				this.finish({ kind: 'unreadable' });
+				return;
+			}
+			cost += paradisVoiceAgentLlmCostUsd(model, reply.inputTokens, reply.outputTokens);
+			if (reply.kind === 'refused') {
+				this.endPending(source);
+				this.addCost(cost);
+				this.finish({ kind: 'refused' });
+				return;
+			}
+			if (reply.kind === 'tools') {
+				if (round + 1 >= PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX) {
+					// 道具を呼び続けて答えにたどり着かない
+					this.endPending(source);
+					this.addCost(cost);
+					this.finish({ kind: 'toolLoop' });
+					return;
+				}
+				const results: IParadisVoiceAgentToolResult[] = [];
+				for (const call of reply.calls) {
+					const callStarted = this.now();
+					const result = allowed.has(call.name)
+						? await this.tools.callTool(call.name, call.arguments)
+						: { text: `${call.name} is not available to the voice agent.`, isError: true };
+					if (cancelled()) {
+						this.addCost(cost);
+						source.dispose();
+						return;
+					}
+					this._entries.push({ role: 'tool', text: call.name, at: this.now(), latencyMs: this.now() - callStarted, failed: result.isError });
+					this._onDidChange.fire();
+					results.push({ id: call.id, name: call.name, text: paradisVoiceAgentToolResultText(call.name, result.text, maskSecrets), isError: result.isError });
+				}
+				rounds.push({ raw: reply.raw, results });
+				continue;
+			}
+			this.endPending(source);
+			this.addCost(cost);
+			this._entries.push({ role: 'assistant', text: reply.text, at: this.now(), costUsd: cost, latencyMs: this.now() - started, model: model.id });
+			this.finish(undefined);
+			return;
+		}
+	}
+
+	/** この会話で使う道具（初めて要るときに 1 回だけ読む）。 */
+	private toolDeclarations(): Promise<readonly IParadisVoiceAgentToolDeclaration[]> {
+		this.declarations ??= this.tools.listTools();
+		return this.declarations;
+	}
+
+	/** 要求を 1 つ送る。キーが無ければ undefined、届かなければ status が undefined。 */
+	private async post(provider: ParadisVoiceAgentLlmProvider, request: IParadisVoiceAgentLlmRequest, source: CancellationTokenSource): Promise<{ readonly status: number | undefined; readonly body: string | undefined } | undefined> {
 		type Outcome = { readonly status: number | undefined; readonly body: string | undefined };
-		let outcome: Outcome | undefined;
 		try {
-			outcome = await this.keys.useKey<Outcome>(provider, async key => {
+			return await this.keys.useKey<Outcome>(provider, async key => {
 				const context = await this.requestService.request({
 					type: 'POST',
 					url: request.url,
@@ -194,39 +298,15 @@ export class ParadisVoiceAgentConversation extends Disposable {
 				return { status: context.res.statusCode, body: await asText(context) ?? undefined };
 			});
 		} catch {
-			outcome = { status: undefined, body: undefined };
+			return { status: undefined, body: undefined };
 		}
-		if (source.token.isCancellationRequested || this.pending !== source) {
-			source.dispose();
-			return;
+	}
+
+	private endPending(source: CancellationTokenSource): void {
+		if (this.pending === source) {
+			this.pending = undefined;
 		}
-		this.pending = undefined;
 		source.dispose();
-		if (outcome === undefined) {
-			this.finish({ kind: 'noKey', provider });
-			return;
-		}
-		if (outcome.status === undefined || outcome.status < 200 || outcome.status >= 300) {
-			const failure = paradisVoiceAgentLlmFailure(outcome.status, outcome.body);
-			if (failure === 'invalidKey') {
-				this.keys.markInvalid(provider);
-			}
-			this.finish({ kind: 'failure', provider, failure });
-			return;
-		}
-		const reply = paradisVoiceAgentLlmReply(provider, outcome.body ?? '');
-		if (reply.kind === 'unreadable') {
-			this.finish({ kind: 'unreadable' });
-			return;
-		}
-		const cost = paradisVoiceAgentLlmCostUsd(model, reply.inputTokens, reply.outputTokens);
-		this.addCost(cost);
-		if (reply.kind === 'refused') {
-			this.finish({ kind: 'refused' });
-			return;
-		}
-		this._entries.push({ role: 'assistant', text: reply.text, at: this.now(), costUsd: cost, latencyMs: this.now() - started, model: model.id });
-		this.finish(undefined);
 	}
 
 	/** 声の会話の知らせを記録に足す（LLM には渡さない）。 */

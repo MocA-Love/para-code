@@ -17,23 +17,41 @@ import { TestConfigurationService } from '../../../../../platform/configuration/
 import { AuthInfo, Credentials, IRequestService } from '../../../../../platform/request/common/request.js';
 import { InMemoryStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
+import { IParadisVoiceAgentToolsService } from '../../browser/paradisVoiceAgentToolsService.js';
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
 import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
 
-/** 決めた応答を返し、届いた要求のヘッダーの名前を覚える。 */
+/** 決めた応答を順に返し（最後の応答は繰り返す）、届いた要求のヘッダーの名前と本文を覚える。 */
 class ScriptedRequestService implements IRequestService {
 	declare readonly _serviceBrand: undefined;
 	readonly onDidCompleteRequest = Event.None;
 	readonly headerNames: string[][] = [];
-	constructor(private readonly reply: { readonly status: number; readonly body: string }) { }
+	readonly bodies: unknown[] = [];
+	private readonly replies: readonly { readonly status: number; readonly body: string }[];
+	constructor(reply: { readonly status: number; readonly body: string } | readonly { readonly status: number; readonly body: string }[]) {
+		this.replies = Array.isArray(reply) ? reply : [reply as { readonly status: number; readonly body: string }];
+	}
 	async request(options: IRequestOptions, _token: CancellationToken): Promise<IRequestContext> {
 		this.headerNames.push(Object.keys(options.headers ?? {}).sort());
-		return { res: { headers: {}, statusCode: this.reply.status }, stream: bufferToStream(VSBuffer.fromString(this.reply.body)) };
+		this.bodies.push(JSON.parse(String(options.data)));
+		const reply = this.replies[Math.min(this.bodies.length - 1, this.replies.length - 1)];
+		return { res: { headers: {}, statusCode: reply.status }, stream: bufferToStream(VSBuffer.fromString(reply.body)) };
 	}
 	async resolveProxy(_url: string): Promise<string | undefined> { return undefined; }
 	async lookupAuthorization(_authInfo: AuthInfo): Promise<Credentials | undefined> { return undefined; }
 	async lookupKerberosAuthorization(_url: string): Promise<string | undefined> { return undefined; }
 	async loadCertificates(): Promise<string[]> { return []; }
+}
+
+/** 道具の代わり。呼ばれた名前と引数を覚え、決めた文字を返す。 */
+function fakeTools(results: Record<string, string>, calls: unknown[] = []): IParadisVoiceAgentToolsService {
+	return upcastPartial<IParadisVoiceAgentToolsService>({
+		listTools: async () => ['list_spaces', 'list_terminals', 'read_terminal', 'create_space', 'launch_agent'].map(name => ({ name, description: `${name} tool`, inputSchema: { type: 'object', properties: {} } })),
+		callTool: async (name: string, args: unknown) => {
+			calls.push([name, args]);
+			return { text: results[name] ?? '', isError: results[name] === undefined };
+		},
+	});
 }
 
 function keys(present: readonly ParadisVoiceAgentKeyProvider[], invalid: ParadisVoiceAgentKeyProvider[] = []): IParadisVoiceAgentKeysService {
@@ -48,11 +66,11 @@ const HAIKU_REPLY = JSON.stringify({ content: [{ type: 'text', text: '2 つ止�
 suite('ParadisVoiceAgentConversation', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function create(settings: Record<string, unknown>, reply: { readonly status: number; readonly body: string }, keyService: IParadisVoiceAgentKeysService) {
+	function create(settings: Record<string, unknown>, reply: { readonly status: number; readonly body: string } | readonly { readonly status: number; readonly body: string }[], keyService: IParadisVoiceAgentKeysService, tools = fakeTools({})) {
 		const storage = store.add(new InMemoryStorageService());
 		const requests = new ScriptedRequestService(reply);
 		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), new TestConfigurationService(settings), requests, storage, keyService));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), new TestConfigurationService(settings), requests, storage, keyService, tools));
 		return { conversation, storage, requests };
 	}
 
@@ -101,5 +119,46 @@ suite('ParadisVoiceAgentConversation', () => {
 			requests: [0, 1, 0, 0],
 			invalid: ['gemini'],
 		});
+	});
+
+	test('looks with the read-only tools, passes the results back with the reply, and masks paths and tokens', async () => {
+		const toolUse = JSON.stringify({
+			content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'launch_agent', input: { space: 'a' } }],
+			stop_reason: 'tool_use', usage: { input_tokens: 2000, output_tokens: 50 },
+		});
+		const calls: unknown[] = [];
+		const { conversation, requests } = create({ 'paradis.voiceAgent.shareScreenText': false }, [{ status: 200, body: toolUse }, { status: 200, body: HAIKU_REPLY }], keys(['anthropic']), fakeTools({ list_terminals: 'cwd /Users/someone/project token ghp_abcdefghijklmnopqrstuvwx1234' }, calls));
+		await conversation.send('止まってるのはどれ？');
+		const [first, second] = requests.bodies as { tools?: { name: string }[]; messages: unknown[] }[];
+		assert.deepStrictEqual({
+			offered: first.tools?.map(tool => tool.name),
+			calls,
+			followUp: second.messages.slice(1),
+			entries: conversation.entries.map(entry => [entry.role, entry.text, entry.failed ?? null]),
+			cost: Number(conversation.costUsd.toFixed(6)),
+		}, {
+			// 画面の文字を送らない設定では read_terminal を渡さない。読むだけでない道具も渡さない
+			offered: ['list_spaces', 'list_terminals'],
+			calls: [['list_terminals', {}]],
+			followUp: [
+				{ role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'launch_agent', input: { space: 'a' } }] },
+				{
+					role: 'user', content: [
+						{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'cwd ~/project token [secret]' },
+						{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'launch_agent is not available to the voice agent.', is_error: true },
+					]
+				},
+			],
+			entries: [['user', '止まってるのはどれ？', null], ['tool', 'list_terminals', false], ['tool', 'launch_agent', true], ['assistant', '2 つ止まっています。', null]],
+			// 道具を呼んだ回（2000/50）と答えた回（1000/100）の合計
+			cost: 0.000375,
+		});
+	});
+
+	test('stops when the model keeps calling tools without answering', async () => {
+		const toolUse = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_1', name: 'list_spaces', input: {} }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 10 } });
+		const { conversation, requests } = create({}, { status: 200, body: toolUse }, keys(['anthropic']), fakeTools({ list_spaces: '[]' }));
+		await conversation.send('a');
+		assert.deepStrictEqual({ problem: conversation.problem, requests: requests.bodies.length, state: conversation.state }, { problem: { kind: 'toolLoop' }, requests: 4, state: 'idle' });
 	});
 });

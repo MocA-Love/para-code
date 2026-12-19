@@ -36,6 +36,16 @@ function usd(value: number): string {
 	return `$${value.toFixed(value < 0.1 ? 3 : 2)}`;
 }
 
+/** 道具を使った記録の 1 行。 */
+function toolLine(name: string, failed: boolean): string {
+	switch (name) {
+		case 'list_spaces': return failed ? localize('paradis.voiceAgent.window.toolSpacesFailed', "スペースの一覧を読めませんでした") : localize('paradis.voiceAgent.window.toolSpaces', "スペースの一覧を読みました");
+		case 'list_terminals': return failed ? localize('paradis.voiceAgent.window.toolTerminalsFailed', "ターミナルの一覧を読めませんでした") : localize('paradis.voiceAgent.window.toolTerminals', "ターミナルの一覧を読みました");
+		case 'read_terminal': return failed ? localize('paradis.voiceAgent.window.toolReadFailed', "ターミナルの画面を読めませんでした") : localize('paradis.voiceAgent.window.toolRead', "ターミナルの画面を読みました");
+		default: return failed ? localize('paradis.voiceAgent.window.toolOtherFailed', "{0} を使えませんでした", name) : localize('paradis.voiceAgent.window.toolOther', "{0} を使いました", name);
+	}
+}
+
 /** 帯に出す文と、設定を開くボタンを出すか。 */
 function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: string; readonly danger: boolean; readonly openSettings: boolean } {
 	switch (problem.kind) {
@@ -51,6 +61,8 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 			}
 		case 'refused':
 			return { text: localize('paradis.voiceAgent.window.refused', "LLM がこの発言には答えませんでした。言い方を変えてみてください。"), danger: false, openSettings: false };
+		case 'toolLoop':
+			return { text: localize('paradis.voiceAgent.window.toolLoop', "道具を何度も呼んで、答えにたどり着けませんでした。聞き方を変えてみてください。"), danger: false, openSettings: false };
 		case 'unreadable':
 			return { text: localize('paradis.voiceAgent.window.unreadable', "LLM の返事を読めませんでした。もう一度話しかけてください。"), danger: false, openSettings: false };
 		case 'overBudget':
@@ -267,10 +279,18 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		dom.clearNode(this.log);
 		if (conversation.entries.length === 0) {
 			dom.append(this.log, $('.paradis-voice-agent-empty')).textContent = this.voice.supported
-				? localize('paradis.voiceAgent.window.emptyVoice', "マイクのボタンを押すと声で話しかけられます。下の欄から文字でも話しかけられます。エージェントの状況を読む道具は、次の版で足します。")
+				? localize('paradis.voiceAgent.window.emptyVoiceTools', "マイクのボタンを押すと声で話しかけられます。下の欄から文字でも話しかけられます。スペースとターミナルの一覧、ターミナルの画面（設定で許したとき）を読んで答えます。")
 				: localize('paradis.voiceAgent.window.emptyText', "下の欄から文字で話しかけられます。声の会話は Mac のデスクトップ版で使えます。");
 		}
 		for (const entry of conversation.entries) {
+			if (entry.role === 'tool') {
+				const line = dom.append(this.log, $('.paradis-voice-agent-message.note.tool'));
+				line.classList.toggle('failed', entry.failed === true);
+				line.textContent = entry.latencyMs !== undefined
+					? localize('paradis.voiceAgent.window.toolWithTime', "{0}（{1} 秒）", toolLine(entry.text, entry.failed === true), (entry.latencyMs / 1000).toFixed(1))
+					: toolLine(entry.text, entry.failed === true);
+				continue;
+			}
 			const message = dom.append(this.log, $(`.paradis-voice-agent-message.${entry.role}`));
 			message.textContent = entry.text;
 			if (entry.role === 'note') {

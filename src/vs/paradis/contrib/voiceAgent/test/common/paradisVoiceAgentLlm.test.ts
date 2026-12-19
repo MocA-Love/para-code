@@ -25,7 +25,7 @@ suite('paradisVoiceAgentLlm', () => {
 
 	test('builds one request per provider with the model, the effort and the conversation, and keeps the key out of it', () => {
 		const requests = (['anthropic', 'gemini', 'openai'] as const).map(provider => {
-			const request = paradisVoiceAgentLlmRequest(provider, paradisVoiceAgentModel(provider, undefined), 'low', turns, 'SYSTEM');
+			const request = paradisVoiceAgentLlmRequest(provider, paradisVoiceAgentModel(provider, undefined), 'low', turns, { system: 'SYSTEM' });
 			return { url: request.url, headers: request.headers, body: JSON.parse(request.body) };
 		});
 		assert.deepStrictEqual(requests, [
@@ -96,5 +96,52 @@ suite('paradisVoiceAgentLlm', () => {
 			paradisVoiceAgentOverBudget({ month: '2026-12', usd: 19.99 }, 20),
 			paradisVoiceAgentOverBudget({ month: '2026-12', usd: 500 }, 0),
 		], [{ month: '2026-12', usd: 19.5 }, { month: '2027-01', usd: 0 }, { month: '2026-12', usd: 0 }, true, false, false]);
+	});
+
+	test('declares the tools, reads the calls, and sends each provider\'s own reply back with the results', () => {
+		const tools = [{ name: 'list_terminals', description: 'List terminals', inputSchema: { type: 'object', properties: {} } }];
+		const replies = {
+			anthropic: { content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 2 } },
+			gemini: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'list_terminals', args: {} }, thoughtSignature: 't' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 } },
+			openai: { output: [{ type: 'reasoning', id: 'rs_1', summary: [] }, { type: 'function_call', call_id: 'call_1', name: 'list_terminals', arguments: '{}' }], usage: { input_tokens: 10, output_tokens: 2 } },
+		};
+		const out = (['anthropic', 'gemini', 'openai'] as const).map(provider => {
+			const reply = paradisVoiceAgentLlmReply(provider, JSON.stringify(replies[provider]));
+			assert.ok(reply.kind === 'tools');
+			const request = paradisVoiceAgentLlmRequest(provider, paradisVoiceAgentModel(provider, undefined), 'low', [turns[0]], {
+				system: 'SYSTEM', tools, rounds: [{ raw: reply.raw, results: reply.calls.map(call => ({ id: call.id, name: call.name, text: '[]', isError: false })) }],
+			});
+			const body = JSON.parse(request.body);
+			return { calls: reply.calls, tools: body.tools, history: body.messages ?? body.contents ?? body.input };
+		});
+		assert.deepStrictEqual(out, [
+			{
+				calls: [{ id: 'toolu_1', name: 'list_terminals', arguments: {} }],
+				tools: [{ name: 'list_terminals', description: 'List terminals', input_schema: { type: 'object', properties: {} } }],
+				history: [
+					{ role: 'user', content: '止まってるのは？' },
+					{ role: 'assistant', content: replies.anthropic.content },
+					{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '[]' }] },
+				],
+			},
+			{
+				calls: [{ id: 'list_terminals-0', name: 'list_terminals', arguments: {} }],
+				tools: [{ functionDeclarations: [{ name: 'list_terminals', description: 'List terminals', parametersJsonSchema: { type: 'object', properties: {} } }] }],
+				history: [
+					{ role: 'user', parts: [{ text: '止まってるのは？' }] },
+					{ role: 'model', parts: replies.gemini.candidates[0].content.parts },
+					{ role: 'user', parts: [{ functionResponse: { id: 'list_terminals-0', name: 'list_terminals', response: { output: '[]' } } }] },
+				],
+			},
+			{
+				calls: [{ id: 'call_1', name: 'list_terminals', arguments: {} }],
+				tools: [{ type: 'function', name: 'list_terminals', description: 'List terminals', parameters: { type: 'object', properties: {} } }],
+				history: [
+					{ role: 'user', content: '止まってるのは？' },
+					...replies.openai.output,
+					{ type: 'function_call_output', call_id: 'call_1', output: '[]' },
+				],
+			},
+		]);
 	});
 });
