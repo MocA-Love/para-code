@@ -2,34 +2,15 @@
 
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { AgentChatMessage, AgentChatState } from '../store.js';
+import type { AgentChatState } from '../store.js';
 import type { AgentActions } from '../hooks/useAgentActions.js';
 import { questionHasPreview } from '../agentQuestionMod.js';
 import { QuestionCard } from './questionCard.js';
 import { ApprovalCard } from './approvalCard.js';
 import { HIT_SIZE, alpha, colors, radius, squircle, tint, type, status } from '../theme.js';
 import { agentStatusLabel } from '../agentStatus.js';
+import { findPendingQuestion } from '../agentConversationUx.js';
 import { useThemeColors } from '../ui/themeColorsStore.js';
-
-/** チャット履歴から最新の未回答質問(question)を探す（agent.tsxの回答済み判定と同じロジック）。 */
-function findPendingQuestion(chat: AgentChatState | undefined): AgentChatMessage | undefined {
-	if (!chat) {
-		return undefined;
-	}
-	const answeredIds = new Set<string>();
-	for (const m of chat.messages) {
-		if (m.kind === 'tool_result' && m.toolUseId !== undefined) {
-			answeredIds.add(m.toolUseId);
-		}
-	}
-	for (let i = chat.messages.length - 1; i >= 0; i--) {
-		const m = chat.messages[i];
-		if (m !== undefined && m.kind === 'question' && !(m.toolUseId !== undefined && answeredIds.has(m.toolUseId))) {
-			return m;
-		}
-	}
-	return undefined;
-}
 
 /** チャット履歴から直近の承認要求内容（PermissionRequest hook由来の合成カード）を探す。 */
 export function findLatestApprovalRequest(chat: AgentChatState | undefined): string | undefined {
@@ -80,9 +61,9 @@ function AttentionBody({ agentStatus, chat, actions, onOpenAgent }: {
 	// キー削除へ正規化するため、ここでは「未受信」と「interaction 無し」を区別できない
 	// （どちらもフォールバックさせたい現状の挙動とは一致している）。
 	const interaction = chat?.interaction;
-	const question = interaction?.kind === 'question' || (interaction === undefined && agentStatus === 'question')
-		? findPendingQuestion(chat)
-		: undefined;
+	const question = interaction?.kind === 'question' ? findPendingQuestion(chat, interaction.id)
+		: interaction === undefined && agentStatus === 'question' ? findPendingQuestion(chat)
+			: undefined;
 	// 複数質問グループの一部なら、ホームの単発カードでは回答させない（1問だけの回答で
 	// フォーム全体がSubmitされる事故を防ぐ）。エージェント画面のステップ式カードへ誘導する。
 	const isGroupedQuestion = question !== undefined && question.questionGroup !== undefined && (question.questionCount ?? 1) > 1;

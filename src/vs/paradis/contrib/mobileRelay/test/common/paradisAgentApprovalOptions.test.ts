@@ -289,4 +289,24 @@ suite('paradisAgentApprovalOptions (W2-21)', () => {
 			empty: undefined,
 		});
 	});
+
+	test('通知の「承認」（plain）は、編集を自動で受け入れる行・確認を飛ばす行を選ばず、普通の許可の行を選ぶ', () => {
+		const options = (...labels: string[]) => ['Would you like to proceed?', ...labels.map((label, index) => `${index === 0 ? '\u276f' : ' '} ${index + 1}. ${label}`)].join('\n');
+		assert.deepStrictEqual({
+			planAutoAcceptFirst: paradisClaudeApprovalAllowKey(options('Yes, and auto-accept edits', 'Yes, manually approve edits', 'No, keep planning'), true),
+			planClearContext: paradisClaudeApprovalAllowKey(options('Yes, clear context and auto-accept edits', 'Yes, and auto-accept edits', 'Yes, manually approve edits', 'No, keep planning'), true),
+			planAutoMode: paradisClaudeApprovalAllowKey(options('Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'), true),
+			bypass: paradisClaudeApprovalAllowKey(options('Yes, and bypass permissions', 'Yes, manually approve edits', 'No'), true),
+			// 普通の許可の行が無い → 送らない
+			onlyAutoAccept: paradisClaudeApprovalAllowKey(options('Yes, and auto-accept edits', 'No, keep planning'), true),
+			command: paradisClaudeApprovalAllowKey(options('Yes', 'Yes, and don\'t ask again for npm test commands in /repo', 'No'), true),
+		}, {
+			planAutoAcceptFirst: '2',
+			planClearContext: '3',
+			planAutoMode: '2',
+			bypass: '2',
+			onlyAutoAccept: undefined,
+			command: '1',
+		});
+	});
 });

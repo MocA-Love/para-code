@@ -58,6 +58,7 @@ APNs リモート通知のカスタムペイロード `e`（base64url の AES-25
 ## 通知の中身・カテゴリ・送り主（2026-10-04、`notify.content.v1`）
 
 - 復号した `category`（`done` / `approval` / `question` / `error`）から `categoryIdentifier` を `para.<種類>` にする。
+  承認で `approvalKind` が `plan`（計画の確認）なら `para.approval.plan`（ボタンが「承認」「却下」。2026-12-19）。
   ボタンはアプリが登録し、長押しの画面は `native/ParaCodeNotifyContent/`。復号できなければカテゴリを空にする
 - `category`・`agent`・`detail`・`interactionId` を userInfo の最上位に書く（`appReadKeys`。復号できなければ剥がす）
 - 副題は、`category` があれば PC 2 台以上で「エージェント · タブ名 · PC 名」、1 台でタブ名だけ（`composeSubtitle`。

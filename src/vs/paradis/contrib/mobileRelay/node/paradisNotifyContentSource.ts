@@ -79,8 +79,11 @@ export interface IParadisNotifyPaneContent {
 	/** transcript で見たターンの終わり（Codex の usage limit などは hook が無く、ここだけが知っている）。 */
 	readonly turnEnd?: { readonly reason: 'completed' | 'failed' | 'interrupted'; readonly errorCode?: string; readonly at: number };
 	/** いま答えを待っている承認・質問。`agentId` は承認を求めたサブエージェント・チームメイト（本会話は undefined）。 */
-	readonly interaction?: { readonly kind: 'approval' | 'question'; readonly id: string; readonly text?: string; readonly agentId?: string };
+	readonly interaction?: { readonly kind: 'approval' | 'question'; readonly id: string; readonly text?: string; readonly agentId?: string; readonly toolName?: string };
 }
+
+/** 計画の確認にあたるツール（通知のボタンを「承認」「却下」にする）。 */
+const PARADIS_PLAN_APPROVAL_TOOLS: ReadonlySet<string> = new Set(['ExitPlanMode']);
 
 /** 通知の中身の決定。 */
 export interface IParadisNotifyContentResolution {
@@ -92,6 +95,8 @@ export interface IParadisNotifyContentResolution {
 	readonly summary?: string;
 	readonly errorCode?: string;
 	readonly interactionId?: string;
+	/** 承認の種類（`plan` は計画の確認。通知のボタンを「承認」「却下」にする）。答える ID が付くときだけ付ける。 */
+	readonly approvalKind?: 'plan';
 	/** 許可・質問を出した会話（分からなければ undefined。通知の片付けの範囲に使う。本文には載せない）。 */
 	readonly origin?: IParadisNotifyPromptOrigin;
 }
@@ -374,11 +379,15 @@ export function paradisResolveNotifyContent(input: {
 		const content = fromHook?.content ?? (interaction?.kind === 'approval' ? interaction.text : undefined);
 		const origin = hookMatches && hookApproval.origin !== undefined ? hookApproval.origin
 			: interaction?.kind === 'approval' && interaction.agentId !== undefined ? { agentId: interaction.agentId } : undefined;
+		// 計画の確認か。答える ID と同じ承認から決める（ID の無い通知にはボタンが出ないので付けない）。
+		const toolName = interaction?.kind === 'approval' ? (interaction.toolName ?? (hookMatches ? hookApproval.toolName : undefined)) : undefined;
+		const approvalKind = toolName !== undefined && PARADIS_PLAN_APPROVAL_TOOLS.has(toolName) ? 'plan' as const : undefined;
 		return {
 			kind: 'agent-question', category: 'approval',
 			...(content !== undefined ? { content } : {}),
 			...(fromHook?.content !== undefined && fromHook.summary !== undefined ? { summary: fromHook.summary } : {}),
 			...(interaction?.kind === 'approval' ? { interactionId: interaction.id } : {}),
+			...(approvalKind !== undefined ? { approvalKind } : {}),
 			...(origin !== undefined ? { origin } : {}),
 		};
 	}

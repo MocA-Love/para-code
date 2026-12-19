@@ -204,7 +204,7 @@ type AgentInbound =
 	 */
 	| { t: 'action/clarifyQuestion'; id: number; token?: string; requestId: string; epoch: string; interactionId: string; response?: string; answers?: readonly (AgentQuestionAnswer | null)[] }
 	/** `message`: 拒否（`no`）に添える指示（`agent.approval.detail.v1`。承認の `answerVia: 'mod'` のときだけ。mod へ値で渡す）。 */
-	| { t: 'action/answerApproval'; id: number; token?: string; requestId: string; epoch: string; interactionId: string; choice: string; optionLabel?: string; promptHash?: string; message?: string }
+	| { t: 'action/answerApproval'; id: number; token?: string; requestId: string; epoch: string; interactionId: string; choice: string; optionLabel?: string; promptHash?: string; message?: string; plain?: true }
 	/** 承認の画面に出ている番号付きの選択肢を求める（W2-21、`agent.approval.options.v1`）。答えは所有ウィンドウが直接返す。 */
 	| { t: 'approval-options'; id: number; token?: string; requestId: string; epoch: string; interactionId: string }
 	| { t: 'action/claudeSetting'; id: number; token?: string; requestId: string; epoch: string; setting: 'model' | 'effort'; value: string }
@@ -408,6 +408,8 @@ const EVICTED_POSITION_LIMIT = 2000;
  * 素朴な挿入順ではなく最終利用順で捨てる（{@link bumpQuestionNotifyCount}）。
  */
 const QUESTION_NOTIFY_COUNT_LIMIT = 400;
+/** hook の tool_use_id で結ぶライブ質問の上限（答えの行が来ないまま残ったものを古い順に捨てる）。 */
+const LIVE_QUESTION_HOOK_IDS_LIMIT = 64;
 
 /**
  * 質問の通知がどこまで進んだか。`dispatched` 以外は「出そうとしてやめた」。
@@ -1063,6 +1065,8 @@ function isValidApprovalAction(msg: AgentInboundCandidate): msg is AgentInboundC
 		&& (msg.optionLabel === undefined || (typeof msg.optionLabel === 'string' && msg.optionLabel.length > 0 && msg.optionLabel.length <= 500))
 		&& (msg.promptHash === undefined || (typeof msg.promptHash === 'string' && /^[0-9a-f]{40}$/.test(msg.promptHash)))
 		&& (msg.message === undefined || (msg.choice === 'no' && typeof msg.message === 'string' && paradisSanitizeApprovalInstruction(msg.message).length > 0 && msg.message.length <= PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT))
+		// 普通の許可の行だけを選ぶ（通知の「承認」。`yes` にだけ付く）
+		&& (msg.plain === undefined || (msg.plain === true && msg.choice === 'yes'))
 		&& isValidControlRequest(msg);
 }
 
@@ -2056,6 +2060,11 @@ interface ITailerDelegate {
 	 * 初回読み込み・読み直しでは空）。
 	 */
 	onAsyncQuestions?(added: readonly IParadisCodexAsyncQuestion[], goneCalls: readonly string[]): void;
+	/**
+	 * hook で注入した質問のカードに、記録の答え（tool_result）を付けた。`groups` はそのカードの群キー（質問の通知の
+	 * interactionId）。PostToolUse を取りこぼしても、記録の答えで通知を片付けるため。
+	 */
+	onLiveQuestionsAnswered?(groups: readonly string[]): void;
 	/** ライブ追記でターン終了（task_complete / error / turn_aborted）を検出した。 */
 	/**
 	 * `startedAfter`: 同じ読み込みの中で、このターンの終わりより後に次のターンが始まっている（時系列で後ろの turnStart）。
@@ -2243,6 +2252,16 @@ class TranscriptTailer {
 	 * 本物の tool_use_id / tool_result は1つなので、配列で全合成IDを決着させる。
 	 */
 	private readonly liveQuestionRealIds = new Map<string, string[]>();
+	/**
+	 * hook の tool_use_id（記録の本物の tool_use_id と同じ）→ その hook で注入した合成IDと群キー。
+	 *
+	 * 内容キーの台帳（liveQuestions / liveQuestionRealIds）は、PostToolUse の決着（discardPendingQuestions）で
+	 * まとめて捨てる。Claude Code は答えが決まってから質問の行と答えの行を記録に書くので、hook が記録より先に届くと、
+	 * 後から来た記録の質問が合成カードと結べず、合成カードに答えが付かない（モバイルでは未回答の質問として残り、
+	 * PC の状態が質問のままだと答えられるカードとして固定される）。ID で結ぶこちらは同じ文の別の質問と取り違えないので、
+	 * 決着では捨てず、記録の答えを付けたときに外す。上限は {@link LIVE_QUESTION_HOOK_IDS_LIMIT}（古いものから捨てる）。
+	 */
+	private readonly liveQuestionHookIds = new Map<string, { readonly syntheticIds: readonly string[]; readonly group: string }>();
 	private liveQuestionSeq = 0;
 	/** ライブ注入の質問グループ連番（1回の AskUserQuestion hook = 1グループ）。 */
 	private liveQuestionGroupSeq = 0;
@@ -2742,6 +2761,7 @@ class TranscriptTailer {
 				this.approvalDeniedInTurn = false;
 				this.liveQuestions.clear();
 				this.liveQuestionRealIds.clear();
+				this.liveQuestionHookIds.clear();
 				// rev が 0 から振り直されるため、退避済みの全文・画像をそのまま残すと新しい rev の
 				// 中身と取り違えられる（epoch の検証は通ってしまう）。ここで必ず捨てる。
 				this.clearRetainedPayloads();
@@ -2966,6 +2986,7 @@ class TranscriptTailer {
 	): void {
 		// fullText / imageData はここでだけ通過する（この直後に退避して送信対象から外す）。
 		const added: (IParadisAgentChatMessage & { fullText?: string; imageData?: readonly IFlattenedImage[] })[] = [];
+		const answeredLiveGroups: string[] = [];
 		for (const { obj, lineStart, modUuid } of entries) {
 			const modRevs: { rev: number; keep: number }[] | undefined = modUuid !== undefined ? [] : undefined;
 			const raw = this.agent === 'claude' ? parseClaudeLine(obj, signals)
@@ -2976,6 +2997,11 @@ class TranscriptTailer {
 				// ライブ質問の決着処理: hookで注入済みの質問が決着後に transcript へ本物として
 				// 現れたら間引き（合成カードで表示済み）、対応する tool_result は合成IDへ
 				// 付け替える（モバイル側の合成カードが「回答済み」になる）。
+				if (message.kind === 'question' && message.toolUseId !== undefined && this.liveQuestionHookIds.has(message.toolUseId)) {
+					// hook の tool_use_id で注入済みのカードと結べる（1回の呼び出しの質問は同じ ID で何行も来る。全部間引く）
+					this.bindHookQuestion(message.toolUseId);
+					continue;
+				}
 				if (message.kind === 'question') {
 					const syntheticId = this.takeLiveQuestionMatch(message);
 					if (syntheticId !== undefined) {
@@ -2991,9 +3017,15 @@ class TranscriptTailer {
 					}
 				}
 				if (message.kind === 'tool_result' && message.toolUseId !== undefined) {
-					const syntheticIds = this.liveQuestionRealIds.get(message.toolUseId);
+					// 質問の行を読んだ後に決着（discardPendingQuestions）で内容キーの対応が消えていても、hook の ID の対応から引く
+					const hookQuestion = this.liveQuestionHookIds.get(message.toolUseId);
+					const syntheticIds = this.liveQuestionRealIds.get(message.toolUseId) ?? hookQuestion?.syntheticIds;
 					if (syntheticIds !== undefined) {
 						this.liveQuestionRealIds.delete(message.toolUseId);
+						this.liveQuestionHookIds.delete(message.toolUseId);
+						answeredLiveGroups.push(...(hookQuestion !== undefined ? [hookQuestion.group]
+							: new Set(this.messages.filter(existing => existing.kind === 'question' && existing.toolUseId !== undefined && syntheticIds.includes(existing.toolUseId))
+								.map(existing => existing.questionGroup ?? existing.toolUseId!))));
 						for (const syntheticId of syntheticIds) {
 							signals.answeredIds.push(syntheticId);
 							this.setPosition(this.rev, position);
@@ -3064,6 +3096,9 @@ class TranscriptTailer {
 			const advisors = added.filter(message => message.advisor !== undefined && message.toolUseId !== undefined);
 			if (advisors.length > 0) {
 				this.delegate.onAdvisors?.(advisors);
+			}
+			if (answeredLiveGroups.length > 0) {
+				this.delegate.onLiveQuestionsAnswered?.(answeredLiveGroups);
 			}
 		}
 		if (approvalsSettled && added.length === 0) {
@@ -3665,6 +3700,9 @@ class TranscriptTailer {
 	 * 質問が「表示済み」として間引かれ、その tool_result も古いIDへ付け替えられて、新しく
 	 * 注入したカードだけが未回答で残る＝同じ固着が即座に再発する。epoch reset の経路と同じ
 	 * 組で消すのが不変条件。
+	 *
+	 * hook の tool_use_id で結ぶ台帳（liveQuestionHookIds）はここでは捨てない。本物の ID で引くので同じ文の別の質問へ
+	 * 流れず、捨てると決着の後に届く記録の答えを合成カードへ付けられなくなる（PC で答えた質問がアプリで未回答に残る）。
 	 */
 	private discardPendingQuestions(): boolean {
 		if (this.pendingQuestions.size === 0 && this.liveQuestions.size === 0 && this.liveQuestionRealIds.size === 0) {
@@ -3692,6 +3730,31 @@ class TranscriptTailer {
 		return paradisTakeLiveQuestionSyntheticId(this.liveQuestions, message);
 	}
 
+	/**
+	 * 記録に現れた質問の行を、同じ tool_use_id の hook で注入したカードと結ぶ（答えの行を合成IDへ付け替えるため）。
+	 * 内容キーの台帳からは、そのカードの合成IDを外す（残すと、後の同じ文の質問の行がこの古いIDと結ばれる）。
+	 */
+	private bindHookQuestion(toolUseId: string): void {
+		const hookQuestion = this.liveQuestionHookIds.get(toolUseId);
+		if (hookQuestion === undefined || this.liveQuestionRealIds.has(toolUseId)) {
+			return;
+		}
+		this.liveQuestionRealIds.set(toolUseId, [...hookQuestion.syntheticIds]);
+		for (const [key, ids] of [...this.liveQuestions]) {
+			const rest = ids.filter(id => !hookQuestion.syntheticIds.includes(id));
+			if (rest.length === 0) {
+				this.liveQuestions.delete(key);
+			} else if (rest.length !== ids.length) {
+				this.liveQuestions.set(key, rest);
+			}
+		}
+	}
+
+	/** hook の tool_use_id で注入した質問のカードの群キー（質問の通知の interactionId）。結んでいなければ undefined。 */
+	liveQuestionGroupForHook(toolUseId: string): string | undefined {
+		return this.liveQuestionHookIds.get(toolUseId)?.group;
+	}
+
 	private hasPendingQuestionForText(message: IRawMessage): boolean {
 		return paradisHasPendingDuplicateQuestion(this.messages, this.pendingQuestions, message);
 	}
@@ -3703,8 +3766,14 @@ class TranscriptTailer {
 	 * 質問プッシュ通知も発火する。quiet のときは通知を出さない（デスクトップのチャット表示のためだけに
 	 * 入れる場合。モバイル向けの注入が動いていない構成で、モバイルへ新しく通知を出さないため）。
 	 */
-	injectLiveQuestions(input: unknown, quiet = false, requestId?: string): void {
+	injectLiveQuestions(input: unknown, quiet = false, requestId?: string, hookToolUseId?: string): void {
 		this.enqueue(async () => {
+			// 同じ呼び出しの hook が重ねて届いた（リトライ等）か、記録が先に同じ呼び出しの質問を出している（hook の配送が記録の読み取りより
+			// 遅れた。答えの行も読み終えていると、ここで注入したカードには答えが付かない）。どちらもカードを足さない
+			if (requestId === undefined && hookToolUseId !== undefined
+				&& (this.liveQuestionHookIds.has(hookToolUseId) || this.messages.some(message => message.kind === 'question' && message.toolUseId === hookToolUseId))) {
+				return;
+			}
 			const parsed = parseAskUserQuestions(input, undefined, Date.now());
 			// transcript 側が先に同じ質問群を出している（hook の配送が transcript 読み取りより
 			// 遅れた）場合は注入しない。内容キー完全一致に加えて質問文のみでも突き合わせるのは、
@@ -3742,6 +3811,12 @@ class TranscriptTailer {
 			}
 			if (added.length === 0) {
 				return;
+			}
+			if (requestId === undefined && hookToolUseId !== undefined) {
+				this.liveQuestionHookIds.set(hookToolUseId, { syntheticIds: added.map(message => message.toolUseId!), group: groupId });
+				for (const stale of [...this.liveQuestionHookIds.keys()].slice(0, Math.max(0, this.liveQuestionHookIds.size - LIVE_QUESTION_HOOK_IDS_LIMIT))) {
+					this.liveQuestionHookIds.delete(stale);
+				}
 			}
 			// 質問が始まった以上、hook 由来の解除されずに残った承認要求は既に無効。合成IDの
 			// pendingApproval は PostToolUse と一致せずターン終了まで残るため、ここで落として
@@ -4316,6 +4391,9 @@ export class ParadisMobileAgentChat extends Disposable {
 	private readonly _onDidAnswerAsyncQuestions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
 	/** Codex の非同期の質問の呼び出しが台帳から離れた（全部答えた・答えずに消えた。その質問の通知を片付けるため）。 */
 	readonly onDidAnswerAsyncQuestions = this._onDidAnswerAsyncQuestions.event;
+	private readonly _onDidSettleLiveQuestions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
+	/** hook で注入した質問の答えが決まった（PostToolUse・記録の答え）。ID は群キーで、その質問の通知を片付けるため。 */
+	readonly onDidSettleLiveQuestions = this._onDidSettleLiveQuestions.event;
 	/** 最後に送った非同期の質問の一覧の印（epoch・台帳の版。変わったときだけ delta に載せる）。 */
 	private readonly asyncQuestionsSent = new Map<string, string>();
 	/** チームのファイルを読み直す予約（ペインごと）。 */
@@ -7064,7 +7142,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		// （MCP のツールの許可のフォームは、選択肢の名前がどのツールでも同じ。フォームへ数字を送るのは、この承認の確認だと
 		// 確かめられたときだけ）
 		const piece = agent === 'codex' && token !== undefined ? paradisApprovalScreenPiece(this.tailers.get(token)?.approvalDetail(msg.interactionId), 'codex') : undefined;
-		const approvalAnswer = { agent: agent === 'codex' ? 'codex' as const : 'claude' as const, ...(piece !== undefined ? { piece } : {}) };
+		const approvalAnswer = { agent: agent === 'codex' ? 'codex' as const : 'claude' as const, ...(piece !== undefined ? { piece } : {}), ...(msg.plain === true ? { plain: true as const } : {}) };
 		if (validOption) {
 			// キーは送る直前に所有ウィンドウが画面を読み直して決める（Codex は行末の近道が要る）。ここでは
 			// 番号を仮に置き、確かめる文言を添える。
@@ -7111,7 +7189,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		/** 画面の番号付きの選択肢で答えたとき（W2-21）: 送る直前に確かめる番号と文言、キーを決めるためのエージェントの種類。 */
 		approvalOption?: { readonly expectOption: IParadisAgentApprovalOption; readonly agent: 'claude' | 'codex'; readonly promptHash?: string },
 		/** 許可・拒否で答えたとき: キーを決めるエージェントの種類と、どの承認の確認かを画面で確かめる一片。 */
-		approvalAnswer?: { readonly agent: 'claude' | 'codex' | 'antigravity'; readonly piece?: string },
+		approvalAnswer?: { readonly agent: 'claude' | 'codex' | 'antigravity'; readonly piece?: string; readonly plain?: true },
 		/** 質問の回答で、複数選択のチェックを送信ボタンへ降りる前に画面で確かめる箇所（paradisAgentQuestionKeyPlan）。 */
 		questionChecks?: readonly IParadisAgentQuestionKeyCheck[],
 		/** Antigravity CLI の質問の回答で、各キーの直前に前に出ているはずの問い（paradisAntigravityQuestionKeyPlan）。 */
@@ -7145,7 +7223,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			t: 'action/interaction', id: msg.id, token, requestId: msg.requestId, epoch: msg.epoch, interaction, parts, delayMs: 300, windowId: owner.windowId,
 			...(readyMarker !== undefined ? { readyMarker } : {}),
 			...(approvalOption !== undefined ? { expectOption: approvalOption.expectOption, agent: approvalOption.agent, ...(approvalOption.promptHash !== undefined ? { expectPromptHash: approvalOption.promptHash } : {}) } : {}),
-			...(approvalAnswer !== undefined ? { agent: approvalAnswer.agent, ...(approvalAnswer.piece !== undefined ? { approvalPiece: approvalAnswer.piece } : {}) } : {}),
+			...(approvalAnswer !== undefined ? { agent: approvalAnswer.agent, ...(approvalAnswer.piece !== undefined ? { approvalPiece: approvalAnswer.piece } : {}), ...(approvalAnswer.plain === true ? { plainAllow: true } : {}) } : {}),
 			...(questionChecks !== undefined && questionChecks.length > 0 ? { questionChecks } : {}),
 			...(antigravityScreens !== undefined ? { agent: 'antigravity', antigravityScreens } : {}),
 		})));
@@ -9025,7 +9103,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		let interaction: IParadisNotifyPaneContent['interaction'];
 		if (current?.kind === 'approval') {
 			const agentId = current.request?.agent?.id;
-			interaction = { kind: 'approval', id: current.id, ...(current.detail !== undefined ? { text: current.detail } : {}), ...(agentId !== undefined ? { agentId } : {}) };
+			const toolName = current.request?.tool;
+			interaction = { kind: 'approval', id: current.id, ...(current.detail !== undefined ? { text: current.detail } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(toolName !== undefined ? { toolName } : {}) };
 		} else if (current?.kind === 'question' && tailer !== undefined) {
 			const text = tailer.pendingQuestionMessages(current.id).map(message => message.text).filter(text => text.trim().length > 0).join('\n\n');
 			interaction = { kind: 'question', id: current.id, ...(text.length > 0 ? { text } : {}) };
@@ -11480,7 +11559,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			// デスクトップのチャット表示のためだけに入れる（モバイル向けの注入が動いていない）ときは、
 			// モバイルへの質問通知を出さない。モバイルから見た振る舞いを変えないため。
 			const mobileWants = this.eagerTailing || this.subscribers.has(event.token);
-			this.ensureTailer(event.token, this.paneSessions.get(event.token) ?? info).injectLiveQuestions(event.toolInput, !mobileWants);
+			this.ensureTailer(event.token, this.paneSessions.get(event.token) ?? info).injectLiveQuestions(event.toolInput, !mobileWants, undefined, event.toolUseId);
 		}
 
 		// Codex の非同期の質問（request_user_input_async）。rollout の item_completed が正で、ここは早く知るための補助
@@ -11544,6 +11623,18 @@ export class ParadisMobileAgentChat extends Disposable {
 		// PermissionDenied は承認の拒否であってターン終了ではないので質問は残す。
 		const questionSettled = (event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') && event.toolName === 'AskUserQuestion';
 		if (questionSettled) {
+			// その hook で注入したカードの質問の通知を片付ける（通知の ID は群キーで、hook の tool_use_id とは一致しない）。
+			// カードの登録は tailer のキューの中なので、キューの後で引く
+			const settledTailer = this.tailers.get(event.token);
+			const settledToolUseId = event.toolUseId;
+			if (settledTailer !== undefined && settledToolUseId !== undefined) {
+				void settledTailer.afterQueue(() => {
+					const settledGroup = settledTailer.liveQuestionGroupForHook(settledToolUseId);
+					if (settledGroup !== undefined) {
+						this._onDidSettleLiveQuestions.fire({ token: event.token, interactionIds: [settledGroup] });
+					}
+				});
+			}
 			this.tailers.get(event.token)?.clearPendingQuestions();
 			// 決着した interaction の claim も解放する（残すと次の回答が60秒間ロックされる）。
 			// 質問の決着では question の claim だけを解く。まとめて解放すると、同じターンで
@@ -11717,6 +11808,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				// エディタのターミナル右上の使用率（Codex の token_count はメッセージを伴わないので、onDelta だけでは知らせが出ない）
 				this.scheduleDesktopInsightCheck();
 			},
+			onLiveQuestionsAnswered: groups => this._onDidSettleLiveQuestions.fire({ token, interactionIds: groups }),
 			onAsyncQuestions: (added, settledCalls) => {
 				this.pushAsyncQuestionsIfChanged(token);
 				this.scheduleDesktopInsightCheck();
