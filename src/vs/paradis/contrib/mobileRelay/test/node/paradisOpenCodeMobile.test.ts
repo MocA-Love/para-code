@@ -5,6 +5,9 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from '../../../../../base/common/path.js';
 import * as sinon from 'sinon';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
@@ -95,6 +98,45 @@ suite('Paradis OpenCode mobile', () => {
 		} finally {
 			chat.dispose();
 			sandbox.restore();
+		}
+	});
+
+	test('releases the previous Claude claim when a pane switches to OpenCode, and revives two panes that share the OpenCode database', async () => {
+		const sandbox = sinon.createSandbox();
+		const directory = await mkdtemp(join(tmpdir(), 'paradis-opencode-revive-'));
+		const database = join(directory, 'opencode.db');
+		await writeFile(database, '');
+		sandbox.stub(paradisOpenCodeBridge, 'hasSession').returns(true);
+		sandbox.stub(paradisOpenCodeBridge, 'databasePath').returns(database);
+		sandbox.stub(paradisOpenCodeBridge, 'readMessages').resolves([]);
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as {
+			readonly paneSessions: Map<string, { readonly agent: string; readonly transcriptPath: string; readonly sessionId?: string }>;
+			readonly transcriptClaims: Map<string, string>;
+			readonly retiredSessions: Map<string, { readonly session: { readonly token: string; readonly agent: string; readonly transcriptPath: string; readonly sessionId?: string }; readonly retiredAt: number }>;
+			reviveRetiredSession(token: string): void;
+		};
+		const claude = '/claude/projects/w/11111111-1111-4111-8111-111111111111.jsonl';
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-a' }, { terminalId: 2, token: 'pane-b' }]);
+			access.paneSessions.set('pane-a', { agent: 'claude', transcriptPath: claude });
+			access.transcriptClaims.set(claude, 'pane-a');
+			fireParadisAgentHookEvent({ token: 'pane-a', sessionId: 'ses_alpha', event: 'SessionStart', transcriptPath: '/untrusted/payload.db', cwd: '/workspace', at: Date.now(), payload: { agent_kind: 'opencode' } });
+			await waitFor(() => access.paneSessions.get('pane-a')?.agent === 'opencode');
+			const claudeClaim = access.transcriptClaims.get(claude);
+			// リロードの後、同じ DB を持つ 2 枚の OpenCode のペインがどちらも戻る
+			access.paneSessions.clear();
+			access.transcriptClaims.clear();
+			for (const [token, sessionId] of [['pane-a', 'ses_alpha'], ['pane-b', 'ses_beta']] as const) {
+				access.retiredSessions.set(token, { session: { token, agent: 'opencode', transcriptPath: database, sessionId }, retiredAt: Date.now() });
+				access.reviveRetiredSession(token);
+			}
+			await waitFor(() => access.paneSessions.size === 2);
+			assert.deepStrictEqual({ claudeClaim, revived: [...access.paneSessions.values()].map(session => session.sessionId).sort() }, { claudeClaim: undefined, revived: ['ses_alpha', 'ses_beta'] });
+		} finally {
+			chat.dispose();
+			sandbox.restore();
+			await rm(directory, { recursive: true, force: true });
 		}
 	});
 
