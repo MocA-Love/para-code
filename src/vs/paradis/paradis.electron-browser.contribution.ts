@@ -196,3 +196,5 @@ import './contrib/agentDocs/electron-browser/paradisAgentDocsWatch.contribution.
 import './contrib/agentDocs/electron-browser/paradisAgentDocsRelocate.contribution.js';
 // プロセス エクスプローラー: 内蔵ブラウザのタブ・webview の描画プロセスに名前を付け、正しいメモリ（macOS は footprint）を出す。「Markdown としてコピー／保存」（伏せた形）
 import './contrib/processSnapshot/electron-browser/paradisProcessSnapshot.contribution.js';
+// 音声エージェント（試験中）の別ウィンドウ「声」とタイトルバーのボタン（試験の機能がオンの間だけ出す）
+import './contrib/voiceAgent/electron-browser/paradisVoiceAgentWindow.contribution.js';

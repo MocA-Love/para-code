@@ -54,6 +54,13 @@ export interface IParadisVoiceAgentKeysService {
 	deleteKey(provider: ParadisVoiceAgentKeyProvider): Promise<void>;
 	/** 料金の掛からない一覧の API を 1 回読んで、キーが通るかを確かめる。キーが無ければ undefined。 */
 	checkKey(provider: ParadisVoiceAgentKeyProvider, token: CancellationToken): Promise<ParadisVoiceAgentKeyVerdict | undefined>;
+	/**
+	 * キーを使って会社の API を呼ぶ。キーは `use` の中でだけ渡し、ほかへ持ち出さない（記録・例外の文に載せない）。
+	 * キーが無ければ `use` を呼ばずに undefined。
+	 */
+	useKey<T>(provider: ParadisVoiceAgentKeyProvider, use: (key: string) => Promise<T>): Promise<T | undefined>;
+	/** 会社の API がキーを断った（401 など）と分かったとき。確かめた結果を「通らない」にする。 */
+	markInvalid(provider: ParadisVoiceAgentKeyProvider): void;
 }
 
 export const IParadisVoiceAgentKeysService = createDecorator<IParadisVoiceAgentKeysService>('paradisVoiceAgentKeysService');
@@ -160,6 +167,18 @@ export class ParadisVoiceAgentKeysService extends Disposable implements IParadis
 		this.verdicts.set(provider, verdict);
 		this._onDidChange.fire(provider);
 		return verdict;
+	}
+
+	async useKey<T>(provider: ParadisVoiceAgentKeyProvider, use: (key: string) => Promise<T>): Promise<T | undefined> {
+		const key = await this.readKey(provider);
+		return key ? use(key) : undefined;
+	}
+
+	markInvalid(provider: ParadisVoiceAgentKeyProvider): void {
+		if (this.present.has(provider) && this.verdicts.get(provider) !== 'invalid') {
+			this.verdicts.set(provider, 'invalid');
+			this._onDidChange.fire(provider);
+		}
 	}
 
 	private async loadAll(): Promise<void> {
