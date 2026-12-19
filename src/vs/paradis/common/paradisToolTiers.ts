@@ -77,6 +77,8 @@ export const PARADIS_TOOL_TIER_TABLE: Readonly<Record<string, ParadisToolTier>> 
 	list_spaces: 'read',
 	list_terminals: 'read',
 	list_viewports: 'read',
+	// 音声エージェントの見張りの一覧（Para Code の中だけで動く道具。voiceAgent/common/paradisVoiceAgentWatchTools.ts）
+	list_watches: 'read',
 	list_webmcp_tools: 'read',
 	mobile_get_attached_device: 'read',
 	mobile_list_devices: 'read',
@@ -102,6 +104,8 @@ export const PARADIS_TOOL_TIER_TABLE: Readonly<Record<string, ParadisToolTier>> 
 	add_repository_space: 'act',
 	add_space_note_task: 'act',
 	adopt_doc: 'act',
+	// 音声エージェントの見張りを外す（知らせるだけなので取り返しがつく）
+	cancel_watch: 'act',
 	check_space_note_task: 'act',
 	click: 'act',
 	click_at: 'act',
@@ -144,6 +148,8 @@ export const PARADIS_TOOL_TIER_TABLE: Readonly<Record<string, ParadisToolTier>> 
 	reattach_browser_tab: 'act',
 	reforward_port: 'act',
 	reload_extension: 'act',
+	// 音声エージェントの「〇分後に教えて」
+	remind_me: 'act',
 	reply_doc_comment: 'act',
 	request_browser_page: 'act',
 	run_recipe: 'act',
@@ -169,6 +175,8 @@ export const PARADIS_TOOL_TIER_TABLE: Readonly<Record<string, ParadisToolTier>> 
 	update_space_section: 'act',
 	upload_file: 'act',
 	upload_file_to_drop_zone: 'act',
+	// 音声エージェントの「終わったら教えて」
+	watch_terminal: 'act',
 	write_site_note: 'act',
 	write_space_note: 'act',
 	// delegate

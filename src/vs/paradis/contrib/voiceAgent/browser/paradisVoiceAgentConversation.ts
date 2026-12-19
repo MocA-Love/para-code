@@ -55,6 +55,7 @@ import type { ParadisVoiceAgentServiceFailure } from '../common/paradisVoiceAgen
 import type { ParadisVoiceIoErrorCode } from '../common/paradisVoiceIo.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from './paradisVoiceAgentToolsService.js';
+import { PARADIS_VOICE_AGENT_WATCH_TOOLS } from '../common/paradisVoiceAgentWatchTools.js';
 import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentReadTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
 
 /** 今月の使用量の保存先（この機能だけが読み書きする）。 */
@@ -196,7 +197,8 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		const cancelled = () => source.token.isCancellationRequested || this.pending !== source;
 		const shareScreen = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
 		const maskSecrets = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING) !== false;
-		const tools = paradisVoiceAgentReadTools(await this.toolDeclarations(), shareScreen);
+		// 読むだけの道具（組み込みの呼び元）と、見張りの道具（Para Code の中だけで動く）
+		const tools = [...paradisVoiceAgentReadTools(await this.toolDeclarations(), shareScreen), ...PARADIS_VOICE_AGENT_WATCH_TOOLS];
 		if (cancelled()) {
 			source.dispose();
 			return;
