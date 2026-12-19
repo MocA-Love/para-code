@@ -59,6 +59,8 @@ export const PARADIS_TOOL_TIER_TABLE: Readonly<Record<string, ParadisToolTier>> 
 	inspect_element: 'read',
 	lighthouse_audit: 'read',
 	list_3p_developer_tools: 'read',
+	// 音声エージェントが読む、エージェントの承認・質問の待ち（voiceAgent/common/paradisVoiceAgentAskTools.ts）
+	list_agent_requests: 'read',
 	list_agent_sessions: 'read',
 	list_bookmarks: 'read',
 	list_bots: 'read',
@@ -184,6 +186,8 @@ export const PARADIS_TOOL_TIER_TABLE: Readonly<Record<string, ParadisToolTier>> 
 	send_terminal_input: 'delegate',
 	send_terminal_key: 'delegate',
 	// human
+	// 音声エージェントがエージェントの承認・質問に答える（窓の「許可」か、押しながらの「はい」だけで行う）
+	answer_agent_request: 'human',
 	computer_activate_app: 'human',
 	computer_click: 'human',
 	computer_drag: 'human',

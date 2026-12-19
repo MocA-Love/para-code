@@ -15,6 +15,18 @@ import { ITerminalGroupService, ITerminalService } from '../../../../workbench/c
 import { paradisCollectLivePaneInstances } from '../../agentBrowser/browser/paradisLivePaneInstances.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisAgentIdeTerminalId } from '../../agentIde/common/paradisAgentIde.js';
+import { IParadisHumanAskService } from '../../humanAsk/common/paradisHumanAsk.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING, PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING } from '../common/paradisVoiceAgent.js';
+import {
+	PARADIS_VOICE_AGENT_ANSWER_REQUEST_TOOL,
+	PARADIS_VOICE_AGENT_LIST_REQUESTS_TOOL,
+	paradisVoiceAgentAnswerableRequests,
+	paradisVoiceAgentRequestAnswer,
+	paradisVoiceAgentRequestSummary,
+	paradisVoiceAgentRestateAnswer,
+} from '../common/paradisVoiceAgentAskTools.js';
+import { paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
 import { IParadisWatch, IParadisWatchRequest, ParadisWatchRejection, PARADIS_WATCHES_CHANNEL } from '../../watches/common/paradisWatches.js';
 import {
 	PARADIS_VOICE_AGENT_CANCEL_WATCH_TOOL,
@@ -29,7 +41,7 @@ import {
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { PARADIS_BUILTIN_CALLER_CHANNEL, ParadisBuiltinCallerMethod } from '../../agentBrowser/common/paradisBuiltinCaller.js';
 import { IParadisVoiceAgentToolsService, IParadisVoiceAgentToolResultText } from '../browser/paradisVoiceAgentToolsService.js';
-import type { IParadisVoiceAgentToolDeclaration } from '../common/paradisVoiceAgentLlm.js';
+import type { IParadisVoiceAgentToolCall, IParadisVoiceAgentToolDeclaration } from '../common/paradisVoiceAgentLlm.js';
 
 const CALLER_ID = 'voice';
 
@@ -50,7 +62,35 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@ITerminalGroupService private readonly terminalGroupService: ITerminalGroupService,
 		@IParadisPaneTokenService private readonly paneTokenService: IParadisPaneTokenService,
+		@IParadisHumanAskService private readonly humanAskService: IParadisHumanAskService,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) { }
+
+	/** エージェントの承認・質問への答えは、台帳の中身から読み上げる文を作る。 */
+	async prepare(call: IParadisVoiceAgentToolCall): Promise<{ readonly kind: 'confirm'; readonly text: string } | { readonly kind: 'error'; readonly text: string } | undefined> {
+		if (call.name !== PARADIS_VOICE_AGENT_ANSWER_REQUEST_TOOL) {
+			return undefined;
+		}
+		const resolved = this.resolveAnswer(call.arguments);
+		if (typeof resolved === 'string') {
+			return { kind: 'error', text: resolved };
+		}
+		// 読み上げは ElevenLabs へ送るので、画面の文字（コマンドなど）は送ってよい設定のときだけ入れ、伏せる設定なら伏せる
+		const share = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
+		const text = paradisVoiceAgentRestateAnswer(share ? resolved.entry : { ...resolved.entry, preface: undefined }, resolved.answer);
+		const masked = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING) !== false ? paradisVoiceAgentToolResultText('read_terminal', text, true) : text;
+		return { kind: 'confirm', text: masked };
+	}
+
+	private resolveAnswer(args: unknown) {
+		const key = args !== null && typeof args === 'object' && typeof (args as { key?: unknown }).key === 'string' ? (args as { key: string }).key : '';
+		const entry = paradisVoiceAgentAnswerableRequests(this.humanAskService.snapshot.entries).find(candidate => candidate.key === key);
+		if (!entry) {
+			return 'That request is no longer waiting (or the key is wrong). Call list_agent_requests again.';
+		}
+		const answer = paradisVoiceAgentRequestAnswer(entry, args);
+		return typeof answer === 'string' ? answer : { entry, answer };
+	}
 
 	async open(): Promise<void> {
 		await this.callerControl('open');
@@ -90,6 +130,25 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 			case PARADIS_VOICE_AGENT_REMIND_TOOL: return this.addWatch(paradisVoiceAgentRemindRequest(args, Date.now()));
 			case PARADIS_VOICE_AGENT_LIST_WATCHES_TOOL: return this.listWatches();
 			case PARADIS_VOICE_AGENT_CANCEL_WATCH_TOOL: return this.cancelWatch(args);
+			case PARADIS_VOICE_AGENT_LIST_REQUESTS_TOOL: {
+				const share = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
+				const requests = paradisVoiceAgentAnswerableRequests(this.humanAskService.snapshot.entries).map(entry => paradisVoiceAgentRequestSummary(entry, share));
+				return { text: JSON.stringify({ requests }), isError: false };
+			}
+			case PARADIS_VOICE_AGENT_ANSWER_REQUEST_TOOL: {
+				// 人の印（窓の「許可」か、押して話すで「はい」）が無ければ答えない
+				if (!humanPressed) {
+					return { text: 'The user has to confirm this answer first.', isError: true };
+				}
+				const resolved = this.resolveAnswer(args);
+				if (typeof resolved === 'string') {
+					return { text: resolved, isError: true };
+				}
+				const result = await this.humanAskService.answer(resolved.entry.key, resolved.answer, 'voice');
+				return result.ok
+					? { text: 'Handed to the agent. It usually goes on within a few seconds.', isError: false }
+					: { text: result.reason === 'busy' ? 'Someone else is answering this right now.' : result.reason === 'gone' ? 'The agent is no longer waiting for this.' : 'Para Code could not deliver the answer.', isError: true };
+			}
 		}
 		try {
 			const result = await this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call<IMcpToolResult>(ParadisBuiltinCallerMethod.CallTool, { caller: CALLER_ID, name, arguments: args, humanPressed });

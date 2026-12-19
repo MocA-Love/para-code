@@ -39,6 +39,7 @@ import {
 } from '../common/paradisVoiceAgent.js';
 import {
 	IParadisVoiceAgentLlmRequest,
+	IParadisVoiceAgentToolCall,
 	IParadisVoiceAgentToolDeclaration,
 	IParadisVoiceAgentToolResult,
 	IParadisVoiceAgentToolRound,
@@ -56,7 +57,8 @@ import type { ParadisVoiceIoErrorCode } from '../common/paradisVoiceIo.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from './paradisVoiceAgentToolsService.js';
 import { PARADIS_VOICE_AGENT_WATCH_TOOLS } from '../common/paradisVoiceAgentWatchTools.js';
-import { paradisVoiceAgentRestate, paradisVoiceAgentToolConfirmation } from '../common/paradisVoiceAgentConfirm.js';
+import { PARADIS_VOICE_AGENT_ASK_TOOLS } from '../common/paradisVoiceAgentAskTools.js';
+import { paradisVoiceAgentQuestion, paradisVoiceAgentRestateCall, paradisVoiceAgentToolConfirmation } from '../common/paradisVoiceAgentConfirm.js';
 import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentOfferedTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
 
 /** 今月の使用量の保存先（この機能だけが読み書きする）。 */
@@ -120,7 +122,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	private _costUsd = 0;
 	private pending: CancellationTokenSource | undefined;
 	private declarations: Promise<readonly IParadisVoiceAgentToolDeclaration[]> | undefined;
-	private _approval: { readonly index: number; readonly text: string; readonly settle: (decision: ParadisVoiceAgentApprovalDecision) => void } | undefined;
+	private _approval: { readonly index: number; readonly text: string; readonly requiresHold: boolean; readonly settle: (decision: ParadisVoiceAgentApprovalDecision) => void } | undefined;
 	private readonly _onDidRequestApproval = this._register(new Emitter<string>());
 	/** 操作の確かめを出した（声の会話は、この文を読み上げる）。 */
 	readonly onDidRequestApproval: Event<string> = this._onDidRequestApproval.event;
@@ -211,7 +213,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		const shareScreen = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
 		const maskSecrets = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING) !== false;
 		// 読むだけの道具（組み込みの呼び元）と、見張りの道具（Para Code の中だけで動く）
-		const tools = [...paradisVoiceAgentOfferedTools(await this.toolDeclarations(), shareScreen), ...PARADIS_VOICE_AGENT_WATCH_TOOLS];
+		const tools = [...paradisVoiceAgentOfferedTools(await this.toolDeclarations(), shareScreen), ...PARADIS_VOICE_AGENT_WATCH_TOOLS, ...PARADIS_VOICE_AGENT_ASK_TOOLS];
 		if (cancelled()) {
 			source.dispose();
 			return;
@@ -265,12 +267,33 @@ export class ParadisVoiceAgentConversation extends Disposable {
 					this.finish({ kind: 'toolLoop' });
 					return;
 				}
-				// 操作の道具は、中身を読み上げて「はい」（か窓の「許可」）を待ってから行う
+				// 操作の道具は、中身を読み上げて「はい」（か窓の「許可」）を待ってから行う。人の段（エージェントの承認・
+				// 質問への答え）は、窓の「許可」か、押して話すで「はい」と言ったときだけ行う
 				let decision: ParadisVoiceAgentApprovalDecision | undefined;
-				const asked = reply.calls.filter(call => allowed.has(call.name) && paradisVoiceAgentToolConfirmation(call.name) === 'restate');
+				const prepared = new Map<IParadisVoiceAgentToolCall, { readonly kind: 'confirm' | 'error'; readonly text: string } | undefined>();
+				const asked: IParadisVoiceAgentToolCall[] = [];
+				let requiresHold = false;
+				for (const call of reply.calls) {
+					const confirmation = allowed.has(call.name) ? paradisVoiceAgentToolConfirmation(call.name) : 'refuse';
+					if (confirmation !== 'restate' && confirmation !== 'holdKey') {
+						continue;
+					}
+					const ready = this.tools.prepare ? await this.tools.prepare(call) : undefined;
+					prepared.set(call, ready);
+					if (ready?.kind !== 'error') {
+						asked.push(call);
+						requiresHold ||= confirmation === 'holdKey';
+					}
+				}
+				if (cancelled()) {
+					this.addCost(cost);
+					source.dispose();
+					return;
+				}
 				if (asked.length > 0) {
 					this._state = 'confirming';
-					decision = await this.askApproval(paradisVoiceAgentRestate(asked), source);
+					const lines = asked.map(call => prepared.get(call)?.text ?? paradisVoiceAgentRestateCall(call));
+					decision = await this.askApproval(paradisVoiceAgentQuestion(lines, requiresHold), source, requiresHold);
 					if (cancelled()) {
 						this.addCost(cost);
 						source.dispose();
@@ -282,12 +305,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 				for (const call of reply.calls) {
 					const callStarted = this.now();
 					const needsApproval = asked.includes(call);
-					const result = !allowed.has(call.name)
-						? { text: `${call.name} is not available to the voice agent.`, isError: true }
-						: needsApproval && decision !== 'approved'
-							? { text: decision === 'timedOut' ? 'The user did not answer in time, so this was not done.' : 'The user declined, so this was not done.', isError: true }
-							// 人が「はい」と言った（窓の「許可」を押した）呼び出しだけに、人の印を付ける
-							: await this.tools.callTool(call.name, call.arguments, needsApproval && decision === 'approved');
+					const result = await this.runTool(call, allowed.has(call.name), prepared.get(call), needsApproval, decision);
 					if (cancelled()) {
 						this.addCost(cost);
 						source.dispose();
@@ -308,8 +326,23 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		}
 	}
 
+	/** 1 つの呼び出しを行う（渡していない・確かめで断られた・確かめる前に合わなかったものは行わずに理由を返す）。 */
+	private async runTool(call: IParadisVoiceAgentToolCall, allowed: boolean, prepared: { readonly kind: 'confirm' | 'error'; readonly text: string } | undefined, needsApproval: boolean, decision: ParadisVoiceAgentApprovalDecision | undefined): Promise<{ readonly text: string; readonly isError: boolean }> {
+		if (!allowed) {
+			return { text: `${call.name} is not available to the voice agent.`, isError: true };
+		}
+		if (prepared?.kind === 'error') {
+			return { text: prepared.text, isError: true };
+		}
+		if (needsApproval && decision !== 'approved') {
+			return { text: decision === 'timedOut' ? 'The user did not answer in time, so this was not done.' : 'The user declined, so this was not done.', isError: true };
+		}
+		// 人が「はい」と言った（窓の「許可」を押した）呼び出しだけに、人の印を付ける
+		return this.tools.callTool(call.name, call.arguments, needsApproval && decision === 'approved');
+	}
+
 	/** 操作の確かめを出して、答えを待つ（答えが無ければ上限の時間で取り下げる）。 */
-	private async askApproval(question: string, source: CancellationTokenSource): Promise<ParadisVoiceAgentApprovalDecision> {
+	private async askApproval(question: string, source: CancellationTokenSource, requiresHold = false): Promise<ParadisVoiceAgentApprovalDecision> {
 		const index = this._entries.length;
 		this._entries.push({ role: 'approval', text: question, at: this.now() });
 		const decision = await new Promise<ParadisVoiceAgentApprovalDecision>(resolve => {
@@ -330,7 +363,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 			disposables.add(toDisposable(() => clearTimeout(timer)));
 			disposables.add(source.token.onCancellationRequested(() => settle('declined')));
 			if (!settled) {
-				this._approval = { index, text: question, settle };
+				this._approval = { index, text: question, requiresHold, settle };
 				this._onDidChange.fire();
 				this._onDidRequestApproval.fire(question);
 			}
@@ -344,8 +377,8 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	}
 
 	/** 待っている操作の確かめ（窓のカードと、声の答えを受ける側が使う）。 */
-	get approval(): { readonly index: number; readonly text: string } | undefined {
-		return this._approval ? { index: this._approval.index, text: this._approval.text } : undefined;
+	get approval(): { readonly index: number; readonly text: string; readonly requiresHold: boolean } | undefined {
+		return this._approval ? { index: this._approval.index, text: this._approval.text, requiresHold: this._approval.requiresHold } : undefined;
 	}
 
 	/** 待っている操作を許す（「はい」・窓の「許可」）。 */
