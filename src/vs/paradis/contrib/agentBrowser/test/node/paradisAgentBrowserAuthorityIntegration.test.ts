@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { SequencerByKey } from '../../../../../base/common/async.js';
 import { generateKeyPairSync, sign } from 'crypto';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
@@ -4734,6 +4735,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const fixture = createFixture();
 		let elevate = false;
 		Reflect.set(fixture.service, '_elevateWithTouchId', () => elevate);
+		// the fixture builds the service without its constructor, so set the per-call fields it needs
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
 		const windowCalls: string[] = [];
 		Reflect.set(fixture.service, 'ipcServer', {
@@ -4752,38 +4757,43 @@ suite('ParadisAgentBrowser authority integration', () => {
 			listTools: () => [],
 			callTool: async () => undefined,
 			callBuiltinWrite: async (_name: string, _args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
-				const refusal = await route.confirm({ agent: false, pressesEnter: true });
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text });
 				if (refusal !== undefined) {
 					return { isError: true, content: [{ type: 'text', text: refusal }] };
 				}
-				await route.callWindow({ op: 'resolveWriteTarget' });
 				await route.callWindow({ op: 'sendInput' });
 				await route.callWindow({ op: 'sendKey' });
 				return { content: [{ type: 'text', text: 'sent' }] };
 			},
 		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
 		try {
-			const call = (humanPressed: boolean) => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text: 'ls', press_enter: true }, humanPressed }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+			const call = (humanPressed: boolean, text = 'ls') => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text, press_enter: true }, humanPressed }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
 			const unmarked = await call(false);
+			const empty = await call(true, '');
 			const marked = await call(true);
 			elevate = true;
 			const elevated = await call(true);
 			assert.deepStrictEqual({
 				unmarked: unmarked.content[0].text.startsWith('send_terminal_input needs the user to confirm it'),
+				empty: empty.content[0].text.startsWith('To run a command in a plain shell'),
 				marked: marked.content[0].text,
 				elevated: elevated.content[0].text,
 				windowCalls,
 			}, {
 				unmarked: true,
+				empty: true,
 				marked: 'sent',
 				elevated: 'sent',
 				windowCalls: [
-					'resolveWriteTarget:delegate:{"humanPressed":true,"requireTouchId":false}',
-					'sendInput:delegate:{"humanPressed":true,"requireTouchId":false}',
-					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false}',
-					'resolveWriteTarget:delegate:{"humanPressed":true,"requireTouchId":false}',
-					'sendInput:delegate:{"humanPressed":true,"requireTouchId":true}',
-					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false}',
+					'resolveWriteTarget:act:{"humanPressed":false,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":true,"decidedTier":"human"}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
 				],
 			});
 		} finally {

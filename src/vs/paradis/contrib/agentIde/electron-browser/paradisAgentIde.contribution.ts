@@ -94,7 +94,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			scope: ConfigurationScope.APPLICATION,
 			restricted: true,
 			// allow-any-unicode-next-line
-			markdownDescription: localize('paradis.agentIde.elevateWithTouchId', "人だけの操作（声で確定した、シェルへの Enter など）を実行する前に、Touch ID でも確かめます。オフの間は、話しかけるキーを押しながらの「許可」か、画面のボタンだけで確定します。Touch ID の無い Mac では、オンにするとこれらの操作を断ります。"),
+			markdownDescription: localize('paradis.agentIde.elevateWithTouchId', "人だけの操作（声で確定した、シェルへの Enter など）を実行する前に、Touch ID でも確かめます。オフの間は、話しかけるキーを押しながらの「許可」か、画面のボタンだけで確定します。Touch ID を使えない環境（Windows・Linux と、Touch ID の無い Mac）では、オンにするとこれらの操作を断ります。"),
 		},
 		[PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING]: {
 			type: 'boolean',

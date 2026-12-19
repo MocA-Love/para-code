@@ -289,7 +289,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			return toolError(`${name} cannot be used here.`);
 		}
 		const request = parsed.request;
-		const refusal = await this._checkTarget(writeRoute, request.terminal, request.key === 'enter', name, undefined, true);
+		const refusal = await this._checkTarget(writeRoute, request.terminal, request.key === 'enter', name, undefined, { text: '' });
 		if (refusal !== undefined) {
 			return toolError(refusal);
 		}
@@ -300,11 +300,10 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 	/**
 	 * 送ってよい相手かを、ウィンドウの範囲判定と hook の最新の状態で確かめる。断る理由を返す。
 	 * @param wantsEnter Enter を送るか（コマンドの実行・プロンプトの送信になる）
-	 */
-	/**
 	 * @param typedText 直前に貼った本文。画面の確認ではその部分を除いて探す（本文に確認の文言が入っていても止めない）
+	 * @param confirm 送ってよい相手なら、経路の確かめ（`route.confirm`）に回す。`text` はこの要求で貼る本文
 	 */
-	private async _checkTarget(route: IParadisAgentIdeWriteRoute, terminal: string, wantsEnter: boolean, toolName: string, typedText?: string, confirm?: boolean): Promise<string | undefined> {
+	private async _checkTarget(route: IParadisAgentIdeWriteRoute, terminal: string, wantsEnter: boolean, toolName: string, typedText?: string, confirm?: { readonly text: string }): Promise<string | undefined> {
 		const target = await route.call({ op: 'resolveWriteTarget', terminal }, toolName);
 		if (!target.ok) {
 			return target.error;
@@ -314,26 +313,25 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			return refusal;
 		}
 		// 送ってよい相手と分かってから、呼び元の確かめ方を決める（段は送り先がエージェントかシェルかで変わる）
-		return route.confirm({ agent: target.internal?.agent === true, pressesEnter: wantsEnter });
+		return route.confirm({ agent: target.internal?.agent === true, pressesEnter: wantsEnter, text: confirm.text });
 	}
 
 	/** 送り先の状態から、送ってはいけない理由を返す（hook の状態は shared process のものを優先）。 */
 	private _targetRefusal(internal: IParadisAgentIdeInternal | undefined, wantsEnter: boolean, context: IParadisAgentIdeHookState, typedText: string | undefined, shellCommands: boolean): string | undefined {
-		const target = { internal };
 		// 起動直後の信頼の確認には、貼り付けも Enter も送らない（数字は選択肢を選び、Enter は既定の答えを選ぶ）
-		if (this._showsTrustDialog(target.internal, context)) {
+		if (this._showsTrustDialog(internal, context)) {
 			return PARADIS_AGENT_TRUST_DIALOG_MESSAGE;
 		}
 		// Codex の選択画面（Plan メニュー・更新の案内など）では、Enter も数字も矢印も選択肢を選ぶ
-		const menu = this._choiceMenuOf(target.internal, context);
+		const menu = this._choiceMenuOf(internal, context);
 		if (menu !== undefined) {
 			return paradisAgentChoiceMenuMessage(menu);
 		}
-		const status = this._statusOf(target.internal, context);
+		const status = this._statusOf(internal, context);
 		if (paradisAgentIdeNeedsHuman(status)) {
 			return NEEDS_HUMAN_MESSAGE;
 		}
-		const token = target.internal?.paneToken;
+		const token = internal?.paneToken;
 		// transcript や確かめられない hook で許可待ちが解かれ、まだ確かめた hook が来ていない（偽装できる）
 		// 状態の項目（既読や idle で消える）ではなく、印そのものを引く
 		const unconfirmedRelease = token !== undefined ? context.getUnconfirmedRelease(token) : undefined;
@@ -342,7 +340,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 		// 印は tmux・WSL のペインでは端末を閉じるまで残るので、確認の出ていない画面への入力までは止めない
 		// （Enter は下のより厳しい規則のまま）
 		if (unconfirmedRelease !== undefined && !wantsEnter) {
-			const screen = target.internal?.screen;
+			const screen = internal?.screen;
 			if (screen === undefined || paradisAgentIdeScreenShowsPrompt(screen, typedText)) {
 				return UNCONFIRMED_RELEASE_INPUT_MESSAGE;
 			}
@@ -352,7 +350,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 		}
 		// SSH など接続先のターミナルの状態の報告は、戻り経路を通れる誰からでも届きうる（偽の hook で許可待ちを
 		// 解けてしまう）ので、そこへの Enter は利用者に任せる
-		if (target.internal?.remote === true) {
+		if (internal?.remote === true) {
 			return REMOTE_TARGET_ENTER_MESSAGE;
 		}
 		if (unconfirmedRelease === 'unverifiable') {
@@ -363,14 +361,14 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 		}
 		// 状態が正しくても、画面に確認の選択肢が出ていたら Enter を送らない（hook の遅れや偽装への備え）。
 		// 素のシェルでも同じ。画面を読めないときは確かめようがないので送らない
-		const screen = target.internal?.screen;
+		const screen = internal?.screen;
 		if (screen === undefined) {
 			return SCREEN_UNREADABLE_MESSAGE;
 		}
 		if (paradisAgentIdeScreenShowsPrompt(screen, typedText)) {
 			return PROMPT_ON_SCREEN_MESSAGE;
 		}
-		if (target.internal?.agent !== true) {
+		if (internal?.agent !== true) {
 			return shellCommands ? undefined : PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE;
 		}
 		if (status === 'working') {
@@ -389,7 +387,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 	 */
 	private async _sendInput(route: IParadisAgentIdeWriteRoute, terminal: string, text: string, pressEnter: boolean, signal: AbortSignal | undefined): Promise<unknown> {
 		const toolName = 'send_terminal_input';
-		const before = await this._checkTarget(route, terminal, pressEnter, toolName, undefined, true);
+		const before = await this._checkTarget(route, terminal, pressEnter, toolName, undefined, { text });
 		if (before !== undefined) {
 			return toolError(before);
 		}

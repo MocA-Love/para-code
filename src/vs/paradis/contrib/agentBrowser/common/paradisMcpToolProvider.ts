@@ -79,6 +79,8 @@ export interface IParadisMcpBuiltinWriteTarget {
 	readonly agent: boolean;
 	/** Enter を押すか（コマンドの実行・指示の送信）。 */
 	readonly pressesEnter: boolean;
+	/** この要求で貼る本文（無ければ空。送るのがキーだけのとき）。 */
+	readonly text: string;
 }
 
 /** 組み込みの呼び元（声など）がターミナルへ書く経路（paradisBuiltinCaller.ts）。 */

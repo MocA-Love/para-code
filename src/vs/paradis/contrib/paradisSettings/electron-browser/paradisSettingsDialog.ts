@@ -838,7 +838,7 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.agentIdeElevateWithTouchId', "人だけの操作に Touch ID を重ねる"),
 		// allow-any-unicode-next-line
-		description: localize('paradis.settings.agentIdeElevateWithTouchIdDesc', "声で確定したシェルへの Enter など、人だけに許す操作を実行する前に Touch ID でも確かめます。Touch ID の無い Mac では、オンにするとこれらの操作を断ります。"),
+		description: localize('paradis.settings.agentIdeElevateWithTouchIdDesc', "声で確定したシェルへの Enter など、人だけに許す操作を実行する前に Touch ID でも確かめます。Touch ID を使えない環境（Windows・Linux と、Touch ID の無い Mac）では、オンにするとこれらの操作を断ります。"),
 		keywords: 'agent touch id elevate confirm human voice shell enter',
 	},
 	{
