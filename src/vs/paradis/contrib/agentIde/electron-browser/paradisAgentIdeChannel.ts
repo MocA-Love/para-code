@@ -23,7 +23,6 @@
 
 import { disposableTimeout, Sequencer } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
-import { StringSHA1 } from '../../../../base/common/hash.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { basename, dirname, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -95,6 +94,7 @@ import {
 	paradisAgentIdeTailLines,
 	paradisAgentIdeUntrustedTitle,
 	paradisAgentIdeWorktreeLocationRefusal,
+	paradisAgentIdeTerminalId,
 } from '../common/paradisAgentIde.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
@@ -119,12 +119,8 @@ const MAX_LEDGER_CHILDREN = 500;
 /** 起動・再読み込みの後、台帳を生きているペインと突き合わせるまでの時間（常駐ターミナルの再接続を待つ）。 */
 const LEDGER_PRUNE_DELAY_MS = 60_000;
 
-/** ペイントークンからエージェントへ見せる ID を作る。トークンは推測できない乱数なので、ハッシュから元へは戻せない。 */
-export function paradisAgentIdeTerminalId(paneToken: string): string {
-	const sha = new StringSHA1();
-	sha.update(`paradis-agent-ide:${paneToken}`);
-	return `t_${sha.digest().slice(0, 12)}`;
-}
+// 端末の ID は shared process（会話の履歴の道具）でも作るので common に置いた（paradisAgentIde.ts）
+export { paradisAgentIdeTerminalId };
 
 interface IResolvedTerminal {
 	readonly id: string;
