@@ -875,6 +875,19 @@ export class ParadisSessionResumeService {
 	 * 「…」メニューのコピー・開く操作に使う、ログの置き場所と最初の依頼の全文。
 	 * 一覧には最初の依頼を切り詰めて載せているので、コピー用はここで読み直す。
 	 */
+	/**
+	 * 一覧に載せた会話の、ログの置き場所だけ（中身は読まない）。会話の履歴の道具（mobileRelay/node/paradisAgentPastHistory.ts）が
+	 * 後ろから読むのに使う。一覧に無い・許可した場所の外なら undefined。
+	 */
+	transcriptPathOf(catalogId: string): string | undefined {
+		const entry = this.catalog.get(catalogId);
+		if (!entry || entry.session.agent === 'opencode' || !pathInside(entry.allowedRoot, entry.transcriptPath)) {
+			return undefined;
+		}
+		entry.touchedAt = Date.now();
+		return entry.transcriptPath;
+	}
+
 	async details(catalogId: string): Promise<IParadisResumeSessionDetails> {
 		const entry = this.catalog.get(catalogId);
 		if (!entry || !pathInside(entry.allowedRoot, entry.transcriptPath)) {
