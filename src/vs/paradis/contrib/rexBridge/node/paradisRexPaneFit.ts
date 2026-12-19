@@ -63,8 +63,15 @@ export class ParadisRexPaneFit {
 	private readonly epochs = new Map<string, number>();
 	/** 譲った端末と相手。`takeover` の要求が来るまで合わせ直さない。 */
 	private readonly yielded = new Map<string, YieldedTo>();
+	/**
+	 * 裏へ行ったので手放した端末。手放している間にほかのクライアントが持ち主を取ったら、その端末は譲った扱いにする
+	 * （前面に戻っただけで Mac から取り返さない）。
+	 */
+	private readonly parked = new Set<string>();
 	/** Rex の出来事から分かった最新の持ち主（take の応答より先に届くことがある）。 */
 	private latestOwner: string | undefined;
+	/** 届いた持ち主の出来事の数（take を待つ間に届いたかを見る）。 */
+	private ownerEvents = 0;
 	private chain: Promise<void> = Promise.resolve();
 	private pending = 0;
 	private disposed = false;
@@ -84,21 +91,21 @@ export class ParadisRexPaneFit {
 	}
 
 	/**
-	 * 鎖が動いている・合わせている端末がいる・Rex の持ち主のまま・譲った印が残っている（ブリッジはこの間台帳から
-	 * 外さず、セッションからも離れない。外すと譲った印が消え、次の回転で取り返してしまう）。
+	 * 鎖が動いている・合わせている端末がいる・Rex の持ち主のまま・譲った印や裏へ行った端末が残っている（ブリッジは
+	 * この間台帳から外さず、セッションからも離れない。外すと印が消え、次の回転や前面に戻ったときに取り返してしまう）。
 	 */
 	get busy(): boolean {
-		return this.pending > 0 || this.holder !== undefined || this.owned || this.yielded.size > 0;
+		return this.pending > 0 || this.holder !== undefined || this.owned || this.yielded.size > 0 || this.parked.size > 0;
 	}
 
-	/** その端末が合わせている。 */
-	isHolder(mobileId: string): boolean {
-		return this.holder === mobileId;
-	}
-
-	/** 合わせている・譲った印のある端末（設定が変わったときに確かめ直す）。 */
+	/** 合わせている・譲った印のある・裏へ行った端末（設定が変わったときに確かめ直す）。 */
 	mobiles(): string[] {
-		return [...new Set([...(this.holder !== undefined ? [this.holder] : []), ...this.yielded.keys()])];
+		return [...new Set([...(this.holder !== undefined ? [this.holder] : []), ...this.yielded.keys(), ...this.parked])];
+	}
+
+	/** 鎖が空になるまで待つ（後片付けの前に、手放し終えるのを待つ）。 */
+	settled(): Promise<void> {
+		return this.chain;
 	}
 
 	/** 端末の大きさに合わせる（寸法が変わったら同じ口で送り直す）。 */
@@ -107,6 +114,7 @@ export class ParadisRexPaneFit {
 			return;
 		}
 		this.epochs.set(mobileId, epoch);
+		this.parked.delete(mobileId);
 		const yieldedTo = this.yielded.get(mobileId);
 		if (yieldedTo !== undefined && !takeover) {
 			// 譲った後の回転・列幅の変化では取り返さない
@@ -127,60 +135,72 @@ export class ParadisRexPaneFit {
 
 	/** 合わせるのをやめる（`rex-unfit`）。控えた寸法へ戻して手放す。 */
 	unfit(mobileId: string): void {
+		const wasHolder = this.holder === mobileId;
 		this.yielded.delete(mobileId);
-		if (this.holder !== mobileId) {
-			this.sendState(mobileId, 'none');
-			this.notifyIdleSoon();
-			return;
-		}
-		this.holder = undefined;
-		this.wanted = undefined;
+		this.parked.delete(mobileId);
 		this.sendState(mobileId, 'none');
-		this.enqueue(() => this.restore());
+		if (wasHolder) {
+			this.dropHolder();
+		} else {
+			this.notifyIdleSoon();
+		}
 	}
 
 	/**
-	 * 端末が閉じた・切れた（`keepYield` なら裏へ行っただけ）。知らせは送らない。合わせていたなら控えた寸法へ戻して手放す。
-	 * 裏へ行っただけなら、譲った印は残す（前面に戻っても Mac から取り返さない）。
+	 * 端末が閉じた・切れた（知らせは送らない）。合わせていたなら控えた寸法へ戻して手放す。
+	 * `parked` なら裏へ行っただけ: 譲った印を残し、手放している間に他のクライアントが取ったら譲った扱いにする。
 	 */
-	forget(mobileId: string, keepYield = false): void {
-		if (!keepYield) {
+	forget(mobileId: string, parked = false): void {
+		const wasHolder = this.holder === mobileId;
+		if (parked) {
+			if (wasHolder) {
+				this.parked.add(mobileId);
+			}
+		} else {
 			this.yielded.delete(mobileId);
+			this.parked.delete(mobileId);
 			this.epochs.delete(mobileId);
 		}
-		if (this.holder !== mobileId) {
+		if (wasHolder) {
+			this.dropHolder();
+		} else {
 			this.notifyIdleSoon();
-			return;
 		}
-		this.holder = undefined;
-		this.wanted = undefined;
-		this.enqueue(() => this.restore());
 	}
 
 	/** 設定がオフになった・見るだけにされた。合わせていたら戻して手放し、理由を知らせる。手放し終えたら解決する。 */
 	revoke(mobileId: string, reason: ParadisRexFitReason): Promise<void> {
 		const wasHolder = this.holder === mobileId;
 		const wasYielded = this.yielded.delete(mobileId);
-		if (wasHolder || wasYielded) {
+		const wasParked = this.parked.delete(mobileId);
+		if (wasHolder || wasYielded || wasParked) {
 			this.sendState(mobileId, 'none', reason);
 		}
 		if (!wasHolder) {
 			this.notifyIdleSoon();
-			return Promise.resolve();
+			return this.chain;
 		}
-		this.holder = undefined;
-		this.wanted = undefined;
-		return this.enqueue(() => this.restore());
+		return this.dropHolder();
 	}
 
 	/**
 	 * Rex の `block_owner_changed`。ほかのクライアントが持ち主になったら譲る（取り返さない）。
-	 * `owner` が無いのは持ち主なしになったとき。
+	 * `owner` が無いのは持ち主なしになったとき。`reason` は Rex の理由（`take`・`request`・`disown` など）。
 	 */
-	onOwnerChanged(owner: string | undefined): void {
+	onOwnerChanged(owner: string | undefined, reason: string | undefined): void {
 		this.latestOwner = owner;
+		this.ownerEvents++;
 		const self = this.options.control.clientId;
-		if (!this.owned || owner === self) {
+		if (owner === self) {
+			return;
+		}
+		if (!this.owned) {
+			// 裏へ行って手放している間に、ほかのクライアントが自分から取った（列から戻っただけではない）
+			if (owner !== undefined && (reason === 'take' || reason === 'request') && this.parked.size > 0) {
+				const parked = [...this.parked];
+				this.parked.clear();
+				this.yieldTo(parked, owner);
+			}
 			return;
 		}
 		this.owned = false;
@@ -196,13 +216,9 @@ export class ParadisRexPaneFit {
 			this.notifyIdleSoon();
 			return;
 		}
+		this.yieldTo(holder !== undefined ? [holder] : [], owner);
+		// 列に残ると、取った人が手放した瞬間に、誰も見ていないスマホの寸法へ戻る。列から抜ける
 		this.enqueue(async () => {
-			const kind = await this.classify(owner);
-			if (holder !== undefined) {
-				this.yielded.set(holder, kind);
-				this.sendState(holder, kind);
-			}
-			// 列に残ると、取った人が手放した瞬間に、誰も見ていないスマホの寸法へ戻る。列から抜ける
 			await this.call('session.disown_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId] }).catch(() => undefined);
 		});
 	}
@@ -214,29 +230,74 @@ export class ParadisRexPaneFit {
 		this.wanted = undefined;
 		this.owned = false;
 		this.yielded.clear();
+		this.parked.clear();
 	}
 
 	/**
-	 * ブリッジの後片付けの前に、控えた寸法へ戻して手放す（配信をやめる・設定でオフにした）。終わったら解決する。
+	 * ブリッジを捨てる（Para Code の終了など）。待てないので、持ち主のままなら元の寸法へ戻す要求と手放す要求を
+	 * 送りっぱなしにしてから捨てる（接続を閉じる前に送れば Rex に届く）。
+	 */
+	abandon(): void {
+		if (this.owned && !this.disposed) {
+			const original = this.original;
+			if (original !== undefined) {
+				this.resize(original).catch(() => undefined);
+			}
+			this.call('session.disown_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId] }).catch(() => undefined);
+		}
+		this.dispose();
+	}
+
+	/**
+	 * ブリッジの後片付けの前に、控えた寸法へ戻して手放す（配信をやめる）。終わったら解決する。
 	 * 合わせている端末には `reason` を知らせる。
 	 */
 	releaseAll(reason?: ParadisRexFitReason): Promise<void> {
 		const holder = this.holder;
-		this.holder = undefined;
-		this.wanted = undefined;
-		if (holder !== undefined && reason !== undefined) {
-			this.sendState(holder, 'none', reason);
-		}
-		for (const mobileId of [...this.yielded.keys()]) {
-			if (reason !== undefined) {
+		if (reason !== undefined) {
+			for (const mobileId of new Set([...(holder !== undefined ? [holder] : []), ...this.yielded.keys(), ...this.parked])) {
 				this.sendState(mobileId, 'none', reason);
 			}
 		}
+		this.holder = undefined;
+		this.wanted = undefined;
 		this.yielded.clear();
+		this.parked.clear();
 		return this.enqueue(() => this.restore());
 	}
 
 	// ---- 鎖 ----
+
+	/** 合わせている端末が抜けた。ほかの端末に譲っていた印（`device`）を外して知らせ、元の寸法へ戻して手放す。 */
+	private dropHolder(): Promise<void> {
+		this.holder = undefined;
+		this.wanted = undefined;
+		for (const [mobileId, to] of [...this.yielded]) {
+			if (to === 'device') {
+				this.yielded.delete(mobileId);
+				this.sendState(mobileId, 'none');
+			}
+		}
+		return this.enqueue(() => this.restore());
+	}
+
+	/** 譲った印を付けて知らせる（印はすぐ付ける。相手の種類は後で確かめて、まだ譲ったままなら直す）。 */
+	private yieldTo(mobiles: readonly string[], owner: string): void {
+		for (const mobileId of mobiles) {
+			this.yielded.set(mobileId, 'mac');
+		}
+		if (mobiles.length === 0) {
+			return;
+		}
+		void this.classify(owner).then(kind => {
+			for (const mobileId of mobiles) {
+				if (this.yielded.has(mobileId) && !this.disposed) {
+					this.yielded.set(mobileId, kind);
+					this.sendState(mobileId, kind);
+				}
+			}
+		});
+	}
 
 	private enqueue(task: () => Promise<void>): Promise<void> {
 		this.pending++;
@@ -251,9 +312,7 @@ export class ParadisRexPaneFit {
 			}
 		}).finally(() => {
 			this.pending--;
-			if (!this.busy && !this.disposed) {
-				this.options.onIdle();
-			}
+			this.notifyIdleSoon();
 		});
 		this.chain = next;
 		return next;
@@ -288,23 +347,27 @@ export class ParadisRexPaneFit {
 		try {
 			if (!this.owned) {
 				const size = await this.call<{ columns?: unknown; rows?: unknown; owner?: unknown }>('block.method', { session_id: this.options.sessionId, block_id: this.options.blockId, method: 'size', args: {} });
-				if (size.owner !== self && typeof size.columns === 'number' && typeof size.rows === 'number') {
+				if (typeof size.columns === 'number' && typeof size.rows === 'number' && (size.owner !== self || this.original === undefined)) {
 					this.original = { cols: size.columns, rows: size.rows };
 				}
 				// 持ち主でない間の resize は「望んだ寸法」に控えられ、take した時点で効く（描き直しは 1 回）
 				await this.resize(wanted);
-				const result = await this.call<{ blocks?: { block_id?: unknown; owner?: unknown }[] }>('session.own_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId], mode: 'take' });
-				const owner = result.blocks?.find(block => block.block_id === this.options.blockId)?.owner;
-				if (owner !== self) {
-					throw new Error('Rex did not make Para Code the owner');
-				}
-				// 待つ間に別のクライアントが取っていたら、出来事の方が新しい
-				if (this.latestOwner !== undefined && this.latestOwner !== self) {
+				const eventsBefore = this.ownerEvents;
+				let result: { blocks?: { block_id?: unknown; owner?: unknown }[] };
+				try {
+					result = await this.call('session.own_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId], mode: 'take' });
+				} finally {
+					// 応答が来なくても Rex では持ち主になっているかもしれない。戻す・手放すを試みられるよう持ち主として扱う
 					this.owned = true;
-					this.onOwnerChanged(this.latestOwner);
+				}
+				const owner = result.blocks?.find(block => block.block_id === this.options.blockId)?.owner;
+				// 応答の持ち主が別人、または待つ間に届いた出来事の最新が別人なら、もう取られている
+				const taken = owner !== self ? (typeof owner === 'string' ? owner : undefined)
+					: this.ownerEvents !== eventsBefore && this.latestOwner !== self ? this.latestOwner : self;
+				if (taken !== self) {
+					this.onOwnerChanged(taken, 'take');
 					return;
 				}
-				this.owned = true;
 			} else {
 				await this.resize(wanted);
 			}
@@ -313,6 +376,7 @@ export class ParadisRexPaneFit {
 				this.holder = undefined;
 				this.wanted = undefined;
 				this.sendState(holder, 'none', 'failed');
+				await this.restore().catch(() => undefined);
 			}
 			throw error;
 		}
@@ -330,13 +394,23 @@ export class ParadisRexPaneFit {
 			return;
 		}
 		const original = this.original;
-		this.owned = false;
-		this.original = undefined;
 		if (original !== undefined) {
 			// 前の持ち主が列に残っていれば、disown の後に Rex がその人の寸法で上書きする（害はない）
 			await this.resize(original).catch(() => undefined);
 		}
-		await this.call('session.disown_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId] });
+		// 自分の disown の出来事（持ち主なし）が応答より先に届くので、送る前に持ち主でなくする
+		this.owned = false;
+		this.original = undefined;
+		try {
+			await this.call('session.disown_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId] });
+		} catch (error) {
+			// 手放せなかった。次の手放しでもう一度戻せるよう、持ち主のままにしておく
+			if (!this.owned && this.holder === undefined) {
+				this.owned = true;
+				this.original = original;
+			}
+			throw error;
+		}
 	}
 
 	/** 持ち主になった相手が、この Mac のクライアント（Rex.app など）か、ほかの機械のものか。 */
@@ -344,7 +418,7 @@ export class ParadisRexPaneFit {
 		try {
 			const list = await this.options.control.call<{ clients?: { client_id?: unknown; info?: { platform?: unknown } }[] }>('client.list', {});
 			const client = list.clients?.find(candidate => candidate.client_id === owner);
-			return client?.info?.platform === 'macos' ? 'mac' : client === undefined ? 'mac' : 'other';
+			return client === undefined || client.info?.platform === 'macos' ? 'mac' : 'other';
 		} catch {
 			return 'mac';
 		}
@@ -352,7 +426,7 @@ export class ParadisRexPaneFit {
 
 	private sendState(mobileId: string, holder: ParadisRexFitHolder, reason?: ParadisRexFitReason, size?: ISize): void {
 		const epoch = this.epochs.get(mobileId);
-		if (epoch === undefined) {
+		if (epoch === undefined || this.disposed) {
 			return;
 		}
 		this.options.send(mobileId, {

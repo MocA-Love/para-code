@@ -80,7 +80,7 @@ export function refreshRexState(pcId: string): void {
 }
 
 /** スマホの大きさに合わせる口（`rexWire.ts`）。`grid` が `undefined` ならやめる。`takeover` は譲った後に選び直したとき。 */
-type RexFitter = (ref: RexPaneRef, grid: { readonly cols: number; readonly rows: number } | undefined, takeover: boolean) => void;
+type RexFitter = (ref: RexPaneRef, grid: { readonly cols: number; readonly rows: number } | undefined, takeover: boolean, forget?: boolean) => void;
 let fitter: RexFitter = () => { };
 
 /** 合わせる口を差し替える（`rexWire.ts`）。 */
@@ -96,6 +96,11 @@ export function requestRexFit(ref: RexPaneRef, grid: { readonly cols: number; re
 /** 譲った後に、利用者がもう一度この端末の大きさに合わせると選んだ（最後に測った寸法で取り直す）。 */
 export function retakeRexFit(ref: RexPaneRef): void {
 	fitter(ref, undefined, true);
+}
+
+/** ペインの画面が閉じた。合わせたい寸法と譲った印を忘れる（PC へは送らない。閉じたことで PC が手放す）。 */
+export function forgetRexFit(ref: RexPaneRef): void {
+	fitter(ref, undefined, false, true);
 }
 
 /** PC から届いた、ペインの大きさを誰が決めているか。`undefined` で消す（閉じた）。 */

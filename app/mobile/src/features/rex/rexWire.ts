@@ -127,10 +127,19 @@ function sendFit(key: string, takeover: boolean): void {
 	sendRexMessage(want.ref.pcId, { t: 'rex-fit', pane: want.ref.paneId, epoch: entry.epoch, cols: want.cols, rows: want.rows, ...(takeover ? { takeover: true } : {}) });
 }
 
-/** 画面から: 合わせたい寸法（`undefined` でやめる）。`takeover` は譲った後に選び直したとき（最後に測った寸法で送る）。 */
-function requestFit(ref: RexPaneRef, grid: { readonly cols: number; readonly rows: number } | undefined, takeover: boolean): void {
+/**
+ * 画面から: 合わせたい寸法（`undefined` でやめる）。`takeover` は譲った後に選び直したとき（最後に測った寸法で送る）。
+ * `forget` は画面が閉じた（PC へは送らない。閉じる `rex-close` で PC が手放す）。
+ */
+function requestFit(ref: RexPaneRef, grid: { readonly cols: number; readonly rows: number } | undefined, takeover: boolean, forget = false): void {
 	const key = openKey(ref.pcId, ref.paneId);
 	const want = fitWants.get(key);
+	if (forget) {
+		clearTimeout(want?.timer);
+		fitWants.delete(key);
+		receiveRexFit(ref, undefined);
+		return;
+	}
 	if (takeover) {
 		if (want !== undefined) {
 			sendFit(key, true);
@@ -297,10 +306,9 @@ export function startRexWire(): void {
 				clearTimeout(entry.ackTimer);
 			}
 			opened.delete(key);
-			// 閉じると PC が元の大きさへ戻して手放す
+			// 閉じると PC が元の大きさへ戻して手放す。合わせたい寸法と譲った印は画面が閉じるまで残す
+			// （瞬断で開き直したら頼み直し、譲っていたら取り返さない）
 			clearTimeout(fitWants.get(key)?.timer);
-			fitWants.delete(key);
-			receiveRexFit(ref, undefined);
 			sendRexMessage(ref.pcId, { t: 'rex-close', pane: ref.paneId });
 		},
 		input: async (ref, input, epoch, isCurrent) => {

@@ -107,7 +107,11 @@ export class ParadisRexBridge extends Disposable {
 				stream.dispose();
 			}
 			this.panes.clear();
-			this.dropFits();
+			// 待てないので、持ち主のままのペインは元の寸法へ戻す要求を送りっぱなしにしてから閉じる
+			for (const fit of this.fits.values()) {
+				fit.abandon();
+			}
+			this.fits.clear();
 			this.dropControl();
 		}));
 		if (!this.enabled) {
@@ -414,8 +418,8 @@ export class ParadisRexBridge extends Disposable {
 				}
 				const fit = this.fits.get(pane);
 				if (fit !== undefined) {
-					if (reason === 'closed' || reason === 'not-found' || reason === 'disconnected' || !control.isOpen) {
-						// ペインが無い・Rex と切れた。戻す先が無い
+					if (reason === 'closed' || reason === 'not-found' || !control.isOpen) {
+						// ペインが無い・Rex と切れた。戻す先が無い（データ接続だけが切れたなら、制御の接続で戻して手放す）
 						fit.dispose();
 						this.fits.delete(pane);
 					} else {
@@ -792,7 +796,7 @@ export class ParadisRexBridge extends Disposable {
 					if (typeof inner.block_id === 'string') {
 						for (const fit of this.fits.values()) {
 							if (fit.blockId === inner.block_id) {
-								fit.onOwnerChanged(typeof inner.owner === 'string' ? inner.owner : undefined);
+								fit.onOwnerChanged(typeof inner.owner === 'string' ? inner.owner : undefined, typeof inner.reason === 'string' ? inner.reason : undefined);
 							}
 						}
 					}
@@ -885,7 +889,8 @@ export class ParadisRexBridge extends Disposable {
 				stream.end('revoked');
 			}
 			this.panes.clear();
-			void releasing.finally(() => {
+			// 配信を止めたペインの手放し（onEnded）も含め、全部の鎖が空になってから接続を捨てる
+			void Promise.allSettled([releasing, ...[...this.fits.values()].map(fit => fit.settled())]).finally(() => {
 				if (!this.enabled) {
 					this.dropFits();
 					this.dropControl();

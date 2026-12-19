@@ -20,7 +20,7 @@ import { TerminalInputBar } from '../session/terminalInputBar.js';
 import { liveInputEnabled, useTerminalLiveInputChoices } from '../session/terminalLiveInputChoice.js';
 import { rexCanSend, type RexPaneState } from './rex.js';
 import { rexFitsToPhone, rexFitYieldCopy, rexFitYieldOf } from './rexFit.js';
-import { requestRexFit, resyncRexPane, retakeRexFit, sendRexInput, subscribeRexPane, useRexStore } from './rexStore.js';
+import { forgetRexFit, requestRexFit, resyncRexPane, retakeRexFit, sendRexInput, subscribeRexPane, useRexStore } from './rexStore.js';
 import { rexPaneKey, type RexInput, type RexInputResult, type RexPaneRef } from './rexStream.js';
 
 /**
@@ -69,6 +69,8 @@ export function RexTerminal({ paneRef, state, fitAllowed, draftKey, keyboardVisi
 			requestRexFit(paneRef, undefined);
 		}
 	}, [fitAllowed, paneRef]);
+	// 画面が閉じた・別のペインへ替えたら、合わせたい寸法と譲った印を忘れる（PC は閉じたことで手放す）
+	useEffect(() => () => forgetRexFit(paneRef), [paneRef]);
 	// 測った格子を頼む。譲った間は測らない（fontSize を渡さない）ので届かない
 	const onGridChange = (grid: { readonly cols: number; readonly rows: number } | undefined) => {
 		if (grid !== undefined) {
