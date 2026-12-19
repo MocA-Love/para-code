@@ -22,6 +22,8 @@ import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from '../../browser/paradisVoiceAgentToolsService.js';
+import { IParadisVoiceAgentWakeService } from '../../browser/paradisVoiceAgentWake.js';
+import { ParadisVoiceAgentWakeModelsState } from '../../common/paradisVoiceAgentWakeModels.js';
 import { IParadisVoiceAgentVoiceService, paradisVoiceAgentListeningLanguage, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../../common/paradisVoiceAgentSession.js';
@@ -59,12 +61,18 @@ class FakeSession implements IParadisVoiceAgentSession {
 	async setRate(rate: number): Promise<void> { this.calls.push(['setRate', rate]); }
 	async setTalking(talking: boolean): Promise<void> { this.calls.push(['setTalking', talking]); }
 	async stop(): Promise<void> { this.calls.push(['stop']); }
+	verdict: 'match' | 'mismatch' | 'unavailable' = 'unavailable';
+	async wake(): Promise<void> { this.calls.push(['wake']); }
+	async verifyLastUtterance(): Promise<'match' | 'mismatch' | 'unavailable'> { return this.verdict; }
+	async startEnroll(): Promise<void> { this.calls.push(['startEnroll']); }
+	async finishEnroll(): Promise<'tooShort'> { return 'tooShort'; }
+	async cancelEnroll(): Promise<void> { this.calls.push(['cancelEnroll']); }
 }
 
 suite('Paradis voice agent: voice in the window', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } | { status: number; body: string }[]; readonly tools?: IParadisVoiceAgentToolsService } = {}) {
+	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } | { status: number; body: string }[]; readonly tools?: IParadisVoiceAgentToolsService; readonly wakeModels?: ParadisVoiceAgentWakeModelsState } = {}) {
 		const present = options.keys ?? ['elevenlabs', 'anthropic'];
 		const invalid: ParadisVoiceAgentKeyProvider[] = [];
 		const keys = upcastPartial<IParadisVoiceAgentKeysService>({
@@ -83,9 +91,15 @@ suite('Paradis voice agent: voice in the window', () => {
 		const notifications = upcastPartial<IParadisNotificationsSettingsService>({
 			getAivisSettings: () => upcastPartial<IParadisAivisSettings>({ elevenLabsVoiceId: options.voiceId ?? 'voice-fake' }),
 		});
-		const controller = store.add(new ParadisVoiceAgentVoiceController(conversation, voiceService, keys, notifications, configuration));
+		const saved: unknown[] = [];
+		const wakeService = upcastPartial<IParadisVoiceAgentWakeService>({
+			refresh: async () => options.wakeModels ?? { kind: 'missing' },
+			readVoiceprint: async () => undefined,
+			saveVoiceprint: async voiceprint => { saved.push(voiceprint); },
+		});
+		const controller = store.add(new ParadisVoiceAgentVoiceController(conversation, voiceService, keys, notifications, configuration, wakeService));
 		const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-		return { controller, conversation, session, invalid, crash, settle };
+		return { controller, conversation, session, invalid, crash, settle, saved };
 	}
 
 	test('a finished utterance is answered by the text LLM and read aloud; what was not passed on is written down with the reason', async () => {
@@ -230,6 +244,27 @@ suite('Paradis voice agent: voice in the window', () => {
 			notes: ['この許可は声だけでは決めません。窓の「許可」を押してください（設定で「押している間だけ聞く」をオンにすると、押しながら「はい」とも言えます）。'],
 		});
 		await controller.stop();
+	});
+
+	test('starts in standby with the downloaded models, or without the wake word and a banner when they are missing', async () => {
+		const ready = create({ settings: { 'paradis.voiceAgent.wakeWord.enabled': true, 'paradis.voiceAgent.wakeWord.phrase': 'heypara' }, wakeModels: { kind: 'ready', modelDir: '/models' } });
+		await ready.controller.start();
+		ready.session.emitter.fire({ type: 'state', state: 'standby' });
+		const missing = create({ settings: { 'paradis.voiceAgent.wakeWord.enabled': true } });
+		await missing.controller.start();
+		assert.deepStrictEqual({
+			readyStart: (ready.session.calls[0] as [string, { wake?: unknown }])[1].wake,
+			readyState: ready.controller.state,
+			missingStart: (missing.session.calls[0] as [string, { wake?: unknown }])[1].wake,
+			missingProblem: missing.conversation.problem,
+		}, {
+			readyStart: { phrase: 'heypara', modelDir: '/models' },
+			readyState: 'standby',
+			missingStart: undefined,
+			missingProblem: { kind: 'wakeModels' },
+		});
+		await ready.controller.stop();
+		await missing.controller.stop();
 	});
 
 	test('takes the listening language from the dictation language setting, and Japanese for auto', () => {

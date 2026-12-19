@@ -30,6 +30,10 @@ export const PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING = 'paradis.voiceAgent.pla
 export const PARADIS_VOICE_AGENT_VOICE_SETTING = 'paradis.voiceAgent.voiceId';
 /** 押している間だけ聞く（オフなら、マイクのボタンを押してから止めるまで聞き続ける）。 */
 export const PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING = 'paradis.voiceAgent.pushToTalk';
+/** ウェイクワードで起きる（オンの間、声の会話はウェイクワードの待ち受けから始め、音は手元で聞く）。 */
+export const PARADIS_VOICE_AGENT_WAKE_SETTING = 'paradis.voiceAgent.wakeWord.enabled';
+/** ウェイクワード（ねえパラ・ヘイ、パラ・パラちゃん）。 */
+export const PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING = 'paradis.voiceAgent.wakeWord.phrase';
 /** 1 か月の費用の上限（米ドル）。0 なら上限なし。 */
 export const PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING = 'paradis.voiceAgent.monthlyBudgetUsd';
 /** ターミナルの画面の文字を LLM の会社へ送ってよいか。オフなら状態とペインの名前だけを送る。 */

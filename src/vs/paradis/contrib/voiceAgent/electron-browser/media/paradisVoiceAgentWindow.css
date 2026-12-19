@@ -238,6 +238,7 @@
 }
 
 .paradis-voice-agent-mic.hidden,
+.paradis-voice-agent-enroll.hidden,
 .paradis-voice-agent-talk.hidden,
 .paradis-voice-agent-stop.hidden {
 	display: none;

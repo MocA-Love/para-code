@@ -307,4 +307,112 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 		});
 		await session.stop();
 	});
+
+	test('with a wake word: stays off the network until the wake word in the enrolled voice, and goes back after a quiet while', async () => {
+		let clock = 0;
+		const helpers: FakeHelper[] = [];
+		const { sockets, factory } = fakeSockets();
+		// 待ち受けの代わり: 音を足すたびに、次の書き起こしと埋め込みで 1 区間を返す
+		const heard: { text: string; embedding: number[] }[] = [];
+		const listener = {
+			lastSegment: undefined as { samples: Float32Array; joined: Float32Array; endSample: number } | undefined,
+			accept() {
+				const next = heard.shift();
+				if (!next) {
+					return [];
+				}
+				const segment = { samples: new Float32Array(16_000), joined: new Float32Array(16_000), endSample: 0, next };
+				this.lastSegment = segment;
+				current = next;
+				return [segment];
+			},
+			speaking: () => false,
+			transcribe: () => current?.text ?? '',
+			embed: () => current ? Float32Array.from(current.embedding) : undefined,
+		};
+		let current: { text: string; embedding: number[] } | undefined;
+		const session = disposables.add(new ParadisVoiceAgentSession({
+			helper: { helperPath: async () => '/x/ParadisSpeech', spawn: (_file, args) => { const helper = new FakeHelper(args); helpers.push(helper); return helper; } },
+			socketFactory: factory,
+			now: () => clock,
+			createWakeListener: async () => listener,
+		}));
+		const events: IParadisVoiceAgentSessionEvent[] = [];
+		disposables.add(session.onDidChange(event => events.push(event)));
+		const voiceprint = { version: 1 as const, model: 'm', embedding: [1, 0, 0], segments: 3, seconds: 6, savedAt: '' };
+		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false, wake: { phrase: 'neepara', modelDir: '/models', voiceprint } });
+		const mic = async (text: string, embedding: number[]) => {
+			heard.push({ text, embedding });
+			helpers[0].send({ type: 'mic', pcm: SILENT_100MS });
+			await flush();
+		};
+		await mic('こんにちは', [1, 0, 0]);
+		const socketsWhileStandby = sockets.length;
+		await mic('ねえパラ', [0, 1, 0]);
+		const afterOtherVoice = sockets.length;
+		await mic('ねえパラ', [0.9, 0.1, 0]);
+		const afterWake = sockets.length;
+		const yes = await session.verifyLastUtterance();
+		await mic('はい', [0, 0, 1]);
+		const otherYes = await session.verifyLastUtterance();
+		clock = 25_000;
+		await new Promise(resolve => setTimeout(resolve, 1100));
+		assert.deepStrictEqual({
+			socketsWhileStandby,
+			afterOtherVoice,
+			afterWake,
+			scribeClosed: sockets[0]?.closed,
+			yes,
+			otherYes,
+			events: events.filter(event => event.type === 'wake' || event.type === 'state').map(event => event.type === 'wake' ? ['wake', event.woke] : ['state', (event as { state: string }).state]),
+		}, {
+			socketsWhileStandby: 0,
+			afterOtherVoice: 0,
+			afterWake: 1,
+			scribeClosed: true,
+			yes: 'match',
+			otherYes: 'mismatch',
+			events: [['state', 'starting'], ['wake', false], ['wake', true], ['state', 'listening'], ['state', 'standby']],
+		});
+		await session.stop();
+	});
+
+	test('enrolls a voice from the speech heard while enrolling, and refuses too little', async () => {
+		const helpers: FakeHelper[] = [];
+		const { factory } = fakeSockets();
+		let seconds = 0;
+		const listener = {
+			lastSegment: undefined,
+			accept: () => seconds-- > 0 ? [{ samples: new Float32Array(16_000 * 2), joined: new Float32Array(0), endSample: 0 }] : [],
+			speaking: () => false,
+			transcribe: () => '',
+			embed: () => Float32Array.from([0.5, 0.5]),
+		};
+		const session = disposables.add(new ParadisVoiceAgentSession({
+			helper: { helperPath: async () => '/x/ParadisSpeech', spawn: (_file, args) => { const helper = new FakeHelper(args); helpers.push(helper); return helper; } },
+			socketFactory: factory,
+			now: () => Date.parse('2026-12-20T00:00:00Z'),
+			createWakeListener: async () => listener,
+		}));
+		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'v', rate: 1, language: 'ja', pushToTalk: false, wake: { phrase: 'neepara', modelDir: '/m' } });
+		await session.startEnroll();
+		seconds = 2;
+		for (let index = 0; index < 2; index++) {
+			helpers[0].send({ type: 'mic', pcm: SILENT_100MS });
+		}
+		await flush();
+		const tooShort = await session.finishEnroll();
+		await session.startEnroll();
+		seconds = 3;
+		for (let index = 0; index < 3; index++) {
+			helpers[0].send({ type: 'mic', pcm: SILENT_100MS });
+		}
+		await flush();
+		const enrolled = await session.finishEnroll();
+		assert.deepStrictEqual({ tooShort, enrolled }, {
+			tooShort: 'tooShort',
+			enrolled: { version: 1, model: '3dspeaker campplus zh_en 16k advanced', embedding: [0.5, 0.5], segments: 3, seconds: 6, savedAt: '2026-12-20T00:00:00.000Z' },
+		});
+		await session.stop();
+	});
 });

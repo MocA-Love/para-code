@@ -99,6 +99,8 @@ export type ParadisVoiceAgentProblem =
 	| { readonly kind: 'liveNotYet' }
 	/** 声に使う ElevenLabs の API キーが無い */
 	| { readonly kind: 'noVoiceKey' }
+	/** ウェイクワードのモデルが無い・読めない */
+	| { readonly kind: 'wakeModels' }
 	/** 読み上げの声（ElevenLabs）が決まっていない */
 	| { readonly kind: 'noVoice' }
 	/** マイクと読み上げの補助プログラムが使えない・止まった */

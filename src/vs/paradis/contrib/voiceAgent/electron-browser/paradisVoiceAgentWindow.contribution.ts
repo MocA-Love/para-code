@@ -14,6 +14,7 @@ import './media/paradisVoiceAgentWindow.css';
 import '../browser/paradisVoiceAgentWindowService.js';
 import './paradisVoiceAgentVoiceService.js';
 import './paradisVoiceAgentToolsService.js';
+import './paradisVoiceAgentWakeService.js';
 import { BaseActionViewItem, IBaseActionViewItemOptions } from '../../../../base/browser/ui/actionbar/actionViewItems.js';
 import { getDefaultHoverDelegate } from '../../../../base/browser/ui/hover/hoverDelegateFactory.js';
 import { IAction } from '../../../../base/common/actions.js';
