@@ -80,6 +80,8 @@ export const PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX = 'cli-client:';
 export const PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX = 'builtin-';
 /** 組み込みの呼び元を、窓の処理の中で呼び出し元として表す印。 */
 export const PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX = `${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}`;
+/** 窓が受ける組み込みの呼び元の ID（agentBrowser/common/paradisBuiltinCaller.ts の PARADIS_BUILTIN_CALLERS と揃える）。 */
+export const PARADIS_AGENT_IDE_BUILTIN_IDS: ReadonlySet<string> = new Set([`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}voice`]);
 
 /** スキルファイルの設置を受け持つ shared process のチャネル名。 */
 export const PARADIS_AGENT_IDE_SKILLS_CHANNEL = 'paradisAgentIdeSkills';

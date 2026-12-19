@@ -58,12 +58,17 @@ function clientNote(name: string, tier: ParadisCliClientTier): string {
 }
 
 /**
- * 組み込みの呼び元（声など）に開く道具と段（agentBrowser/common/paradisBuiltinCaller.ts）。外の接続先と同じ道具に、取り返せない
- * 削除だけ `delete` の段を当てる（窓の確認を通す）。#1421 の段の表が入ったら、そちらに寄せる。
+ * 組み込みの呼び元（声など）に開く道具と段（agentBrowser/common/paradisBuiltinCaller.ts）。外の接続先の道具とは別に明示する（外の CLI に
+ * 足した道具が黙って開かないように）。取り返せない削除は `delete` の段（窓の確認を通す）。#1421 の段の表が入ったら、そちらに寄せる。
  */
-export const PARADIS_BUILTIN_CALLER_TOOLS: ReadonlyMap<string, { readonly op: string; readonly tier: ParadisBuiltinCallerTier }> = new Map(
-	[...PARADIS_CLI_CLIENT_TOOL_OPS].map(([name, entry]) => [name, { op: entry.op, tier: name === 'remove_space' ? 'delete' as const : entry.tier }]),
-);
+export const PARADIS_BUILTIN_CALLER_TOOLS: ReadonlyMap<string, { readonly op: string; readonly tier: ParadisBuiltinCallerTier }> = new Map<string, { readonly op: string; readonly tier: ParadisBuiltinCallerTier }>([
+	['list_spaces', { op: 'listSpaces', tier: 'read' }],
+	['list_terminals', { op: 'listTerminals', tier: 'read' }],
+	['read_terminal', { op: 'readTerminal', tier: 'read' }],
+	['create_space', { op: 'createSpace', tier: 'act' }],
+	['remove_space', { op: 'removeSpace', tier: 'delete' }],
+	['launch_agent', { op: 'launchAgent', tier: 'delegate' }],
+]);
 
 /** その組み込みの呼び元に見せる道具（段の上限に収まるもの）。 */
 export function paradisBuiltinCallerTools(callerId: string): readonly IParadisMcpToolDefinition[] {

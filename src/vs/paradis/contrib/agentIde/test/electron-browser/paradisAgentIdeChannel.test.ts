@@ -420,24 +420,33 @@ suite('ParadisAgentIdeChannel', () => {
 
 	test('a built-in caller asks for Touch ID only when the shared process says so, always asks the user to remove a space, and is named with the voice mark', async () => {
 		const env = setup({ touchId: 'failed' });
-		const call = (request: object, options: object) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'delegate', 'Voice Agent', options]);
-		const denied = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, { humanPressed: false, requireTouchId: true });
-		const pressed = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, { humanPressed: true, requireTouchId: false });
-		const created = await call({ op: 'createSpace', repository: REPOSITORY.id }, { humanPressed: true, requireTouchId: false });
-		const dialogsBefore = env.dialogs.length + env.commands.length;
-		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY }, { humanPressed: true, requireTouchId: false });
+		const call = (request: object, tier: string, options: object, id = 'builtin-voice') => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', [id, request, 'workspace-1', tier, 'Voice Agent', options]);
+		const unknown = await call({ op: 'listSpaces' }, 'read', {}, 'builtin-other');
+		const denied = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'delegate', { humanPressed: false, requireTouchId: true });
+		const pressed = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'delegate', { humanPressed: true, requireTouchId: false });
+		const actWithAgent = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude' }, 'act', { humanPressed: true, requireTouchId: false });
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id }, 'act', { humanPressed: true, requireTouchId: false });
+		const commandsBefore = env.commands.length;
+		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY }, 'act', { humanPressed: false, requireTouchId: false });
+		const messages = env.notifications.map(notification => String(notification.message));
 		assert.deepStrictEqual({
+			unknown: unknown.error,
 			denied: [denied.ok, denied.error?.startsWith('The user did not confirm'), env.touchIdReasons.length],
 			pressed: pressed.ok,
+			actWithAgent: actWithAgent.error,
 			created: created.ok,
-			named: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('音声エージェント')),
-			removed: [removed.ok, (removed.data as { requested?: boolean } | undefined)?.requested === true, env.dialogs.length + env.commands.length > dialogsBefore],
+			launchNamed: messages.some(message => message.includes('音声エージェント（声で確かめた）')),
+			createNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）がスペース')),
+			removed: [removed.ok, (removed.data as { requested?: boolean } | undefined)?.requested === true, env.commands.slice(commandsBefore).map(command => (command[2] as { requestedByAgent?: string } | undefined)?.requestedByAgent)],
 		}, {
+			unknown: 'Unknown built-in caller.',
 			denied: [false, true, 1],
 			pressed: true,
+			actWithAgent: 'This caller is not allowed to start agents. Create the space without agent and prompt.',
 			created: true,
-			named: true,
-			removed: [true, true, true],
+			launchNamed: true,
+			createNamed: true,
+			removed: [true, true, ['音声エージェント']],
 		});
 	});
 

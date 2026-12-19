@@ -30,7 +30,7 @@ import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
 import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
-import { IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, paradisBuiltinCallerConfirmation, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
+import { IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
 import { PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
@@ -953,6 +953,8 @@ export class ParadisAgentBrowserService extends Disposable {
 	private _cliClientRequestsInFlight = 0;
 	/** 設定 `paradis.cliExternal.enabled`（外の接続先を受けるか）。 */
 	private readonly _cliExternalEnabled: () => boolean;
+	/** 組み込みの呼び元の、窓へ送っている要求の数。 */
+	private _builtinCallsInFlight = 0;
 	/** 設定 `paradis.agentIde.elevateWithTouchId`（人だけの操作に Touch ID を重ねる）。 */
 	private readonly _elevateWithTouchId: () => boolean;
 	/** 外の接続先の登録の受付（paradisCliPairing.ts）。 */
@@ -4494,7 +4496,8 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!paradisCliClientTierAllows(client.scope.tier, entry.tier)) {
 			return { ok: false, reason: 'tier', message: `This terminal was allowed only to ${client.scope.tier === 'read' ? 'read' : 'act'}, so it cannot use ${name}.` };
 		}
-		if (entry.tier !== 'read' && !callerVerified) {
+		// 画面を返す道具は、一覧と違って中身を読めるので、ペインの外と確かめられた要求だけに通す
+		if ((entry.tier !== 'read' || name === 'read_terminal') && !callerVerified) {
 			return { ok: false, reason: 'caller-unverified', message: `Para Code could not confirm that this request comes from outside its own terminals, so it does not run ${name} for it. Run the command again; if it keeps failing, run it in a terminal inside Para Code.` };
 		}
 		if (entry.tier !== 'read' && !this._cliExternalEnabled()) {
@@ -4556,24 +4559,33 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tool.tier)) {
 			return error(`The ${caller.label} is not allowed to use ${request.name}.`);
 		}
-		const confirmation = paradisBuiltinCallerConfirmation(tool.tier, request.humanPressed === true, this._elevateWithTouchId());
-		if (confirmation === 'refuse') {
-			return error(`${request.name} needs the user to confirm it (hold the talk key and say allow, or press the button).`);
-		}
 		const parsed = paradisParseAgentIdeCall(request.name, request.arguments);
 		if (parsed.kind !== 'window' || parsed.request.op !== tool.op) {
 			return error(parsed.kind === 'error' ? parsed.error : `Para Code could not read the arguments of ${request.name}.`);
+		}
+		// create_space でエージェントを起こすときは「エージェントに頼む」の段として扱う
+		const tier: ParadisBuiltinCallerTier = parsed.request.op === 'createSpace' && (parsed.request.agent !== undefined || parsed.request.prompt !== undefined) ? 'delegate' : tool.tier;
+		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tier)) {
+			return error(`The ${caller.label} is not allowed to use ${request.name} this way.`);
+		}
+		const confirmation = paradisBuiltinCallerConfirmation(tier, request.humanPressed === true, this._elevateWithTouchId());
+		if (confirmation === 'refuse') {
+			return error(`${request.name} needs the user to confirm it (hold the talk key and say allow, or press the button).`);
+		}
+		if (this._builtinCallsInFlight >= 4) {
+			return error('Para Code is busy with other requests from this caller. Try again in a few seconds.');
 		}
 		const window = await this._cliPairingWindowOf(ctx);
 		if (!window) {
 			return error('Para Code could not reach the window of this request.');
 		}
+		this._builtinCallsInFlight++;
 		try {
 			const result = await raceTimeout(
 				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === ctx).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [
 					`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}${caller.id}`, parsed.request, window.id,
-					// 窓の段の比べ直しは外の接続先の 3 段で行う（human・delete の道具は、まだ窓に開いていない）
-					tool.tier === 'read' ? 'read' : tool.tier === 'act' ? 'act' : 'delegate',
+					// 窓の段の比べ直しは外の接続先の 3 段で行う（削除は窓が必ず確認を出すので act で足りる。human の道具は、まだ窓に開いていない）
+					tier === 'read' ? 'read' : tier === 'delegate' || tier === 'human' ? 'delegate' : 'act',
 					caller.label,
 					{ humanPressed: request.humanPressed === true, requireTouchId: confirmation === 'touchId' },
 				]),
@@ -4583,8 +4595,11 @@ export class ParadisAgentBrowserService extends Disposable {
 				return error(result?.error ?? 'Para Code did not answer in time.');
 			}
 			return { content: [{ type: 'text', text: JSON.stringify(result.data, null, 2) }] };
-		} catch {
+		} catch (err) {
+			this.logService.warn(`[ParadisBuiltinCaller] ${request.name} failed`, err);
 			return error('Para Code could not reach the window.');
+		} finally {
+			this._builtinCallsInFlight--;
 		}
 	}
 
