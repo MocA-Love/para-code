@@ -68,9 +68,13 @@ const FILES: ReadonlyMap<string, 'folder' | 'file'> = new Map([
 	['/repo', 'folder'], ['/repo/.git', 'folder'], ['/repo-worktrees/feature', 'folder'], ['/other', 'folder'],
 	['/work/tools', 'folder'], ['/work/tools/.git', 'folder'], ['/work/notes', 'folder'], ['/work/readme.txt', 'file'],
 	['/work/link-to-repo', 'folder'],
+	// create_space が返すパスと、git の一覧が持つ（リンクを解いた）パス
+	['/repo-worktrees/child', 'folder'], ['/private/repo-worktrees/child', 'folder'],
 ]);
 /** シンボリックリンク（リンク → 実体）。 */
-const LINKS: ReadonlyMap<string, string> = new Map([['/work/link-to-repo', '/repo']]);
+const LINKS: ReadonlyMap<string, string> = new Map([['/work/link-to-repo', '/repo'], ['/repo-worktrees/child', '/private/repo-worktrees/child']]);
+/** git の一覧がリンクを解いて持つ、作ったワークツリーのパス。 */
+const LISTED_NEW_WORKTREE_URI = URI.file('/private/repo-worktrees/child');
 
 interface IFakeTerminal {
 	readonly instanceId: number;
@@ -91,7 +95,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; inspection?: Partial<IParadisAgentSpaceInspection>; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean; inspection?: Partial<IParadisAgentSpaceInspection>; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -220,7 +224,8 @@ suite('ParadisAgentIdeChannel', () => {
 					if (request.repositoryId !== undefined) {
 						// worktree の作成フロー: 新しいスペースを作り、頼まれたらエージェントを起動したことにする
 						const worktree = { repositoryId: request.repositoryId, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI };
-						createdWorktrees = [worktree];
+						// 一覧は、後で git の一覧（リンクを解いたパス）に置き換わることがある
+						createdWorktrees = [options.listedThroughSymlink ? { ...worktree, uri: LISTED_NEW_WORKTREE_URI } : worktree];
 						const created = request.agentId !== 'none' ? add(20, NEW_WORKTREE_KEY) : undefined;
 						return { name: 'child', branch: 'child', worktree, ...(created ? { agent: { instanceId: created.instanceId, paneToken: created.token } } : {}) };
 					}
@@ -571,6 +576,26 @@ suite('ParadisAgentIdeChannel', () => {
 			notified: true,
 			again: 'You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.',
 			existingBranch: { passed: [{ name: 'child', force: false, branch: undefined }], note: true },
+		});
+	});
+
+	test('remove_space: the key create_space returned still works after the list resolved the folder through a symlink', async () => {
+		const env = setup({ listedThroughSymlink: true });
+		const created = await env.channel.run(env.caller.token, { op: 'createSpace', prompt: 'fix it', agent: 'claude' });
+		assert.ok(created.ok);
+		const { space, agent_terminal: agentTerminal } = created.data as { space: string; agent_terminal: string };
+		const listed = await env.channel.run(env.caller.token, { op: 'listSpaces' });
+		const removed = await env.channel.run(env.caller.token, { op: 'removeSpace', space });
+		assert.deepStrictEqual({
+			returned: space,
+			createdByYou: listed.ok ? (listed.data as { spaces: { space: string; created_by_you?: boolean }[] }).spaces.filter(entry => entry.created_by_you).map(entry => entry.space) : listed.error,
+			removed: removed.ok ? removed.data : removed.error,
+			agentTerminalClosed: env.live().every(terminal => terminal.token !== 'token-20'),
+		}, {
+			returned: NEW_WORKTREE_KEY,
+			createdByYou: [`worktree:${LISTED_NEW_WORKTREE_URI.toString()}`],
+			removed: { space: `worktree:${LISTED_NEW_WORKTREE_URI.toString()}`, removed: true, discarded_changes: false, closed_terminals: [agentTerminal], deleted_branch: null },
+			agentTerminalClosed: true,
 		});
 	});
 

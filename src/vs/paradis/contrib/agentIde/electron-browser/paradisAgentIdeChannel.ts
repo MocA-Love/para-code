@@ -105,6 +105,8 @@ import { IParadisProcessSnapshotRestriction, paradisProcessSnapshotToMarkdown } 
 import { IParadisProcessSnapshotService } from '../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
 import { paradisInspectAgentSpace, paradisRemoveAgentSpace } from './paradisAgentIdeRemoveSpace.js';
 
+/** ワークツリーのスペースのキーの頭（`paradisWorktreeStateKey`）。 */
+const WORKTREE_KEY_PREFIX = 'worktree:';
 /** 台帳の保存先（ワークスペースの保存領域）。中身はターミナル ID とスペースのキーだけで、トークンは入れない。 */
 const LEDGER_STORAGE_KEY = 'paradis.agentIde.ledger';
 /** 台帳に残す呼び出し元の数・子の数の上限（古いものから捨てる）。 */
@@ -200,6 +202,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	private readonly _createSequencer = new Sequencer();
 	/** フォルダの登録は「一覧に無いか」を見てから足すので、重なると同じフォルダを二度足す。1本ずつ流す。 */
 	private readonly _addRepositorySequencer = new Sequencer();
+	/**
+	 * 台帳のスペースのキーの別名（一覧のキー → 作ったときのキー）。一覧（git worktree list）はシンボリックリンクを解いた
+	 * パスで持ち直すことがある（macOS の /tmp、リンクで開いたリポジトリ）ので、作ったときのキーと後の一覧のキーがずれる。
+	 */
+	private readonly _spaceAliases = new Map<string, Set<string>>();
 	/** 利用者に確認を出している削除の依頼（同時に1件まで）。 */
 	private _pendingRemoval = false;
 	/** 「スペース」の一覧のセクションの道具。 */
@@ -297,6 +304,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	}
 
 	async run(callerToken: string, request: ParadisAgentIdeRequest): Promise<ParadisAgentIdeResult> {
+		await this._reconcileLedgerSpaces();
 		switch (request.op) {
 			case 'listSpaces': return this._listSpaces(callerToken);
 			case 'getProcessSnapshot': return this._getProcessSnapshot(callerToken, request.format);
@@ -393,6 +401,60 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		for (const id of stringArray(stored?.children)) {
 			this._children.add(id);
 		}
+	}
+
+	/**
+	 * 台帳のうち一覧に無いワークツリーのキーを、同じフォルダ（シンボリックリンクを解いて比べる）の一覧のキーへ付け替える。
+	 * 作ったときのキーは別名として覚え、そのスペースのターミナル（作ったときのキーで記録される）を探すのに使う。
+	 */
+	private async _reconcileLedgerSpaces(): Promise<void> {
+		const listed = new Set(this._spaces().map(entry => entry.space));
+		const stray = new Set([...this._ledgers.values()].flatMap(ledger => [...ledger.spaces]).filter(space => !listed.has(space) && space.startsWith(WORKTREE_KEY_PREFIX)));
+		if (stray.size === 0) {
+			return;
+		}
+		let changed = false;
+		for (const key of stray) {
+			const canonical = (await this._findSpaceOfFolder(URI.parse(key.slice(WORKTREE_KEY_PREFIX.length))))?.space;
+			if (canonical === undefined || canonical === key) {
+				continue;
+			}
+			let aliases = this._spaceAliases.get(canonical);
+			if (!aliases) {
+				aliases = new Set();
+				this._spaceAliases.set(canonical, aliases);
+			}
+			aliases.add(key);
+			for (const ledger of this._ledgers.values()) {
+				if (ledger.spaces.delete(key)) {
+					ledger.spaces.add(canonical);
+					const info = ledger.spaceInfo.get(key);
+					ledger.spaceInfo.delete(key);
+					if (info) {
+						ledger.spaceInfo.set(canonical, info);
+					}
+					changed = true;
+				}
+			}
+		}
+		if (changed) {
+			this._saveLedger();
+		}
+	}
+
+	/** 別名（作ったときのキー）なら一覧のキー、それ以外はそのまま。 */
+	private _canonicalSpace(space: string): string {
+		for (const [canonical, aliases] of this._spaceAliases) {
+			if (aliases.has(space)) {
+				return canonical;
+			}
+		}
+		return space;
+	}
+
+	/** スペースのキーと、その別名（作ったときのキー）。 */
+	private _spaceKeys(space: string): ReadonlySet<string> {
+		return new Set([space, ...(this._spaceAliases.get(space) ?? [])]);
 	}
 
 	private _saveLedger(): void {
@@ -552,7 +614,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			return undefined;
 		}
 		const ledger = this._createdBy(callerToken);
-		if (ledger && (ledger.terminals.has(target.id) || (target.space !== undefined && ledger.spaces.has(target.space)))) {
+		if (ledger && (ledger.terminals.has(target.id) || (target.space !== undefined && ledger.spaces.has(this._canonicalSpace(target.space))))) {
 			return undefined;
 		}
 		if (this._readWindowWide()) {
@@ -578,7 +640,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			return 'That is your own terminal. Agents cannot send input to themselves.';
 		}
 		const ledger = this._createdBy(callerToken);
-		if (ledger && (ledger.terminals.has(target.id) || (target.space !== undefined && ledger.spaces.has(target.space)))) {
+		if (ledger && (ledger.terminals.has(target.id) || (target.space !== undefined && ledger.spaces.has(this._canonicalSpace(target.space))))) {
 			return undefined;
 		}
 		if (this._windowScope()) {
@@ -614,7 +676,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!caller) {
 			return fail(CALLER_UNKNOWN);
 		}
-		const key = space ?? caller.space;
+		const given = space ?? caller.space;
+		// create_space が返したキーが、後で一覧のキー（シンボリックリンクを解いたパス）に変わっていても引けるようにする
+		const key = given !== undefined ? this._canonicalSpace(given) : undefined;
 		if (key === undefined) {
 			return fail('Para Code cannot tell which space your terminal belongs to. Pass "space" explicitly (from list_spaces).');
 		}
@@ -622,7 +686,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!entry) {
 			return fail(UNKNOWN_SPACE(key));
 		}
-		if (key !== caller.space && !this._windowScope() && !this._createdBy(callerToken)?.spaces.has(key)) {
+		if (key !== (caller.space !== undefined ? this._canonicalSpace(caller.space) : undefined) && !this._windowScope() && !this._createdBy(callerToken)?.spaces.has(key)) {
 			return fail('That space is not yours. Agents can only open terminals in their own space and in spaces they created themselves (the user can widen this to the whole window in Para Code settings).');
 		}
 		return { ok: true, value: entry };
@@ -708,7 +772,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const windowWide = this._readWindowWide();
 		const restriction: IParadisProcessSnapshotRestriction = {
 			readableShellPids,
-			canReadSpace: space => space !== undefined && (windowWide || space.key === caller?.space || created?.spaces.has(space.key) === true),
+			canReadSpace: space => space !== undefined && (windowWide || space.key === caller?.space || created?.spaces.has(this._canonicalSpace(space.key)) === true),
 		};
 		const snapshot = await this.processSnapshotService.capture(restriction);
 		return format === 'json'
@@ -1249,27 +1313,30 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			return this._staleSpaces.requestRemoval(stale, this._describeCaller(callerToken), scope, this._pendingRemoval);
 		}
 		const ledger = this._createdBy(callerToken);
-		if (!ledger?.spaces.has(space)) {
+		// 作ったときのキー（create_space の返り値）で頼まれても、一覧のキーへ付け替え済みなら引けるようにする
+		const canonical = this._canonicalSpace(space);
+		if (!ledger?.spaces.has(canonical)) {
 			return fail('You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.');
 		}
-		const entry = this._spaces().find(candidate => candidate.space === space);
+		const entry = this._spaces().find(candidate => candidate.space === canonical);
 		const worktree = entry?.worktree;
 		const repository = worktree !== undefined ? this.workspaceSwitchService.repositories.find(candidate => candidate.id === worktree.repositoryId) : undefined;
 		if (!worktree || !repository) {
 			return fail(UNKNOWN_SPACE(space));
 		}
-		const decision = await this._removalDecision(callerToken, ledger, space, repository, worktree, request.force === true);
+		const decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, request.force === true);
 		switch (decision.kind) {
 			case 'refuse': return fail(decision.error);
-			case 'ask': return this._askUserToRemove(callerToken, space, worktree, decision.reason);
+			case 'ask': return this._askUserToRemove(callerToken, canonical, worktree, decision.reason);
 		}
 		// 確認なしで消す。先に、呼び出し元が作ったそのスペースのターミナルを閉じる（エディタのターミナルが生きていると、
 		// 片付けの準備が「終了してよいか」の確認を出す）
-		const own = this._terminals().filter(terminal => terminal.space === space);
+		const keys = this._spaceKeys(canonical);
+		const own = this._terminals().filter(terminal => terminal.space !== undefined && keys.has(terminal.space));
 		for (const terminal of own) {
 			await this._disposeTerminal(terminal);
 		}
-		const info = ledger.spaceInfo.get(space);
+		const info = ledger.spaceInfo.get(canonical);
 		const branch = request.deleteBranch === true ? info?.newBranch : undefined;
 		const removal = await this.instantiationService.invokeFunction(paradisRemoveAgentSpace, repository, worktree, decision.force, branch);
 		switch (removal.kind) {
@@ -1280,8 +1347,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			case 'failed':
 				return fail(`Para Code could not remove the worktree, so the space is still there${own.length > 0 ? ' (the terminals you created in it were closed)' : ''}: ${removal.error}`);
 		}
-		ledger.spaces.delete(space);
-		ledger.spaceInfo.delete(space);
+		ledger.spaces.delete(canonical);
+		ledger.spaceInfo.delete(canonical);
+		this._spaceAliases.delete(canonical);
 		this._saveLedger();
 		this._notifyCreated(removal.deletedBranch !== undefined
 			// allow-any-unicode-next-line
@@ -1298,7 +1366,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		return {
 			ok: true,
 			data: {
-				space,
+				space: canonical,
 				removed: true,
 				discarded_changes: decision.force,
 				closed_terminals: own.map(terminal => terminal.id),
@@ -1323,10 +1391,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (worktree.missing === true) {
 			return { kind: 'ask', reason: 'its folder is missing' };
 		}
-		if (this.workspaceSwitchService.activeStateKey === space) {
+		const keys = this._spaceKeys(space);
+		if (keys.has(this.workspaceSwitchService.activeStateKey ?? '')) {
 			return { kind: 'ask', reason: 'the user is looking at it' };
 		}
-		const terminals = this._terminals().filter(terminal => terminal.space === space);
+		const terminals = this._terminals().filter(terminal => terminal.space !== undefined && keys.has(terminal.space));
 		if (terminals.some(terminal => terminal.token === callerToken)) {
 			return { kind: 'ask', reason: 'your own terminal runs in it' };
 		}
