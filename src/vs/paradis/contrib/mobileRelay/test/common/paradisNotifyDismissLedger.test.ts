@@ -196,6 +196,9 @@ suite('ParadisNotifyDismissLedger (W2-27)', () => {
 				paradisNotifyAnswerFromHook('UserPromptSubmit', undefined, { sessionId: 'sess-1', payload: { agent_id: 'a1234567890abcdef0', prompt: 'next' } }),
 				paradisNotifyAnswerFromHook('SessionEnd', undefined, { sessionId: 'sess-1' }),
 				paradisNotifyAnswerFromHook('SubagentStop', undefined, { ownerUnverified: true, payload: { agent_id: 'a1234567890abcdef0' } }),
+				// PC が見たペインの終了は全部を片付ける。エージェントが hook の HTTP で送った TerminalExit では片付けない
+				paradisNotifyAnswerFromHook('TerminalExit', undefined, { processGone: true }),
+				paradisNotifyAnswerFromHook('TerminalExit', undefined),
 			],
 			interactionId: [paradisNotifyInteractionId(bytes({ kind: 'agent-question', interactionId: 'tool-1' })), paradisNotifyInteractionId(bytes({ kind: 'agent-done' })), paradisNotifyInteractionId(new Uint8Array([0xff]))],
 			sync: [paradisDecodeNotifyDismissSync(bytes({ t: 'dismiss-sync', ledger: 'ledger-0001', after: 4 })), paradisDecodeNotifyDismissSync(bytes({ t: 'dismiss-sync', ledger: 'bad id', after: -1 })), paradisDecodeNotifyDismissSync(bytes({ t: 'dismiss', id: 'x' }))],
@@ -209,6 +212,8 @@ suite('ParadisNotifyDismissLedger (W2-27)', () => {
 				undefined,
 				undefined,
 				{ interactionId: undefined, origin: { sessionId: 'sess-1' }, wholeSession: true },
+				undefined,
+				{ interactionId: undefined, wholeSession: true },
 				undefined,
 			],
 			interactionId: ['tool-1', undefined, undefined],

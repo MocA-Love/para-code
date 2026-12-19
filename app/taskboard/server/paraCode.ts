@@ -46,6 +46,7 @@ export type ParaCodeRelayEvent =
 export type ParaCodeBridgeEvent =
 	| { type: 'status'; terminal: string; launchId?: string; status: ParaCodeTerminalStatus; question?: IBridgeQuestion }
 	| { type: 'tool'; terminal: string; name: string; detail?: string }
+	| { type: 'prompt'; terminal: string }
 	| { type: 'output'; terminal: string; lines: readonly string[] }
 	| { type: 'report'; terminal: string; replyId: string; tool: 'complete_step' | 'ask_human'; args: Record<string, unknown> };
 
@@ -888,6 +889,16 @@ export class ParaCodeAgents implements ITaskBoardAgentPort {
 			case 'output':
 				engine.reportOutput(link.taskId, event.lines.slice(-80));
 				return;
+			case 'prompt': {
+				// 人がターミナルでエージェントへ発言した（UserPromptSubmit）。board_ask_human の質問に、ボードではなくターミナルで
+				// 答えたので、ボードに出したままにしない。エージェントが自分で動き出しただけ（バックグラウンドの完了など）では閉じない。
+				// この hook を出さないエージェントでは届かないので、質問は残る（消すより残すほうが安全）
+				const task = engine.getTask(link.taskId);
+				if (task && task.attempt === link.attempt && link.sentAttempt === link.attempt && task.status === 'question' && task.question?.origin === 'agent') {
+					engine.reportQuestionAnsweredElsewhere(task.id, link.attempt, task.question.id, true);
+				}
+				return;
+			}
 			case 'status':
 				this.onStatus(link, event.status, event.question);
 				return;

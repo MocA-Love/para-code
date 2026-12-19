@@ -69,6 +69,11 @@ export interface IParadisAgentHookEvent {
 	 * エージェント自身が送れるので、ペインが生きていても届く）。Bot の制限のように、外すと危ない印はこれが付いたときだけ外す。
 	 */
 	readonly observedExit?: true;
+	/**
+	 * {@link observedExit} のうち、窓を閉じる・アプリを終える途中ではない終了（ペインのプロセスが本当に終わった）。窓を閉じても
+	 * pty の常駐側でプロセスが生き続けることがあるので、まだ答えを待っている許可・質問の通知を片付けるのはこれが付いたときだけ。
+	 */
+	readonly processGone?: true;
 	/** 受信時刻（epoch ms）。 */
 	readonly at: number;
 }

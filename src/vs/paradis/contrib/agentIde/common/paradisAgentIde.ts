@@ -68,7 +68,7 @@ export const PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING = 'paradis.agentI
  * （英語に訳した名前を案内すると、利用者が画面で見つけられない）。
  */
 // allow-any-unicode-next-line
-export const PARADIS_AGENT_IDE_SETTINGS_PATH = 'Para Code gear menu > "設定 (Para Code)" > section "エージェントの操作"';
+export const PARADIS_AGENT_IDE_SETTINGS_PATH = 'Para Code gear menu > "設定 (Para Code)" > section "エージェントに許すこと"';
 // allow-any-unicode-next-line
 const ALLOW_ACTIONS_LABEL = `${PARADIS_AGENT_IDE_SETTINGS_PATH} > "エージェントがターミナルとスペースを操作できるようにする" (setting id ${PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING})`;
 // allow-any-unicode-next-line
