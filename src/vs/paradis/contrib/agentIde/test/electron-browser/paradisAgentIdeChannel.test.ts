@@ -669,6 +669,27 @@ suite('ParadisAgentIdeChannel', () => {
 		});
 	});
 
+	test('a built-in caller reads only the open space unless reading other spaces is on, and says which setting', async () => {
+		const read = async (readOtherSpaces: boolean) => {
+			const env = setup({ readOtherSpaces });
+			const here = env.add(4, REPOSITORY.id);
+			const elsewhere = env.add(6, WORKTREE_KEY);
+			const call = (request: object) => env.channel.call<{ ok: boolean; data?: { terminals?: { id: string }[]; not_listed?: string }; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'read', 'Voice Agent', {}]);
+			const list = await call({ op: 'listTerminals' });
+			const ids = (list.data?.terminals ?? []).map(terminal => terminal.id);
+			return {
+				here: ids.includes(id(here)),
+				elsewhere: ids.includes(id(elsewhere)),
+				note: list.data?.not_listed?.includes('paradis.agentIde.readOtherSpaces') ?? false,
+				readElsewhere: (await call({ op: 'readTerminal', terminal: id(elsewhere), scrollbackLines: 0 })).error?.includes('paradis.agentIde.readOtherSpaces') ?? 'ok',
+			};
+		};
+		assert.deepStrictEqual({ narrow: await read(false), wide: await read(true) }, {
+			narrow: { here: true, elsewhere: false, note: true, readElsewhere: true },
+			wide: { here: true, elsewhere: true, note: false, readElsewhere: 'ok' },
+		});
+	});
+
 	test('multi-line text is only pasted into an agent in the foreground', async () => {
 		const { channel, caller, sameSpace } = setup();
 		sameSpace.executing = 'bash';

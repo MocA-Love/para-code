@@ -131,6 +131,9 @@ export const PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE = `Para Code does not al
 export const PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE = `That terminal runs a plain shell (no agent CLI such as Claude Code, Codex, OpenCode or Antigravity CLI in the foreground), and running shell commands there would bypass your own sandbox and permission settings, so Para Code does not press Enter in it. Only the user can allow it: ${ALLOW_SHELL_LABEL}. Run the command with your own shell tool instead.`;
 export const PARADIS_AGENT_IDE_OUT_OF_READ_SCOPE_MESSAGE = `That terminal is in a different space from yours, and Para Code only lets agents read terminals in their own space and terminals they created. Only the user can widen this: ${READ_OTHER_SPACES_LABEL}.`;
 
+/** 組み込みの呼び元（声など）が、今開いているスペースの外のターミナルを読もうとしたときの文（理由の設定の名前を入れる）。 */
+export const PARADIS_AGENT_IDE_BUILTIN_OUT_OF_READ_SCOPE_MESSAGE = `That terminal is not in the space open in this window, and reading other spaces is turned off. Only the user can turn it on: ${READ_OTHER_SPACES_LABEL}.`;
+
 export type ParadisAgentIdeActionScope = 'space' | 'window';
 
 /** 設定値を読み違えない形に直す。知らない値は狭い方（`space`）に倒す。 */

@@ -107,6 +107,7 @@ import {
 	PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_IDS,
+	PARADIS_AGENT_IDE_BUILTIN_OUT_OF_READ_SCOPE_MESSAGE,
 	PARADIS_AGENT_IDE_BUILTIN_WRITE_OPS,
 	PARADIS_AGENT_IDE_CLIENT_METHOD,
 	PARADIS_AGENT_IDE_CLIENT_OPS,
@@ -710,10 +711,19 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		return paradisTerminalRunsAgentCli(terminal.instance);
 	}
 
+	/** 外の接続先（`para auth login` の端末）か。組み込みの呼び元は含めない（読む範囲が設定に従う）。 */
+	private _isOutsideClient(callerToken: string): boolean {
+		return callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX) && !callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX);
+	}
+
 	/** 自分自身・自分が作ったもの・自分のスペースのもの（設定でウィンドウ全体）だけ読める。 */
 	private _checkReadable(callerToken: string, target: IResolvedTerminal): string | undefined {
 		if (target.token === callerToken) {
 			return undefined;
+		}
+		// 組み込みの呼び元にはペインが無い。「自分のスペース」は今ウィンドウで開いているスペースと読む（設定で窓全体）
+		if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
+			return this._readWindowWide() || (target.space !== undefined && target.space === this.workspaceSwitchService.activeStateKey) ? undefined : PARADIS_AGENT_IDE_BUILTIN_OUT_OF_READ_SCOPE_MESSAGE;
 		}
 		// 外の接続先の読み取りは、一覧（{@link _listTerminals}）と画面（{@link _readTerminal}）が自分で窓のすべてを扱う。ほかには通さない
 		if (callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
@@ -996,7 +1006,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const actionsAllowed = this._setting(PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING);
 		const all = this._terminals().filter(terminal => space === undefined || terminal.space === space);
 		// 外の接続先は、登録で許した範囲（今は窓のすべて）を一覧できる
-		const readable = callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX) ? all : all.filter(terminal => this._checkReadable(callerToken, terminal) === undefined);
+		const readable = this._isOutsideClient(callerToken) ? all : all.filter(terminal => this._checkReadable(callerToken, terminal) === undefined);
 		const terminals = readable.map(terminal => {
 			const status = this._status(terminal);
 			const canSend = actionsAllowed && !paradisAgentIdeNeedsHuman(status) && this._checkWritable(callerToken, terminal) === undefined;
@@ -1018,7 +1028,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			ok: true,
 			data: {
 				terminals,
-				...(hidden > 0 ? { not_listed: `${hidden} terminal(s) in other spaces are not shown: agents can only read their own space unless the user allows more.` } : {}),
+				...(hidden > 0 ? { not_listed: callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) ? `${hidden} terminal(s) in other spaces are not shown. ${PARADIS_AGENT_IDE_BUILTIN_OUT_OF_READ_SCOPE_MESSAGE}` : `${hidden} terminal(s) in other spaces are not shown: agents can only read their own space unless the user allows more.` } : {}),
 			},
 		};
 	}
@@ -1051,7 +1061,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 
 	private _readTerminal(callerToken: string, id: string, scrollbackLines: number): ParadisAgentIdeResult {
 		// 外の呼び元は、許した窓のどのターミナルでも読める（範囲 window。_checkReadable は一覧と同じく素通しにしない）
-		const client = callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX);
+		const client = this._isOutsideClient(callerToken);
 		const found = client ? this._findTerminal(id) : undefined;
 		const resolved: { readonly ok: true; readonly value: IResolvedTerminal } | Failure = client
 			? (found ? { ok: true, value: found } : fail(UNKNOWN_TERMINAL(id)))
