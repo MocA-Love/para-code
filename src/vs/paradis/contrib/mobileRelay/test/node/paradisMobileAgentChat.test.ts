@@ -2645,8 +2645,9 @@ suite('ParadisMobileAgentChat', () => {
 					await writeStateDatabase(codexHome, [row(outsideId, startedAt - 60_000, startedAt + 5_000)]);
 					chat.onCliCommandDetected('pane-empty', 'codex', 'new', workspace);
 					const generation = access.cliDiscoveryGenerations.get('pane-empty') ?? 0;
-					// 5 秒ごとの照合と同じ形（会話の無いペインは、起動の種類の鮮度で見る）
+					// 5 秒ごとの照合と同じ形（会話の無いペインは、起動の種類の鮮度で見る）。常駐スキャンも、CLI を見たペインは埋めない
 					await access.discoverAndNotify('pane-empty', 'codex', 'new', workspace, startedAt - 15_000, generation);
+					await access.scanPanesForUnclaimedSessions();
 					const emptyAfterOutside = access.paneSessions.get('pane-empty')?.sessionId;
 					await writeStateDatabase(codexHome, [row(outsideId, startedAt - 60_000, startedAt + 5_000), row(ownId, startedAt + 1_000, startedAt + 1_000)]);
 					await access.discoverAndNotify('pane-empty', 'codex', 'new', workspace, startedAt - 15_000, generation);

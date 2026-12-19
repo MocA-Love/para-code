@@ -5178,7 +5178,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, minMtime, generation, requestedSessionId, undefined, undefined, undefined, 'command'));
 		}
 		// 照合は、会話がまだ決まっていないペインを埋める。結ばれた会話を推測で置き換えるのは、今の会話から `/fork` した
-		// 分岐先だけ（canGuessReplaceSession）。同じフォルダの別の会話が動いたことは、TUI の /resume なのか Para Code の
+		// 分岐先と WSL のペインだけ（canGuessReplaceSession）。同じフォルダの別の会話が動いたことは、TUI の /resume なのか Para Code の
 		// 外のターミナルの Codex・Claude なのかをファイルからは見分けられない。外の会話へ乗り換えるよりは、TUI の
 		// /resume を次の発言の hook まで待つ（hook の届かないペインでは CLI を打ち直すまで待つ）ほうを選ぶ。
 		// `/fork` の分岐先は、sessionKind: "bg" と hook の控え（daemon の会話・ほかのペインの会話・子エージェント）の
@@ -10372,7 +10372,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 何もしないほうがよい（そのぶん、同じ場所で2枚目を開いている間は検知されない）。
 		const tokensByCwd = new Map<string, { readonly token: string; readonly cwd: string }[]>();
 		for (const [token, cwd] of this.tokenToCwd) {
-			if (!this.isLiveToken(token) || this.paneSessions.has(token)) {
+			// CLI を打ったのを見たペインは、その CLI の照合が起動の種類の鮮度で埋める。ここで更新時刻だけで埋めると、
+			// ペインの Codex が最初の発言まで rollout を作らない間に、同じフォルダで動いている外の会話を結ぶ
+			if (!this.isLiveToken(token) || this.paneSessions.has(token) || this.cliReconciliationTimers.has(token)) {
 				continue;
 			}
 			// 接続先で動いているペインの作業フォルダは向こうの綴り。手元に同じ綴りがあると
@@ -10634,14 +10636,21 @@ export class ParadisMobileAgentChat extends Disposable {
 	 *   ただし、打ったエージェントの hook がこのペインに届いているなら、新しい会話の hook を待つ。id の無い再開
 	 *   （`codex resume` の一覧・`claude --continue`）は、コマンドより前に作られた会話だけ（再開する会話は前からある）
 	 * - Codex の分岐先で、元（forked_from_id）がペインの今の会話（TUI の `/fork`）
-	 * hook（所有者の判定つき）と、コマンドに書かれた会話の id は、この関門を通らない。hook の届かないペイン（WSL・
-	 * hook を信頼していない CLI）の TUI 内の切り替えは、CLI を打ち直すまで追わない。
+	 * - hook が原理的に届かないペイン（WSL）。作業フォルダが唯一の手がかりなので、これまでどおり推測で追う
+	 * hook（所有者の判定つき）と、コマンドに書かれた会話の id は、この関門を通らない。そのほかの hook の届かないペイン
+	 * （hook を信頼していない CLI）の TUI 内の切り替えは、CLI を打ち直すまで追わない。
 	 */
 	private async canGuessReplaceSession(token: string, previous: IPaneSessionInfo, discovered: { readonly agent: ParadisAgentKind; readonly transcriptPath: string; readonly createdAt?: number }, trigger: 'command' | 'guess'): Promise<boolean> {
 		const replaceable = this.cliReplaceableTranscripts.get(token);
 		if (trigger === 'command' && replaceable?.transcriptPath === previous.transcriptPath
 			&& this.hookReachedTokens.get(token)?.has(discovered.agent) !== true) {
 			return replaceable.mode !== 'resume' || (discovered.createdAt !== undefined && discovered.createdAt < replaceable.commandAt);
+		}
+		// WSL のペインには hook が原理的に届かないので、作業フォルダが唯一の手がかり。ここだけはこれまでどおり推測で追う
+		// （/clear・/resume のたびに止まるほうが害が大きい。外のターミナルの会話との取り違えは残る）
+		const cwd = this.tokenToCwd.get(token);
+		if (cwd !== undefined && paradisResolveAgentHomes(cwd).wsl !== undefined) {
+			return true;
 		}
 		if (discovered.agent === 'codex' && previous.agent === 'codex' && previous.sessionId !== undefined) {
 			const forkedFromId = await paradisCodexForkedFromId(discovered.transcriptPath);
