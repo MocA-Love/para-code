@@ -4556,7 +4556,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			rename: async () => undefined,
 		});
 		const keys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>();
-		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' = 'read') => {
+		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' | 'delegate' = 'read') => {
 			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 			keys.set(id, privateKey);
 			await ledger.add({
@@ -4569,6 +4569,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await register('1123456789abcdef', undefined);
 		await register('2123456789abcdef', { id: 'ws-gone', name: 'old' });
 		await register('3123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'act');
+		await register('4123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate');
 		Reflect.set(fixture.service, '_cliClients', ledger);
 		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
 		Reflect.set(fixture.service, '_cliExternalEnabled', () => true);
@@ -4617,6 +4618,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const actorTools = await send('3123456789abcdef', 'tools/list');
 		const actorCreates = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', branch: 'feature/x' } });
 		const actorBadArgs = await send('3123456789abcdef', 'tools/call', { name: 'remove_space', arguments: {} });
+		const actorLaunches = await send('3123456789abcdef', 'tools/call', { name: 'launch_agent', arguments: { agent: 'claude', space: 's1' } });
+		const actorCreatesAgent = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', agent: 'claude' } });
+		const delegateTools = await send('4123456789abcdef', 'tools/list');
+		const delegateLaunches = await send('4123456789abcdef', 'tools/call', { name: 'launch_agent', arguments: { agent: 'claude', space: 's1' } });
 		insidePane = undefined;
 		const actorUnverified = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
 		const readerUnverified = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces' });
@@ -4632,6 +4637,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 			actorTools: actorTools.result?.tools?.map(tool => tool.name),
 			actorCreates: actorCreates.result?.isError === true ? actorCreates.result.content?.[0]?.text : 'ok',
 			actorBadArgs: actorBadArgs.result?.isError,
+			actorLaunches: actorLaunches.result?.content?.[0]?.text.startsWith('This terminal was allowed only to act'),
+			actorCreatesAgent: actorCreatesAgent.result?.content?.[0]?.text.startsWith('This terminal was not allowed to start agents'),
+			delegateTools: delegateTools.result?.tools?.map(tool => tool.name),
+			delegateLaunches: delegateLaunches.result?.isError === true ? delegateLaunches.result.content?.[0]?.text : 'ok',
 			actorUnverified: actorUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
 			readerUnverified: readerUnverified.result?.isError === true ? 'refused' : 'ok',
 		}, {
@@ -4641,6 +4650,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			windowCalls: [
 				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
 				'window:2:runForClient:["3123456789abcdef",{"op":"createSpace","repository":"r1","branch":"feature/x","runSetup":false},"ws-b","act","Warp"]',
+				'window:2:runForClient:["4123456789abcdef",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-b","delegate","Warp"]',
 				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
 			],
 			action: [true, true],
@@ -4650,6 +4660,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 			actorTools: ['list_spaces', 'list_terminals', 'create_space', 'remove_space'],
 			actorCreates: 'ok',
 			actorBadArgs: true,
+			actorLaunches: true,
+			actorCreatesAgent: true,
+			delegateTools: ['list_spaces', 'list_terminals', 'launch_agent', 'create_space', 'remove_space'],
+			delegateLaunches: 'ok',
 			actorUnverified: true,
 			readerUnverified: 'ok',
 		});

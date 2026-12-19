@@ -351,7 +351,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY });
 		assert.deepStrictEqual({
 			readOnly: [readOnly.ok, readOnly.error?.startsWith('Outside terminals cannot run createSpace')],
-			withAgent: [withAgent.ok, withAgent.error?.startsWith('Outside terminals cannot start an agent')],
+			withAgent: [withAgent.ok, withAgent.error?.startsWith('This terminal was not allowed to start agents')],
 			withSetup: withSetup.ok,
 			noRepository: [noRepository.ok, noRepository.error?.startsWith('Pass "repository"')],
 			created: created.ok ? (created.data as { space: string }).space : created.error,
@@ -371,6 +371,31 @@ suite('ParadisAgentIdeChannel', () => {
 			forced: [false, true],
 			others: false,
 			removed: true,
+		});
+	});
+
+	test('an outside terminal allowed to delegate launches an agent in a named space of its window and creates a space with an agent, while an act terminal cannot', async () => {
+		const env = setup();
+		const call = (request: object, tier: string) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, 'Warp']);
+		const actLaunch = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'act');
+		const noSpace = await call({ op: 'launchAgent', agent: 'claude' }, 'delegate');
+		const launched = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY, prompt: 'fix it' }, 'delegate');
+		const actCreate = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude', prompt: 'x' }, 'act');
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude', prompt: 'x' }, 'delegate');
+		assert.deepStrictEqual({
+			actLaunch: [actLaunch.ok, actLaunch.error?.startsWith('Outside terminals cannot run launchAgent')],
+			noSpace: [noSpace.ok, noSpace.error?.startsWith('Pass "space"')],
+			launched: launched.ok ? (launched.data as { space: string }).space : launched.error,
+			actCreate: [actCreate.ok, actCreate.error?.startsWith('This terminal was not allowed to start agents')],
+			created: created.ok ? typeof (created.data as { agent_terminal?: string }).agent_terminal : created.error,
+			notified: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('Warp')),
+		}, {
+			actLaunch: [false, true],
+			noSpace: [false, true],
+			launched: WORKTREE_KEY,
+			actCreate: [false, true],
+			created: 'string',
+			notified: true,
 		});
 	});
 

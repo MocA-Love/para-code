@@ -8,7 +8,8 @@
 
 // Para Code の外の接続先（`para auth login` で登録した端末）に開く道具の一覧。設計は mock/cli-external/cli-external-design.html
 // の 3 章（T1 読む・T2a 操作・T2b エージェントに頼む・T3 人だけ）。既定は断り、ここに載せた道具だけを許した窓へ届ける。
-// 今は T1 の一覧 2 つと、T2a のスペースの作成・削除（エージェントの起動・setup・変更ごとの削除は除く）。
+// 今は T1 の一覧 2 つ、T2a のスペースの作成・削除（setup・変更ごとの削除は除く）、T2b のエージェントの起動（`launch_agent` と
+// `create_space` の agent・prompt）。
 
 import { IParadisCliClientRecord, ParadisCliClientTier } from '../common/paradisCliClientProtocol.js';
 import { ParadisCliGroup } from '../common/paradisCliCatalog.js';
@@ -21,6 +22,7 @@ export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: str
 	['list_terminals', { op: 'listTerminals', group: 'terminal', tier: 'read' }],
 	['create_space', { op: 'createSpace', group: 'ide', tier: 'act' }],
 	['remove_space', { op: 'removeSpace', group: 'ide', tier: 'act' }],
+	['launch_agent', { op: 'launchAgent', group: 'ide', tier: 'delegate' }],
 ]);
 
 const TIER_RANK: Readonly<Record<ParadisCliClientTier, number>> = { read: 0, act: 1, delegate: 2 };
@@ -37,5 +39,18 @@ export function paradisCliClientTools(client: IParadisCliClientRecord): readonly
 			const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name);
 			return entry !== undefined && paradisCliClientTierAllows(client.scope.tier, entry.tier);
 		})
-		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.${PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name)?.tier === 'act' ? ' Starting an agent, setup scripts and force are not available; pass repository to create_space.' : ''})` }));
+		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.${clientNote(tool.name, client.scope.tier)})` }));
+}
+
+function clientNote(name: string, tier: ParadisCliClientTier): string {
+	switch (name) {
+		case 'create_space':
+			return ` Pass repository. Setup scripts are not available.${tier === 'delegate' ? '' : ' Starting an agent (agent, prompt) needs a terminal allowed to delegate to agents.'}`;
+		case 'remove_space':
+			return ' force is not available.';
+		case 'launch_agent':
+			return ' Pass space. The agent runs with the user\'s default permission mode.';
+		default:
+			return '';
+	}
 }

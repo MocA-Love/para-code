@@ -54,15 +54,25 @@ export const PARADIS_AGENT_IDE_METHOD = 'run';
  */
 export const PARADIS_AGENT_IDE_CLIENT_METHOD = 'runForClient';
 /**
- * 外の接続先に許す窓の要求と、要る段（`read` 読むだけ・`act` Para Code の中で完結する操作）。shared process でも段を比べて
- * から送るが、窓の側でも比べる。
+ * 外の接続先に許す窓の要求と、要る段（`read` 読むだけ・`act` Para Code の中で完結する操作・`delegate` エージェントに頼む）。
+ * shared process でも段を比べてから送るが、窓の側でも比べる。`createSpace` はエージェントを起こすときだけ `delegate` が要る。
  */
-export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, 'read' | 'act'> = new Map([
+export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, ParadisAgentIdeClientTier> = new Map<string, ParadisAgentIdeClientTier>([
 	['listSpaces', 'read'],
 	['listTerminals', 'read'],
 	['createSpace', 'act'],
 	['removeSpace', 'act'],
+	['launchAgent', 'delegate'],
 ]);
+
+/** 外の接続先の段（agentBrowser/common/paradisCliClientProtocol.ts の ParadisCliClientTier と同じ値）。 */
+export type ParadisAgentIdeClientTier = 'read' | 'act' | 'delegate';
+
+/** 段 `granted` で、`required` の段の要求を受けてよいか。 */
+export function paradisAgentIdeClientTierAllows(granted: ParadisAgentIdeClientTier, required: ParadisAgentIdeClientTier): boolean {
+	const rank = { read: 0, act: 1, delegate: 2 };
+	return rank[granted] >= rank[required];
+}
 /** 外の接続先を、窓の処理の中で呼び出し元として表す印（ペインのトークンとは重ならない）。 */
 export const PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX = 'cli-client:';
 
