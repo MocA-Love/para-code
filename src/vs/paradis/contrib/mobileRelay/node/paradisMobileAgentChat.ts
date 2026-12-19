@@ -4918,6 +4918,16 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.cliCodexForkRequests.delete(token);
 			}
 		}
+		for (const token of [...this.cliReplaceableTranscripts.keys()]) {
+			if (!liveTokens.has(token)) {
+				this.cliReplaceableTranscripts.delete(token);
+			}
+		}
+		for (const token of [...this.hookReachedTokens]) {
+			if (!liveTokens.has(token)) {
+				this.hookReachedTokens.delete(token);
+			}
+		}
 		this.hookTranscriptSightings.forgetRootsExcept(token => liveTokens.has(token) || this.retiredSessions.has(token));
 		for (const token of [...this.attachProjectScans.keys()]) {
 			if (!liveTokens.has(token)) {
@@ -5048,14 +5058,18 @@ export class ParadisMobileAgentChat extends Disposable {
 					return;
 				}
 				// await中にhook・探索・別ペインのclaimが先行していたら復活しない（強い証拠を優先）。
+				// OpenCode の会話の置き場は全ペインで同じ DB ファイルなので、claim では持ち主を分けない（会話は sessionId で分かれる）
+				const sharedStore = session.agent === 'opencode';
 				if (this.attachDisposed || this.paneSessions.has(token) || !this.isLiveToken(token)
 					|| this.retiredSessions.get(token) !== entry
-					|| this.transcriptClaimedByOther(session.transcriptPath, token)) {
+					|| (!sharedStore && this.transcriptClaimedByOther(session.transcriptPath, token))) {
 					return;
 				}
 				this.retiredSessions.delete(token);
 				this.paneSessions.set(token, session);
-				this.transcriptClaims.set(session.transcriptPath, token);
+				if (!sharedStore) {
+					this.transcriptClaims.set(session.transcriptPath, token);
+				}
 				this.persistSessions();
 				this.ensureEagerTailer(token, session);
 				this.emitConfirmedAgentPanesIfChanged();
@@ -5078,6 +5092,16 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * 照合はこれを見て、fork 先をコマンドを打ったペインにだけ結ぶ（{@link codexForkPolicyFor}）。
 	 */
 	private readonly cliCodexForkRequests = new Map<string, ParadisCodexForkRequest>();
+	/**
+	 * ペインでエージェントの CLI を打ったときに結ばれていた会話。そのコマンドの探索（{@link discoverAndNotify} の `command`）は、
+	 * この会話に限って作業フォルダからの推測で置き換えてよい（同じペインで新しく起動した CLI の会話へ移るため）。
+	 */
+	private readonly cliReplaceableTranscripts = new Map<string, string>();
+	/**
+	 * 手元の hook が届いたペイン。ここでは会話の切り替えも hook が知らせるので、作業フォルダからの推測で
+	 * 結ばれた会話を置き換えない（CLI を打ち直したときも、新しい会話の hook を待つ）。
+	 */
+	private readonly hookReachedTokens = new Set<string>();
 	/**
 	 * `claude attach <id>` で全作業フォルダを見て一致があった結果。同じ起動（世代）の再試行では使い回す
 	 * （再試行は 4 回あり、毎回 `~/.claude/projects` 全体を読むと重い）。
@@ -5105,6 +5129,14 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		this.tokenToCwd.set(token, effectiveCwd);
 		this.cancelCliDiscovery(token);
+		// このコマンドの探索が置き換えてよいのは、コマンドを打つ前からペインに結ばれていた会話だけ。
+		// 探索や hook が結んだ後の会話は、同じ起動の再試行でも置き換えない（後から外で始まった会話へ移らない）。
+		const replaceable = this.paneSessions.get(token)?.transcriptPath;
+		if (replaceable !== undefined) {
+			this.cliReplaceableTranscripts.set(token, replaceable);
+		} else {
+			this.cliReplaceableTranscripts.delete(token);
+		}
 		// `codex fork X` の X は元の会話で、このペインの会話ではない（X を完全一致で結ぶと、元のペインの
 		// 会話を奪う）。X は「fork 先を探す手がかり」として控え、探索は forked_from_id が X の新しい thread を採る。
 		this.cliCodexForkRequests.delete(token);
@@ -5135,7 +5167,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				return;
 			}
 			for (const delayMs of [500, 2_000, 6_000, 15_000]) {
-				this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, undefined, generation, sessionId));
+				this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, undefined, generation, sessionId, undefined, undefined, undefined, 'command'));
 			}
 			return;
 		}
@@ -5143,11 +5175,12 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 加えて30秒・60秒でも再確認する。鮮度ガードは維持されるので、待機を延ばしても
 		// コマンド開始前の古いセッションを誤って拾うことはない。
 		for (const delayMs of [2_000, 6_000, 15_000, 30_000, 60_000]) {
-			this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, minMtime, generation, requestedSessionId));
+			this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, minMtime, generation, requestedSessionId, undefined, undefined, undefined, 'command'));
 		}
-		// TUI内の /resume はshell commandを再発火しない。hookが無い環境でも、CLIが
-		// 実行中の間だけroot threadの一意な更新を追跡してsession切替を検出する。
-		// hook が届くペインでも続ける（Codex の TUI の /resume は SessionStart を出さないことがある）。
+		// 照合は、会話がまだ決まっていないペインを埋める。結ばれた会話を推測で置き換えるのは、hook の届かない
+		// ペイン（WSL）と、今の会話から `/fork` した分岐先だけ（canGuessReplaceSession）。同じフォルダの別の会話が
+		// 動いたことは、TUI の /resume なのか Para Code の外のターミナルの Codex・Claude なのかをファイルからは見分けられない。
+		// 外の会話へ乗り換えるよりは、TUI の /resume を次の発言の hook まで待つほうを選ぶ。
 		// `/fork` の分岐先は、sessionKind: "bg" と hook の控え（daemon の会話・ほかのペインの会話・子エージェント）の
 		// 両方で候補から外れるので、照合が元の会話と分岐先を行き来することはない。
 		// Codex の `/fork` の分岐先は同じペインで動く（TUI が分岐先へ切り替わる）。照合は forked_from_id が
@@ -10001,6 +10034,11 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.persistSessions();
 			this.pushInfoToSubscribers(event.token);
 		} else if (previous?.agent !== 'opencode' || previous.sessionId !== sessionId || previous.transcriptPath !== transcriptPath) {
+			// 前の Claude・Codex の会話の claim を外す（残すと、その会話を別のペインで再開したときに、このペインの
+			// OpenCode の会話がその持ち主として消される）。OpenCode の会話は全ペインで同じ DB なので claim を立てない
+			if (previous !== undefined && previous.agent !== 'opencode' && this.transcriptClaims.get(previous.transcriptPath) === event.token) {
+				this.transcriptClaims.delete(previous.transcriptPath);
+			}
 			this.disposeTailer(event.token);
 			this.clearLiveState(event.token);
 			this.activityTrackers.delete(event.token);
@@ -10423,7 +10461,11 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/** cwdからセッションを探し、見つかれば登録して購読者へスナップショットを送り直す。 */
-	private async discoverAndNotify(token: string, agent: ParadisAgentKind, mode: ParadisCliDiscoveryMode, cwd: string, minMtime: number | undefined, generation: number, requestedSessionId?: string, additionalExcludedPaths?: ReadonlySet<string>, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void): Promise<void> {
+	/**
+	 * @param trigger `command` はペインで打ったエージェントの CLI を受けた探索。コマンドを打つ前に結ばれていた会話に限って
+	 * 推測で置き換えてよい。`guess`（照合・常駐スキャン）は、結ばれた会話を推測では置き換えない（{@link canGuessReplaceSession}）
+	 */
+	private async discoverAndNotify(token: string, agent: ParadisAgentKind, mode: ParadisCliDiscoveryMode, cwd: string, minMtime: number | undefined, generation: number, requestedSessionId?: string, additionalExcludedPaths?: ReadonlySet<string>, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void, trigger: 'command' | 'guess' = 'guess'): Promise<void> {
 		// 探索先はどれも手元のディスク（~/.claude/projects と ~/.codex/sessions）。接続先で
 		// 動いているペインに当てると、たまたま同じ綴りの手元のセッションを結び付けてしまう。
 		// shell integration 由来の cwd も向こうの綴りなので、ここが最後の関所になる。
@@ -10446,6 +10488,12 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		for (const path of additionalExcludedPaths ?? []) {
 			claimedByOthers.add(path);
+		}
+		// 退避中のほかのペインの会話は、その持ち主が戻るのを待っている（先に掴むと持ち主が戻れない）
+		for (const [retiredToken, entry] of this.retiredSessions) {
+			if (retiredToken !== token) {
+				claimedByOthers.add(entry.session.transcriptPath);
+			}
 		}
 		// hook で見たほかのペインの会話・子エージェントの会話・daemon の会話は、作業フォルダが同じでも採らない。
 		for (const path of this.hookTranscriptSightings.excludedFor(token, Date.now())) {
@@ -10537,6 +10585,15 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (previous?.transcriptPath === discovered.transcriptPath) {
 			return;
 		}
+		if (previous !== undefined && !exactSession && !(await this.canGuessReplaceSession(token, previous, discovered, trigger))) {
+			this.logService.trace(`[paradisAgentChat] kept the pane session: a ${agent} session in the same folder is not known to run in this pane`);
+			return;
+		}
+		if (this.attachDisposed || this.cliDiscoveryGenerations.get(token) !== generation
+			|| !this.isLiveToken(token) || this.paneSessions.get(token) !== previous
+			|| this.transcriptClaimedByOther(discovered.transcriptPath, token)) {
+			return;
+		}
 		if (previous !== undefined) {
 			this.paneSessions.delete(token);
 			if (this.transcriptClaims.get(previous.transcriptPath) === token) {
@@ -10560,6 +10617,34 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.emitConfirmedAgentPanesIfChanged();
 		this.ensureEagerTailer(token, session);
 		this.pushToSubscribers(token);
+	}
+
+	/**
+	 * 作業フォルダからの推測で見つけた会話へ、ペインに結ばれた会話を置き換えてよいか。
+	 *
+	 * 同じフォルダで別の会話が動いたことは、ペインの TUI の /resume でも、Para Code の外のターミナル（Warp など）で
+	 * 始めた Codex・Claude Code でも同じに見える（どちらも今の会話が止まり、別の root の会話が更新される）。
+	 * 外の会話はペインの token を持たないので hook が届かず、hook の控えでも外せない。そこで、結ばれた会話の置き換えは
+	 * ペインに結び付く証拠があるときだけにする。
+	 * - hook の届かないペインで打った CLI の探索が、コマンドの前から結ばれていた会話を置き換える（新しく起動した CLI の会話）。
+	 *   hook の届くペインは、新しい会話の hook を待つ
+	 * - Codex の分岐先で、元（forked_from_id）がペインの今の会話（TUI の `/fork`）
+	 * - hook が原理的に届かないペイン（WSL）。作業フォルダが唯一の手がかりなので、これまでどおり推測で追う
+	 * hook（所有者の判定つき）と、コマンドに書かれた会話の id は、この関門を通らない。
+	 */
+	private async canGuessReplaceSession(token: string, previous: IPaneSessionInfo, discovered: { readonly agent: ParadisAgentKind; readonly transcriptPath: string }, trigger: 'command' | 'guess'): Promise<boolean> {
+		if (trigger === 'command' && !this.hookReachedTokens.has(token) && this.cliReplaceableTranscripts.get(token) === previous.transcriptPath) {
+			return true;
+		}
+		const cwd = this.tokenToCwd.get(token);
+		if (cwd !== undefined && paradisResolveAgentHomes(cwd).wsl !== undefined) {
+			return true;
+		}
+		if (discovered.agent === 'codex' && previous.agent === 'codex' && previous.sessionId !== undefined) {
+			const forkedFromId = await paradisCodexForkedFromId(discovered.transcriptPath);
+			return forkedFromId === previous.sessionId;
+		}
+		return false;
 	}
 
 	/**
@@ -10810,6 +10895,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		if (event.remoteHostId === undefined) {
 			const seenAt = Date.now();
+			this.hookReachedTokens.add(event.token);
 			this.hookTranscriptSightings.note(sessionTranscriptPath, event.token, 'root', seenAt);
 			if (transcriptPath !== sessionTranscriptPath) {
 				this.hookTranscriptSightings.note(transcriptPath, event.token, 'nested', seenAt);
