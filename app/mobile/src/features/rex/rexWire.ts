@@ -220,11 +220,17 @@ function receive(pcId: string, raw: unknown): void {
 			if (entry === undefined || entry.epoch !== message.epoch || key === undefined) {
 				return;
 			}
-			receiveRexFit({ pcId, hostId: key.hostId, paneId: message.pane }, {
+			const ref: RexPaneRef = { pcId, hostId: key.hostId, paneId: message.pane };
+			const wasYielded = rexFitYieldOf(useRexStore.getState().fits[rexPaneKey(ref)]) !== undefined;
+			receiveRexFit(ref, {
 				holder: message.holder,
 				...(message.cols !== undefined && message.rows !== undefined ? { cols: message.cols, rows: message.rows } : {}),
 				...(message.reason !== undefined ? { reason: message.reason } : {}),
 			});
+			// 別の端末に譲っていたのが、その端末が抜けて外れた（PC は元の大きさへ戻した）。表示は合わせる形に戻るので頼み直す
+			if (wasYielded && message.holder === 'none' && message.reason === undefined) {
+				sendFit(openKey(pcId, message.pane), false);
+			}
 			return;
 		}
 		case 'rex-closed': {
