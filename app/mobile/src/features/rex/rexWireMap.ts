@@ -15,7 +15,7 @@ function paneOf(pane: IParadisRexPane): RexPane {
 	const status = rexAgentStatus(agent);
 	return {
 		id: pane.pane, title, ...(pane.label.length > 0 ? { command: pane.label } : {}),
-		...(agent !== undefined ? { agent: { kind: agent.kind, running: agent.running === true, ...(status !== undefined ? { status } : {}) } } : {}),
+		...(agent !== undefined ? { agent: { kind: agent.kind, running: agent.running === true, ...(status !== undefined ? { status } : {}), ...(agent.unavailable !== undefined ? { unavailable: agent.unavailable } : {}) } } : {}),
 	};
 }
 

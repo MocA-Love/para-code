@@ -45,8 +45,8 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 		items: [
 			{
 				icon: 'chatbubbles-outline',
-				title: 'Rex のペインで動いている Claude Code・Codex を見分け、チャット表示で読めるようにしました',
-				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられます。許可や質問には、ターミナル表示か Mac の Rex で答えてください。',
+				title: 'Rex のペインで動いている Claude Code・Codex・Antigravity CLI を見分け、チャット表示で読めるようにしました',
+				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられ、チャットから発言や質問・許可への答えも送れます。OpenCode は印と状態だけを出します。',
 			},
 		],
 	},

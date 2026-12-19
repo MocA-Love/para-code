@@ -120,6 +120,9 @@ function rexAgentLine(agent: NonNullable<RexPaneRow['pane']['agent']>): string {
 	if (!agent.running) {
 		return `${name} · 終了`;
 	}
+	if (agent.unavailable === 'ambiguous') {
+		return `${name} · 同じフォルダで複数動いているため、会話を特定できません`;
+	}
 	return agent.status !== undefined ? `${name} · ${agentStatusLabel(agent.status)}` : name;
 }
 

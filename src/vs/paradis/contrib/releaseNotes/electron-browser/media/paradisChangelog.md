@@ -6,7 +6,7 @@ Para Code が本家 VS Code に加えた変更の一覧です。新しいバー�
 
 ## 未リリース
 
-- Rex 連携で、Rex のペインで動いている Claude Code・Codex を見分け、Para Code Mobile でチャット表示にして読めるようにしました。モバイルから発言も送れます（許可や質問には、ターミナル表示か Mac の Rex で答えます）。
+- Rex 連携で、Rex のペインで動いている Claude Code・Codex・Antigravity CLI を見分け、Para Code Mobile でチャット表示にして読めるようにしました。モバイルから発言を送り、質問や許可にも答えられます。OpenCode は印と状態だけを出します。同じフォルダで Codex が複数動いているときは、会話を決めつけずに「特定できません」と出します。
 
 ## paracode-212（2026-12-19）
 

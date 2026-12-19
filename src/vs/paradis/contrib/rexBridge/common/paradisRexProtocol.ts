@@ -68,8 +68,15 @@ export type ParadisRexPaneState = 'idle' | 'working' | 'done' | 'blocked' | 'err
 /** `blocked` のときに何を待っているか。 */
 export type ParadisRexPaneWaitKind = 'permission' | 'question' | 'auth';
 
-/** ペインの手前で動いているエージェント（Claude Code・Codex）。 */
-export type ParadisRexAgentKind = 'claude' | 'codex';
+/** ペインの手前で動いているエージェント（Claude Code・Codex・OpenCode・Antigravity CLI）。 */
+export type ParadisRexAgentKind = 'claude' | 'codex' | 'opencode' | 'antigravity';
+
+/**
+ * 会話を開けない理由（`chat` が無いとき）。
+ * - `ambiguous`: 同じフォルダで同じエージェントが 2 つ以上動いていて、どの会話か決められない
+ * - `unsupported`: Rex のペインでは会話を写せない（OpenCode は Para Code のターミナルから起こしたときだけプラグインが会話を届ける）
+ */
+export type ParadisRexAgentChatUnavailable = 'ambiguous' | 'unsupported';
 
 /**
  * Rex のペインのエージェントの会話（agent チャネル）を開く鍵。PC は Rex のペインを、ウィンドウの代わりに
@@ -94,8 +101,10 @@ export interface IParadisRexPaneAgent {
 	/** 会話の状態（分かるときだけ）。 */
 	readonly state?: ParadisRexPaneState;
 	readonly waitKind?: ParadisRexPaneWaitKind;
-	/** 会話を開く鍵（会話がまだ見つかっていなくても載る。見つかるまでアプリは「待っています」を出す）。 */
-	readonly chat: IParadisRexPaneChat;
+	/** 会話を開く鍵（会話がまだ見つかっていなくても載る。見つかるまでアプリは「待っています」を出す）。開けないときは無い。 */
+	readonly chat?: IParadisRexPaneChat;
+	/** 会話を開けない理由（`chat` が無いとき）。 */
+	readonly unavailable?: ParadisRexAgentChatUnavailable;
 }
 
 /** agent チャネルで Rex のペインを表す仮のウィンドウの番号（本物のウィンドウの番号は 1 以上）。 */
@@ -403,20 +412,30 @@ export function paradisParseRexClientMessage(value: unknown): ParadisRexClientMe
 	}
 }
 
-const AGENT_KINDS: ReadonlySet<string> = new Set<ParadisRexAgentKind>(['claude', 'codex']);
+const AGENT_KINDS: ReadonlySet<string> = new Set<ParadisRexAgentKind>(['claude', 'codex', 'opencode', 'antigravity']);
+const CHAT_UNAVAILABLE: ReadonlySet<string> = new Set<ParadisRexAgentChatUnavailable>(['ambiguous', 'unsupported']);
 
-function readAgent(value: unknown): IParadisRexPaneAgent | undefined {
-	if (!isRecord(value) || typeof value.kind !== 'string' || !AGENT_KINDS.has(value.kind) || !isRecord(value.chat)) {
+function readChat(value: unknown): IParadisRexPaneChat | undefined {
+	if (!isRecord(value)) {
 		return undefined;
 	}
-	const { id, token } = value.chat;
-	if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0 || typeof token !== 'string' || token.length === 0 || token.length > 200) {
+	const { id, token } = value;
+	return typeof id === 'number' && Number.isSafeInteger(id) && id >= 0 && typeof token === 'string' && token.length > 0 && token.length <= 200 ? { id, token } : undefined;
+}
+
+function readAgent(value: unknown): IParadisRexPaneAgent | undefined {
+	if (!isRecord(value) || typeof value.kind !== 'string' || !AGENT_KINDS.has(value.kind)) {
+		return undefined;
+	}
+	const chat = readChat(value.chat);
+	// 鍵の形が壊れているものは捨てる（開けない理由が無いのに鍵も無い）
+	if (chat === undefined && (value.chat !== undefined || !(typeof value.unavailable === 'string' && CHAT_UNAVAILABLE.has(value.unavailable)))) {
 		return undefined;
 	}
 	const state = typeof value.state === 'string' && PANE_STATES.has(value.state) ? value.state as ParadisRexPaneState : undefined;
 	return {
 		kind: value.kind as ParadisRexAgentKind,
-		chat: { id, token },
+		...(chat !== undefined ? { chat } : { unavailable: value.unavailable as ParadisRexAgentChatUnavailable }),
 		...(value.running === true ? { running: true as const } : {}),
 		...(state !== undefined ? { state } : {}),
 		...(state === 'blocked' && typeof value.waitKind === 'string' && WAIT_KINDS.has(value.waitKind) ? { waitKind: value.waitKind as ParadisRexPaneWaitKind } : {}),

@@ -25,7 +25,9 @@ export interface RexPane {
 
 /** 一覧・タブに出すエージェントの印。 */
 export interface RexPaneAgentMark {
-	readonly kind: 'claude' | 'codex';
+	readonly kind: 'claude' | 'codex' | 'opencode' | 'antigravity';
+	/** 会話を開けない理由（同じフォルダに 2 つ以上で決められない・Rex のペインでは写せない）。 */
+	readonly unavailable?: 'ambiguous' | 'unsupported';
 	/** 今も動いている（終わった後も会話は開ける）。 */
 	readonly running: boolean;
 	/** 今のターミナルと同じ言葉の状態（`agentStatus.ts` が読む）。分からなければ無い。 */

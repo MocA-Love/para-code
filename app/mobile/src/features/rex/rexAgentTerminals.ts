@@ -43,19 +43,21 @@ export function rexAgentStatus(agent: Pick<IParadisRexPaneAgent, 'running' | 'st
 
 function terminalOf(pane: IParadisRexPane): RexAgentTerminal | undefined {
 	const agent = pane.agent;
-	if (agent === undefined) {
+	// 会話を開けないペイン（どの会話か決められない・Rex のペインでは写せない）は宛先にしない
+	if (agent?.chat === undefined) {
 		return undefined;
 	}
+	const chat = agent.chat;
 	const title = pane.title !== undefined && pane.title.trim().length > 0 ? pane.title : pane.label;
 	const agentStatus = rexAgentStatus(agent);
 	return {
 		terminalKey: pane.pane,
-		id: agent.chat.id,
+		id: chat.id,
 		windowId: PARADIS_REX_AGENT_WINDOW_ID,
 		rendererGeneration: 1,
 		title: title.length > 0 ? title : agent.kind,
 		agent: true,
-		agentToken: agent.chat.token,
+		agentToken: chat.token,
 		...(agentStatus !== undefined ? { agentStatus } : {}),
 		agentKind: agent.kind,
 		running: agent.running === true,

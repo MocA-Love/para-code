@@ -39,6 +39,28 @@ describe('rexAgentTerminalsFromList', () => {
 		]);
 	});
 
+	test('会話を開けないペイン（OpenCode・どの会話か決められない Codex）は宛先にせず、行の印には理由を残す', () => {
+		const message = list({
+			status: 'ok', access: 'input',
+			hosts: [{ hostId: 'local', label: '', sessions: [{ sessionId: 'session:1', label: 'work', windows: [{ windowId: 'window:1', label: 'w', active: true, panes: [
+				{ pane: PANE_A, blockId: 'block:aaa', label: 'opencode', focused: true, agent: { kind: 'opencode', running: true, state: 'working', unavailable: 'unsupported' } },
+				{ pane: PANE_B, blockId: 'block:bbb', label: 'codex', focused: false, agent: { kind: 'codex', running: true, unavailable: 'ambiguous' } },
+				{ pane: PANE_C, blockId: 'block:ccc', label: 'agy', focused: false, agent: { kind: 'antigravity', running: true, chat: { id: 1_000_000_002, token: 'rex-agent-g' } } },
+			] }] }] }],
+		});
+		expect({
+			terminals: rexAgentTerminalsFromList(message).map(terminal => [terminal.terminalKey, terminal.agentKind]),
+			marks: rexStateFromList(message).hosts[0]!.sessions[0]!.windows[0]!.panes.map(pane => pane.agent),
+		}).toEqual({
+			terminals: [[PANE_C, 'antigravity']],
+			marks: [
+				{ kind: 'opencode', running: true, status: 'working', unavailable: 'unsupported' },
+				{ kind: 'codex', running: true, unavailable: 'ambiguous' },
+				{ kind: 'antigravity', running: true },
+			],
+		});
+	});
+
 	test('連携が使えない一覧からは何も作らない', () => {
 		expect(rexAgentTerminalsFromList(list({ status: 'off' }))).toEqual([]);
 	});

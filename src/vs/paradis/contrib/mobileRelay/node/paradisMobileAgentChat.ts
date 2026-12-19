@@ -6335,14 +6335,102 @@ export class ParadisMobileAgentChat extends Disposable {
 
 	private paneAccessCheck: (mobileId: string, owner: IParadisMobilePaneOwner) => boolean = () => true;
 
+	/**
+	 * そのフォルダで動いている Codex のペインの数（Rex のペインを除く。Rex のペインの数は Rex ブリッジが数える）。同じフォルダに
+	 * 2 つ以上あると、作業フォルダからの探索ではどの会話か決められない。
+	 */
+	codexPaneCountIn(cwd: string): number {
+		let count = 0;
+		for (const [token, session] of this.paneSessions) {
+			if (session.agent === 'codex' && !paradisIsRexAgentToken(token) && this.tokenToCwd.get(token) === cwd && this.isLiveToken(token) && !this.sessionEndedAt.has(token)) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/** Rex のペインの会話の探索をやめる（どの会話か決められないとき）。結んだ会話はそのまま残す。 */
+	stopRexDiscovery(token: string): void {
+		this.cancelCliDiscovery(token);
+		this.cliDiscoveryGenerations.set(token, (this.cliDiscoveryGenerations.get(token) ?? 0) + 1);
+		this.stopCliReconciliation(token);
+	}
+
+	/**
+	 * Rex のペインの会話を外す（同じペインで別のエージェントを起こした。前のエージェントの会話を新しいエージェントの会話として
+	 * 見せない）。購読している端末には「会話がまだ無い」を送り直す。
+	 */
+	forgetRexPaneSession(token: string): void {
+		const session = this.paneSessions.get(token);
+		if (session === undefined || !paradisIsRexAgentToken(token)) {
+			return;
+		}
+		this.paneSessions.delete(token);
+		if (this.transcriptClaims.get(session.transcriptPath) === token) {
+			this.transcriptClaims.delete(session.transcriptPath);
+		}
+		this.retiredSessions.delete(token);
+		this.disposeTailer(token);
+		this.clearLiveState(token);
+		this.activityTrackers.delete(token);
+		this.activeTurnTokens.delete(token);
+		this.persistSessions();
+		this.emitConfirmedAgentPanesIfChanged();
+		this.pushToSubscribers(token);
+	}
+
+	/**
+	 * Rex のペインの Antigravity CLI の会話を探して結ぶ。Rex のペインには hook が届かない（ペイントークンが無い）ので、agy の
+	 * 会話の一覧（conversation_summaries.db）から、作業フォルダが同じで `minMtime` より後に動いた上位の会話を探す。ほかの
+	 * 生きているペインが持つ会話は採らない。1 つに決まれば結び（違う会話なら張り替える）、2 つ以上なら決めない。
+	 */
+	async reconcileRexAntigravity(token: string, cwd: string, minMtime: number, list: (limit: number) => readonly { readonly id: string; readonly updatedAt: number | undefined; readonly workspaces: readonly string[] }[]): Promise<'bound' | 'ambiguous' | 'none'> {
+		if (!this.isLiveToken(token) || this.attachDisposed) {
+			return 'none';
+		}
+		const brainRoot = paradisAntigravityBrainRoot();
+		const spellings = new Set([cwd, await fs.realpath(cwd).catch(() => cwd)]);
+		const candidates: string[] = [];
+		for (const summary of list(50)) {
+			if (summary.updatedAt === undefined || summary.updatedAt < minMtime) {
+				continue;
+			}
+			let inFolder = false;
+			for (const workspace of summary.workspaces) {
+				if (spellings.has(workspace) || spellings.has(await fs.realpath(workspace).catch(() => workspace))) {
+					inFolder = true;
+					break;
+				}
+			}
+			const transcriptPath = join(brainRoot, summary.id, '.system_generated', 'logs', 'transcript_full.jsonl');
+			if (inFolder && !this.transcriptClaimedByOther(transcriptPath, token)) {
+				candidates.push(transcriptPath);
+			}
+		}
+		if (candidates.length > 1) {
+			return 'ambiguous';
+		}
+		const transcriptPath = candidates[0];
+		if (transcriptPath === undefined || !(await isAllowedTranscriptPath(transcriptPath)) || !this.isLiveToken(token) || this.transcriptClaimedByOther(transcriptPath, token)) {
+			return 'none';
+		}
+		const previous = this.paneSessions.get(token);
+		if (previous?.transcriptPath !== transcriptPath) {
+			this.bindPaneSession({ token, agent: 'antigravity', transcriptPath, sessionId: paradisAntigravityConversationIdFromTranscriptPath(transcriptPath) }, previous);
+		}
+		return 'bound';
+	}
+
 	/** Rex のペインの状態の点に使う、会話の写しの様子（モバイルへは何も送らない）。 */
-	rexPaneChatState(token: string): { readonly bound: boolean; readonly interaction?: 'approval' | 'question'; readonly turnActive?: boolean } | undefined {
+	rexPaneChatState(token: string): { readonly bound: boolean; readonly agent?: ParadisAgentKind; readonly interaction?: 'approval' | 'question'; readonly turnActive?: boolean } | undefined {
 		if (!this.isLiveToken(token)) {
 			return undefined;
 		}
 		const kind = this.tailers.get(token)?.currentInteraction()?.kind;
+		const agent = this.paneSessions.get(token)?.agent;
 		return {
-			bound: this.paneSessions.has(token),
+			bound: agent !== undefined,
+			...(agent !== undefined ? { agent } : {}),
 			...(kind === 'approval' || kind === 'question' ? { interaction: kind } : {}),
 			...(this.activeTurnTokens.has(token) ? { turnActive: true } : {}),
 		};

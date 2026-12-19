@@ -28,6 +28,11 @@ import { type IParadisRexHost, type IParadisRexPaneAgent, type IParadisRexSessio
 import { paradisRexReadProcess } from '../common/paradisRexAgent.js';
 import { paradisDecodeMobileAgentAction } from '../../mobileRelay/common/paradisMobileAgentAction.js';
 import { paradisSendAgentMessageToTui } from '../../mobileRelay/common/paradisAgentMessageSender.js';
+import { PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE, paradisAnswerAgentInteraction, paradisApprovalOptionsFromScreen } from '../../mobileRelay/common/paradisAgentInteractionAnswer.js';
+import { PARADIS_APPROVAL_OPTIONS_WAIT_MS } from '../../mobileRelay/common/paradisAgentApprovalOptions.js';
+import { PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAntigravitySendBlock } from '../../agentChat/common/paradisAgentChatActionSupport.js';
+import { PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt } from '../../agentChat/common/paradisAgentTuiScreen.js';
+import { ParadisRexScreenText } from './paradisRexScreenText.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { type IParadisRexAgentHost, ParadisRexAgentPanes } from './paradisRexAgentPanes.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
@@ -69,8 +74,10 @@ export interface IParadisRexBridgeAgentHost extends IParadisRexAgentHost {
 	claimAction(mobileId: string, requestId: string, token: string, epoch: string, windowSession: string): 'claimed' | 'stale' | 'expired';
 	/** 引き受けた操作がまだ有効か（打つ直前に確かめる）。 */
 	validateAction(mobileId: string, requestId: string, token: string, epoch: string, terminalId: number, windowSession: string): boolean;
-	/** 引き受けた承認・質問を打たずに終えた（答えの claim を外す）。 */
-	finishInteraction(mobileId: string, requestId: string, token: string, windowSession: string): void;
+	/** 引き受けた承認・質問がまだ有効か（各キーの直前に確かめる）。 */
+	continueInteraction(mobileId: string, requestId: string, token: string, epoch: string, terminalId: number, windowSession: string): 'valid' | 'completed' | 'stale';
+	/** 引き受けた承認・質問・設定の変更を終えた（打てなかったら答えの claim を外す）。 */
+	finishInteraction(mobileId: string, requestId: string, token: string, windowSession: string, outcome: 'accepted' | 'failed'): void;
 	/** 打たずに断った発言の送信 ID を忘れさせる。 */
 	noteSendRejected(mobileId: string, requestId: string, token: string, windowSession: string): void;
 }
@@ -275,11 +282,15 @@ export class ParadisRexBridge extends Disposable {
 
 	/**
 	 * Rex のペインの会話への操作（agent チャネルの `action/*` を会話の写しが確かめて回してきたもの）。今のターミナルでは
-	 * 持ち主のウィンドウが画面を読んでから打つ。Rex のペインはここで打つ。
+	 * 持ち主のウィンドウが画面を読んでから打つ。Rex のペインはここで、Rex の画面の文字（{@link ParadisRexScreenText}）を
+	 * 読んで同じ確かめ方で打つ。
 	 *
-	 * - 発言: 貼り付けてから Enter（今のターミナルと同じ順。打つ前と Enter の前に、引き受けた操作がまだ有効かを確かめる）
-	 * - 承認・質問: 画面を確かめずにキーを打つと、別の確認に答えてしまう。打たずに、ターミナルの表示か Mac で答えてもらう
-	 * - 設定の変更・画面を閉じる: 同じ理由で打たない
+	 * - 発言: 貼り付けてから Enter（今のターミナルと同じ順。打つ前と Enter の前に、引き受けた操作がまだ有効かを確かめる）。
+	 *   Claude Code の再開の確認・子エージェントの計画の承認が出ている間、Antigravity CLI が作業中・確認待ちの間は打たない
+	 * - 承認・質問: 今のターミナルと同じ手順（paradisAgentInteractionAnswer.ts）でキーを打つ
+	 * - PC の画面を閉じる（Esc）: 再開の確認が出ていなければ打つ
+	 * - 設定の変更（モデル・effort）: 確認の画面を見ながら打つ手順がウィンドウにしか無いので、打たない
+	 * - 見るだけの端末からの操作は断る
 	 */
 	async handleAgentAction(mobileId: string, payload: Uint8Array): Promise<void> {
 		const agents = this.host.agents;
@@ -292,6 +303,10 @@ export class ParadisRexBridge extends Disposable {
 		} catch {
 			return;
 		}
+		if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'action/approvalOptions') {
+			await this.replyApprovalOptions(mobileId, raw as Record<string, unknown>);
+			return;
+		}
 		const msg = paradisDecodeMobileAgentAction(raw);
 		if (msg === undefined || msg.windowId !== PARADIS_REX_AGENT_WINDOW_ID) {
 			return;
@@ -301,6 +316,8 @@ export class ParadisRexBridge extends Disposable {
 			return;
 		}
 		const windowSession = target.windowSession;
+		const answers = msg.kind === 'interaction' || msg.kind === 'claudeSetting';
+		let interactionAccepted = false;
 		const result = (status: 'accepted' | 'rejected', code?: string, message?: string, consumed?: boolean) => {
 			if (status === 'rejected' && consumed !== true && msg.kind === 'sendMessage') {
 				agents.noteSendRejected(mobileId, msg.requestId, msg.token, windowSession);
@@ -318,36 +335,95 @@ export class ParadisRexBridge extends Disposable {
 			result('rejected', 'stale-session', '操作対象のエージェントセッションが変わりました');
 			return;
 		}
-		if (msg.kind === 'interaction') {
-			agents.finishInteraction(mobileId, msg.requestId, msg.token, windowSession);
-			result('rejected', 'agent-unsupported', REX_ANSWER_ON_TERMINAL_MESSAGE);
-			return;
-		}
-		if (msg.kind !== 'sendMessage') {
-			agents.finishInteraction(mobileId, msg.requestId, msg.token, windowSession);
-			result('rejected', 'agent-unsupported', REX_SETTING_UNSUPPORTED_MESSAGE);
-			return;
-		}
-		if (this.agentAccessFor(mobileId) !== 'input') {
-			result('rejected', 'read-only', REX_READ_ONLY_MESSAGE);
-			return;
-		}
 		const control = this.control;
 		const sessionId = this.sessionOf(target.blockId);
-		if (control === undefined || sessionId === undefined) {
-			result('rejected', 'stale-session', '操作対象のエージェントセッションが変わりました');
-			return;
-		}
-		const where = { session_id: sessionId, block_id: target.blockId };
-		const enter = paradisRexKeyEvent({ name: 'enter' });
-		const validate = async () => this.control === control && this.agentAccessFor(mobileId) === 'input' && this.agentPanes?.entryFor(msg.id, msg.token)?.blockId === target.blockId
-			&& agents.validateAction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, windowSession);
+		let screen: ParadisRexScreenText | undefined;
 		try {
+			if (this.agentAccessFor(mobileId) !== 'input') {
+				result('rejected', 'read-only', REX_READ_ONLY_MESSAGE);
+				return;
+			}
+			if (msg.kind === 'claudeSetting') {
+				result('rejected', 'agent-unsupported', REX_SETTING_UNSUPPORTED_MESSAGE);
+				return;
+			}
+			if (control === undefined || sessionId === undefined) {
+				result('rejected', 'stale-session', '操作対象のエージェントセッションが変わりました');
+				return;
+			}
+			const where = { session_id: sessionId, block_id: target.blockId };
+			const sameTarget = () => this.control === control && this.agentAccessFor(mobileId) === 'input' && this.agentPanes?.entryFor(msg.id, msg.token)?.blockId === target.blockId;
 			if (!this.attached.has(sessionId)) {
-				// 書き込みには、そのセッションへの attach が要る。寸法・フォーカスは変わらない
+				// 書き込みと画面の読み取りには、そのセッションへの attach が要る。寸法・フォーカスは変わらない
 				await control.call('session.attach', { session_id: sessionId });
 				this.attached.add(sessionId);
 			}
+			screen = await ParadisRexScreenText.start(control, where);
+			const currentScreen = screen;
+			const write = async (data: string) => {
+				await control.call('com.superlogical.terminal.write', { ...where, args: { data } });
+				await currentScreen.refresh().catch(() => undefined);
+			};
+			if (msg.kind === 'interaction') {
+				const answer = await paradisAnswerAgentInteraction({
+					readScreen: () => currentScreen.text,
+					readLogicalScreen: () => currentScreen.logical,
+					sendKey: write,
+				}, {
+					sameTarget,
+					continueInteraction: async () => agents.continueInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, windowSession),
+					wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+				}, msg);
+				if (answer.kind === 'rejected') {
+					result('rejected', answer.code, answer.message);
+				} else if (answer.kind === 'accepted') {
+					interactionAccepted = true;
+					result('accepted');
+				}
+				return;
+			}
+			const resumePrompt = target.kind === 'claude' ? paradisClaudeResumeScreenPrompt(currentScreen.text) : undefined;
+			if (msg.kind === 'closePanel') {
+				// 会話を開き直した直後の確認では Esc も答えになる。打たずに PC で選んでもらう
+				if (resumePrompt !== undefined) {
+					result('rejected', REX_CLAUDE_RESUME_PROMPT_CODE, `Mac の Claude Code で${PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES[resumePrompt]}が出ています。Mac で選んでから閉じてください`);
+					return;
+				}
+				await write('\x1b');
+				result('accepted');
+				return;
+			}
+			if (resumePrompt !== undefined) {
+				result('rejected', REX_CLAUDE_RESUME_PROMPT_CODE, `Mac の Claude Code で${PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES[resumePrompt]}が出ています。Mac で選んでから送り直してください`);
+				return;
+			}
+			// 子エージェントの計画の承認が出ている間に貼り付けた文と Enter は捨てられる
+			if (target.kind === 'claude' && paradisScreenShowsClaudeYesNoPlanPrompt(currentScreen.text)) {
+				result('rejected', PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
+				return;
+			}
+			// Antigravity CLI は、入力欄で待っていると Rex の状態（OSC 7501）で確かめられるときだけ打つ
+			const antigravityBlock = () => {
+				if (target.kind !== 'antigravity') {
+					return undefined;
+				}
+				const program = this.agentPanes?.entryFor(msg.id, msg.token)?.program;
+				const status = program?.state === 'blocked' ? (program.waitKind === 'question' ? 'question' : 'permission') : program?.state === 'working' ? 'working' : undefined;
+				return paradisAntigravitySendBlock({
+					agyInForeground: this.agentPanes?.entryFor(msg.id, msg.token)?.kind === 'antigravity',
+					status, pendingInteraction: agents.chatState(msg.token)?.interaction !== undefined,
+					multiline: msg.text.includes('\n'),
+					// Rex の貼り付けが bracketed paste になるかは、agy が端末のモードを立てているかによる。確かめられないので複数行は送らない
+					bracketedPaste: false,
+				});
+			};
+			const blockedBefore = antigravityBlock();
+			if (blockedBefore !== undefined) {
+				result('rejected', 'agent-busy', PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES[blockedBefore]);
+				return;
+			}
+			const enter = paradisRexKeyEvent({ name: 'enter' });
+			const validate = async () => sameTarget() && antigravityBlock() === undefined && agents.validateAction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, windowSession);
 			const outcome = await paradisSendAgentMessageToTui(msg.text, async (text, _execute, bracketed) => {
 				if (bracketed === true) {
 					await control.call('block.event', { ...where, event: { type: 'paste', payload: { text } } });
@@ -361,11 +437,59 @@ export class ParadisRexBridge extends Disposable {
 			}
 			result('accepted');
 		} catch (error) {
-			this.host.warn('[paradisRexBridge] agent message failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
+			this.host.warn('[paradisRexBridge] agent action failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
 			result('rejected', 'failed', 'Rex へ送れませんでした');
 		} finally {
+			screen?.dispose();
+			if (answers) {
+				agents.finishInteraction(mobileId, msg.requestId, msg.token, windowSession, interactionAccepted ? 'accepted' : 'failed');
+			}
+			if (sessionId !== undefined) {
+				this.detachIfUnused(sessionId);
+			}
+		}
+	}
+
+	/** 許可の確認の選択肢（`action/approvalOptions`）を、Rex の画面から読んで返す（今のターミナルと同じ読み方）。 */
+	private async replyApprovalOptions(mobileId: string, msg: Record<string, unknown>): Promise<void> {
+		const agents = this.host.agents;
+		const { id, token, requestId, interactionId } = msg;
+		if (agents === undefined || typeof id !== 'number' || typeof token !== 'string' || typeof requestId !== 'string' || typeof interactionId !== 'string') {
+			return;
+		}
+		const target = this.agentPanes?.entryFor(id, token);
+		const control = this.control;
+		const sessionId = target !== undefined ? this.sessionOf(target.blockId) : undefined;
+		if (target === undefined || control === undefined || sessionId === undefined || this.agentAccessFor(mobileId) === undefined) {
+			return;
+		}
+		const agent = msg.agent === 'codex' ? 'codex' : 'claude';
+		let read: ReturnType<typeof paradisApprovalOptionsFromScreen>;
+		let screen: ParadisRexScreenText | undefined;
+		try {
+			if (!this.attached.has(sessionId)) {
+				await control.call('session.attach', { session_id: sessionId });
+				this.attached.add(sessionId);
+			}
+			screen = await ParadisRexScreenText.start(control, { session_id: sessionId, block_id: target.blockId });
+			const deadline = Date.now() + PARADIS_APPROVAL_OPTIONS_WAIT_MS;
+			for (; ;) {
+				read = paradisApprovalOptionsFromScreen(agent, screen.logical);
+				if (read !== undefined || Date.now() >= deadline || this.control !== control) {
+					break;
+				}
+				await new Promise(resolve => setTimeout(resolve, 200));
+			}
+		} catch (error) {
+			this.host.warn('[paradisRexBridge] reading approval options failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
+		} finally {
+			screen?.dispose();
 			this.detachIfUnused(sessionId);
 		}
+		agents.sendAgent(mobileId, encoder.encode(JSON.stringify({
+			t: 'approval-options', id, token, requestId, interactionId,
+			...(read !== undefined ? { options: read.options, promptHash: read.promptHash, ...(read.warning !== undefined ? { warning: read.warning } : {}) } : { error: 'unreadable' }),
+		})));
 	}
 
 	private sendTo(mobileId: string, message: ParadisRexServerMessage): void {
@@ -974,8 +1098,8 @@ export class ParadisRexBridge extends Disposable {
 	}
 }
 
-const REX_ANSWER_ON_TERMINAL_MESSAGE = 'Rex のペインの許可・質問には、ターミナルの表示か Mac の Rex で答えてください';
-const REX_SETTING_UNSUPPORTED_MESSAGE = 'Rex のペインでは、この操作はターミナルの表示か Mac の Rex で行ってください';
+const REX_SETTING_UNSUPPORTED_MESSAGE = 'Rex のペインでは、モデルや effort の変更はターミナルの表示か Mac の Rex で行ってください';
+const REX_CLAUDE_RESUME_PROMPT_CODE = 'resume-prompt';
 const REX_READ_ONLY_MESSAGE = 'この端末は Rex のペインを見るだけに設定されています';
 
 function agentsSignature(agents: ReadonlyMap<string, IParadisRexPaneAgent> | undefined): string {

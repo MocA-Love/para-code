@@ -51,6 +51,7 @@ import { paradisMobileDismissTags, paradisMobilePushIds } from './paradisMobileP
 import { IParadisRelayPairedMobile, IParadisRelayPersistedState, ParadisRelayStoreProblem, paradisMoveRelayStateAside, paradisPruneRelayStateLeftovers, paradisReadRelayState, paradisShouldPersistMobileLastSeen, paradisWriteRelayState } from './paradisMobileRelayStateFile.js';
 import { ParadisMobileBrowserMirror } from './paradisMobileBrowserMirror.js';
 import { ParadisRexBridge } from '../../rexBridge/node/paradisRexBridge.js';
+import { paradisAntigravitySummariesDatabasePath, paradisListAntigravityConversations } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisRexServerStatus, PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING } from '../../rexBridge/common/paradisRexModel.js';
 import { paradisIsRexMessageType, paradisParseRexClientMessage, PARADIS_REX_AGENT_WINDOW_ID } from '../../rexBridge/common/paradisRexProtocol.js';
 import { IParadisMobileBrowserScopeSnapshot, paradisMobileBrowserViewsInSpace, paradisSanitizeMobileBrowserScopeSnapshot } from '../common/paradisMobileBrowserScope.js';
@@ -1153,6 +1154,17 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				cliStarted: (token, agent, mode, cwd, sessionId) => { this.agentChat.onCliCommandDetected(token, agent, mode, cwd, undefined, sessionId); },
 				cliFinished: token => { this.agentChat.onCliCommandFinished(token, 'exited'); },
 				chatState: token => this.agentChat.rexPaneChatState(token),
+				codexPaneCountIn: cwd => this.agentChat.codexPaneCountIn(cwd),
+				stopDiscovery: token => { this.agentChat.stopRexDiscovery(token); },
+				forgetSession: token => { this.agentChat.forgetRexPaneSession(token); },
+				reconcileAntigravity: (token, cwd, minMtime) => this.agentChat.reconcileRexAntigravity(token, cwd, minMtime, limit => {
+					try {
+						return paradisListAntigravityConversations(paradisAntigravitySummariesDatabasePath(), limit);
+					} catch {
+						// agy を使ったことが無い（一覧が無い）・読めない
+						return [];
+					}
+				}),
 				sendAgent: (mobileId, payload) => {
 					const session = this.sessions.get(mobileId);
 					if (session?.hasCurrentProtocol) {
@@ -1161,7 +1173,8 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				},
 				claimAction: (mobileId, requestId, token, epoch, windowSession) => this.agentChat.claimSendMessageAction(mobileId, requestId, token, epoch, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
 				validateAction: (mobileId, requestId, token, epoch, terminalId, windowSession) => this.agentChat.validateClaimedAction(mobileId, requestId, token, epoch, terminalId, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
-				finishInteraction: (mobileId, requestId, token, windowSession) => { this.agentChat.finalizeInteractionAction(mobileId, requestId, token, 'failed', PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
+				continueInteraction: (mobileId, requestId, token, epoch, terminalId, windowSession) => this.agentChat.continueInteractionAction(mobileId, requestId, token, epoch, terminalId, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
+				finishInteraction: (mobileId, requestId, token, windowSession, outcome) => { this.agentChat.finalizeInteractionAction(mobileId, requestId, token, outcome, PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
 				noteSendRejected: (mobileId, requestId, token, windowSession) => { this.agentChat.noteWindowSendRejected(mobileId, requestId, token, PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
 			},
 		}));

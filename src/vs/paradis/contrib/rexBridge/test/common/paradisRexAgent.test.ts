@@ -31,6 +31,9 @@ suite('ParadisRexAgent', () => {
 			['login shell', { pid: 16, name: 'zsh', path: '/bin/zsh', argv0: '-zsh' }],
 			['vim', { pid: 17, name: 'vim', path: '/usr/bin/vim', cwd: '/Users/example/claude' }],
 			['claude-like name', { pid: 18, name: 'claude-helper', path: '/usr/local/bin/claude-helper' }],
+			['opencode', { pid: 19, name: 'opencode', path: '/Users/example/.opencode/bin/opencode' }],
+			['npm opencode', { pid: 20, name: 'node', script: '/opt/homebrew/lib/node_modules/opencode-ai/bin/opencode' }],
+			['agy', { pid: 21, name: 'agy', path: '/opt/homebrew/bin/agy', argv0: 'agy' }],
 		];
 		assert.deepStrictEqual(Object.fromEntries(cases.map(([label, value]) => [label, paradisRexAgentOfProcess(paradisRexReadProcess(value))])), {
 			'dummy claude': 'claude',
@@ -44,6 +47,9 @@ suite('ParadisRexAgent', () => {
 			'login shell': undefined,
 			'vim': undefined,
 			'claude-like name': undefined,
+			'opencode': 'opencode',
+			'npm opencode': 'opencode',
+			'agy': 'antigravity',
 		});
 	});
 
@@ -99,6 +105,10 @@ suite('ParadisRexAgent', () => {
 							pane({ kind: 'vim', chat: { id: 1, token: 't' } }),
 							pane({ kind: 'claude', chat: { id: -1, token: 't' } }),
 							pane({ kind: 'claude', chat: { id: 1, token: '' } }),
+							pane({ kind: 'opencode', running: true, unavailable: 'unsupported' }),
+							pane({ kind: 'codex', unavailable: 'ambiguous' }),
+							pane({ kind: 'antigravity' }),
+							pane({ kind: 'codex', unavailable: 'other' }),
 						],
 					}],
 				}],
@@ -109,6 +119,10 @@ suite('ParadisRexAgent', () => {
 			{ kind: 'claude', chat: { id: 1_000_000_000, token: 'rex-agent-x' }, running: true, state: 'blocked', waitKind: 'permission' },
 			{ kind: 'codex', chat: { id: 1, token: 'rex-agent-y' }, state: 'idle' },
 			undefined,
+			undefined,
+			undefined,
+			{ kind: 'opencode', unavailable: 'unsupported', running: true },
+			{ kind: 'codex', unavailable: 'ambiguous' },
 			undefined,
 			undefined,
 		]);

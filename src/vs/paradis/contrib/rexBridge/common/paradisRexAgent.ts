@@ -7,10 +7,10 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 /**
- * Rex のペインのエージェント（Claude Code・Codex）を見分ける純粋な判定。
+ * Rex のペインのエージェント（Claude Code・Codex・OpenCode・Antigravity CLI）を見分ける純粋な判定。
  *
  * - 手前のプロセス（`com.superlogical.terminal.process` の `foreground`・`process_changed`）の名前・実体のパス・argv0・
- *   スクリプトから、Claude Code か Codex かを決める。Rex は argv の残りを返さない（秘密を含みうるため）。
+ *   スクリプトから、どのエージェントかを決める（Antigravity CLI のコマンド名は `agy`）。Rex は argv の残りを返さない（秘密を含みうるため）。
  * - Claude Code の自前の配布は、実体のファイル名を版の番号にすることがある（`~/.local/share/claude/versions/2.1.353`）。
  *   新しい配布は `…/versions/bundles/<版>/claude.app/Contents/MacOS/claude`。npm の配布は node が
  *   `@anthropic-ai/claude-code` のスクリプトを動かす。
@@ -70,8 +70,9 @@ function baseName(value: string | undefined): string | undefined {
 const CLAUDE_VERSIONS_PATTERN = /\/claude\/versions\//;
 const CLAUDE_NPM_PATTERN = /\/@anthropic-ai\/claude-code\//;
 const CODEX_NPM_PATTERN = /\/@openai\/codex\//;
+const OPENCODE_NPM_PATTERN = /\/opencode-ai\//;
 
-/** 手前のプロセスが Claude Code・Codex なら、その種類。どちらでもなければ undefined。 */
+/** 手前のプロセスがエージェントなら、その種類。どれでもなければ undefined。 */
 export function paradisRexAgentOfProcess(process: IParadisRexProcessInfo | undefined): ParadisRexAgentKind | undefined {
 	if (process === undefined) {
 		return undefined;
@@ -85,6 +86,12 @@ export function paradisRexAgentOfProcess(process: IParadisRexProcessInfo | undef
 	if (names.some(name => name === 'codex' || (name !== undefined && /^codex-[a-z0-9_-]+$/.test(name)))
 		|| (process.script !== undefined && CODEX_NPM_PATTERN.test(process.script))) {
 		return 'codex';
+	}
+	if (names.includes('opencode') || (process.script !== undefined && OPENCODE_NPM_PATTERN.test(process.script))) {
+		return 'opencode';
+	}
+	if (names.includes('agy') || names.includes('agy.exe')) {
+		return 'antigravity';
 	}
 	return undefined;
 }
