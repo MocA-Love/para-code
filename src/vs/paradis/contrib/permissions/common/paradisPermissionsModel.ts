@@ -14,6 +14,7 @@
 // macOS の許可）。広い許可は「あなたの権限のまま動くもの」と「この PC の外へ出るもの」。
 
 import { localize } from '../../../../nls.js';
+import { PARADIS_PTY_DAEMON_LEGACY_ENABLED, PARADIS_PTY_HOST_DAEMON_ENABLED, paradisLocalPtyHostDaemonEnabled } from '../../ptyDaemon/common/paradisPtyDaemonSettingKey.js';
 import { IParadisMacPermissionsSnapshot, ParadisMacAppPermissionId, ParadisMacHelperPermissionId, ParadisMacPermissionId, ParadisMacPermissionState, PARADIS_MAC_APP_PERMISSIONS, PARADIS_MAC_HELPER_PERMISSIONS } from './paradisMacPermissions.js';
 
 /** 種類（左のナビと本文の節の順）。 */
@@ -51,8 +52,12 @@ export const PARADIS_PERMISSION_CATEGORIES: readonly ParadisPermissionCategory[]
 	ParadisPermissionCategory.Other,
 ];
 
-/** Computer Use の補助アプリの macOS の許可（補助アプリの状態の `permissions`）。確かめていなければ undefined。 */
+/**
+ * Computer Use の補助アプリの状態。`ok` のときだけ `permissions`（macOS の許可）がある。確かめていなければ値ごと undefined。
+ */
 export interface IParadisHelperPermissions {
+	/** 補助アプリが使える状態か（`ok` 以外は、部品が無い・起動できない・版が合わない・本体と許可を分けられない など）。 */
+	readonly ok: boolean;
 	readonly accessibility: boolean;
 	readonly screenRecording: boolean;
 }
@@ -141,7 +146,7 @@ const KEY = {
 } as const;
 
 /** 行が読み書きする設定キー（変更の通知を拾う範囲）。 */
-export const PARADIS_PERMISSION_SETTING_KEYS: readonly string[] = Object.values(KEY);
+export const PARADIS_PERMISSION_SETTING_KEYS: readonly string[] = [...Object.values(KEY), PARADIS_PTY_HOST_DAEMON_ENABLED, PARADIS_PTY_DAEMON_LEGACY_ENABLED];
 
 /** 設定の領域の節（paradisSettingsDialog.ts の SECTIONS の id）。 */
 const SEC = {
@@ -152,14 +157,19 @@ const SEC = {
 /** 補助アプリの macOS の許可が足りないか（確かめていなければ false）。 */
 export function paradisComputerUseHelperMissing(values: IParadisPermissionValues): boolean {
 	const helper = values.computerUseHelper;
-	return helper !== undefined && (!helper.accessibility || !helper.screenRecording);
+	return helper !== undefined && helper.ok && (!helper.accessibility || !helper.screenRecording);
+}
+
+/** 補助アプリそのものが使えない（部品が無い・起動できない など）。確かめていなければ false。 */
+export function paradisComputerUseHelperUnavailable(values: IParadisPermissionValues): boolean {
+	return values.computerUseHelper !== undefined && !values.computerUseHelper.ok;
 }
 
 /** 本体の macOS の権限の状態（macOS でない・読めていないときは unknown）。 */
 export function paradisMacState(values: IParadisPermissionValues, id: ParadisMacPermissionId): ParadisMacPermissionState {
 	if (id === 'helperAccessibility' || id === 'helperScreenRecording') {
 		const helper = values.computerUseHelper;
-		if (!helper) {
+		if (!helper || !helper.ok) {
 			return 'unknown';
 		}
 		return (id === 'helperAccessibility' ? helper.accessibility : helper.screenRecording) ? 'granted' : 'denied';
@@ -332,11 +342,14 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 					{ value: 'window', label: localize('paradis.permissions.actionScope.window', "同じウィンドウ全体") },
 				],
 			},
-			can: v => str(v, KEY.actionScope) === 'window'
+			can: v => !on(v, KEY.allowActions)
 				// allow-any-unicode-next-line
-				? localize('paradis.permissions.actionScope.windowCan', "同じウィンドウのすべてのターミナルへ送り、読む")
-				// allow-any-unicode-next-line
-				: localize('paradis.permissions.actionScope.spaceCan', "同じスペースのターミナルへ送る"),
+				? localize('paradis.permissions.actionScope.unused', "「ターミナルとスペースを操作する」がオフなので使われません")
+				: str(v, KEY.actionScope) === 'window'
+					// allow-any-unicode-next-line
+					? localize('paradis.permissions.actionScope.windowCan', "同じウィンドウのすべてのターミナルへ送り、読む")
+					// allow-any-unicode-next-line
+					: localize('paradis.permissions.actionScope.spaceCan', "同じスペースのターミナルへ送る"),
 			wide: v => on(v, KEY.allowActions) && str(v, KEY.actionScope) === 'window',
 		},
 		{
@@ -347,8 +360,11 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 			can: v => on(v, KEY.readOtherSpaces)
 				// allow-any-unicode-next-line
 				? localize('paradis.permissions.readOtherSpaces.on', "別のリポジトリのターミナルの画面も読む（表示した秘密が持ち出される危険があります）")
-				// allow-any-unicode-next-line
-				: localize('paradis.permissions.readOtherSpaces.off', "自分のスペースと、自分が作ったターミナルだけを読む"),
+				: on(v, KEY.allowActions) && str(v, KEY.actionScope) === 'window'
+					// allow-any-unicode-next-line
+					? localize('paradis.permissions.readOtherSpaces.window', "オフでも、入力を送れる範囲が「同じウィンドウ全体」なので、別のスペースの画面も読む")
+					// allow-any-unicode-next-line
+					: localize('paradis.permissions.readOtherSpaces.off', "自分のスペースと、自分が作ったターミナルだけを読む"),
 			wide: v => on(v, KEY.readOtherSpaces),
 		},
 		{
@@ -356,12 +372,15 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 			// allow-any-unicode-next-line
 			label: localize('paradis.permissions.allowShell', "シェルでコマンドを実行する"),
 			control: { kind: 'switch', key: KEY.allowShell },
-			can: v => on(v, KEY.allowShell)
+			can: v => !on(v, KEY.allowActions)
 				// allow-any-unicode-next-line
-				? localize('paradis.permissions.allowShell.on', "エージェントの動いていないシェルへの Enter、シェルを開く、スペース作成時の setup。サンドボックスの外で、あなたの権限のまま動きます")
-				// allow-any-unicode-next-line
-				: localize('paradis.permissions.allowShell.off', "シェルへコマンドを送らない"),
-			wide: v => on(v, KEY.allowShell),
+				? localize('paradis.permissions.allowShell.unused', "「ターミナルとスペースを操作する」がオフなので使われません")
+				: on(v, KEY.allowShell)
+					// allow-any-unicode-next-line
+					? localize('paradis.permissions.allowShell.on', "エージェントの動いていないシェルへの Enter、シェルを開く、スペース作成時の setup。サンドボックスの外で、あなたの権限のまま動きます")
+					// allow-any-unicode-next-line
+					: localize('paradis.permissions.allowShell.off', "シェルへコマンドを送らない"),
+			wide: v => on(v, KEY.allowActions) && on(v, KEY.allowShell),
 		},
 		{
 			id: 'taskBridge', category: ParadisPermissionCategory.AgentIde, kind: 'setting',
@@ -464,8 +483,16 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 					{ value: 'off', label: localize('paradis.permissions.codexTrust.off', "付けない") },
 				],
 			},
-			// allow-any-unicode-next-line
-			can: () => localize('paradis.permissions.codexTrust.can', "Para Code が置いた hook だけに信頼を付ける"),
+			can: v => {
+				switch (str(v, KEY.codexTrust)) {
+					// allow-any-unicode-next-line
+					case 'off': return localize('paradis.permissions.codexTrust.offCan', "信頼を付けない（Codex が hook を使う前に、あなたに確認します）");
+					// allow-any-unicode-next-line
+					case 'auto': return localize('paradis.permissions.codexTrust.autoCan', "Para Code が置いた hook に、聞かずに信頼を付ける");
+					// allow-any-unicode-next-line
+					default: return localize('paradis.permissions.codexTrust.askCan', "Para Code が置いた hook に、初回に確かめてから信頼を付ける");
+				}
+			},
 			// allow-any-unicode-next-line
 			cannot: () => localize('paradis.permissions.codexTrust.no', "ほかの hook に信頼を付けること"),
 		},
@@ -578,18 +605,23 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 			can: v => !on(v, KEY.computerUse)
 				// allow-any-unicode-next-line
 				? localize('paradis.permissions.computerUse.off', "ツールを出さない")
-				: paradisComputerUseHelperMissing(v)
+				: paradisComputerUseHelperMissing(v) || paradisComputerUseHelperUnavailable(v)
 					// allow-any-unicode-next-line
-					? localize('paradis.permissions.computerUse.missing', "承認したアプリを読み操作する。ただし補助アプリの macOS の許可が足りないので、今は動けません")
+					? localize('paradis.permissions.computerUse.missing', "承認したアプリを読み操作する。ただし今は補助アプリが動けません")
 					// allow-any-unicode-next-line
 					: localize('paradis.permissions.computerUse.on', "承認したアプリの画面を読み、操作する。あなたの権限で、サンドボックスの外で動きます"),
 			// allow-any-unicode-next-line
 			cannot: () => localize('paradis.permissions.computerUse.no', "あなたがマウスやキーボードを使っている間に入力を送ること、SSH の接続先からの要求"),
 			wide: v => on(v, KEY.computerUse),
-			attention: v => on(v, KEY.computerUse) && paradisComputerUseHelperMissing(v)
-				// allow-any-unicode-next-line
-				? localize('paradis.permissions.computerUse.attention', "Computer Use の補助アプリに、アクセシビリティか画面収録の許可がありません。下の「macOS の権限」から許可します。")
-				: undefined,
+			attention: v => !on(v, KEY.computerUse)
+				? undefined
+				: paradisComputerUseHelperUnavailable(v)
+					// allow-any-unicode-next-line
+					? localize('paradis.permissions.computerUse.unavailable', "Computer Use はオンですが、部品が使える状態ではありません。「状態を確認…」で理由を確かめます。")
+					: paradisComputerUseHelperMissing(v)
+						// allow-any-unicode-next-line
+						? localize('paradis.permissions.computerUse.attention', "Computer Use の補助アプリに、アクセシビリティか画面収録の許可がありません。「macOS の権限」の節から許可します。")
+						: undefined,
 		},
 		{
 			id: 'computerUseConfirm', category: ParadisPermissionCategory.ComputerUse, kind: 'setting',
@@ -667,11 +699,16 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 					{ value: 'all', label: localize('paradis.permissions.profileAccess.all', "すべて聞かない") },
 				],
 			},
-			can: v => str(v, KEY.profileAccess) === 'all'
-				// allow-any-unicode-next-line
-				? localize('paradis.permissions.profileAccess.allCan', "どのプロファイルも聞かずに開く・切り替える")
-				// allow-any-unicode-next-line
-				: localize('paradis.permissions.profileAccess.can', "「今後は聞かない」で許したプロファイルを聞かずに使う"),
+			can: v => {
+				switch (str(v, KEY.profileAccess)) {
+					// allow-any-unicode-next-line
+					case 'all': return localize('paradis.permissions.profileAccess.allCan', "どのプロファイルも聞かずに開く・切り替える");
+					// allow-any-unicode-next-line
+					case 'ask': return localize('paradis.permissions.profileAccess.askCan', "ほかのプロファイルを使うたびに、あなたに聞く");
+					// allow-any-unicode-next-line
+					default: return localize('paradis.permissions.profileAccess.can', "「今後は聞かない」で許したプロファイルを聞かずに使う");
+				}
+			},
 			wide: v => str(v, KEY.profileAccess) === 'all',
 		},
 		{
@@ -951,8 +988,20 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 					{ value: 'never', label: localize('paradis.permissions.keepAlive.never', "残さない") },
 				],
 			},
-			// allow-any-unicode-next-line
-			can: () => localize('paradis.permissions.keepAlive.can', "残したターミナルは、閉じた後も動き続ける（24 時間どの窓からも開かれなければ終わります）"),
+			can: v => {
+				if (!paradisLocalPtyHostDaemonEnabled({ getValue: key => v.setting(key) })) {
+					// allow-any-unicode-next-line
+					return localize('paradis.permissions.keepAlive.noDaemon', "ターミナルの常駐がオフなので、閉じると終わります");
+				}
+				switch (str(v, KEY.keepAlive)) {
+					// allow-any-unicode-next-line
+					case 'never': return localize('paradis.permissions.keepAlive.neverCan', "閉じると終わる");
+					// allow-any-unicode-next-line
+					case 'always': return localize('paradis.permissions.keepAlive.alwaysCan', "聞かずに残し、閉じた後も動き続ける（24 時間どの窓からも開かれなければ終わります）");
+					// allow-any-unicode-next-line
+					default: return localize('paradis.permissions.keepAlive.askCan', "閉じるときに聞き、残したものは動き続ける（24 時間どの窓からも開かれなければ終わります）");
+				}
+			},
 		},
 		{
 			id: 'offlineHosts', category: ParadisPermissionCategory.Other, kind: 'ledger',

@@ -15,10 +15,13 @@
 //
 // 節は開いたときに 1 回だけ作り、値が変わったら節の中身だけを描き直す（左のナビのスクロール追従が節の要素を持つため）。
 
+// 本文・節・行は「設定」の領域のクラスを使うので、その CSS も読む
+import '../../paradisSettings/electron-browser/media/paradisSettingsDialog.css';
 import './media/paradisPermissions.css';
 import * as dom from '../../../../base/browser/dom.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { isMacintosh } from '../../../../base/common/platform.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { localize } from '../../../../nls.js';
@@ -31,7 +34,9 @@ import { IMainProcessService } from '../../../../platform/ipc/common/mainProcess
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
+import { IProductService } from '../../../../platform/product/common/productService.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IWorkbenchExtensionEnablementService, IWorkbenchExtensionManagementService } from '../../../../workbench/services/extensionManagement/common/extensionManagement.js';
 import { createParadisChip } from '../../../browser/paradisBadges.js';
@@ -53,7 +58,7 @@ import { paradisSettingsActionKind } from '../../paradisSettings/electron-browse
 import { IParadisBotPatrolView } from '../../scheduledRuns/common/paradisScheduledRunBotPatrol.js';
 import { IParadisBotTaskView } from '../../scheduledRuns/common/paradisScheduledRunBotTask.js';
 import { IParadisScheduledRunsClient } from '../../scheduledRuns/electron-browser/paradisScheduledRunsClient.js';
-import { IParadisMacPermissionsService, IParadisMacPermissionsSnapshot, PARADIS_MAC_PERMISSION_URLS, PARADIS_MAC_PERMISSIONS_CHANNEL, ParadisMacPermissionState, paradisParseMacPermissionsSnapshot } from '../common/paradisMacPermissions.js';
+import { IParadisMacPermissionsService, IParadisMacPermissionsSnapshot, PARADIS_MAC_PERMISSIONS_CHANNEL, paradisMacPermissionUrl, ParadisMacPermissionState, paradisParseMacPermissionsSnapshot } from '../common/paradisMacPermissions.js';
 import {
 	IParadisHelperPermissions,
 	IParadisMacPermissionInfo,
@@ -205,8 +210,10 @@ function botTaskTierLabel(tools: IParadisBotTaskView['tools']): string {
 }
 
 interface IBotSchedules {
-	readonly patrol: IParadisBotPatrolView | undefined;
-	readonly tasks: readonly IParadisBotTaskView[] | undefined;
+	readonly patrol?: IParadisBotPatrolView;
+	readonly tasks?: readonly IParadisBotTaskView[];
+	/** 読めなかった（「なし」と区別する）。 */
+	readonly failed?: true;
 }
 
 interface ISectionEntry {
@@ -235,7 +242,13 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 	private visible = false;
 	private mac: IParadisMacPermissionsSnapshot | undefined;
 	private helper: IParadisHelperPermissions | undefined;
-	private readonly botSchedules = new Map<string, IBotSchedules>();
+	private botSchedules: ReadonlyMap<string, IBotSchedules> = new Map();
+	private refreshGeneration = 0;
+	private scheduleGeneration = 0;
+	/** 隠れている間に値が変わった（見えたら描く）。 */
+	private dirty = false;
+	/** 描いた Bot の権限に関わる欄（変わったときだけ描き直す。Bot の様子の変化では描き直さない）。 */
+	private botSignature = '';
 	private extensions: { readonly installed: number; readonly enabled: number } | undefined;
 	private readonly macService: IParadisMacPermissionsService;
 	/** 描いた部品（フォーカスの戻し先）。描き直すたびに入れ替える。 */
@@ -258,6 +271,8 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		@IWorkbenchExtensionManagementService private readonly extensionManagementService: IWorkbenchExtensionManagementService,
 		@IWorkbenchExtensionEnablementService private readonly extensionEnablementService: IWorkbenchExtensionEnablementService,
 		@ILogService private readonly logService: ILogService,
+		@IProductService private readonly productService: IProductService,
+		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 	) {
 		super();
 		// 器が開いている間は、設定を切り替えたときの通知（器の裏に隠れる）を行の中の案内に任せる（設定の領域と同じ）
@@ -304,12 +319,27 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 				if (e.affectsConfiguration(PARADIS_COMPUTER_USE_ENABLED_SETTING) || e.affectsConfiguration(PARADIS_BOTS_ENABLED_SETTING)) {
 					void this.refresh();
 				} else {
-					this.render();
+					this.requestRender();
 				}
 			}
 		}));
-		this._register(this.botsService.onDidChange(() => this.render()));
-		this._register(this.workspaceTrustManagementService.onDidChangeTrust(() => this.render()));
+		this._register(this.botsService.onDidChange(() => {
+			// Bot の様子（動いている・待っている）は頻繁に変わる。権限に関わる欄が変わったときだけ描き直す
+			const signature = this.currentBotSignature();
+			if (signature === this.botSignature) {
+				return;
+			}
+			const idsChanged = signature.split('\n')[0] !== this.botSignature.split('\n')[0];
+			this.botSignature = signature;
+			if (idsChanged) {
+				void this.refreshBotSchedules();
+			} else {
+				this.requestRender();
+			}
+		}));
+		this._register(this.scheduledRunsClient.onDidChange(() => void this.refreshBotSchedules()));
+		this._register(this.workspaceTrustManagementService.onDidChangeTrust(() => this.requestRender()));
+		this.botSignature = this.currentBotSignature();
 		this.activate(this.activeSection);
 		this.render();
 	}
@@ -329,6 +359,9 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		const becameVisible = visible && !this.visible;
 		this.visible = visible;
 		if (becameVisible) {
+			if (this.dirty) {
+				this.render();
+			}
 			void this.refresh();
 		}
 	}
@@ -363,56 +396,82 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 
 	/** 外から読む値（macOS の権限・補助アプリ・Bot の予定・本家の拡張機能）を読み直して描く。 */
 	private async refresh(): Promise<void> {
-		await Promise.all([this.readMac(), this.readHelper(), this.readBotSchedules(), this.readExtensions()]);
-		if (!this._store.isDisposed) {
-			this.render();
+		const generation = ++this.refreshGeneration;
+		const [mac, helper, schedules, extensions] = await Promise.all([this.readMac(), this.readHelper(), this.readBotSchedules(), this.readExtensions()]);
+		// 後から始めた読み込みがあれば、古い結果で上書きしない
+		if (this._store.isDisposed || generation !== this.refreshGeneration) {
+			return;
 		}
+		this.mac = mac;
+		this.helper = helper;
+		this.botSchedules = schedules;
+		this.extensions = extensions;
+		this.render();
 	}
 
-	private async readMac(): Promise<void> {
+	private async readMac(): Promise<IParadisMacPermissionsSnapshot | undefined> {
 		try {
-			this.mac = paradisParseMacPermissionsSnapshot(await this.macService.read());
+			return paradisParseMacPermissionsSnapshot(await this.macService.read());
 		} catch (error) {
 			this.logService.warn('[ParadisPermissions] could not read the macOS permissions', error);
-			this.mac = undefined;
+			return undefined;
 		}
 	}
 
 	/** Computer Use がオンのときだけ補助アプリに聞く（オフなら補助アプリを起こさない）。 */
-	private async readHelper(): Promise<void> {
-		this.helper = undefined;
+	private async readHelper(): Promise<IParadisHelperPermissions | undefined> {
 		if (this.configurationService.getValue(PARADIS_COMPUTER_USE_ENABLED_SETTING) !== true) {
-			return;
+			return undefined;
 		}
 		try {
 			const status: IParadisComputerUseStatus | undefined = paradisParseComputerUseStatus(await this.sharedProcessService.getChannel(PARADIS_COMPUTER_USE_STATUS_CHANNEL).call<unknown>(PARADIS_COMPUTER_USE_REFRESH_METHOD));
-			this.helper = status?.availability === 'ok' ? status.permissions : undefined;
+			if (status?.availability === 'ok' && status.permissions) {
+				return { ok: true, ...status.permissions };
+			}
+			if (status && status.availability !== 'unchecked' && status.availability !== 'ok') {
+				// 部品が無い・起動できない・版が合わない など。macOS の許可は読めないが、使えないことは出す
+				return { ok: false, accessibility: false, screenRecording: false };
+			}
 		} catch (error) {
 			this.logService.warn('[ParadisPermissions] could not read the Computer Use status', error);
 		}
+		return undefined;
 	}
 
-	private async readBotSchedules(): Promise<void> {
-		this.botSchedules.clear();
+	private async readBotSchedules(): Promise<ReadonlyMap<string, IBotSchedules>> {
+		const schedules = new Map<string, IBotSchedules>();
 		if (this.configurationService.getValue(PARADIS_BOTS_ENABLED_SETTING) !== true) {
-			return;
+			return schedules;
 		}
 		await Promise.all(this.botsService.snapshot.bots.map(async bot => {
-			const [patrol, tasks] = await Promise.all([
-				this.scheduledRunsClient.getBotPatrol(bot.id).catch(() => undefined),
-				this.scheduledRunsClient.getBotTasks(bot.id).catch(() => undefined),
-			]);
-			this.botSchedules.set(bot.id, { patrol, tasks });
+			try {
+				const [patrol, tasks] = await Promise.all([this.scheduledRunsClient.getBotPatrol(bot.id), this.scheduledRunsClient.getBotTasks(bot.id)]);
+				schedules.set(bot.id, { patrol, tasks });
+			} catch (error) {
+				this.logService.warn('[ParadisPermissions] could not read the schedules of a bot', error);
+				schedules.set(bot.id, { failed: true });
+			}
 		}));
+		return schedules;
 	}
 
-	private async readExtensions(): Promise<void> {
+	/** Bot の予定だけを読み直して描く（見回り・定期実行を変えたとき、Bot が増えたとき）。 */
+	private async refreshBotSchedules(): Promise<void> {
+		const generation = ++this.scheduleGeneration;
+		const schedules = await this.readBotSchedules();
+		if (!this._store.isDisposed && generation === this.scheduleGeneration) {
+			this.botSchedules = schedules;
+			this.requestRender();
+		}
+	}
+
+	private async readExtensions(): Promise<{ readonly installed: number; readonly enabled: number } | undefined> {
 		try {
 			const installed = await this.extensionManagementService.getInstalled(ExtensionType.User);
-			this.extensions = { installed: installed.length, enabled: installed.filter(extension => this.extensionEnablementService.isEnabled(extension)).length };
+			return { installed: installed.length, enabled: installed.filter(extension => this.extensionEnablementService.isEnabled(extension)).length };
 		} catch (error) {
 			this.logService.warn('[ParadisPermissions] could not read the installed extensions', error);
-			this.extensions = undefined;
+			return undefined;
 		}
 	}
 
@@ -454,6 +513,21 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		}
 	}
 
+	/** Bot の権限に関わる欄の署名。1 行目は Bot の id の並び（変われば予定を読み直す）。 */
+	private currentBotSignature(): string {
+		const bots = this.botsService.snapshot.bots;
+		return [bots.map(bot => bot.id).join(','), ...bots.map(bot => JSON.stringify([bot.name, bot.agent, bot.permissionId, bot.paused, bot.watchGithub, bot.structuredChat, bot.needsYou]))].join('\n');
+	}
+
+	/** 見えていれば描き、隠れていれば見えたときに描く。 */
+	private requestRender(): void {
+		if (this.visible) {
+			this.render();
+		} else {
+			this.dirty = true;
+		}
+	}
+
 	/** 節の中身を描き直す。キーボードのフォーカスがあった部品へ、描いた後に戻す。 */
 	private render(): void {
 		if (this._store.isDisposed) {
@@ -462,6 +536,7 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		const focused = this.content.ownerDocument.activeElement;
 		const focusKey = dom.isHTMLElement(focused) && this.content.contains(focused) ? [...this.focusTargets].find(([, element]) => element === focused || element.contains(focused))?.[0] : undefined;
 		this.focusTargets = new Map();
+		this.dirty = false;
 		const store = new DisposableStore();
 		this.renderStore.value = store;
 		const values = this.values();
@@ -482,6 +557,9 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		}
 		// allow-any-unicode-next-line
 		this.note(overviewBody, '.psd-group-head', localize('paradis.permissions.overviewWide', "広い許可 {0}", overview.wideRows.length + wideBots.length));
+		if (overview.wideRows.length + wideBots.length === 0) {
+			this.note(overviewBody, '.ppm-empty', STR_NONE);
+		}
 		for (const row of overview.wideRows) {
 			this.renderRow(overviewBody, row, values, store, 'overview');
 		}
@@ -597,8 +675,17 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 			chips.push({ label: STR_WIDE, tone: 'danger' });
 		}
 		const cannot = spec.cannot?.(values);
-		const lines = [{ lead: STR_CAN, text: spec.can(values) }, ...(cannot ? [{ lead: STR_CANNOT, text: cannot }] : [])];
-		const { row, main } = this.renderRowShell(parent, spec.label, chips, lines, attention);
+		const lines: { lead?: string; text: string }[] = [{ lead: STR_CAN, text: spec.can(values) }, ...(cannot ? [{ lead: STR_CANNOT, text: cannot }] : [])];
+		const key = spec.control?.kind === 'switch' || spec.control?.kind === 'select' ? spec.control.key : undefined;
+		const lock = key !== undefined ? this.settingLock(key) : undefined;
+		if (lock === 'policy') {
+			// allow-any-unicode-next-line
+			lines.push({ text: localize('paradis.permissions.policy', "組織のポリシーで決まっているので、ここでは変えられません。") });
+		}
+		const { row, main } = this.renderRowShell(parent, spec.label, chips, lines, attention ?? (lock === 'workspace'
+			// allow-any-unicode-next-line
+			? localize('paradis.permissions.overridden', "ワークスペースの設定で上書きされています。ここで切り替えても、このウィンドウでは変わりません。")
+			: undefined));
 		row.dataset.ppmRow = spec.id;
 		if (spec.restart && spec.control?.kind === 'switch' && this.configurationService.getValue(spec.control.key) !== this.initialValues.get(spec.control.key)) {
 			const notice = dom.append(main, $('.psd-row-restart'));
@@ -619,7 +706,7 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		switch (control.kind) {
 			case 'switch': {
 				const registered = this.isRegistered(control.key);
-				const toggle = store.add(new ParadisSwitch(holder, { checked: paradisToggleChecked(this.configurationService.getValue(control.key), control.inverted === true), ariaLabel: spec.label, disabled: !registered }));
+				const toggle = store.add(new ParadisSwitch(holder, { checked: paradisToggleChecked(this.configurationService.getValue(control.key), control.inverted === true), ariaLabel: spec.label, disabled: !registered || this.settingLock(control.key) === 'policy' }));
 				this.focusTargets.set(focusKey, toggle.element);
 				store.add(toggle.onDidChange(checked => void this.write(control.key, paradisToggleValue(checked, control.inverted === true))));
 				break;
@@ -627,7 +714,7 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 			case 'select': {
 				const value = this.configurationService.getValue(control.key);
 				const select = store.add(new ParadisSelect(holder, this.contextViewService, this.configurationService, control.choices, typeof value === 'string' ? value : undefined, { ariaLabel: spec.label, className: 'psd-select' }));
-				select.enabled = this.isRegistered(control.key);
+				select.enabled = this.isRegistered(control.key) && this.settingLock(control.key) !== 'policy';
 				const native = [...select.element.children].find((child): child is HTMLElement => dom.isHTMLElement(child) && child.tagName === 'SELECT');
 				if (native) {
 					this.focusTargets.set(focusKey, native);
@@ -653,7 +740,7 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 	/** macOS の権限の行。要対応の数を返す。 */
 	private renderMac(entry: ISectionEntry, values: IParadisPermissionValues, store: DisposableStore): number {
 		// macOS ではない窓では、節ごと出さない
-		const macintosh = this.mac?.macintosh !== false;
+		const macintosh = this.mac?.macintosh ?? isMacintosh;
 		entry.element.classList.toggle('ppm-not-mac', !macintosh);
 		entry.nav.element.classList.toggle('hidden', !macintosh);
 		entry.element.classList.toggle('hidden', !macintosh);
@@ -673,18 +760,21 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 				if (needed) {
 					attention++;
 				}
-				this.renderMacRow(entry.body, info, paradisMacState(values, info.id), needed, owner === 'helper' && !computerUseOn, store);
+				this.renderMacRow(entry.body, info, paradisMacState(values, info.id), needed, owner === 'helper' && !computerUseOn, owner === 'helper' && this.helper?.ok === false, store);
 			}
 		}
 		return attention;
 	}
 
-	private renderMacRow(parent: HTMLElement, info: IParadisMacPermissionInfo, state: ParadisMacPermissionState, needed: boolean, helperOff: boolean, store: DisposableStore): void {
+	private renderMacRow(parent: HTMLElement, info: IParadisMacPermissionInfo, state: ParadisMacPermissionState, needed: boolean, helperOff: boolean, helperUnavailable: boolean, store: DisposableStore): void {
 		const chip = macStateChip(state, needed);
 		const lines: { lead?: string; text: string }[] = [{ text: info.use }];
-		if (helperOff) {
+		if (helperOff && this.helper === undefined) {
 			// allow-any-unicode-next-line
 			lines.push({ text: localize('paradis.permissions.mac.helperOff', "Computer Use がオフなので、補助アプリには聞いていません。") });
+		} else if (helperUnavailable) {
+			// allow-any-unicode-next-line
+			lines.push({ text: localize('paradis.permissions.mac.helperUnavailable', "補助アプリが使える状態ではないので、許可を読めません。Computer Use の「状態を確認…」で理由を確かめます。") });
 		} else if (state === 'unknown' && info.unreadable) {
 			// allow-any-unicode-next-line
 			lines.push({ text: localize('paradis.permissions.mac.unreadable', "この版では状態を読めません。システム設定で確かめてください。") });
@@ -698,7 +788,7 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		const holder = dom.append(row, $('.ppm-control'));
 		const button = store.add(new ParadisButton(holder, { kind: 'secondary', label: STR_OPEN_SYSTEM_SETTINGS, icon: Codicon.linkExternal, small: true }));
 		this.focusTargets.set(`mac:${info.id}`, button.element);
-		store.add(button.onDidClick(() => void this.nativeHostService.openExternal(PARADIS_MAC_PERMISSION_URLS[info.id])));
+		store.add(button.onDidClick(() => void this.nativeHostService.openExternal(paradisMacPermissionUrl(info.id, this.productService.darwinBundleIdentifier))));
 	}
 
 	/** 本家の拡張機能とワークスペースの信頼（見るだけ）。 */
@@ -779,14 +869,16 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		lines.push({ lead: localize('paradis.permissions.bot.schedule', "自動で動く:"), text: this.botScheduleText(bot, schedules) });
 		// allow-any-unicode-next-line
 		lines.push({ lead: localize('paradis.permissions.bot.approval', "承認:"), text: this.botApprovalText(bot) });
+		// allow-any-unicode-next-line
+		lines.push({ text: localize('paradis.permissions.bot.howToChange', "変えるときは Bot を開き、設定のタブで変えます。開くと、眠っていない Bot は会話を始めます。") });
 		const { row } = this.renderRowShell(parent, bot.name, chips, lines, undefined);
 		row.dataset.ppmRow = `bot-${bot.id}`;
 		const holder = dom.append(row, $('.ppm-control'));
 		// allow-any-unicode-next-line
-		const button = store.add(new ParadisButton(holder, { kind: 'secondary', label: localize('paradis.permissions.bot.open', "Bot の設定を開く"), small: true }));
+		const button = store.add(new ParadisButton(holder, { kind: 'secondary', label: localize('paradis.permissions.bot.open', "Bot を開く"), small: true }));
 		this.focusTargets.set(`${place}:bot:${bot.id}`, button.element);
 		store.add(button.onDidClick(() => {
-			// Bot のページはエディタのタブで、器の下に出る。閉じてから設定のタブで開く
+			// Bot のページは Bot の会話のタブに重なり、器の下に出る。閉じてから、次に出すタブを設定にして開く
 			this.host.close();
 			paradisRequestBotPageTab(bot.id, 'settings');
 			void this.commandService.executeCommand(PARADIS_BOTS_OPEN_COMMAND, bot.id, { read: true });
@@ -817,6 +909,10 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 			// allow-any-unicode-next-line
 			parts.push(localize('paradis.permissions.bot.github', "GitHub の見張り（読むだけ・5 分ごと）"));
 		}
+		if (schedules?.failed) {
+			// allow-any-unicode-next-line
+			return localize('paradis.permissions.bot.scheduleFailed', "読めませんでした");
+		}
 		if (parts.length === 0) {
 			return schedules === undefined
 				// allow-any-unicode-next-line
@@ -846,12 +942,33 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		return Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).getConfigurationProperties()[key] !== undefined;
 	}
 
+	/**
+	 * 設定が、ここで書くユーザー設定より強いところで決まっているか。`policy` は組織のポリシー（変えられない）、
+	 * `workspace` はワークスペースかフォルダの設定（書いても、このウィンドウの実際の値は変わらない）。
+	 */
+	private settingLock(key: string): 'policy' | 'workspace' | undefined {
+		const inspected = this.configurationService.inspect(key);
+		if (inspected.policyValue !== undefined) {
+			return 'policy';
+		}
+		const overridden = (value: { readonly workspaceValue?: unknown; readonly workspaceFolderValue?: unknown }) => value.workspaceValue !== undefined || value.workspaceFolderValue !== undefined;
+		return overridden(inspected) || this.workspaceContextService.getWorkspace().folders.some(folder => overridden(this.configurationService.inspect(key, { resource: folder.uri })))
+			? 'workspace'
+			: undefined;
+	}
+
 	private async write(key: string, value: unknown): Promise<void> {
 		if (!this.isRegistered(key)) {
 			return;
 		}
-		// スコープは設定スキーマの宣言に任せる（設定の領域と同じ）
-		await this.configurationService.updateValue(key, value, ConfigurationTarget.USER);
+		try {
+			// スコープは設定スキーマの宣言に任せる（設定の領域と同じ）
+			await this.configurationService.updateValue(key, value, ConfigurationTarget.USER);
+		} catch (error) {
+			// 書けなかった（ポリシー・壊れた settings.json など）。部品を今の値へ戻す
+			this.logService.warn(`[ParadisPermissions] could not write ${key}`, error);
+			this.requestRender();
+		}
 	}
 
 	/** 行のボタンのコマンド。器の中の領域へ移るもの・器を開いたまま実行するもの・閉じてから実行するものを、設定の領域と同じ表で分ける。 */

@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisMacPermissionsSnapshot, PARADIS_MAC_APP_PERMISSIONS, PARADIS_MAC_HELPER_PERMISSIONS, PARADIS_MAC_PERMISSION_URLS, paradisCombineFullDiskAccess, paradisFullDiskAccessFromReadResult, paradisMacStateFromMediaStatus, paradisParseMacPermissionsSnapshot } from '../../common/paradisMacPermissions.js';
+import { IParadisMacPermissionsSnapshot, PARADIS_MAC_APP_PERMISSIONS, PARADIS_MAC_HELPER_PERMISSIONS, PARADIS_MAC_PERMISSION_URLS, paradisMacPermissionUrl, paradisCombineFullDiskAccess, paradisFullDiskAccessFromReadResult, paradisMacStateFromMediaStatus, paradisParseMacPermissionsSnapshot } from '../../common/paradisMacPermissions.js';
 import { IParadisHelperPermissions, IParadisPermissionValues, PARADIS_PERMISSION_CATEGORIES, PARADIS_PERMISSION_SETTING_KEYS, paradisMacPermissionInfos, paradisMacPermissionNeeded, paradisPermissionOverview, paradisPermissionRows } from '../../common/paradisPermissionsModel.js';
 
 function values(settings: Record<string, unknown>, options: { readonly mac?: IParadisMacPermissionsSnapshot; readonly helper?: IParadisHelperPermissions } = {}): IParadisPermissionValues {
@@ -50,6 +50,11 @@ suite('ParadisPermissionsModel', () => {
 		const ids = [...PARADIS_MAC_APP_PERMISSIONS, ...PARADIS_MAC_HELPER_PERMISSIONS];
 		assert.deepStrictEqual(ids.filter(id => !PARADIS_MAC_PERMISSION_URLS[id].startsWith('x-apple.systempreferences:')), []);
 		assert.deepStrictEqual(paradisMacPermissionInfos().map(info => info.id), ids);
+		assert.deepStrictEqual([paradisMacPermissionUrl('notifications', 'com.example.app'), paradisMacPermissionUrl('notifications', undefined), paradisMacPermissionUrl('microphone', 'com.example.app')], [
+			'x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.example.app',
+			'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
+			'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+		]);
 	});
 
 	test('rows have unique ids, known categories, and write only keys the area listens to', () => {
@@ -76,7 +81,7 @@ suite('ParadisPermissionsModel', () => {
 			'paradis.computerUse.enabled': true,
 			'telemetry.telemetryLevel': 'error',
 			'dictation.enabled': true,
-		}, { mac: { macintosh: true, states: { microphone: 'denied' } }, helper: { accessibility: true, screenRecording: false } }));
+		}, { mac: { macintosh: true, states: { microphone: 'denied' } }, helper: { ok: true, accessibility: true, screenRecording: false } }));
 		assert.deepStrictEqual({
 			quietAttention: ids(quiet.attentionRows),
 			quietWide: ids(quiet.wideRows),
@@ -91,7 +96,7 @@ suite('ParadisPermissionsModel', () => {
 	});
 
 	test('a macOS permission needs attention only when the feature that uses it is on', () => {
-		const helper = { accessibility: false, screenRecording: true };
+		const helper = { ok: true, accessibility: false, screenRecording: true };
 		const mac = { macintosh: true, states: { microphone: 'denied' as const, fullDiskAccess: 'denied' as const } };
 		assert.deepStrictEqual([
 			paradisMacPermissionNeeded(values({ 'paradis.computerUse.enabled': true }, { helper }), 'helperAccessibility'),
@@ -102,5 +107,48 @@ suite('ParadisPermissionsModel', () => {
 			// フルディスクアクセスは付けない方が安全なので、無くても要対応にしない
 			paradisMacPermissionNeeded(values({}, { mac }), 'fullDiskAccess'),
 		], [true, false, false, true, false, false]);
+	});
+
+	test('rows that depend on another setting say so instead of claiming what they cannot do', () => {
+		const rows = paradisPermissionRows();
+		const row = (id: string) => rows.find(candidate => candidate.id === id)!;
+		const off = values({ 'paradis.agentIde.allowActions': false, 'paradis.agentIde.allowShellCommands': true, 'paradis.agentIde.actionScope': 'window' });
+		const windowScope = values({ 'paradis.agentIde.allowActions': true, 'paradis.agentIde.actionScope': 'window', 'paradis.agentIde.readOtherSpaces': false });
+		const keep = (settings: Record<string, unknown>) => row('keepAlive').can(values(settings));
+		assert.deepStrictEqual({
+			// 「ターミナルとスペースを操作する」がオフなら、シェルと範囲は効かない（広い許可にも数えない）
+			shellWideWhenActionsOff: row('allowShell').wide!(off),
+			scopeWideWhenActionsOff: row('actionScope').wide!(off),
+			shellTextMentionsActions: row('allowShell').can(off) !== row('allowShell').can(values({ 'paradis.agentIde.allowActions': true, 'paradis.agentIde.allowShellCommands': true })),
+			// 範囲が「同じウィンドウ全体」なら、別のスペースを読む設定がオフでも読める
+			readOtherDiffersWithWindowScope: row('readOtherSpaces').can(windowScope) !== row('readOtherSpaces').can(values({})),
+			// 値ごとに文が変わる
+			profileTexts: new Set(['ask', 'remembered', 'all'].map(value => row('profileAccess').can(values({ 'paradis.agentBrowser.profileAccess': value })))).size,
+			codexTrustTexts: new Set(['ask', 'auto', 'off'].map(value => row('codexTrust').can(values({ 'paradis.agentHooks.codexTrust': value })))).size,
+			// 常駐がオフなら、どの値でも「閉じると終わる」の同じ文
+			keepWithoutDaemon: keep({ 'paradis.terminal.daemon.keepAliveOnClose': 'always' }) === keep({ 'paradis.terminal.daemon.keepAliveOnClose': 'ask' }),
+			keepWithDaemon: keep({ 'paradis.terminal.daemon.reattachAcrossUpdates': true, 'paradis.terminal.daemon.keepAliveOnClose': 'always' }) !== keep({ 'paradis.terminal.daemon.reattachAcrossUpdates': true, 'paradis.terminal.daemon.keepAliveOnClose': 'never' }),
+		}, {
+			shellWideWhenActionsOff: false,
+			scopeWideWhenActionsOff: false,
+			shellTextMentionsActions: true,
+			readOtherDiffersWithWindowScope: true,
+			profileTexts: 3,
+			codexTrustTexts: 3,
+			keepWithoutDaemon: true,
+			keepWithDaemon: true,
+		});
+	});
+
+	test('Computer Use needs attention when its helper cannot run, not only when a permission is missing', () => {
+		const row = paradisPermissionRows().find(candidate => candidate.id === 'computerUse')!;
+		const on = { 'paradis.computerUse.enabled': true };
+		assert.deepStrictEqual([
+			row.attention!(values(on, { helper: { ok: false, accessibility: false, screenRecording: false } })) !== undefined,
+			row.attention!(values(on, { helper: { ok: true, accessibility: true, screenRecording: true } })) !== undefined,
+			// まだ確かめていない
+			row.attention!(values(on)) !== undefined,
+			row.attention!(values({ 'paradis.computerUse.enabled': false }, { helper: { ok: false, accessibility: false, screenRecording: false } })) !== undefined,
+		], [true, false, false, false]);
 	});
 });

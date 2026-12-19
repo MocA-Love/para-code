@@ -51,12 +51,12 @@ const PRIVACY = 'x-apple.systempreferences:com.apple.preference.security?Privacy
 
 /**
  * システム設定の該当の画面。アンカーは macOS（Darwin 27.3）の `SecurityPrivacyExtension.appex` の
- * `TCCServiceList.plist` と実行ファイルの文字列で確かめた。ローカルネットワークは文字列が見つからず、通知の `?id=` は
- * アプリの行まで開くかを確かめていない（開けなくても、それぞれの一覧の画面は開く）。
+ * `TCCServiceList.plist` と実行ファイルの文字列で確かめた。ローカルネットワークは文字列が見つからず、通知に付ける `?id=`（{@link paradisMacPermissionUrl}）が
+ * アプリの行まで開くかは確かめていない（開けなくても、それぞれの一覧の画面は開く）。
  */
 export const PARADIS_MAC_PERMISSION_URLS: Readonly<Record<ParadisMacPermissionId, string>> = {
 	fullDiskAccess: `${PRIVACY}AllFiles`,
-	notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ltd.paradis.paracode',
+	notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
 	microphone: `${PRIVACY}Microphone`,
 	camera: `${PRIVACY}Camera`,
 	screenRecording: `${PRIVACY}ScreenCapture`,
@@ -70,6 +70,14 @@ export const PARADIS_MAC_PERMISSION_URLS: Readonly<Record<ParadisMacPermissionId
 	helperAccessibility: `${PRIVACY}Accessibility`,
 	helperScreenRecording: `${PRIVACY}ScreenCapture`,
 };
+
+/**
+ * 開く画面の URL。通知はアプリの行まで開くよう、アプリの bundle id（product.json の `darwinBundleIdentifier`。開発版は別の id）を付ける。
+ */
+export function paradisMacPermissionUrl(id: ParadisMacPermissionId, bundleId: string | undefined): string {
+	const url = PARADIS_MAC_PERMISSION_URLS[id];
+	return id === 'notifications' && bundleId ? `${url}?id=${encodeURIComponent(bundleId)}` : url;
+}
 
 /** `systemPreferences.getMediaAccessStatus` の値を、画面の状態へ。 */
 export function paradisMacStateFromMediaStatus(status: string | undefined): ParadisMacPermissionState {
