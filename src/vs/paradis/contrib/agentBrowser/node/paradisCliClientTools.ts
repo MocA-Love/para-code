@@ -1,0 +1,39 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// Para Code の外の接続先（`para auth login` で登録した端末）に開く道具の一覧。設計は mock/cli-external/cli-external-design.html
+// の 3 章（T1 読む・T2a 操作・T2b エージェントに頼む・T3 人だけ）。既定は断り、ここに載せた道具だけを許した窓へ届ける。
+// 今は T1 の一覧 2 つだけ（PR 4a）。
+
+import { IParadisCliClientRecord, ParadisCliClientTier } from '../common/paradisCliClientProtocol.js';
+import { ParadisCliGroup } from '../common/paradisCliCatalog.js';
+import { IParadisMcpToolDefinition } from '../common/paradisMcpToolProvider.js';
+import { PARADIS_AGENT_IDE_TOOLS } from '../../agentIde/common/paradisAgentIde.js';
+
+/** 外の接続先に開く道具: 窓へ送る要求、CLI の分野、要る段。 */
+export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: string; readonly group: ParadisCliGroup; readonly tier: ParadisCliClientTier }> = new Map([
+	['list_spaces', { op: 'listSpaces', group: 'ide', tier: 'read' }],
+	['list_terminals', { op: 'listTerminals', group: 'terminal', tier: 'read' }],
+]);
+
+const TIER_RANK: Readonly<Record<ParadisCliClientTier, number>> = { read: 0, act: 1, delegate: 2 };
+
+/** 接続先の段 `granted` で、`required` の段の道具を使えるか。 */
+export function paradisCliClientTierAllows(granted: ParadisCliClientTier, required: ParadisCliClientTier): boolean {
+	return TIER_RANK[granted] >= TIER_RANK[required];
+}
+
+/** その接続先に見せる道具（段が足りるもの）。説明は外の端末向けに、範囲の決まりを足す。 */
+export function paradisCliClientTools(client: IParadisCliClientRecord): readonly IParadisMcpToolDefinition[] {
+	return PARADIS_AGENT_IDE_TOOLS
+		.filter(tool => {
+			const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name);
+			return entry !== undefined && paradisCliClientTierAllows(client.scope.tier, entry.tier);
+		})
+		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.)` }));
+}

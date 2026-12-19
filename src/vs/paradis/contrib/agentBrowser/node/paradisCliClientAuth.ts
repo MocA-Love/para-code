@@ -122,13 +122,13 @@ async function writeCredentials(runtime: IParadisCliAuthRuntime, credentials: IC
 }
 
 /** 署名した JSON-RPC を 1 回送り、`result` を返す。 */
-async function signedRpc(runtime: IParadisCliAuthRuntime, method: string): Promise<unknown> {
+async function signedRpc(runtime: IParadisCliAuthRuntime, method: string, params?: Record<string, unknown>): Promise<unknown> {
 	const stored = await readCredentials(runtime);
 	if (!stored) {
 		throw new ParadisCliAuthError('This terminal is not connected to Para Code. Run: para auth login', 3);
 	}
 	const port = await endpointPort(runtime, stored.credentials.portFile);
-	const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method });
+	const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params !== undefined ? { params } : {}) });
 	const timestamp = runtime.now();
 	const nonce = randomBytes(16).toString('hex');
 	const host = `127.0.0.1:${port}`;
@@ -151,6 +151,17 @@ async function signedRpc(runtime: IParadisCliAuthRuntime, method: string): Promi
 		throw new ParadisCliAuthError(message, response.status === 401 || response.status === 403 ? 3 : 1);
 	}
 	return parsed.result;
+}
+
+/**
+ * Para Code の外のターミナルで、登録の控えがあれば、その鍵で署名した JSON-RPC を送って `result` を返す。控えが無ければ
+ * undefined（呼ぶ側はペインのトークンが無いという案内を出す）。失敗は {@link ParadisCliAuthError}。
+ */
+export async function paradisCliClientRpc(runtime: IParadisCliAuthRuntime, method: string, params: Record<string, unknown> | undefined): Promise<{ readonly result: unknown } | undefined> {
+	if (!await readCredentials(runtime)) {
+		return undefined;
+	}
+	return { result: await signedRpc(runtime, method, params) };
 }
 
 function defaultName(env: Readonly<Record<string, string | undefined>>): string {

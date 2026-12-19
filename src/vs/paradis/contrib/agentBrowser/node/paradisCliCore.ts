@@ -20,7 +20,7 @@ import { promises as fs } from 'fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from '../../../../base/common/path.js';
 import { IParadisCliCatalog, IParadisCliCallMeta, IParadisCliCommand, PARADIS_CLI_CATALOG_METHOD, PARADIS_CLI_CONVERSATION_MAX_LENGTH, PARADIS_CLI_META_KEY, PARADIS_CLI_PROTOCOL_VERSION, PARADIS_CLI_RESERVED_FLAGS } from '../common/paradisCliCatalog.js';
 import { paradisArgumentAliasTarget } from './paradisToolArgumentAliasSchema.js';
-import { paradisCliAuth, paradisCliAuthHttpPost } from './paradisCliClientAuth.js';
+import { IParadisCliAuthRuntime, ParadisCliAuthError, paradisCliAuth, paradisCliAuthHttpPost, paradisCliClientRpc } from './paradisCliClientAuth.js';
 
 export const PARADIS_CLI_TOKEN_ENV = 'PARA_CODE_TERMINAL_PANE_ID';
 export const PARADIS_CLI_PORT_FILE_ENV = 'PARA_CODE_MCP_PORT_FILE';
@@ -268,6 +268,8 @@ export interface IParadisCliRuntime {
 	readonly sleep?: (ms: number) => Promise<void>;
 	/** ポートファイルを書いたプロセスが生きているか（試験で差し替える）。 */
 	readonly isProcessAlive?: (pid: number) => boolean;
+	/** 外のターミナルの署名した要求を送る口（試験で差し替える）。 */
+	readonly clientPost?: IParadisCliAuthRuntime['post'];
 	/** 出力の読み手が閉じたか（`para … --follow | head -1`）。流し続けるコマンドはこれを見て止まる。 */
 	readonly isOutputClosed?: () => boolean;
 }
@@ -295,7 +297,23 @@ export function paradisCliCallMeta(env: Readonly<Record<string, string | undefin
 export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string, params: Record<string, unknown> | undefined, readOnly: boolean): Promise<unknown> {
 	const token = runtime.env[PARADIS_CLI_TOKEN_ENV];
 	if (token === undefined || token.length === 0) {
-		throw new ParadisCliUnavailableError(`${PARADIS_CLI_TOKEN_ENV} is not set. Run para in a terminal of Para Code. (Outside terminals can only run para auth login, para auth status and para auth logout for now.)`);
+		// Para Code の外のターミナル: `para auth login` の控えがあれば、その鍵で署名して送る
+		let signed: { readonly result: unknown } | undefined;
+		try {
+			signed = await paradisCliClientRpc(paradisCliAuthRuntimeOf(runtime), method, params);
+		} catch (error) {
+			if (error instanceof ParadisCliAuthError) {
+				if (error.exitCode === 3) {
+					throw new ParadisCliUnavailableError(error.message);
+				}
+				throw new ParadisCliRpcError(error.message, undefined);
+			}
+			throw error;
+		}
+		if (signed !== undefined) {
+			return signed.result;
+		}
+		throw new ParadisCliUnavailableError(`${PARADIS_CLI_TOKEN_ENV} is not set. Run para in a terminal of Para Code, or connect this terminal first with: para auth login`);
 	}
 	const post = runtime.post ?? paradisCliHttpPost;
 	const now = runtime.now ?? Date.now;
@@ -381,7 +399,8 @@ function paraCodeFolder(runtime: IParadisCliRuntime, ...rest: string[]): string 
 }
 
 function catalogCacheFile(runtime: IParadisCliRuntime): string {
-	const key = createHash('sha256').update(runtime.env[PARADIS_CLI_TOKEN_ENV] ?? '').digest('hex').slice(0, 16);
+	// 外のターミナルは、接続先ごとに品書きが違う（段で道具が変わる）ので、控えの ID で分ける
+	const key = createHash('sha256').update(runtime.env[PARADIS_CLI_TOKEN_ENV] || `client:${runtime.env.PARA_CODE_CLIENT_CREDENTIALS ?? runtime.home}`).digest('hex').slice(0, 16);
 	return paraCodeFolder(runtime, 'cli-cache', `catalog-${key}.json`);
 }
 
@@ -1018,19 +1037,24 @@ function unknownCommand(catalog: IParadisCliCatalog, groupName: string, name: st
 	return new ParadisCliUsageError(`Unknown command "para ${groupName} ${name}".${close.length > 0 ? ` Did you mean: ${close.join(', ')}?` : ''} Run para help ${groupName}.`);
 }
 
+/** `para auth` と外のターミナルの署名した要求が使う、CLI の外の世界。 */
+function paradisCliAuthRuntimeOf(runtime: IParadisCliRuntime): IParadisCliAuthRuntime {
+	return {
+		env: runtime.env, home: runtime.home, platform: process.platform,
+		stdout: runtime.stdout, stderr: runtime.stderr,
+		post: runtime.clientPost ?? paradisCliAuthHttpPost,
+		isProcessAlive: runtime.isProcessAlive ?? paradisCliProcessAlive,
+		now: runtime.now ?? Date.now,
+	};
+}
+
 async function run(runtime: IParadisCliRuntime): Promise<ParadisCliExit> {
 	const argv = runtime.argv;
 	const refresh = argv.includes('--refresh');
 	const [first, second, ...rest] = argv.filter(arg => arg !== '--refresh');
 	if (first === 'auth') {
 		// Para Code の外のターミナルの登録（ペインのトークンも品書きも使わない）
-		return await paradisCliAuth({
-			env: runtime.env, home: runtime.home, platform: process.platform,
-			stdout: runtime.stdout, stderr: runtime.stderr,
-			post: paradisCliAuthHttpPost,
-			isProcessAlive: runtime.isProcessAlive ?? paradisCliProcessAlive,
-			now: runtime.now ?? Date.now,
-		}, [second, ...rest].filter((arg): arg is string => arg !== undefined)) as ParadisCliExit;
+		return await paradisCliAuth(paradisCliAuthRuntimeOf(runtime), [second, ...rest].filter((arg): arg is string => arg !== undefined)) as ParadisCliExit;
 	}
 	if (first === 'status') {
 		const now = runtime.now ?? Date.now;

@@ -74,6 +74,8 @@ export interface IParadisCliClientRecord {
 	/** Ed25519 の公開鍵（SPKI の DER を base64url）。 */
 	readonly publicKey: string;
 	readonly scope: IParadisCliClientScope;
+	/** 許可した窓（窓のワークスペースの ID と表示名）。要求はこの窓へ届け、範囲 `window` はこの窓のスペースを指す。 */
+	readonly window?: IParadisCliClientWindow;
 	readonly createdAt: number;
 	/** 今の期限。 */
 	readonly expiresAt: number;
@@ -82,6 +84,12 @@ export interface IParadisCliClientRecord {
 	/** 使うたびに延ばす長さ。無ければ延ばさない。 */
 	readonly slidingMs?: number;
 	readonly lastUsedAt?: number;
+}
+
+/** 接続先を許可した窓。 */
+export interface IParadisCliClientWindow {
+	readonly id: string;
+	readonly name: string;
 }
 
 /** `Authorization: ParaClient …` の中身。 */
@@ -216,6 +224,8 @@ export const enum ParadisCliPairingMethod {
 	HasFocus = 'hasFocus',
 	/** 確認を出して答えを返す（{@link IParadisCliPairingPrompt} → {@link IParadisCliPairingAnswer}）。 */
 	Confirm = 'confirm',
+	/** その窓のワークスペース（{@link IParadisCliClientWindow}）。許可した窓を後で見つけるのに使う。 */
+	Workspace = 'workspace',
 	/** 待っている確認を閉じる（時間切れ・CLI が切れた）。引数は requestId。 */
 	Dismiss = 'dismiss',
 }
@@ -259,7 +269,7 @@ export interface IParadisCliPairingPrompt {
 /** 窓の答え。 */
 export type IParadisCliPairingAnswer =
 	| { readonly approved: false }
-	| { readonly approved: true; readonly kind: 'person' | 'agent'; readonly tier: ParadisCliClientTier; readonly spaces: 'window'; readonly browser: boolean; readonly days: number; readonly confirmedBy: 'touchid' | 'code' };
+	| { readonly approved: true; readonly kind: 'person' | 'agent'; readonly tier: ParadisCliClientTier; readonly spaces: 'window'; readonly browser: boolean; readonly days: number; readonly confirmedBy: 'touchid' | 'code'; readonly window?: IParadisCliClientWindow };
 
 /** 確認コード（紛らわしい文字を除いた 6 文字を `XXX-XXX` に並べる）。 */
 export function paradisCliPairingCode(randomBytes: Uint8Array): string {

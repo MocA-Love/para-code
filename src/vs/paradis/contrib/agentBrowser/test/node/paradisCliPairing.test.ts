@@ -12,8 +12,10 @@ import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisCliClientRecord, IParadisCliPairingAnswer, IParadisCliPairingPrompt, paradisCliClientSigningInput, paradisCliPairingCode, paradisCliPairingCodeMatches, paradisParseCliClientAuthorization } from '../../common/paradisCliClientProtocol.js';
+import { IParadisCliClientRecord, IParadisCliPairingAnswer, IParadisCliPairingPrompt, paradisCliClientSigningInput, paradisCliPairingCode, paradisCliPairingCodeMatches, paradisFormatCliClientKey, paradisParseCliClientAuthorization } from '../../common/paradisCliClientProtocol.js';
 import { paradisCliAuth } from '../../node/paradisCliClientAuth.js';
+import { paradisRunCli } from '../../node/paradisCliCore.js';
+import { paradisBuildCliCatalog, PARADIS_CLI_CATALOG_METHOD } from '../../common/paradisCliCatalog.js';
 import { ParadisCliClients, paradisCliClientBodySha256 } from '../../node/paradisCliClients.js';
 import { ParadisCliPairing, paradisCliPairingName } from '../../node/paradisCliPairing.js';
 import { paradisCliPeerAncestryFromTable, paradisParseProcessTableWithNames, paradisProcessDisplayName } from '../../node/paradisCliPeerAncestry.js';
@@ -271,5 +273,56 @@ suite('paradisCliPairing', () => {
 		});
 		pairing.dispose();
 		late.dispose();
+	});
+	test('para in an outside terminal signs ordinary commands with the saved key, and asks to log in when there is none', async () => {
+		const home = await fs.mkdtemp(join(tmpdir(), 'paradis-cli-outside-'));
+		try {
+			const portFile = join(home, 'port.json');
+			await fs.writeFile(portFile, JSON.stringify({ port: 47999, pid: 4242 }));
+			const ledger = new ParadisCliClients(join(home, 'userdata'));
+			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+			const now = Date.now();
+			await ledger.add({ id: '0123456789abcdef', name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'), scope: { tier: 'read', spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000 });
+			const catalog = paradisBuildCliCatalog([{ name: 'list_spaces', description: 'List spaces.', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: {} } }], [], new Map([['list_spaces', 'ide']]));
+			const methods: string[] = [];
+			const run = async (withCredentials: boolean) => {
+				if (withCredentials) {
+					await fs.mkdir(join(home, '.para-code', 'cli'), { recursive: true });
+					await fs.writeFile(join(home, '.para-code', 'cli', 'credentials.json'), JSON.stringify({ version: 1, id: '0123456789abcdef', key: paradisFormatCliClientKey('0123456789abcdef', privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url')), name: 'Warp', portFile }));
+				}
+				const out: string[] = [];
+				const err: string[] = [];
+				const code = await paradisRunCli({
+					env: {}, cwd: home, home, argv: ['ide', 'list-spaces'],
+					stdout: text => { out.push(text); }, stderr: text => { err.push(text); },
+					isProcessAlive: pid => pid === 4242,
+					clientPost: async (port, _path, body, headers) => {
+						const authorization = paradisParseCliClientAuthorization(headers.authorization);
+						if (authorization === undefined || authorization === 'malformed') {
+							return { status: 401, text: '{"error":"no signature"}' };
+						}
+						const verified = await ledger.verify(authorization, 'POST', `127.0.0.1:${port}`, '/', paradisCliClientBodySha256(body));
+						const rpc = JSON.parse(body) as { method: string };
+						methods.push(`${rpc.method}:${verified.ok}`);
+						const result = rpc.method === PARADIS_CLI_CATALOG_METHOD ? catalog : { content: [{ type: 'text', text: 'spaces here' }] };
+						return { status: 200, text: JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+					},
+				});
+				return { code, out: out.join(''), err: err.join('') };
+			};
+			const without = await run(false);
+			const withKey = await run(true);
+			assert.deepStrictEqual({
+				without: [without.code, without.err.includes('para auth login')],
+				withKey: [withKey.code, withKey.out.trim()],
+				methods,
+			}, {
+				without: [3, true],
+				withKey: [0, 'spaces here'],
+				methods: [`${PARADIS_CLI_CATALOG_METHOD}:true`, 'tools/call:true'],
+			});
+		} finally {
+			await fs.rm(home, { recursive: true, force: true });
+		}
 	});
 });

@@ -21,7 +21,8 @@ import { ISharedProcessService } from '../../../../platform/ipc/electron-browser
 import { ILayoutService } from '../../../../platform/layout/browser/layoutService.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
-import { IParadisCliPairingAnswer, IParadisCliPairingPrompt, PARADIS_CLI_PAIRING_CHANNEL, ParadisCliPairingMethod } from '../../agentBrowser/common/paradisCliClientProtocol.js';
+import { IParadisCliClientWindow, IParadisCliPairingAnswer, IParadisCliPairingPrompt, PARADIS_CLI_PAIRING_CHANNEL, ParadisCliPairingMethod } from '../../agentBrowser/common/paradisCliClientProtocol.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { ParadisCliTouchIdMethod, ParadisCliTouchIdResult, PARADIS_CLI_TOUCH_ID_CHANNEL } from '../common/paradisCliTouchId.js';
 import { IParadisCliPairingDialog, paradisShowCliPairingDialog } from './paradisCliPairingDialog.js';
 
@@ -50,6 +51,7 @@ class ParadisCliPairingChannel implements IServerChannel {
 		private readonly contextViewService: IContextViewService,
 		private readonly configurationService: IConfigurationService,
 		private readonly mainProcessService: IMainProcessService,
+		private readonly workspaceContextService: IWorkspaceContextService,
 	) { }
 
 	listen<T>(_ctx: unknown, event: string): Event<T> {
@@ -60,6 +62,11 @@ class ParadisCliPairingChannel implements IServerChannel {
 		switch (command) {
 			case ParadisCliPairingMethod.HasFocus:
 				return this.hostService.hasFocus as T;
+			case ParadisCliPairingMethod.Workspace: {
+				const workspace = this.workspaceContextService.getWorkspace();
+				const name = workspace.folders[0]?.name ?? workspace.configuration?.path.split('/').pop() ?? workspace.id;
+				return { id: workspace.id, name } satisfies IParadisCliClientWindow as T;
+			}
 			case ParadisCliPairingMethod.Dismiss:
 				if (this._dialog && this._dialog.requestId === arg) {
 					this._dialog.dialog.close();
@@ -129,9 +136,10 @@ class ParadisCliPairingContribution extends Disposable implements IWorkbenchCont
 		@ILayoutService layoutService: ILayoutService,
 		@IContextViewService contextViewService: IContextViewService,
 		@IConfigurationService configurationService: IConfigurationService,
+		@IWorkspaceContextService workspaceContextService: IWorkspaceContextService,
 	) {
 		super();
-		sharedProcessService.registerChannel(PARADIS_CLI_PAIRING_CHANNEL, new ParadisCliPairingChannel(hostService, layoutService, contextViewService, configurationService, mainProcessService));
+		sharedProcessService.registerChannel(PARADIS_CLI_PAIRING_CHANNEL, new ParadisCliPairingChannel(hostService, layoutService, contextViewService, configurationService, mainProcessService, workspaceContextService));
 	}
 }
 
