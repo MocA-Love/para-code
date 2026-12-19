@@ -242,6 +242,30 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 		await session.stop();
 	});
 
+	test('a reply that plays to the end reports that speaking is over', async () => {
+		const { session, helpers, sockets, events, at } = create();
+		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false });
+		sockets[0].receive({ message_type: 'session_started' });
+		at(0);
+		await session.speak('ビルドは終わりました。');
+		sockets[1].handlers.open();
+		// 0.1 秒分の音
+		sockets[1].receive({ audio: Buffer.alloc(4800, 0x40).toString('base64') });
+		sockets[1].receive({ is_final: true });
+		at(150);
+		helpers[0].send({ type: 'played', gen: 0 });
+		helpers[0].send({ type: 'idle' });
+		await flush();
+		const beforeTail = events.filter(event => event.type === 'speaking');
+		at(500);
+		await new Promise<void>(resolve => setTimeout(resolve, 350));
+		assert.deepStrictEqual({ beforeTail, after: events.filter(event => event.type === 'speaking') }, {
+			beforeTail: [{ type: 'speaking', speaking: true }],
+			after: [{ type: 'speaking', speaking: true }, { type: 'speaking', speaking: false }],
+		});
+		await session.stop();
+	});
+
 	test('its own voice coming back is dropped with a reason, and a denied microphone ends the session', async () => {
 		const { session, helpers, sockets, events, at } = create();
 		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false });

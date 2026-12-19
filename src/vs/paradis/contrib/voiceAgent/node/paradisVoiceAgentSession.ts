@@ -14,7 +14,7 @@ import { Emitter } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import type { IParadisSpeechEngineHost } from '../../dictation/node/paradisSpeechEngineService.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../common/paradisVoiceAgentSession.js';
-import { PARADIS_VOICE_AGENT_INTERIM_TIMEOUT_MS, ParadisVoiceAgentTurnAction, ParadisVoiceAgentTurnTaking } from '../common/paradisVoiceAgentTurnTaking.js';
+import { PARADIS_VOICE_AGENT_INTERIM_TIMEOUT_MS, PARADIS_VOICE_AGENT_SPEAKING_TAIL_MS, ParadisVoiceAgentTurnAction, ParadisVoiceAgentTurnTaking } from '../common/paradisVoiceAgentTurnTaking.js';
 import { PARADIS_VOICE_IO_MIC_SAMPLE_RATE, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE, paradisPcmDurationMs, paradisPcmRms } from '../common/paradisVoiceIo.js';
 import { ParadisScribeLive } from './paradisVoiceAgentScribe.js';
 import { ParadisElevenLabsSpeech } from './paradisVoiceAgentSpeech.js';
@@ -38,6 +38,11 @@ class ParadisVoiceAgentRun extends Disposable {
 	readonly speechStore = this._register(new MutableDisposable<DisposableStore>());
 	speech: ParadisElevenLabsSpeech | undefined;
 	readonly interimTimer = this._register(new MutableDisposable());
+	/** 鳴らし終えた後の余韻（読み上げ中とみなす間）が過ぎたら、話し終えたと知らせ直す。 */
+	readonly tailTimer = this._register(new MutableDisposable());
+	/** 今の世代で補助プログラムへ積んだ音の数と、鳴らし終えたと知らせが来た数。 */
+	queuedChunks = 0;
+	playedChunks = 0;
 	speechChars = 0;
 	rate: number;
 	speakingReported = false;
@@ -91,11 +96,18 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				case 'mic':
 					this.onMic(run, event.pcm);
 					return;
-				case 'idle':
-					run.turns.playbackIdle(this.now());
-					this.updateSpeaking(run);
-					return;
 				case 'played':
+					if (event.gen === run.turns.gen) {
+						run.playedChunks++;
+					}
+					return;
+				case 'idle':
+					// 補助プログラムが idle を書いた直後に次の音を積んだ場合は、まだ鳴る音がある。積んだ分を鳴らし終えたときだけ信じる
+					if (run.playedChunks >= run.queuedChunks) {
+						run.turns.playbackIdle(this.now());
+						this.updateSpeaking(run);
+					}
+					return;
 				case 'route':
 					return;
 				case 'error':
@@ -157,6 +169,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				case 'audio':
 					run.turns.audioQueued(paradisPcmDurationMs(event.pcm, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE), paradisPcmRms(event.pcm), run.rate, now);
 					run.io.play(run.turns.gen, event.pcm);
+					run.queuedChunks++;
 					this.updateSpeaking(run);
 					return;
 				case 'chars':
@@ -276,14 +289,28 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 	private applyStop(run: ParadisVoiceAgentRun, nextGen: number): void {
 		run.clearSpeech();
 		run.io.stopPlayback(nextGen);
+		run.queuedChunks = 0;
+		run.playedChunks = 0;
 		this.updateSpeaking(run);
 	}
 
 	private updateSpeaking(run: ParadisVoiceAgentRun): void {
-		const speaking = run.turns.speaking(this.now());
+		const now = this.now();
+		const speaking = run.turns.speaking(now);
 		if (speaking !== run.speakingReported) {
 			run.speakingReported = speaking;
 			this.fire({ type: 'speaking', speaking });
+		}
+		// 読み上げの文字を送り終えて音を待つだけになったら、鳴り終わる見込みと余韻が過ぎたときにもう一度見る
+		// （補助プログラムの idle が来なくても「話しています」のまま残らないように）
+		if (speaking && !run.turns.awaitingSpeech) {
+			run.tailTimer.value = this.timeout(() => {
+				if (this.run.value === run) {
+					this.updateSpeaking(run);
+				}
+			}, Math.max(run.turns.playingUntil, now) + PARADIS_VOICE_AGENT_SPEAKING_TAIL_MS - now + 1);
+		} else {
+			run.tailTimer.clear();
 		}
 	}
 

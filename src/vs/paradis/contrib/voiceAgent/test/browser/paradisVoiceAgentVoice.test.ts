@@ -21,7 +21,7 @@ import { InMemoryStorageService } from '../../../../../platform/storage/common/s
 import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../../../notifications/browser/paradisNotificationsSettings.js';
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
-import { IParadisVoiceAgentVoiceService, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
+import { IParadisVoiceAgentVoiceService, paradisVoiceAgentListeningLanguage, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../../common/paradisVoiceAgentSession.js';
 
@@ -93,18 +93,24 @@ suite('Paradis voice agent: voice in the window', () => {
 		const speakingState = controller.state;
 		session.emitter.fire({ type: 'dropped', reason: 'backchannel', text: 'うん' });
 		session.emitter.fire({ type: 'usage', listenSeconds: 3600, speechChars: 1000 });
+		// 声の費用は区切り（ここでは止めたとき）に足す
+		const costBeforeStop = Number(conversation.costUsd.toFixed(5));
+		await controller.stop();
 		assert.deepStrictEqual({
+			costBeforeStop,
 			interim,
 			speakingState,
 			calls: session.calls,
 			entries: conversation.entries.map(entry => [entry.role, entry.text]),
 			cost: Number(conversation.costUsd.toFixed(5)),
 		}, {
+			costBeforeStop: 0.00015,
 			interim: 'ターミナルは',
 			speakingState: 'speaking',
 			calls: [
-				['start', { elevenLabsKey: 'given', voiceId: 'voice-fake', rate: 1.1, language: 'en', pushToTalk: false }],
+				['start', { elevenLabsKey: 'given', voiceId: 'voice-fake', rate: 1.1, language: 'ja', pushToTalk: false }],
 				['speak', 'ターミナルは三つです。'],
+				['stop'],
 			],
 			entries: [
 				['user', 'ターミナルはいくつある'],
@@ -113,6 +119,21 @@ suite('Paradis voice agent: voice in the window', () => {
 			],
 			// Haiku 1000/100 トークン（$0.00015）＋ Scribe 1 時間（$0.22）＋ 読み上げ 1,000 文字（$0.04）
 			cost: 0.26015,
+		});
+	});
+
+	test('takes the listening language from the dictation language setting, and Japanese for auto', () => {
+		assert.deepStrictEqual(['en-US', 'ja-JP', 'auto', '', undefined, 'zh-Hant-TW', '-x'].map(paradisVoiceAgentListeningLanguage), ['en', 'ja', 'ja', 'ja', 'ja', 'zh', 'ja']);
+	});
+
+	test('when talking over a reply that is still being made, the reply is dropped and that is written down', async () => {
+		const { controller, conversation, session } = create();
+		await controller.start();
+		session.emitter.fire({ type: 'stopped', reason: 'partial', abortReply: true });
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ calls: session.calls.slice(1), notes: conversation.entries.map(entry => [entry.role, entry.text]) }, {
+			calls: [['endReply']],
+			notes: [['note', '話し始めたので、作りかけの返事を捨てました。']],
 		});
 		await controller.stop();
 	});

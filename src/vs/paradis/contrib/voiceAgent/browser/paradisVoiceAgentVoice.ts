@@ -11,7 +11,6 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
-import { language } from '../../../../base/common/platform.js';
 import { localize } from '../../../../nls.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
@@ -50,9 +49,18 @@ function dropNote(reason: ParadisVoiceAgentDropReason, text: string): string {
 	}
 }
 
-/** 聞き取りの言語（Scribe の language_code）。Para Code の表示の言語の先頭 2 文字。 */
-function listeningLanguage(): string {
-	return (language || 'ja').slice(0, 2).toLowerCase();
+/** 音声入力と同じ言語の設定（upstream の accessibility.voice.speechLanguage。`ja-JP` などか `auto`）。 */
+const SPEECH_LANGUAGE_SETTING = 'accessibility.voice.speechLanguage';
+
+/**
+ * 聞き取りの言語（Scribe の language_code）。音声入力の言語の設定に言語が書いてあればその言語、`auto` や空なら日本語。
+ * upstream の `auto` は表示の言語に従うが、Para Code の画面の文言は表示の言語の設定と関係なく日本語なので、表示の言語では決めない。
+ * スピーカー対策の判定（相づち・回り込み）も日本語に合わせてある。
+ */
+export function paradisVoiceAgentListeningLanguage(value: unknown): string {
+	const match = typeof value === 'string' ? /^(?<language>[A-Za-z]{2,3})(?:-[A-Za-z0-9]{1,8})*$/.exec(value.trim()) : null;
+	const language = match?.groups?.language?.toLowerCase();
+	return language ?? 'ja';
 }
 
 export class ParadisVoiceAgentVoiceController extends Disposable {
@@ -63,8 +71,9 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private _state: ParadisVoiceAgentVoiceState = 'off';
 	private _interim: string | undefined;
 	private turnSequence = 0;
-	/** 今回の声の会話で、すでに費用に足した分。 */
+	/** 今回の声の会話で、すでに費用に足した分と、まだ足していない分。足すのは発話の区切りと終わりだけ（毎秒書くと記録が描き直され続ける）。 */
 	private chargedUsd = 0;
+	private unchargedUsd = 0;
 
 	constructor(
 		private readonly conversation: ParadisVoiceAgentConversation,
@@ -142,10 +151,11 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		this.sessionEvents.value = store;
 		store.add(session.onDidChange(event => this.onSessionEvent(event)));
 		this.chargedUsd = 0;
+		this.unchargedUsd = 0;
 		this.setState('starting');
 		conversation.setProblem(undefined);
 		const started = await this.keys.useKey('elevenlabs', async key => {
-			await session.start({ elevenLabsKey: key, voiceId, rate: this.rate(), language: listeningLanguage(), pushToTalk: false });
+			await session.start({ elevenLabsKey: key, voiceId, rate: this.rate(), language: paradisVoiceAgentListeningLanguage(this.configurationService.getValue<unknown>(SPEECH_LANGUAGE_SETTING)), pushToTalk: false });
 			return true;
 		});
 		if (!started) {
@@ -162,8 +172,19 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		this.turnSequence++;
 		await this.voice.session().stop();
 		this.sessionEvents.clear();
+		this.chargeUsage();
 		this._interim = undefined;
 		this.setState('off');
+	}
+
+	/** まだ足していない声の費用を、この会話と今月の使用量に足す。 */
+	private chargeUsage(): void {
+		if (this.unchargedUsd > 0) {
+			const usd = this.unchargedUsd;
+			this.chargedUsd += usd;
+			this.unchargedUsd = 0;
+			this.conversation.addUsageCost(usd);
+		}
 	}
 
 	private rate(): number {
@@ -176,6 +197,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			case 'state':
 				if (event.state === 'stopped') {
 					this.sessionEvents.clear();
+					this.chargeUsage();
 					this._interim = undefined;
 					this.setState('off');
 				} else if (event.state === 'listening' && this._state === 'starting') {
@@ -197,12 +219,16 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				return;
 			case 'turn':
 				this._interim = undefined;
+				this.chargeUsage();
 				void this.answer(event.text);
 				return;
 			case 'stopped':
 				if (event.abortReply) {
+					// 読み上げを止めたので、作りかけの返事も捨てた。確定した発話を黙って捨てないよう、記録に残す
 					this.turnSequence++;
 					conversation.cancel();
+					conversation.addNote(localize('paradis.voiceAgent.voice.replyAborted', "話し始めたので、作りかけの返事を捨てました。"));
+					void this.voice.session().endReply();
 				}
 				return;
 			case 'speaking':
@@ -211,14 +237,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				}
 				return;
 			case 'usage': {
-				const total = paradisVoiceAgentVoiceCostUsd(event.listenSeconds, event.speechChars);
-				const delta = total - this.chargedUsd;
-				if (delta > 0) {
-					this.chargedUsd = total;
-					conversation.addUsageCost(delta);
-				}
+				this.unchargedUsd = Math.max(0, paradisVoiceAgentVoiceCostUsd(event.listenSeconds, event.speechChars) - this.chargedUsd);
 				const budget = conversation.monthlyBudget;
-				if (paradisVoiceAgentOverBudget(conversation.monthlyUsage, budget)) {
+				const usage = conversation.monthlyUsage;
+				if (paradisVoiceAgentOverBudget({ ...usage, usd: usage.usd + this.unchargedUsd }, budget)) {
 					conversation.setProblem({ kind: 'overBudget', budget });
 					void this.stop();
 				}

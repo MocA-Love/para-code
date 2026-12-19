@@ -28,7 +28,8 @@ const ECHO_VOICED_MS = 500;
 /** 読み上げ中でないときに「声が続いた」とみなす長さ。 */
 const VOICED_MS = 200;
 /** 鳴らし終わってから少しの間も読み上げ中とみなす（部屋の残響と書き起こしの遅れ）。 */
-const SPEAKING_TAIL_MS = 300;
+export const PARADIS_VOICE_AGENT_SPEAKING_TAIL_MS = 300;
+const SPEAKING_TAIL_MS = PARADIS_VOICE_AGENT_SPEAKING_TAIL_MS;
 const ECHO_WINDOW_AFTER_PLAY_MS = 3000;
 /** 止めた（利用者の声と判断した）発話の確定を、回り込みとして捨てない間。 */
 const BARGED_UTTERANCE_MS = 10_000;
@@ -81,6 +82,16 @@ export class ParadisVoiceAgentTurnTaking {
 	/** 読み上げ中か（音が出ている・出る見込みの間と、その少し後）。考え中は含まない。 */
 	speaking(now: number): boolean {
 		return this.speechPending || now < this.playUntil + SPEAKING_TAIL_MS;
+	}
+
+	/** 読み上げの接続が、まだ音を出し切っていない。 */
+	get awaitingSpeech(): boolean {
+		return this.speechPending;
+	}
+
+	/** 鳴らし終える見込みの時刻。 */
+	get playingUntil(): number {
+		return this.playUntil;
 	}
 
 	/** 返事を作り始めた・作り終えた（読み上げとは別）。 */
@@ -232,7 +243,9 @@ export class ParadisVoiceAgentTurnTaking {
 		this.speechPending = false;
 		this.playUntil = 0;
 		this.playLog.stopAt(now);
-		// 読み上げ中に返事がまだ続いていれば（道具を使う返事など）、その残りも捨てる
-		return { type: 'stop', reason, nextGen: this.generation, abortReply: this.thinking };
+		// 読み上げ中に返事がまだ続いていれば（道具を使う返事など）、その残りも捨てる。捨てたので考え中でもなくなる
+		const abortReply = this.thinking;
+		this.thinking = false;
+		return { type: 'stop', reason, nextGen: this.generation, abortReply };
 	}
 }

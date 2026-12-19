@@ -6,8 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-// 声の会話の utility process を起動し、その中の声の会話（IParadisVoiceAgentSession）を渡す。音声入力と同じ入口
-// （paradisSpeechEngineMain）を、声のために別の utility process として起動する。初めて声を使ったときだけ起動する。
+// 声の会話の utility process（../node/paradisVoiceAgentMain.ts）を起動し、その中の声の会話（IParadisVoiceAgentSession）を
+// 渡す。初めて声を使ったときだけ起動する。
 
 import { CancellationError } from '../../../../base/common/errors.js';
 import { Emitter } from '../../../../base/common/event.js';
@@ -16,8 +16,7 @@ import { isMacintosh } from '../../../../base/common/platform.js';
 import { getDelayedChannel, IChannel, ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IUtilityProcessWorker, IUtilityProcessWorkerWorkbenchService } from '../../../../workbench/services/utilityProcess/electron-browser/utilityProcessWorkerWorkbenchService.js';
-import { PARADIS_SPEECH_ENGINE_MODULE_ID } from '../../dictation/common/paradisSpeechEngine.js';
-import { IParadisVoiceAgentSession, PARADIS_VOICE_AGENT_SESSION_CHANNEL } from '../common/paradisVoiceAgentSession.js';
+import { IParadisVoiceAgentSession, PARADIS_VOICE_AGENT_SESSION_CHANNEL, PARADIS_VOICE_AGENT_SESSION_MODULE_ID } from '../common/paradisVoiceAgentSession.js';
 import { IParadisVoiceAgentVoiceService } from '../browser/paradisVoiceAgentVoice.js';
 
 class ParadisVoiceAgentVoiceService extends Disposable implements IParadisVoiceAgentVoiceService {
@@ -48,7 +47,7 @@ class ParadisVoiceAgentVoiceService extends Disposable implements IParadisVoiceA
 
 	private async createWorkerChannel(generation: number): Promise<IChannel> {
 		const worker = await this.utilityProcessWorkerWorkbenchService.createWorker({
-			moduleId: PARADIS_SPEECH_ENGINE_MODULE_ID,
+			moduleId: PARADIS_VOICE_AGENT_SESSION_MODULE_ID,
 			type: 'paradisVoiceAgent',
 			name: 'paradis-voice-agent',
 		});

@@ -7,13 +7,15 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 // 声の会話（utility process）と窓（renderer）との約束。音声は utility process の中だけで扱い、窓へは文字と状態だけを渡す。
-// 実体は ../node/paradisVoiceAgentSession.ts。音声入力と同じ utility process（paradisSpeechEngineMain）に載る。
+// 実体は ../node/paradisVoiceAgentSession.ts。入口は ../node/paradisVoiceAgentMain.ts（音声入力とは別の utility process）。
 
 import type { Event } from '../../../../base/common/event.js';
 import type { ParadisVoiceAgentBargeReason, ParadisVoiceAgentDropReason } from './paradisVoiceAgentTurnTaking.js';
 import type { ParadisVoiceIoErrorCode } from './paradisVoiceIo.js';
 
 export const PARADIS_VOICE_AGENT_SESSION_CHANNEL = 'paradisVoiceAgentSession';
+/** 声の会話の utility process の入口。 */
+export const PARADIS_VOICE_AGENT_SESSION_MODULE_ID = 'vs/paradis/contrib/voiceAgent/node/paradisVoiceAgentMain';
 
 /** 聞き取り・読み上げの相手の失敗の種類。 */
 export type ParadisVoiceAgentServiceFailure = 'invalidKey' | 'limited' | 'server' | 'network';
