@@ -70,9 +70,11 @@ const FILES: ReadonlyMap<string, 'folder' | 'file'> = new Map([
 	['/work/link-to-repo', 'folder'],
 	// create_space が返すパスと、git の一覧が持つ（リンクを解いた）パス
 	['/repo-worktrees/child', 'folder'], ['/private/repo-worktrees/child', 'folder'],
+	// ホームの下からホームの外へ出るリンク（create_space の location）
+	['/Users/example', 'folder'], ['/Users/example/escape', 'folder'], ['/outside', 'folder'],
 ]);
 /** シンボリックリンク（リンク → 実体）。 */
-const LINKS: ReadonlyMap<string, string> = new Map([['/work/link-to-repo', '/repo'], ['/repo-worktrees/child', '/private/repo-worktrees/child']]);
+const LINKS: ReadonlyMap<string, string> = new Map([['/work/link-to-repo', '/repo'], ['/repo-worktrees/child', '/private/repo-worktrees/child'], ['/Users/example/escape', '/outside']]);
 /** git の一覧がリンクを解いて持つ、作ったワークツリーのパス。 */
 const LISTED_NEW_WORKTREE_URI = URI.file('/private/repo-worktrees/child');
 
@@ -143,6 +145,8 @@ suite('ParadisAgentIdeChannel', () => {
 		let createdWorktrees: IParadisWorktree[] = options.existingCreatedWorktree ? [{ repositoryId: REPOSITORY.id, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI }] : [];
 		// 確認なしの削除に渡された引数（ワークツリーの名前・force・消すブランチ）
 		const silentRemovals: { name: string; force: boolean; branch: string | undefined }[] = [];
+		// worktree の作成フローに渡された置き場所
+		const worktreeParents: (string | undefined)[] = [];
 		const createdIn = (repositoryId: string) => createdWorktrees.filter(worktree => worktree.repositoryId === repositoryId);
 		const worktreesOf = (repositoryId: string): IParadisWorktree[] => repositoryId === REPOSITORY.id ? [WORKTREE, ...createdIn(repositoryId), ...goneWorktrees] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE, ...createdIn(repositoryId)] : [];
 		let projectSections = options.otherRepository ? [{ id: 'project-2', name: 'Other' }] : [];
@@ -228,6 +232,7 @@ suite('ParadisAgentIdeChannel', () => {
 						return removal;
 					}
 					if (request.repositoryId !== undefined) {
+						worktreeParents.push((request as { worktreeParent?: URI }).worktreeParent?.path);
 						// worktree の作成フロー: 新しいスペースを作り、頼まれたらエージェントを起動したことにする
 						const worktree = { repositoryId: request.repositoryId, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI };
 						// 一覧は、後で git の一覧（リンクを解いたパス）に置き換わることがある
@@ -293,7 +298,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live, worktreeParents };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -626,6 +631,48 @@ suite('ParadisAgentIdeChannel', () => {
 			busy: { first: 'Para Code is already removing that space (the user or another request started it), so it did not touch it. Call list_spaces later to see the result.', stillYours: true },
 			failed: { first: 'Para Code could not remove the worktree, so the space is still there', stillYours: true },
 			otherRepository: `Unknown space "${NEW_WORKTREE_KEY}". Call list_spaces for the space keys.`,
+		});
+	});
+
+	test('create_space: location must be under the home folder or the default place, outside repositories and symlinks out', async () => {
+		const env = setup();
+		const create = async (location: string) => outcome(await env.channel.run(env.caller.token, { op: 'createSpace', prompt: 'x', location }));
+		assert.deepStrictEqual({
+			home: await create('/Users/example/worktrees'),
+			defaultPlace: await create('/repo-worktrees'),
+			homeItself: (await create('/Users/example')).includes('home folder'),
+			outside: (await create('/tmp/elsewhere')).startsWith('Para Code only puts worktrees inside'),
+			insideRepository: (await create('/repo/nested')).startsWith('That folder is inside a registered repository'),
+			relative: (await create('worktrees')).includes('not an absolute path'),
+			symlinkOut: (await create('/Users/example/escape/wt')).includes('symbolic link'),
+			passed: env.worktreeParents,
+		}, {
+			home: 'ok',
+			defaultPlace: 'ok',
+			homeItself: true,
+			outside: true,
+			insideRepository: true,
+			relative: true,
+			symlinkOut: true,
+			passed: ['/Users/example/worktrees', '/repo-worktrees'],
+		});
+	});
+
+	test('launch_agent: agents without models or efforts refuse those arguments', async () => {
+		const { channel, caller } = setup();
+		const launch = async (agent: string, model?: string, effort?: string) => outcome(await channel.run(caller.token, { op: 'launchAgent', agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }));
+		assert.deepStrictEqual({
+			opencode: await launch('opencode'),
+			opencodeModel: await launch('opencode', 'gpt-x'),
+			opencodeEffort: await launch('opencode', undefined, 'high'),
+			antigravityModelWithoutEfforts: await launch('antigravity', 'gemini-3.8-flash-high', 'high'),
+			antigravity: await launch('antigravity', 'claude-sonnet-4-6', 'high'),
+		}, {
+			opencode: 'ok',
+			opencodeModel: 'OpenCode (opencode) cannot choose a model when Para Code starts it. Omit "model".',
+			opencodeEffort: 'OpenCode (opencode) has no effort setting. Omit "effort".',
+			antigravityModelWithoutEfforts: 'The model "gemini-3.8-flash-high" of antigravity has no effort setting (its id already names one). Omit "effort".',
+			antigravity: 'ok',
 		});
 	});
 

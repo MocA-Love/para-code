@@ -25,7 +25,7 @@ import { disposableTimeout, Sequencer } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
 import { StringSHA1 } from '../../../../base/common/hash.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
-import { joinPath } from '../../../../base/common/resources.js';
+import { basename, dirname, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { localize } from '../../../../nls.js';
@@ -59,7 +59,7 @@ import {
 	paradisWorktreeStateKey,
 } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisAgentCommandTemplate, ParadisAgentPromptQuotingError } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
-import { paradisLaunchAgentInWorkspace, paradisOpenEditorTerminalInSpace, paradisRunWorktreeCreateFlow } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
+import { paradisDefaultWorktreeParent, paradisLaunchAgentInWorkspace, paradisOpenEditorTerminalInSpace, paradisRunWorktreeCreateFlow } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { paradisCanPasteMultiline, paradisTerminalRunsAgent } from '../browser/paradisAgentIdeTerminalInput.js';
 import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
@@ -92,6 +92,7 @@ import {
 	paradisAgentIdeStatusLabel,
 	paradisAgentIdeTailLines,
 	paradisAgentIdeUntrustedTitle,
+	paradisAgentIdeWorktreeLocationRefusal,
 } from '../common/paradisAgentIde.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
@@ -1015,11 +1016,25 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!agent) {
 			return fail(`Unknown agent "${agentId}". Available: ${agents.map(candidate => candidate.id).join(', ')}.`);
 		}
+		// モデル・エフォートを選べないエージェント（OpenCode など）には、その引数を受けない（黙って捨てない）
+		if (model !== undefined && (agent.models ?? []).length === 0) {
+			return fail(`${agent.label} (${agent.id}) cannot choose a model when Para Code starts it. Omit "model".`);
+		}
 		if (model !== undefined && !(agent.models ?? []).some(candidate => candidate.id === model)) {
-			return fail(`Unknown model "${model}" for ${agent.id}. Available: ${(agent.models ?? []).map(candidate => candidate.id).join(', ') || '(none)'}.`);
+			return fail(`Unknown model "${model}" for ${agent.id}. Available: ${(agent.models ?? []).map(candidate => candidate.id).join(', ')}.`);
+		}
+		if (effort !== undefined && (agent.efforts ?? []).length === 0) {
+			return fail(`${agent.label} (${agent.id}) has no effort setting. Omit "effort".`);
 		}
 		if (effort !== undefined && !(agent.efforts ?? []).some(candidate => candidate.id === effort)) {
-			return fail(`Unknown effort "${effort}" for ${agent.id}. Available: ${(agent.efforts ?? []).map(candidate => candidate.id).join(', ') || '(none)'}.`);
+			return fail(`Unknown effort "${effort}" for ${agent.id}. Available: ${(agent.efforts ?? []).map(candidate => candidate.id).join(', ')}.`);
+		}
+		// モデルごとに選べるエフォートが決まっているもの（Antigravity の -low・-high の付いたモデルは空）は、そのモデルの一覧で見る
+		const modelEfforts = model !== undefined ? agent.models?.find(candidate => candidate.id === model)?.efforts : undefined;
+		if (effort !== undefined && modelEfforts !== undefined && !modelEfforts.includes(effort)) {
+			return fail(modelEfforts.length === 0
+				? `The model "${model}" of ${agent.id} has no effort setting (its id already names one). Omit "effort".`
+				: `The model "${model}" of ${agent.id} does not take effort "${effort}". Available: ${modelEfforts.join(', ')}.`);
 		}
 		return { ok: true, value: agent };
 	}
@@ -1146,9 +1161,18 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 			agentLabel = agent.value.label;
 		}
+		let worktreeParent: URI | undefined;
+		if (request.location !== undefined) {
+			const location = await this._resolveWorktreeLocation(request.location, repository);
+			if (typeof location === 'string') {
+				return fail(location);
+			}
+			worktreeParent = location;
+		}
 		const runSetup = request.runSetup === true;
 		const result = await this._createSequencer.queue(() => this.instantiationService.invokeFunction(paradisRunWorktreeCreateFlow, {
 			repositoryId,
+			...(worktreeParent !== undefined ? { worktreeParent } : {}),
 			...(request.name !== undefined ? { name: request.name } : {}),
 			...(request.branch !== undefined ? { branch: request.branch } : {}),
 			...(request.baseBranch !== undefined ? { baseRef: request.baseBranch } : {}),
@@ -1189,6 +1213,53 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				...(result.warning !== undefined ? { warning: `The worktree was created, but a later step failed: ${result.warning}` } : {}),
 			},
 		};
+	}
+
+	/**
+	 * create_space の location を、このウィンドウのマシンのフォルダにして、置いてよい場所か確かめる。シンボリックリンクで
+	 * 範囲の外へ出られないよう、在る部分（いちばん深い在るフォルダ）はリンクを解いてから比べる。断るときは理由の文。
+	 */
+	private async _resolveWorktreeLocation(input: string, repository: IParadisWorkspaceRepository): Promise<URI | string> {
+		const [home, pathLibrary] = await Promise.all([this.pathService.userHome(), this.pathService.path]);
+		const uri = paradisAgentIdeFolderUri(input, home, pathLibrary.sep === '\\');
+		if (uri instanceof Error) {
+			return uri.message.replace('Registering it would trust every folder under it; pass the folder of one repository.', 'Pass a folder inside it.');
+		}
+		const stat = await this.fileService.stat(uri).catch(() => undefined);
+		if (stat && !stat.isDirectory) {
+			return `"${input}" is a file, not a folder.`;
+		}
+		const extUri = this.uriIdentityService.extUri;
+		const defaultParent = paradisDefaultWorktreeParent(this.configurationService, repository);
+		const repositories = this.workspaceSwitchService.repositories.map(candidate => candidate.uri);
+		const isEqualOrParent = (resource: URI, base: URI) => extUri.isEqualOrParent(resource, base);
+		// 書いたとおりの形と、リンクを解いた形の両方で確かめる（どちらかで外れたら断る）
+		const written = paradisAgentIdeWorktreeLocationRefusal(uri, home, defaultParent, repositories, isEqualOrParent);
+		if (written !== undefined) {
+			return written;
+		}
+		const real = (resource: URI) => this._realpathOfNearest(resource);
+		const resolved = paradisAgentIdeWorktreeLocationRefusal(await real(uri), await real(home), await real(defaultParent), await Promise.all(repositories.map(real)), isEqualOrParent);
+		return resolved !== undefined ? `"${input}" leads through a symbolic link to a place Para Code does not allow. ${resolved}` : uri;
+	}
+
+	/** いちばん深い在るフォルダまでのシンボリックリンクを解いた形（在らない残りはそのまま付ける）。 */
+	private async _realpathOfNearest(uri: URI): Promise<URI> {
+		const rest: string[] = [];
+		let current = uri;
+		for (let depth = 0; depth < 64; depth++) {
+			const real = await this.fileService.realpath(current).catch(() => undefined);
+			if (real) {
+				return rest.length > 0 ? joinPath(real, ...rest.reverse()) : real;
+			}
+			const parent = dirname(current);
+			if (parent.path === current.path) {
+				break;
+			}
+			rest.push(basename(current));
+			current = parent;
+		}
+		return uri;
 	}
 
 	// --- フォルダの登録 -----------------------------------------------------------------------

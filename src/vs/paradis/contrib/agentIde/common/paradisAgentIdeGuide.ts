@@ -18,7 +18,7 @@ import { PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE, PARADIS_AGENT_IDE_MAX_CREAT
  * MCP の `initialize` の `instructions` に足す短い説明。CLI は接続のたびに読むので短く保つ。
  * ブラウザ共有の説明はサーバー（ParadisAgentBrowserService）自身が先頭に置く。
  */
-export const PARADIS_AGENT_IDE_SERVER_INSTRUCTIONS = `IDE tools let you list spaces (repositories and git worktrees) and terminals, read another terminal's screen, wait for another agent, send it input, launch Claude Code / Codex, create and remove worktree spaces, and register folders as repository spaces. Call ${PARADIS_AGENT_IDE_TOOL_GUIDE} once before using them. If a terminal waits for a person (a permission, a question, or a menu such as Codex's "Implement this plan?"), tell the user instead of answering it. In an SSH window, list_port_forwards and the other port forwarding tools manage that window's port forwards; every change asks the user first. A pasted line "${PARADIS_TAB_ID_PREFIX} <kind>:<value>" names a Para Code editor tab; the guide says which tool takes it.`;
+export const PARADIS_AGENT_IDE_SERVER_INSTRUCTIONS = `IDE tools let you list spaces (repositories and git worktrees) and terminals, read another terminal's screen, wait for another agent, send it input, launch agent CLIs (Claude Code, Codex, OpenCode, Antigravity CLI), create and remove worktree spaces, and register folders as repository spaces. Call ${PARADIS_AGENT_IDE_TOOL_GUIDE} once before using them. If a terminal waits for a person (a permission, a question, or a menu such as Codex's "Implement this plan?"), tell the user instead of answering it. In an SSH window, list_port_forwards and the other port forwarding tools manage that window's port forwards; every change asks the user first. A pasted line "${PARADIS_TAB_ID_PREFIX} <kind>:<value>" names a Para Code editor tab; the guide says which tool takes it.`;
 
 /** 「ガイドを読む」ツールが返す本文（Markdown）。 */
 export function paradisAgentIdeGuide(state: { readonly actionsEnabled: boolean; readonly actionScope: 'space' | 'window'; readonly readOtherSpaces: boolean; readonly shellCommands: boolean }): string {
@@ -65,7 +65,7 @@ The user can copy a line like "${PARADIS_TAB_ID_PREFIX} terminal:t_1a2b3c4d5e6f"
 ## Hand a task to a new agent
 
 1. list_spaces: check "actions_enabled" and pick an agent id from "agents".
-2. create_space with "prompt" and "agent" (new worktree + branch; the user's screen does not switch), or launch_agent in an existing space.
+2. create_space with "prompt" and "agent" (new worktree + branch; the user's screen does not switch; "location" puts it in another folder under the user's home), or launch_agent in an existing space. Pass "model" and "effort" only with ids that list_spaces shows for that agent.
 3. wait_for_terminal on the returned terminal id with until="agent_stopped". For a terminal you just launched it waits up to 90 seconds for the agent to start. It returns "met": false with "timed_out": true after timeout_seconds; call it again to keep waiting. "reason": "no_agent_status" means the agent never reported that it started working - read_terminal to see what is on screen, it did not necessarily finish. An agent launched without a prompt returns "reason": "ready" once its input box shows. "blocked_by": "trust_dialog" means it stopped at its startup folder-trust dialog: tell the user, only they can answer it.
 4. read_terminal to see what the agent did. If "status" is waiting_for_permission, asking_question or waiting_for_choice, tell the user.
 5. Follow up with send_terminal_input (press_enter=true) and wait again.

@@ -259,6 +259,16 @@ suite('paradisAgentIde (common)', () => {
 		]);
 	});
 
+	test('create_space: location is passed on as given', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('create_space', { prompt: 'x', location: ' /Users/example/wt ' }),
+			paradisParseAgentIdeCall('create_space', { prompt: 'x', location: 3 }),
+		], [
+			{ kind: 'window', action: true, request: { op: 'createSpace', prompt: 'x', location: '/Users/example/wt', runSetup: false } },
+			{ kind: 'error', error: '"location" must be a string.' },
+		]);
+	});
+
 	test('send_terminal_input requires an explicit press_enter', () => {
 		assert.deepStrictEqual([
 			paradisParseAgentIdeCall('send_terminal_input', { terminal: 't_1', text: 'hi' }),

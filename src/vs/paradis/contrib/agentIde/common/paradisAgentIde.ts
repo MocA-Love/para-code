@@ -162,7 +162,8 @@ export type ParadisAgentIdeRequest =
 	/** `closeWhenDone` が無ければ、呼び出し元のタブが「終わったら閉じる」で見張られているときだけ引き継ぐ（ウィンドウ側で決める）。 */
 	| { readonly op: 'launchAgent'; readonly agent: string; readonly prompt?: string; readonly space?: string; readonly model?: string; readonly effort?: string; readonly closeWhenDone?: boolean }
 	| { readonly op: 'createTerminal'; readonly space?: string }
-	| { readonly op: 'createSpace'; readonly repository?: string; readonly name?: string; readonly branch?: string; readonly baseBranch?: string; readonly existingBranch?: string; readonly prompt?: string; readonly agent?: string; readonly model?: string; readonly effort?: string; readonly runSetup?: boolean }
+	/** `location` は worktree を置く親のフォルダ（絶対パスか URI。ウィンドウ側が置いてよい場所か確かめる）。 */
+	| { readonly op: 'createSpace'; readonly repository?: string; readonly name?: string; readonly branch?: string; readonly baseBranch?: string; readonly existingBranch?: string; readonly prompt?: string; readonly agent?: string; readonly model?: string; readonly effort?: string; readonly runSetup?: boolean; readonly location?: string }
 	| { readonly op: 'closeTerminal'; readonly terminal: string }
 	/** `force` は未コミットの変更を捨てて消す。`deleteBranch` は create_space が作ったブランチを、マージ済みなら消す。 */
 	| { readonly op: 'removeSpace'; readonly space: string; readonly force?: boolean; readonly deleteBranch?: boolean }
@@ -454,6 +455,23 @@ export function paradisAgentIdeFolderUri(input: string, home: URI, windowsPaths:
 	return uri;
 }
 
+/**
+ * create_space の location（worktree を置く親のフォルダ）が置いてよい場所でなければ、その理由。置いてよいのは、
+ * 利用者のホームの下（ホームそのものは除く）か、既定の置き場所の下（そのものを含む）。登録済みのリポジトリの中は断る
+ * （そのリポジトリの作業ツリーに未追跡のフォルダとして混ざる）。シンボリックリンクは呼び出し側が解いてから渡す。
+ * @param isEqualOrParent `(resource, base)` で resource が base と同じかその下か（ファイルシステムの大文字小文字の規則で）
+ */
+export function paradisAgentIdeWorktreeLocationRefusal(location: URI, home: URI, defaultParent: URI, repositories: readonly URI[], isEqualOrParent: (resource: URI, base: URI) => boolean): string | undefined {
+	if (repositories.some(repository => isEqualOrParent(location, repository))) {
+		return 'That folder is inside a registered repository, where the worktree would show up as untracked files. Pass a folder outside the repositories.';
+	}
+	const inHome = isEqualOrParent(location, home) && !isEqualOrParent(home, location);
+	if (!inHome && !isEqualOrParent(location, defaultParent)) {
+		return 'Para Code only puts worktrees inside the user\'s home folder or inside the default place for worktrees of this repository. Pass a folder under one of them, or omit "location".';
+	}
+	return undefined;
+}
+
 // --- ツールの定義 ---------------------------------------------------------------------------
 
 export const PARADIS_AGENT_IDE_TOOL_GUIDE = 'read_para_code_guide';
@@ -597,15 +615,15 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 	},
 	{
 		name: 'launch_agent',
-		description: `Open a new terminal tab in a space and start an agent CLI there (ids from list_spaces "agents", e.g. "claude" or "codex"), optionally with a first prompt. The agent starts with the user's default permission mode, and the user is notified. You can keep at most ${PARADIS_AGENT_IDE_MAX_CREATED_PER_CALLER} terminals you created open, and agents you launched cannot launch agents themselves. Returns the new terminal id; follow up with wait_for_terminal and read_terminal. ${ACTIONS_OFF_NOTE}`,
+		description: `Open a new terminal tab in a space and start an agent CLI there (ids from list_spaces "agents": by default "claude", "codex", "opencode" and "antigravity"), optionally with a first prompt. The agent starts with the user's default permission mode, and the user is notified. You can keep at most ${PARADIS_AGENT_IDE_MAX_CREATED_PER_CALLER} terminals you created open, and agents you launched cannot launch agents themselves. Returns the new terminal id; follow up with wait_for_terminal and read_terminal. ${ACTIONS_OFF_NOTE}`,
 		inputSchema: {
 			type: 'object',
 			properties: {
 				agent: { type: 'string', description: 'Agent id from list_spaces "agents".' },
 				prompt: { type: 'string', maxLength: PARADIS_AGENT_IDE_MAX_INPUT_LENGTH, description: 'First prompt passed on the command line. Omit to start the agent idle.' },
 				space: SPACE_ARGUMENT,
-				model: { type: 'string', description: 'Model id from list_spaces "agents". Omit for the default.' },
-				effort: { type: 'string', description: 'Effort id from list_spaces "agents". Omit for the default.' },
+				model: { type: 'string', description: 'Model id from list_spaces "agents". Omit for the default. Refused for an agent that lists no models (OpenCode).' },
+				effort: { type: 'string', description: 'Effort id from list_spaces "agents". Omit for the default. Refused for an agent or model that lists no efforts.' },
 				close_when_done: { type: 'boolean', description: `Close the new terminal tab when the agent has finished its turn normally and nothing happened for ${PARADIS_CLOSE_WHEN_DONE_QUIET_MS / 1000} seconds. Tabs waiting for a permission or an answer, stopped by an error, or open in front of the user are kept. Omit to inherit the setting of your own terminal (on when you run as a scheduled run that closes its tab, otherwise off). Pass false if you will read_terminal the result later, after the agent finished.` },
 			},
 			required: ['agent'],
@@ -635,6 +653,7 @@ export const PARADIS_AGENT_IDE_TOOLS: readonly IParadisAgentIdeToolDefinition[] 
 				model: { type: 'string' },
 				effort: { type: 'string' },
 				run_setup: { type: 'boolean', description: 'Run the repository\'s setup script and auto-run commands (default false; needs the user\'s permission for shell commands).' },
+				location: { type: 'string', maxLength: 4096, description: 'Absolute path of the folder to put the worktree in (its folder is created inside it, named after the branch). Omit for the default place (next to the repository, or the user\'s worktree folder setting). It may be outside the repository, but it must be inside the user\'s home folder (not the home folder itself) or inside the default place, and not inside a registered repository.' },
 			},
 			additionalProperties: false,
 		},
@@ -937,7 +956,8 @@ export function paradisParseAgentIdeCall(name: string, rawArgs: unknown, options
 			const agent = optionalString(args, 'agent', 64);
 			const model = optionalString(args, 'model', 128);
 			const effort = optionalString(args, 'effort', 64);
-			for (const value of [repository, spaceName, branch, baseBranch, existingBranch, prompt, agent, model, effort]) {
+			const location = optionalString(args, 'location', 4096);
+			for (const value of [repository, spaceName, branch, baseBranch, existingBranch, prompt, agent, model, effort, location]) {
 				if (value instanceof Error) { return fail(value); }
 			}
 			if (existingBranch !== undefined && (branch !== undefined || baseBranch !== undefined)) {
@@ -959,6 +979,7 @@ export function paradisParseAgentIdeCall(name: string, rawArgs: unknown, options
 					...pick('agent', agent),
 					...pick('model', model),
 					...pick('effort', effort),
+					...pick('location', location),
 					// エージェントからの作成では、既定で setup スクリプトと自動実行を走らせない
 					runSetup: args.run_setup === true,
 				},

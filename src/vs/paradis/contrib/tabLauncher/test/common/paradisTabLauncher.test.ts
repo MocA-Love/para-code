@@ -34,7 +34,7 @@ suite('paradisTabLauncher', () => {
 
 	test('lists the agents the mobile launch sheet lists (no Gemini, keeps user-defined ones), plus Antigravity CLI on the PC', () => {
 		const gemini: IParadisAgentCommandTemplate = { id: 'gemini', label: 'Gemini CLI', command: 'gemini -i {prompt}' };
-		assert.deepStrictEqual(paradisTabLauncherAgents([...PARADIS_DEFAULT_AGENT_COMMANDS, gemini, custom]).map(agent => agent.id), ['claude', 'codex', 'antigravity', 'aider']);
+		assert.deepStrictEqual(paradisTabLauncherAgents([...PARADIS_DEFAULT_AGENT_COMMANDS, gemini, custom]).map(agent => agent.id), ['claude', 'codex', 'opencode', 'antigravity', 'aider']);
 	});
 
 	test('offers launching in the chat view for every agent but Antigravity CLI, and for none when the chat view is off', () => {
