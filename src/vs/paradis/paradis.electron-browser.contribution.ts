@@ -17,6 +17,7 @@ import './contrib/sentry/electron-browser/paradisExtensionHostHangReporter.contr
 // main プロセスの混雑の計測チャネルを、スペースの切り替えの計測へつなぐ（M1〜M4）
 import './contrib/mainLoad/electron-browser/paradisMainLoadProbe.contribution.js';
 import './contrib/cliExternal/electron-browser/paradisCliPairing.contribution.js';
+import './contrib/cliExternal/electron-browser/paradisCliShellCommand.contribution.js';
 // ターミナルの履歴の一覧（Q372）の、スペースに属さないターミナルの記録を本人だけが読めるファイルに置く
 import './contrib/terminalHistoryPanel/electron-browser/paradisTerminalCommandRecordsFile.contribution.js';
 import './contrib/windowTransparency/electron-browser/paradisWindowTransparency.contribution.js';
