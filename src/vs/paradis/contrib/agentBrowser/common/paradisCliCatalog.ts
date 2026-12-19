@@ -41,6 +41,7 @@ export const PARADIS_CLI_GROUPS = [
 	{ name: 'board', summary: 'Task board steps (only in terminals started from the task board).' },
 	{ name: 'mobile', summary: 'Simulators and emulators.' },
 	{ name: 'computer', summary: 'Other macOS apps (Computer Use).' },
+	{ name: 'agent', summary: 'Agent conversations in Para Code terminals, as structured messages.' },
 ] as const;
 
 export type ParadisCliGroup = typeof PARADIS_CLI_GROUPS[number]['name'];
@@ -103,6 +104,10 @@ const ALIASES: Readonly<Partial<Record<ParadisCliGroup, Readonly<Record<string, 
 	},
 	ide: {
 		processes: 'get_process_snapshot',
+	},
+	agent: {
+		sessions: 'list_agent_sessions',
+		history: 'read_agent_history',
 	},
 };
 
