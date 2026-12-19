@@ -1227,6 +1227,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.agentChat.setCodexAutoContinueStoppedNotifier((token, terminalId, owner) => this.notifyAgentAutoContinueStopped(token, terminalId, owner));
 		// Codex の非同期の質問に全部答えた: その質問の通知を片付ける（ほかの端末とロック画面からも消す）
 		this._register(this.agentChat.onDidAnswerAsyncQuestions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
+		this._register(this.agentChat.onDidSettleLiveQuestions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
 		// Rex のペインの会話は、Rex 連携で許可した端末にだけ見せる（許可を外したら送らない）
 		this.agentChat.setPaneAccessCheck((mobileId, owner) => owner.windowId !== PARADIS_REX_AGENT_WINDOW_ID || this.rexBridge?.agentAccessFor(mobileId) !== undefined);
 		this._register(this.agentChat.onDidCheckDesktopPanes(() => this.rexBridge?.refreshAgents()));
@@ -1756,6 +1757,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		}
 		const visibleTokens = Array.isArray(visible) ? visible.filter(token => paradisIsAgentChatToken(token)) : [];
 		this.agentChat.watchDesktopChat(watcherId, tokens.filter(token => paradisIsAgentChatToken(token)), visibleTokens);
+	}
+
+	async getAgentChatUnavailable(token: string): Promise<'ambiguous' | undefined> {
+		return paradisIsAgentChatToken(token) ? this.agentChat.getDesktopChatUnavailable(token) : undefined;
 	}
 
 	async getAgentChat(token: string, cursor: IParadisAgentChatCursor | undefined): Promise<IParadisAgentChatView | undefined> {
@@ -2412,6 +2417,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			...(agent !== undefined ? { agent } : {}),
 			...(tab !== undefined ? { tab } : {}),
 			...(resolution.interactionId !== undefined ? { interactionId: resolution.interactionId } : {}),
+			...(resolution.approvalKind !== undefined ? { approvalKind: resolution.approvalKind } : {}),
 		};
 		delete base.subtitle;
 		delete base.detail;
@@ -2868,7 +2874,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	 * agentチャネル用: renderer から「ターミナルinstanceId ⇔ ペイントークン」対応表を同期する
 	 * （ウィンドウ単位の全置換）。チャットミラーはこの対応でモバイルの attach(id) を transcript へ解決する。
 	 */
-	async syncAgentPanes(lease: IParadisMobileWindowLease, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string }[]): Promise<void> {
+	async syncAgentPanes(lease: IParadisMobileWindowLease, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string; pid?: number }[]): Promise<void> {
 		await this.withCurrentRegisteredLease(lease, async () => {
 			const synced = this.agentChat.syncPanes(lease.windowId, lease.windowSession, lease.rendererGeneration, revision, entries);
 			if (!synced) {

@@ -808,9 +808,11 @@ export class ParadisAgentChatView extends Disposable {
 		this.rendered.clear();
 		this.clearTrayPending();
 		// 呼ぶ側の案内（Bot の会話のペインの「起こしています…」など）があれば、それを出す
-		this.notice.textContent = this.guide()?.notice ?? (loaded
-			? localize('paradisAgentChat.empty', "このターミナルのエージェントの会話が見つかりません。エージェントが会話を始めると、ここに表示されます。")
-			: localize('paradisAgentChat.loading', "会話を読み込んでいます…"));
+		this.notice.textContent = this.guide()?.notice ?? (!loaded
+			? localize('paradisAgentChat.loading', "会話を読み込んでいます…")
+			: this.session?.unavailable === 'ambiguous'
+				? localize('paradisAgentChat.ambiguous', "同じフォルダで複数のエージェントの会話が動いているため、このターミナルの会話を特定できません。")
+				: localize('paradisAgentChat.empty', "このターミナルのエージェントの会話が見つかりません。エージェントが会話を始めると、ここに表示されます。"));
 		this.notice.style.display = '';
 	}
 

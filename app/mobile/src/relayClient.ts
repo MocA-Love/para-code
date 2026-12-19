@@ -23,7 +23,7 @@ import {
 	decodeRelayControl,
 	encodeRelayControl,
 } from '@para/protocol';
-import { reportMobileDiagnosticError } from './mobileDiagnostics.js';
+import { recordMobileTiming, reportMobileDiagnosticError } from './mobileDiagnostics.js';
 import { RELAY_STABLE_CONNECTION_MS, isRelayAuthRejection, relayAuthGateDelayMs, relayReconnectDelayMs } from './relayRetryDelays.js';
 
 /** 最小限の WebSocket インターフェース（RNのWebSocketと互換）。 */
@@ -104,6 +104,17 @@ const CONNECT_TIMEOUT_MS = 12_000;
  */
 const RELAY_REPORT_AFTER_ATTEMPTS = 3;
 
+/** つながらない 1 回の期間（{@link RelayClient} の Sentry への報告を畳む単位）。 */
+interface RelayOutage {
+	readonly startedAt: number;
+	/** 接続の時間切れの回数（報告しなかった分も数える）。 */
+	timeouts: number;
+	/** 報告の対象になった失敗の回数（送らなかった分も数える）。 */
+	failures: number;
+	/** この期間に送った operation。 */
+	readonly reported: Set<string>;
+}
+
 export class RelayClient {
 	private socket: SocketLike | null = null;
 	private mux: FrameMux | null = null;
@@ -154,6 +165,12 @@ export class RelayClient {
 	 * `undefined` は「リレーから presence が届いていない」＝リレーまで届いていない可能性を指す。
 	 */
 	private pcOnlineForCurrentSocket: boolean | undefined;
+	/**
+	 * つながらない期間（最初の失敗から、次に E2E が確立するまで）。Sentry へは同じ種類の失敗を期間ごとに 1 件だけ送る
+	 * （PARA-CODE-MOBILE-4: PC が長く応答しないと、つなぎ直しのたびに connect-timeout が出て、1 日に 100 件を超えていた）。
+	 * `reconnectAttempt` は前面復帰・張り直し・PC の再起動で 0 に戻るので、期間の区切りには使えない。
+	 */
+	private outage: RelayOutage | undefined;
 
 	constructor(
 		private readonly identity: Identity,
@@ -217,6 +234,8 @@ export class RelayClient {
 		this.backgroundHold = false;
 		this.suspended = true;
 		this.logEvent({ kind: 'suspended' });
+		// 裏に回った時間はつながらない期間に数えない。前面に戻ってまだつながらなければ、新しい期間として 1 回送る
+		this.endOutage('suspended');
 		if (this.reconnectHandle !== null) {
 			this.timers.clearTimeout(this.reconnectHandle);
 			this.reconnectHandle = null;
@@ -433,8 +452,9 @@ export class RelayClient {
 		this.connectTimeoutHandle = this.timers.setTimeout(() => {
 			this.connectTimeoutHandle = null;
 			if (isCurrent() && this.state !== 'online') {
+				this.noteOutage().timeouts++;
 				if (this.shouldReportConnectFailure()) {
-					reportMobileDiagnosticError('relay', 'connect-timeout', new Error('Relay connection timed out'), {
+					this.reportOutageOnce('connect-timeout', new Error('Relay connection timed out'), {
 						phase: this.state,
 						reconnect_count: this.reconnectAttempt,
 						transport: 'websocket',
@@ -498,6 +518,7 @@ export class RelayClient {
 						this.callbacks.onAuthRejected?.(false);
 					}
 					this.logEvent({ kind: 'online' });
+					this.endOutage('online');
 					this.setState('online');
 				} catch (error) {
 					// ここへ来る最頻ケースは「PCがまだ再接続に気づいていない」ことによる取りこぼしで、
@@ -526,7 +547,7 @@ export class RelayClient {
 				// RN の onerror が渡すのは WebSocket の Event で、Error ではない。そのまま送ると Sentry では
 				// 中身の無い「anonymous」の報告になる。決まった文の Error にする（Event の文は接続先の URL を
 				// 含みうるので載せない。文は上の logEvent にだけ残す）
-				reportMobileDiagnosticError('relay', 'socket-error', new Error('Relay socket error'), {
+				this.reportOutageOnce('socket-error', new Error('Relay socket error'), {
 					phase: this.state,
 					reconnect_count: this.reconnectAttempt,
 					transport: 'websocket',
@@ -554,7 +575,7 @@ export class RelayClient {
 				// connect-timeout を出す判断を済ませている）は二重計上しない。
 				if (!sawSocketError && !closedByConnectTimeout && !this.closedForPcRestart && !this.closedByUser && !this.suspended) {
 					const code = event?.code ?? 0;
-					reportMobileDiagnosticError('relay', `unexpected-close-${code}`, new Error(`Relay connection closed (code ${code})`), {
+					this.reportOutageOnce(`unexpected-close-${code}`, new Error(`Relay connection closed (code ${code})`), {
 						phase: this.state,
 						reconnect_count: this.reconnectAttempt,
 						transport: 'websocket',
@@ -621,6 +642,50 @@ export class RelayClient {
 		}
 	}
 
+	/** つながらない期間を始める（始まっていればそのまま）。 */
+	private noteOutage(): RelayOutage {
+		this.outage ??= { startedAt: this.now(), timeouts: 0, failures: 0, reported: new Set() };
+		return this.outage;
+	}
+
+	/**
+	 * 接続の失敗を、つながらない 1 回の期間につき種類（operation）ごとに 1 件だけ Sentry へ送る。
+	 * 期間の長さと、それまでの接続の時間切れ・失敗の回数を数値で載せる。
+	 */
+	private reportOutageOnce(operation: string, error: Error, extra: Record<string, unknown>): void {
+		const outage = this.noteOutage();
+		outage.failures++;
+		if (outage.reported.has(operation)) {
+			return;
+		}
+		outage.reported.add(operation);
+		reportMobileDiagnosticError('relay', operation, error, {
+			...extra,
+			safe_outage_ms: Math.max(0, this.now() - outage.startedAt),
+			safe_outage_timeouts: outage.timeouts,
+			safe_outage_failures: outage.failures,
+		});
+	}
+
+	/**
+	 * つながらない期間を閉じる（E2E が確立した・裏に回った）。期間があれば、その長さと回数を transaction
+	 * （エラーの枠を使わない）で 1 件送る。
+	 */
+	private endOutage(end: 'online' | 'suspended'): void {
+		const outage = this.outage;
+		this.outage = undefined;
+		if (outage === undefined) {
+			return;
+		}
+		const endedAt = this.now();
+		recordMobileTiming('relay', 'outage', outage.startedAt, Math.max(outage.startedAt, endedAt), {
+			safe_outage_timeouts: outage.timeouts,
+			safe_outage_failures: outage.failures,
+			safe_outage_reported: outage.reported.size,
+			safe_outage_end: end,
+		});
+	}
+
 	/**
 	 * 接続失敗をSentryへ報告してよいかを返す。
 	 *
@@ -660,6 +725,7 @@ export class RelayClient {
 			this.backgroundHold = false;
 			this.suspended = true;
 			this.logEvent({ kind: 'suspended' });
+			this.endOutage('suspended');
 			this.setState('offline');
 			return;
 		}

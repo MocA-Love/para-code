@@ -2,7 +2,7 @@
 
 import { Channels, generateIdentity, respondHandshake, type Frame, type Identity, FrameMux } from '@para/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { configureMobileDiagnosticReporter } from './mobileDiagnostics.js';
+import { configureMobileDiagnosticReporter, configureMobileTimingRecorder } from './mobileDiagnostics.js';
 import { RelayClient, type PairedCredentials, type SocketLike } from './relayClient.js';
 
 /**
@@ -299,6 +299,7 @@ class StepTimers {
 describe('RelayClient diagnostics', () => {
 	afterEach(() => {
 		configureMobileDiagnosticReporter(() => undefined);
+		configureMobileTimingRecorder(() => undefined);
 	});
 
 	/** 接続タイムアウト→自分でclose→再接続、を1周ぶん進める。 */
@@ -392,8 +393,102 @@ describe('RelayClient diagnostics', () => {
 			operation: 'socket-error',
 			isError: true,
 			message: 'Relay socket error',
-			extra: { phase: 'connecting', reconnect_count: 0, transport: 'websocket' },
+			extra: { phase: 'connecting', reconnect_count: 0, transport: 'websocket', safe_outage_ms: 0, safe_outage_timeouts: 0, safe_outage_failures: 1 },
 		}]);
+		client.close();
+	});
+
+	it('reports a long outage once, however many times it reconnects', async () => {
+		// PARA-CODE-MOBILE-4: PC が長く応答しないと、つなぎ直しのたびに connect-timeout が出ていた。
+		const reports: { operation: string; extra: unknown }[] = [];
+		configureMobileDiagnosticReporter((_feature, operation, _error, extra) => { reports.push({ operation, extra }); });
+		const timers = new StepTimers();
+		const pairs: FakeSocketPair[] = [];
+		const client = startClient(timers, pairs);
+
+		client.connect();
+		for (let attempt = 0; attempt < 12; attempt++) {
+			await runFailedAttempt(timers);
+		}
+		// 同じ期間の 2 回目の socket-error・close は送らない（close は新しいソケットで確かめる）
+		pairs[pairs.length - 1]!.fireError({ type: 'error' });
+		pairs[pairs.length - 1]!.fireError({ type: 'error' });
+		await flush();
+		await runFailedAttempt(timers);
+		const socketsBeforeCloses = pairs.length;
+		pairs[pairs.length - 1]!.fireClose();
+		await flush();
+		await timers.runNext(); // 再接続バックオフ
+		pairs[pairs.length - 1]!.fireClose();
+		await flush();
+		expect(pairs.length).toBe(socketsBeforeCloses + 1);
+
+		expect(reports.map(report => ({ operation: report.operation, timeouts: (report.extra as { safe_outage_timeouts?: unknown }).safe_outage_timeouts }))).toEqual([
+			{ operation: 'connect-timeout', timeouts: 4 },
+			{ operation: 'socket-error', timeouts: 12 },
+			{ operation: 'unexpected-close-0', timeouts: 13 },
+		]);
+		client.close();
+	});
+
+	it('does not count the time in the background, and reports again once in the next foreground', async () => {
+		const operations: string[] = [];
+		const timings: unknown[] = [];
+		configureMobileDiagnosticReporter((_feature, operation) => { operations.push(operation); });
+		configureMobileTimingRecorder((_feature, _operation, _startedAt, _endedAt, attributes) => { timings.push(attributes); });
+		const timers = new StepTimers();
+		const pairs: FakeSocketPair[] = [];
+		const client = startClient(timers, pairs);
+
+		client.connect();
+		for (let attempt = 0; attempt < 5; attempt++) {
+			await runFailedAttempt(timers);
+		}
+		client.suspend();
+		client.resume();
+		for (let attempt = 0; attempt < 5; attempt++) {
+			await runFailedAttempt(timers);
+		}
+
+		expect({ operations, timings }).toEqual({
+			operations: ['connect-timeout', 'connect-timeout'],
+			timings: [{ safe_outage_timeouts: 5, safe_outage_failures: 2, safe_outage_reported: 1, safe_outage_end: 'suspended' }],
+		});
+		client.close();
+	});
+
+	it('starts a new outage after the channel is established, and records the finished one as a timing', async () => {
+		const operations: string[] = [];
+		const timings: { operation: string; attributes: unknown }[] = [];
+		configureMobileDiagnosticReporter((_feature, operation) => { operations.push(operation); });
+		configureMobileTimingRecorder((_feature, operation, _startedAt, _endedAt, attributes) => { timings.push({ operation, attributes }); });
+		const timers = new StepTimers();
+		const pairs: FakeSocketPair[] = [];
+		const mobile = generateIdentity();
+		const pc = generateIdentity();
+		const client = new RelayClient(mobile, credsFor(pc.publicKey), () => {
+			const pair = new FakeSocketPair();
+			pairs.push(pair);
+			return pair.client;
+		}, {}, timers);
+
+		client.connect();
+		for (let attempt = 0; attempt < 5; attempt++) {
+			await runFailedAttempt(timers);
+		}
+		const pcMux = drivePcSide(pairs[pairs.length - 1]!, pc, mobile.publicKey);
+		pairs[pairs.length - 1]!.fireOpen();
+		await pcMux;
+		await flush();
+		expect(client.connectionState).toBe('online');
+
+		pairs[pairs.length - 1]!.fireClose();
+		await flush();
+
+		expect({ operations, timings }).toEqual({
+			operations: ['connect-timeout', 'unexpected-close-0'],
+			timings: [{ operation: 'outage', attributes: { safe_outage_timeouts: 5, safe_outage_failures: 2, safe_outage_reported: 1, safe_outage_end: 'online' } }],
+		});
 		client.close();
 	});
 });

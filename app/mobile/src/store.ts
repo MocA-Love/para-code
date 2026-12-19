@@ -1613,6 +1613,8 @@ export interface AgentChatState {
 	truncated: boolean;
 	/** PC側にセッションが見つからなかった（エージェント未起動等）。 */
 	none?: boolean;
+	/** `none` の理由。`ambiguous` は、同じフォルダで会話が 2 つ以上動いていて、どれがこのターミナルの会話か決められない。 */
+	unavailable?: 'ambiguous';
 	/** セッションのメタ情報（model / effort）。 */
 	info?: AgentSessionInfo;
 	/** 生成中本文・実行中ツール等の一時状態。 */
@@ -2081,6 +2083,8 @@ export class MobileController {
 	 * 「裏に回った（keep: voice）」を送り直す（PC は新しいセッションを前面として始めるため）。
 	 */
 	private voiceBackground = false;
+	/** 通知のボタンの答えを送るために、裏でつないでいる（{@link announceBackground}）。 */
+	private actionBackground = false;
 	private static readonly LIVENESS_IDLE_MS = 45_000;
 	private static readonly LIVENESS_CHECK_INTERVAL_MS = 20_000;
 	private outboxReplayEpoch: string | undefined;
@@ -2563,6 +2567,7 @@ export class MobileController {
 
 	/** バックグラウンド通知をAPNsへ一本化するため、フォアグラウンド用ソケットを止める。 */
 	suspendForBackground(): void {
+		this.actionBackground = false;
 		this.releaseAllWarmLeases();
 		if (!this.client) {
 			return;
@@ -2614,6 +2619,35 @@ export class MobileController {
 	enterVoiceBackground(): void {
 		this.voiceBackground = true;
 		this.sendVoiceBackgroundVisibility();
+	}
+
+	/**
+	 * 通知のボタンの答えを送るために、裏にいるままつないだ。PC へ「裏に回った」を送り、その間の通知をプッシュで
+	 * 出させる（送らないと PC はアプリを前面と信じて、バナーが出ない）。まだつながっていなければ、つながったときに送る。
+	 * W2-34 を広告していない古い PC には送らない（つないでいる数秒の通知はアプリの通知一覧にだけ入る）。
+	 */
+	announceBackground(): void {
+		this.actionBackground = true;
+		this.sendActionBackgroundVisibility();
+	}
+
+	/** 裏でつないでいる間に前面へ戻った。「前面に戻った」を送る。 */
+	leaveActionBackground(): void {
+		if (!this.actionBackground) {
+			return;
+		}
+		this.actionBackground = false;
+		this.sendForegroundVisibility();
+	}
+
+	private sendActionBackgroundVisibility(): void {
+		const client = this.client;
+		if (!this.actionBackground || this.backgroundVisibilitySent || client === undefined || this.state.connection !== 'online'
+			|| !this.state.sessionProtocolReady || !this.hasPcCapability(BACKGROUND_GRACE_CAPABILITY)) {
+			return;
+		}
+		this.backgroundVisibilitySent = true;
+		client.send('notify', encodeNotifyVisibility('background'));
 	}
 
 	/** 音声通知のために保っていた裏から前面へ戻った。 */
@@ -3023,7 +3057,7 @@ export class MobileController {
 	/**
 	 * 承認に答える。`denyMessage` は拒否（`no`）に添える指示（`agent.approval.detail.v1`。承認の `answerVia: 'mod'` のときだけ）。
 	 */
-	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string): Promise<AgentMessageSendResult> {
+	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string, plain?: boolean): Promise<AgentMessageSendResult> {
 		const optionLabel = option?.label;
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
@@ -3055,6 +3089,8 @@ export class MobileController {
 			t: 'action/answerApproval', token: this.agentToken(terminalKey), epoch: chat.epoch, interactionId, choice,
 			...(screenOption ? { optionLabel, ...(option?.promptHash !== undefined && /^[0-9a-f]{40}$/.test(option.promptHash) ? { promptHash: option.promptHash } : {}) } : {}),
 			...(message !== undefined ? { message } : {}),
+			// 普通の許可の行だけを選ばせる（通知の計画の確認の「承認」。編集を自動で受け入れる行を選ばない）
+			...(plain === true && choice === 'yes' ? { plain: true } : {}),
 		}, 60_000));
 	}
 
@@ -5459,6 +5495,8 @@ export class MobileController {
 				if (firstReadyState) {
 					// 音声のために裏で保っている間につながり直した。新しいセッションへも「裏に回った」を送る
 					this.sendVoiceBackgroundVisibility();
+					// 通知のボタンの答えのために裏でつないだ（つながる前に頼まれていた）
+					this.sendActionBackgroundVisibility();
 				}
 				const previous = this.state.workspace;
 				if (previous?.desktopEpoch === incoming.desktopEpoch
@@ -5739,7 +5777,7 @@ export class MobileController {
 		}
 		try {
 			const msg = JSON.parse(decodeUtf8(payload)) as {
-				t: string; id: number; token?: string; agent?: string; epoch?: string; rev?: number; index?: number;
+				t: string; id: number; token?: string; reason?: string; agent?: string; epoch?: string; rev?: number; index?: number;
 				messages?: AgentChatMessage[]; truncated?: boolean; info?: AgentSessionInfo; live?: AgentLiveState | null; liveRevision?: number; liveAppend?: unknown; activity?: AgentActivityState | null;
 				requestId?: string; activityId?: string; error?: string; models?: AgentModelOption[]; commands?: unknown; format?: unknown; late?: unknown; status?: string; code?: string; message?: string; consumed?: boolean; capabilities?: { agentActions?: unknown; claudeSettings?: unknown }; interaction?: AgentInteraction | null;
 			};
@@ -5847,7 +5885,7 @@ export class MobileController {
 				this.clearAgentControlTimeout(terminalKey);
 				this.clearAgentCommandCatalogTimeout(terminalKey);
 				this.pendingAgentLiveResyncs.delete(terminalKey);
-				this.state.agentChats.set(terminalKey, { agent: '', epoch: '', rev: -1, messages: [], truncated: false, none: true, syncedAt: Date.now() });
+				this.state.agentChats.set(terminalKey, { agent: '', epoch: '', rev: -1, messages: [], truncated: false, none: true, ...(msg.reason === 'ambiguous' ? { unavailable: 'ambiguous' as const } : {}), syncedAt: Date.now() });
 				this.emit({ agentChats: true });
 				return;
 			}

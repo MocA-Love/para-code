@@ -46,7 +46,7 @@ suite('ParadisSentryEvent', () => {
 			processType: prepared?.tags?.['process.type'],
 			user: prepared?.user,
 			serverName: prepared?.server_name,
-		}, { classified: 'owned', processType: 'main', user: undefined, serverName: undefined });
+		}, { classified: 'owned', processType: 'main', user: { geo: {} }, serverName: undefined });
 	});
 
 	// renderer/utility の envelope は main 側で captureEvent され直すため beforeSend が二度走る。
@@ -69,7 +69,7 @@ suite('ParadisSentryEvent', () => {
 			serverName: prepared?.server_name,
 			user: prepared?.user,
 			request: prepared?.request,
-		}, { serverName: undefined, user: undefined, request: undefined });
+		}, { serverName: undefined, user: { geo: {} }, request: undefined });
 	});
 
 	// fingerprint を実際にセットしないと、Sentry 側は自前のスタックトレースだけを見た

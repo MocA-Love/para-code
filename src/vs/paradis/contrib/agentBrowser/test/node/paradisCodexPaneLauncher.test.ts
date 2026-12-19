@@ -160,6 +160,41 @@ fs.writeFileSync(process.env.PARADIS_TEST_TUI_RECORD, JSON.stringify(records));
 		}
 	});
 
+	test('starts the commands that start the shared background server without the pane identity', async () => {
+		const testRoot = await fs.mkdtemp(join(tmpdir(), 'paradis-codex-launcher-'));
+		try {
+			const launcherPath = join(process.cwd(), 'resources', 'paradis', 'bin', 'codex');
+			const fakeBin = join(testRoot, 'bin');
+			const fakeCodexPath = join(fakeBin, 'codex');
+			const recordPath = join(testRoot, 'record.json');
+			await fs.mkdir(fakeBin, { recursive: true });
+			await fs.writeFile(fakeCodexPath, `#!/usr/bin/env node
+const fs = require('fs');
+const records = fs.existsSync(process.env.PARADIS_TEST_TUI_RECORD) ? JSON.parse(fs.readFileSync(process.env.PARADIS_TEST_TUI_RECORD, 'utf8')) : [];
+records.push({ args: process.argv.slice(2), paneToken: process.env.PARA_CODE_TERMINAL_PANE_ID ?? null, portFile: process.env.PARA_CODE_MCP_PORT_FILE ?? null });
+fs.writeFileSync(process.env.PARADIS_TEST_TUI_RECORD, JSON.stringify(records));
+`, { mode: 0o700 });
+			const env = {
+				...process.env,
+				PATH: `${dirname(launcherPath)}:${fakeBin}:${process.env['PATH'] ?? ''}`,
+				PARA_CODE_CODEX_LAUNCHER_DIR: dirname(launcherPath),
+				PARA_CODE_TERMINAL_PANE_ID: 'pane-token',
+				PARA_CODE_MCP_PORT_FILE: join(testRoot, 'port'),
+				PARADIS_TEST_TUI_RECORD: recordPath,
+			};
+			await execFileAsync(launcherPath, ['update'], { env });
+			await execFileAsync(launcherPath, ['app-server', 'daemon', 'start'], { env });
+			await execFileAsync(launcherPath, ['exec', '--json', 'status'], { env });
+			assert.deepStrictEqual(JSON.parse(await fs.readFile(recordPath, 'utf8')), [
+				{ args: ['update'], paneToken: null, portFile: null },
+				{ args: ['app-server', 'daemon', 'start'], paneToken: null, portFile: null },
+				{ args: ['exec', '--json', 'status'], paneToken: 'pane-token', portFile: join(testRoot, 'port') },
+			]);
+		} finally {
+			await fs.rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
 	// `--no-daemon` is a TUI option, so a subcommand the launcher fails to recognize gets it and
 	// may refuse to run — `codex plugin` broke in the field exactly this way (then with `--remote`).
 	// The invocations below are Codex 0.146's full set, aliases and the subcommands hidden from

@@ -24,6 +24,8 @@ import { paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromp
 /** 許可にあたる選択肢を画面で確かめられなかった（Claude Code）。 */
 export const PARADIS_CLAUDE_ALLOW_ON_PC_CODE = 'approval-on-pc';
 export const PARADIS_CLAUDE_ALLOW_ON_PC_MESSAGE = 'PC の画面で、許可にあたる選択肢を確かめられなかったため送りませんでした。PC のターミナルで選んでください';
+/** 通知の「承認」で、普通の承認の選択肢（編集を自動で受け入れない行）を画面で見つけられなかったときの断り。 */
+const PARADIS_CLAUDE_PLAIN_ALLOW_UNAVAILABLE_MESSAGE = 'PC の画面で普通の承認の選択肢を確かめられなかったため送りませんでした。アプリで答えてください';
 /** 子エージェントの計画の承認（番号の無い Yes / No）が出ている。キーでは答えられない。 */
 export const PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE = 'plan-approval-on-pc';
 export const PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE = 'PC のターミナルに子エージェントの計画の承認が出ています。PC で選んでください';
@@ -161,7 +163,9 @@ export async function paradisAnswerAgentInteraction(terminal: IParadisAgentAnswe
 	const claudeAllow = interactionKind === 'approval' && expectOption === undefined && optionAgent === 'claude' && parts.length === 1 && parts[0] === '1';
 	// 選択肢は、許可の確認の見出しより後の行から読む（上に残った本文の番号付きの箇条書きを拾わない）。見出しを知らない形の
 	// 確認は、画面の下端の並びから読む（今まで `1` で通っていた確認を断らない）
-	const claudeAllowKeyOn = (screen: string): string | undefined => paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? screen);
+	// 通知の「承認」は普通の許可の行だけを選ぶ（編集を自動で受け入れる行を選ばない）
+	const plainAllow = msg.plainAllow === true;
+	const claudeAllowKeyOn = (screen: string): string | undefined => paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? screen, plainAllow);
 	// 画面の番号付きの選択肢で答えたとき（W2-21）は、送る直前に画面を読み直し、その番号が同じ文言のままかを
 	// 確かめる。違えば送らない（押したものと違う選択肢を確定させないため）。キーもここで画面から決める。
 	let optionCheckPending = expectOption !== undefined;
@@ -235,7 +239,7 @@ export async function paradisAnswerAgentInteraction(terminal: IParadisAgentAnswe
 		if (claudeAllow) {
 			const key = claudeAllowKeyOn(terminal.readLogicalScreen());
 			if (key === undefined) {
-				stopped.reason = { code: PARADIS_CLAUDE_ALLOW_ON_PC_CODE, message: PARADIS_CLAUDE_ALLOW_ON_PC_MESSAGE };
+				stopped.reason = { code: PARADIS_CLAUDE_ALLOW_ON_PC_CODE, message: plainAllow ? PARADIS_CLAUDE_PLAIN_ALLOW_UNAVAILABLE_MESSAGE : PARADIS_CLAUDE_ALLOW_ON_PC_MESSAGE };
 				return false;
 			}
 			parts = [key];

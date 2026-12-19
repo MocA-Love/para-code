@@ -54,7 +54,8 @@ describe('mobile Sentry privacy', () => {
 			},
 		});
 
-		expect(event.user).toBeUndefined();
+		// Only an empty geo is sent, so that Sentry does not fill in the city of the connection's IP.
+		expect(event.user).toEqual({ geo: {} });
 		expect(event.request).toBeUndefined();
 		expect(event.extra).toEqual({ safe_count: 2 });
 		expect(event.tags?.['para.feature']).toBe('mobile-relay');

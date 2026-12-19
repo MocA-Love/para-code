@@ -12,7 +12,7 @@ import { ExtensionIdentifier } from '../../../../platform/extensions/common/exte
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
 import { IExtensionService } from '../../../../workbench/services/extensions/common/extensions.js';
 import { markParadisErrorOrigin, reportParadisDiagnosticError } from '../common/paradisSentryDiagnostics.js';
-import { paradisIsExtensionHostRelay, paradisRelayedExtensionId, paradisUnhandledErrorSafeExtra } from '../common/paradisUnhandledErrorExtra.js';
+import { ParadisListenerLeakFold, paradisIsExtensionHostRelay, paradisRelayedExtensionId, paradisUnhandledErrorSafeExtra } from '../common/paradisUnhandledErrorExtra.js';
 
 /**
  * upstream の `Workbench`（`workbench/browser/workbench.ts`）は起動時に `setUnexpectedErrorHandler`
@@ -34,9 +34,14 @@ class ParadisUnhandledErrorReporterContribution extends Disposable implements IW
 	constructor(@IExtensionService private readonly extensionService: IExtensionService) {
 		super();
 		const previousHandler = errorHandler.getUnexpectedErrorHandler();
+		// 同じ listener の漏れは 1 回の起動で 1 件だけ送る（upstream は本数が増えるたびに報告し直す）。
+		const listenerLeaks = new ParadisListenerLeakFold();
 		setUnexpectedErrorHandler(error => {
 			previousHandler(error);
 			try {
+				if (!listenerLeaks.shouldReport(error)) {
+					return;
+				}
 				// 拡張ホストから届いた例外には印を付け、Para Code 自身の例外と別の issue にする。
 				if (paradisIsExtensionHostRelay(new Error().stack)) {
 					// どの拡張の例外かは識別子だけを送る（パスは送らない）。

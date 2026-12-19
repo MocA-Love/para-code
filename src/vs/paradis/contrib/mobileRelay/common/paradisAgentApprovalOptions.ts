@@ -363,6 +363,13 @@ export function paradisApprovalOptionKey(agent: 'claude' | 'codex', option: IPar
 }
 
 /**
+ * 普通の許可ではない `Yes` の行（`plain` のとき選ばない）。編集を自動で受け入れる・確認を飛ばす・会話を消してから進む行。
+ * Claude Code 2.1 系の計画の確定の行（`Yes, and auto-accept edits`・`Yes, clear context and auto-accept edits`・
+ * `Yes, and bypass permissions`）から取った。【推測】版で文言が変わると、その行を普通の許可と取り違えうる。
+ */
+const PARADIS_NOT_PLAIN_ALLOW_LABEL = /\bauto\b|auto-accept|accept edits|bypass|clear context|don't ask|dont ask/i;
+
+/**
  * Claude Code の「許可」（1 回だけの許可。スマホの「許可」・PC のカードの「はい」）で送る番号。画面（か、許可の確認の
  * 見出しより後の行）の選択肢を読み、`Yes` で始まり auto mode に入らない最初の行の番号を返す。
  *
@@ -371,10 +378,12 @@ export function paradisApprovalOptionKey(agent: 'claude' | 'codex', option: IPar
  * 承認が保留された計画（200,000 字超）の 1 番は `Tell Claude what to change` で、`1` は確定にならない。
  *
  * 選択肢を読めない・当てはまる `Yes` の行が無いときは undefined（呼び出し側は打たずに、ターミナルで答えてもらう）。
- * `Yes, and auto-accept edits` のような auto mode 以外の `Yes` は、今までどおり最初の行を選ぶ。
+ * `Yes, and auto-accept edits` のような auto mode 以外の `Yes` は、今までどおり最初の行を選ぶ。`plain` なら、それも選ばず普通の
+ * 許可の行（`Yes, and manually approve edits` など）を選ぶ（通知の「承認」。編集の自動の受け入れに入らないように）。
  */
-export function paradisClaudeApprovalAllowKey(screen: string): string | undefined {
-	const option = paradisParseApprovalOptions(screen)?.find(candidate => /^yes\b/i.test(candidate.label) && !/\bauto mode\b/i.test(candidate.label));
+export function paradisClaudeApprovalAllowKey(screen: string, plain = false): string | undefined {
+	const option = paradisParseApprovalOptions(screen)?.find(candidate => /^yes\b/i.test(candidate.label) && !/\bauto mode\b/i.test(candidate.label)
+		&& (!plain || !PARADIS_NOT_PLAIN_ALLOW_LABEL.test(candidate.label)));
 	return option !== undefined ? String(option.n) : undefined;
 }
 

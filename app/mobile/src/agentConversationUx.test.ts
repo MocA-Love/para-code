@@ -1,7 +1,8 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import { describe, expect, it } from 'vitest';
-import { appendQuickReply, nextAttentionAgent, pinnedQuestionIndex, QUOTE_REPLY_LIMIT, quickReplyTapAction, quoteReplyText, shouldShowQuickReplies } from './agentConversationUx.js';
+import { appendQuickReply, findPendingQuestion, nextAttentionAgent, pinnedQuestionIndex, QUOTE_REPLY_LIMIT, quickReplyTapAction, quoteReplyText, shouldShowQuickReplies, USER_TURN_ROW } from './agentConversationUx.js';
+import type { AgentChatMessage } from './store.js';
 
 describe('shouldShowQuickReplies', () => {
 	const base = { agentStatus: 'done', working: false, hasPinnedCard: false, chatReady: true, answering: false };
@@ -70,6 +71,33 @@ describe('pinnedQuestionIndex', () => {
 	it('falls back to the latest unanswered question only when no interaction arrived', () => {
 		expect(pinnedQuestionIndex(rows, undefined, 'question')).toBe(4);
 		expect(pinnedQuestionIndex(rows, undefined, 'done')).toBe(-1);
+	});
+
+	it('does not fall back to a question from before the last user turn', () => {
+		expect(pinnedQuestionIndex([...rows, USER_TURN_ROW, undefined], undefined, 'question')).toBe(-1);
+		expect(pinnedQuestionIndex([...rows, USER_TURN_ROW, { interactionId: 'q4', answered: false }], undefined, 'question')).toBe(6);
+		// PC の要求があれば、その ID の質問はターンをまたいでも選ぶ
+		expect(pinnedQuestionIndex([...rows, USER_TURN_ROW], { kind: 'question', id: 'q2' }, 'question')).toBe(3);
+	});
+});
+
+describe('findPendingQuestion', () => {
+	let rev = 0;
+	const message = (kind: AgentChatMessage['kind'], extra: Partial<AgentChatMessage> = {}): AgentChatMessage => ({ rev: ++rev, role: kind === 'text' ? 'assistant' : 'tool', kind, text: `${kind}-${rev}`, ...extra });
+	const old = message('question', { toolUseId: 'live:e:0', questionGroup: 'liveg:e:0' });
+	const current = message('question', { toolUseId: 'live:e:1', questionGroup: 'liveg:e:1' });
+
+	it('picks the question the PC is waiting for, not an older one that only looks unanswered', () => {
+		const messages = [old, message('text', { role: 'user' }), current, message('text')];
+		expect(findPendingQuestion({ messages }, 'liveg:e:1')).toBe(current);
+		expect(findPendingQuestion({ messages }, 'liveg:e:0')).toBe(old);
+		expect(findPendingQuestion({ messages: [old, message('text', { role: 'user' })] }, 'liveg:e:1')).toBeUndefined();
+	});
+
+	it('without the PC request, falls back only to a question after the last user turn', () => {
+		expect(findPendingQuestion({ messages: [old, message('text', { role: 'user' })] })).toBeUndefined();
+		expect(findPendingQuestion({ messages: [old, message('text', { role: 'user' }), current] })).toBe(current);
+		expect(findPendingQuestion({ messages: [message('text', { role: 'user' }), current, message('tool_result', { toolUseId: 'live:e:1' })] })).toBeUndefined();
 	});
 });
 

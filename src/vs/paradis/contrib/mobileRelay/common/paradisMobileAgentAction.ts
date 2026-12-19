@@ -25,6 +25,8 @@ interface IParadisMobileAgentActionBase {
 	readonly expectOption?: unknown;
 	readonly expectPromptHash?: unknown;
 	readonly approvalPiece?: unknown;
+	/** 普通の許可の行だけを選ぶ（通知の「承認」。`paradisClaudeApprovalAllowKey` の `plain`）。 */
+	readonly plainAllow?: unknown;
 	readonly questionChecks?: unknown;
 	readonly antigravityScreens?: unknown;
 }
@@ -82,6 +84,7 @@ export function paradisDecodeMobileAgentAction(value: unknown): ParadisMobileAge
 		expectOption: msg.expectOption,
 		expectPromptHash: msg.expectPromptHash,
 		approvalPiece: msg.approvalPiece,
+		...(msg.plainAllow === true ? { plainAllow: true } : {}),
 		questionChecks: msg.questionChecks,
 		...(msg.antigravityScreens !== undefined ? { antigravityScreens: msg.antigravityScreens } : {}),
 	};

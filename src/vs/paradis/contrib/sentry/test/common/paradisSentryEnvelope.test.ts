@@ -57,9 +57,9 @@ suite('ParadisSentryEnvelope', () => {
 		});
 	});
 
-	test('redacts event payloads again and drops the user', () => {
+	test('redacts event payloads again and replaces the user with an empty geo', () => {
 		const decision = paradisFilterSentryEnvelope(errorEnvelope(), 'all');
-		assert.deepStrictEqual(decision.envelope?.[1][0][1], { platform: 'javascript', message: 'failed at ~/x.ts' });
+		assert.deepStrictEqual(decision.envelope?.[1][0][1], { platform: 'javascript', message: 'failed at ~/x.ts', user: { geo: {} } });
 	});
 
 	test('drops the distinct id, IP and user agent of sessions, and the user fields of the trace header', () => {
@@ -103,7 +103,7 @@ suite('ParadisSentryEnvelope', () => {
 			[{ type: 'event' }, 'not json'],
 		]];
 		const decision = paradisFilterSentryEnvelope(envelope, 'error');
-		assert.deepStrictEqual(decision.envelope?.[1], [[{ type: 'event' }, { message: '[email]' }]]);
+		assert.deepStrictEqual(decision.envelope?.[1], [[{ type: 'event' }, { message: '[email]', user: { geo: {} } }]]);
 		assert.deepStrictEqual(decision.dropped, [{ type: 'event', reason: 'unreadable' }]);
 	});
 

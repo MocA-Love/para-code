@@ -438,6 +438,13 @@ export function AgentChatPane({ terminal, latest, active, bottomInset }: {
 			<View style={[styles.root, { paddingBottom: bottomInset }]}>
 				{chat === undefined ? (
 					<View style={styles.center}><ActivityIndicator color={colors.textDim} /><Text style={styles.loading}>会話を読み込んでいます…</Text></View>
+				) : chat.none === true && chat.unavailable === 'ambiguous' ? (
+					<EmptyState
+						icon={RotateCw}
+						title="会話を特定できません"
+						body={'同じフォルダで複数のエージェントの会話が動いているため、このターミナルの会話を決められません。\n画面はターミナル表示で確認できます。'}
+						action={{ label: '再試行', onPress: () => { haptic('commit'); refreshAgent(terminalKey); } }}
+					/>
 				) : chat.none === true ? (
 					<EmptyState
 						icon={RotateCw}

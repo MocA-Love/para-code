@@ -3,7 +3,7 @@
 import { agentStatusKind } from './agentStatus.js';
 import { isAttentionAgent } from './attentionCount.js';
 import { sortWaiting } from './components/attentionStackBehavior.js';
-import type { AgentInteraction } from './store.js';
+import type { AgentChatMessage, AgentChatState, AgentInteraction } from './store.js';
 
 /**
  * エージェント会話画面（app/agent.tsx）の導線の判定。画面から切り離してテストするための純関数群。
@@ -88,30 +88,71 @@ export interface QuestionRowLike {
 	readonly answered: boolean;
 }
 
+/** 利用者が指示を送った行（ターンの始まり）。代用で選ぶ質問はこれより後ろに限る。 */
+export const USER_TURN_ROW = 'userTurn';
+
 /**
  * コンポーザーの上に固定する質問カードが会話のどの行か。無ければ -1。
  *
  * 正本は PC 側の現在の要求（`interaction`）。その ID の未回答の行を選ぶ。interaction が
  * 届いていない（旧PC・attach直後）のに状態が「質問」のときだけ、最後の未回答の質問で代用する
- * （ホームの要対応カードと同じ代用規則）。質問以外の行は `undefined` で渡す。
+ * （ホームの要対応カードと同じ代用規則）。質問以外の行は `undefined`、利用者の指示の行は
+ * {@link USER_TURN_ROW} で渡す。代用は最後の指示より後ろの質問に限る（前のターンの質問は、答えの記録が
+ * 届かず未回答に見えても、もう答えを待っていない。古い PC では PC で答えた質問がそう見える）。
  */
 export function pinnedQuestionIndex(
-	rows: readonly (QuestionRowLike | undefined)[],
+	rows: readonly (QuestionRowLike | typeof USER_TURN_ROW | undefined)[],
 	interaction: Pick<AgentInteraction, 'kind' | 'id'> | undefined,
 	agentStatus: string | undefined,
 ): number {
 	if (interaction?.kind === 'question') {
-		return rows.findIndex(row => row !== undefined && !row.answered && row.interactionId === interaction.id);
+		return rows.findIndex(row => row !== undefined && row !== USER_TURN_ROW && !row.answered && row.interactionId === interaction.id);
 	}
 	if (interaction === undefined && agentStatus === 'question') {
 		for (let index = rows.length - 1; index >= 0; index--) {
 			const row = rows[index];
+			if (row === USER_TURN_ROW) {
+				break;
+			}
 			if (row !== undefined && !row.answered) {
 				return index;
 			}
 		}
 	}
 	return -1;
+}
+
+/**
+ * チャット履歴から未回答の質問(question)を探す（会話の画面と同じ回答済み判定）。
+ *
+ * `interactionId`（PC が今待っている質問の ID）があればその質問だけを選ぶ。無ければ最後の未回答の質問で
+ * 代用するが、利用者の最後の指示より前の質問は選ばない（答えの記録が届かず未回答に見える前のターンの質問を、
+ * 答えられるカードとして出さないため）。
+ */
+export function findPendingQuestion(chat: Pick<AgentChatState, 'messages'> | undefined, interactionId?: string): AgentChatMessage | undefined {
+	if (!chat) {
+		return undefined;
+	}
+	const answeredIds = new Set<string>();
+	for (const m of chat.messages) {
+		if (m.kind === 'tool_result' && m.toolUseId !== undefined) {
+			answeredIds.add(m.toolUseId);
+		}
+	}
+	for (let i = chat.messages.length - 1; i >= 0; i--) {
+		const m = chat.messages[i];
+		if (m === undefined) {
+			continue;
+		}
+		if (interactionId === undefined && m.role === 'user' && m.kind === 'text') {
+			return undefined;
+		}
+		if (m.kind === 'question' && !(m.toolUseId !== undefined && answeredIds.has(m.toolUseId))
+			&& (interactionId === undefined || (m.questionGroup ?? m.toolUseId) === interactionId)) {
+			return m;
+		}
+	}
+	return undefined;
 }
 
 /** 要対応の判定と移動に要るターミナルの形。 */

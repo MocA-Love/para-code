@@ -14,9 +14,11 @@ import { IConfigurationService } from '../../../../platform/configuration/common
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { SCMRepositoryMenus } from '../../../../workbench/contrib/scm/browser/menus.js';
 import { SCMViewService } from '../../../../workbench/contrib/scm/browser/scmViewService.js';
-import { ISCMMenus, ISCMRepository, ISCMRepositoryNotice, ISCMRepositorySelectionMode, ISCMRepositorySortKey, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent } from '../../../../workbench/contrib/scm/common/scm.js';
+import { ISCMMenus, ISCMProvider, ISCMRepository, ISCMRepositoryNotice, ISCMRepositorySelectionMode, ISCMRepositorySortKey, ISCMService, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent } from '../../../../workbench/contrib/scm/common/scm.js';
 import { PARADIS_SCM_SCOPE_SETTING_ID, paradisIsScmRootInScope } from '../common/paradisScmScope.js';
+import { ParadisScopedScmMenus } from './paradisScopedScmMenus.js';
 
 /**
  * 2つの集合の差分を {@link ISCMViewVisibleRepositoryChangeEvent} として返す。差分が無ければ
@@ -88,15 +90,23 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 	 */
 	readonly onDidFocusRepository: Event<ISCMRepository | undefined>;
 
+	/**
+	 * リポジトリごとのメニュー。upstream の `SCMMenus` の代わりに、見えているリポジトリの分だけ持つ
+	 * （待避したリポジトリのメニューが context の変化を購読し続けないように。paradisScopedScmMenus.ts）。
+	 */
+	private readonly _menus: ParadisScopedScmMenus;
+
 	constructor(
 		@IInstantiationService instantiationService: IInstantiationService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@ISCMService scmService: ISCMService,
 	) {
 		super();
 
 		this._inner = this._register(instantiationService.createInstance(SCMViewService));
+		this._menus = this._register(new ParadisScopedScmMenus(provider => instantiationService.createInstance(SCMRepositoryMenus, provider), scmService.onDidRemoveRepository, provider => this._isProviderInScope(provider)));
 		this.onDidFocusRepository = Event.filter(this._inner.onDidFocusRepository, repository => !repository || this._isInScope(repository), this._store);
 		this._lastRepositories = new Set(this.repositories);
 		this._lastVisibleRepositories = new Set(this.visibleRepositories);
@@ -182,6 +192,12 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 		return paradisIsScmRootInScope(repository.provider.rootUri, folders, this.uriIdentityService.extUri, repository.provider.contextValue.get(), this._allRoots());
 	}
 
+	/** リポジトリのメニューを持ち続けてよいか（今のスペースに見えているリポジトリか）。 */
+	private _isProviderInScope(provider: ISCMProvider): boolean {
+		const repository = this._inner.repositories.find(candidate => candidate.provider === provider);
+		return repository !== undefined && this._isInScope(repository);
+	}
+
 	/** 登録済みの全リポジトリのルート (待避中も含む)。入れ子の作業ツリーが間にあるかを見るのに使う。 */
 	private _allRoots(): URI[] {
 		const roots: URI[] = [];
@@ -223,7 +239,12 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 		if (visibleChange) {
 			this._onDidChangeVisibleRepositories.fire(visibleChange);
 		}
+
+		// 見えなくなった（待避した）リポジトリのメニューを、ビューが上のイベントで行を外し終えた後に捨てる。
+		this._menus.scheduleRetainInScope();
 	}
+
+	get menus(): ISCMMenus { return this._menus; }
 
 	get repositories(): ISCMRepository[] {
 		return this._filter(this._inner.repositories);
@@ -248,7 +269,6 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 
 	// 以下は絞り込みに関係しないため素通しする。
 
-	get menus(): ISCMMenus { return this._inner.menus; }
 	get selectionModeConfig(): IObservable<ISCMRepositorySelectionMode> { return this._inner.selectionModeConfig; }
 	get explorerEnabledConfig(): IObservable<boolean> { return this._inner.explorerEnabledConfig; }
 	get graphShowIncomingChangesConfig(): IObservable<boolean> { return this._inner.graphShowIncomingChangesConfig; }

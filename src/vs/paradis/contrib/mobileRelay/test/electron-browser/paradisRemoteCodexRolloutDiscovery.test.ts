@@ -137,8 +137,9 @@ suite('ParadisRemoteCodexRolloutDiscovery', () => {
 		]);
 	});
 
-	// 受け付けた後は、それより後に作られた会話（/new）にだけ乗り換える。更新が新しいだけの別の会話には移らない
-	test('only moves to a conversation created after the accepted one', async () => {
+	// 受け付けた後は乗り換えない。後から作られた会話は、TUI の /new でも、接続先の別のターミナルで同じ場所に始めた
+	// Codex でもありうる（見分けられないので、外の会話へ移らないほうを選ぶ）
+	test('stays on the accepted conversation even when another one is created later in the same directory', async () => {
 		const rollouts: IFakeRollout[] = [{ id: 1, mtime: NOW - 1_000, cwd: '/work/repo', createdAt: NOW - 2_000 }];
 		const { discovery, reports } = create(rollouts);
 		discovery.start('pane-1', '/work/repo', 'new');
@@ -146,11 +147,11 @@ suite('ParadisRemoteCodexRolloutDiscovery', () => {
 		// 起動後に作られたが、受け付けたものより前に作られた会話（更新だけが新しい）
 		rollouts.push({ id: 2, mtime: NOW, cwd: '/work/repo', createdAt: NOW - 5_000 });
 		await discovery.poll('pane-1');
-		// /new で作られた会話
+		// 後から作られた会話（TUI の /new か、接続先の別のターミナルの Codex）
 		rollouts.push({ id: 3, mtime: NOW, cwd: '/work/repo', createdAt: NOW - 500 });
 		await discovery.poll('pane-1');
 		// 受け付けた後の周回は、hook が届いたかを確かめるために同じものを知らせ直す
-		assert.deepStrictEqual(reports.map(report => /-(?<id>[0-9a-f-]{36})\.jsonl$/.exec(report)?.groups?.id), [threadId(1), threadId(1), threadId(3)]);
+		assert.deepStrictEqual(reports.map(report => /-(?<id>[0-9a-f-]{36})\.jsonl$/.exec(report)?.groups?.id), [threadId(1), threadId(1), threadId(1)]);
 	});
 
 	// 再開は名前の thread id が一致する rollout だけ（古い日付のフォルダも遡る）。id の無い再開は探さない
