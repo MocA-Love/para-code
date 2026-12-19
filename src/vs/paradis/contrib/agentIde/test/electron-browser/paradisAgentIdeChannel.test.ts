@@ -18,7 +18,7 @@ import { TestConfigurationService } from '../../../../../platform/configuration/
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { INotification, INotificationService } from '../../../../../platform/notification/common/notification.js';
-import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
+import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
 import { IPathService } from '../../../../../workbench/services/path/common/pathService.js';
@@ -37,11 +37,13 @@ import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
+	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
 	ParadisAgentIdeRequest,
 	ParadisAgentIdeResult,
 } from '../../common/paradisAgentIde.js';
 import { ParadisAgentIdeChannel, paradisAgentIdeTerminalId } from '../../electron-browser/paradisAgentIdeChannel.js';
+import { IParadisAgentSpaceInspection, ParadisAgentSpaceRemoval, paradisInspectAgentSpace, paradisRemoveAgentSpace } from '../../electron-browser/paradisAgentIdeRemoveSpace.js';
 import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 import { IParadisProcessSnapshotRestriction } from '../../../processSnapshot/common/paradisProcessSnapshot.js';
 import { IParadisProcessSnapshotService } from '../../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
@@ -89,7 +91,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean } = {}) {
+	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; inspection?: Partial<IParadisAgentSpaceInspection>; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -123,6 +125,7 @@ suite('ParadisAgentIdeChannel', () => {
 			[PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING]: options.scope ?? 'space',
 			[PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING]: options.readOtherSpaces ?? false,
 			[PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING]: options.shellCommands ?? false,
+			[PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING]: options.forceRemove ?? false,
 		});
 		const commands: unknown[][] = [];
 		const notifications: INotification[] = [];
@@ -132,7 +135,11 @@ suite('ParadisAgentIdeChannel', () => {
 		let goneWorktrees: IParadisWorktree[] = options.goneWorktrees ? [GONE_WORKTREE, UNSURE_WORKTREE] : [];
 		const removedFromList: string[] = [];
 		const dialogs: string[] = [];
-		const worktreesOf = (repositoryId: string): IParadisWorktree[] => repositoryId === REPOSITORY.id ? [WORKTREE, ...goneWorktrees] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE] : [];
+		// create_space で作ったワークツリー（作成のフローの偽物が足す。確認なしの削除で消える）
+		let createdWorktrees: IParadisWorktree[] = options.existingCreatedWorktree ? [{ repositoryId: REPOSITORY.id, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI }] : [];
+		// 確認なしの削除に渡された引数（ワークツリーの名前・force・消すブランチ）
+		const silentRemovals: { name: string; force: boolean; branch: string | undefined }[] = [];
+		const worktreesOf = (repositoryId: string): IParadisWorktree[] => repositoryId === REPOSITORY.id ? [WORKTREE, ...createdWorktrees, ...goneWorktrees] : repositoryId === OTHER_REPOSITORY.id && options.otherRepository ? [OTHER_WORKTREE] : [];
 		let projectSections = options.otherRepository ? [{ id: 'project-2', name: 'Other' }] : [];
 		let spaceSections = options.otherRepository ? [{ id: 'inside-2', name: 'Review', repositoryId: OTHER_REPOSITORY.id }] : [];
 		const repositoryMember = new Map<string, string>(options.otherRepository ? [[OTHER_REPOSITORY.id, 'project-2']] : []);
@@ -170,7 +177,7 @@ suite('ParadisAgentIdeChannel', () => {
 				resolveScope: () => ({ kind: 'managed', stateKey: REPOSITORY.id }),
 			}),
 			upcastPartial<IParadisWorkspaceSwitchService>({
-				repositories, activeStateKey: REPOSITORY.id, onDidRetireScope: Event.None,
+				repositories, activeStateKey: options.activeStateKey ?? REPOSITORY.id, onDidRetireScope: Event.None,
 				addRepository: async (uri: URI, name?: string) => {
 					// 本物と同じく、登録の途中で待ちが入る（重なった呼び出しが確認と追加の間に割り込める）
 					await Promise.resolve();
@@ -197,11 +204,25 @@ suite('ParadisAgentIdeChannel', () => {
 			configuration,
 			upcastPartial<ICommandService>({ executeCommand: async (...args: unknown[]) => { commands.push(args); return undefined; } }),
 			upcastPartial<IInstantiationService>({
-				invokeFunction: (async (_fn: unknown, request: { stateKey?: string; repositoryId?: string }) => {
+				invokeFunction: (async (fn: unknown, request: { stateKey?: string; repositoryId?: string; agentId?: string }, ...rest: unknown[]) => {
+					if (fn === paradisInspectAgentSpace) {
+						return { changedFiles: 0, locked: false, teardownScript: false, ...options.inspection };
+					}
+					if (fn === paradisRemoveAgentSpace) {
+						const [worktree, force, branch] = rest as [IParadisWorktree, boolean, string | undefined];
+						silentRemovals.push({ name: worktree.name, force, branch });
+						const removal = options.removal ?? { kind: 'removed', ...(branch !== undefined ? { deletedBranch: branch } : {}) };
+						if (removal.kind === 'removed') {
+							createdWorktrees = createdWorktrees.filter(candidate => candidate.name !== worktree.name);
+						}
+						return removal;
+					}
 					if (request.repositoryId !== undefined) {
-						// worktree の作成フロー: 新しいスペースにエージェントを起動したことにする
-						const created = add(20, NEW_WORKTREE_KEY);
-						return { name: 'child', branch: 'child', worktree: { repositoryId: request.repositoryId, name: 'child', uri: NEW_WORKTREE_URI }, agent: { instanceId: created.instanceId, paneToken: created.token } };
+						// worktree の作成フロー: 新しいスペースを作り、頼まれたらエージェントを起動したことにする
+						const worktree = { repositoryId: request.repositoryId, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI };
+						createdWorktrees = [worktree];
+						const created = request.agentId !== 'none' ? add(20, NEW_WORKTREE_KEY) : undefined;
+						return { name: 'child', branch: 'child', worktree, ...(created ? { agent: { instanceId: created.instanceId, paneToken: created.token } } : {}) };
 					}
 					launches++;
 					const created = add(10 + launches, request.stateKey!);
@@ -261,7 +282,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -519,6 +540,93 @@ suite('ParadisAgentIdeChannel', () => {
 			(await channel.run(caller.token, { op: 'removeSpace', space: WORKTREE_KEY })).ok,
 			commands.length,
 		], [false, NEW_WORKTREE_KEY, 'ok', false, false, 0]);
+	});
+
+	test('remove_space: a clean space the caller created is removed at once with its terminals, and only its new branch is passed on', async () => {
+		const env = setup();
+		const created = await env.channel.run(env.caller.token, { op: 'createSpace', prompt: 'fix it', agent: 'claude' });
+		assert.ok(created.ok);
+		const agentTerminal = (created.data as { agent_terminal: string }).agent_terminal;
+		const removed = await env.channel.run(env.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY, deleteBranch: true });
+		const listed = await env.channel.run(env.caller.token, { op: 'listSpaces' });
+		// 既存のブランチを開いたスペースでは、ブランチを渡さない
+		const existing = setup();
+		await existing.channel.run(existing.caller.token, { op: 'createSpace', existingBranch: 'feature/x' });
+		const keptBranch = await existing.channel.run(existing.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY, deleteBranch: true });
+		assert.deepStrictEqual({
+			removed: removed.ok ? removed.data : removed.error,
+			agentTerminalClosed: env.live().every(terminal => terminal.token !== 'token-20'),
+			silentRemovals: env.silentRemovals,
+			dialogs: env.dialogs.length + env.commands.length,
+			stillListed: listed.ok && (listed.data as { spaces: { space: string }[] }).spaces.some(space => space.space === NEW_WORKTREE_KEY),
+			notified: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('child')),
+			again: outcome(await env.channel.run(env.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY })),
+			existingBranch: { passed: existing.silentRemovals, note: keptBranch.ok ? (keptBranch.data as { note?: string }).note?.startsWith('The branch was not deleted') : keptBranch.error },
+		}, {
+			removed: { space: NEW_WORKTREE_KEY, removed: true, discarded_changes: false, closed_terminals: [agentTerminal], deleted_branch: 'child' },
+			agentTerminalClosed: true,
+			silentRemovals: [{ name: 'child', force: false, branch: 'child' }],
+			dialogs: 0,
+			stillListed: false,
+			notified: true,
+			again: 'You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.',
+			existingBranch: { passed: [{ name: 'child', force: false, branch: undefined }], note: true },
+		});
+	});
+
+	test('remove_space: uncommitted changes are refused without force; force asks the user unless the setting allows it', async () => {
+		const run = async (options: Parameters<typeof setup>[0], force: boolean) => {
+			const env = setup(options);
+			await env.channel.run(env.caller.token, { op: 'createSpace', prompt: 'fix it' });
+			const result = await env.channel.run(env.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY, ...(force ? { force: true } : {}) });
+			return { result: result.ok ? Object.keys(result.data).filter(key => key === 'removed' || key === 'requested') : result.error, silent: env.silentRemovals.map(removal => removal.force), dialogs: env.commands.length };
+		};
+		const dirty = { inspection: { changedFiles: 3 } };
+		assert.deepStrictEqual({
+			refused: await run(dirty, false),
+			asks: await run(dirty, true),
+			allowed: await run({ ...dirty, forceRemove: true }, true),
+		}, {
+			refused: { result: 'The worktree has 3 uncommitted change(s) or untracked file(s), so Para Code did not remove it. Commit what should be kept (or read it first), or pass force=true to discard them.', silent: [], dialogs: 0 },
+			asks: { result: ['requested'], silent: [], dialogs: 1 },
+			allowed: { result: ['removed'], silent: [true], dialogs: 0 },
+		});
+	});
+
+	test('remove_space: the user is asked when they look at the space, use it, or it is locked or needs teardown', async () => {
+		const reasonOf = async (options: Parameters<typeof setup>[0], prepare?: (env: ReturnType<typeof setup>) => void) => {
+			const env = setup(options);
+			await env.channel.run(env.caller.token, { op: 'createSpace', prompt: 'fix it', ...(options?.shellCommands ? { runSetup: true } : {}) });
+			prepare?.(env);
+			const result = await env.channel.run(env.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY });
+			return result.ok && env.silentRemovals.length === 0 ? /because (.*)\. It is deleted/.exec((result.data as { note: string }).note)?.[1] : (result.ok ? 'removed' : result.error);
+		};
+		assert.deepStrictEqual({
+			onScreen: await reasonOf({ activeStateKey: NEW_WORKTREE_KEY }),
+			userTerminal: await reasonOf({}, env => env.add(40, NEW_WORKTREE_KEY)),
+			locked: await reasonOf({ inspection: { locked: true } }),
+			teardown: await reasonOf({ shellCommands: true, inspection: { teardownScript: true } }),
+			teardownWithoutSetup: await reasonOf({ inspection: { teardownScript: true } }),
+		}, {
+			onScreen: 'the user is looking at it',
+			userTerminal: '1 terminal(s) that you did not create are open in it',
+			locked: 'git has locked the worktree',
+			teardown: 'it was created with run_setup and the repository has a teardown script',
+			teardownWithoutSetup: 'removed',
+		});
+	});
+
+	test('remove_space: a space recorded by an older version is only removed after the user agrees', async () => {
+		const storage = store.add(new InMemoryStorageService());
+		// この版より前の台帳: 作ったスペースのキーだけで、ブランチの控えが無い
+		storage.store('paradis.agentIde.ledger', JSON.stringify({ callers: { [paradisAgentIdeTerminalId('token-1')]: { terminals: [], spaces: [NEW_WORKTREE_KEY] } } }), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		const env = setup({ storage, existingCreatedWorktree: true });
+		const result = await env.channel.run(env.caller.token, { op: 'removeSpace', space: NEW_WORKTREE_KEY, deleteBranch: true });
+		assert.deepStrictEqual({
+			requested: result.ok && (result.data as { requested?: boolean }).requested,
+			silent: env.silentRemovals.length,
+			dialogs: env.commands.length,
+		}, { requested: true, silent: 0, dialogs: 1 });
 	});
 
 	test('remove_space: a worktree whose folder and git worktree are gone is listed and can be removed from the list by any agent after the user agrees', async () => {

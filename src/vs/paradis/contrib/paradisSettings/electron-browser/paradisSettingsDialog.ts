@@ -823,6 +823,15 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 	},
 	{
 		sectionId: 'psd-sec-agentide',
+		key: 'paradis.agentIde.forceRemoveOwnSpaces',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.agentIdeForceRemoveOwnSpaces', "自分で作ったスペースを、変更が残っていても確認なしで削除できるようにする"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.agentIdeForceRemoveOwnSpacesDesc', "エージェントが自分で作ったワークツリーを消すとき、未コミットの変更や未追跡のファイルがあっても確認を出さずに消します。オフの間は確認のダイアログが出ます。変更の無いスペースは、この設定に関係なく確認なしで消せます（あなたが開いているもの、あなたのターミナルがあるものを除く）。"),
+		keywords: 'agent remove delete space worktree force uncommitted',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.agentIdeSkills', "Claude Code と Codex にスキルを設置"),
 		// allow-any-unicode-next-line
