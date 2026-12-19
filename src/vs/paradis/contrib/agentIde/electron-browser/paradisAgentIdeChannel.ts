@@ -83,7 +83,9 @@ import {
 	paradisAgentIdeActionScope,
 	paradisAgentIdeActionsAllowed,
 	paradisAgentIdeKeySequence,
-	paradisAgentIdeMessagePrefix,
+	paradisAgentIdeAgentMessageBody,
+	paradisAgentIdeMarkAgentInput,
+	PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	paradisAgentIdeChoiceMenuOf,
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeNeedsHuman,
@@ -941,8 +943,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			return fail('That terminal does not run an agent CLI (Claude Code, Codex, OpenCode, Antigravity CLI) in the foreground, so pasted lines could run one by one as commands. Send one line at a time.');
 		}
 		// 受け取ったエージェントが「利用者の指示」と取り違えないよう、エージェントからだと印を付ける
+		// 印は利用者が設定で外せる（外すと、受け取ったエージェントが利用者の指示と取り違えうる）
 		const agent = this._runsAgent(target);
-		const body = agent ? `${paradisAgentIdeMessagePrefix(this._id(callerToken))}${text}` : text;
+		const marked = agent && paradisAgentIdeMarkAgentInput(this.configurationService.getValue(PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING));
+		const body = agent ? paradisAgentIdeAgentMessageBody(text, this._id(callerToken), marked) : text;
 		await target.instance.sendText(body, false, true);
 		this.notificationService.notify({
 			severity: Severity.Info,
@@ -950,7 +954,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			// allow-any-unicode-next-line
 			message: localize('paradis.agentIde.notify.sent', "エージェント「{0}」がターミナル「{1}」へ入力しました。", this._describeCaller(callerToken), paradisAgentIdeUntrustedTitle(target.instance.title)),
 		});
-		return { ok: true, data: { terminal: id, typed: true, pressed_enter: false, ...(agent ? { marked_as_agent_message: true } : {}) } };
+		return { ok: true, data: { terminal: id, typed: true, pressed_enter: false, ...(marked ? { marked_as_agent_message: true } : {}) } };
 	}
 
 	private async _sendKey(callerToken: string, id: string, key: ParadisAgentIdeKey, typedText?: string): Promise<ParadisAgentIdeResult> {
