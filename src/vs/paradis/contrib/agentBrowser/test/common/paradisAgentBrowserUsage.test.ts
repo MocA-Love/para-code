@@ -73,8 +73,8 @@ suite('Para Browser experimental feature usage (Sentry)', () => {
 		usage.noteBrowserState({ tabs: false, newPage: false, download: true, dialog: false, chars: 2_000 }, false);
 		usage.noteBrowserStateUnchanged();
 		// chrome-devtools-mcp の道具の失敗（paradisDevtoolsFailureDigest.ts が渡す種類と道具の名前）
-		const devtoolsTools = ['click', 'drag', 'fill', 'fill_form', 'handle_dialog', 'hover', 'press_key', 'type_text', 'upload_file', 'list_pages', 'navigate_page', 'select_page', 'wait_for', 'emulate', 'performance_start_trace', 'performance_stop_trace', 'performance_analyze_insight', 'list_network_requests', 'get_network_request', 'evaluate_script', 'list_console_messages', 'get_console_message', 'take_screenshot', 'take_snapshot', 'take_heapsnapshot', 'lighthouse_audit', 'other'];
-		const devtoolsKinds = ['call_timeout', 'rpc_error'];
+		const devtoolsTools = ['click', 'drag', 'fill', 'fill_form', 'handle_dialog', 'hover', 'press_key', 'type_text', 'upload_file', 'list_pages', 'navigate_page', 'select_page', 'wait_for', 'emulate', 'performance_start_trace', 'performance_stop_trace', 'performance_analyze_insight', 'list_network_requests', 'get_network_request', 'evaluate_script', 'list_console_messages', 'get_console_message', 'take_screenshot', 'take_snapshot', 'take_heapsnapshot', 'lighthouse_audit', 'a_tool_with_a_name_longer_than_thirty_two', 'other'];
+		const devtoolsKinds = ['call_timeout_tools_call', 'call_timeout_initialize', 'call_timeout_other', 'rpc_error_32000', 'rpc_error_99999'];
 		for (const origin of ['tool', 'query', 'observe']) {
 			for (const kind of ['dialog', 'navigation', 'other', 'protocol_error', 'target_closed', 'timeout', 'unresponsive']) {
 				devtoolsKinds.push(`${origin}_error_${kind}`);

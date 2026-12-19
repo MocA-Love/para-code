@@ -10,7 +10,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { isParadisSentryScrubbedWord } from '../../../sentry/common/paradisSentryDiagnostics.js';
 import { ParadisFakeUsageClock } from '../../../sentry/test/common/paradisFakeUsageClock.js';
-import { IParadisDevtoolsToolFailure, PARADIS_DEVTOOLS_USE_IDLE_MS, ParadisDevtoolsFailureDigest } from '../../common/paradisDevtoolsFailureDigest.js';
+import { IParadisDevtoolsToolFailure, PARADIS_DEVTOOLS_USE_IDLE_MS, PARADIS_DEVTOOLS_USE_MAX_MS, ParadisDevtoolsFailureDigest } from '../../common/paradisDevtoolsFailureDigest.js';
 
 suite('ParadisDevtoolsFailureDigest', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -50,17 +50,18 @@ suite('ParadisDevtoolsFailureDigest', () => {
 				safe_calls: 7,
 				safe_first_kind: 'tool-error-protocol-error',
 				safe_first_tool: 'click',
-				safe_kinds: 'query-error-unresponsive=5,call-timeout=1,tool-error-protocol-error=1',
+				safe_kinds: 'query-error-unresponsive=5,call-timeout-tools-call=1,tool-error-protocol-error=1',
 				safe_tools: 'evaluate_script=5,click=1,take_snapshot=1',
 				safe_use_ms: 60_000,
 				safe_failure_span_ms: 60_000,
+				safe_max_duration_ms: 12,
 				safe_agent_tools: 'wait_until=5',
 				safe_cdp_methods: 'Input.dispatchMouseEvent=1',
 			}],
 			tallied: [
 				'tool_error_protocol_error:click',
 				...Array(5).fill('query_error_unresponsive:evaluate_script'),
-				'call_timeout:take_snapshot',
+				'call_timeout_tools_call:take_snapshot',
 			],
 			pending: 0,
 		});
@@ -99,19 +100,43 @@ suite('ParadisDevtoolsFailureDigest', () => {
 		digest.dispose();
 		digest.noteFailure('pane-a', failure('devtools-rpc-error', 'take_snapshot'));
 		clock.advance(PARADIS_DEVTOOLS_USE_IDLE_MS);
-		assert.deepStrictEqual({ kinds: sent.map(extra => extra.safe_kinds), pending: clock.pending }, { kinds: ['rpc-error=1'], pending: 0 });
+		assert.deepStrictEqual({ kinds: sent.map(extra => extra.safe_kinds), pending: clock.pending }, { kinds: ['rpc-error-32000=1'], pending: 0 });
 	});
 
-	test('sends only fixed words, under keys Sentry does not scrub', () => {
+	test('sends only fixed words, under keys Sentry does not scrub, and no word that would make Sentry drop a whole value', () => {
 		const { sent, digest } = create();
 		digest.noteFailure('pane-a', failure('devtools-tool-error-other', '/Users/alice/x', { safe_agent_tool: 'Click Me', safe_gate_reason: 'PARA_BROWSER_X' }));
+		digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click', { safe_gate_reason: 'authority-changed', safe_cdp_method: 'Network.getCookies' }));
+		digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click', { safe_gate_reason: 'occluded', safe_cdp_method: 'Fetch.continueWithAuth' }));
+		digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click', { safe_gate_reason: 'command-rejected', safe_cdp_method: 'Input.dispatchKeyEvent' }));
 		digest.dispose();
-		const keys = Object.keys(sent[0]);
+		const words = Object.values(sent[0]).filter((value): value is string => typeof value === 'string').flatMap(value => value.split(',').map(part => part.split('=')[0]));
 		assert.deepStrictEqual({
-			scrubbedKeys: keys.filter(isParadisSentryScrubbedWord),
+			scrubbedKeys: Object.keys(sent[0]).filter(isParadisSentryScrubbedWord),
+			scrubbedWords: words.filter(isParadisSentryScrubbedWord),
 			tools: sent[0].safe_tools,
 			agentTools: sent[0].safe_agent_tools,
 			reasons: sent[0].safe_gate_reasons,
-		}, { scrubbedKeys: [], tools: 'other=1', agentTools: 'other=1', reasons: 'other=1' });
+			methods: sent[0].safe_cdp_methods,
+		}, {
+			scrubbedKeys: [],
+			scrubbedWords: [],
+			tools: 'click=3,other=1',
+			agentTools: 'other=1',
+			reasons: 'other=3,occluded=1',
+			methods: 'other=2,Input.dispatchKeyEvent=1',
+		});
+	});
+
+	test('a pane that keeps calling still sends once an hour, so a long use is not lost when Para Code quits', () => {
+		const { sent, clock, digest } = create();
+		for (let minute = 0; minute <= 90; minute++) {
+			digest.noteCall('busy');
+			digest.noteFailure('busy', failure('devtools-tool-error-other', 'click'));
+			clock.advance(60_000);
+		}
+		const beforeDispose = sent.map(extra => extra.safe_failures);
+		digest.dispose();
+		assert.deepStrictEqual({ beforeDispose, all: sent.map(extra => extra.safe_failures), maxUseMs: PARADIS_DEVTOOLS_USE_MAX_MS }, { beforeDispose: [60], all: [60, 31], maxUseMs: 3_600_000 });
 	});
 });

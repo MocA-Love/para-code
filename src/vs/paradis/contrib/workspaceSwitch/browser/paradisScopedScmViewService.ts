@@ -16,7 +16,7 @@ import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uri
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { SCMRepositoryMenus } from '../../../../workbench/contrib/scm/browser/menus.js';
 import { SCMViewService } from '../../../../workbench/contrib/scm/browser/scmViewService.js';
-import { ISCMMenus, ISCMRepository, ISCMRepositoryNotice, ISCMRepositorySelectionMode, ISCMRepositorySortKey, ISCMService, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent } from '../../../../workbench/contrib/scm/common/scm.js';
+import { ISCMMenus, ISCMProvider, ISCMRepository, ISCMRepositoryNotice, ISCMRepositorySelectionMode, ISCMRepositorySortKey, ISCMService, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent } from '../../../../workbench/contrib/scm/common/scm.js';
 import { PARADIS_SCM_SCOPE_SETTING_ID, paradisIsScmRootInScope } from '../common/paradisScmScope.js';
 import { ParadisScopedScmMenus } from './paradisScopedScmMenus.js';
 
@@ -106,7 +106,7 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 		super();
 
 		this._inner = this._register(instantiationService.createInstance(SCMViewService));
-		this._menus = this._register(new ParadisScopedScmMenus(provider => instantiationService.createInstance(SCMRepositoryMenus, provider), scmService.onDidRemoveRepository));
+		this._menus = this._register(new ParadisScopedScmMenus(provider => instantiationService.createInstance(SCMRepositoryMenus, provider), scmService.onDidRemoveRepository, provider => this._isProviderInScope(provider)));
 		this.onDidFocusRepository = Event.filter(this._inner.onDidFocusRepository, repository => !repository || this._isInScope(repository), this._store);
 		this._lastRepositories = new Set(this.repositories);
 		this._lastVisibleRepositories = new Set(this.visibleRepositories);
@@ -192,6 +192,12 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 		return paradisIsScmRootInScope(repository.provider.rootUri, folders, this.uriIdentityService.extUri, repository.provider.contextValue.get(), this._allRoots());
 	}
 
+	/** リポジトリのメニューを持ち続けてよいか（今のスペースに見えているリポジトリか）。 */
+	private _isProviderInScope(provider: ISCMProvider): boolean {
+		const repository = this._inner.repositories.find(candidate => candidate.provider === provider);
+		return repository !== undefined && this._isInScope(repository);
+	}
+
 	/** 登録済みの全リポジトリのルート (待避中も含む)。入れ子の作業ツリーが間にあるかを見るのに使う。 */
 	private _allRoots(): URI[] {
 		const roots: URI[] = [];
@@ -235,7 +241,7 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 		}
 
 		// 見えなくなった（待避した）リポジトリのメニューを捨てる。ビューは上のイベントでその行を外している。
-		this._menus.retainOnly(new Set(this.repositories.map(repository => repository.provider)));
+		this._menus.retainInScope();
 	}
 
 	get menus(): ISCMMenus { return this._menus; }

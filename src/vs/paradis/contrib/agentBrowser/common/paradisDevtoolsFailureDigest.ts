@@ -16,6 +16,7 @@
 // 送るのは決まった語（操作の名前・道具の名前・関所の理由）と回数・ミリ秒だけ。ペインの鍵は台帳の鍵にしか使わない。
 
 import { IDisposable } from '../../../../base/common/lifecycle.js';
+import { isParadisSentryScrubbedWord } from '../../sentry/common/paradisSentryDiagnostics.js';
 
 /** プロキシが送っていた 1 回の失敗（operation は `devtools-tool-error-<kind>` など）。 */
 export interface IParadisDevtoolsToolFailure {
@@ -44,6 +45,8 @@ const defaultClock: IParadisDevtoolsFailureDigestClock = {
 
 /** 1 回の利用の区切り: このペインの呼び出しがこれだけ途切れたら、利用が終わったとみなす。 */
 export const PARADIS_DEVTOOLS_USE_IDLE_MS = 10 * 60_000;
+/** 1 回の利用の長さの上限。呼び出しが途切れなくても、これだけ経ったら一度送って数え直す（終了時に失われる分を減らす）。 */
+export const PARADIS_DEVTOOLS_USE_MAX_MS = 60 * 60_000;
 /** 同時に数えるペインの上限。超えたら最も古い利用を閉じる。 */
 const MAX_PANES = 32;
 /** 1 つの台帳（種類・道具など）で数える語の数の上限。超えた語は `other` へ寄せる。 */
@@ -66,6 +69,7 @@ export interface IParadisDevtoolsFailureDigestOptions {
 	readonly tally?: (kind: string, tool: string) => void;
 	readonly clock?: IParadisDevtoolsFailureDigestClock;
 	readonly idleMs?: number;
+	readonly maxUseMs?: number;
 }
 
 interface IPaneUse {
@@ -77,6 +81,7 @@ interface IPaneUse {
 	lastFailureAt: number | undefined;
 	firstKind: string | undefined;
 	firstTool: string | undefined;
+	maxDurationMs: number;
 	readonly kinds: Map<string, number>;
 	readonly tools: Map<string, number>;
 	readonly agentTools: Map<string, number>;
@@ -94,11 +99,13 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 	private readonly uses = new Map<string, IPaneUse>();
 	private readonly clock: IParadisDevtoolsFailureDigestClock;
 	private readonly idleMs: number;
+	private readonly maxUseMs: number;
 	private disposed = false;
 
 	constructor(private readonly options: IParadisDevtoolsFailureDigestOptions) {
 		this.clock = options.clock ?? defaultClock;
 		this.idleMs = options.idleMs ?? PARADIS_DEVTOOLS_USE_IDLE_MS;
+		this.maxUseMs = options.maxUseMs ?? PARADIS_DEVTOOLS_USE_MAX_MS;
 	}
 
 	/** ペインが道具を呼んだ（利用の始まり・続き）。 */
@@ -113,8 +120,11 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 		this.guard(() => {
 			const use = this.use(pane);
 			const now = this.clock.now();
-			const kind = failure.operation.startsWith('devtools-') ? failure.operation.slice('devtools-'.length) : failure.operation;
+			const kind = failureKind(failure);
 			const tool = safeWord(failure.extra.safe_tool_name);
+			if (typeof failure.extra.duration_ms === 'number' && Number.isFinite(failure.extra.duration_ms)) {
+				use.maxDurationMs = Math.max(use.maxDurationMs, Math.round(failure.extra.duration_ms));
+			}
 			use.failures++;
 			use.firstFailureAt ??= now;
 			use.lastFailureAt = now;
@@ -129,7 +139,8 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 				bump(use.gateReasons, safeWord(failure.extra.safe_gate_reason));
 			}
 			if (typeof failure.extra.safe_cdp_method === 'string') {
-				bump(use.cdpMethods, /^[A-Z][A-Za-z]{0,31}\.[a-z][A-Za-z]{0,63}$/.test(failure.extra.safe_cdp_method) ? failure.extra.safe_cdp_method : 'other');
+				const method = failure.extra.safe_cdp_method;
+				bump(use.cdpMethods, /^[A-Z][A-Za-z]{0,31}\.[a-z][A-Za-z]{0,63}$/.test(method) && !isParadisSentryScrubbedWord(method) ? method : 'other');
 			}
 			try {
 				this.options.tally?.(kind.replace(/-/g, '_'), tool);
@@ -168,7 +179,7 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 			}
 			use = {
 				startedAt: now, lastActivityAt: now, calls: 0, failures: 0, firstFailureAt: undefined, lastFailureAt: undefined,
-				firstKind: undefined, firstTool: undefined, kinds: new Map(), tools: new Map(), agentTools: new Map(), gateReasons: new Map(), cdpMethods: new Map(), timer: undefined,
+				firstKind: undefined, firstTool: undefined, maxDurationMs: 0, kinds: new Map(), tools: new Map(), agentTools: new Map(), gateReasons: new Map(), cdpMethods: new Map(), timer: undefined,
 			};
 			this.uses.set(pane, use);
 		}
@@ -186,11 +197,13 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 			if (this.uses.get(pane) !== use) {
 				return;
 			}
-			const idle = this.clock.now() - use.lastActivityAt;
-			if (idle >= this.idleMs) {
+			const now = this.clock.now();
+			const idleLeft = this.idleMs - (now - use.lastActivityAt);
+			const useLeft = this.maxUseMs - (now - use.startedAt);
+			if (idleLeft <= 0 || useLeft <= 0) {
 				this.guard(() => this.close(pane));
 			} else {
-				this.arm(pane, use, this.idleMs - idle);
+				this.arm(pane, use, Math.min(idleLeft, useLeft));
 			}
 		}, ms);
 	}
@@ -217,6 +230,7 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 			safe_tools: format(top(use.tools, TOP_TOOLS)),
 			safe_use_ms: Math.max(0, Math.round(use.lastActivityAt - use.startedAt)),
 			safe_failure_span_ms: Math.max(0, Math.round((use.lastFailureAt ?? 0) - (use.firstFailureAt ?? 0))),
+			safe_max_duration_ms: use.maxDurationMs,
 		};
 		if (use.agentTools.size > 0) {
 			extra.safe_agent_tools = format(top(use.agentTools, TOP_TOOLS));
@@ -242,9 +256,28 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 	}
 }
 
-/** 決まった語の形（小文字・数字・`_`・`-`）だけを通す。ほかは `other`。 */
+/**
+ * 決まった語の形（小文字・数字・`_`・`-`）だけを通す。ほかは `other`。Sentry が値ごと消す語（`authority-changed` の
+ * `auth` など）も `other` にする。まとめは語を `,` でつないだ 1 つの値なので、1 語で欄の全体が消えてしまう。
+ */
 function safeWord(value: unknown): string {
-	return typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value) ? value : 'other';
+	return typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value) && !isParadisSentryScrubbedWord(value) ? value : 'other';
+}
+
+/**
+ * 失敗の種類。operation から `devtools-` を除いたもの（`tool-error-protocol-error`）。時間切れは止まった呼び出し
+ * （`initialize` は子プロセスの起動、`tools/call` は道具の呼び出し）を、JSON-RPC のエラーはその番号を付けて分ける。
+ */
+function failureKind(failure: IParadisDevtoolsToolFailure): string {
+	const kind = failure.operation.startsWith('devtools-') ? failure.operation.slice('devtools-'.length) : failure.operation;
+	if (kind === 'call-timeout' && typeof failure.extra.safe_method === 'string') {
+		const method = failure.extra.safe_method === 'tools/call' ? 'tools-call' : failure.extra.safe_method === 'initialize' ? 'initialize' : 'other';
+		return `${kind}-${method}`;
+	}
+	if (kind === 'rpc-error' && typeof failure.extra.safe_rpc_code === 'number' && Number.isSafeInteger(failure.extra.safe_rpc_code)) {
+		return `${kind}-${Math.min(Math.abs(failure.extra.safe_rpc_code), 99_999)}`;
+	}
+	return safeWord(kind);
 }
 
 function bump(map: Map<string, number>, key: string): void {

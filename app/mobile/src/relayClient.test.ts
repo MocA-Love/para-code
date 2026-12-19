@@ -398,9 +398,8 @@ describe('RelayClient diagnostics', () => {
 		client.close();
 	});
 
-	it('reports a long outage once, however many times it reconnects or comes back to the foreground', async () => {
-		// PARA-CODE-MOBILE-4: PC が長く応答しないと、つなぎ直しのたびに connect-timeout が出ていた。前面復帰（resume）は
-		// 再試行の回数を 0 に戻すが、つながるまでは同じ期間として数える。
+	it('reports a long outage once, however many times it reconnects', async () => {
+		// PARA-CODE-MOBILE-4: PC が長く応答しないと、つなぎ直しのたびに connect-timeout が出ていた。
 		const reports: { operation: string; extra: unknown }[] = [];
 		configureMobileDiagnosticReporter((_feature, operation, _error, extra) => { reports.push({ operation, extra }); });
 		const timers = new StepTimers();
@@ -408,22 +407,53 @@ describe('RelayClient diagnostics', () => {
 		const client = startClient(timers, pairs);
 
 		client.connect();
-		for (let attempt = 0; attempt < 8; attempt++) {
+		for (let attempt = 0; attempt < 12; attempt++) {
+			await runFailedAttempt(timers);
+		}
+		// 同じ期間の 2 回目の socket-error・close は送らない（close は新しいソケットで確かめる）
+		pairs[pairs.length - 1]!.fireError({ type: 'error' });
+		pairs[pairs.length - 1]!.fireError({ type: 'error' });
+		await flush();
+		await runFailedAttempt(timers);
+		const socketsBeforeCloses = pairs.length;
+		pairs[pairs.length - 1]!.fireClose();
+		await flush();
+		await timers.runNext(); // 再接続バックオフ
+		pairs[pairs.length - 1]!.fireClose();
+		await flush();
+		expect(pairs.length).toBe(socketsBeforeCloses + 1);
+
+		expect(reports.map(report => ({ operation: report.operation, timeouts: (report.extra as { safe_outage_timeouts?: unknown }).safe_outage_timeouts }))).toEqual([
+			{ operation: 'connect-timeout', timeouts: 4 },
+			{ operation: 'socket-error', timeouts: 12 },
+			{ operation: 'unexpected-close-0', timeouts: 13 },
+		]);
+		client.close();
+	});
+
+	it('does not count the time in the background, and reports again once in the next foreground', async () => {
+		const operations: string[] = [];
+		const timings: unknown[] = [];
+		configureMobileDiagnosticReporter((_feature, operation) => { operations.push(operation); });
+		configureMobileTimingRecorder((_feature, _operation, _startedAt, _endedAt, attributes) => { timings.push(attributes); });
+		const timers = new StepTimers();
+		const pairs: FakeSocketPair[] = [];
+		const client = startClient(timers, pairs);
+
+		client.connect();
+		for (let attempt = 0; attempt < 5; attempt++) {
 			await runFailedAttempt(timers);
 		}
 		client.suspend();
 		client.resume();
-		for (let attempt = 0; attempt < 6; attempt++) {
+		for (let attempt = 0; attempt < 5; attempt++) {
 			await runFailedAttempt(timers);
 		}
-		pairs[pairs.length - 1]!.fireError({ type: 'error' });
-		pairs[pairs.length - 1]!.fireError({ type: 'error' });
-		await flush();
 
-		expect(reports.map(report => ({ operation: report.operation, timeouts: (report.extra as { safe_outage_timeouts?: unknown }).safe_outage_timeouts }))).toEqual([
-			{ operation: 'connect-timeout', timeouts: 4 },
-			{ operation: 'socket-error', timeouts: 14 },
-		]);
+		expect({ operations, timings }).toEqual({
+			operations: ['connect-timeout', 'connect-timeout'],
+			timings: [{ safe_outage_timeouts: 5, safe_outage_failures: 2, safe_outage_reported: 1, safe_outage_end: 'suspended' }],
+		});
 		client.close();
 	});
 
@@ -454,12 +484,10 @@ describe('RelayClient diagnostics', () => {
 
 		pairs[pairs.length - 1]!.fireClose();
 		await flush();
-		pairs[pairs.length - 1]!.fireClose();
-		await flush();
 
 		expect({ operations, timings }).toEqual({
 			operations: ['connect-timeout', 'unexpected-close-0'],
-			timings: [{ operation: 'outage', attributes: { safe_outage_timeouts: 5, safe_outage_failures: 2, safe_outage_reported: 1 } }],
+			timings: [{ operation: 'outage', attributes: { safe_outage_timeouts: 5, safe_outage_failures: 2, safe_outage_reported: 1, safe_outage_end: 'online' } }],
 		});
 		client.close();
 	});

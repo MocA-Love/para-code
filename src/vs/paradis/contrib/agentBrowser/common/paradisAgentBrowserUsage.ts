@@ -322,8 +322,9 @@ export class ParadisAgentBrowserUsage implements IDisposable {
 	 */
 	noteDevtoolsFailure(kind: string, tool: string): void {
 		this.tally.add('devtools_failures');
-		this.tally.add(`devtools_${kind}`);
-		this.tally.add(`devtools_failed_${tool}`);
+		this.tally.add(`devtools_${kind.length <= 39 ? kind : 'other'}`);
+		// 回数の名前は 48 文字まで。長い道具の名前は `other` に寄せる（送れない名前は数えられずに捨てられる）
+		this.tally.add(`devtools_failed_${tool.length <= 32 ? tool : 'other'}`);
 	}
 
 	/** エージェントの take_snapshot（設定に関わらず数える）。 */

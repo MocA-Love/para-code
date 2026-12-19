@@ -234,6 +234,8 @@ export class RelayClient {
 		this.backgroundHold = false;
 		this.suspended = true;
 		this.logEvent({ kind: 'suspended' });
+		// 裏に回った時間はつながらない期間に数えない。前面に戻ってまだつながらなければ、新しい期間として 1 回送る
+		this.endOutage('suspended');
 		if (this.reconnectHandle !== null) {
 			this.timers.clearTimeout(this.reconnectHandle);
 			this.reconnectHandle = null;
@@ -516,7 +518,7 @@ export class RelayClient {
 						this.callbacks.onAuthRejected?.(false);
 					}
 					this.logEvent({ kind: 'online' });
-					this.endOutage();
+					this.endOutage('online');
 					this.setState('online');
 				} catch (error) {
 					// ここへ来る最頻ケースは「PCがまだ再接続に気づいていない」ことによる取りこぼしで、
@@ -666,9 +668,10 @@ export class RelayClient {
 	}
 
 	/**
-	 * E2E が確立した。つながらない期間があれば、その長さと回数を transaction（エラーの枠を使わない）で 1 件送って閉じる。
+	 * つながらない期間を閉じる（E2E が確立した・裏に回った）。期間があれば、その長さと回数を transaction
+	 * （エラーの枠を使わない）で 1 件送る。
 	 */
-	private endOutage(): void {
+	private endOutage(end: 'online' | 'suspended'): void {
 		const outage = this.outage;
 		this.outage = undefined;
 		if (outage === undefined) {
@@ -679,6 +682,7 @@ export class RelayClient {
 			safe_outage_timeouts: outage.timeouts,
 			safe_outage_failures: outage.failures,
 			safe_outage_reported: outage.reported.size,
+			safe_outage_end: end,
 		});
 	}
 
@@ -721,6 +725,7 @@ export class RelayClient {
 			this.backgroundHold = false;
 			this.suspended = true;
 			this.logEvent({ kind: 'suspended' });
+			this.endOutage('suspended');
 			this.setState('offline');
 			return;
 		}

@@ -6,9 +6,15 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
-import { ISCMMenus, ISCMProvider, ISCMRepository, ISCMRepositoryMenus } from '../../../../workbench/contrib/scm/common/scm.js';
+import { IMenu } from '../../../../platform/actions/common/actions.js';
+import { ISCMArtifact, ISCMArtifactGroup } from '../../../../workbench/contrib/scm/common/artifact.js';
+import { ISCMMenus, ISCMProvider, ISCMRepository, ISCMRepositoryMenus, ISCMResource, ISCMResourceGroup, ISCMTitleMenu } from '../../../../workbench/contrib/scm/common/scm.js';
+
+/** 見えていないリポジトリのメニューが作られたとき、捨て直すまで待つ時間（ビューが古い行を外し終えるのを待つ）。 */
+const OUT_OF_SCOPE_SWEEP_DELAY_MS = 5_000;
 
 /**
  * ソース管理のリポジトリごとのメニューを、今のスペースに見えているリポジトリの分だけ持つ（{@link ParadisScopedScmViewService} が使う）。
@@ -20,16 +26,22 @@ import { ISCMMenus, ISCMProvider, ISCMRepository, ISCMRepositoryMenus } from '..
  *
  * ここでは、見えなくなったリポジトリのメニューを捨て、次に表示されたときに作り直す。メニューは表示するときに
  * `getRepositoryMenus` で取り直されるので、捨てた後に戻ってきたリポジトリには新しいメニューが渡る。
+ *
+ * ビューは行の更新を非同期に行うので、見えなくなった直後に古い行がメニューを取り直すことがある。そのときは
+ * {@link OUT_OF_SCOPE_SWEEP_DELAY_MS} 後にもう一度捨て直す。
  */
 export class ParadisScopedScmMenus extends Disposable implements ISCMMenus {
 
 	private readonly menus = new Map<ISCMProvider, ISCMRepositoryMenus & IDisposable>();
+	private readonly sweep: RunOnceScheduler;
 
 	constructor(
 		private readonly createMenus: (provider: ISCMProvider) => ISCMRepositoryMenus & IDisposable,
 		onDidRemoveRepository: Event<ISCMRepository>,
+		private readonly isInScope: (provider: ISCMProvider) => boolean,
 	) {
 		super();
+		this.sweep = this._register(new RunOnceScheduler(() => this.retainInScope(), OUT_OF_SCOPE_SWEEP_DELAY_MS));
 		this._register(onDidRemoveRepository(repository => this.release(repository.provider)));
 		this._register(toDisposable(() => {
 			for (const menus of this.menus.values()) {
@@ -42,16 +54,19 @@ export class ParadisScopedScmMenus extends Disposable implements ISCMMenus {
 	getRepositoryMenus(provider: ISCMProvider): ISCMRepositoryMenus {
 		let menus = this.menus.get(provider);
 		if (!menus) {
-			menus = this.createMenus(provider);
+			menus = new ParadisDisposingScmRepositoryMenus(this.createMenus(provider));
 			this.menus.set(provider, menus);
+		}
+		if (!this.isInScope(provider)) {
+			this.sweep.schedule();
 		}
 		return menus;
 	}
 
-	/** `providers` に無いリポジトリのメニューを捨てる。 */
-	retainOnly(providers: ReadonlySet<ISCMProvider>): void {
+	/** 見えていないリポジトリのメニューを捨てる。 */
+	retainInScope(): void {
 		for (const provider of [...this.menus.keys()]) {
-			if (!providers.has(provider)) {
+			if (!this.isInScope(provider)) {
 				this.release(provider);
 			}
 		}
@@ -63,5 +78,41 @@ export class ParadisScopedScmMenus extends Disposable implements ISCMMenus {
 			this.menus.delete(provider);
 			menus.dispose();
 		}
+	}
+}
+
+/**
+ * upstream の `SCMRepositoryMenus.dispose()` は、リポジトリの右クリックのメニュー（`getRepositoryContextMenu`）と
+ * artifact のメニュー（`getArtifactGroupMenu`・`getArtifactMenu`）を捨てない。どのメニューも作った時点で
+ * `MenuRegistry.onDidChangeMenu` を購読するので、upstream のようにリポジトリ 1 件につき 1 回しか作らないなら
+ * 小さな取りこぼしで済むが、ここではスペースを往復するたびに作り直すので、そのたびに残ってしまう。
+ * 渡したメニューを控え、捨てるときに一緒に捨てる（同じメニューを二度捨てても何も起きない）。
+ */
+class ParadisDisposingScmRepositoryMenus implements ISCMRepositoryMenus, IDisposable {
+
+	private readonly handedOut = new Set<IMenu>();
+
+	constructor(private readonly inner: ISCMRepositoryMenus & IDisposable) { }
+
+	get titleMenu(): ISCMTitleMenu { return this.inner.titleMenu; }
+	getRepositoryMenu(repository: ISCMRepository): IMenu { return this.inner.getRepositoryMenu(repository); }
+	getRepositoryContextMenu(repository: ISCMRepository): IMenu { return this.track(this.inner.getRepositoryContextMenu(repository)); }
+	getResourceGroupMenu(group: ISCMResourceGroup): IMenu { return this.inner.getResourceGroupMenu(group); }
+	getResourceMenu(resource: ISCMResource): IMenu { return this.inner.getResourceMenu(resource); }
+	getResourceFolderMenu(group: ISCMResourceGroup): IMenu { return this.inner.getResourceFolderMenu(group); }
+	getArtifactGroupMenu(artifactGroup: ISCMArtifactGroup): IMenu { return this.track(this.inner.getArtifactGroupMenu(artifactGroup)); }
+	getArtifactMenu(artifactGroup: ISCMArtifactGroup, artifact: ISCMArtifact): IMenu { return this.track(this.inner.getArtifactMenu(artifactGroup, artifact)); }
+
+	dispose(): void {
+		this.inner.dispose();
+		for (const menu of this.handedOut) {
+			menu.dispose();
+		}
+		this.handedOut.clear();
+	}
+
+	private track(menu: IMenu): IMenu {
+		this.handedOut.add(menu);
+		return menu;
 	}
 }
