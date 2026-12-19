@@ -206,10 +206,11 @@ suite('paradisBrowserFocusDiagnostics', () => {
 			operation: 'input-failure-summary',
 			tags: { 'para.area': 'browser-input', 'para.browser_host': 'docs.google.com' },
 			data: {
-				safe_failures: 16,
-				safe_kinds: 'key-register:ack-timeout=12,key-activate:user-focus=1,queue-paused:dispatch-timeout=1,tool:click:protocol-error:key-suppression=1,tool:fill:timeout=1',
-				safe_hosts: 'docs.google.com=14,example.com=2',
+				safe_failures: 14,
+				safe_kinds: 'key-register:ack-timeout=12,key-activate:user-focus=1,queue-paused:dispatch-timeout=1',
+				safe_hosts: 'docs.google.com=13,example.com=1',
 				safe_key_attempts: 40,
+				safe_tool_failures: 2,
 				safe_key_failures: 13,
 				safe_key_attempts_by_host: 'docs.google.com=30,example.com=10',
 				safe_key_unanswered_frames: 'about-blank=4,cross-origin=2',
@@ -217,9 +218,14 @@ suite('paradisBrowserFocusDiagnostics', () => {
 				safe_summaries_this_run: 1,
 			},
 		}]);
-		// 20 件たまったら時間を待たずに送る。
+		// 道具の失敗はまとめの件数に入れない（shared process が 1 回の利用につき 1 件にまとめて送る）。
 		for (let index = 0; index < 20; index++) {
 			recorder.noteToolFailure('example.com', 'click', 'target-closed', undefined);
+		}
+		assert.strictEqual(recorded.events.length, 1);
+		// ほかの失敗が 20 件たまったら時間を待たずに送る。
+		for (let index = 0; index < 20; index++) {
+			recorder.noteKeySuppressionFailure('example.com', 'register', 'ack-timeout');
 		}
 		assert.strictEqual(recorded.events.length, 2);
 	});
