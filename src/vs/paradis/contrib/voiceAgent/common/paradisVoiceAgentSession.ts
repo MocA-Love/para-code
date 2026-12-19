@@ -1,0 +1,65 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// 声の会話（utility process）と窓（renderer）との約束。音声は utility process の中だけで扱い、窓へは文字と状態だけを渡す。
+// 実体は ../node/paradisVoiceAgentSession.ts。音声入力と同じ utility process（paradisSpeechEngineMain）に載る。
+
+import type { Event } from '../../../../base/common/event.js';
+import type { ParadisVoiceAgentBargeReason, ParadisVoiceAgentDropReason } from './paradisVoiceAgentTurnTaking.js';
+import type { ParadisVoiceIoErrorCode } from './paradisVoiceIo.js';
+
+export const PARADIS_VOICE_AGENT_SESSION_CHANNEL = 'paradisVoiceAgentSession';
+
+/** 聞き取り・読み上げの相手の失敗の種類。 */
+export type ParadisVoiceAgentServiceFailure = 'invalidKey' | 'limited' | 'server' | 'network';
+
+export interface IParadisVoiceAgentSessionStart {
+	/** ElevenLabs の鍵（聞き取りと読み上げの両方）。utility process のメモリにだけ置く */
+	readonly elevenLabsKey: string;
+	readonly voiceId: string;
+	/** 再生の速さ。 */
+	readonly rate: number;
+	/** 聞き取りの言語（Scribe の language_code）。 */
+	readonly language: string;
+	/** 押して話す。true なら setTalking(true) の間だけマイクを送る */
+	readonly pushToTalk: boolean;
+}
+
+export type IParadisVoiceAgentSessionEvent =
+	| { readonly type: 'state'; readonly state: 'starting' | 'listening' | 'stopped'; readonly voiceProcessing?: boolean }
+	| { readonly type: 'interim'; readonly text: string }
+	| { readonly type: 'interimCleared' }
+	/** 自分の読み上げの回り込みを捨てた（数だけ） */
+	| { readonly type: 'echo'; readonly where: 'partial' | 'committed' }
+	/** 確定した発話を返事に渡さなかった。窓は理由を必ず出す */
+	| { readonly type: 'dropped'; readonly reason: ParadisVoiceAgentDropReason; readonly text: string }
+	/** 返事を作る番。窓は必ず返事を作るか、作れない理由を出して endReply を呼ぶ。supersedes なら作りかけの返事を捨てる */
+	| { readonly type: 'turn'; readonly text: string; readonly supersedes: boolean }
+	/** 読み上げを止めた。abortReply なら作りかけの返事も捨てる */
+	| { readonly type: 'stopped'; readonly reason: ParadisVoiceAgentBargeReason; readonly abortReply: boolean }
+	| { readonly type: 'speaking'; readonly speaking: boolean }
+	| { readonly type: 'usage'; readonly listenSeconds: number; readonly speechChars: number }
+	| { readonly type: 'failed'; readonly where: 'mic'; readonly code: ParadisVoiceIoErrorCode; readonly detail: string }
+	| { readonly type: 'failed'; readonly where: 'listen' | 'speech'; readonly code: ParadisVoiceAgentServiceFailure; readonly detail: string };
+
+export interface IParadisVoiceAgentSession {
+	readonly onDidChange: Event<IParadisVoiceAgentSessionEvent>;
+	/** マイクと聞き取りを始める。初めてならマイクの許可を聞く（Para Code の窓）。 */
+	start(options: IParadisVoiceAgentSessionStart): Promise<void>;
+	/** 返事を読み上げる（返事を作り終えた）。 */
+	speak(text: string): Promise<void>;
+	/** 返事を作らずに終えた（鍵が無い・予算を超えた・失敗した等。理由は窓が出す）。 */
+	endReply(): Promise<void>;
+	/** 利用者が止めるボタンを押した。読み上げを捨てる。 */
+	stopSpeaking(): Promise<void>;
+	setRate(rate: number): Promise<void>;
+	/** 押して話す: 押している間 true。 */
+	setTalking(talking: boolean): Promise<void>;
+	/** 終える（マイクを閉じ、接続を切る）。 */
+	stop(): Promise<void>;
+}
