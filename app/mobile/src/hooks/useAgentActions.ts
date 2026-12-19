@@ -7,6 +7,7 @@ import { newAgentSendId } from '../agentSendIds.js';
 import { agentHasModelControl } from '../agentKind.js';
 import { agentApprovalKeySequence, agentQuestionKeySequence, type AgentQuestionKeyAnswer, type AgentQuestionShape } from '../agentQuestionKeys.js';
 import type { AgentMessageSendResult, AgentQuestionAnswer } from '../store.js';
+import { rexAgentRendererTarget } from '../features/rex/rexAgentTerminals.js';
 
 /**
  * エージェントへの入力・承認応答をまとめたアクション群。
@@ -72,6 +73,11 @@ function agentRendererTarget(state: AppStoreSnapshot, terminalKey: string | unde
 		return undefined;
 	}
 	const terminal = state.workspace?.terminals.find(candidate => candidate.terminalKey === terminalKey);
+	// Rex のペインの会話は、ウィンドウではなく PC の Rex ブリッジが宛先（rexAgentTerminals.ts）
+	const rexTerminal = terminal === undefined ? state.rexAgentTerminals.find(candidate => candidate.terminalKey === terminalKey) : undefined;
+	if (rexTerminal !== undefined) {
+		return rexAgentRendererTarget(rexTerminal);
+	}
 	const renderer = terminal !== undefined ? state.workspace?.renderers.find(candidate => candidate.windowId === terminal.windowId) : undefined;
 	return renderer?.ready === true && renderer.rendererGeneration === terminal?.rendererGeneration && state.workspace !== undefined
 		? JSON.stringify([state.workspace.desktopEpoch, terminal.windowId, terminal.rendererGeneration, terminal.id, terminal.agentToken ?? null])

@@ -48,6 +48,11 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				title: 'Rex のペインを開いている間、ペインの大きさをスマホの画面に合わせられるようにしました',
 				body: 'PC の Para Code の設定「スマホの大きさに合わせる」をオンにすると、縮めずに読みやすい文字の大きさで表示します。閉じると Mac 側の元の大きさに戻ります。Mac の Rex で使い始めたときは「Mac 側で操作中」と出し、Mac に譲ります。',
 			},
+			{
+				icon: 'chatbubbles-outline',
+				title: 'Rex のペインで動いている Claude Code・Codex・Antigravity CLI を見分け、チャット表示で読めるようにしました',
+				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられ、チャットから発言や質問・許可への答えも送れます。OpenCode は印と状態だけを出します。',
+			},
 		],
 	},
 	{
