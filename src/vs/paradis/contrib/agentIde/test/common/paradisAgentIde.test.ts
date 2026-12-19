@@ -18,6 +18,8 @@ import {
 	paradisAgentIdeActionsAllowed,
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeKeySequence,
+	paradisAgentIdeAgentMessageBody,
+	paradisAgentIdeMarkAgentInput,
 	paradisAgentIdeMessagePrefix,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSanitizeInput,
@@ -535,6 +537,14 @@ suite('paradisAgentIde (common)', () => {
 		const idle = '\u256d\u2500\u2500\u2500\u256e\n\u2502 > \u2502\n\u2570\u2500\u2500\u2500\u256f\n  ? for shortcuts';
 		const resume = '  Resume this conversation?\n\n  \u276f 1. Resume\n    2. Start a new conversation\n\n  Enter to confirm \u00b7 ctrl+g to resume';
 		assert.deepStrictEqual([question, confirm, resume, idle].map(screen => paradisAgentIdeScreenShowsPrompt(screen)), [true, true, true, false]);
+	});
+
+	test('the agent marker setting: on unless explicitly false, and the body carries the marker only when on', () => {
+		assert.deepStrictEqual({
+			mark: [paradisAgentIdeMarkAgentInput(undefined), paradisAgentIdeMarkAgentInput(true), paradisAgentIdeMarkAgentInput('no'), paradisAgentIdeMarkAgentInput(false)],
+			marked: paradisAgentIdeAgentMessageBody('ls', 't_abc', true) === `${paradisAgentIdeMessagePrefix('t_abc')}ls`,
+			plain: paradisAgentIdeAgentMessageBody('ls', 't_abc', false),
+		}, { mark: [true, true, true, false], marked: true, plain: 'ls' });
 	});
 
 	test('status labels, key sequences, tail lines, titles and the agent marker', () => {

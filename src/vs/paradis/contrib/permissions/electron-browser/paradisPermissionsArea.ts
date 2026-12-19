@@ -22,6 +22,8 @@ import * as dom from '../../../../base/browser/dom.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
+import { env } from '../../../../base/common/process.js';
+import { context } from '../../../../base/parts/sandbox/electron-browser/globals.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { localize } from '../../../../nls.js';
@@ -36,6 +38,10 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
+import { getTelemetryLevel } from '../../../../platform/telemetry/common/telemetryUtils.js';
+import type { INativeWindowConfiguration } from '../../../../platform/window/common/window.js';
+import { INativeWorkbenchEnvironmentService } from '../../../../workbench/services/environment/electron-browser/environmentService.js';
+import { isParadisSentryDevelopmentBuild } from '../../sentry/common/paradisSentryConfiguration.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IWorkbenchExtensionEnablementService, IWorkbenchExtensionManagementService } from '../../../../workbench/services/extensionManagement/common/extensionManagement.js';
@@ -70,6 +76,7 @@ import {
 	paradisMacPermissionInfos,
 	paradisMacPermissionNeeded,
 	paradisMacState,
+	paradisEffectiveTelemetry,
 	paradisPermissionOverview,
 	paradisPermissionRows,
 } from '../common/paradisPermissionsModel.js';
@@ -273,6 +280,7 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 		@ILogService private readonly logService: ILogService,
 		@IProductService private readonly productService: IProductService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
+		@INativeWorkbenchEnvironmentService private readonly environmentService: INativeWorkbenchEnvironmentService,
 	) {
 		super();
 		// 器が開いている間は、設定を切り替えたときの通知（器の裏に隠れる）を行の中の案内に任せる（設定の領域と同じ）
@@ -480,6 +488,13 @@ export class ParadisPermissionsArea extends Disposable implements IParadisHubAre
 			setting: key => this.configurationService.getValue(key),
 			mac: this.mac,
 			computerUseHelper: this.helper,
+			// Sentry の関門と同じ材料: 設定の段、--disable-telemetry、main がクラッシュの報告を止めたか、開発版か
+			telemetry: paradisEffectiveTelemetry({
+				level: getTelemetryLevel(this.configurationService),
+				disableTelemetry: this.environmentService.disableTelemetry,
+				crashReporterOff: (context.configuration() as INativeWindowConfiguration | undefined)?.paradisSentryDisabled === true,
+				development: isParadisSentryDevelopmentBuild(env),
+			}),
 		};
 	}
 
