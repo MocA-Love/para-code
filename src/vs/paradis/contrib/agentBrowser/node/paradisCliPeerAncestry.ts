@@ -21,7 +21,7 @@ const MAX_DEPTH = 12;
 const EXEC_TIMEOUT_MS = 5000;
 
 /** 祖先に居たらエージェントからの要求とみなす実行ファイルの名前。 */
-const AGENT_PROCESS_NAMES: ReadonlySet<string> = new Set(['claude', 'codex', 'codex-cli', 'agy', 'antigravity', 'opencode', 'gemini', 'cursor-agent', 'aider', 'goose', 'amp', 'droid', 'qwen', 'kimi']);
+const AGENT_PROCESS_NAMES: ReadonlySet<string> = new Set(['claude', 'codex', 'codex-cli', 'codexcli', 'agy', 'antigravity', 'opencode', 'gemini', 'cursor-agent', 'aider', 'goose', 'amp', 'droid', 'qwen', 'kimi']);
 /** 祖先に居たら SSH のログインの中からとみなす名前。 */
 const SSH_PROCESS_NAMES: ReadonlySet<string> = new Set(['sshd', 'sshd-session', 'sshd-auth']);
 
@@ -58,9 +58,12 @@ export function paradisParseProcessTableWithNames(stdout: string): ReadonlyMap<n
 	return table;
 }
 
-/** 表示用の名前。`/Applications/Warp.app/Contents/MacOS/stable` は `Warp`、`-zsh` は `zsh`。 */
+/**
+ * 表示用の名前。`/Applications/Warp.app/Contents/MacOS/stable` は `Warp`、`-zsh` は `zsh`。アプリの名前で出すのは
+ * `/Applications`・`/System/Applications`・`~/Applications` の中のアプリだけ（`/tmp/Warp.app/...` で名乗らせない）。
+ */
 export function paradisProcessDisplayName(command: string): string {
-	const app = /(?<app>[^/]+)\.app\/Contents\/MacOS\//.exec(command);
+	const app = /^(?:\/System)?(?:\/Users\/[^/]+)?\/Applications\/(?:[^/]+\/)*?(?<app>[^/]+)\.app\/Contents\/MacOS\//.exec(command);
 	if (app?.groups) {
 		return app.groups.app;
 	}
@@ -70,6 +73,7 @@ export function paradisProcessDisplayName(command: string): string {
 /** プロセス表から、`pid` から祖先への鎖を作る。 */
 export function paradisCliPeerAncestryFromTable(table: ReadonlyMap<number, IProcessRow>, pid: number): IParadisCliPeerAncestry {
 	const names: string[] = [];
+	const executables: string[] = [];
 	const seen = new Set<number>();
 	let current = pid;
 	for (let depth = 0; depth < MAX_DEPTH && current > 1 && !seen.has(current); depth++) {
@@ -79,10 +83,12 @@ export function paradisCliPeerAncestryFromTable(table: ReadonlyMap<number, IProc
 			break;
 		}
 		names.push(paradisProcessDisplayName(row.command));
+		executables.push(basename(row.command.split(' ')[0]).replace(/^-/, '').toLowerCase());
 		current = row.ppid;
 	}
 	const lower = names.map(name => name.toLowerCase());
-	const agent = lower.slice(1).find(name => AGENT_PROCESS_NAMES.has(name));
+	// 見分けは表示の名前と実行ファイルの名前の両方で行う（`CodexCLI.app/.../codex` のようにアプリに入った CLI）
+	const agent = lower.slice(1).find(name => AGENT_PROCESS_NAMES.has(name)) ?? executables.slice(1).find(name => AGENT_PROCESS_NAMES.has(name));
 	return { names, ...(agent !== undefined ? { agent } : {}), ssh: lower.some(name => SSH_PROCESS_NAMES.has(name)) };
 }
 

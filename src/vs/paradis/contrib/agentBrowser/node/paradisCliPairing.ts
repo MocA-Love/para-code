@@ -23,8 +23,9 @@ import {
 import { paradisCliClientPublicKey } from './paradisCliClients.js';
 import { IParadisCliPeerAncestry } from './paradisCliPeerAncestry.js';
 
-/** 断られた・時間切れの後に、次の登録を受けない間。 */
+/** 断られた・時間切れの後に、次の登録を受けない間（続けて断られるたびに倍にし、上限で止める。許可されたら戻す）。 */
 const COOLDOWN_MS = 5_000;
+const MAX_COOLDOWN_MS = 5 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** 人の接続先の、使うたびに延ばす長さと、延ばせる上限。 */
 const PERSON_SLIDING_MS = 7 * DAY_MS;
@@ -54,13 +55,15 @@ export function paradisCliPairingName(value: unknown): string | undefined {
 	if (typeof value !== 'string') {
 		return undefined;
 	}
-	const name = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 60);
+	// 制御文字と、表示の向きや幅を変える文字（U+202E など）を除く（確認のダイアログと Touch ID の文に出すため）
+	const name = value.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, ' ').trim().slice(0, 60);
 	return name.length > 0 ? name : undefined;
 }
 
 export class ParadisCliPairing {
 	private _pending: IPendingPairing | undefined;
 	private _cooldownUntil = 0;
+	private _cooldownMs = COOLDOWN_MS;
 
 	constructor(private readonly host: IParadisCliPairingHost) { }
 
@@ -85,6 +88,7 @@ export class ParadisCliPairing {
 			requestId, name, code,
 			ancestry: ancestry?.names ?? [],
 			...(ancestry?.agent !== undefined ? { agent: ancestry.agent } : {}),
+			...(ancestry === undefined || ancestry.names.length === 0 ? { ancestryUnknown: true } : {}),
 			ssh: ancestry?.ssh ?? false,
 			timeoutMs: PARADIS_CLI_PAIR_TIMEOUT_MS,
 		};
@@ -95,7 +99,8 @@ export class ParadisCliPairing {
 			} catch {
 				answer = { approved: false };
 			}
-			if (controller.signal.aborted && !answer.approved) {
+			// 時間切れ・CLI が切れた後に届いた許可は捨てる
+			if (controller.signal.aborted) {
 				return { approved: false, reason: 'timeout' };
 			}
 			if (!answer.approved) {
@@ -105,14 +110,17 @@ export class ParadisCliPairing {
 			const decidedAt = this.host.now();
 			// 人の接続先は選んだ日数から始め、使うたびに 7 日先まで延びる（最長 90 日）。エージェントは選んだ日数で切れる
 			const days = Math.max(1, Math.min(PERSON_MAX_DAYS, Math.floor(answer.days)));
-			const person = answer.kind === 'person';
+			// 起動元を読めなかった・エージェントが居た要求は、窓の答えに関わらずエージェントとして載せる
+			const person = answer.kind === 'person' && prompt.agent === undefined && prompt.ancestryUnknown !== true;
+			// コードの打ち込みで許可したもの（Touch ID を使えない Mac）は、読むだけに固定する（打ち込みは人の証として弱い）
+			const tier = answer.confirmedBy === 'code' ? 'read' : answer.tier;
 			const record: IParadisCliClientRecord = {
 				id,
 				name,
-				kind: answer.kind,
+				kind: person ? 'person' : 'agent',
 				remote: ancestry?.ssh ?? false,
 				publicKey: request.publicKey,
-				scope: { tier: answer.tier, spaces: answer.spaces, browser: answer.browser, conversation: person ? 'text' : 'meta' },
+				scope: { tier, spaces: answer.spaces, browser: answer.browser, conversation: person ? 'text' : 'meta' },
 				createdAt: decidedAt,
 				expiresAt: decidedAt + days * DAY_MS,
 				maxExpiresAt: decidedAt + (person ? PERSON_MAX_DAYS * DAY_MS : days * DAY_MS),
@@ -130,8 +138,11 @@ export class ParadisCliPairing {
 			}
 		});
 		void outcome.then(result => {
-			if (!result.approved) {
-				this._cooldownUntil = this.host.now() + COOLDOWN_MS;
+			if (result.approved) {
+				this._cooldownMs = COOLDOWN_MS;
+			} else {
+				this._cooldownUntil = this.host.now() + this._cooldownMs;
+				this._cooldownMs = Math.min(MAX_COOLDOWN_MS, this._cooldownMs * 2);
 				this.host.log({ client: '', name, kind: ancestry?.agent !== undefined ? 'agent' : 'person', method: 'pair', result: `refused:${result.reason}`, ...(ancestry ? { ancestry: ancestry.names } : {}) });
 			}
 		});

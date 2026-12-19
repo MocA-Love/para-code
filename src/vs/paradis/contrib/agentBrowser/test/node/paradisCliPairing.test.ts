@@ -80,11 +80,15 @@ suite('paradisCliPairing', () => {
 			ssh: paradisCliPeerAncestryFromTable(table, 1300),
 			unknown: paradisCliPeerAncestryFromTable(table, 4242),
 			display: paradisProcessDisplayName('/Applications/Warp.app/Contents/MacOS/stable'),
+			spoofedApp: paradisProcessDisplayName('/tmp/Warp.app/Contents/MacOS/stable'),
+			bundledCli: paradisCliPeerAncestryFromTable(paradisParseProcessTableWithNames(['  10 1 /Applications/Warp.app/Contents/MacOS/stable', '  20 10 /Applications/Codex.app/Contents/Resources/CodexCLI.app/Contents/MacOS/codex', '  30 20 para'].join('\n')), 30).agent,
 		}, {
 			agent: { names: ['para', 'zsh', 'claude', 'zsh', 'iTerm'], agent: 'claude', ssh: false },
 			ssh: { names: ['para', 'zsh', 'sshd-session: user@ttys001', 'sshd'], ssh: true },
 			unknown: { names: [], ssh: false },
 			display: 'Warp',
+			spoofedApp: 'stable',
+			bundledCli: 'codexcli',
 		});
 	});
 
@@ -213,5 +217,59 @@ suite('paradisCliPairing', () => {
 		const body = '{}';
 		const input = paradisCliClientSigningInput('0123456789abcdef', NOW, 'a1b2c3d4e5f60718', 'post', '127.0.0.1:47286', '/', createHash('sha256').update(body).digest('hex'));
 		assert.deepStrictEqual({ lines: input.split('\n').length, host: input.split('\n')[5], method: input.split('\n')[4], signs: sign(null, Buffer.from(input), privateKey).length }, { lines: 8, host: '127.0.0.1:47286', method: 'POST', signs: 64 });
+	});
+	test('a login whose origin could not be read is stored as an agent, a code-typed approval is read-only, an approval after the CLI left is dropped, and refusals back off', async () => {
+		const answers: IParadisCliPairingAnswer[] = [
+			{ approved: true, kind: 'person', tier: 'delegate', spaces: 'window', browser: true, days: 7, confirmedBy: 'touchid' },
+			{ approved: true, kind: 'person', tier: 'delegate', spaces: 'window', browser: true, days: 7, confirmedBy: 'code' },
+		];
+		const host = pairingHost(async () => answers.shift() ?? { approved: false });
+		const pairing = new ParadisCliPairing(host);
+		const unknown = pairing.start({ name: 'Warp', publicKey: publicKeyText() }, undefined);
+		assert.ok(typeof unknown !== 'string');
+		const unknownOutcome = await pairing.wait(unknown.requestId);
+		const typed = pairing.start({ name: 'Warp', publicKey: publicKeyText() }, { names: ['para', 'zsh', 'Warp'], ssh: false });
+		assert.ok(typeof typed !== 'string');
+		const typedOutcome = await pairing.wait(typed.requestId);
+		let approveLate: (answer: IParadisCliPairingAnswer) => void = () => { };
+		const lateHost = pairingHost(() => new Promise(resolve => { approveLate = resolve; }));
+		const late = new ParadisCliPairing(lateHost);
+		const lateStarted = late.start({ name: 'Warp', publicKey: publicKeyText() }, { names: ['para', 'zsh', 'Warp'], ssh: false });
+		assert.ok(typeof lateStarted !== 'string');
+		const controller = new AbortController();
+		const lateWait = late.wait(lateStarted.requestId, controller.signal);
+		controller.abort();
+		approveLate({ approved: true, kind: 'person', tier: 'act', spaces: 'window', browser: true, days: 7, confirmedBy: 'touchid' });
+		const lateOutcome = await lateWait;
+		await Promise.resolve();
+		const cooldowns: (string | number)[] = [];
+		for (const wait of [5_001, 10_001]) {
+			lateHost.time += wait;
+			const again = late.start({ name: 'Warp', publicKey: publicKeyText() }, { names: ['para'], ssh: false });
+			cooldowns.push(typeof again === 'string' ? again : 'started');
+			if (typeof again !== 'string') {
+				approveLate({ approved: false });
+				await late.wait(again.requestId);
+				await Promise.resolve();
+				lateHost.time += 6_000;
+				const tooSoon = late.start({ name: 'Warp', publicKey: publicKeyText() }, { names: ['para'], ssh: false });
+				cooldowns.push(typeof tooSoon === 'string' ? tooSoon : 'started');
+			}
+		}
+		assert.deepStrictEqual({
+			unknown: unknownOutcome.approved ? [unknownOutcome.kind, host.prompts[0].ancestryUnknown] : unknownOutcome,
+			typed: typedOutcome.approved ? typedOutcome.scope.tier : typedOutcome,
+			late: lateOutcome,
+			lateAdded: lateHost.added.length,
+			cooldowns,
+		}, {
+			unknown: ['agent', true],
+			typed: 'read',
+			late: { approved: false, reason: 'timeout' },
+			lateAdded: 0,
+			cooldowns: ['started', 'cooldown', 'started', 'cooldown'],
+		});
+		pairing.dispose();
+		late.dispose();
 	});
 });

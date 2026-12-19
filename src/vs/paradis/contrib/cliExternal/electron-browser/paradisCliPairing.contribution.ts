@@ -33,11 +33,16 @@ function isPrompt(value: unknown): value is IParadisCliPairingPrompt {
 	const prompt = value as Record<string, unknown>;
 	return typeof prompt.requestId === 'string' && typeof prompt.name === 'string' && typeof prompt.code === 'string'
 		&& Array.isArray(prompt.ancestry) && prompt.ancestry.every(name => typeof name === 'string')
-		&& (prompt.agent === undefined || typeof prompt.agent === 'string') && typeof prompt.ssh === 'boolean' && typeof prompt.timeoutMs === 'number';
+		&& (prompt.agent === undefined || typeof prompt.agent === 'string') && (prompt.ancestryUnknown === undefined || typeof prompt.ancestryUnknown === 'boolean')
+		&& typeof prompt.ssh === 'boolean' && typeof prompt.timeoutMs === 'number' && prompt.timeoutMs > 0 && prompt.timeoutMs <= 10 * 60_000;
 }
 
 class ParadisCliPairingChannel implements IServerChannel {
 	private _dialog: { readonly requestId: string; readonly dialog: IParadisCliPairingDialog } | undefined;
+	/** 確認を出す前に取り消された要求（Touch ID の可否を聞いている間に Dismiss が届いたとき）。 */
+	private readonly _dismissed = new Set<string>();
+	/** 最後に窓を前面に出した時刻（確認のたびに出し続けない）。 */
+	private _lastFocusAt = 0;
 
 	constructor(
 		private readonly hostService: IHostService,
@@ -58,6 +63,11 @@ class ParadisCliPairingChannel implements IServerChannel {
 			case ParadisCliPairingMethod.Dismiss:
 				if (this._dialog && this._dialog.requestId === arg) {
 					this._dialog.dialog.close();
+				} else if (typeof arg === 'string') {
+					if (this._dismissed.size > 32) {
+						this._dismissed.clear();
+					}
+					this._dismissed.add(arg);
 				}
 				return undefined as T;
 			case ParadisCliPairingMethod.Confirm:
@@ -77,6 +87,9 @@ class ParadisCliPairingChannel implements IServerChannel {
 		} catch {
 			canPromptTouchId = false;
 		}
+		if (this._dismissed.delete(arg.requestId)) {
+			return { approved: false };
+		}
 		this._dialog?.dialog.close();
 		const dialog = paradisShowCliPairingDialog(this.layoutService.activeContainer, arg, {
 			contextViewService: this.contextViewService,
@@ -91,8 +104,11 @@ class ParadisCliPairingChannel implements IServerChannel {
 			},
 		});
 		this._dialog = { requestId: arg.requestId, dialog };
-		// 確認が出たことに気付けるよう、窓を前面に出す
-		void this.hostService.focus(getWindow(this.layoutService.activeContainer)).catch(() => undefined);
+		// 確認が出たことに気付けるよう、窓を前面に出す（続けて頼まれても 1 分に 1 回まで）
+		if (Date.now() - this._lastFocusAt > 60_000) {
+			this._lastFocusAt = Date.now();
+			void this.hostService.focus(getWindow(this.layoutService.activeContainer)).catch(() => undefined);
+		}
 		try {
 			return await dialog.answer;
 		} finally {

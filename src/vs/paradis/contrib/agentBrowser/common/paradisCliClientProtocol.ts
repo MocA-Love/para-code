@@ -249,6 +249,8 @@ export interface IParadisCliPairingPrompt {
 	readonly ancestry: readonly string[];
 	/** 祖先に居たエージェントの名前。 */
 	readonly agent?: string;
+	/** 起動元を読めなかった・ペインの中かを確かめられなかった（エージェントとして扱う）。 */
+	readonly ancestryUnknown?: boolean;
 	/** SSH でこの Mac に入った中から。 */
 	readonly ssh: boolean;
 	readonly timeoutMs: number;

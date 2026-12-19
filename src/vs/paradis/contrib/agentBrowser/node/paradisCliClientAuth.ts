@@ -113,8 +113,9 @@ async function readCredentials(runtime: IParadisCliAuthRuntime): Promise<{ reado
 async function writeCredentials(runtime: IParadisCliAuthRuntime, credentials: ICredentials): Promise<string> {
 	const path = paradisCliCredentialsPath(runtime);
 	await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-	const temporary = `${path}.${process.pid}.tmp`;
-	await fs.writeFile(temporary, `${JSON.stringify(credentials, undefined, '\t')}\n`, { encoding: 'utf8', mode: 0o600 });
+	await fs.chmod(dirname(path), 0o700).catch(() => undefined);
+	const temporary = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+	await fs.writeFile(temporary, `${JSON.stringify(credentials, undefined, '\t')}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
 	await fs.rename(temporary, path);
 	await fs.chmod(path, 0o600).catch(() => undefined);
 	return path;
@@ -167,6 +168,10 @@ async function login(runtime: IParadisCliAuthRuntime, argv: readonly string[]): 
 	const name = flagValue(argv, '--name') ?? defaultName(runtime.env);
 	const portFile = flagValue(argv, '--port-file') ?? paradisCliDefaultPortFile(runtime);
 	const port = await endpointPort(runtime, portFile);
+	// ログインし直すときは、前の登録を外しておく（鍵を失った登録を台帳に残さない。外せなくても続ける）
+	if (await readCredentials(runtime)) {
+		await signedRpc(runtime, PARADIS_CLI_CLIENT_LOGOUT_METHOD).catch(() => undefined);
+	}
 	const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 	const publicKeyText = publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
 	const answer = async (path: string, payload: unknown, timeoutMs: number) => {

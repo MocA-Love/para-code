@@ -59,7 +59,8 @@ export function paradisShowCliPairingDialog(container: HTMLElement, prompt: IPar
 			store.dispose();
 			resolve(value);
 		};
-		const agent = prompt.agent !== undefined;
+		// 起動元を読めなかった要求も、エージェントとして扱う（人の既定の広い範囲を出さない）
+		const agent = prompt.agent !== undefined || prompt.ancestryUnknown === true;
 		const backdrop = $('.para-cli-pair-backdrop.paradis-modal-backdrop');
 		const modal = dom.append(backdrop, $('.para-cli-pair-modal'));
 		modal.classList.add(...paradisModalClasses(ParadisModalSize.Small));
@@ -75,7 +76,9 @@ export function paradisShowCliPairingDialog(container: HTMLElement, prompt: IPar
 
 		if (agent) {
 			const warn = dom.append(body, $('.para-cli-pair-warn'));
-			warn.textContent = localize('paradis.cliPairing.agentWarning', "この要求は {0} の中から出ています。あなたが頼んだ作業でなければ拒否してください。許可すると、このエージェントはコマンドの実行など人だけの操作を除いて Para Code を使えます。", prompt.agent);
+			warn.textContent = prompt.agent !== undefined
+				? localize('paradis.cliPairing.agentWarning', "この要求は {0} の中から出ています。あなたが頼んだ作業でなければ拒否してください。許可すると、このエージェントはコマンドの実行など人だけの操作を除いて Para Code を使えます。", prompt.agent)
+				: localize('paradis.cliPairing.unknownWarning', "この要求を出したプロセスを確かめられませんでした。エージェントからの要求として扱います。あなたが打った覚えが無ければ拒否してください。");
 		} else {
 			dom.append(body, $('p.para-cli-pair-lead')).textContent = localize('paradis.cliPairing.lead', "Para Code の外のターミナルが、para コマンドでこのウィンドウを使えるように頼んでいます。");
 		}
@@ -131,7 +134,11 @@ export function paradisShowCliPairingDialog(container: HTMLElement, prompt: IPar
 		const tierRow = fieldRow(localize('paradis.cliPairing.tier', "できること"), agent
 			? localize('paradis.cliPairing.tierDescAgent', "人だけの操作は許せません。「エージェントに頼む」を選ぶと、起動したエージェントがあなたの権限モードでコマンドを打てます。")
 			: localize('paradis.cliPairing.tierDesc', "読むだけ・操作（スペースを作る）・エージェントに頼む（起動と指示）"));
-		const tier = store.add(new ParadisSelect(tierRow, services.contextViewService, services.configurationService, tierOptions, tierOptions[0].value, { ariaLabel: localize('paradis.cliPairing.tier', "できること") }));
+		// コードの打ち込みで許可するときは読むだけに固定する（打ち込みは人の証として弱い）
+		const tier = services.canPromptTouchId ? store.add(new ParadisSelect(tierRow, services.contextViewService, services.configurationService, tierOptions, tierOptions[0].value, { ariaLabel: localize('paradis.cliPairing.tier', "できること") })) : undefined;
+		if (!tier) {
+			dom.append(tierRow, $('span.para-cli-pair-fixed')).textContent = localize('paradis.cliPairing.tierRead', "読むだけ");
+		}
 		const spacesRow = fieldRow(localize('paradis.cliPairing.spaces', "スペース"));
 		dom.append(spacesRow, $('span.para-cli-pair-fixed')).textContent = localize('paradis.cliPairing.spacesWindow', "このウィンドウのすべて");
 		const browserRow = fieldRow(localize('paradis.cliPairing.browser', "内蔵ブラウザ"), localize('paradis.cliPairing.browserDesc', "自分で開いたタブだけ。共有したタブには触れません。"));
@@ -149,6 +156,11 @@ export function paradisShowCliPairingDialog(container: HTMLElement, prompt: IPar
 		const deadline = Date.now() + prompt.timeoutMs;
 		const tick = () => {
 			const seconds = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+			if (seconds === 0) {
+				// 時間切れ（shared process も断ったものとして扱う）
+				finish({ approved: false });
+				return;
+			}
 			timer.textContent = localize('paradis.cliPairing.timer', "あと {0} 分 {1} 秒で取り消されます", Math.floor(seconds / 60), seconds % 60);
 		};
 		tick();
@@ -184,7 +196,7 @@ export function paradisShowCliPairingDialog(container: HTMLElement, prompt: IPar
 				finish({
 					approved: true,
 					kind: agent ? 'agent' : 'person',
-					tier: tier.value as ParadisCliClientTier,
+					tier: (tier?.value ?? 'read') as ParadisCliClientTier,
 					spaces: 'window',
 					browser: browser.checked,
 					days: Number(days.value),

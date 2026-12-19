@@ -207,6 +207,9 @@ export interface IParadisAgentBrowserIngressLease {
 }
 
 const MAX_BODY_BYTES = PARADIS_AGENT_HOOK_MAX_BODY_BYTES;
+/** SSH ウィンドウの戻り経路から外の接続先の入口を呼んだときの文。 */
+const PARADIS_CLI_FROM_TUNNEL_MESSAGE = 'This request came through Para Code\'s SSH port forwarding. Outside-terminal logins are accepted only from this Mac; on the SSH host, run para inside a Para Code terminal instead.';
+
 /** 外の接続先の要求の本文の上限（道具の引数だけなので小さくてよい）。 */
 const PARADIS_CLI_CLIENT_MAX_BODY_BYTES = 256 * 1024;
 /** 外の接続先からの、同時に処理する要求の上限。 */
@@ -4241,6 +4244,9 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!this._cliExternalEnabled()) {
 			return refuse(403, 'disabled', 'Para Code does not accept outside terminals right now. Turn on "Use para from outside Para Code" in Settings (Para Code).');
 		}
+		if (await this._isCliRequestFromSshTunnel(req.socket)) {
+			return refuse(403, 'from-ssh-window', PARADIS_CLI_FROM_TUNNEL_MESSAGE);
+		}
 		// 本文を読む前に、ヘッダーだけで決まることを確かめる（知らない接続先に本文を読ませない）
 		const checked = await this._cliClients.precheck(authorization);
 		const refusedVerification = (verification: Extract<ParadisCliClientVerification, { ok: false }>, method: string) => {
@@ -4289,7 +4295,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			}
 			const client = verification.client;
 			const log = (result: string) => this._cliClients.log({ client: client.id, name: client.name, kind: client.kind, method, result });
-			if (await this._isCallerInsideAnyPane(req.socket)) {
+			if (await this._isCallerInsideAnyPane(req.socket) === true) {
 				void log('refused:from-pane');
 				return refuse(403, 'from-pane', 'This request came from a process inside a Para Code terminal. Terminals inside Para Code use their own identity: run para there without the outside-terminal key.');
 			}
@@ -4344,6 +4350,11 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (Number.isFinite(declaredLength) && declaredLength > 8192) {
 			return reply(413, { error: 'Request body too large.', reason: 'body' });
 		}
+		// SSH ウィンドウの戻り経路（`ssh -R`）は接続先のどのプロセスからでも届くので、登録も待ちも受けない
+		if (await this._isCliRequestFromSshTunnel(req.socket)) {
+			void this._cliClients.log({ client: '', name: '', kind: 'person', method: 'pair', result: 'refused:from-ssh-window' });
+			return reply(403, { error: PARADIS_CLI_FROM_TUNNEL_MESSAGE, reason: 'from-ssh-window' });
+		}
 		const controller = new AbortController();
 		const onClose = () => controller.abort();
 		res.once('close', onClose);
@@ -4359,15 +4370,19 @@ export class ParadisAgentBrowserService extends Disposable {
 				const outcome = await this._cliPairing.wait(typeof payload.requestId === 'string' ? payload.requestId : '', controller.signal);
 				return reply(200, outcome);
 			}
-			if (await this._isCallerInsideAnyPane(req.socket)) {
+			const insidePane = await this._isCallerInsideAnyPane(req.socket);
+			if (insidePane === true) {
+				void this._cliClients.log({ client: '', name: '', kind: 'person', method: 'pair', result: 'refused:from-pane' });
 				return reply(403, { error: 'This request came from a process inside a Para Code terminal. para already works there without logging in.', reason: 'from-pane' });
 			}
 			const port = this._port;
 			const ancestry = port !== undefined && typeof req.socket.remotePort === 'number' ? await paradisReadCliPeerAncestry(req.socket.remotePort, port) : undefined;
-			const started = this._cliPairing.start({ name: typeof payload.name === 'string' ? payload.name : '', publicKey: typeof payload.publicKey === 'string' ? payload.publicKey : '' }, ancestry);
+			// ペインの中かを確かめられなかった・起動元を読めなかったときは、確認のダイアログでエージェントとして扱う（設計 3 章）
+			const started = this._cliPairing.start({ name: typeof payload.name === 'string' ? payload.name : '', publicKey: typeof payload.publicKey === 'string' ? payload.publicKey : '' }, insidePane === undefined ? undefined : ancestry);
 			if (typeof started === 'string') {
+				void this._cliClients.log({ client: '', name: '', kind: 'person', method: 'pair', result: `refused:${started}` });
 				return reply(started === 'invalid' ? 400 : 429, {
-					error: started === 'invalid' ? 'The login request is malformed.' : 'Para Code is already asking about another login, or one was just declined. Wait a few seconds and try again.',
+					error: started === 'invalid' ? 'The login request is malformed.' : 'Para Code is already asking about another login, or one was just declined. Wait and try again. If Para Code shows a login request you did not start, deny it.',
 					reason: started,
 				});
 			}
@@ -4396,33 +4411,53 @@ export class ParadisAgentBrowserService extends Disposable {
 			return { approved: false };
 		}
 		const channel = channelOf(target);
-		const onAbort = () => { void channel.call(ParadisCliPairingMethod.Dismiss, prompt.requestId).catch(() => undefined); };
-		signal.addEventListener('abort', onAbort, { once: true });
+		let onAbort: () => void = () => { };
+		// 時間切れ・CLI が切れたら、窓の答えを待たずに断ったものとする（後から許可されても捨てる）
+		const aborted = new Promise<IParadisCliPairingAnswer>(resolve => {
+			onAbort = () => {
+				void channel.call(ParadisCliPairingMethod.Dismiss, prompt.requestId).catch(() => undefined);
+				resolve({ approved: false });
+			};
+			signal.addEventListener('abort', onAbort, { once: true });
+		});
 		try {
-			const answer = await channel.call<IParadisCliPairingAnswer>(ParadisCliPairingMethod.Confirm, prompt);
-			return answer && typeof answer === 'object' && answer.approved === true ? answer : { approved: false };
-		} catch {
-			return { approved: false };
+			const answer = await Promise.race([channel.call<IParadisCliPairingAnswer>(ParadisCliPairingMethod.Confirm, prompt).catch(() => ({ approved: false } as const)), aborted]);
+			return !signal.aborted && answer && typeof answer === 'object' && answer.approved === true ? answer : { approved: false };
 		} finally {
 			signal.removeEventListener('abort', onAbort);
 		}
 	}
 
 	/**
-	 * 接続を持つプロセスが、手元のどれかのペインのシェル（構造化した子を含む）の子孫だと分かったか。確かめられないときは
-	 * false（今は自分の登録を返すだけなので通す側に倒す。道具を使わせるときは、段ごとに扱いを決める）。
+	 * 接続を持つプロセスが、手元のどれかのペインのシェル（構造化した子を含む）の子孫だと分かったか。確かめられなかった
+	 * ときは undefined（呼ぶ側が扱いを決める。今の入口は自分の登録を返すだけなので通し、登録の確認ではエージェント扱いにする）。
 	 */
-	private async _isCallerInsideAnyPane(socket: Socket): Promise<boolean> {
+	private async _isCallerInsideAnyPane(socket: Socket): Promise<boolean | undefined> {
 		const port = this._port;
 		const pids = paradisOtherPaneShellPids('', this._localPaneShellsForRefusal());
-		if (port === undefined || pids.length === 0 || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
+		if (pids.length === 0) {
 			return false;
 		}
+		if (port === undefined || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
+			return undefined;
+		}
+		let settled = true;
 		try {
-			return await this._classifyPeer(socket.remotePort, port, process.pid, { ancestorPids: pids }) === 'descendant';
+			const peer = await this._classifyPeer(socket.remotePort, port, process.pid, { ancestorPids: pids }, undefined, {
+				onUnknown: reason => { settled = reason === 'not-expected'; },
+			});
+			return peer === 'descendant' ? true : settled ? false : undefined;
 		} catch {
-			return false;
+			return undefined;
 		}
+	}
+
+	/**
+	 * 接続が Para Code の SSH ウィンドウの戻り経路（`ssh -R`）から来たか。戻り経路があるのに相手を確かめられないときも
+	 * true（外の接続先の入口は、接続先のどのプロセスからも届く戻り経路を受けない）。
+	 */
+	private async _isCliRequestFromSshTunnel(socket: Socket): Promise<boolean> {
+		return typeof socket.remotePort === 'number' && typeof socket.localPort === 'number' && await this._isTunnelPeer(socket.remotePort, socket.localPort);
 	}
 
 	/**
