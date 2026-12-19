@@ -1613,6 +1613,8 @@ export interface AgentChatState {
 	truncated: boolean;
 	/** PC側にセッションが見つからなかった（エージェント未起動等）。 */
 	none?: boolean;
+	/** `none` の理由。`ambiguous` は、同じフォルダで会話が 2 つ以上動いていて、どれがこのターミナルの会話か決められない。 */
+	unavailable?: 'ambiguous';
 	/** セッションのメタ情報（model / effort）。 */
 	info?: AgentSessionInfo;
 	/** 生成中本文・実行中ツール等の一時状態。 */
@@ -5775,7 +5777,7 @@ export class MobileController {
 		}
 		try {
 			const msg = JSON.parse(decodeUtf8(payload)) as {
-				t: string; id: number; token?: string; agent?: string; epoch?: string; rev?: number; index?: number;
+				t: string; id: number; token?: string; reason?: string; agent?: string; epoch?: string; rev?: number; index?: number;
 				messages?: AgentChatMessage[]; truncated?: boolean; info?: AgentSessionInfo; live?: AgentLiveState | null; liveRevision?: number; liveAppend?: unknown; activity?: AgentActivityState | null;
 				requestId?: string; activityId?: string; error?: string; models?: AgentModelOption[]; commands?: unknown; format?: unknown; late?: unknown; status?: string; code?: string; message?: string; consumed?: boolean; capabilities?: { agentActions?: unknown; claudeSettings?: unknown }; interaction?: AgentInteraction | null;
 			};
@@ -5883,7 +5885,7 @@ export class MobileController {
 				this.clearAgentControlTimeout(terminalKey);
 				this.clearAgentCommandCatalogTimeout(terminalKey);
 				this.pendingAgentLiveResyncs.delete(terminalKey);
-				this.state.agentChats.set(terminalKey, { agent: '', epoch: '', rev: -1, messages: [], truncated: false, none: true, syncedAt: Date.now() });
+				this.state.agentChats.set(terminalKey, { agent: '', epoch: '', rev: -1, messages: [], truncated: false, none: true, ...(msg.reason === 'ambiguous' ? { unavailable: 'ambiguous' as const } : {}), syncedAt: Date.now() });
 				this.emit({ agentChats: true });
 				return;
 			}

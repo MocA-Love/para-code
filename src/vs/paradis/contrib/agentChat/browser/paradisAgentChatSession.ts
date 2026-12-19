@@ -26,6 +26,8 @@ export class ParadisAgentChatSession extends Disposable {
 	private _state: IParadisAgentChatState | undefined;
 	/** 一度でも取りに行って答えが返ったか（読み込み中の表示と「会話が無い」表示を分ける）。 */
 	private _loaded = false;
+	/** 会話が無いときの理由（{@link IParadisAgentChatSource.getAgentChatUnavailable}）。 */
+	private _unavailable: 'ambiguous' | undefined;
 	private _inFlight: Promise<void> | undefined;
 	/** 取得中に頼まれた、次の1回の取得。 */
 	private _next: Promise<void> | undefined;
@@ -44,6 +46,10 @@ export class ParadisAgentChatSession extends Disposable {
 
 	get loaded(): boolean {
 		return this._loaded;
+	}
+
+	get unavailable(): 'ambiguous' | undefined {
+		return this._unavailable;
 	}
 
 	/**
@@ -93,8 +99,13 @@ export class ParadisAgentChatSession extends Disposable {
 				}
 				next = view === undefined ? undefined : paradisApplyAgentChatView(undefined, view);
 			}
-			const changed = !this._loaded || !sameState(this._state, next);
+			const unavailable = next === undefined ? await this.source.getAgentChatUnavailable?.(this.token) : undefined;
+			if (this._store.isDisposed) {
+				return;
+			}
+			const changed = !this._loaded || !sameState(this._state, next) || unavailable !== this._unavailable;
 			this._state = next;
+			this._unavailable = unavailable;
 			this._loaded = true;
 			if (changed) {
 				this._onDidChange.fire();
