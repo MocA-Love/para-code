@@ -20,6 +20,8 @@ import { IParadisAgentPastHistory } from './paradisAgentHistoryToolProvider.js';
 export interface IParadisAgentPastHistoryLedger {
 	list(request: { readonly spaces: readonly { readonly stateKey: string; readonly name: string; readonly cwd: string; readonly current: boolean }[] }): Promise<readonly IParadisResumeSession[]>;
 	transcriptPathOf(catalogId: string): string | undefined;
+	/** Para Code のペインで起動した会話の控えがあるか（起動の台帳 `~/.para-code/agent-launch-profiles.json`）。 */
+	launchedInParaCode(agent: ParadisAgentKind, sessionId: string): Promise<boolean>;
 }
 
 /** 一覧を取り置く長さ（同じスペースの一覧を続けて頼まれても、ディスクを走査し直さない）。 */
@@ -37,6 +39,13 @@ export function paradisAgentPastHistory(ledger: () => IParadisAgentPastHistoryLe
 				sessions.catch(() => { if (cached?.sessions === sessions) { cached = undefined; } });
 			}
 			return cached.sessions;
+		},
+		launchedInParaCode: async (agent, sessionId) => {
+			try {
+				return await ledger().launchedInParaCode(agent, sessionId);
+			} catch {
+				return false;
+			}
 		},
 		read: async (catalogId: string, agent: ParadisAgentKind, before: string | undefined, limit: number) => {
 			const transcriptPath = ledger().transcriptPathOf(catalogId);

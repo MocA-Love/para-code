@@ -19,7 +19,7 @@ suite('paradisAgentPastHistory', () => {
 	test('keeps a list for a short while for the same spaces, and asks again for other spaces or after the time', async () => {
 		let lists = 0;
 		let time = 0;
-		const past = paradisAgentPastHistory(() => ({ list: async () => { lists++; return []; }, transcriptPathOf: () => undefined }), () => time);
+		const past = paradisAgentPastHistory(() => ({ list: async () => { lists++; return []; }, transcriptPathOf: () => undefined, launchedInParaCode: async () => false }), () => time);
 		const spaces = [{ stateKey: 's1', name: 'a', cwd: '/a', current: true }];
 		await past.list(spaces);
 		await past.list(spaces);
@@ -38,6 +38,7 @@ suite('paradisAgentPastHistory', () => {
 			const past = paradisAgentPastHistory(() => ({
 				list: async () => [],
 				transcriptPathOf: catalogId => catalogId === 'c1' ? transcript : undefined,
+				launchedInParaCode: async () => true,
 			}));
 			const latest = await past.read('c1', 'claude', undefined, 2);
 			const older = latest?.older !== undefined ? await past.read('c1', 'claude', latest.older, 2) : undefined;

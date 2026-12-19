@@ -51,6 +51,8 @@ export interface IParadisAgentPastHistory {
 	list(spaces: readonly { readonly stateKey: string; readonly name: string; readonly cwd: string; readonly current: boolean }[]): Promise<readonly IParadisResumeSession[]>;
 	/** 古い方へ `limit` 件読む（`before` は前の答えの `older`。省けば最後から）。読めなければ undefined。 */
 	read(catalogId: string, agent: ParadisAgentKind, before: string | undefined, limit: number): Promise<{ readonly messages: readonly IParadisAgentChatMessage[]; readonly older?: string } | undefined>;
+	/** Para Code のペインで起動した会話か（起動の控えがあるか）。 */
+	launchedInParaCode(agent: ParadisAgentKind, sessionId: string): Promise<boolean>;
 }
 
 /** 窓の `listSpaces` の 1 件（使う項目だけ）。 */
@@ -78,7 +80,7 @@ const TOOLS: readonly IParadisMcpToolDefinition[] = [
 		inputSchema: {
 			type: 'object',
 			properties: {
-				include_past: { type: 'boolean', description: 'Also list past conversations recorded for the folders of the spaces you can read (closed terminals, and agents run outside Para Code in those folders), newest first. Read one with read_agent_history and its session id.' },
+				include_past: { type: 'boolean', description: 'Also list past conversations recorded for the folders of the spaces you can read, newest first. Each has source "para-code" (started in a Para Code terminal) or "external" (run elsewhere in that folder, or started before Para Code kept a record). Read one with read_agent_history and its session id.' },
 				limit: { type: 'integer', minimum: 1, maximum: MAX_PAST_SESSIONS, description: `How many past conversations at most (default ${DEFAULT_PAST_SESSIONS}).` },
 			},
 			additionalProperties: false,
@@ -207,11 +209,16 @@ export class ParadisAgentHistoryToolProvider implements IParadisMcpToolProvider 
 			}
 			const limitPast = Math.min(MAX_PAST_SESSIONS, typeof parsedList.limit === 'number' && Number.isSafeInteger(parsedList.limit) && parsedList.limit > 0 ? parsedList.limit : DEFAULT_PAST_SESSIONS);
 			const past = await this._pastSessions(spaces);
+			const shown = past.slice(0, limitPast);
+			// 出どころ: Para Code のペインで起動した控えがあれば para-code、無ければ external（Rex・ほかのアプリ・控えを残す前の会話）
+			const pastSource = this.source.past;
+			const sources = await Promise.all(shown.map(session => pastSource.launchedInParaCode(session.agent, session.id).catch(() => false)));
 			return toolJson({
 				schema: 'para.agent.sessions/1',
 				sessions: list,
-				past: past.slice(0, limitPast).map(session => ({
+				past: shown.map((session, index) => ({
 					session: session.catalogId,
+					source: sources[index] ? 'para-code' : 'external',
 					agent: session.agent,
 					title: session.title,
 					space: session.spaceStateKey,
@@ -324,10 +331,11 @@ export class ParadisAgentHistoryToolProvider implements IParadisMcpToolProvider 
 			return toolError('Para Code could not read that conversation (its log may have been moved or removed).');
 		}
 		const sameSpace = spaces.readable.some(space => space.current === true && space.space === session.spaceStateKey);
+		const launchedHere = await past.launchedInParaCode(session.agent, session.id).catch(() => false);
 		const showToolOutput = parsed.include_tool_output === true && sameSpace && caller === 'pane';
 		return toolJson({
 			schema: 'para.agent.history/1',
-			session: { session: session.catalogId, past: true, agent: session.agent, title: session.title, space: session.spaceStateKey, space_name: session.spaceName, ...(session.model !== undefined ? { model: session.model } : {}) },
+			session: { session: session.catalogId, past: true, source: launchedHere ? 'para-code' : 'external', agent: session.agent, title: session.title, space: session.spaceStateKey, space_name: session.spaceName, ...(session.model !== undefined ? { model: session.model } : {}) },
 			messages: showToolOutput ? page.messages : page.messages.map(paradisRedactAgentHistoryMessage),
 			...(page.older !== undefined ? { older: page.older } : {}),
 			...(parsed.include_tool_output === true && !showToolOutput ? { note: 'Tool output, thinking and shell output are hidden: they are shown only for conversations in your own space, read from your own terminal.' } : {}),

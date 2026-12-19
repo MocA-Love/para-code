@@ -143,6 +143,7 @@ suite('paradisAgentHistoryToolProvider', () => {
 			readOtherSpaces: () => readOthers,
 			past: {
 				list: async requested => { askedSpaces = requested.map(space => space.stateKey); return pastSessions as never; },
+				launchedInParaCode: async (_agent, sessionId) => sessionId === 'x1',
 				read: async (_id, _agent, before) => { reads.push(before); return before === undefined ? { messages: [message(-1, 'tool_result', 'API_KEY=abc'), message(0, 'text', 'done')], older: 'f:10:0' } : { messages: [message(-2, 'text', 'first')] }; },
 			},
 		});
@@ -156,7 +157,8 @@ suite('paradisAgentHistoryToolProvider', () => {
 		readOthers = true;
 		const all = await call('list_agent_sessions', { include_past: true, limit: 1 });
 		assert.deepStrictEqual({
-			own: [(own1.past as { session: string }[]).map(entry => entry.session), ownAsked],
+			own: [(own1.past as { session: string; source: string }[]).map(entry => `${entry.session}:${entry.source}`), ownAsked],
+			latestSource: (latest.session as { source: string }).source,
 			latest: [(latest.messages as { kind: string; text: string; redacted?: boolean }[]).map(entry => entry.redacted ? `${entry.kind}:<hidden>` : `${entry.kind}:${entry.text}`), latest.older],
 			older: (older.messages as { text: string }[]).map(entry => entry.text),
 			reads,
@@ -164,7 +166,8 @@ suite('paradisAgentHistoryToolProvider', () => {
 			openCode: openCode.isError,
 			all: [(all.past as { session: string }[]).map(entry => entry.session), all.more_past],
 		}, {
-			own: [['c-own', 'c-open'], ['s1', 's2']],
+			own: [['c-own:para-code', 'c-open:external'], ['s1', 's2']],
+			latestSource: 'para-code',
 			latest: [['tool_result:<hidden>', 'text:done'], 'f:10:0'],
 			older: ['first'],
 			reads: [undefined, 'f:10:0'],

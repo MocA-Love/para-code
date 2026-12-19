@@ -72,7 +72,14 @@ export function registerParadisMobileRelay(server: IPCServer, userDataPath: stri
 	// 会話の履歴を構造化して返す MCP の道具（`para agent sessions` / `history`）。会話の持ち主はこの中継なので、ここで登録する
 	// 過去の会話は、セッション履歴の台帳（使うときに作る）と記録ファイルを後ろから読む部品で読む
 	let resume: ParadisSessionResumeService | undefined;
-	const past = paradisAgentPastHistory(() => resume ??= new ParadisSessionResumeService(undefined, logService));
+	const past = paradisAgentPastHistory(() => {
+		const service = resume ??= new ParadisSessionResumeService(undefined, logService);
+		return {
+			list: request => service.list(request),
+			transcriptPathOf: catalogId => service.transcriptPathOf(catalogId),
+			launchedInParaCode: async (agent, sessionId) => agent !== 'opencode' && await service.launchLedger.profile(agent, sessionId) !== undefined,
+		};
+	});
 	store.add(paradisRegisterMcpToolProvider(new ParadisAgentHistoryToolProvider(service.agentHistorySource(() => configurationService.getValue(PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING) === true, past))));
 	server.registerChannel(PARADIS_MOBILE_RELAY_CHANNEL, ProxyChannel.fromService(service, store));
 	return store;
