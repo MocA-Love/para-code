@@ -171,14 +171,29 @@ suite('ParadisAgentIdeToolProvider', () => {
 		const off = setup({ actionsEnabled: false });
 		const offRoute = route(off, () => undefined);
 		const disabled = text(await off.provider.callBuiltinWrite('send_terminal_input', { terminal: 't_1', text: 'go', press_enter: false }, offRoute.value));
+		// cancelled after the text was typed: Enter is not pressed, and the answer says the text is left on the line
+		const cancelled = setup();
+		const abort = new AbortController();
+		const cancelRoute = route(cancelled, () => undefined);
+		const callWindow = cancelRoute.value.callWindow;
+		cancelRoute.value.callWindow = async (request: object) => {
+			const result = await callWindow(request);
+			if ((request as ParadisAgentIdeRequest).op === 'sendInput') {
+				abort.abort();
+			}
+			return result;
+		};
+		const afterPaste = text(await cancelled.provider.callBuiltinWrite('send_terminal_input', { terminal: 't_1', text: 'go', press_enter: true }, cancelRoute.value, abort.signal));
 		assert.deepStrictEqual({
 			sent: [sent.isError, ops(toAgent.calls), agentRoute.seen],
+			afterPaste: [afterPaste.body.endsWith('still on the terminal\'s input line.'), ops(cancelled.calls)],
 			refused: [refused, shellRoute.seen],
 			key: [key.isError, keyRoute.seen],
 			shellCalls: ops(shell.calls),
 			disabled: [disabled.isError, off.calls.length],
 		}, {
 			sent: [false, ['resolveWriteTarget', 'sendInput', 'resolveWriteTarget', 'sendKey:enter'], ['agent:enter']],
+			afterPaste: [true, ['resolveWriteTarget', 'sendInput']],
 			refused: [{ isError: true, body: 'needs the user' }, ['shell:enter']],
 			key: [false, ['shell:no-enter']],
 			shellCalls: ['resolveWriteTarget', 'resolveWriteTarget', 'sendKey:ctrl_c'],

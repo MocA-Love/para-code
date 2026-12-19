@@ -4581,6 +4581,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const windowCalls: string[] = [];
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
 		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
 		Reflect.set(fixture.service, 'ipcServer', {
 			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
 			getChannel: (name: string, filter: (connection: { ctx: string }) => boolean) => {
@@ -4679,6 +4680,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
 		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
 		const windowCalls: string[] = [];
 		Reflect.set(fixture.service, 'ipcServer', {
 			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
@@ -4743,6 +4745,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
 		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
 		const windowCalls: string[] = [];
 		Reflect.set(fixture.service, 'ipcServer', {
 			connections: [{ ctx: 'window:1' }],
@@ -4808,11 +4811,12 @@ suite('ParadisAgentBrowser authority integration', () => {
 			fixture.service.dispose();
 		}
 	});
-	test('closing the voice window drops the queued writes and cancels the one the window is still holding', async () => {
+	test('closing the voice window drops the queued writes, cancels the one the window is still holding, and refuses new requests until it is opened again', async () => {
 		const fixture = createFixture();
 		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
 		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
 		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
 		Reflect.set(fixture.service, '_builtinWritesWaiting', new Map<string, number>());
 		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
@@ -4852,21 +4856,26 @@ suite('ParadisAgentBrowser authority integration', () => {
 			while (release === undefined) {
 				await new Promise(resolve => setImmediate(resolve));
 			}
-			Reflect.get(service, '_cancelBuiltinCalls').call(service, 'window:1', 'voice');
+			const channel = (command: string) => Reflect.get(service, '_builtinCallerCall').call(service, 'window:1', command, 'voice');
+			await channel('cancel');
 			const cancelledInWindow = heldToken?.isCancellationRequested;
 			release();
 			const [firstResult, secondResult] = await Promise.all([first, second]);
+			const closed = await call('closed');
+			await channel('open');
 			const after = await call('after');
 			assert.deepStrictEqual({
 				cancelledInWindow,
 				first: firstResult.content[0].text,
 				second: secondResult.content[0].text,
+				closed: closed.content[0].text.startsWith('The voice window was closed'),
 				after: after.content[0].text,
 				windowCalls,
 			}, {
 				cancelledInWindow: true,
 				first: 'sent',
 				second: 'The request was cancelled because the voice window was closed.',
+				closed: true,
 				after: 'sent',
 				windowCalls: ['first', 'after'],
 			});

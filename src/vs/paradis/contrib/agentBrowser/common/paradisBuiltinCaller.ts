@@ -30,6 +30,10 @@ export const enum ParadisBuiltinCallerMethod {
 	 * 順番を待つ書き込みは捨て、窓が Touch ID を待っている書き込み・起動は、指が触れても行わない。
 	 */
 	Cancel = 'cancel',
+	/**
+	 * 新しい会話を始める（声の窓を開いた）。`cancel` の後は、これを呼ぶまでその窓からの `callTool` を断る。引数は呼び元の ID。
+	 */
+	Open = 'open',
 }
 
 /** 段（外の CLI の設計の T1〜T3 と、取り返せない操作）。 */

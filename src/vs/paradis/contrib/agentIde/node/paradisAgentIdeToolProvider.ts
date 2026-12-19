@@ -271,11 +271,15 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 		if (!this.settings.actionsEnabled()) {
 			return toolError(PARADIS_AGENT_IDE_ACTIONS_DISABLED_MESSAGE);
 		}
+		let typed = false;
 		const writeRoute: IParadisAgentIdeWriteRoute = {
 			call: async request => {
-				// 呼び元が取り消したら（声の窓を閉じたなど）、窓へはもう送らない
+				// 呼び元が取り消したら（声の窓を閉じたなど）、窓へはもう送らない。貼った後なら、文字が行に残っていると伝える
 				if (signal?.aborted) {
-					return { ok: false, error: 'The request was cancelled because the voice window was closed.' };
+					return { ok: false, error: typed ? 'The request was cancelled because the voice window was closed. The text already typed is still on the terminal\'s input line.' : 'The request was cancelled because the voice window was closed.' };
+				}
+				if (request.op === 'sendInput') {
+					typed = true;
 				}
 				const result = await route.callWindow(request);
 				return result && typeof result === 'object' && typeof (result as { ok?: unknown }).ok === 'boolean'

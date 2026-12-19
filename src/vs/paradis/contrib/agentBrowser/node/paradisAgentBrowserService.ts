@@ -611,6 +611,11 @@ const EMBEDDED_DEVTOOLS_WS_ID = 'paradis-embedded';
 const LIVE_TAB_INFO_TIMEOUT_MS = 3_000;
 const CDP_LIMITATIONS_NOTE = 'One gateway connection exposes one page: httpBase shows the page shared with this terminal pane, and tabWebSocketDebuggerUrl (present when a tab is resolved) shows only that tab. A browser-level connection also sees the pages that page opened with a target=_blank link or window.open. new_page (Target.createTarget) and close_page (Target.closeTarget) are not supported - use the open_browser_tab / close_browser_tab tools of this server and the tab_id argument of the browser tools instead (you can only close tabs you opened). list_pages / select_page see only that page and the pages it opened with a target=_blank link or window.open; list_browser_tabs shows every tab you can use, including tabs your tabs opened (openedFrom), which you can pass as tab_id. Browser.setDownloadBehavior on the browser root is answered but not applied: downloads keep going to the Para Code download folder (download_by_click, read_download), so a Playwright client gets no download events. resize_page is not supported because the embedded browser is laid out by the workbench - use the set_viewport tool (or the emulate tool) instead. Clearing cookies/storage/cache over CDP is blocked because the browser partition is shared across Para Code.';
 
+/** 組み込みの呼び元の、窓と呼び元ごとの記録のキー。 */
+function paradisBuiltinCallKey(ctx: string, callerId: string): string {
+	return `${ctx}\u0000${callerId}`;
+}
+
 /** 組み込みの呼び元への、道具の失敗の答え（MCP の形）。 */
 function builtinError(text: string): unknown {
 	return { isError: true, content: [{ type: 'text', text }] };
@@ -962,6 +967,8 @@ export class ParadisAgentBrowserService extends Disposable {
 	private _cliClientRequestsInFlight = 0;
 	/** 設定 `paradis.cliExternal.enabled`（外の接続先を受けるか）。 */
 	private readonly _cliExternalEnabled: () => boolean;
+	/** 閉じた（`cancel` を受けた）窓と呼び元。`open` まで要求を断る。 */
+	private readonly _builtinClosed = new Set<string>();
 	/** 組み込みの呼び元の要求の取り消し（キーは窓の ctx と呼び元の ID）。取り消すと捨て、次の要求は新しいものを使う。 */
 	private readonly _builtinAborts = new Map<string, AbortController>();
 	/** 組み込みの呼び元の書き込み（呼び元ごとに 1 本ずつ）。 */
@@ -1178,20 +1185,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// 組み込みの呼び元（声など）が外の CLI と同じ経路で道具を呼ぶ口。呼び元の窓は、呼んできた接続の ctx で決める
 		this.ipcServer.registerChannel(PARADIS_BUILTIN_CALLER_CHANNEL, {
 			listen: <T>(_ctx: string, event: string): Event<T> => { throw new Error(`Event not found: ${event}`); },
-			call: async <T>(ctx: string, command: string, arg?: unknown): Promise<T> => {
-				if (command === ParadisBuiltinCallerMethod.ListTools) {
-					const listed: unknown = { tools: paradisBuiltinCallerTools(typeof arg === 'string' ? arg : '') };
-					return listed as T;
-				}
-				if (command === ParadisBuiltinCallerMethod.CallTool) {
-					return await this._callBuiltinTool(ctx, arg) as T;
-				}
-				if (command === ParadisBuiltinCallerMethod.Cancel) {
-					this._cancelBuiltinCalls(ctx, typeof arg === 'string' ? arg : undefined);
-					return undefined as T;
-				}
-				throw new Error(`Method not found: ${command}`);
-			},
+			call: async <T>(ctx: string, command: string, arg?: unknown): Promise<T> => await this._builtinCallerCall(ctx, command, arg) as T,
 		});
 		this._cliPairing = new ParadisCliPairing({
 			now: Date.now,
@@ -1810,8 +1804,13 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._register(this.ipcServer.onDidAddConnection(registerConnection));
 		this._register(this.ipcServer.onDidRemoveConnection(connection => {
 			this.unregisterRendererConnection(connection.ctx, connection);
-			// 窓が閉じた・読み込み直したら、その窓の組み込みの呼び元の要求も取り消す
+			// 窓が閉じた・読み込み直したら、その窓の組み込みの呼び元の要求も取り消す（その ctx はもう使われない）
 			this._cancelBuiltinCalls(connection.ctx, undefined);
+			for (const key of [...this._builtinClosed]) {
+				if (key.startsWith(`${connection.ctx}\u0000`)) {
+					this._builtinClosed.delete(key);
+				}
+			}
 		}));
 	}
 
@@ -4553,6 +4552,33 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 	}
 
+	/** 組み込みの呼び元のチャネル（{@link PARADIS_BUILTIN_CALLER_CHANNEL}）の 1 回の呼び出し。 */
+	private async _builtinCallerCall(ctx: string, command: string, arg: unknown): Promise<unknown> {
+		if (command === ParadisBuiltinCallerMethod.ListTools) {
+			const listed: unknown = { tools: paradisBuiltinCallerTools(typeof arg === 'string' ? arg : '') };
+			return listed;
+		}
+		if (command === ParadisBuiltinCallerMethod.CallTool) {
+			return await this._callBuiltinTool(ctx, arg);
+		}
+		if (command === ParadisBuiltinCallerMethod.Cancel) {
+			const callerId = typeof arg === 'string' ? arg : undefined;
+			this._cancelBuiltinCalls(ctx, callerId);
+			// 閉じた状態を残す（取り消しの後に遅れて届いた要求も、open までは断る）
+			if (callerId !== undefined && PARADIS_BUILTIN_CALLERS.has(callerId)) {
+				this._builtinClosed.add(paradisBuiltinCallKey(ctx, callerId));
+			}
+			return undefined;
+		}
+		if (command === ParadisBuiltinCallerMethod.Open) {
+			if (typeof arg === 'string') {
+				this._builtinClosed.delete(paradisBuiltinCallKey(ctx, arg));
+			}
+			return undefined;
+		}
+		throw new Error(`Method not found: ${command}`);
+	}
+
 	/**
 	 * 組み込みの呼び元の道具の呼び出し（{@link PARADIS_BUILTIN_CALLER_CHANNEL}）。呼び元の一覧・段の上限・許可リストを
 	 * 確かめ、段と人の印で確かめ方を決めてから、呼んできた窓へ外の接続先と同じ口（runForClient）で届ける。
@@ -4574,6 +4600,9 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tool.tier)) {
 			return builtinError(`The ${caller.label} is not allowed to use ${name}.`);
+		}
+		if (this._builtinClosed.has(paradisBuiltinCallKey(ctx, caller.id))) {
+			return builtinError('The voice window was closed, so Para Code does not run this request. Open the voice window again to continue.');
 		}
 		const humanPressed = request.humanPressed === true;
 		const signal = this._builtinAbortSignal(ctx, caller.id);
@@ -4718,7 +4747,7 @@ export class ParadisAgentBrowserService extends Disposable {
 
 	/** その窓・呼び元の今の取り消しの印。 */
 	private _builtinAbortSignal(ctx: string, callerId: string): AbortSignal {
-		const key = `${ctx}\u0000${callerId}`;
+		const key = paradisBuiltinCallKey(ctx, callerId);
 		let controller = this._builtinAborts.get(key);
 		if (!controller) {
 			controller = new AbortController();
