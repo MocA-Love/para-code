@@ -24,7 +24,7 @@ suite('paradisCliShellCommand', () => {
 		}
 		const folder = await fs.mkdtemp(join(tmpdir(), 'paradis-cli-quote-'));
 		try {
-			const odd = join(folder, "Bob's {Apps} $HOME \"x\"");
+			const odd = join(folder, 'Bob\'s {Apps} $HOME "x"');
 			await fs.mkdir(odd);
 			const launcher = join(odd, 'para');
 			await fs.writeFile(launcher, '#!/bin/sh\nprintf "%s|%s" "$PARA_CODE_CLI_NODE" "$1"\n', { mode: 0o755 });

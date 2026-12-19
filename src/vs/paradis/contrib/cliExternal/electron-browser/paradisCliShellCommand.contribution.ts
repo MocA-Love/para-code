@@ -55,14 +55,12 @@ registerAction2(class extends Action2 {
 			notificationService.notify({ severity: Severity.Warning, message: failureMessage(result) });
 			return;
 		}
-		notificationService.notify({
-			severity: result.shadowedBy !== undefined ? Severity.Warning : Severity.Info,
-			message: result.shadowedBy !== undefined
-				? localize('paradis.cliShellCommand.shadowed', "{0} に para コマンドを入れましたが、{1} に別の para があり、シェルではそちらが先に動くかもしれません。", result.path, result.shadowedBy)
-				: result.onPath
+		const message = result.shadowedBy !== undefined
+			? localize('paradis.cliShellCommand.shadowed', "{0} に para コマンドを入れましたが、{1} に別の para があり、シェルではそちらが先に動くかもしれません。", result.path, result.shadowedBy)
+			: result.onPath
 				? localize('paradis.cliShellCommand.installed', "{0} に para コマンドを入れました。外のターミナルで para auth login を打つと、Para Code につながります（設定「Para Code の外のターミナルから para を使えるようにする」をオンにしてください）。", result.path)
-				: localize('paradis.cliShellCommand.installedNotOnPath', "{0} に para コマンドを入れました。このフォルダはシェルの PATH に無いかもしれません。シェルの設定ファイルで PATH に足してから、para auth login を打ってください。", result.path),
-		});
+				: localize('paradis.cliShellCommand.installedNotOnPath', "{0} に para コマンドを入れました。このフォルダはシェルの PATH に無いかもしれません。シェルの設定ファイルで PATH に足してから、para auth login を打ってください。", result.path);
+		notificationService.notify({ severity: result.shadowedBy !== undefined ? Severity.Warning : Severity.Info, message });
 	}
 });
 
