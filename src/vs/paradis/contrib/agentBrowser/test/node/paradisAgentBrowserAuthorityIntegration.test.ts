@@ -126,11 +126,22 @@ function mainManifest(revision: number, windowIds: readonly number[]): unknown {
 }
 
 /**
- * 接続元の照合を、ペインの属性どおりに通す（手元のペインは pane、接続先のペインは tunnel）。テストの要求には
- * ソケットが無く、そのままでは照合が unverified になるため。
+ * 接続元の照合を、正当な呼び出し元から来たものとして通す。テストの要求にはソケットが無く、そのままでは照合が必ず
+ * unverified になるため。前提は本物に合わせる: シェルが登録済みのペインは、そのペインの属性で pane か tunnel。
+ * シェルの無いペインは pane-not-registered で unverified にし、そのうち接続先のペインだけは戻り経路の照合
+ * （`_isTunnelCallerOfUnshelledRemotePane`）で通る。構造化した子は扱わない。
  */
 function allowPaneCallers(service: object): void {
-	Reflect.set(service, '_classifyCaller', async (token: string) => Reflect.get(service, '_paneRemoteAuthorityOf').call(service, token) !== undefined ? 'tunnel' : 'pane');
+	const shells = () => Reflect.get(service, '_paneShells') as Map<string, { readonly remoteAuthority?: string }>;
+	Reflect.set(service, '_classifyCaller', async (token: string) => {
+		const shell = shells().get(token);
+		if (shell !== undefined) {
+			return shell.remoteAuthority !== undefined ? 'tunnel' : 'pane';
+		}
+		Reflect.get(service, '_noteCallerUnverified').call(service, token, 'pane-not-registered', 0);
+		return 'unverified';
+	});
+	Reflect.set(service, '_isTunnelCallerOfUnshelledRemotePane', async (token: string) => !shells().has(token) && Reflect.get(service, '_paneRemoteAuthorities').has(token));
 }
 
 function createFixture(): {
@@ -4200,13 +4211,17 @@ suite('ParadisAgentBrowser authority integration', () => {
 			return peerChain.some(pid => expectation.ancestorPids?.includes(pid)) ? 'descendant' : 'unknown';
 		});
 		let caller: 'pane' | 'tunnel' | 'unverified' = 'unverified';
-		Reflect.set(fixture.service, '_classifyCaller', async () => caller);
+		let classifyCalls = 0;
+		Reflect.set(fixture.service, '_classifyCaller', async () => { classifyCalls++; return caller; });
+		Reflect.set(fixture.service, '_isTunnelCallerOfUnshelledRemotePane', async () => false);
 		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => false);
 		const verify = (key: string) => Reflect.get(fixture.service, '_verifyCdpIngressPeer').call(fixture.service, key, { remotePort: 50000, localPort: port }) as Promise<boolean>;
 		peerChain = [900, 1];
 		const detached = await verify('victim|t1');
 		peerChain = [700, 50];
+		const callsBeforeChild = classifyCalls;
 		const ownChild = await verify('victim|t1');
+		const childSkipsPaneCheck = classifyCalls === callsBeforeChild;
 		peerChain = [800, 50];
 		const otherKeysChild = await verify('victim|t1');
 		peerChain = [700, 50];
@@ -4218,7 +4233,36 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const own = await verify('victim|t1');
 		caller = 'tunnel';
 		const tunnel = await verify('victim');
-		assert.deepStrictEqual({ detached, ownChild, otherKeysChild, failedCheck, own, tunnel }, { detached: false, ownChild: true, otherKeysChild: false, failedCheck: false, own: true, tunnel: true });
+		assert.deepStrictEqual({ detached, ownChild, childSkipsPaneCheck, otherKeysChild, failedCheck, own, tunnel }, { detached: false, ownChild: true, childSkipsPaneCheck: true, otherKeysChild: false, failedCheck: false, own: true, tunnel: true });
+		fixture.service.dispose();
+	});
+
+	test('a remote pane whose shell PID has not arrived yet passes the browser tools only from Para Code\'s return tunnel ssh, and a local pane without a shell does not', async () => {
+		const fixture = createFixture();
+		const port = 47286;
+		Reflect.set(fixture.service, '_port', port);
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
+			{ token: 'remote-reloading', remoteAuthority: 'ssh-remote+dev' },
+			{ token: 'remote', shellPid: 4242, remoteAuthority: 'ssh-remote+dev' },
+			{ token: 'local-reloading' },
+		]));
+		let tunnelPids: readonly number[] = [5150];
+		Reflect.set(fixture.service, '_remoteTunnels', { processPidsFor: () => tunnelPids });
+		// 接続の相手が戻り経路の ssh（PID 5150）そのものか
+		let peerPid = 5150;
+		Reflect.set(fixture.service, '_classifyPeer', async (_remotePort: number, _serverPort: number, _ownPid: number, expectation: { tunnelPids?: readonly number[] }) => expectation.tunnelPids?.includes(peerPid) ? 'tunnel' : 'unknown');
+		const check = (token: string) => Reflect.get(fixture.service, '_isTunnelCallerOfUnshelledRemotePane').call(fixture.service, token, { remotePort: 50001, localPort: port }) as Promise<boolean>;
+		const fromTunnel = await check('remote-reloading');
+		const withShell = await check('remote');
+		const localWithoutShell = await check('local-reloading');
+		peerPid = 900;
+		const fromElsewhere = await check('remote-reloading');
+		peerPid = 5150;
+		tunnelPids = [];
+		const noTunnelYet = await check('remote-reloading');
+		assert.deepStrictEqual({ fromTunnel, withShell, localWithoutShell, fromElsewhere, noTunnelYet }, { fromTunnel: true, withShell: false, localWithoutShell: false, fromElsewhere: false, noTunnelYet: false });
 		fixture.service.dispose();
 	});
 

@@ -8,7 +8,7 @@
 
 // 統合のモーダル（Q537 の 11 C）の領域の型と登録先。
 //
-// 1 つの器（モーダルの段 L）の上段で領域（使用量・設定・通知・ブラウザ拡張機能・更新履歴）を選び、左のナビで節を選ぶ。
+// 1 つの器（モーダルの段 L）の上段で領域（使用量・設定・権限・通知・ブラウザ拡張機能・更新履歴）を選び、左のナビで節を選ぶ。
 // 器は上段・左のナビの入れ物・本文の入れ物だけを持ち、各領域は自分の contribution から登録する。領域の中身（ナビの項目、
 // 本文、見出しの右に出すボタン）は領域が描く。器は領域を初めて開いたときに作り、閉じるまで持っておく。
 
@@ -19,6 +19,7 @@ import { IInstantiationService } from '../../../../platform/instantiation/common
 export const enum ParadisHubAreaId {
 	Usage = 'usage',
 	Settings = 'settings',
+	Permissions = 'permissions',
 	Notifications = 'notifications',
 	Extensions = 'extensions',
 	Changelog = 'changelog',
