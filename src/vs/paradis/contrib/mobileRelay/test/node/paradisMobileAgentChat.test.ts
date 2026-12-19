@@ -452,6 +452,41 @@ suite('ParadisMobileAgentChat', () => {
 		}
 	}));
 
+	test('a Rex pane follows the Antigravity CLI conversation of its folder from the conversation list, and decides nothing when two fit', () => withFakeHome(async home => {
+		const token = 'rex-agent-agy';
+		const one = '00000000-0000-4000-8000-00000000a601';
+		const two = '00000000-0000-4000-8000-00000000a602';
+		const workspace = join(home, 'work');
+		await mkdir(workspace, { recursive: true });
+		const transcriptOf = (id: string) => join(paradisAntigravityBrainRoot(home), id, '.system_generated', 'logs', 'transcript_full.jsonl');
+		for (const id of [one, two]) {
+			await mkdir(join(paradisAntigravityBrainRoot(home), id, '.system_generated', 'logs'), { recursive: true });
+			await writeFile(transcriptOf(id), [
+				JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-19T01:00:00Z', content: '<USER_REQUEST>README を読んで</USER_REQUEST>' }),
+				JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-19T01:00:01Z', model: 'gemini-test', content: `会話 ${id.slice(-1)} の返事です` }),
+				'',
+			].join('\n'));
+		}
+		const sent: Record<string, unknown>[] = [];
+		const chat = createParadisTestAgentChat((_mobileId, payload) => sent.push(JSON.parse(new TextDecoder().decode(payload))), () => { }, () => { }, new NullLogService());
+		try {
+			assert.strictEqual(chat.syncPanes(-7, 'rex-session', 1, 1, [{ terminalId: 1_000_000_000, token, cwd: workspace }]), true);
+			const now = Date.now();
+			const summary = (id: string, updatedAt: number, folder: string) => ({ id, updatedAt, workspaces: [folder] });
+			const ambiguous = await chat.reconcileRexAntigravity(token, workspace, now - 15_000, () => [summary(one, now, workspace), summary(two, now, workspace)]);
+			const stale = await chat.reconcileRexAntigravity(token, workspace, now - 15_000, () => [summary(one, now - 60_000, workspace), summary(two, now, join(home, 'elsewhere'))]);
+			const bound = await chat.reconcileRexAntigravity(token, workspace, now - 15_000, () => [summary(one, now, workspace), summary(two, now, join(home, 'elsewhere'))]);
+			chat.handleInbound('phone', new TextEncoder().encode(JSON.stringify({ t: 'attach', id: 1_000_000_000, token })));
+			await waitFor(() => sent.some(message => message.t === 'snapshot'), 'the Antigravity CLI conversation was not sent');
+			const snapshot = sent.find(message => message.t === 'snapshot')!;
+			assert.deepStrictEqual({ ambiguous, stale, bound, agent: snapshot.agent, reply: JSON.stringify(snapshot.messages).includes('会話 1 の返事です') }, {
+				ambiguous: 'ambiguous', stale: 'none', bound: 'bound', agent: 'antigravity', reply: true,
+			});
+		} finally {
+			chat.dispose();
+		}
+	}));
+
 	test('refuses a setting change for a Codex pane at the entrance, and tells the app that its model cannot be changed', () => withFakeHome(async home => {
 		const token = 'pane-codex-setting';
 		const threadId = '00000000-0000-4000-8000-00000000c0d1';
@@ -3006,6 +3041,53 @@ suite('ParadisMobileAgentChat', () => {
 						ambiguous: undefined,
 						missing: undefined,
 						reusedScans: [true, false, false, true],
+					});
+				} finally {
+					chat.dispose();
+				}
+			});
+		});
+
+		test('a Rex pane (window -7) follows the conversation named by its id, answers attach only to allowed devices, and is not persisted', async () => {
+			await withDirectoryWalkFixture(async ({ workspace, claudeHome }) => {
+				const project = projectDirOf(claudeHome, workspace);
+				await mkdir(project, { recursive: true });
+				await writeFile(join(project, `${ORIGINAL}.jsonl`), transcript(ORIGINAL));
+				const sent = new Map<string, Record<string, unknown>[]>();
+				const allowed = new Set(['phone']);
+				const persisted: string[][] = [];
+				const sessionStore = { persist: (entries: readonly { readonly token: string }[]) => persisted.push(entries.map(entry => entry.token)), load: async () => [] } as unknown as ParadisAgentSessionStore;
+				const chat = createParadisTestAgentChat((mobileId, payload) => {
+					sent.set(mobileId, [...(sent.get(mobileId) ?? []), JSON.parse(new TextDecoder().decode(payload))]);
+				}, () => { }, () => { }, new NullLogService(), async () => true, () => { }, sessionStore);
+				chat.setPaneAccessCheck((mobileId, owner) => owner.windowId !== -7 || allowed.has(mobileId));
+				const access = chat as unknown as IForkAccess;
+				const token = 'rex-agent-test';
+				try {
+					assert.strictEqual(chat.syncPanes(-7, 'rex-session', 1, 1, [{ terminalId: 1_000_000_000, token, cwd: workspace }]), true);
+					chat.onCliCommandDetected(token, 'claude', 'attach', workspace, undefined, ORIGINAL);
+					await waitFor(() => access.paneSessions.has(token), 'the Rex pane was not bound');
+					for (const mobileId of ['phone', 'stranger']) {
+						chat.handleInbound(mobileId, new TextEncoder().encode(JSON.stringify({ t: 'attach', id: 1_000_000_000, token })));
+					}
+					await waitFor(() => sent.get('phone')?.some(message => message.t === 'snapshot') === true, 'the allowed device got no snapshot');
+					// 許可を外したら、購読していても送らない
+					allowed.delete('phone');
+					const before = sent.get('phone')!.length;
+					await (chat as unknown as { pushToSubscribers(token: string): void }).pushToSubscribers(token);
+					await new Promise(resolve => setTimeout(resolve, 50));
+					assert.deepStrictEqual({
+						session: access.paneSessions.get(token),
+						state: chat.rexPaneChatState(token),
+						stranger: sent.get('stranger') ?? [],
+						afterRevoke: sent.get('phone')!.length - before,
+						persistedRex: persisted.some(tokens => tokens.includes(token)),
+					}, {
+						session: { token, agent: 'claude', transcriptPath: join(project, `${ORIGINAL}.jsonl`), sessionId: ORIGINAL },
+						state: { bound: true, agent: 'claude' },
+						stranger: [],
+						afterRevoke: 0,
+						persistedRex: false,
 					});
 				} finally {
 					chat.dispose();

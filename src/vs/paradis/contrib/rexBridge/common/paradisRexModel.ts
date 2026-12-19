@@ -10,7 +10,7 @@
  * Rex 連携の純粋な変換（Rex の API の形 → モバイルへ送る形、モバイルのキー → Rex のキーの出来事、設定 → 権限）。
  */
 
-import { type IParadisRexKey, type IParadisRexPane, type IParadisRexSession, type IParadisRexWindow, type ParadisRexAccess, type ParadisRexPaneState, type ParadisRexPaneWaitKind, type ParadisRexStatus, paradisRexPaneKey } from './paradisRexProtocol.js';
+import { type IParadisRexKey, type IParadisRexPane, type IParadisRexPaneAgent, type IParadisRexSession, type IParadisRexWindow, type ParadisRexAccess, type ParadisRexPaneState, type ParadisRexPaneWaitKind, type ParadisRexStatus, paradisRexPaneKey } from './paradisRexProtocol.js';
 
 /** Rex のターミナルを作る creator。ほかの種類（ファイル・トンネル）は一覧に出さない。 */
 export const PARADIS_REX_TERMINAL_CREATOR = 'com.superlogical.terminal';
@@ -21,6 +21,20 @@ export const PARADIS_REX_TERMINAL_CREATOR = 'com.superlogical.terminal';
 export const PARADIS_REX_ENABLED_SETTING = 'paradis.rex.enabled';
 /** 端末ごとの許可。`{ <mobileId>: 'input' | 'view' }`。載っていない端末には見せない。 */
 export const PARADIS_REX_DEVICES_SETTING = 'paradis.rex.devices';
+
+/** Rex のペインを、開いているスマホの大きさに合わせるか（既定はオフ。合わせるのは入力できる端末だけ）。 */
+export const PARADIS_REX_FIT_SETTING = 'paradis.rex.fitToPhone';
+
+/**
+ * その端末がペインを自分の大きさに合わせてよいか。だめなら理由（`off`: 連携か「合わせる」がオフ・許可が無い、
+ * `read-only`: 見るだけの端末。寸法を変えると Mac のプログラムに SIGWINCH が届き、画面が描き直されるため）。
+ */
+export function paradisRexFitAllowed(enabled: unknown, fit: unknown, access: ParadisRexAccess | undefined): true | 'off' | 'read-only' {
+	if (enabled !== true || fit !== true || access === undefined) {
+		return 'off';
+	}
+	return access === 'input' ? true : 'read-only';
+}
 
 /** 設定の値から、その端末に何を許すかを決める。 */
 export function paradisRexAccessFor(enabled: unknown, devices: unknown, mobileId: string): { readonly status: 'ok'; readonly access: ParadisRexAccess } | { readonly status: Extract<ParadisRexStatus, 'off' | 'denied'> } {
@@ -118,13 +132,14 @@ function clip(value: string | undefined, max = 200): string {
 	return clean.length > max ? clean.slice(0, max) : clean;
 }
 
-function pane(hostId: string, block: { readonly block_id?: string | null; readonly label?: string }, focused: boolean, live: ReadonlyMap<string, IParadisRexPaneLive>, floating: boolean): IParadisRexPane | undefined {
+function pane(hostId: string, block: { readonly block_id?: string | null; readonly label?: string }, focused: boolean, live: ReadonlyMap<string, IParadisRexPaneLive>, floating: boolean, agents: ReadonlyMap<string, IParadisRexPaneAgent> | undefined): IParadisRexPane | undefined {
 	const blockId = block.block_id;
 	if (typeof blockId !== 'string' || !blockId.startsWith('block:')) {
 		return undefined;
 	}
 	const info = live.get(blockId);
 	const title = clip(info?.title);
+	const agent = agents?.get(blockId);
 	return {
 		pane: paradisRexPaneKey(hostId, blockId),
 		blockId,
@@ -135,11 +150,12 @@ function pane(hostId: string, block: { readonly block_id?: string | null; readon
 		...(info?.state === 'blocked' && info.waitKind !== undefined ? { waitKind: info.waitKind } : {}),
 		...(floating ? { floating: true as const } : {}),
 		...(info?.exited === true ? { exited: true as const } : {}),
+		...(agent !== undefined ? { agent } : {}),
 	};
 }
 
 /** Rex のセッションの見え方（`session.view`）と置かれていないブロック（`list_blocks`）から、一覧の 1 セッションを作る。 */
-export function paradisRexSessionFromView(hostId: string, sessionId: string, label: string, view: IParadisRexView | undefined, listed: readonly IParadisRexListedBlock[] | undefined, live: ReadonlyMap<string, IParadisRexPaneLive>): IParadisRexSession {
+export function paradisRexSessionFromView(hostId: string, sessionId: string, label: string, view: IParadisRexView | undefined, listed: readonly IParadisRexListedBlock[] | undefined, live: ReadonlyMap<string, IParadisRexPaneLive>, agents?: ReadonlyMap<string, IParadisRexPaneAgent>): IParadisRexSession {
 	const windows: IParadisRexWindow[] = [];
 	for (const window of view?.windows ?? []) {
 		if (typeof window.window_id !== 'string') {
@@ -154,7 +170,7 @@ export function paradisRexSessionFromView(hostId: string, sessionId: string, lab
 				if (block.creator_name !== undefined && block.creator_name !== PARADIS_REX_TERMINAL_CREATOR) {
 					continue;
 				}
-				const item = pane(hostId, block, block.block_id === window.focused_block_id, live, floating);
+				const item = pane(hostId, block, block.block_id === window.focused_block_id, live, floating, agents);
 				if (item !== undefined && !seen.has(item.blockId)) {
 					seen.add(item.blockId);
 					panes.push(item);
@@ -168,7 +184,7 @@ export function paradisRexSessionFromView(hostId: string, sessionId: string, lab
 		if (block.placement !== 'detached' || (block.creator_name !== undefined && block.creator_name !== PARADIS_REX_TERMINAL_CREATOR)) {
 			continue;
 		}
-		const item = pane(hostId, block, false, live, false);
+		const item = pane(hostId, block, false, live, false, agents);
 		if (item !== undefined) {
 			detached.push(item);
 		}

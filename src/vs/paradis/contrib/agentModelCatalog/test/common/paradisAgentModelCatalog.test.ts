@@ -100,6 +100,12 @@ suite('ParadisAgentModelCatalog', () => {
 				efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map(id => `-c model_reasoning_effort=${id}`),
 			},
 			{
+				// モデルもエフォートも選べないエージェント
+				id: 'opencode',
+				models: undefined,
+				efforts: undefined,
+			},
+			{
 				// CLI から一覧を取らないエージェントは、既定の行のまま
 				id: 'antigravity',
 				models: ['gemini-3.8-flash-high|-|0', 'gemini-3.8-flash-medium|-|0', 'gemini-3.8-flash-low|-|0', 'claude-sonnet-4-6|-|0', 'claude-opus-4-6-thinking|-|0', 'gpt-oss-120b-medium|-|0'].map(model => `--model ${model}`),
@@ -227,6 +233,7 @@ suite('ParadisAgentModelCatalog', () => {
 				{ userDefined: false, codex: 'gpt-6-astra' },
 				{ userDefined: false, codex: 'gpt-6-astra' },
 				{ userDefined: false, codex: 'gpt-6-astra' },
+				{ userDefined: false, codex: 'gpt-6-astra' },
 			],
 			edited: { userDefined: true, codex: 'gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna,gpt-5.5' },
 		});
@@ -255,7 +262,7 @@ suite('ParadisAgentModelCatalog', () => {
 			copied: { agents: ['claude:Claude Code', 'codex:Codex', 'antigravity:Antigravity CLI'], userDefined: false },
 			edited: { agents: ['claude:Claude Code', 'codex:Codex', 'gemini:My Gemini'], userDefined: true },
 			withAntigravity: { agents: ['claude:Claude Code', 'codex:Codex', 'antigravity:My agy'], userDefined: true },
-			defaults: ['claude', 'codex', 'antigravity'],
+			defaults: ['claude', 'codex', 'opencode', 'antigravity'],
 		});
 	});
 
@@ -354,6 +361,6 @@ suite('ParadisAgentModelCatalog', () => {
 	test('既定の定義を変えたら、変える前の値を過去の既定値（paradisAgentListPastDefaults.ts）の末尾に足す', () => {
 		// この指紋が変わったら、変える前の PARADIS_DEFAULT_AGENT_COMMANDS を JSON の形で
 		// PARADIS_PAST_DEFAULT_AGENT_COMMANDS へ足してから、ここの値を新しい指紋に書き換える
-		assert.strictEqual(stringHash(JSON.stringify(PARADIS_DEFAULT_AGENT_COMMANDS), 0), -1876374505);
+		assert.strictEqual(stringHash(JSON.stringify(PARADIS_DEFAULT_AGENT_COMMANDS), 0), -955136696);
 	});
 });

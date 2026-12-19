@@ -85,6 +85,7 @@ import type { ParadisCodexAutoContinuePhase } from '../common/paradisCodexOverlo
 import { ParadisCodexAutoContinueWindow, paradisReadCodexAutoContinueRequest } from './paradisCodexAutoContinueWindow.js';
 import { PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_COMPOSER_NOT_EMPTY_MESSAGE, PARADIS_SLASH_COMMAND_REJECTED_CODE, paradisClaudeConfigModelCommand, paradisClaudeModelAlias, paradisClaudeModelNotListedMessage, paradisFindListedClaudeModel, PARADIS_SLASH_REJECTION_POLL_MS, PARADIS_SLASH_LEFT_IN_COMPOSER, PARADIS_SLASH_REJECTION_WAIT_MS, paradisCodexComposerHoldsCommand, paradisReadSlashCheck, paradisSlashCommandRejected, paradisSlashRejectionMessage } from '../common/paradisAgentSlashCommand.js';
 import { paradisDecodeMobileAgentAction } from '../common/paradisMobileAgentAction.js';
+import { PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE, paradisAnswerAgentInteraction, paradisApprovalOptionsFromScreen } from '../common/paradisAgentInteractionAnswer.js';
 
 import { paradisMobileNoteGet, paradisMobileNoteSet } from '../common/paradisMobileSpaceNoteSet.js';
 import { paradisStatMobileWorkspaceFiles } from '../common/paradisMobileWorkspaceFileStats.js';
@@ -95,14 +96,12 @@ import { paradisReadMobileScmStatus } from '../common/paradisMobileScmStatusRead
 import { PARADIS_MOBILE_DIFF_UNTRACKED_READ_BYTES, paradisIsRunGitOutputTruncated, paradisLimitMobileDiff } from '../common/paradisMobileDiffLimit.js';
 import { paradisRedactMobileReplyError } from '../common/paradisMobileOutputRedaction.js';
 import { PARADIS_MOBILE_FILE_READ_DEADLINE_MS, PARADIS_MOBILE_HOST_NO_RESPONSE_CODE, PARADIS_MOBILE_READ_DEADLINE_MS, PARADIS_MOBILE_STATUS_OPTIONAL_GRACE_MS, PARADIS_MOBILE_USAGE_DEADLINE_MS, paradisIsMobileHostNoResponse, paradisMobileHostErrorReply, paradisMobileUsageErrorReply, paradisSettleWithin, paradisWithCancellableHostDeadline, paradisWithHostDeadline } from '../common/paradisMobileHostDeadline.js';
-import { IParadisAgentQuestionKeyCheck, paradisCodexMobileApprovalKeys, paradisConfirmQuestionChecks, paradisReadQuestionKeyChecks } from '../common/paradisAgentQuestionKeys.js';
-import { IParadisAgentApprovalOption, PARADIS_APPROVAL_OPTIONS_WAIT_MS, paradisApprovalOptionsForMobile, paradisClaudeApprovalAllowKey, paradisCodexApprovalFormShown, paradisMobileApprovalOptionKey, paradisParseApprovalOptions, paradisParsePermissionWarning, paradisReadExpectedApprovalOption } from '../common/paradisAgentApprovalOptions.js';
-import { PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionScreenShows, paradisReadAntigravityQuestionScreens } from '../common/paradisAntigravityAnswerKeys.js';
-import { PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_OTHER_CONVERSATION_MESSAGE, PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAntigravityPaneStatus, paradisAntigravitySendBlock } from '../../agentChat/common/paradisAgentChatActionSupport.js';
+import { IParadisAgentApprovalOption, PARADIS_APPROVAL_OPTIONS_WAIT_MS } from '../common/paradisAgentApprovalOptions.js';
+import { PARADIS_ANTIGRAVITY_OTHER_CONVERSATION_MESSAGE, PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAntigravityPaneStatus, paradisAntigravitySendBlock } from '../../agentChat/common/paradisAgentChatActionSupport.js';
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { IParadisAntigravityPaneSession, paradisAntigravityPaneHoldsConversation } from '../common/paradisMobileAgentResume.js';
 import { paradisTerminalCommandEvidence, paradisTerminalRunsAntigravity } from '../../agentIde/browser/paradisAgentIdeTerminalInput.js';
-import { paradisPermissionPromptHash, paradisPermissionPromptParts, paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsClaudeDraftHold, paradisPromptRegionShows, paradisScreenShowsPermissionPrompt, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt, paradisSendAgentInteractionKeys, paradisVisibleTerminalLogicalText, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt, paradisVisibleTerminalLogicalText, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { paradisCreateMobileUploadTarget, paradisResolveMobileWorkspacePath } from '../common/paradisMobileWorkspacePath.js';
 import { paradisIsInSearchDir, paradisSanitizeSearchDir } from '../common/paradisRemoteSearch.js';
 import { paradisResolveMobileUploadHome } from './paradisMobileUploadHome.js';
@@ -122,16 +121,7 @@ const CODEX_COMPOSER_RESIDUE_MAX_MS = 10 * 60_000;
  * （Claude Code 2.1.306・2.1.309 の実画面で確かめた）。
  */
 const CLAUDE_RESUME_PROMPT_CODE = 'resume-prompt';
-// 子エージェントの計画の承認（番号の無い Yes / No。paradisScreenShowsClaudeYesNoPlanPrompt）は、キーでは答えられない
-/** Claude Code の「許可」で、画面の選択肢から許可にあたる行を読めなかったときの断り。 */
-const CLAUDE_ALLOW_ON_PC_CODE = 'approval-on-pc';
-const CLAUDE_ALLOW_ON_PC_MESSAGE = 'PC の画面で、許可にあたる選択肢を確かめられなかったため送りませんでした。PC のターミナルで選んでください';
-const CLAUDE_PLAN_APPROVAL_ON_PC_CODE = 'plan-approval-on-pc';
-/** 通知の「承認」で、普通の承認の選択肢（編集を自動で受け入れない行）を画面で見つけられなかったときの断り。 */
-const CLAUDE_PLAIN_ALLOW_UNAVAILABLE_MESSAGE = 'PC の画面で普通の承認の選択肢を確かめられなかったため送りませんでした。アプリで答えてください';
-const CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE = 'PC のターミナルに子エージェントの計画の承認が出ています。PC で選んでください';
-/** PC の Claude Code の入力欄の書きかけのために、質問・許可の確認が止まっているときの断り（code は入力欄に文が残っているときと同じ）。 */
-const PARADIS_PC_DRAFT_HOLD_MESSAGE = 'PC の Claude Code の入力欄に書きかけの文があります。その文を送るか消すまで質問・許可には答えられないので、何も打っていません。PC で送るか消してから答えてください';
+// 子エージェントの計画の承認・許可にあたる行が読めない・書きかけの待ちの断りは paradisAgentInteractionAnswer.ts に移した
 function claudeResumePromptMessage(kind: ParadisClaudeResumeScreenPrompt): string {
 	return `PC の Claude Code で${PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES[kind]}が出ています。PC で選んでから送り直してください`;
 }
@@ -1795,7 +1785,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				}
 				// 子エージェントの計画の承認が出ている間に貼り付けた文と Enter は捨てられる（Claude Code 2.1.326 で実測）
 				if (msg.agent === 'claude' && paradisScreenShowsClaudeYesNoPlanPrompt(paradisVisibleTerminalText(instance))) {
-					result('rejected', CLAUDE_PLAN_APPROVAL_ON_PC_CODE, CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
+					result('rejected', PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
 					return;
 				}
 				// Antigravity CLI は、入力欄で待っていると確かめられるときだけ打つ（キーの働きを実機で測っていない）。
@@ -1887,211 +1877,22 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					return;
 				}
 			} else {
-				// Antigravity CLI の許可・質問は、測ったキー（paradisAntigravityAnswerKeys.ts）だけを、画面がその許可・質問の画面だと
-				// 確かめてから打つ。形の分からないもの（古い shared process から届いた・目印が無い）は打たずに PC で答えてもらう
-				if (msg.agent === 'antigravity') {
-					const kind = typeof msg.interaction === 'object' && msg.interaction !== null ? (msg.interaction as { kind?: unknown }).kind : undefined;
-					const piece = typeof msg.approvalPiece === 'string' && msg.approvalPiece.length <= 500 ? msg.approvalPiece : undefined;
-					const screens = kind === 'question' ? paradisReadAntigravityQuestionScreens(msg.antigravityScreens, msg.parts.length) : undefined;
-					// 許可はどの許可の画面かを確かめる一片が要る（無ければ打たない）
-					const approval = kind === 'approval' && piece !== undefined && msg.parts.length === 1 && (msg.parts[0] === PARADIS_ANTIGRAVITY_ALLOW_KEY || msg.parts[0] === PARADIS_ANTIGRAVITY_DENY_KEY);
-					if (!approval && screens === undefined) {
-						result('rejected', 'agent-unsupported', PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE);
-						return;
-					}
-					const shows = (screen: string, index: number) => approval ? paradisAntigravityPermissionPromptShows(screen, piece) : screens !== undefined && paradisAntigravityQuestionScreenShows(screen, screens[index]);
-					const stoppedAgy: { reason?: { readonly code: string; readonly message: string } } = {};
-					let agyIndex = -1;
-					const agySent = await paradisSendAgentInteractionKeys(instance, msg.parts, msg.delayMs, {
-						readScreen: () => paradisVisibleTerminalText(instance),
-						// 許可の画面は hook が終わってから描かれる。出るまで待ち、出なければ直前の確かめで断る
-						ready: (screen: string) => shows(screen, 0),
-						strict: false,
-						source: 'mobile',
-					}, async () => {
-						agyIndex++;
-						if (this.findAuthoritativePaneInstance(msg.id, msg.token) !== instance) {
-							stoppedAgy.reason = { code: 'stale-session', message: '操作対象のターミナルが変わりました' };
-							return false;
-						}
-						const continuation = await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId);
-						if (continuation !== 'valid') {
-							stoppedAgy.reason = continuation === 'completed'
-								? { code: 'interaction-completed', message: '回答対象は別の操作で完了しました' }
-								: { code: 'stale-interaction', message: '回答対象の質問または承認要求が変わりました' };
-							return false;
-						}
-						if (!shows(paradisVisibleTerminalText(instance), agyIndex)) {
-							stoppedAgy.reason = { code: 'stale-interaction', message: 'PC の画面でこの確認を確かめられなかったため送りませんでした。PC の画面で答えてください' };
-							return false;
-						}
-						return true;
-					});
-					if (agySent !== 'sent') {
-						if (stoppedAgy.reason !== undefined) {
-							result('rejected', stoppedAgy.reason.code, stoppedAgy.reason.message);
-						}
-						return;
-					}
-					interactionAccepted = true;
-					result('accepted');
+				// 質問・承認の答えのキーは、画面を確かめながら打つ（手順は Rex のペインと共通。paradisAgentInteractionAnswer.ts）
+				const answer = await paradisAnswerAgentInteraction({
+					readScreen: () => paradisVisibleTerminalText(instance),
+					readLogicalScreen: () => paradisVisibleTerminalLogicalText(instance),
+					sendKey: key => instance.sendText(key, false),
+				}, {
+					sameTarget: () => this.findAuthoritativePaneInstance(msg.id, msg.token) === instance,
+					continueInteraction: () => this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId),
+					wait: ms => timeout(ms),
+					log: (level, message) => level === 'warn' ? this.logService.warn(message) : this.logService.info(message),
+				}, msg);
+				if (answer.kind === 'rejected') {
+					result('rejected', answer.code, answer.message);
 					return;
 				}
-				let parts = [...msg.parts];
-				// Codex の承認の「拒否」は版でキーが違う（0.155.1 は Esc、それより前は `d`）。中継は画面を
-				// 見られないので `d` を送ってくる。画面の選択肢の表記に合わせて差し替える（`d` の版はそのまま）。
-				// MCP のツールの許可のフォームには近道が無いので、カードの承認の確認だと確かめられたら `y` も `1` に差し替える
-				// （拒否は Esc）。差し替えは最初のキーの直前に、そのときの画面で行う（paradisCodexMobileApprovalKeys）。
-				const interactionKind = typeof msg.interaction === 'object' && msg.interaction !== null ? (msg.interaction as { kind?: unknown }).kind : undefined;
-				const expectOption = interactionKind === 'approval' ? paradisReadExpectedApprovalOption(msg.expectOption) : undefined;
-				const expectPromptHash = typeof msg.expectPromptHash === 'string' && /^[0-9a-f]{40}$/.test(msg.expectPromptHash) ? msg.expectPromptHash : undefined;
-				if (msg.expectOption !== undefined && (expectOption === undefined || parts.length !== 1)) {
-					// 番号の選択肢の回答は 1 打鍵だけ（L3）。形が違うものは送らない。
-					result('rejected', 'invalid-answer', '承認の選択肢が更新されました');
-					return;
-				}
-				const optionAgent = msg.agent === 'codex' ? 'codex' : 'claude';
-				// PC の入力欄の書きかけのために Claude Code が質問・許可を止めている（2.1.339 から）。キーを打つと書きかけの末尾に入り、
-				// 続く Enter で書きかけごと発言として送られる。打たずに断る（承認・拒否・質問・番号の選択肢のどれも）
-				const draftHold = optionAgent === 'claude' ? paradisScreenShowsClaudeDraftHold : undefined;
-				if (draftHold !== undefined && draftHold(paradisVisibleTerminalText(instance))) {
-					result('rejected', PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_PC_DRAFT_HOLD_MESSAGE);
-					return;
-				}
-				// 子エージェントの計画の承認は番号が無く、承認の `1` はフォーカスを No へ移すだけ（Claude Code 2.1.326 で実測）。打たずに PC で選んでもらう
-				if (optionAgent === 'claude' && interactionKind === 'approval' && paradisScreenShowsClaudeYesNoPlanPrompt(paradisVisibleTerminalText(instance))) {
-					result('rejected', CLAUDE_PLAN_APPROVAL_ON_PC_CODE, CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
-					return;
-				}
-				const approvalPiece = typeof msg.approvalPiece === 'string' && msg.approvalPiece.length <= 500 ? msg.approvalPiece : undefined;
-				const codexApprovalKey = interactionKind === 'approval' && expectOption === undefined && optionAgent === 'codex' && parts.length === 1
-					&& (parts[0] === 'd' || parts[0] === 'y') ? parts[0] : undefined;
-				// Claude Code の「許可」（番号の選択肢でない yes。中継は画面を見られないので `1` を送ってくる）は、送る直前の画面の
-				// 選択肢から番号を決める（{@link paradisClaudeApprovalAllowKey}）。2.1.332 の計画の確定は 1 番が auto mode に入る行で、
-				// 承認が保留された計画は 1 番が自由入力の行。読めなければ打たずに、PC で確かめてもらう
-				const claudeAllow = interactionKind === 'approval' && expectOption === undefined && optionAgent === 'claude' && parts.length === 1 && parts[0] === '1';
-				// 選択肢は、許可の確認の見出しより後の行から読む（上に残った本文の番号付きの箇条書きを拾わない）。見出しを知らない形の
-				// 確認は、画面の下端の並びから読む（今まで `1` で通っていた確認を断らない）
-				// 通知の「承認」は普通の許可の行だけを選ぶ（編集を自動で受け入れる行を選ばない）
-				const plainAllow = msg.plainAllow === true;
-				const claudeAllowKeyOn = (screen: string): string | undefined => paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? screen, plainAllow);
-				// 画面の番号付きの選択肢で答えたとき（W2-21）は、送る直前に画面を読み直し、その番号が同じ文言のままかを
-				// 確かめる。違えば送らない（押したものと違う選択肢を確定させないため）。キーもここで画面から決める。
-				let optionCheckPending = expectOption !== undefined;
-				const checkExpectedOption = (): boolean => {
-					if (expectOption === undefined || !optionCheckPending) {
-						return true;
-					}
-					optionCheckPending = false;
-					// 許可の確認が出ていて（M1）、見出しまでが選択肢を見せたときと同じで（M2）、その番号が同じ文言のときだけ送る。
-					const screen = paradisVisibleTerminalLogicalText(instance);
-					const prompt = paradisPermissionPromptParts(screen);
-					if (prompt === undefined || (expectPromptHash !== undefined && paradisPermissionPromptHash(prompt.context) !== expectPromptHash)) {
-						return false;
-					}
-					const key = paradisMobileApprovalOptionKey(optionAgent, screen, prompt.options, expectOption, approvalPiece);
-					if (key === undefined) {
-						return false;
-					}
-					parts = [key];
-					return true;
-				};
-				// 先頭の打鍵の前に画面を確かめ、各キーの直前に作り直しと差し替えを確かめる
-				// （paradisSendAgentInteractionKeys。待ちの間に PC で答えられた・別の質問に変わった場合に、
-				// 消えた質問の跡地へ打鍵しないため）。
-				const stopped: { reason?: { readonly code: string; readonly message: string } } = {};
-				// 複数選択の問いは、送信ボタンへ降りる前にチェックを画面で確かめる（paradisAgentQuestionKeyPlan）
-				const questionChecks = interactionKind === 'question' ? paradisReadQuestionKeyChecks(msg.questionChecks, parts.length) : [];
-				let keyIndex = -1;
-				const sendTarget = expectOption === undefined && codexApprovalKey === undefined && !claudeAllow ? instance : {
-					// 送る直前に確かめたキー（Codex は行末の近道・フォームの番号）へ差し替えて送る。
-					sendText: (_text: string, shouldExecute: boolean) => instance.sendText(parts[0], shouldExecute),
-				};
-				const sent = await paradisSendAgentInteractionKeys(sendTarget, parts, msg.delayMs, {
-					// 番号の選択肢で答えるときは、折り返しをつないだ画面で見る（選択肢の読み取りと同じ画面）
-					readScreen: () => expectOption !== undefined || claudeAllow ? paradisVisibleTerminalLogicalText(instance) : paradisVisibleTerminalText(instance),
-					// 選択肢が画面に出るまで待つ（出なければ待ちの上限の後、直前の確かめで断る）。
-					ready: expectOption !== undefined
-						? (screen: string) => {
-							const prompt = paradisPermissionPromptParts(screen);
-							return prompt !== undefined && paradisParseApprovalOptions(prompt.options)?.some(candidate => candidate.n === expectOption.n) === true;
-						}
-						: claudeAllow
-							// 許可にあたる `Yes` の行が読めるまで待つ（出なければ待ちの上限の後、直前の確かめで断る）
-							? (screen: string) => claudeAllowKeyOn(screen) !== undefined
-							: codexApprovalKey !== undefined && approvalPiece !== undefined
-								// どの承認の確認かを確かめる一片が見えるまで待つ（出なければ待ちの上限の後、そのときの画面でキーを決める）
-								? (screen: string) => paradisScreenShowsPermissionPrompt(screen) && paradisPromptRegionShows(screen, approvalPiece)
-								: msg.readyMarker,
-					strict: false,
-					source: 'mobile',
-					...(draftHold !== undefined ? { blocked: draftHold } : {}),
-				}, async () => {
-					keyIndex++;
-					const currentInstance = this.findAuthoritativePaneInstance(msg.id, msg.token);
-					if (currentInstance !== instance) {
-						stopped.reason = { code: 'stale-session', message: '操作対象のターミナルが変わりました' };
-						return false;
-					}
-					const continuation = await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId);
-					if (continuation === 'completed') {
-						stopped.reason = { code: 'interaction-completed', message: '回答対象は別の操作で完了しました' };
-						return false;
-					}
-					if (continuation === 'stale') {
-						stopped.reason = { code: 'stale-interaction', message: '回答対象の質問または承認要求が変わりました' };
-						return false;
-					}
-					if (!checkExpectedOption()) {
-						stopped.reason = { code: 'options-changed', message: 'PC の選択肢が変わっていたため送りませんでした。選択肢を確かめてから選び直してください' };
-						return false;
-					}
-					if (claudeAllow) {
-						const key = claudeAllowKeyOn(paradisVisibleTerminalLogicalText(instance));
-						if (key === undefined) {
-							stopped.reason = plainAllow
-								? { code: CLAUDE_ALLOW_ON_PC_CODE, message: CLAUDE_PLAIN_ALLOW_UNAVAILABLE_MESSAGE }
-								: { code: CLAUDE_ALLOW_ON_PC_CODE, message: CLAUDE_ALLOW_ON_PC_MESSAGE };
-							return false;
-						}
-						parts = [key];
-					}
-					if (codexApprovalKey !== undefined) {
-						const screen = paradisVisibleTerminalText(instance);
-						// どの承認の確認かを確かめる一片が届いていて、確認に見えない（待ちの上限を過ぎた・別の確認に変わった）なら送らない
-						if (approvalPiece !== undefined && !(paradisScreenShowsPermissionPrompt(screen) && paradisPromptRegionShows(screen, approvalPiece))) {
-							stopped.reason = { code: 'stale-interaction', message: 'PC の画面でこの承認の確認を確かめられなかったため送りませんでした。PC の画面で確かめてください' };
-							return false;
-						}
-						parts = paradisCodexMobileApprovalKeys(codexApprovalKey, screen, approvalPiece);
-					}
-					// 答える相手がまだこの質問だと確かめてから、画面のチェックを見る（打ち直しが別の画面へ落ちないように）
-					const check = questionChecks.find(candidate => candidate.beforePart === keyIndex);
-					if (check !== undefined) {
-						// 書きかけの待ちの画面へ変わったら、チェックを打ち直さない（数字が書きかけに入る）
-						const stillCurrent = async () => this.findAuthoritativePaneInstance(msg.id, msg.token) === instance
-							&& await this.continueAgentInteraction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId) === 'valid'
-							&& !(draftHold?.(paradisVisibleTerminalText(instance)) ?? false);
-						const confirmed = await this.confirmQuestionChecks(instance, check, msg.delayMs, stillCurrent);
-						if (confirmed === 'stale') {
-							stopped.reason = { code: 'stale-interaction', message: '回答対象の質問または承認要求が変わりました' };
-							return false;
-						}
-						if (!confirmed) {
-							stopped.reason = { code: 'checks-mismatch', message: '複数選択のチェックが PC の画面と合わなかったため、送信の手前で止めました。PC の画面で確かめて回答してください' };
-							return false;
-						}
-					}
-					return true;
-				});
-				if (sent === 'blocked') {
-					result('rejected', PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_PC_DRAFT_HOLD_MESSAGE);
-					return;
-				}
-				if (sent !== 'sent') {
-					if (stopped.reason !== undefined) {
-						result('rejected', stopped.reason.code, stopped.reason.message);
-					}
+				if (answer.kind === 'silent') {
 					return;
 				}
 				interactionAccepted = true;
@@ -2110,31 +1911,6 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				await this.finalizeAgentInteraction(mobileId, msg.requestId, msg.token, interactionAccepted ? 'accepted' : 'failed').catch(err => this.logService.warn('[paradisMobileRelay] finalize agent interaction failed', err));
 			}
 		}
-	}
-
-	/**
-	 * 複数選択の問いのチェックを画面で確かめる（paradisConfirmQuestionChecks）。送信ボタンへ降りてよいときだけ true。
-	 * 打ち直す直前に答える相手が変わっていたら 'stale'。
-	 */
-	private async confirmQuestionChecks(instance: ITerminalInstance, check: IParadisAgentQuestionKeyCheck, delayMs: number, stillCurrent: () => Promise<boolean>): Promise<boolean | 'stale'> {
-		const outcome = await paradisConfirmQuestionChecks({
-			read: () => paradisVisibleTerminalText(instance),
-			send: key => instance.sendText(key, false),
-			wait: ms => timeout(ms),
-			stillCurrent,
-		}, check, delayMs);
-		if (outcome === 'stale') {
-			this.logService.info('[paradisMobileRelay] the question changed while checking the multi-select checks; not retyping');
-			return 'stale';
-		}
-		if (outcome === 'unreadable') {
-			this.logService.warn('[paradisMobileRelay] could not read the multi-select checks on the screen; sending as before');
-		} else if (outcome === 'retyped') {
-			this.logService.info('[paradisMobileRelay] retyped multi-select checks the TUI did not take');
-		} else if (outcome !== 'ok') {
-			this.logService.warn(`[paradisMobileRelay] multi-select checks did not match the screen (${outcome}); stopped before the submit button`);
-		}
-		return outcome === 'ok' || outcome === 'retyped' || outcome === 'unreadable';
 	}
 
 	/**
@@ -2190,13 +1966,11 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		const deadline = Date.now() + PARADIS_APPROVAL_OPTIONS_WAIT_MS;
 		for (; ;) {
 			// 選択肢は許可の確認の見出しより後の行からだけ読む（レビュー M1）。見出しまでの指紋を添え、回答で返させる（M2）。
-			const screen = paradisVisibleTerminalLogicalText(instance);
-			const prompt = paradisPermissionPromptParts(screen);
-			// Codex の MCP のツールの許可のフォームは近道が無く、数字で選ぶ（paradisApprovalOptionKey）
-			options = prompt !== undefined ? paradisApprovalOptionsForMobile(agent, paradisParseApprovalOptions(prompt.options), paradisCodexApprovalFormShown(screen)) : undefined;
-			promptHash = prompt !== undefined ? paradisPermissionPromptHash(prompt.context) : undefined;
-			// 見出しの上の警告の行（Claude Code だけ。hook には来ない。agent.approval.detail.v1）
-			warning = prompt !== undefined && agent === 'claude' ? paradisParsePermissionWarning(prompt.context) : undefined;
+			// 見出しの上の警告の行（Claude Code だけ。hook には来ない。agent.approval.detail.v1）も読む（Rex のペインと共通）
+			const read = paradisApprovalOptionsFromScreen(agent, paradisVisibleTerminalLogicalText(instance));
+			options = read?.options;
+			promptHash = read?.promptHash;
+			warning = read?.warning;
 			if (options !== undefined || Date.now() >= deadline || this.findAuthoritativePaneInstance(msg.id, msg.token) !== instance) {
 				break;
 			}

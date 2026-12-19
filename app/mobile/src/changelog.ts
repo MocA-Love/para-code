@@ -44,6 +44,16 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 		date: '2026-12-19',
 		items: [
 			{
+				icon: 'resize-outline',
+				title: 'Rex のペインを開いている間、ペインの大きさをスマホの画面に合わせられるようにしました',
+				body: 'PC の Para Code の設定「スマホの大きさに合わせる」をオンにすると、縮めずに読みやすい文字の大きさで表示します。閉じると Mac 側の元の大きさに戻ります。Mac の Rex で使い始めたときは「Mac 側で操作中」と出し、Mac に譲ります。',
+			},
+			{
+				icon: 'chatbubbles-outline',
+				title: 'Rex のペインで動いている Claude Code・Codex・Antigravity CLI を見分け、チャット表示で読めるようにしました',
+				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられ、チャットから発言や質問・許可への答えも送れます。OpenCode は印と状態だけを出します。',
+			},
+			{
 				icon: 'watch-outline',
 				title: '許可を求める通知の「許可」「拒否」を、アプリを開かずにその場で送れるようにしました',
 				body: 'Apple Watch の通知からも選べます。計画の確認は「承認」「却下」で出し、「承認」で編集の自動の受け入れには入りません。送った結果は通知で知らせます。設定 →「通知と音声」の「通知から答える」でオフにできます。',

@@ -241,6 +241,34 @@ suite('paradisAgentIde (common)', () => {
 		]);
 	});
 
+	test('remove_space: force and delete_branch are optional booleans', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x' }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', force: true, delete_branch: true }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', force: false, delete_branch: false }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', force: 'yes' }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', delete_branch: 1 }),
+			paradisParseAgentIdeCall('remove_space', {}),
+		], [
+			{ kind: 'window', action: true, request: { op: 'removeSpace', space: 'worktree:x' } },
+			{ kind: 'window', action: true, request: { op: 'removeSpace', space: 'worktree:x', force: true, deleteBranch: true } },
+			{ kind: 'window', action: true, request: { op: 'removeSpace', space: 'worktree:x' } },
+			{ kind: 'error', error: '"force" must be a boolean.' },
+			{ kind: 'error', error: '"delete_branch" must be a boolean.' },
+			{ kind: 'error', error: '"space" is required.' },
+		]);
+	});
+
+	test('create_space: location is passed on as given', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('create_space', { prompt: 'x', location: ' /Users/example/wt ' }),
+			paradisParseAgentIdeCall('create_space', { prompt: 'x', location: 3 }),
+		], [
+			{ kind: 'window', action: true, request: { op: 'createSpace', prompt: 'x', location: '/Users/example/wt', runSetup: false } },
+			{ kind: 'error', error: '"location" must be a string.' },
+		]);
+	});
+
 	test('send_terminal_input requires an explicit press_enter', () => {
 		assert.deepStrictEqual([
 			paradisParseAgentIdeCall('send_terminal_input', { terminal: 't_1', text: 'hi' }),
