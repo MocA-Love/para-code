@@ -69,6 +69,7 @@ import { paradisMobileHumanAskSummary } from './contrib/mobileRelay/common/parad
 import './contrib/humanAsk/node/paradisAskHumanTool.sharedProcess.js';
 import './contrib/agentIde/node/paradisAgentIde.sharedProcess.js';
 import './contrib/scheduledRuns/node/paradisScheduledRunsChannel.js';
+import './contrib/watches/node/paradisWatches.sharedProcess.js';
 import './contrib/taskBoard/node/paradisTaskBoardBridge.sharedProcess.js';
 import './contrib/computerUse/node/paradisComputerUse.sharedProcess.js';
 import './contrib/browserBookmarks/node/paradisBookmarkTools.sharedProcess.js';

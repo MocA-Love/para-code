@@ -28,6 +28,7 @@ import { PARADIS_MOBILE_WINDOW_LEASE_CHANNEL, ParadisMobileWindowLeaseClient } f
 import { ParadisMobileVoiceEvent } from '../common/paradisMobileVoiceStream.js';
 import type { IParadisHumanAskPaneSource } from '../../humanAsk/common/paradisHumanAskPane.js';
 import { ParadisMobileRelayService } from './paradisMobileRelayService.js';
+import { paradisSetWatchMobileSink } from '../../watches/node/paradisWatchesService.js';
 
 /**
  * shared process 側でモバイルリレーサービスを生成し、IPCチャネルとして公開する。
@@ -64,6 +65,10 @@ export function registerParadisMobileRelay(server: IPCServer, userDataPath: stri
 	if (humanAskPanes !== undefined) {
 		store.add(humanAskPanes(service.humanAskPaneSource()));
 	}
+	// 見張りの台帳がなったら、スマホへも知らせる（同じ shared process の中だけ）
+	store.add(paradisSetWatchMobileSink({
+		notify: (fired, message) => service.notifyWatch({ title: message.title, body: message.body, ...(fired.watch.trigger.kind === 'agent' ? { agentToken: fired.watch.trigger.paneToken } : {}) }),
+	}));
 	if (humanAskSummary !== undefined) {
 		const publish = () => service.setHumanAsks(humanAskSummary.read()).catch(error => logService.trace('[paradisMobileRelay] human asks summary failed', String(error)));
 		store.add(humanAskSummary.onDidChange(publish));

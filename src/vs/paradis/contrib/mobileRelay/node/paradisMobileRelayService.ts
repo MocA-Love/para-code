@@ -2134,6 +2134,29 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.dispatchAgentNotify(owner, { kind: 'agent-error', idPrefix: 'e', body: '', category: 'error', agent: 'codex', terminalId, agentToken: token });
 	}
 
+	/**
+	 * 見張りの台帳（watches）がなったことを知らせる。エージェントの見張りなら、そのペインの題・端末・ワークスペースを
+	 * 今の desktop state から引いて付ける（タップでそのペインを開ける）。スマホへ出すかどうか・どう出すかは、ほかの
+	 * 通知と同じく dispatchNotify が決める。種類は「終わった」の通知（agent-done）を使う。
+	 */
+	notifyWatch(notify: { readonly title: string; readonly body: string; readonly agentToken?: string }): void {
+		const desktopState = this.terminalRegistry.desktopState();
+		const terminal = notify.agentToken !== undefined ? desktopState.terminals.find(candidate => candidate.agentToken === notify.agentToken) : undefined;
+		const workspace = terminal?.ws !== undefined ? desktopState.workspaces.find(candidate => candidate.id === terminal.ws) : undefined;
+		const payload: NotifyPayload = {
+			kind: 'agent-done',
+			id: `w${generateUuid()}`,
+			title: terminal !== undefined ? paradisNotifyTitle(workspace?.name, terminal.title) : notify.title,
+			subtitle: notify.title,
+			body: notify.body,
+			category: 'done',
+			...(terminal !== undefined ? { terminalId: terminal.id, terminalKey: terminal.terminalKey, windowId: terminal.windowId, agentToken: notify.agentToken } : {}),
+			...(terminal?.ws !== undefined ? { ws: terminal.ws } : {}),
+			at: Date.now(),
+		};
+		this.dispatchNotify(encodeNotify(payload));
+	}
+
 	/** エージェントのペインについての通知を組み立てて出す（題・端末・ワークスペースは今の desktop state から引く）。 */
 	private dispatchAgentNotify(owner: IParadisMobilePaneOwner, notify: {
 		readonly kind: 'agent-question' | 'agent-error';
