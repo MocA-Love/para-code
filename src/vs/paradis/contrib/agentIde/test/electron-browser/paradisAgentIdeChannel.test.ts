@@ -8,6 +8,7 @@
 import { IMainProcessService } from '../../../../../platform/ipc/common/mainProcessService.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import assert from 'assert';
+import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { posix } from '../../../../../base/common/path.js';
 import { basename, extUri } from '../../../../../base/common/resources.js';
@@ -21,6 +22,7 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { INotification, INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
+import { PromptInputState } from '../../../../../platform/terminal/common/capabilities/commandDetection/promptInputModel.js';
 import { TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
 import { IPathService } from '../../../../../workbench/services/path/common/pathService.js';
@@ -94,6 +96,8 @@ interface IFakeTerminal {
 	screenText?: string;
 	/** Whether shell integration (command detection) is present. */
 	shellIntegration: boolean;
+	/** The shell's command line as seen by shell integration (undefined: not at a prompt). */
+	promptLine?: string;
 	disposed: boolean;
 }
 
@@ -113,7 +117,7 @@ suite('ParadisAgentIdeChannel', () => {
 				title: `Terminal ${instanceId}`,
 				get isDisposed() { return fake.disposed; },
 				capabilities: upcastPartial<ITerminalInstance['capabilities']>({
-					get: ((capability: TerminalCapability) => capability === TerminalCapability.CommandDetection && fake.shellIntegration ? { executingCommand: fake.executing } : undefined) as ITerminalInstance['capabilities']['get'],
+					get: ((capability: TerminalCapability) => capability === TerminalCapability.CommandDetection && fake.shellIntegration ? { executingCommand: fake.executing, promptInputModel: fake.promptLine !== undefined ? { state: PromptInputState.Input, prefix: fake.promptLine, suffix: '' } : { state: PromptInputState.Unknown, prefix: '', suffix: '' } } : undefined) as ITerminalInstance['capabilities']['get'],
 				}),
 				xterm: {
 					raw: {
@@ -620,6 +624,95 @@ suite('ParadisAgentIdeChannel', () => {
 			(await allowed.channel.run(allowed.caller.token, { op: 'sendKey', terminal: id(allowedShell), key: 'enter' })).ok,
 			(await blocked.channel.run(blocked.caller.token, { op: 'createTerminal' })).ok,
 		], [false, true, false, false, true, false]);
+	});
+
+	test('a built-in caller writes only to the open space, runs a shell command only as a human step with the exact line, and types nothing when Touch ID fails', async () => {
+		const env = setup({ shellCommands: true, touchId: 'failed' });
+		const shell = env.add(4, REPOSITORY.id, undefined, null);
+		const agent = env.add(5, REPOSITORY.id);
+		const elsewhere = env.add(6, WORKTREE_KEY);
+		const call = (request: object, options: object) => env.channel.call<{ ok: boolean; data?: { text?: string }; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'act', 'Voice Agent', options]);
+		const human = { humanPressed: true, decidedTier: 'human' };
+		const outside = await call({ op: 'sendInput', terminal: id(elsewhere), text: 'hi' }, human);
+		const actTier = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, { humanPressed: true, decidedTier: 'act' });
+		const touchIdFailed = await call({ op: 'sendInput', terminal: id(shell), text: 'ls' }, { ...human, requireTouchId: true });
+		const typedAfterTouchId = shell.sent.length;
+		const padded = `ls${' '.repeat(90)}; rm -rf ~`;
+		const longTouchId = await call({ op: 'sendInput', terminal: id(shell), text: padded }, { ...human, requireTouchId: true });
+		shell.promptLine = padded;
+		const longEnter = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: padded }, human);
+		shell.promptLine = undefined;
+		const quoted = await call({ op: 'sendInput', terminal: id(shell), text: 'echo \u300dx\u300c' }, { ...human, requireTouchId: true });
+		const noText = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, human);
+		shell.promptLine = 'rm -rf build; ls';
+		const otherLine = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
+		shell.promptLine = 'ls';
+		const ran = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
+		const toAgent = await call({ op: 'sendInput', terminal: id(agent), text: '!rm -rf build' }, { humanPressed: false, decidedTier: 'act' });
+		const external = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: 'go' }, 'workspace-1', 'delegate', 'Warp']);
+		const messages = env.notifications.map(notification => String(notification.message));
+		assert.deepStrictEqual({
+			outside: [outside.ok, elsewhere.sent.length],
+			actTier: actTier.error?.startsWith('That terminal is a plain shell'),
+			touchIdFailed: [touchIdFailed.error, env.touchIdReasons, typedAfterTouchId],
+			long: [longTouchId.error?.startsWith('The command is longer than 80 characters'), longEnter.error?.startsWith('The command is longer than 80 characters')],
+			quoted: quoted.ok,
+			noText: noText.error?.startsWith('To run a command in a plain shell'),
+			otherLine: otherLine.error?.startsWith('The command line of that shell is not exactly'),
+			ran: [ran.ok, shell.sent.length],
+			toAgent: [toAgent.ok, agent.sent[0]?.text.startsWith('[Message relayed by the Para Code voice agent')],
+			external: external.ok,
+			enterNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）がターミナル') && message.includes('で Enter を押しました')),
+			sentNamed: messages.some(message => message.startsWith('音声エージェントがターミナル') && message.includes('へ入力しました')),
+		}, {
+			outside: [false, 0],
+			actTier: true,
+			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します', '音声エージェント（声で確かめた）がターミナル「Terminal 4」で「echo \u300fx\u300e」を実行します'], 0],
+			long: [true, true],
+			quoted: false,
+			noText: true,
+			otherLine: true,
+			ran: [true, 1],
+			toAgent: [true, true],
+			external: false,
+			enterNamed: true,
+			sentNamed: true,
+		});
+	});
+
+	test('a built-in write that was cancelled while Touch ID was up types nothing', async () => {
+		const env = setup({ shellCommands: true });
+		const shell = env.add(4, REPOSITORY.id, undefined, null);
+		const cancelled = new CancellationTokenSource();
+		cancelled.cancel();
+		const result = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['builtin-voice', { op: 'sendInput', terminal: id(shell), text: 'ls' }, 'workspace-1', 'delegate', 'Voice Agent', { humanPressed: true, requireTouchId: true, decidedTier: 'human' }], cancelled.token);
+		cancelled.dispose();
+		assert.deepStrictEqual({ error: result.error, touchId: env.touchIdReasons.length, typed: shell.sent.length }, {
+			error: 'The request was cancelled because the voice window was closed.',
+			touchId: 1,
+			typed: 0,
+		});
+	});
+
+	test('a built-in caller reads only the open space unless reading other spaces is on, and says which setting', async () => {
+		const read = async (readOtherSpaces: boolean) => {
+			const env = setup({ readOtherSpaces });
+			const here = env.add(4, REPOSITORY.id);
+			const elsewhere = env.add(6, WORKTREE_KEY);
+			const call = (request: object) => env.channel.call<{ ok: boolean; data?: { terminals?: { id: string }[]; not_listed?: string }; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'read', 'Voice Agent', {}]);
+			const list = await call({ op: 'listTerminals' });
+			const ids = (list.data?.terminals ?? []).map(terminal => terminal.id);
+			return {
+				here: ids.includes(id(here)),
+				elsewhere: ids.includes(id(elsewhere)),
+				note: list.data?.not_listed?.includes('paradis.agentIde.readOtherSpaces') ?? false,
+				readElsewhere: (await call({ op: 'readTerminal', terminal: id(elsewhere), scrollbackLines: 0 })).error?.includes('paradis.agentIde.readOtherSpaces') ?? 'ok',
+			};
+		};
+		assert.deepStrictEqual({ narrow: await read(false), wide: await read(true) }, {
+			narrow: { here: true, elsewhere: false, note: true, readElsewhere: true },
+			wide: { here: true, elsewhere: true, note: false, readElsewhere: 'ok' },
+		});
 	});
 
 	test('multi-line text is only pasted into an agent in the foreground', async () => {
