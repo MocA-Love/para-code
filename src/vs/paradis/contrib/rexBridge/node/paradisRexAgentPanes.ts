@@ -74,13 +74,15 @@ export interface IParadisRexAgentHost {
 	/** 会話の写しの様子（状態の点に使う）。 */
 	chatState(token: string): IParadisRexAgentChatState | undefined;
 	/** Rex のペインの外（Para Code のターミナル）で、そのフォルダで動いている Codex の数。 */
-	codexPaneCountIn?(cwd: string): number;
+	codexPaneCountIn?(cwd: string): Promise<number>;
 	/** 会話の探索をやめる（どの会話か決められないとき）。 */
 	stopDiscovery?(token: string): void;
 	/** 結んだ会話を外す（同じペインで別のエージェントを起こした）。 */
 	forgetSession?(token: string): void;
-	/** Antigravity CLI の会話を探して結ぶ（`minMtime` より後に動いた会話だけ）。 */
-	reconcileAntigravity?(token: string, cwd: string, minMtime: number): Promise<'bound' | 'ambiguous' | 'none'>;
+	/** Antigravity CLI の会話を探して結ぶ（`minMtime` より後に動いた会話だけ。`stillCurrent` が false になったら結ばない）。 */
+	reconcileAntigravity?(token: string, cwd: string, minMtime: number, stillCurrent: () => boolean): Promise<'bound' | 'ambiguous' | 'none'>;
+	/** 今のターミナルのペインが同じ会話を後から結んだなら、Rex のペインから外す。外したら true。 */
+	releaseIfTaken?(token: string): boolean;
 	/** 試験用: Claude Code の pid ごとのファイルを読む（既定は `~/.claude/sessions/<pid>.json`）。 */
 	readClaudePidFile?(pid: number): Promise<string | undefined>;
 	/** 試験用: 時計。 */
@@ -103,6 +105,8 @@ interface IEntry {
 	claudeStatus: string | undefined;
 	/** どの会話か決められない（同じフォルダに同じエージェントが 2 つ以上）。 */
 	ambiguous: boolean;
+	/** Codex の会話を探し始めた（あいまいでなくなったときに探し直すかの判定）。 */
+	codexStarted: boolean;
 	program: { readonly state?: ParadisRexPaneState; readonly waitKind?: ParadisRexPaneWaitKind } | undefined;
 	pollTimer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -168,7 +172,7 @@ export class ParadisRexAgentPanes {
 				entry.ambiguous = false;
 				this.host.cliFinished(token);
 				if (wasCodex && cwd !== undefined) {
-					this.recheckCodexIn(cwd);
+					void this.recheckCodexIn(cwd);
 				}
 				this.onDidChange();
 			}
@@ -183,7 +187,7 @@ export class ParadisRexAgentPanes {
 		if (entry === undefined) {
 			entry = {
 				blockId, terminalId: this.nextTerminalId++, token: this.uniqueToken(), kind: undefined, lastKind: undefined, pid: undefined,
-				cwd: undefined, seenAt: 0, startedNow: false, claudeSessionId: undefined, claudeStatus: undefined, ambiguous: false, program: undefined, pollTimer: undefined,
+				cwd: undefined, seenAt: 0, startedNow: false, claudeSessionId: undefined, claudeStatus: undefined, ambiguous: false, codexStarted: false, program: undefined, pollTimer: undefined,
 			};
 			this.entries.set(blockId, entry);
 		}
@@ -192,8 +196,9 @@ export class ParadisRexAgentPanes {
 			this.stopPolling(entry);
 			this.host.cliFinished(entry.token);
 		}
-		if (entry.lastKind !== undefined && entry.lastKind !== kind) {
-			// 前のエージェントの会話を、新しいエージェントの会話として見せない
+		if (entry.lastKind !== undefined && (entry.lastKind !== kind || kind !== 'claude')) {
+			// 前のエージェント（同じ種類でも別のプロセス）の会話を、新しいエージェントの会話として見せない。Claude Code は
+			// 会話の id で決め打ちするので、同じ会話を開き直したときは結び直される
 			this.host.forgetSession?.(entry.token);
 		}
 		entry.kind = kind;
@@ -204,6 +209,7 @@ export class ParadisRexAgentPanes {
 		entry.claudeSessionId = undefined;
 		entry.claudeStatus = undefined;
 		entry.ambiguous = false;
+		entry.codexStarted = false;
 		if (cwd !== undefined) {
 			entry.cwd = cwd;
 		}
@@ -215,10 +221,16 @@ export class ParadisRexAgentPanes {
 				// 起動を見たなら起動より新しい会話だけ、前から動いていたなら最近書かれた会話を探す（pid のファイルが読めたら決め打ちに替わる）
 				this.host.cliStarted(entry.token, 'claude', startedNow ? 'new' : 'resume', entry.cwd);
 			} else if (kind === 'codex') {
-				this.recheckCodexIn(entry.cwd);
-				if (!entry.ambiguous) {
-					this.host.cliStarted(entry.token, 'codex', startedNow ? 'new' : 'resume', entry.cwd);
-				}
+				// 同じフォルダの Codex を数えてから探す（2 つ以上なら探さない）
+				const started = entry;
+				const pid = entry.pid;
+				const cwdNow = entry.cwd;
+				void this.recheckCodexIn(cwdNow).then(() => {
+					if (!this.disposed && this.entries.get(blockId) === started && started.kind === 'codex' && started.pid === pid && !started.ambiguous && !started.codexStarted) {
+						this.host.cliStarted(started.token, 'codex', startedNow ? 'new' : 'resume', cwdNow);
+						started.codexStarted = true;
+					}
+				});
 			}
 		}
 		if (kind !== 'opencode') {
@@ -250,7 +262,7 @@ export class ParadisRexAgentPanes {
 		if (entry.kind !== undefined) {
 			this.host.cliFinished(entry.token);
 			if (entry.kind === 'codex' && entry.cwd !== undefined) {
-				this.recheckCodexIn(entry.cwd);
+				void this.recheckCodexIn(entry.cwd);
 			}
 		}
 		this.sync();
@@ -355,9 +367,13 @@ export class ParadisRexAgentPanes {
 	 * そのフォルダの Codex の数を数え直す。2 つ以上なら、まだ会話に結ばれていない Rex のペインの探索をやめて「どの会話か
 	 * 分からない」にする。1 つに戻ったら探し直す。
 	 */
-	private recheckCodexIn(cwd: string): void {
+	private async recheckCodexIn(cwd: string): Promise<void> {
+		const outside = await this.host.codexPaneCountIn?.(cwd).catch(() => 0) ?? 0;
+		if (this.disposed) {
+			return;
+		}
 		const rex = [...this.entries.values()].filter(entry => entry.kind === 'codex' && entry.cwd === cwd);
-		const total = rex.length + (this.host.codexPaneCountIn?.(cwd) ?? 0);
+		const total = rex.length + outside;
 		let changed = false;
 		for (const entry of rex) {
 			const ambiguous = total >= 2 && !this.boundTo(entry, 'codex');
@@ -367,7 +383,9 @@ export class ParadisRexAgentPanes {
 				changed = true;
 			} else if (!ambiguous && entry.ambiguous) {
 				entry.ambiguous = false;
-				this.host.cliStarted(entry.token, 'codex', 'resume', cwd);
+				// 探し直す（まだ探し始めていなければ、起動を見たかどうかに合わせて探し始める）
+				this.host.cliStarted(entry.token, 'codex', entry.codexStarted || !entry.startedNow ? 'resume' : 'new', cwd);
+				entry.codexStarted = true;
 				changed = true;
 			}
 		}
@@ -391,11 +409,14 @@ export class ParadisRexAgentPanes {
 			if (!current()) {
 				return;
 			}
+			if (this.host.releaseIfTaken?.(entry.token) === true) {
+				this.onDidChange();
+			}
 			if (kind === 'claude') {
 				await this.pollClaude(entry, current);
 			} else if (kind === 'codex' && entry.cwd !== undefined) {
 				// Para Code のターミナルの Codex は出来事で知らせが来ないので、ときどき数え直す
-				this.recheckCodexIn(entry.cwd);
+				await this.recheckCodexIn(entry.cwd);
 			} else if (kind === 'antigravity' && entry.cwd !== undefined) {
 				await this.pollAntigravity(entry, current);
 			}
@@ -445,12 +466,13 @@ export class ParadisRexAgentPanes {
 			return;
 		}
 		const since = entry.startedNow && !this.boundTo(entry, 'antigravity') ? entry.seenAt : this.now();
-		const outcome = await reconcile.call(this.host, entry.token, entry.cwd, since - FRESHNESS_MS).catch(() => 'none' as const);
+		const wasBound = this.boundTo(entry, 'antigravity');
+		const outcome = await reconcile.call(this.host, entry.token, entry.cwd, since - FRESHNESS_MS, current).catch(() => 'none' as const);
 		if (!current()) {
 			return;
 		}
 		const ambiguous = outcome === 'ambiguous' && !this.boundTo(entry, 'antigravity');
-		if (ambiguous !== entry.ambiguous || outcome === 'bound') {
+		if (ambiguous !== entry.ambiguous || wasBound !== this.boundTo(entry, 'antigravity')) {
 			entry.ambiguous = ambiguous;
 			this.onDidChange();
 		}

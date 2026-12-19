@@ -1158,14 +1158,15 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				codexPaneCountIn: cwd => this.agentChat.codexPaneCountIn(cwd),
 				stopDiscovery: token => { this.agentChat.stopRexDiscovery(token); },
 				forgetSession: token => { this.agentChat.forgetRexPaneSession(token); },
-				reconcileAntigravity: (token, cwd, minMtime) => this.agentChat.reconcileRexAntigravity(token, cwd, minMtime, limit => {
+				releaseIfTaken: token => this.agentChat.releaseRexSessionIfTaken(token),
+				reconcileAntigravity: (token, cwd, minMtime, stillCurrent) => this.agentChat.reconcileRexAntigravity(token, cwd, minMtime, limit => {
 					try {
 						return paradisListAntigravityConversations(paradisAntigravitySummariesDatabasePath(), limit);
 					} catch {
 						// agy を使ったことが無い（一覧が無い）・読めない
 						return [];
 					}
-				}),
+				}, stillCurrent),
 				sendAgent: (mobileId, payload) => {
 					const session = this.sessions.get(mobileId);
 					if (session?.hasCurrentProtocol) {

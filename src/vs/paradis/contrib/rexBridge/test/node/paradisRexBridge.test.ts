@@ -767,7 +767,7 @@ suite('ParadisRexAgentPanes', () => {
 			cliStarted: (token, agent, mode) => { started.push(`${token}:${agent}:${mode}`); },
 			cliFinished: () => { },
 			chatState: () => ({ bound: false }),
-			codexPaneCountIn: () => paraCodex,
+			codexPaneCountIn: async () => paraCodex,
 			stopDiscovery: token => { stopped.push(token); },
 			reconcileAntigravity: async (token, _cwd, minMtime) => { reconciled.push([token, minMtime]); return 'ambiguous'; },
 			now: () => 100_000,
@@ -780,10 +780,11 @@ suite('ParadisRexAgentPanes', () => {
 		const both = Object.fromEntries([...panes.agents()].map(([block, agent]) => [block, agent.chat !== undefined ? 'chat' : agent.unavailable]));
 		// b が終わると a だけになる（Para Code のターミナルの Codex も無い）
 		panes.observe('block:b', { pid: 4000, name: 'zsh', cwd: '/w' }, true);
+		await new Promise(resolve => setTimeout(resolve, 20));
 		const after = panes.agents().get('block:a')?.chat !== undefined;
 		panes.dispose();
 		assert.deepStrictEqual({ started, stopped, both, after, reconciled }, {
-			started: ['rex-agent-1:codex:new', 'rex-agent-1:codex:resume'],
+			started: ['rex-agent-1:codex:new'],
 			stopped: ['rex-agent-1', 'rex-agent-2'],
 			both: { 'block:a': 'ambiguous', 'block:b': 'ambiguous', 'block:c': 'unsupported', 'block:d': 'ambiguous' },
 			after: true,

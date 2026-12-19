@@ -121,6 +121,8 @@ export class ParadisRexBridge extends Disposable {
 	private reconnectAttempt = 0;
 	/** ペインのエージェント（host.agents があるときだけ）。 */
 	private readonly agentPanes: ParadisRexAgentPanes | undefined;
+	/** セッションごとの、エージェントへの操作（発言・答え・選択肢の読み取り）の実行中の数。その間は離れない。 */
+	private readonly agentBusy = new Map<string, number>();
 	/** 一覧に載せたエージェントの指紋（変わったら一覧を送り直す）。 */
 	private agentsSignature = '';
 
@@ -423,6 +425,7 @@ export class ParadisRexBridge extends Disposable {
 		const control = this.control;
 		const sessionId = this.sessionOf(target.blockId);
 		let screen: ParadisRexScreenText | undefined;
+		let release: (() => void) | undefined;
 		try {
 			if (this.agentAccessFor(mobileId) !== 'input') {
 				result('rejected', 'read-only', REX_READ_ONLY_MESSAGE);
@@ -438,16 +441,13 @@ export class ParadisRexBridge extends Disposable {
 			}
 			const where = { session_id: sessionId, block_id: target.blockId };
 			const sameTarget = () => this.control === control && this.agentAccessFor(mobileId) === 'input' && this.agentPanes?.entryFor(msg.id, msg.token)?.blockId === target.blockId;
-			if (!this.attached.has(sessionId)) {
-				// 書き込みと画面の読み取りには、そのセッションへの attach が要る。寸法・フォーカスは変わらない
-				await control.call('session.attach', { session_id: sessionId });
-				this.attached.add(sessionId);
-			}
+			release = await this.holdForAgent(control, sessionId);
 			screen = await ParadisRexScreenText.start(control, where);
 			const currentScreen = screen;
 			const write = async (data: string) => {
 				await control.call('com.superlogical.terminal.write', { ...where, args: { data } });
-				await currentScreen.refresh().catch(() => undefined);
+				// 打つ前に始まった読み取りではなく、打った後の画面を読む
+				await currentScreen.refreshAfterInput().catch(() => undefined);
 			};
 			if (msg.kind === 'interaction') {
 				const answer = await paradisAnswerAgentInteraction({
@@ -472,6 +472,11 @@ export class ParadisRexBridge extends Disposable {
 				// 会話を開き直した直後の確認では Esc も答えになる。打たずに PC で選んでもらう
 				if (resumePrompt !== undefined) {
 					result('rejected', REX_CLAUDE_RESUME_PROMPT_CODE, `Mac の Claude Code で${PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES[resumePrompt]}が出ています。Mac で選んでから閉じてください`);
+					return;
+				}
+				// 画面を読む間に、操作の相手が変わっていないか
+				if (!sameTarget() || !agents.validateAction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, windowSession)) {
+					result('rejected', 'stale-session', '操作対象のエージェントセッションが変わりました');
 					return;
 				}
 				await write('\x1b');
@@ -529,10 +534,38 @@ export class ParadisRexBridge extends Disposable {
 			if (answers) {
 				agents.finishInteraction(mobileId, msg.requestId, msg.token, windowSession, interactionAccepted ? 'accepted' : 'failed');
 			}
-			if (sessionId !== undefined) {
-				this.detachIfUnused(sessionId);
-			}
+			release?.();
 		}
+	}
+
+	/** セッションへ付き、エージェントへの操作の間だけ離れないように数える。返り値で手放す（数を戻し、使っていなければ離れる）。 */
+	private async holdForAgent(control: ParadisRexControl, sessionId: string): Promise<() => void> {
+		this.agentBusy.set(sessionId, (this.agentBusy.get(sessionId) ?? 0) + 1);
+		let released = false;
+		const release = () => {
+			if (released) {
+				return;
+			}
+			released = true;
+			const left = (this.agentBusy.get(sessionId) ?? 1) - 1;
+			if (left > 0) {
+				this.agentBusy.set(sessionId, left);
+			} else {
+				this.agentBusy.delete(sessionId);
+			}
+			this.detachIfUnused(sessionId);
+		};
+		try {
+			if (!this.attached.has(sessionId)) {
+				// 書き込みと画面の読み取りには、そのセッションへの attach が要る。寸法・フォーカスは変わらない
+				await control.call('session.attach', { session_id: sessionId });
+				this.attached.add(sessionId);
+			}
+		} catch (error) {
+			release();
+			throw error;
+		}
+		return release;
 	}
 
 	/** 許可の確認の選択肢（`action/approvalOptions`）を、Rex の画面から読んで返す（今のターミナルと同じ読み方）。 */
@@ -551,11 +584,9 @@ export class ParadisRexBridge extends Disposable {
 		const agent = msg.agent === 'codex' ? 'codex' : 'claude';
 		let read: ReturnType<typeof paradisApprovalOptionsFromScreen>;
 		let screen: ParadisRexScreenText | undefined;
+		let release: (() => void) | undefined;
 		try {
-			if (!this.attached.has(sessionId)) {
-				await control.call('session.attach', { session_id: sessionId });
-				this.attached.add(sessionId);
-			}
+			release = await this.holdForAgent(control, sessionId);
 			screen = await ParadisRexScreenText.start(control, { session_id: sessionId, block_id: target.blockId });
 			const deadline = Date.now() + PARADIS_APPROVAL_OPTIONS_WAIT_MS;
 			for (; ;) {
@@ -569,7 +600,7 @@ export class ParadisRexBridge extends Disposable {
 			this.host.warn('[paradisRexBridge] reading approval options failed', error instanceof ParadisRexCallError ? error.code : (error as Error)?.name);
 		} finally {
 			screen?.dispose();
-			this.detachIfUnused(sessionId);
+			release?.();
 		}
 		agents.sendAgent(mobileId, encoder.encode(JSON.stringify({
 			t: 'approval-options', id, token, requestId, interactionId,
@@ -730,7 +761,8 @@ export class ParadisRexBridge extends Disposable {
 
 	private detachIfUnused(sessionId: string): void {
 		// 手放し（元の寸法へ戻す・disown）が終わるまでは離れない。離れると持ち主の口が使えず、小さいまま残る
-		if (!this.attached.has(sessionId) || [...this.panes.values()].some(stream => stream.sessionId === sessionId) || [...this.fits.values()].some(fit => fit.sessionId === sessionId)) {
+		if (!this.attached.has(sessionId) || [...this.panes.values()].some(stream => stream.sessionId === sessionId) || [...this.fits.values()].some(fit => fit.sessionId === sessionId)
+			|| (this.agentBusy.get(sessionId) ?? 0) > 0) {
 			return;
 		}
 		this.attached.delete(sessionId);

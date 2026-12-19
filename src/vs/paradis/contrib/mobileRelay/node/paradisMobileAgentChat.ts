@@ -1004,6 +1004,16 @@ function isValidInteractionId(interactionId: unknown): boolean {
 	return typeof interactionId === 'string' && interactionId.length > 0 && interactionId.length <= 500;
 }
 
+/** 2 つの作業フォルダが同じか（末尾の `/` と、macOS の `/tmp` ⇄ `/private/tmp` のような別名を同じにみなす）。 */
+async function paradisSameFolder(a: string, b: string): Promise<boolean> {
+	const plain = (path: string) => path.length > 1 ? path.replace(/\/+$/, '') : path;
+	if (plain(a) === plain(b)) {
+		return true;
+	}
+	const [left, right] = await Promise.all([fs.realpath(plain(a)).catch(() => undefined), fs.realpath(plain(b)).catch(() => undefined)]);
+	return left !== undefined && left === right;
+}
+
 function isValidAttachRequest(msg: AgentInboundCandidate): msg is AgentInboundCandidate & Extract<AgentInbound, { t: 'attach' }> {
 	return msg.t === 'attach'
 		&& (msg.epoch === undefined || isValidEpoch(msg.epoch))
@@ -5073,6 +5083,8 @@ export class ParadisMobileAgentChat extends Disposable {
 	/** コマンド検知トリガーの再探索タイマー (dispose時に確実に止める)。 */
 	private readonly cliDiscoveryTimers = new Map<string, Set<ReturnType<typeof setTimeout>>>();
 	private readonly cliDiscoveryGenerations = new Map<string, number>();
+	/** CLI の起動を見て、まだ終わりを見ていないペインのエージェント（同じフォルダの Codex を数えるのに使う）。 */
+	private readonly cliRunningAgents = new Map<string, ParadisAgentKind>();
 	private readonly cliReconciliationTimers = new Map<string, ReturnType<typeof setInterval>>();
 	private readonly cliReconciliationWatermarks = new Map<string, number>();
 	/** hook で見た transcript。ほかのペインの照合で採らないために覚える。 */
@@ -5102,6 +5114,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		// このターミナルでエージェントCLIが起動したのを実際に見た。前回から引き継いだ
 		// セッションであっても、これで「今このペインで動いている」と言い切れる。
 		this.rememberAgentEvidence(token);
+		this.cliRunningAgents.set(token, agent);
 		const baseCwd = cwd ?? this.tokenToCwd.get(token);
 		const effectiveCwd = commandCwd !== undefined && baseCwd !== undefined ? resolve(baseCwd, commandCwd) : baseCwd;
 		if (effectiveCwd === undefined) {
@@ -5173,6 +5186,9 @@ export class ParadisMobileAgentChat extends Disposable {
 	 */
 	onCliCommandFinished(token: string, reason: 'exited' | 'suspended' | 'pane-gone' = 'exited'): void {
 		this.cancelCliDiscovery(token);
+		if (reason === 'exited') {
+			this.cliRunningAgents.delete(token);
+		}
 		this.cliDiscoveryGenerations.set(token, (this.cliDiscoveryGenerations.get(token) ?? 0) + 1);
 		this.activeTurnTokens.delete(token);
 		if (reason === 'exited') {
@@ -6339,14 +6355,40 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * そのフォルダで動いている Codex のペインの数（Rex のペインを除く。Rex のペインの数は Rex ブリッジが数える）。同じフォルダに
 	 * 2 つ以上あると、作業フォルダからの探索ではどの会話か決められない。
 	 */
-	codexPaneCountIn(cwd: string): number {
-		let count = 0;
+	async codexPaneCountIn(cwd: string): Promise<number> {
+		const same = async (other: string | undefined) => other !== undefined && await paradisSameFolder(other, cwd);
+		const tokens = new Set<string>();
+		// 会話を結んだペインと、起動を見てまだ結んでいないペイン（その間に Rex のペインが先に会話を掴まないように）
 		for (const [token, session] of this.paneSessions) {
-			if (session.agent === 'codex' && !paradisIsRexAgentToken(token) && this.tokenToCwd.get(token) === cwd && this.isLiveToken(token) && !this.sessionEndedAt.has(token)) {
+			if (session.agent === 'codex' && !this.sessionEndedAt.has(token)) {
+				tokens.add(token);
+			}
+		}
+		for (const [token, agent] of this.cliRunningAgents) {
+			if (agent === 'codex') {
+				tokens.add(token);
+			}
+		}
+		let count = 0;
+		for (const token of tokens) {
+			if (!paradisIsRexAgentToken(token) && this.isLiveToken(token) && await same(this.tokenToCwd.get(token))) {
 				count++;
 			}
 		}
 		return count;
+	}
+
+	/**
+	 * Rex のペインの会話を、今のターミナルのペインが後から結んだ（hook で同じ会話の記録を取った）なら、Rex のペインからは外す
+	 * （2 つのペインで同じ会話を写さない）。外したら true。
+	 */
+	releaseRexSessionIfTaken(token: string): boolean {
+		const session = this.paneSessions.get(token);
+		if (session === undefined || !paradisIsRexAgentToken(token) || !this.transcriptClaimedByOther(session.transcriptPath, token)) {
+			return false;
+		}
+		this.forgetRexPaneSession(token);
+		return true;
 	}
 
 	/** Rex のペインの会話の探索をやめる（どの会話か決められないとき）。結んだ会話はそのまま残す。 */
@@ -6355,6 +6397,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.cliDiscoveryGenerations.set(token, (this.cliDiscoveryGenerations.get(token) ?? 0) + 1);
 		this.stopCliReconciliation(token);
 	}
+
+	/** Rex のペインの agy の会話を結んだ時刻（張り替えてよいかの判定に使う）。 */
+	private readonly rexBoundAt = new Map<string, number>();
 
 	/**
 	 * Rex のペインの会話を外す（同じペインで別のエージェントを起こした。前のエージェントの会話を新しいエージェントの会話として
@@ -6374,6 +6419,10 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.clearLiveState(token);
 		this.activityTrackers.delete(token);
 		this.activeTurnTokens.delete(token);
+		this.sessionEndedAt.delete(token);
+		this.advisorLiveIds.delete(token);
+		this.clearClaudeSubagentTranscripts(token);
+		this.rexBoundAt.delete(token);
 		this.persistSessions();
 		this.emitConfirmedAgentPanesIfChanged();
 		this.pushToSubscribers(token);
@@ -6384,7 +6433,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * 会話の一覧（conversation_summaries.db）から、作業フォルダが同じで `minMtime` より後に動いた上位の会話を探す。ほかの
 	 * 生きているペインが持つ会話は採らない。1 つに決まれば結び（違う会話なら張り替える）、2 つ以上なら決めない。
 	 */
-	async reconcileRexAntigravity(token: string, cwd: string, minMtime: number, list: (limit: number) => readonly { readonly id: string; readonly updatedAt: number | undefined; readonly workspaces: readonly string[] }[]): Promise<'bound' | 'ambiguous' | 'none'> {
+	async reconcileRexAntigravity(token: string, cwd: string, minMtime: number, list: (limit: number) => readonly { readonly id: string; readonly updatedAt: number | undefined; readonly workspaces: readonly string[] }[], stillCurrent: () => boolean = () => true): Promise<'bound' | 'ambiguous' | 'none'> {
 		if (!this.isLiveToken(token) || this.attachDisposed) {
 			return 'none';
 		}
@@ -6415,8 +6464,21 @@ export class ParadisMobileAgentChat extends Disposable {
 			return 'none';
 		}
 		const previous = this.paneSessions.get(token);
+		if (previous?.agent === 'antigravity' && previous.transcriptPath !== transcriptPath) {
+			// 結んだ後に張り替えるのは、結んだ後に新しく作られた会話（agy の中で新しい会話を始めた）だけ。同じフォルダの別の agy の
+			// 前からある会話が動いても移らない
+			const born = await fs.stat(transcriptPath).then(stat => stat.birthtimeMs, () => undefined);
+			const boundAt = this.rexBoundAt.get(token) ?? Number.POSITIVE_INFINITY;
+			if (born === undefined || born <= boundAt) {
+				return 'none';
+			}
+		}
+		if (!stillCurrent() || !this.isLiveToken(token) || this.transcriptClaimedByOther(transcriptPath, token) || this.paneSessions.get(token) !== previous) {
+			return 'none';
+		}
 		if (previous?.transcriptPath !== transcriptPath) {
 			this.bindPaneSession({ token, agent: 'antigravity', transcriptPath, sessionId: paradisAntigravityConversationIdFromTranscriptPath(transcriptPath) }, previous);
+			this.rexBoundAt.set(token, Date.now());
 		}
 		return 'bound';
 	}

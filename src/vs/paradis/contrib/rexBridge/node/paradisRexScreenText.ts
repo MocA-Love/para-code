@@ -20,8 +20,11 @@
 import type { ParadisRexControl } from './paradisRexConnection.js';
 
 const CHUNK_BYTES = 256 * 1024;
-const MAX_BYTES = 8 * 1024 * 1024;
-const REFRESH_MS = 120;
+/** 履歴がこれより大きければ読みやめる（画面は末尾にあるので、途中で読みやめた結果は使わない）。 */
+const MAX_BYTES = 64 * 1024 * 1024;
+/** 手元に残す末尾の量（画面の行数ぶんには十分な大きさ）。 */
+const TAIL_KEEP_CHARS = 256 * 1024;
+const REFRESH_MS = 250;
 
 export class ParadisRexScreenText {
 
@@ -50,6 +53,12 @@ export class ParadisRexScreenText {
 		return this.reading;
 	}
 
+	/** キーを打った後の画面を読む（打つ前に始まっていた読み取りが終わるのを待ってから、もう一度読む）。 */
+	async refreshAfterInput(): Promise<void> {
+		await this.reading?.catch(() => undefined);
+		await this.refresh();
+	}
+
 	dispose(): void {
 		this.disposed = true;
 		clearTimeout(this.timer);
@@ -75,29 +84,33 @@ export class ParadisRexScreenText {
 	private async format(unwrap: boolean): Promise<string> {
 		const first = await this.control.call<{ content?: unknown; id?: unknown; eof?: unknown }>('com.superlogical.terminal.format', {
 			...this.target,
-			args: { format: 'text', trim: true, unwrap, max_bytes: CHUNK_BYTES },
+			// 行末の空白は落とさない（落とすと下端の空の行が消え、見えている範囲より上の行が混ざる）
+			args: { format: 'text', unwrap, max_bytes: CHUNK_BYTES },
 		});
 		let content = typeof first.content === 'string' ? first.content : '';
 		if (typeof first.id === 'number' && first.eof !== true) {
-			const parts = [content];
 			let offset = Buffer.byteLength(content, 'utf8');
 			for (; ;) {
 				const next = await this.control.call<{ data?: unknown; eof?: unknown }>('com.superlogical.terminal.blob_read', { ...this.target, args: { id: first.id, offset, max_bytes: CHUNK_BYTES } });
 				const data = typeof next.data === 'string' ? next.data : '';
-				parts.push(data);
+				// 画面は末尾にある。手元には末尾だけを残す
+				content = (content + data).slice(-TAIL_KEEP_CHARS);
 				offset += Buffer.byteLength(data, 'utf8');
-				if (next.eof === true || data.length === 0 || offset > MAX_BYTES) {
+				if (next.eof === true || data.length === 0) {
 					break;
 				}
+				if (offset > MAX_BYTES) {
+					// 末尾まで読めなかった画面で確かめない（古い確認を今の画面と取り違えうる）
+					throw new Error('Rex terminal scrollback is too large to read the screen');
+				}
 			}
-			content = parts.join('');
 		}
 		return content;
 	}
 }
 
-/** 末尾の `rows` 行（最後の改行の後の空の行は数えない）。 */
+/** 末尾の `rows` 行（最後の改行の後の空の行は数えない）。行末の空白は落とす（今のターミナルの画面の文字と同じ）。 */
 function lastLines(text: string, rows: number): string {
 	const lines = text.replace(/\n$/, '').split('\n');
-	return lines.slice(Math.max(0, lines.length - rows)).join('\n');
+	return lines.slice(Math.max(0, lines.length - rows)).map(line => line.replace(/\s+$/, '')).join('\n');
 }
