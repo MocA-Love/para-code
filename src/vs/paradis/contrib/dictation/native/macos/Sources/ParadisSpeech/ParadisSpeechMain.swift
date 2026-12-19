@@ -10,6 +10,7 @@
 //
 //   ParadisSpeech transcribe --locale <BCP 47 | auto>
 //   ParadisSpeech check [--locale <BCP 47 | auto>]
+//   ParadisSpeech voice-io [--rate <0.5 to 2.0>]
 //
 // transcribe reads little-endian 16-bit mono 16 kHz PCM from stdin until EOF and writes one JSON object per
 // line to stdout (the contract is in src/vs/paradis/contrib/dictation/common/paradisSpeechEngine.ts). It exits
@@ -17,6 +18,10 @@
 // its renderer and pipes it here.
 //
 // check prints one JSON line describing what this Mac supports (for manual verification) and exits.
+//
+// voice-io is the voice agent's microphone and speaker; unlike transcribe it opens the microphone itself, so that the
+// read-aloud and the microphone share one engine with voice processing (echo cancellation). Its contract is at the top
+// of ParadisVoiceIo.swift. It runs on macOS 14 and later.
 //
 // The deployment target stays at macOS 14 so that the helper still starts on older systems and reports
 // "unsupported" instead of failing to load; everything that needs macOS 26 is behind #available.
@@ -63,9 +68,16 @@ struct ParadisSpeechMain {
 		if let index = arguments.firstIndex(of: "--locale"), index + 1 < arguments.count {
 			locale = arguments[index + 1]
 		}
-		guard command == "transcribe" || command == "check" else {
-			try? FileHandle.standardError.write(contentsOf: Data("usage: ParadisSpeech transcribe|check [--locale <BCP 47 | auto>]\n".utf8))
+		guard command == "transcribe" || command == "check" || command == "voice-io" else {
+			try? FileHandle.standardError.write(contentsOf: Data("usage: ParadisSpeech transcribe|check [--locale <BCP 47 | auto>] | voice-io [--rate <0.5 to 2.0>]\n".utf8))
 			exit(2)
+		}
+		if command == "voice-io" {
+			var rate: Float = 1
+			if let index = arguments.firstIndex(of: "--rate"), index + 1 < arguments.count, let value = Float(arguments[index + 1]) {
+				rate = value
+			}
+			exit(await ParadisVoiceIo.run(rate: rate))
 		}
 		guard #available(macOS 26.0, *) else {
 			ParadisSpeechOutput.shared.error("unsupported", "macOS 26 or later is required")
