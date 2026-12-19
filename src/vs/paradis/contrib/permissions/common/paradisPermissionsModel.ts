@@ -14,6 +14,7 @@
 // macOS の許可）。広い許可は「あなたの権限のまま動くもの」と「この PC の外へ出るもの」。
 
 import { localize } from '../../../../nls.js';
+import { TelemetryLevel } from '../../../../platform/telemetry/common/telemetry.js';
 import { PARADIS_PTY_DAEMON_LEGACY_ENABLED, PARADIS_PTY_HOST_DAEMON_ENABLED, paradisLocalPtyHostDaemonEnabled } from '../../ptyDaemon/common/paradisPtyDaemonSettingKey.js';
 import { IParadisMacPermissionsSnapshot, ParadisMacAppPermissionId, ParadisMacHelperPermissionId, ParadisMacPermissionId, ParadisMacPermissionState, PARADIS_MAC_APP_PERMISSIONS, PARADIS_MAC_HELPER_PERMISSIONS } from './paradisMacPermissions.js';
 
@@ -68,6 +69,43 @@ export interface IParadisPermissionValues {
 	setting(key: string): unknown;
 	readonly mac: IParadisMacPermissionsSnapshot | undefined;
 	readonly computerUseHelper: IParadisHelperPermissions | undefined;
+	/** 実際に送っている量（起動の引数・argv.json・開発版で止めているかを含む）。読めなければ設定の値で出す。 */
+	readonly telemetry?: IParadisEffectiveTelemetry;
+}
+
+/** 設定に関係なく送らない理由。`flag` は `--disable-telemetry`、`crashReporter` は argv.json の `enable-crash-reporter: false` か `--disable-crash-reporter`、`development` はソースから起動した開発版。 */
+export type ParadisTelemetryStop = 'flag' | 'crashReporter' | 'development';
+
+/** エラーと使い方の送信の、実際に効いている状態。 */
+export interface IParadisEffectiveTelemetry {
+	readonly level: 'off' | 'crash' | 'error' | 'all';
+	readonly stoppedBy?: ParadisTelemetryStop;
+}
+
+/**
+ * 実際に送る量を決める。Sentry の関門（paradisSentryConsentMain.ts・paradisSentryRenderer.ts）と同じ順で見る:
+ * 開発版は送らない、`--disable-telemetry` は設定に関係なく止める、クラッシュの報告を止めていれば Sentry を起こさない、
+ * それ以外は本家の `getTelemetryLevel`（古い `telemetry.enableTelemetry` なども含む）の段。
+ */
+export function paradisEffectiveTelemetry(inputs: { readonly level: TelemetryLevel; readonly disableTelemetry: boolean; readonly crashReporterOff: boolean; readonly development: boolean }): IParadisEffectiveTelemetry {
+	const stoppedBy: ParadisTelemetryStop | undefined = inputs.development ? 'development' : inputs.disableTelemetry ? 'flag' : inputs.crashReporterOff ? 'crashReporter' : undefined;
+	if (stoppedBy) {
+		return { level: 'off', stoppedBy };
+	}
+	switch (inputs.level) {
+		case TelemetryLevel.NONE: return { level: 'off' };
+		case TelemetryLevel.CRASH: return { level: 'crash' };
+		case TelemetryLevel.ERROR: return { level: 'error' };
+		default: return { level: 'all' };
+	}
+}
+
+function telemetryLevel(values: IParadisPermissionValues): IParadisEffectiveTelemetry {
+	if (values.telemetry) {
+		return values.telemetry;
+	}
+	const level = str(values, KEY.telemetry);
+	return { level: level === 'off' || level === 'crash' || level === 'error' ? level : 'all' };
 }
 
 /** 行の右端の部品。 */
@@ -118,6 +156,7 @@ const KEY = {
 	readOtherSpaces: 'paradis.agentIde.readOtherSpaces',
 	allowShell: 'paradis.agentIde.allowShellCommands',
 	forceRemoveOwnSpaces: 'paradis.agentIde.forceRemoveOwnSpaces',
+	markAgentInput: 'paradis.agentIde.markAgentInput',
 	taskBridge: 'paradis.taskBoard.bridge.enabled',
 	agentCli: 'paradis.agentCli.enabled',
 	hooks: 'paradis.agentHooks.enabled',
@@ -146,7 +185,7 @@ const KEY = {
 } as const;
 
 /** 行が読み書きする設定キー（変更の通知を拾う範囲）。 */
-export const PARADIS_PERMISSION_SETTING_KEYS: readonly string[] = [...Object.values(KEY), PARADIS_PTY_HOST_DAEMON_ENABLED, PARADIS_PTY_DAEMON_LEGACY_ENABLED];
+export const PARADIS_PERMISSION_SETTING_KEYS: readonly string[] = [...Object.values(KEY), PARADIS_PTY_HOST_DAEMON_ENABLED, PARADIS_PTY_DAEMON_LEGACY_ENABLED, 'telemetry.enableTelemetry', 'telemetry.enableCrashReporter'];
 
 /** 設定の領域の節（paradisSettingsDialog.ts の SECTIONS の id）。 */
 const SEC = {
@@ -414,6 +453,18 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 			can: () => localize('paradis.permissions.agentLimits.can', "呼び出し元ごとに 5 ターミナル・3 スペースまで作る"),
 			// allow-any-unicode-next-line
 			cannot: () => localize('paradis.permissions.agentLimits.no', "起動されたエージェントが、さらに起動・作成すること"),
+		},
+		{
+			id: 'markAgentInput', category: ParadisPermissionCategory.AgentIde, kind: 'setting',
+			// allow-any-unicode-next-line
+			label: localize('paradis.permissions.markAgentInput', "エージェントが送った文に「別のエージェントから」の印を付ける"),
+			control: { kind: 'switch', key: KEY.markAgentInput },
+			can: v => v.setting(KEY.markAgentInput) !== false
+				// allow-any-unicode-next-line
+				? localize('paradis.permissions.markAgentInput.on', "ほかのエージェントへ送った文の先頭に、あなたが打った文ではないことを示す印を付ける")
+				// allow-any-unicode-next-line
+				: localize('paradis.permissions.markAgentInput.off', "印を付けずに送る。受け取ったエージェントが、別のエージェントからの文をあなたの指示と取り違えるおそれがあります"),
+			wide: v => on(v, KEY.allowActions) && v.setting(KEY.markAgentInput) === false,
 		},
 		{
 			id: 'forceRemoveOwnSpaces', category: ParadisPermissionCategory.AgentIde, kind: 'setting',
@@ -859,7 +910,17 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 				],
 			},
 			can: v => {
-				switch (str(v, KEY.telemetry)) {
+				const telemetry = telemetryLevel(v);
+				switch (telemetry.stoppedBy) {
+					// allow-any-unicode-next-line
+					case 'flag': return localize('paradis.permissions.telemetry.flagCan', "起動の引数（--disable-telemetry）で止めているので、設定に関係なく何も送らない");
+					// allow-any-unicode-next-line
+					case 'crashReporter': return localize('paradis.permissions.telemetry.crashReporterCan', "argv.json か起動の引数でクラッシュの報告を止めているので、設定に関係なく何も送らない");
+					// allow-any-unicode-next-line
+					case 'development': return localize('paradis.permissions.telemetry.developmentCan', "ソースから起動した開発版なので、何も送らない");
+					default: break;
+				}
+				switch (telemetry.level) {
 					// allow-any-unicode-next-line
 					case 'off': return localize('paradis.permissions.telemetry.offCan', "何も送らない");
 					// allow-any-unicode-next-line
@@ -872,7 +933,7 @@ export function paradisPermissionRows(): readonly IParadisPermissionRow[] {
 			},
 			// allow-any-unicode-next-line
 			cannot: () => localize('paradis.permissions.telemetry.no', "モバイルアプリのエラーを止めること（リリース版は常に送ります）"),
-			wide: v => str(v, KEY.telemetry) === 'all',
+			wide: v => telemetryLevel(v).level === 'all',
 		},
 		{
 			id: 'updateMode', category: ParadisPermissionCategory.Outbound, kind: 'setting',
