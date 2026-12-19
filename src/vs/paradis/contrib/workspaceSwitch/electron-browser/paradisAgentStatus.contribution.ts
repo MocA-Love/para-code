@@ -71,7 +71,10 @@ export class ParadisAgentStatusPoller extends Disposable implements IWorkbenchCo
 			this.watchInstanceExit(instance);
 		}
 		this._register(terminalInstanceService.onDidCreateInstance(instance => this.watchInstanceExit(instance)));
-		this._register(lifecycleService.onWillShutdown(event => this.preserveTerminalsForReload = event.reason === ShutdownReason.RELOAD));
+		this._register(lifecycleService.onWillShutdown(event => {
+			this.preserveTerminalsForReload = event.reason === ShutdownReason.RELOAD;
+			this.shuttingDown = true;
+		}));
 
 		this.statusSnapshotConsumer = this._register(new ParadisAgentStatusSnapshotConsumer({
 			snapshotService,
@@ -95,6 +98,8 @@ export class ParadisAgentStatusPoller extends Disposable implements IWorkbenchCo
 	private readonly exitListeners = this._register(new DisposableMap<number, IDisposable>());
 	private readonly statusSnapshotConsumer: ParadisAgentStatusSnapshotConsumer;
 	private preserveTerminalsForReload = false;
+	/** 窓を閉じる・アプリを終える途中（端末のプロセスは pty の常駐側で生き続けることがある）。 */
+	private shuttingDown = false;
 
 	private watchInstanceExit(instance: ITerminalInstance): void {
 		if (this.exitListeners.has(instance.instanceId)) {
@@ -109,7 +114,9 @@ export class ParadisAgentStatusPoller extends Disposable implements IWorkbenchCo
 			}
 			notified = true;
 			this.sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL)
-				.call('notifyTerminalExit', [token])
+				// 窓を閉じる・アプリを終える途中の終了は、プロセスが生きていることがあるので「プロセスが終わった」とは言わない
+				// （モバイルの許可・質問の通知を、まだ答えを待っているのに片付けないため）
+				.call('notifyTerminalExit', [token, !this.shuttingDown])
 				.then(() => this.statusSnapshotConsumer.requestRefresh(), () => { /* shared process 未起動時は次のポーリングで整合する */ });
 			this.exitListeners.deleteAndDispose(instance.instanceId);
 		};

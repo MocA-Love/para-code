@@ -313,6 +313,28 @@ describe('ParaCodeAgents', () => {
 		expect({ afterTerminal, askHuman: engine.getTask(id)!.status }).toEqual({ afterTerminal: { status: 'working', question: undefined }, askHuman: 'question' });
 	});
 
+	test('an ask_human question closes on the board only when the person sends a prompt in the terminal', async () => {
+		const { engine, bridge, id } = await setup();
+		engine.start(id, { agent: 'claude' });
+		await until(() => engine.getTask(id)!.activities.some(a => a.label.includes('始めました')));
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
+		bridge.emit({ type: 'report', terminal: 't_1', replyId: 'q1', tool: 'ask_human', args: { question: 'どちらにしますか？', options: ['A', 'B'] } });
+		await until(() => engine.getTask(id)!.status === 'question');
+		// 聞いたターンが終わり、エージェントが自分で動き出した（バックグラウンドの完了の知らせなど）。人は答えていないので閉じない
+		bridge.terminals[0].status = 'idle';
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'idle' });
+		await new Promise(resolve => setTimeout(resolve, 150));
+		bridge.terminals[0].status = 'working';
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
+		await new Promise(resolve => setTimeout(resolve, 150));
+		const afterSelfResume = engine.getTask(id)!.status;
+		// 人がターミナルで発言した（UserPromptSubmit）
+		bridge.emit({ type: 'prompt', terminal: 't_1' });
+		await until(() => engine.getTask(id)!.status === 'working');
+		expect({ afterSelfResume, question: engine.getTask(id)!.question, answered: engine.getTask(id)!.activities.some(a => a.label === 'ターミナルで答えられました') })
+			.toEqual({ afterSelfResume: 'question', question: undefined, answered: true });
+	});
+
 	test('a turn that ends without complete_step stalls the task; exit fails it; cancel closes the terminal', async () => {
 		const { engine, bridge, id } = await setup();
 		engine.start(id, { agent: 'claude' });
