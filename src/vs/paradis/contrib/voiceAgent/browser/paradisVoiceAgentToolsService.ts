@@ -28,6 +28,10 @@ export interface IParadisVoiceAgentToolsService {
 	 * 決める。コマンドの引数からは受けない）。
 	 */
 	callTool(name: string, args: unknown, humanPressed?: boolean): Promise<IParadisVoiceAgentToolResultText>;
+	/** 新しい会話を始めた（声の窓を開いた）。閉じたときに断るようにした呼び出しを、また通す。 */
+	open(): Promise<void>;
+	/** 声の窓を閉じた。順番を待っている書き込みを捨て、open まで呼び出しを断ってもらう。 */
+	cancel(): Promise<void>;
 	/**
 	 * 確かめる前に、その呼び出しの読み上げる文を Para Code の中身から作る（エージェントの承認・質問への答えなど）。
 	 * 引数が合わない・もう待っていないなら error（確かめずに LLM へ返す）。特に無ければ undefined。
