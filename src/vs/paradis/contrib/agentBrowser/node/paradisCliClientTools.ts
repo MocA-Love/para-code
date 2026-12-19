@@ -8,7 +8,7 @@
 
 // Para Code の外の接続先（`para auth login` で登録した端末）に開く道具の一覧。設計は mock/cli-external/cli-external-design.html
 // の 3 章（T1 読む・T2a 操作・T2b エージェントに頼む・T3 人だけ）。既定は断り、ここに載せた道具だけを許した窓へ届ける。
-// 今は T1 の一覧 2 つだけ（PR 4a）。
+// 今は T1 の一覧 2 つと、T2a のスペースの作成・削除（エージェントの起動・setup・変更ごとの削除は除く）。
 
 import { IParadisCliClientRecord, ParadisCliClientTier } from '../common/paradisCliClientProtocol.js';
 import { ParadisCliGroup } from '../common/paradisCliCatalog.js';
@@ -19,6 +19,8 @@ import { PARADIS_AGENT_IDE_TOOLS } from '../../agentIde/common/paradisAgentIde.j
 export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: string; readonly group: ParadisCliGroup; readonly tier: ParadisCliClientTier }> = new Map([
 	['list_spaces', { op: 'listSpaces', group: 'ide', tier: 'read' }],
 	['list_terminals', { op: 'listTerminals', group: 'terminal', tier: 'read' }],
+	['create_space', { op: 'createSpace', group: 'ide', tier: 'act' }],
+	['remove_space', { op: 'removeSpace', group: 'ide', tier: 'act' }],
 ]);
 
 const TIER_RANK: Readonly<Record<ParadisCliClientTier, number>> = { read: 0, act: 1, delegate: 2 };
@@ -35,5 +37,5 @@ export function paradisCliClientTools(client: IParadisCliClientRecord): readonly
 			const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name);
 			return entry !== undefined && paradisCliClientTierAllows(client.scope.tier, entry.tier);
 		})
-		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.)` }));
+		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.${PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name)?.tier === 'act' ? ' Starting an agent, setup scripts and force are not available; pass repository to create_space.' : ''})` }));
 }

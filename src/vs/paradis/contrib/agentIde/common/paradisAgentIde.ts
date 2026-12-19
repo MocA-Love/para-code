@@ -53,8 +53,16 @@ export const PARADIS_AGENT_IDE_METHOD = 'run';
  * 受けるのは読むだけの要求（{@link PARADIS_AGENT_IDE_CLIENT_OPS}）だけで、範囲はその窓のすべて（接続先の範囲 `window`）。
  */
 export const PARADIS_AGENT_IDE_CLIENT_METHOD = 'runForClient';
-/** 外の接続先に許す窓の要求。 */
-export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlySet<string> = new Set(['listSpaces', 'listTerminals']);
+/**
+ * 外の接続先に許す窓の要求と、要る段（`read` 読むだけ・`act` Para Code の中で完結する操作）。shared process でも段を比べて
+ * から送るが、窓の側でも比べる。
+ */
+export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, 'read' | 'act'> = new Map([
+	['listSpaces', 'read'],
+	['listTerminals', 'read'],
+	['createSpace', 'act'],
+	['removeSpace', 'act'],
+]);
 /** 外の接続先を、窓の処理の中で呼び出し元として表す印（ペインのトークンとは重ならない）。 */
 export const PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX = 'cli-client:';
 
