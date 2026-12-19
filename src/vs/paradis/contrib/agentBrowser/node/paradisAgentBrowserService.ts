@@ -25,6 +25,8 @@ import { CancellationTokenSource } from '../../../../base/common/cancellation.js
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
+import { IParadisCliClientAuthorization, paradisParseCliClientAuthorization, PARADIS_CLI_CLIENT_WHOAMI_METHOD } from '../common/paradisCliClientProtocol.js';
+import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -203,6 +205,10 @@ export interface IParadisAgentBrowserIngressLease {
 }
 
 const MAX_BODY_BYTES = PARADIS_AGENT_HOOK_MAX_BODY_BYTES;
+/** 外の接続先の要求の本文の上限（道具の引数だけなので小さくてよい）。 */
+const PARADIS_CLI_CLIENT_MAX_BODY_BYTES = 256 * 1024;
+/** 外の接続先からの、同時に処理する要求の上限。 */
+const PARADIS_CLI_CLIENT_MAX_CONCURRENT = 8;
 const MAX_EXTERNAL_BINDINGS = PARADIS_EXACT_VIEW_BACKGROUND_THROTTLING_MAX_BINDINGS;
 const MAX_RENDERER_WINDOWS = 4096;
 const MAX_PANE_TOKEN_LENGTH = 200;
@@ -933,6 +939,10 @@ export class ParadisAgentBrowserService extends Disposable {
 	private readonly _confinedCallerChecks = new WeakMap<Socket, Map<string, { readonly key: string; readonly result: Promise<boolean> }>>();
 	/** 接続元を確かめられなかった回数（ペインと理由の組ごと）。ログを初回と 2 の累乗の回だけに間引く。 */
 	private readonly _callerUnverifiedCounts = new Map<string, number>();
+	/** Para Code の外から `para` を使う接続先の台帳（paradisCliClients.ts）。 */
+	private readonly _cliClients: ParadisCliClients;
+	/** 外の接続先からの、処理中の要求の数（{@link PARADIS_CLI_CLIENT_MAX_CONCURRENT} まで）。 */
+	private _cliClientRequestsInFlight = 0;
 	/** トークンごとの、最後に接続元を確かめられなかった理由（断る文を選ぶため。256 件で空にする）。 */
 	private readonly _lastCallerUnverifiedReason = new Map<string, ParadisPeerUnknownReason | 'pane-not-registered'>();
 	/** 接続元の分類（テストで差し替える）。 */
@@ -1131,6 +1141,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		private readonly localVoiceOutput?: IParadisLocalVoiceOutput & { readonly shellEnv?: ParadisCachedShellEnv },
 	) {
 		super();
+		this._cliClients = new ParadisCliClients(this._userDataPath, undefined, error => this._runNonThrowingDiagnostic(() => this.logService.warn('[ParadisAgentBrowser] CLI client ledger error', error)));
 		// Bot が、前に出す依頼に応えなかったペインのエージェントがまだ動いているかを聞く（同じ会話を 2 つ起こさないため）
 		setParadisAgentPaneLivenessProbe(token => this._hookOwnership.ownerAlive(token));
 		this._register(toDisposable(() => setParadisAgentPaneLivenessProbe(undefined)));
@@ -4193,6 +4204,119 @@ export class ParadisAgentBrowserService extends Disposable {
 	}
 
 	/**
+	 * Para Code の外の接続先（`Authorization: ParaClient …`）からの要求（設計: mock/cli-external/cli-external-design.html）。
+	 * 署名・期限・取り消しを確かめ、接続元がペインの中のプロセスなら断る（ペインの中のエージェントが外用の鍵を読んで、
+	 * ペインの制限を抜けないように）。今は自分の登録を返す `para-cli/whoami` だけを受け、道具はまだ使わせない
+	 * （範囲を道具へ当てる作業は別の PR）。呼び出しはすべて記録に残す。
+	 */
+	private async _handleCliClientRequest(req: http.IncomingMessage, res: http.ServerResponse, authorization: IParadisCliClientAuthorization | 'malformed'): Promise<void> {
+		const refuse = (status: number, reason: string, message: string) => {
+			if (!res.headersSent) {
+				res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+			}
+			res.end(JSON.stringify({ error: message, reason }));
+		};
+		// Web ページの JavaScript からの要求は受けない（署名のヘッダーが要るので通常は事前確認で止まるが、二重に断る）
+		if (req.method !== 'POST' || req.headers.origin !== undefined) {
+			return refuse(403, 'not-allowed', 'This endpoint accepts only POST requests from the para command.');
+		}
+		if (authorization === 'malformed') {
+			return refuse(401, 'malformed', 'The ParaClient authorization header is malformed.');
+		}
+		// 本文を読む前に、ヘッダーだけで決まることを確かめる（知らない接続先に本文を読ませない）
+		const checked = await this._cliClients.precheck(authorization);
+		const refusedVerification = (verification: Extract<ParadisCliClientVerification, { ok: false }>, method: string) => {
+			if (verification.reason !== 'unknown-client') {
+				void this._cliClients.log({ client: authorization.id, name: '', kind: 'person', method, result: `refused:${verification.reason}` });
+			}
+			return refuse(401, verification.reason, verification.reason === 'unknown-client' || verification.reason === 'expired'
+				? 'This terminal is not connected to Para Code (it was never connected, was removed, or expired). Run: para auth login'
+				: 'Para Code refused the signature of this request. Run the command again; if it keeps failing, run: para auth login');
+		};
+		if (!checked.ok) {
+			return refusedVerification(checked, '(unread)');
+		}
+		const declaredLength = Number(req.headers['content-length']);
+		if (Number.isFinite(declaredLength) && declaredLength > PARADIS_CLI_CLIENT_MAX_BODY_BYTES) {
+			return refuse(413, 'body', 'Request body too large.');
+		}
+		if (this._cliClientRequestsInFlight >= PARADIS_CLI_CLIENT_MAX_CONCURRENT) {
+			return refuse(503, 'busy', 'Too many requests from outside terminals at once. Retry in a moment.');
+		}
+		this._cliClientRequestsInFlight++;
+		try {
+			const controller = new AbortController();
+			const onClose = () => controller.abort();
+			req.once('close', onClose);
+			let bodyBytes: Buffer;
+			try {
+				bodyBytes = await this._readBodyBytes(req, PARADIS_CLI_CLIENT_MAX_BODY_BYTES, controller.signal);
+			} catch {
+				return refuse(413, 'body', 'Request body rejected.');
+			} finally {
+				req.off('close', onClose);
+			}
+			const body = bodyBytes.toString('utf8');
+			let rpc: IJsonRpcRequest | undefined;
+			try {
+				const parsed = JSON.parse(body) as unknown;
+				rpc = parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof (parsed as IJsonRpcRequest).method === 'string' ? parsed as IJsonRpcRequest : undefined;
+			} catch {
+				rpc = undefined;
+			}
+			const method = rpc?.method ?? '(invalid)';
+			const verification = await this._cliClients.verify(authorization, req.method, req.headers.host ?? '', req.url ?? '/', paradisCliClientBodySha256(bodyBytes));
+			if (!verification.ok) {
+				return refusedVerification(verification, method);
+			}
+			const client = verification.client;
+			const log = (result: string) => this._cliClients.log({ client: client.id, name: client.name, kind: client.kind, method, result });
+			if (await this._isCallerInsideAnyPane(req.socket)) {
+				void log('refused:from-pane');
+				return refuse(403, 'from-pane', 'This request came from a process inside a Para Code terminal. Terminals inside Para Code use their own identity: run para there without the outside-terminal key.');
+			}
+			if (!rpc) {
+				void log('refused:invalid');
+				this._sendJsonRpc(res, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
+				return;
+			}
+			if (rpc.method === PARADIS_CLI_CLIENT_WHOAMI_METHOD) {
+				// 受けると決めた後で、使った時刻と期限を進める（断る要求で期限を延ばさせない）
+				const current = await this._cliClients.touch(client.id) ?? client;
+				void log('ok');
+				this._sendJsonRpc(res, {
+					jsonrpc: '2.0', id: rpc.id ?? null, result: {
+						id: current.id, name: current.name, kind: current.kind, remote: current.remote, scope: current.scope,
+						expiresAt: new Date(current.expiresAt).toISOString(),
+					},
+				});
+				return;
+			}
+			void log('refused:not-available');
+			this._sendJsonRpc(res, { jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: 'This Para Code does not let outside terminals use its tools yet. Run para in a terminal inside Para Code.' } });
+		} finally {
+			this._cliClientRequestsInFlight--;
+		}
+	}
+
+	/**
+	 * 接続を持つプロセスが、手元のどれかのペインのシェル（構造化した子を含む）の子孫だと分かったか。確かめられないときは
+	 * false（今は自分の登録を返すだけなので通す側に倒す。道具を使わせるときは、段ごとに扱いを決める）。
+	 */
+	private async _isCallerInsideAnyPane(socket: Socket): Promise<boolean> {
+		const port = this._port;
+		const pids = paradisOtherPaneShellPids('', this._localPaneShellsForRefusal());
+		if (port === undefined || pids.length === 0 || typeof socket.remotePort !== 'number' || socket.localPort !== port) {
+			return false;
+		}
+		try {
+			return await this._classifyPeer(socket.remotePort, port, process.pid, { ancestorPids: pids }) === 'descendant';
+		} catch {
+			return false;
+		}
+	}
+
+	/**
 	 * ブラウザの残りの道具を断るときの文。照合を通れなかった理由で選ぶ（ペインがまだ登録されていない・機械が忙しくて
 	 * 確かめられなかったときは、やり直せば通ることを伝える。そうでなければ、ほかのペインの中から名乗ったか、端末から
 	 * 切り離したプロセスかを分ける）。
@@ -4670,6 +4794,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			return;
 		}
 
+		const clientAuthorization = paradisParseCliClientAuthorization(req.headers.authorization);
+		if (clientAuthorization !== undefined) {
+			// Para Code の外の接続先（ペインのトークンとは別の入口。ペインの台帳も枠も使わない）
+			return this._handleCliClientRequest(req, res, clientAuthorization);
+		}
 		const requestedToken = this._extractToken(req);
 		let ingressLease = requestedToken === undefined ? undefined : this.captureIngressLease(requestedToken);
 		if (ingressLease === undefined && requestedToken !== undefined && this._isHookTokenPossiblyUnsynced(requestedToken)) {

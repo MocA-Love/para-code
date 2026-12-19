@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { generateKeyPairSync, sign } from 'crypto';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
@@ -307,6 +308,9 @@ function createFixture(): {
 		},
 	};
 }
+
+import { paradisCliClientSigningInput, paradisFormatCliClientAuthorization, PARADIS_CLI_CLIENT_WHOAMI_METHOD } from '../../common/paradisCliClientProtocol.js';
+import { ParadisCliClients, paradisCliClientBodySha256 } from '../../node/paradisCliClients.js';
 
 suite('ParadisAgentBrowser authority integration', () => {
 	async function openCodeFixture(remoteAuthority?: string) {
@@ -4418,5 +4422,68 @@ suite('ParadisAgentBrowser authority integration', () => {
 			],
 			unregisteredRefused: true,
 		});
+	});
+	test('an outside terminal is answered only after its signature checks out, is refused from inside a pane, and cannot call tools yet; every call is logged', async () => {
+		const fixture = createFixture();
+		const now = Date.now();
+		const files = new Map<string, string>();
+		const ledger = new ParadisCliClients('/userdata', {
+			now: Date.now,
+			readFile: async path => { const text = files.get(path); if (text === undefined) { throw new Error('ENOENT'); } return text; },
+			writeFileAtomic: async (path, data) => { files.set(path, data); },
+			appendFile: async (path, data) => { files.set(path, (files.get(path) ?? '') + data); },
+			fileSize: async path => files.get(path)?.length,
+			rename: async () => undefined,
+		});
+		const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+		const id = '0123456789abcdef';
+		await ledger.add({
+			id, name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+			scope: { tier: 'act', spaces: 'window', browser: true, conversation: 'text' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
+		});
+		Reflect.set(fixture.service, '_cliClients', ledger);
+		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
+		let insidePane = false;
+		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => insidePane);
+		let nonce = 0;
+		const send = async (method: string, options: { readonly tamper?: boolean; readonly origin?: string } = {}) => {
+			const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method });
+			const timestamp = Date.now();
+			const nonceText = (++nonce).toString(16).padStart(16, '0');
+			const signature = sign(null, Buffer.from(paradisCliClientSigningInput(id, timestamp, nonceText, 'POST', '127.0.0.1:47286', '/', paradisCliClientBodySha256(options.tamper ? '{}' : body))), privateKey).toString('base64url');
+			const request = new TestRequest('POST', '/', body);
+			request.headers.host = '127.0.0.1:47286';
+			request.headers.authorization = paradisFormatCliClientAuthorization({ id, timestamp, nonce: nonceText, signature });
+			if (options.origin) {
+				request.headers.origin = options.origin;
+			}
+			Reflect.set(fixture.service, '_readBodyBytes', async () => Buffer.from(body));
+			const response = new TestResponse();
+			await Reflect.get(fixture.service, '_handleRequest').call(fixture.service, request, response);
+			return { status: response.statusCode ?? 200, body: response.body };
+		};
+		const whoami = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
+		const tool = await send('tools/call');
+		const tampered = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { tamper: true });
+		const fromPage = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { origin: 'https://example.com' });
+		insidePane = true;
+		const fromPane = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
+		const log = (files.get('/userdata/logs/paradis-cli-access.jsonl') ?? '').trim().split('\n').map(line => (JSON.parse(line) as { method: string; result: string })).map(entry => `${entry.method}:${entry.result}`);
+		assert.deepStrictEqual({
+			whoami: { status: whoami.status, name: (JSON.parse(whoami.body) as { result?: { name?: string } }).result?.name },
+			tool: (JSON.parse(tool.body) as { error?: { code?: number } }).error?.code,
+			tampered: [tampered.status, (JSON.parse(tampered.body) as { reason: string }).reason],
+			fromPage: fromPage.status,
+			fromPane: [fromPane.status, (JSON.parse(fromPane.body) as { reason: string }).reason],
+			log,
+		}, {
+			whoami: { status: 200, name: 'Warp' },
+			tool: -32601,
+			tampered: [401, 'bad-signature'],
+			fromPage: 403,
+			fromPane: [403, 'from-pane'],
+			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
+		});
+		fixture.service.dispose();
 	});
 });
