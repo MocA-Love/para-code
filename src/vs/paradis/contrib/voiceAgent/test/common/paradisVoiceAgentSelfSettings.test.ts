@@ -57,6 +57,23 @@ suite('paradisVoiceAgentSelfSettings', () => {
 		});
 	});
 
+	test('changes the voice at once, and an empty voice goes back to the notification voice', () => {
+		const custom = paradisVoiceAgentSettingsSnapshot(key => ({ ...settings, 'paradis.voiceAgent.voiceId': ' voice-b ' })[key], 'scribe', 'anthropic');
+		assert.deepStrictEqual({
+			pick: plan({ kind: 'voice', value: 'voice-b' }),
+			followAlready: plan({ kind: 'voice', value: '' }),
+			snapshot: custom.voiceId,
+			same: paradisVoiceAgentSelfSettingPlan(custom, { kind: 'voice', value: 'voice-b' }).reason,
+			back: paradisVoiceAgentSelfSettingPlan(custom, { kind: 'voice', value: '' }).writes,
+		}, {
+			pick: ['none', 'same', null, 'voiceId=voice-b'],
+			followAlready: ['none', 'same', null, ''],
+			snapshot: 'voice-b',
+			same: 'same',
+			back: [{ key: 'paradis.voiceAgent.voiceId', value: undefined }],
+		});
+	});
+
 	test('raising the monthly budget needs the held key, lowering it does not, and keys are never taken by voice', () => {
 		assert.deepStrictEqual({
 			raise: plan({ kind: 'monthlyBudget', value: 30 }),

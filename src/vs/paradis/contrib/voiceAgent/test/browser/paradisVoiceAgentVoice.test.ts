@@ -71,7 +71,7 @@ suite('Paradis voice agent: voice in the window', () => {
 		const session = new FakeSession();
 		store.add(session.emitter);
 		const crash = store.add(new Emitter<void>());
-		const voiceService: IParadisVoiceAgentVoiceService = { _serviceBrand: undefined, supported: true, session: () => session, onDidCrash: crash.event };
+		const voiceService: IParadisVoiceAgentVoiceService = { _serviceBrand: undefined, supported: true, session: () => session, onDidCrash: crash.event, listVoices: async () => [] };
 		const notifications = upcastPartial<IParadisNotificationsSettingsService>({
 			getAivisSettings: () => upcastPartial<IParadisAivisSettings>({ elevenLabsVoiceId: options.voiceId ?? 'voice-fake' }),
 		});
@@ -120,6 +120,30 @@ suite('Paradis voice agent: voice in the window', () => {
 			// Haiku 1000/100 トークン（$0.00015）＋ Scribe 1 時間（$0.22）＋ 読み上げ 1,000 文字（$0.04）
 			cost: 0.26015,
 		});
+	});
+
+	test('uses the voice chosen for the agent over the notification voice, and with hold-to-talk listens only while held', async () => {
+		const { controller, session } = create({ settings: { 'paradis.voiceAgent.voiceId': 'voice-agent', 'paradis.voiceAgent.pushToTalk': true } });
+		await controller.start();
+		await controller.setTalking(true);
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		await controller.setTalking(true);
+		const held = controller.talking;
+		await controller.setTalking(false);
+		session.emitter.fire({ type: 'speaking', speaking: true });
+		await controller.stopSpeaking();
+		assert.deepStrictEqual({ held, pushToTalk: controller.pushToTalk, calls: session.calls }, {
+			held: true,
+			pushToTalk: true,
+			calls: [
+				['start', { elevenLabsKey: 'given', voiceId: 'voice-agent', rate: 1.1, language: 'ja', pushToTalk: true }],
+				// 準備中に押したのは効かない
+				['setTalking', true],
+				['setTalking', false],
+				['stopSpeaking'],
+			],
+		});
+		await controller.stop();
 	});
 
 	test('takes the listening language from the dictation language setting, and Japanese for auto', () => {

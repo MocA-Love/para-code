@@ -32,6 +32,9 @@ import { ParadisSegmented } from '../../../browser/paradisSegmented.js';
 import { ParadisSelect } from '../../../browser/paradisSelect.js';
 import { ParadisSwitch } from '../../../browser/paradisSwitch.js';
 import { IParadisVoiceAgentKeysService, ParadisVoiceAgentKeySaveError } from '../browser/paradisVoiceAgentKeys.js';
+import { IParadisVoiceAgentVoiceService } from '../browser/paradisVoiceAgentVoice.js';
+import { IParadisNotificationsSettingsService } from '../../notifications/browser/paradisNotificationsSettings.js';
+import type { IParadisElevenLabsVoice } from '../../notifications/common/paradisElevenLabs.js';
 import {
 	PARADIS_VOICE_AGENT_ENABLED_SETTING,
 	PARADIS_VOICE_AGENT_KEY_PROVIDERS,
@@ -45,7 +48,9 @@ import {
 	PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATES,
+	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
 	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
+	PARADIS_VOICE_AGENT_VOICE_SETTING,
 	paradisVoiceAgentEffort,
 	paradisVoiceAgentListening,
 	paradisVoiceAgentLlmProvider,
@@ -69,6 +74,8 @@ const WATCHED_SETTINGS = [
 	PARADIS_VOICE_AGENT_LLM_MODEL_SETTING,
 	PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
+	PARADIS_VOICE_AGENT_VOICE_SETTING,
+	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
 	PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING,
 	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING,
@@ -154,6 +161,8 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 	private readonly typedKeys = new Map<ParadisVoiceAgentKeyProvider, string>();
 	/** 今描いているキーの欄（未設定のキーだけ）。 */
 	private readonly keyInputs = new Map<ParadisVoiceAgentKeyProvider, HTMLInputElement>();
+	/** ElevenLabs の声の一覧。読み始めたら 'loading'、読めなかったら null。 */
+	private voices: readonly IParadisElevenLabsVoice[] | 'loading' | null | undefined;
 
 	constructor(
 		section: HTMLElement,
@@ -161,6 +170,8 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		@IContextViewService private readonly contextViewService: IContextViewService,
 		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
 		@IParadisVoiceAgentKeysService private readonly keys: IParadisVoiceAgentKeysService,
+		@IParadisVoiceAgentVoiceService private readonly voiceService: IParadisVoiceAgentVoiceService,
+		@IParadisNotificationsSettingsService private readonly notificationsSettings: IParadisNotificationsSettingsService,
 	) {
 		super();
 		this.root = dom.append(section, $('.paradis-voice-agent-settings'));
@@ -175,7 +186,15 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 				this.scheduleRender();
 			}
 		}));
-		this._register(this.keys.onDidChange(() => this.scheduleRender()));
+		this._register(this.keys.onDidChange(provider => {
+			if (provider === 'elevenlabs' && this.voices !== 'loading') {
+				// キーが変わったら声の一覧も読み直す
+				this.voices = undefined;
+			}
+			this.scheduleRender();
+		}));
+		// 通知の音声報告の声を替えたら、「同じ声」の名前を描き直す
+		this._register(this.notificationsSettings.onDidChange(() => this.scheduleRender()));
 		this.render();
 		void this.keys.whenLoaded().then(() => this.scheduleRender());
 	}
@@ -311,11 +330,51 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 	private renderVoice(): void {
 		this.groupHead(STR_GROUP_VOICE);
 		const rate = paradisVoiceAgentPlaybackRate(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING));
-		const { row } = this.row(localize('paradis.voiceAgent.settings.rate', "話す速さ"), localize('paradis.voiceAgent.settings.rateDesc', "再生の側で速さを変えます（声の高さは変わりません）。読み上げは ElevenLabs の Eleven v4 Turbo で、声は通知の読み上げと同じです。"));
+		this.renderVoiceChoice();
+		const { row } = this.row(localize('paradis.voiceAgent.settings.rate', "話す速さ"), localize('paradis.voiceAgent.settings.rateDescOnly', "再生の側で速さを変えます（声の高さは変わりません）。"));
 		const select = this.body.add(new ParadisSelect(row, this.contextViewService, this.configurationService,
 			PARADIS_VOICE_AGENT_PLAYBACK_RATES.map(value => ({ value: String(value), label: value === 1 ? localize('paradis.voiceAgent.settings.rateNormal', "1.0 倍（標準）") : localize('paradis.voiceAgent.settings.rateValue', "{0} 倍", value.toFixed(1)) })),
 			String(rate), { ariaLabel: localize('paradis.voiceAgent.settings.rate', "話す速さ"), className: 'psd-select' }));
 		this.body.add(select.onDidChange(value => this.write(PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING, Number(value))));
+
+		const pushToTalk = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING) === true;
+		const talkRow = this.row(localize('paradis.voiceAgent.settings.pushToTalk', "押している間だけ聞く"), localize('paradis.voiceAgent.settings.pushToTalkDesc', "「声」の窓の「押して話す」ボタンか、スペースキーを押している間だけ聞きます。オフなら、マイクのボタンを押してから止めるまで聞き続けます。次に声の会話を始めたときから効きます。"));
+		const talkSwitch = this.body.add(new ParadisSwitch(talkRow.row, { checked: pushToTalk, ariaLabel: localize('paradis.voiceAgent.settings.pushToTalk', "押している間だけ聞く") }));
+		this.body.add(talkSwitch.onDidChange(checked => this.write(PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING, checked)));
+	}
+
+	/** 声の行。既定は通知の音声報告の声に従い、ElevenLabs の一覧から別の声も選べる。声で「声を〇〇に変えて」と頼んで変わるのもこの行。 */
+	private renderVoiceChoice(): void {
+		if (this.voices === undefined) {
+			this.voices = 'loading';
+			void this.voiceService.listVoices().then(voices => {
+				this.voices = voices ?? null;
+				this.scheduleRender();
+			});
+		}
+		const list = Array.isArray(this.voices) ? this.voices as readonly IParadisElevenLabsVoice[] : [];
+		const chosen = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_VOICE_SETTING);
+		const current = typeof chosen === 'string' ? chosen.trim() : '';
+		const notificationId = this.notificationsSettings.getAivisSettings().elevenLabsVoiceId.trim();
+		const notificationName = list.find(voice => voice.voiceId === notificationId)?.name;
+		const followLabel = !notificationId
+			? localize('paradis.voiceAgent.settings.voiceFollowUnset', "通知の音声報告と同じ声（まだ選ばれていません）")
+			: notificationName
+				? localize('paradis.voiceAgent.settings.voiceFollowNamed', "通知の音声報告と同じ声（{0}）", notificationName)
+				: localize('paradis.voiceAgent.settings.voiceFollow', "通知の音声報告と同じ声");
+		const options = [{ value: '', label: followLabel }, ...list.map(voice => ({ value: voice.voiceId, label: voice.description ? `${voice.name}（${voice.description}）` : voice.name }))];
+		if (current && !list.some(voice => voice.voiceId === current)) {
+			options.push({ value: current, label: localize('paradis.voiceAgent.settings.voiceSaved', "選んだ声（{0}）", current) });
+		}
+		const description = this.voices === 'loading'
+			? localize('paradis.voiceAgent.settings.voiceLoading', "読み上げに使う ElevenLabs の声です。声の一覧を読み込み中…")
+			: this.voices === null
+				? localize('paradis.voiceAgent.settings.voiceNoList', "読み上げに使う ElevenLabs の声です。ElevenLabs の API キーを入れると、ほかの声の一覧が出ます。")
+				: localize('paradis.voiceAgent.settings.voiceDesc', "読み上げに使う ElevenLabs の声です（モデルは Eleven v4 Turbo）。既定は通知の音声報告の声に従います。");
+		const { row } = this.row(localize('paradis.voiceAgent.settings.voice', "声"), description);
+		const select = this.body.add(new ParadisSelect(row, this.contextViewService, this.configurationService, options, current,
+			{ ariaLabel: localize('paradis.voiceAgent.settings.voice', "声"), className: 'psd-select' }));
+		this.body.add(select.onDidChange(value => this.write(PARADIS_VOICE_AGENT_VOICE_SETTING, value || undefined)));
 	}
 
 	private renderKeys(listening: ParadisVoiceAgentListening, provider: ParadisVoiceAgentLlmProvider): void {
