@@ -4493,12 +4493,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 			relayed: [401, 'bad-signature'],
 			fromPage: 403,
 			fromPane: [403, 'from-pane'],
-<<<<<<< HEAD
 			disabled: [403, 'disabled'],
-			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
-=======
 			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
->>>>>>> para/cli-client-registry
 		});
 		fixture.service.dispose();
 	});
