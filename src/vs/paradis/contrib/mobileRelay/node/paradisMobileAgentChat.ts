@@ -94,6 +94,8 @@ import { PARADIS_ANTIGRAVITY_APPROVAL_TOOLS, paradisAntigravityApprovalCardInput
 import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisAntigravityApprovalHold.js';
 import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { paradisIsStructuredAgentToken, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
+import { paradisIsRexAgentToken } from '../../rexBridge/node/paradisRexAgentPanes.js';
+import { PARADIS_REX_AGENT_WINDOW_ID } from '../../rexBridge/common/paradisRexProtocol.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisAgentMonitor, ParadisAgentMonitorWatch, paradisMonitorsForStoppedPane } from '../../agentChat/common/paradisAgentMonitors.js';
@@ -1001,6 +1003,16 @@ function isValidEpoch(epoch: unknown): boolean {
 /** 質問・承認の ID の形: 空でない 500 文字までの文字列。 */
 function isValidInteractionId(interactionId: unknown): boolean {
 	return typeof interactionId === 'string' && interactionId.length > 0 && interactionId.length <= 500;
+}
+
+/** 2 つの作業フォルダが同じか（末尾の `/` と、macOS の `/tmp` ⇄ `/private/tmp` のような別名を同じにみなす）。 */
+async function paradisSameFolder(a: string, b: string): Promise<boolean> {
+	const plain = (path: string) => path.length > 1 ? path.replace(/\/+$/, '') : path;
+	if (plain(a) === plain(b)) {
+		return true;
+	}
+	const [left, right] = await Promise.all([fs.realpath(plain(a)).catch(() => undefined), fs.realpath(plain(b)).catch(() => undefined)]);
+	return left !== undefined && left === right;
 }
 
 function isValidAttachRequest(msg: AgentInboundCandidate): msg is AgentInboundCandidate & Extract<AgentInbound, { t: 'attach' }> {
@@ -4642,7 +4654,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		const session = this.paneSessions.get(token);
 		const terminalId = this.terminalIdForToken(token);
 		const owner = terminalId !== undefined ? this.ownerForPane(terminalId, token) : undefined;
-		if (session?.agent !== 'codex' || terminalId === undefined || owner === undefined || !this.tailers.has(token)) {
+		// Rex のペイン（仮のウィンドウ）には打つウィンドウが無い。頼まない（知らせも出さない）
+		if (session?.agent !== 'codex' || terminalId === undefined || owner === undefined || !this.tailers.has(token) || owner.windowId === PARADIS_REX_AGENT_WINDOW_ID) {
 			return false;
 		}
 		this.requestAction('', owner.windowId, owner.windowSession, owner.rendererGeneration, encoder.encode(JSON.stringify({
@@ -5024,8 +5037,9 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		this.lastPersistedSessionSignature = signature;
-		// 構造化した会話（ペインを持たない子）の身元のトークンは保存しない（#1293。子ごとに新しく、起動し直すと意味が無い）
-		const persistable = (session: IPaneSessionInfo) => !paradisIsStructuredAgentToken(session.token);
+		// 構造化した会話（ペインを持たない子）の身元のトークンは保存しない（#1293。子ごとに新しく、起動し直すと意味が無い）。
+		// Rex のペインのトークンも同じ（Rex とのつながりごとに新しい）
+		const persistable = (session: IPaneSessionInfo) => !paradisIsStructuredAgentToken(session.token) && !paradisIsRexAgentToken(session.token);
 		this.sessionStore.persist([
 			...[...this.paneSessions.values()].filter(persistable).map(session => ({
 				token: session.token, agent: session.agent, transcriptPath: session.transcriptPath,
@@ -5105,6 +5119,8 @@ export class ParadisMobileAgentChat extends Disposable {
 	/** コマンド検知トリガーの再探索タイマー (dispose時に確実に止める)。 */
 	private readonly cliDiscoveryTimers = new Map<string, Set<ReturnType<typeof setTimeout>>>();
 	private readonly cliDiscoveryGenerations = new Map<string, number>();
+	/** CLI の起動を見て、まだ終わりを見ていないペインのエージェント（同じフォルダの Codex を数えるのに使う）。 */
+	private readonly cliRunningAgents = new Map<string, ParadisAgentKind>();
 	private readonly cliReconciliationTimers = new Map<string, ReturnType<typeof setInterval>>();
 	private readonly cliReconciliationWatermarks = new Map<string, number>();
 	/** hook で見た transcript。ほかのペインの照合で採らないために覚える。 */
@@ -5148,6 +5164,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		// このターミナルでエージェントCLIが起動したのを実際に見た。前回から引き継いだ
 		// セッションであっても、これで「今このペインで動いている」と言い切れる。
 		this.rememberAgentEvidence(token);
+		this.cliRunningAgents.set(token, agent);
 		const baseCwd = cwd ?? this.tokenToCwd.get(token);
 		const effectiveCwd = commandCwd !== undefined && baseCwd !== undefined ? resolve(baseCwd, commandCwd) : baseCwd;
 		if (effectiveCwd === undefined) {
@@ -5231,6 +5248,9 @@ export class ParadisMobileAgentChat extends Disposable {
 	 */
 	onCliCommandFinished(token: string, reason: 'exited' | 'suspended' | 'pane-gone' = 'exited'): void {
 		this.cancelCliDiscovery(token);
+		if (reason === 'exited') {
+			this.cliRunningAgents.delete(token);
+		}
 		this.cliDiscoveryGenerations.set(token, (this.cliDiscoveryGenerations.get(token) ?? 0) + 1);
 		this.activeTurnTokens.delete(token);
 		if (reason === 'exited') {
@@ -6389,6 +6409,163 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/**
+	 * 端末ごとに、そのペインの会話を見せてよいか（Rex のペインは端末ごとの許可がある）。購読と送るたびに確かめる。
+	 * 渡さなければどの端末にも見せる（今のターミナル）。
+	 */
+	setPaneAccessCheck(check: (mobileId: string, owner: IParadisMobilePaneOwner) => boolean): void {
+		this.paneAccessCheck = check;
+	}
+
+	private paneAccessCheck: (mobileId: string, owner: IParadisMobilePaneOwner) => boolean = () => true;
+
+	/**
+	 * そのフォルダで動いている Codex のペインの数（Rex のペインを除く。Rex のペインの数は Rex ブリッジが数える）。同じフォルダに
+	 * 2 つ以上あると、作業フォルダからの探索ではどの会話か決められない。
+	 */
+	async codexPaneCountIn(cwd: string): Promise<number> {
+		const same = async (other: string | undefined) => other !== undefined && await paradisSameFolder(other, cwd);
+		const tokens = new Set<string>();
+		// 会話を結んだペインと、起動を見てまだ結んでいないペイン（その間に Rex のペインが先に会話を掴まないように）
+		for (const [token, session] of this.paneSessions) {
+			if (session.agent === 'codex' && !this.sessionEndedAt.has(token)) {
+				tokens.add(token);
+			}
+		}
+		for (const [token, agent] of this.cliRunningAgents) {
+			if (agent === 'codex') {
+				tokens.add(token);
+			}
+		}
+		let count = 0;
+		for (const token of tokens) {
+			if (!paradisIsRexAgentToken(token) && this.isLiveToken(token) && await same(this.tokenToCwd.get(token))) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/**
+	 * Rex のペインの会話を、今のターミナルのペインが後から結んだ（hook で同じ会話の記録を取った）なら、Rex のペインからは外す
+	 * （2 つのペインで同じ会話を写さない）。外したら true。
+	 */
+	releaseRexSessionIfTaken(token: string): boolean {
+		const session = this.paneSessions.get(token);
+		if (session === undefined || !paradisIsRexAgentToken(token) || !this.transcriptClaimedByOther(session.transcriptPath, token)) {
+			return false;
+		}
+		this.forgetRexPaneSession(token);
+		return true;
+	}
+
+	/** Rex のペインの会話の探索をやめる（どの会話か決められないとき）。結んだ会話はそのまま残す。 */
+	stopRexDiscovery(token: string): void {
+		this.cancelCliDiscovery(token);
+		this.cliDiscoveryGenerations.set(token, (this.cliDiscoveryGenerations.get(token) ?? 0) + 1);
+		this.stopCliReconciliation(token);
+	}
+
+	/** Rex のペインの agy の会話を結んだ時刻（張り替えてよいかの判定に使う）。 */
+	private readonly rexBoundAt = new Map<string, number>();
+
+	/**
+	 * Rex のペインの会話を外す（同じペインで別のエージェントを起こした。前のエージェントの会話を新しいエージェントの会話として
+	 * 見せない）。購読している端末には「会話がまだ無い」を送り直す。
+	 */
+	forgetRexPaneSession(token: string): void {
+		const session = this.paneSessions.get(token);
+		if (session === undefined || !paradisIsRexAgentToken(token)) {
+			return;
+		}
+		this.paneSessions.delete(token);
+		if (this.transcriptClaims.get(session.transcriptPath) === token) {
+			this.transcriptClaims.delete(session.transcriptPath);
+		}
+		this.retiredSessions.delete(token);
+		this.disposeTailer(token);
+		this.clearLiveState(token);
+		this.activityTrackers.delete(token);
+		this.activeTurnTokens.delete(token);
+		this.sessionEndedAt.delete(token);
+		this.advisorLiveIds.delete(token);
+		this.clearClaudeSubagentTranscripts(token);
+		this.rexBoundAt.delete(token);
+		this.persistSessions();
+		this.emitConfirmedAgentPanesIfChanged();
+		this.pushToSubscribers(token);
+	}
+
+	/**
+	 * Rex のペインの Antigravity CLI の会話を探して結ぶ。Rex のペインには hook が届かない（ペイントークンが無い）ので、agy の
+	 * 会話の一覧（conversation_summaries.db）から、作業フォルダが同じで `minMtime` より後に動いた上位の会話を探す。ほかの
+	 * 生きているペインが持つ会話は採らない。1 つに決まれば結び（違う会話なら張り替える）、2 つ以上なら決めない。
+	 */
+	async reconcileRexAntigravity(token: string, cwd: string, minMtime: number, list: (limit: number) => readonly { readonly id: string; readonly updatedAt: number | undefined; readonly workspaces: readonly string[] }[], stillCurrent: () => boolean = () => true): Promise<'bound' | 'ambiguous' | 'none'> {
+		if (!this.isLiveToken(token) || this.attachDisposed) {
+			return 'none';
+		}
+		const brainRoot = paradisAntigravityBrainRoot();
+		const spellings = new Set([cwd, await fs.realpath(cwd).catch(() => cwd)]);
+		const candidates: string[] = [];
+		for (const summary of list(50)) {
+			if (summary.updatedAt === undefined || summary.updatedAt < minMtime) {
+				continue;
+			}
+			let inFolder = false;
+			for (const workspace of summary.workspaces) {
+				if (spellings.has(workspace) || spellings.has(await fs.realpath(workspace).catch(() => workspace))) {
+					inFolder = true;
+					break;
+				}
+			}
+			const transcriptPath = join(brainRoot, summary.id, '.system_generated', 'logs', 'transcript_full.jsonl');
+			if (inFolder && !this.transcriptClaimedByOther(transcriptPath, token)) {
+				candidates.push(transcriptPath);
+			}
+		}
+		if (candidates.length > 1) {
+			return 'ambiguous';
+		}
+		const transcriptPath = candidates[0];
+		if (transcriptPath === undefined || !(await isAllowedTranscriptPath(transcriptPath)) || !this.isLiveToken(token) || this.transcriptClaimedByOther(transcriptPath, token)) {
+			return 'none';
+		}
+		const previous = this.paneSessions.get(token);
+		if (previous?.agent === 'antigravity' && previous.transcriptPath !== transcriptPath) {
+			// 結んだ後に張り替えるのは、結んだ後に新しく作られた会話（agy の中で新しい会話を始めた）だけ。同じフォルダの別の agy の
+			// 前からある会話が動いても移らない
+			const born = await fs.stat(transcriptPath).then(stat => stat.birthtimeMs, () => undefined);
+			const boundAt = this.rexBoundAt.get(token) ?? Number.POSITIVE_INFINITY;
+			if (born === undefined || born <= boundAt) {
+				return 'none';
+			}
+		}
+		if (!stillCurrent() || !this.isLiveToken(token) || this.transcriptClaimedByOther(transcriptPath, token) || this.paneSessions.get(token) !== previous) {
+			return 'none';
+		}
+		if (previous?.transcriptPath !== transcriptPath) {
+			this.bindPaneSession({ token, agent: 'antigravity', transcriptPath, sessionId: paradisAntigravityConversationIdFromTranscriptPath(transcriptPath) }, previous);
+			this.rexBoundAt.set(token, Date.now());
+		}
+		return 'bound';
+	}
+
+	/** Rex のペインの状態の点に使う、会話の写しの様子（モバイルへは何も送らない）。 */
+	rexPaneChatState(token: string): { readonly bound: boolean; readonly agent?: ParadisAgentKind; readonly interaction?: 'approval' | 'question'; readonly turnActive?: boolean } | undefined {
+		if (!this.isLiveToken(token)) {
+			return undefined;
+		}
+		const kind = this.tailers.get(token)?.currentInteraction()?.kind;
+		const agent = this.paneSessions.get(token)?.agent;
+		return {
+			bound: agent !== undefined,
+			...(agent !== undefined ? { agent } : {}),
+			...(kind === 'approval' || kind === 'question' ? { interaction: kind } : {}),
+			...(this.activeTurnTokens.has(token) ? { turnActive: true } : {}),
+		};
+	}
+
+	/**
 	 * そのモバイルが agent.queued-send-confirm.v1 を広告しているかを、購読の記録に残す（{@link withResumeKeyForSubscriber} が読む）。
 	 * 購読の記録は attach のたびに作り直すので、attach のたびに確かめ直す。確かめられなければ広告していない扱い。
 	 */
@@ -7335,6 +7512,10 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		this.clearPendingAttach(pendingKey);
+		if (!this.paneAccessCheck(mobileId, owner)) {
+			this.clearAttachGeneration(pendingKey, attachGeneration);
+			return;
+		}
 		try {
 			const currentSession = this.paneSessions.get(token);
 			if (currentSession === undefined) {
@@ -12458,7 +12639,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			return false;
 		}
 		try {
-			const authorized = await this.authorizeOwner(owner);
+			const authorized = await this.authorizeOwner(owner) && this.paneAccessCheck(mobileId, owner);
 			const current = this.paneRegistry.ownerOf(token);
 			const subscribed = this.subscribers.get(token)?.get(mobileId)?.owner;
 			if (authorized && current !== undefined && subscribed !== undefined

@@ -3,6 +3,7 @@
 import type { IParadisRexKey, IParadisRexListMessage, IParadisRexPane, ParadisRexClosedReason } from '@para/protocol';
 import type { RexPane, RexState, RexWindow } from './rex.js';
 import type { RexInput, RexStreamFrame } from './rexStream.js';
+import { rexAgentStatus } from './rexAgentTerminals.js';
 
 /**
  * Rex 連携の通信の形（rex.terminal.v1）と画面の形（`rex.ts`）の読み替え（純関数）。つなぎ込みは `rexWire.ts`。
@@ -10,7 +11,12 @@ import type { RexInput, RexStreamFrame } from './rexStream.js';
 
 function paneOf(pane: IParadisRexPane): RexPane {
 	const title = pane.title !== undefined && pane.title.trim().length > 0 ? pane.title : pane.label;
-	return { id: pane.pane, title, ...(pane.label.length > 0 ? { command: pane.label } : {}) };
+	const agent = pane.agent;
+	const status = rexAgentStatus(agent);
+	return {
+		id: pane.pane, title, ...(pane.label.length > 0 ? { command: pane.label } : {}),
+		...(agent !== undefined ? { agent: { kind: agent.kind, running: agent.running === true, ...(status !== undefined ? { status } : {}), ...(agent.unavailable !== undefined ? { unavailable: agent.unavailable } : {}) } } : {}),
+	};
 }
 
 /** PC の一覧（`rex-list`）を画面の形にする。 */
