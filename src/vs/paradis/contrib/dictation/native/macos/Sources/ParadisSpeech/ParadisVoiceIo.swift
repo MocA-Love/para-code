@@ -13,7 +13,8 @@
 //
 // stdin, one JSON object per line:
 //   {"type":"play","gen":N,"pcm":"<base64 PCM16 LE mono 24 kHz>"}   queue audio for the reply numbered N
-//   {"type":"stop","gen":N}     drop everything queued and playing; later play lines with a smaller gen are ignored
+//   {"type":"stop","gen":N}     drop everything queued and playing; N is the next reply's number, play lines with a
+//                               smaller gen are ignored from now on (sending the same stop twice is harmless)
 //   {"type":"rate","value":R}   playback speed (0.5 to 2.0)
 //   {"type":"mute","value":B}   stop or resume sending the microphone (push to talk)
 //   EOF ends the helper.
@@ -44,8 +45,12 @@ final class ParadisVoiceIo: @unchecked Sendable {
 	/// Guards everything below (stdin thread, tap thread, completion callbacks and the notification all touch it).
 	private let lock = NSLock()
 	private var generation = 0
+	/// Bumped whenever queued audio is thrown away (stop, device change); completions from before are ignored.
+	private var epoch = 0
 	private var queued = 0
 	private var muted = false
+	/// Audio work (engine rebuilds, scheduling) runs here, never on the notification's or stdin's thread directly.
+	private let queue = DispatchQueue(label: "ParadisVoiceIo")
 	private var converter: AVAudioConverter?
 	private var monoFormat: AVAudioFormat?
 
@@ -74,13 +79,15 @@ final class ParadisVoiceIo: @unchecked Sendable {
 			return 1
 		}
 		let observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: io.engine, queue: nil) { _ in
-			io.rebuild()
+			io.queue.async { io.rebuild() }
 		}
 		await io.readCommands()
 		NotificationCenter.default.removeObserver(observer)
-		io.engine.inputNode.removeTap(onBus: 0)
-		io.player.stop()
-		io.engine.stop()
+		io.queue.sync {
+			io.engine.inputNode.removeTap(onBus: 0)
+			io.player.stop()
+			io.engine.stop()
+		}
 		return 0
 	}
 
@@ -145,9 +152,19 @@ final class ParadisVoiceIo: @unchecked Sendable {
 		}
 	}
 
-	/// The devices changed (headphones, a new default input); the engine has stopped and lost its tap.
+	/// The devices changed (headphones, a new default input); the engine has stopped, lost its tap and whatever was
+	/// queued. Whatever was playing is reported as finished so Para Code does not wait for it.
 	private func rebuild() {
 		engine.inputNode.removeTap(onBus: 0)
+		lock.lock()
+		let wasPlaying = queued > 0
+		epoch += 1
+		queued = 0
+		lock.unlock()
+		player.stop()
+		if wasPlaying {
+			output.send(["type": "idle"])
+		}
 		do {
 			try installTap()
 			engine.prepare()
@@ -242,12 +259,13 @@ final class ParadisVoiceIo: @unchecked Sendable {
 			guard let gen = command["gen"] as? Int, let pcm = command["pcm"] as? String, let data = Data(base64Encoded: pcm) else {
 				return
 			}
-			play(gen: gen, pcm: data)
+			queue.async { self.play(gen: gen, pcm: data) }
 		case "stop":
-			stop(gen: command["gen"] as? Int)
+			let gen = command["gen"] as? Int
+			queue.async { self.stop(gen: gen) }
 		case "rate":
 			if let value = command["value"] as? Double {
-				timePitch.rate = ParadisVoiceIo.clampRate(Float(value))
+				queue.async { self.timePitch.rate = ParadisVoiceIo.clampRate(Float(value)) }
 			}
 		case "mute":
 			if let value = command["value"] as? Bool {
@@ -277,24 +295,27 @@ final class ParadisVoiceIo: @unchecked Sendable {
 			lock.unlock()
 			return
 		}
-		if gen > generation {
-			// A new reply without a stop line: forget the count of the older one.
-			generation = gen
-			queued = 0
-		}
+		generation = gen
 		queued += 1
+		let current = epoch
 		lock.unlock()
+		// Between a device change and the rebuild the engine is stopped, and AVAudioPlayerNode raises an exception
+		// (which Swift cannot catch) when asked to play then. That chunk is dropped and reported as played.
+		guard engine.isRunning else {
+			finished(gen: gen, epoch: current)
+			return
+		}
 		player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-			self?.finished(gen: gen)
+			self?.finished(gen: gen, epoch: current)
 		}
 		if !player.isPlaying {
 			player.play()
 		}
 	}
 
-	private func finished(gen: Int) {
+	private func finished(gen: Int, epoch scheduled: Int) {
 		lock.lock()
-		let current = gen == generation
+		let current = scheduled == epoch
 		if current {
 			queued = max(0, queued - 1)
 		}
@@ -310,15 +331,21 @@ final class ParadisVoiceIo: @unchecked Sendable {
 	}
 
 	/// Barge-in: drop the rest of the reply at once. Completion callbacks of the dropped chunks still fire; they carry
-	/// an older generation and are ignored.
+	/// an older epoch and are ignored. Para Code owns the numbering: gen is the next reply's number.
 	private func stop(gen: Int?) {
 		lock.lock()
-		generation = max(generation + 1, gen ?? 0)
+		let next = gen ?? generation + 1
 		let wasPlaying = queued > 0
+		if next > generation {
+			generation = next
+		}
+		epoch += 1
 		queued = 0
 		lock.unlock()
 		player.stop()
-		player.play()
+		if engine.isRunning {
+			player.play()
+		}
 		if wasPlaying {
 			output.send(["type": "idle"])
 		}
