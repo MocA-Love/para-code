@@ -128,6 +128,20 @@ interface IPendingReply {
 	resolve(reply: { readonly ok: boolean; readonly message: string } | undefined): void;
 }
 
+/**
+ * UserPromptSubmit が、そのペインの本会話への人の発言か。持ち主を確かめられなかった hook（daemon の配下の会話など）、
+ * サブエージェント・チームメイト（`agent_id` 付き）、バックグラウンドの完了の知らせ（`<task-notification>`）、
+ * モデル・effort の切り替えは除く。
+ */
+function isHumanPrompt(event: IParadisAgentHookEvent): boolean {
+	if (event.ownerUnverified === true || typeof event.payload?.agent_id === 'string') {
+		return false;
+	}
+	const prompt = event.payload?.prompt;
+	const submitted = typeof prompt === 'string' ? prompt.trimStart() : '';
+	return submitted.length > 0 && !submitted.startsWith('<task-notification>') && !/^\/(?:model|effort)(?:\s|$)/.test(submitted);
+}
+
 /** 台帳に載せるターミナルの上限。 */
 const MAX_TERMINALS = 200;
 /** 届け先の無い報告を溜めておく上限（次に SSE がつながったときに流す）。 */
@@ -742,8 +756,15 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 
 	// --- hook ----------------------------------------------------------------------------------
 
-	/** hook のイベント（shared process のバス）。ボードのターミナルのツールの開始を流す。 */
+	/** hook のイベント（shared process のバス）。ボードのターミナルのツールの開始と、人の発言を流す。 */
 	onHookEvent(event: IParadisAgentHookEvent): void {
+		if (event.event === 'UserPromptSubmit' && this.terminals.size > 0 && isHumanPrompt(event)) {
+			const terminal = this.idOf(event.token);
+			if (this.terminals.has(terminal)) {
+				this.emit({ type: 'prompt', terminal });
+			}
+			return;
+		}
 		if (event.event !== 'PreToolUse' || typeof event.toolName !== 'string' || event.toolName.length === 0 || this.terminals.size === 0) {
 			return;
 		}

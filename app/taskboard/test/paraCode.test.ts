@@ -313,29 +313,26 @@ describe('ParaCodeAgents', () => {
 		expect({ afterTerminal, askHuman: engine.getTask(id)!.status }).toEqual({ afterTerminal: { status: 'working', question: undefined }, askHuman: 'question' });
 	});
 
-	test('an ask_human question closes on the board when the person answers it in the terminal after the turn ended', async () => {
+	test('an ask_human question closes on the board only when the person sends a prompt in the terminal', async () => {
 		const { engine, bridge, id } = await setup();
 		engine.start(id, { agent: 'claude' });
 		await until(() => engine.getTask(id)!.activities.some(a => a.label.includes('始めました')));
 		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
 		bridge.emit({ type: 'report', terminal: 't_1', replyId: 'q1', tool: 'ask_human', args: { question: 'どちらにしますか？', options: ['A', 'B'] } });
 		await until(() => engine.getTask(id)!.status === 'question');
-		// ターンの途中の一瞬の idle の後に動き出しても、閉じない（誰も答えていない）
-		bridge.emit({ type: 'status', terminal: 't_1', status: 'idle' });
-		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
-		await new Promise(resolve => setTimeout(resolve, 150));
-		const afterBlip = engine.getTask(id)!.status;
-		// 聞いたターンが終わる。質問は出したまま（突き合わせで読むターミナルの一覧も idle にする）
+		// 聞いたターンが終わり、エージェントが自分で動き出した（バックグラウンドの完了の知らせなど）。人は答えていないので閉じない
 		bridge.terminals[0].status = 'idle';
 		bridge.emit({ type: 'status', terminal: 't_1', status: 'idle' });
 		await new Promise(resolve => setTimeout(resolve, 150));
-		const afterTurn = engine.getTask(id)!.status;
-		// 人がターミナルに答えを打ち、エージェントが動き出した
 		bridge.terminals[0].status = 'working';
 		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
+		await new Promise(resolve => setTimeout(resolve, 150));
+		const afterSelfResume = engine.getTask(id)!.status;
+		// 人がターミナルで発言した（UserPromptSubmit）
+		bridge.emit({ type: 'prompt', terminal: 't_1' });
 		await until(() => engine.getTask(id)!.status === 'working');
-		expect({ afterBlip, afterTurn, question: engine.getTask(id)!.question, answered: engine.getTask(id)!.activities.some(a => a.label === 'ターミナルで答えられました') })
-			.toEqual({ afterBlip: 'question', afterTurn: 'question', question: undefined, answered: true });
+		expect({ afterSelfResume, question: engine.getTask(id)!.question, answered: engine.getTask(id)!.activities.some(a => a.label === 'ターミナルで答えられました') })
+			.toEqual({ afterSelfResume: 'question', question: undefined, answered: true });
 	});
 
 	test('a turn that ends without complete_step stalls the task; exit fails it; cancel closes the terminal', async () => {

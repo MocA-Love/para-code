@@ -46,6 +46,7 @@ export type ParaCodeRelayEvent =
 export type ParaCodeBridgeEvent =
 	| { type: 'status'; terminal: string; launchId?: string; status: ParaCodeTerminalStatus; question?: IBridgeQuestion }
 	| { type: 'tool'; terminal: string; name: string; detail?: string }
+	| { type: 'prompt'; terminal: string }
 	| { type: 'output'; terminal: string; lines: readonly string[] }
 	| { type: 'report'; terminal: string; replyId: string; tool: 'complete_step' | 'ask_human'; args: Record<string, unknown> };
 
@@ -319,11 +320,6 @@ interface ITerminalLink {
 	released?: boolean;
 	/** 今の許可待ちは選択肢を持たない（許可する／拒否するをボードが補った）。回答は allow で送る。 */
 	allowOnly?: boolean;
-	/**
-	 * board_ask_human で聞いた質問（origin が agent）の ID。聞いたターンが終わった（idle / review）ときに覚える。この後に
-	 * エージェントが動き出したら、人がターミナルで答えた（ボードに出したままにしない）。
-	 */
-	agentAskTurnEnded?: string;
 }
 
 /** 選択肢の無い許可待ち（フォルダの信頼の確認など）にボードが補う選択肢。先頭が許可。 */
@@ -893,6 +889,16 @@ export class ParaCodeAgents implements ITaskBoardAgentPort {
 			case 'output':
 				engine.reportOutput(link.taskId, event.lines.slice(-80));
 				return;
+			case 'prompt': {
+				// 人がターミナルでエージェントへ発言した（UserPromptSubmit）。board_ask_human の質問に、ボードではなくターミナルで
+				// 答えたので、ボードに出したままにしない。エージェントが自分で動き出しただけ（バックグラウンドの完了など）では閉じない。
+				// この hook を出さないエージェントでは届かないので、質問は残る（消すより残すほうが安全）
+				const task = engine.getTask(link.taskId);
+				if (task && task.attempt === link.attempt && link.sentAttempt === link.attempt && task.status === 'question' && task.question?.origin === 'agent') {
+					engine.reportQuestionAnsweredElsewhere(task.id, link.attempt, task.question.id, true);
+				}
+				return;
+			}
 			case 'status':
 				this.onStatus(link, event.status, event.question);
 				return;
@@ -932,14 +938,12 @@ export class ParaCodeAgents implements ITaskBoardAgentPort {
 				// 画面の質問・許可に、ターミナルで（またはボードの回答が届かなかった後に別の手段で）答えられて
 				// エージェントが動き出した。ボードに出したままにしない。ask_human の質問はターンの終わりを待つので閉じない。
 				// 画面に確認が残ったまま一瞬 working になることがあるので、少し待って確かめてから閉じる
-				// board_ask_human の質問は、聞いたターンが終わった後に動き出したときだけ（人がターミナルで答えた）
-				const agentAskAnswered = task.status === 'question' && task.question?.origin === 'agent' && link.agentAskTurnEnded === task.question.id;
-				if ((task.status === 'question' || task.status === 'permission') && task.question && (task.question.origin !== 'agent' || agentAskAnswered)) {
+				if ((task.status === 'question' || task.status === 'permission') && task.question && task.question.origin !== 'agent') {
 					const attempt = link.attempt;
 					const questionId = task.question.id;
 					const confirm = () => {
 						if (this.links.get(link.terminal) === link && link.attempt === attempt && link.status === 'working') {
-							engine.reportQuestionAnsweredElsewhere(task.id, attempt, questionId, agentAskAnswered);
+							engine.reportQuestionAnsweredElsewhere(task.id, attempt, questionId);
 						}
 					};
 					const wait = this.options.timeouts?.stall ?? STALL_CONFIRM_MS;
@@ -976,11 +980,6 @@ export class ParaCodeAgents implements ITaskBoardAgentPort {
 					const attempt = link.attempt;
 					const confirm = () => {
 						if (this.links.get(link.terminal) === link && link.attempt === attempt && (link.status === 'idle' || link.status === 'review')) {
-							// board_ask_human を聞いたターンが本当に終わった（一瞬の idle ではない）。この後に動き出したら人が答えた
-							const current = engine.getTask(task.id);
-							if (current?.attempt === attempt && current.status === 'question' && current.question?.origin === 'agent') {
-								link.agentAskTurnEnded = current.question.id;
-							}
 							engine.reportIdle(task.id, attempt);
 						}
 					};

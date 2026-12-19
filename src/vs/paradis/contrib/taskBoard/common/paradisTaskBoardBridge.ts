@@ -483,6 +483,16 @@ export interface IParadisTaskBoardToolEvent {
 	readonly detail?: string;
 }
 
+/**
+ * 人がそのターミナルのエージェントへ発言を送った（Claude Code・Codex の UserPromptSubmit の hook）。ボードは、エージェントが
+ * board_ask_human で聞いた質問に人がターミナルで答えたと知るのに使う。この hook を出さないエージェントでは届かない。
+ * 古いボードは知らない種類として捨てる。
+ */
+export interface IParadisTaskBoardPromptEvent {
+	readonly type: 'prompt';
+	readonly terminal: string;
+}
+
 export interface IParadisTaskBoardReportEvent {
 	readonly type: 'report';
 	readonly terminal: string;
@@ -515,7 +525,7 @@ export interface IParadisTaskBoardRelayExitEvent {
 
 export type ParadisTaskBoardRelayEvent = IParadisTaskBoardRelayOutputEvent | IParadisTaskBoardRelayExitEvent;
 
-export type ParadisTaskBoardEvent = IParadisTaskBoardStatusEvent | IParadisTaskBoardToolEvent | IParadisTaskBoardReportEvent | ParadisTaskBoardRelayEvent;
+export type ParadisTaskBoardEvent = IParadisTaskBoardStatusEvent | IParadisTaskBoardToolEvent | IParadisTaskBoardPromptEvent | IParadisTaskBoardReportEvent | ParadisTaskBoardRelayEvent;
 
 /** SSE の 1 件（`data: <JSON>\n\n`）。JSON は改行を含まない。 */
 export function paradisTaskBoardSseData(event: ParadisTaskBoardEvent): string {
