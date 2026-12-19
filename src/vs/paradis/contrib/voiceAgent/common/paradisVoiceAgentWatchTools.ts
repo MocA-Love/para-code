@@ -10,8 +10,7 @@
 // 道具は Para Code の中だけで動き（見張りの台帳、watches）、LLM の会社へ出るのは結果の文だけ。ここは宣言と引数の読み方。
 // 見張るペインはターミナルの ID（list_terminals の `id`）で受け、ペインのトークン（秘密）は窓の側で引く。
 
-import type { IParadisWatch, IParadisWatchRequest, ParadisWatchAgentEnd, ParadisWatchRejection } from '../../watches/common/paradisWatches.js';
-import { PARADIS_WATCH_AGENT_ENDS_DEFAULT } from '../../watches/common/paradisWatches.js';
+import { IParadisWatch, IParadisWatchRequest, PARADIS_WATCH_AGENT_ENDS_DEFAULT, ParadisWatchAgentEnd, ParadisWatchRejection } from '../../watches/common/paradisWatches.js';
 import type { IParadisVoiceAgentToolDeclaration } from './paradisVoiceAgentLlm.js';
 
 export const PARADIS_VOICE_AGENT_WATCH_TERMINAL_TOOL = 'watch_terminal';
