@@ -832,6 +832,15 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 	},
 	{
 		sectionId: 'psd-sec-agentide',
+		key: 'paradis.agentIde.markAgentInput',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.agentIdeMarkAgentInput', "エージェントが送った文に「別のエージェントから」の印を付ける"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.agentIdeMarkAgentInputDesc', "エージェントがほかのエージェントへ送った文の先頭に、あなたが打った文ではないことを示す印を付けます。オフにすると、受け取ったエージェントが、別のエージェントからの文をあなたの指示と取り違えるおそれがあります。"),
+		keywords: 'agent send input marker prefix message another agent prompt injection',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
 		key: 'paradis.cliExternal.enabled',
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.cliExternalEnabled', "Para Code の外のターミナルから para を使えるようにする（試験的）"),
