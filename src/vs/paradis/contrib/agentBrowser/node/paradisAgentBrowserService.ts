@@ -30,7 +30,7 @@ import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
 import { PARADIS_CLI_CLIENT_TOOL_OPS, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
-import { PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD } from '../../agentIde/common/paradisAgentIde.js';
+import { PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -4298,7 +4298,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			}
 			const client = verification.client;
 			const log = (result: string) => this._cliClients.log({ client: client.id, name: client.name, kind: client.kind, method, result });
-			if (await this._isCallerInsideAnyPane(req.socket) === true) {
+			const insidePane = await this._isCallerInsideAnyPane(req.socket);
+			if (insidePane === true) {
 				void log('refused:from-pane');
 				return refuse(403, 'from-pane', 'This request came from a process inside a Para Code terminal. Terminals inside Para Code use their own identity: run para there without the outside-terminal key.');
 			}
@@ -4338,9 +4339,10 @@ export class ParadisAgentBrowserService extends Disposable {
 				return;
 			}
 			if (rpc.method === 'tools/call') {
-				const params = rpc.params && typeof rpc.params === 'object' ? rpc.params as { name?: unknown } : {};
+				const params = rpc.params && typeof rpc.params === 'object' ? rpc.params as { name?: unknown; arguments?: unknown } : {};
 				const name = typeof params.name === 'string' ? params.name : '';
-				const result = await this._callCliClientTool(client, name);
+				// 操作は、ペインの中のプロセスでないと確かめられた接続元からだけ受ける（確かめられないときは読むだけ）
+				const result = await this._callCliClientTool(client, name, params.arguments, insidePane === false);
 				if (result.ok) {
 					await this._cliClients.touch(client.id);
 				}
@@ -4466,13 +4468,24 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 外の接続先の道具を 1 つ実行する。既定は断り、{@link PARADIS_CLI_CLIENT_TOOL_OPS} に載せた読むだけの道具だけを、
 	 * 許可した窓へ届ける（範囲は今はその窓のすべて）。
 	 */
-	private async _callCliClientTool(client: IParadisCliClientRecord, name: string): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
+	private async _callCliClientTool(client: IParadisCliClientRecord, name: string, toolArguments: unknown, callerVerified: boolean): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
 		const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(name);
 		if (!entry) {
 			return { ok: false, reason: 'not-allowed', message: `Outside terminals cannot use ${name || 'that tool'} yet. Run it in a terminal inside Para Code.` };
 		}
 		if (!paradisCliClientTierAllows(client.scope.tier, entry.tier)) {
 			return { ok: false, reason: 'tier', message: `This terminal was allowed only to ${client.scope.tier === 'read' ? 'read' : 'act'}, so it cannot use ${name}.` };
+		}
+		if (entry.tier !== 'read' && !callerVerified) {
+			return { ok: false, reason: 'caller-unverified', message: `Para Code could not confirm that this request comes from outside its own terminals, so it does not run ${name} for it. Run the command again; if it keeps failing, run it in a terminal inside Para Code.` };
+		}
+		if (entry.tier !== 'read' && !this._cliExternalEnabled()) {
+			return { ok: false, reason: 'disabled', message: 'Para Code does not accept outside terminals right now.' };
+		}
+		// 引数は IDE の道具と同じ読み方で確かめる（窓へは読み終えた要求だけを送る）
+		const parsed = paradisParseAgentIdeCall(name, toolArguments);
+		if (parsed.kind !== 'window' || parsed.request.op !== entry.op) {
+			return { ok: false, reason: 'arguments', message: parsed.kind === 'error' ? parsed.error : `Para Code could not read the arguments of ${name}.` };
 		}
 		if (client.scope.spaces !== 'window') {
 			return { ok: false, reason: 'scope', message: 'This terminal was allowed for chosen spaces, which Para Code cannot apply yet. Run para auth login again.' };
@@ -4487,8 +4500,8 @@ export class ParadisAgentBrowserService extends Disposable {
 		try {
 			const result = await raceTimeout(
 				// 窓の側でも、許可したワークスペースかを照らす（窓を見つけてから送るまでに、同じ窓が別のフォルダを開き直したとき）
-				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, { op: entry.op }, client.window.id]),
-				15_000,
+				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name]),
+				entry.tier === 'read' ? 15_000 : 180_000,
 			);
 			if (!result || result.ok !== true) {
 				return { ok: false, reason: 'window-failed', message: result?.error ?? 'Para Code did not answer in time. Run the command again.' };
