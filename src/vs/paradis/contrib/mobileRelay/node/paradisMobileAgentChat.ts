@@ -407,6 +407,8 @@ const EVICTED_POSITION_LIMIT = 2000;
  * 素朴な挿入順ではなく最終利用順で捨てる（{@link bumpQuestionNotifyCount}）。
  */
 const QUESTION_NOTIFY_COUNT_LIMIT = 400;
+/** hook の tool_use_id で結ぶライブ質問の上限（答えの行が来ないまま残ったものを古い順に捨てる）。 */
+const LIVE_QUESTION_HOOK_IDS_LIMIT = 64;
 
 /**
  * 質問の通知がどこまで進んだか。`dispatched` 以外は「出そうとしてやめた」。
@@ -2046,6 +2048,11 @@ interface ITailerDelegate {
 	 * 初回読み込み・読み直しでは空）。
 	 */
 	onAsyncQuestions?(added: readonly IParadisCodexAsyncQuestion[], goneCalls: readonly string[]): void;
+	/**
+	 * hook で注入した質問のカードに、記録の答え（tool_result）を付けた。`groups` はそのカードの群キー（質問の通知の
+	 * interactionId）。PostToolUse を取りこぼしても、記録の答えで通知を片付けるため。
+	 */
+	onLiveQuestionsAnswered?(groups: readonly string[]): void;
 	/** ライブ追記でターン終了（task_complete / error / turn_aborted）を検出した。 */
 	/**
 	 * `startedAfter`: 同じ読み込みの中で、このターンの終わりより後に次のターンが始まっている（時系列で後ろの turnStart）。
@@ -2233,6 +2240,16 @@ class TranscriptTailer {
 	 * 本物の tool_use_id / tool_result は1つなので、配列で全合成IDを決着させる。
 	 */
 	private readonly liveQuestionRealIds = new Map<string, string[]>();
+	/**
+	 * hook の tool_use_id（記録の本物の tool_use_id と同じ）→ その hook で注入した合成IDと群キー。
+	 *
+	 * 内容キーの台帳（liveQuestions / liveQuestionRealIds）は、PostToolUse の決着（discardPendingQuestions）で
+	 * まとめて捨てる。Claude Code は答えが決まってから質問の行と答えの行を記録に書くので、hook が記録より先に届くと、
+	 * 後から来た記録の質問が合成カードと結べず、合成カードに答えが付かない（モバイルでは未回答の質問として残り、
+	 * PC の状態が質問のままだと答えられるカードとして固定される）。ID で結ぶこちらは同じ文の別の質問と取り違えないので、
+	 * 決着では捨てず、記録の答えを付けたときに外す。上限は {@link LIVE_QUESTION_HOOK_IDS_LIMIT}（古いものから捨てる）。
+	 */
+	private readonly liveQuestionHookIds = new Map<string, { readonly syntheticIds: readonly string[]; readonly group: string }>();
 	private liveQuestionSeq = 0;
 	/** ライブ注入の質問グループ連番（1回の AskUserQuestion hook = 1グループ）。 */
 	private liveQuestionGroupSeq = 0;
@@ -2732,6 +2749,7 @@ class TranscriptTailer {
 				this.approvalDeniedInTurn = false;
 				this.liveQuestions.clear();
 				this.liveQuestionRealIds.clear();
+				this.liveQuestionHookIds.clear();
 				// rev が 0 から振り直されるため、退避済みの全文・画像をそのまま残すと新しい rev の
 				// 中身と取り違えられる（epoch の検証は通ってしまう）。ここで必ず捨てる。
 				this.clearRetainedPayloads();
@@ -2956,6 +2974,7 @@ class TranscriptTailer {
 	): void {
 		// fullText / imageData はここでだけ通過する（この直後に退避して送信対象から外す）。
 		const added: (IParadisAgentChatMessage & { fullText?: string; imageData?: readonly IFlattenedImage[] })[] = [];
+		const answeredLiveGroups: string[] = [];
 		for (const { obj, lineStart, modUuid } of entries) {
 			const modRevs: { rev: number; keep: number }[] | undefined = modUuid !== undefined ? [] : undefined;
 			const raw = this.agent === 'claude' ? parseClaudeLine(obj, signals)
@@ -2966,6 +2985,11 @@ class TranscriptTailer {
 				// ライブ質問の決着処理: hookで注入済みの質問が決着後に transcript へ本物として
 				// 現れたら間引き（合成カードで表示済み）、対応する tool_result は合成IDへ
 				// 付け替える（モバイル側の合成カードが「回答済み」になる）。
+				if (message.kind === 'question' && message.toolUseId !== undefined && this.liveQuestionHookIds.has(message.toolUseId)) {
+					// hook の tool_use_id で注入済みのカードと結べる（1回の呼び出しの質問は同じ ID で何行も来る。全部間引く）
+					this.bindHookQuestion(message.toolUseId);
+					continue;
+				}
 				if (message.kind === 'question') {
 					const syntheticId = this.takeLiveQuestionMatch(message);
 					if (syntheticId !== undefined) {
@@ -2981,9 +3005,15 @@ class TranscriptTailer {
 					}
 				}
 				if (message.kind === 'tool_result' && message.toolUseId !== undefined) {
-					const syntheticIds = this.liveQuestionRealIds.get(message.toolUseId);
+					// 質問の行を読んだ後に決着（discardPendingQuestions）で内容キーの対応が消えていても、hook の ID の対応から引く
+					const hookQuestion = this.liveQuestionHookIds.get(message.toolUseId);
+					const syntheticIds = this.liveQuestionRealIds.get(message.toolUseId) ?? hookQuestion?.syntheticIds;
 					if (syntheticIds !== undefined) {
 						this.liveQuestionRealIds.delete(message.toolUseId);
+						this.liveQuestionHookIds.delete(message.toolUseId);
+						answeredLiveGroups.push(...(hookQuestion !== undefined ? [hookQuestion.group]
+							: new Set(this.messages.filter(existing => existing.kind === 'question' && existing.toolUseId !== undefined && syntheticIds.includes(existing.toolUseId))
+								.map(existing => existing.questionGroup ?? existing.toolUseId!))));
 						for (const syntheticId of syntheticIds) {
 							signals.answeredIds.push(syntheticId);
 							this.setPosition(this.rev, position);
@@ -3054,6 +3084,9 @@ class TranscriptTailer {
 			const advisors = added.filter(message => message.advisor !== undefined && message.toolUseId !== undefined);
 			if (advisors.length > 0) {
 				this.delegate.onAdvisors?.(advisors);
+			}
+			if (answeredLiveGroups.length > 0) {
+				this.delegate.onLiveQuestionsAnswered?.(answeredLiveGroups);
 			}
 		}
 		if (approvalsSettled && added.length === 0) {
@@ -3655,6 +3688,9 @@ class TranscriptTailer {
 	 * 質問が「表示済み」として間引かれ、その tool_result も古いIDへ付け替えられて、新しく
 	 * 注入したカードだけが未回答で残る＝同じ固着が即座に再発する。epoch reset の経路と同じ
 	 * 組で消すのが不変条件。
+	 *
+	 * hook の tool_use_id で結ぶ台帳（liveQuestionHookIds）はここでは捨てない。本物の ID で引くので同じ文の別の質問へ
+	 * 流れず、捨てると決着の後に届く記録の答えを合成カードへ付けられなくなる（PC で答えた質問がアプリで未回答に残る）。
 	 */
 	private discardPendingQuestions(): boolean {
 		if (this.pendingQuestions.size === 0 && this.liveQuestions.size === 0 && this.liveQuestionRealIds.size === 0) {
@@ -3682,6 +3718,31 @@ class TranscriptTailer {
 		return paradisTakeLiveQuestionSyntheticId(this.liveQuestions, message);
 	}
 
+	/**
+	 * 記録に現れた質問の行を、同じ tool_use_id の hook で注入したカードと結ぶ（答えの行を合成IDへ付け替えるため）。
+	 * 内容キーの台帳からは、そのカードの合成IDを外す（残すと、後の同じ文の質問の行がこの古いIDと結ばれる）。
+	 */
+	private bindHookQuestion(toolUseId: string): void {
+		const hookQuestion = this.liveQuestionHookIds.get(toolUseId);
+		if (hookQuestion === undefined || this.liveQuestionRealIds.has(toolUseId)) {
+			return;
+		}
+		this.liveQuestionRealIds.set(toolUseId, [...hookQuestion.syntheticIds]);
+		for (const [key, ids] of [...this.liveQuestions]) {
+			const rest = ids.filter(id => !hookQuestion.syntheticIds.includes(id));
+			if (rest.length === 0) {
+				this.liveQuestions.delete(key);
+			} else if (rest.length !== ids.length) {
+				this.liveQuestions.set(key, rest);
+			}
+		}
+	}
+
+	/** hook の tool_use_id で注入した質問のカードの群キー（質問の通知の interactionId）。結んでいなければ undefined。 */
+	liveQuestionGroupForHook(toolUseId: string): string | undefined {
+		return this.liveQuestionHookIds.get(toolUseId)?.group;
+	}
+
 	private hasPendingQuestionForText(message: IRawMessage): boolean {
 		return paradisHasPendingDuplicateQuestion(this.messages, this.pendingQuestions, message);
 	}
@@ -3693,8 +3754,14 @@ class TranscriptTailer {
 	 * 質問プッシュ通知も発火する。quiet のときは通知を出さない（デスクトップのチャット表示のためだけに
 	 * 入れる場合。モバイル向けの注入が動いていない構成で、モバイルへ新しく通知を出さないため）。
 	 */
-	injectLiveQuestions(input: unknown, quiet = false, requestId?: string): void {
+	injectLiveQuestions(input: unknown, quiet = false, requestId?: string, hookToolUseId?: string): void {
 		this.enqueue(async () => {
+			// 同じ呼び出しの hook が重ねて届いた（リトライ等）か、記録が先に同じ呼び出しの質問を出している（hook の配送が記録の読み取りより
+			// 遅れた。答えの行も読み終えていると、ここで注入したカードには答えが付かない）。どちらもカードを足さない
+			if (requestId === undefined && hookToolUseId !== undefined
+				&& (this.liveQuestionHookIds.has(hookToolUseId) || this.messages.some(message => message.kind === 'question' && message.toolUseId === hookToolUseId))) {
+				return;
+			}
 			const parsed = parseAskUserQuestions(input, undefined, Date.now());
 			// transcript 側が先に同じ質問群を出している（hook の配送が transcript 読み取りより
 			// 遅れた）場合は注入しない。内容キー完全一致に加えて質問文のみでも突き合わせるのは、
@@ -3732,6 +3799,12 @@ class TranscriptTailer {
 			}
 			if (added.length === 0) {
 				return;
+			}
+			if (requestId === undefined && hookToolUseId !== undefined) {
+				this.liveQuestionHookIds.set(hookToolUseId, { syntheticIds: added.map(message => message.toolUseId!), group: groupId });
+				for (const stale of [...this.liveQuestionHookIds.keys()].slice(0, Math.max(0, this.liveQuestionHookIds.size - LIVE_QUESTION_HOOK_IDS_LIMIT))) {
+					this.liveQuestionHookIds.delete(stale);
+				}
 			}
 			// 質問が始まった以上、hook 由来の解除されずに残った承認要求は既に無効。合成IDの
 			// pendingApproval は PostToolUse と一致せずターン終了まで残るため、ここで落として
@@ -4306,6 +4379,9 @@ export class ParadisMobileAgentChat extends Disposable {
 	private readonly _onDidAnswerAsyncQuestions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
 	/** Codex の非同期の質問の呼び出しが台帳から離れた（全部答えた・答えずに消えた。その質問の通知を片付けるため）。 */
 	readonly onDidAnswerAsyncQuestions = this._onDidAnswerAsyncQuestions.event;
+	private readonly _onDidSettleLiveQuestions = this._register(new Emitter<{ readonly token: string; readonly interactionIds: readonly string[] }>());
+	/** hook で注入した質問の答えが決まった（PostToolUse・記録の答え）。ID は群キーで、その質問の通知を片付けるため。 */
+	readonly onDidSettleLiveQuestions = this._onDidSettleLiveQuestions.event;
 	/** 最後に送った非同期の質問の一覧の印（epoch・台帳の版。変わったときだけ delta に載せる）。 */
 	private readonly asyncQuestionsSent = new Map<string, string>();
 	/** チームのファイルを読み直す予約（ペインごと）。 */
@@ -4933,6 +5009,16 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.cliCodexForkRequests.delete(token);
 			}
 		}
+		for (const token of [...this.cliReplaceableTranscripts.keys()]) {
+			if (!liveTokens.has(token)) {
+				this.cliReplaceableTranscripts.delete(token);
+			}
+		}
+		for (const token of [...this.hookReachedTokens.keys()]) {
+			if (!liveTokens.has(token)) {
+				this.hookReachedTokens.delete(token);
+			}
+		}
 		this.hookTranscriptSightings.forgetRootsExcept(token => liveTokens.has(token) || this.retiredSessions.has(token));
 		for (const token of [...this.attachProjectScans.keys()]) {
 			if (!liveTokens.has(token)) {
@@ -5064,14 +5150,18 @@ export class ParadisMobileAgentChat extends Disposable {
 					return;
 				}
 				// await中にhook・探索・別ペインのclaimが先行していたら復活しない（強い証拠を優先）。
+				// OpenCode の会話の置き場は全ペインで同じ DB ファイルなので、claim では持ち主を分けない（会話は sessionId で分かれる）
+				const sharedStore = session.agent === 'opencode';
 				if (this.attachDisposed || this.paneSessions.has(token) || !this.isLiveToken(token)
 					|| this.retiredSessions.get(token) !== entry
-					|| this.transcriptClaimedByOther(session.transcriptPath, token)) {
+					|| (!sharedStore && this.transcriptClaimedByOther(session.transcriptPath, token))) {
 					return;
 				}
 				this.retiredSessions.delete(token);
 				this.paneSessions.set(token, session);
-				this.transcriptClaims.set(session.transcriptPath, token);
+				if (!sharedStore) {
+					this.transcriptClaims.set(session.transcriptPath, token);
+				}
 				this.persistSessions();
 				this.ensureEagerTailer(token, session);
 				this.emitConfirmedAgentPanesIfChanged();
@@ -5096,6 +5186,16 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * 照合はこれを見て、fork 先をコマンドを打ったペインにだけ結ぶ（{@link codexForkPolicyFor}）。
 	 */
 	private readonly cliCodexForkRequests = new Map<string, ParadisCodexForkRequest>();
+	/**
+	 * ペインでエージェントの CLI を打ったときに結ばれていた会話。そのコマンドの探索（{@link discoverAndNotify} の `command`）は、
+	 * この会話に限って作業フォルダからの推測で置き換えてよい（同じペインで新しく起動した CLI の会話へ移るため）。
+	 */
+	private readonly cliReplaceableTranscripts = new Map<string, { readonly transcriptPath: string; readonly commandAt: number; readonly mode: ParadisCliDiscoveryMode }>();
+	/**
+	 * 手元の hook が届いたペイン。ここでは会話の切り替えも hook が知らせるので、作業フォルダからの推測で
+	 * 結ばれた会話を置き換えない（CLI を打ち直したときも、新しい会話の hook を待つ）。
+	 */
+	private readonly hookReachedTokens = new Map<string, Set<ParadisAgentKind>>();
 	/**
 	 * `claude attach <id>` で全作業フォルダを見て一致があった結果。同じ起動（世代）の再試行では使い回す
 	 * （再試行は 4 回あり、毎回 `~/.claude/projects` 全体を読むと重い）。
@@ -5124,6 +5224,14 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		this.tokenToCwd.set(token, effectiveCwd);
 		this.cancelCliDiscovery(token);
+		// このコマンドの探索が置き換えてよいのは、コマンドを打つ前からペインに結ばれていた会話だけ。
+		// 探索や hook が結んだ後の会話は、同じ起動の再試行でも置き換えない（後から外で始まった会話へ移らない）。
+		const replaceable = this.paneSessions.get(token)?.transcriptPath;
+		if (replaceable !== undefined) {
+			this.cliReplaceableTranscripts.set(token, { transcriptPath: replaceable, commandAt: Date.now(), mode });
+		} else {
+			this.cliReplaceableTranscripts.delete(token);
+		}
 		// `codex fork X` の X は元の会話で、このペインの会話ではない（X を完全一致で結ぶと、元のペインの
 		// 会話を奪う）。X は「fork 先を探す手がかり」として控え、探索は forked_from_id が X の新しい thread を採る。
 		this.cliCodexForkRequests.delete(token);
@@ -5154,7 +5262,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				return;
 			}
 			for (const delayMs of [500, 2_000, 6_000, 15_000]) {
-				this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, undefined, generation, sessionId));
+				this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, undefined, generation, sessionId, undefined, undefined, undefined, 'command'));
 			}
 			return;
 		}
@@ -5162,11 +5270,12 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 加えて30秒・60秒でも再確認する。鮮度ガードは維持されるので、待機を延ばしても
 		// コマンド開始前の古いセッションを誤って拾うことはない。
 		for (const delayMs of [2_000, 6_000, 15_000, 30_000, 60_000]) {
-			this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, minMtime, generation, requestedSessionId));
+			this.scheduleCliDiscovery(token, generation, delayMs, () => this.discoverAndNotify(token, agent, mode, effectiveCwd, minMtime, generation, requestedSessionId, undefined, undefined, undefined, 'command'));
 		}
-		// TUI内の /resume はshell commandを再発火しない。hookが無い環境でも、CLIが
-		// 実行中の間だけroot threadの一意な更新を追跡してsession切替を検出する。
-		// hook が届くペインでも続ける（Codex の TUI の /resume は SessionStart を出さないことがある）。
+		// 照合は、会話がまだ決まっていないペインを埋める。結ばれた会話を推測で置き換えるのは、今の会話から `/fork` した
+		// 分岐先と WSL のペインだけ（canGuessReplaceSession）。同じフォルダの別の会話が動いたことは、TUI の /resume なのか Para Code の
+		// 外のターミナルの Codex・Claude なのかをファイルからは見分けられない。外の会話へ乗り換えるよりは、TUI の
+		// /resume を次の発言の hook まで待つ（hook の届かないペインでは CLI を打ち直すまで待つ）ほうを選ぶ。
 		// `/fork` の分岐先は、sessionKind: "bg" と hook の控え（daemon の会話・ほかのペインの会話・子エージェント）の
 		// 両方で候補から外れるので、照合が元の会話と分岐先を行き来することはない。
 		// Codex の `/fork` の分岐先は同じペインで動く（TUI が分岐先へ切り替わる）。照合は forked_from_id が
@@ -5174,7 +5283,10 @@ export class ParadisMobileAgentChat extends Disposable {
 		const reconciliation = setInterval(() => {
 			if (this.cliDiscoveryGenerations.get(token) !== generation || !this.isLiveToken(token)) { return; }
 			const watermark = this.cliReconciliationWatermarks.get(token) ?? minMtime;
-			this.discoverAndNotify(token, agent, 'resume', effectiveCwd, watermark, generation)
+			// 会話がまだ決まっていない間は、起動の種類の鮮度（新規・fork は作られた時刻）で埋める。更新時刻で見ると、
+			// ペインの Codex が最初の発言まで rollout を作らない間に、同じフォルダで動いている外の会話が唯一の候補になる
+			const reconcileMode = this.paneSessions.has(token) ? 'resume' : mode;
+			this.discoverAndNotify(token, agent, reconcileMode, effectiveCwd, reconcileMode === 'resume' ? watermark : minMtime, generation)
 				.catch(err => this.logService.warn('[paradisAgentChat] cli session reconciliation failed', err));
 		}, 5_000);
 		this.cliReconciliationTimers.set(token, reconciliation);
@@ -10185,6 +10297,11 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.persistSessions();
 			this.pushInfoToSubscribers(event.token);
 		} else if (previous?.agent !== 'opencode' || previous.sessionId !== sessionId || previous.transcriptPath !== transcriptPath) {
+			// 前の Claude・Codex の会話の claim を外す（残すと、その会話を別のペインで再開したときに、このペインの
+			// OpenCode の会話がその持ち主として消される）。OpenCode の会話は全ペインで同じ DB なので claim を立てない
+			if (previous !== undefined && previous.agent !== 'opencode' && this.transcriptClaims.get(previous.transcriptPath) === event.token) {
+				this.transcriptClaims.delete(previous.transcriptPath);
+			}
 			this.disposeTailer(event.token);
 			this.clearLiveState(event.token);
 			this.activityTrackers.delete(event.token);
@@ -10515,7 +10632,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		// 何もしないほうがよい（そのぶん、同じ場所で2枚目を開いている間は検知されない）。
 		const tokensByCwd = new Map<string, { readonly token: string; readonly cwd: string }[]>();
 		for (const [token, cwd] of this.tokenToCwd) {
-			if (!this.isLiveToken(token) || this.paneSessions.has(token)) {
+			// CLI を打ったのを見たペインは、その CLI の照合が起動の種類の鮮度で埋める。ここで更新時刻だけで埋めると、
+			// ペインの Codex が最初の発言まで rollout を作らない間に、同じフォルダで動いている外の会話を結ぶ
+			if (!this.isLiveToken(token) || this.paneSessions.has(token) || this.cliReconciliationTimers.has(token)) {
 				continue;
 			}
 			// 接続先で動いているペインの作業フォルダは向こうの綴り。手元に同じ綴りがあると
@@ -10607,7 +10726,11 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/** cwdからセッションを探し、見つかれば登録して購読者へスナップショットを送り直す。 */
-	private async discoverAndNotify(token: string, agent: ParadisAgentKind, mode: ParadisCliDiscoveryMode, cwd: string, minMtime: number | undefined, generation: number, requestedSessionId?: string, additionalExcludedPaths?: ReadonlySet<string>, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void): Promise<void> {
+	/**
+	 * @param trigger `command` はペインで打ったエージェントの CLI を受けた探索。コマンドを打つ前に結ばれていた会話に限って
+	 * 推測で置き換えてよい。`guess`（照合・常駐スキャン）は、結ばれた会話を推測では置き換えない（{@link canGuessReplaceSession}）
+	 */
+	private async discoverAndNotify(token: string, agent: ParadisAgentKind, mode: ParadisCliDiscoveryMode, cwd: string, minMtime: number | undefined, generation: number, requestedSessionId?: string, additionalExcludedPaths?: ReadonlySet<string>, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void, trigger: 'command' | 'guess' = 'guess'): Promise<void> {
 		// 探索先はどれも手元のディスク（~/.claude/projects と ~/.codex/sessions）。接続先で
 		// 動いているペインに当てると、たまたま同じ綴りの手元のセッションを結び付けてしまう。
 		// shell integration 由来の cwd も向こうの綴りなので、ここが最後の関所になる。
@@ -10688,9 +10811,16 @@ export class ParadisMobileAgentChat extends Disposable {
 				}
 			}
 		}
-		if (mode !== 'attach') {
+		if (mode !== 'attach' && discovered === undefined) {
 			const codexForkPolicy = agent === 'codex' ? this.codexForkPolicyFor(token, mode) : undefined;
-			discovered ??= await discoverSessionByCwd(cwd, agent, minMtime, claimedByOthers, mode, allowCodexDirectoryWalk, onCodexDirectoryWalk, codexForkPolicy);
+			// 推測では、退避中のほかのペインの会話も採らない（持ち主が戻るのを待っている。会話の id で決め打ちする再開は採ってよい）
+			const guessExcluded = new Set(claimedByOthers);
+			for (const [retiredToken, entry] of this.retiredSessions) {
+				if (retiredToken !== token) {
+					guessExcluded.add(entry.session.transcriptPath);
+				}
+			}
+			discovered = await discoverSessionByCwd(cwd, agent, minMtime, guessExcluded, mode, allowCodexDirectoryWalk, onCodexDirectoryWalk, codexForkPolicy);
 		}
 		if (discovered === undefined || this.attachDisposed
 			|| this.cliDiscoveryGenerations.get(token) !== generation
@@ -10721,6 +10851,15 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (previous?.transcriptPath === discovered.transcriptPath) {
 			return;
 		}
+		if (previous !== undefined && !exactSession && !(await this.canGuessReplaceSession(token, previous, discovered, trigger))) {
+			this.logService.trace(`[paradisAgentChat] kept the pane session: a ${agent} session in the same folder is not known to run in this pane`);
+			return;
+		}
+		if (this.attachDisposed || this.cliDiscoveryGenerations.get(token) !== generation
+			|| !this.isLiveToken(token) || this.tokenToCwd.get(token) !== cwd || this.paneSessions.get(token) !== previous
+			|| this.transcriptClaimedByOther(discovered.transcriptPath, token)) {
+			return;
+		}
 		if (previous !== undefined) {
 			this.paneSessions.delete(token);
 			if (this.transcriptClaims.get(previous.transcriptPath) === token) {
@@ -10744,6 +10883,40 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.emitConfirmedAgentPanesIfChanged();
 		this.ensureEagerTailer(token, session);
 		this.pushToSubscribers(token);
+	}
+
+	/**
+	 * 作業フォルダからの推測で見つけた会話へ、ペインに結ばれた会話を置き換えてよいか。
+	 *
+	 * 同じフォルダで別の会話が動いたことは、ペインの TUI の /resume・/new でも、Para Code の外のターミナル（Warp など）で
+	 * 始めた Codex・Claude Code でも同じに見える（どちらも今の会話が止まり、別の root の会話が更新される）。
+	 * 外の会話はペインの token を持たないので hook が届かず、hook の控えでも外せない。そこで、結ばれた会話の置き換えは
+	 * ペインに結び付く証拠があるときだけにする。
+	 * - このペインで打った CLI の探索が、コマンドの前から結ばれていた会話を置き換える（新しく起動した CLI の会話）。
+	 *   ただし、打ったエージェントの hook がこのペインに届いているなら、新しい会話の hook を待つ。id の無い再開
+	 *   （`codex resume` の一覧・`claude --continue`）は、コマンドより前に作られた会話だけ（再開する会話は前からある）
+	 * - Codex の分岐先で、元（forked_from_id）がペインの今の会話（TUI の `/fork`）
+	 * - hook が原理的に届かないペイン（WSL）。作業フォルダが唯一の手がかりなので、これまでどおり推測で追う
+	 * hook（所有者の判定つき）と、コマンドに書かれた会話の id は、この関門を通らない。そのほかの hook の届かないペイン
+	 * （hook を信頼していない CLI）の TUI 内の切り替えは、CLI を打ち直すまで追わない。
+	 */
+	private async canGuessReplaceSession(token: string, previous: IPaneSessionInfo, discovered: { readonly agent: ParadisAgentKind; readonly transcriptPath: string; readonly createdAt?: number }, trigger: 'command' | 'guess'): Promise<boolean> {
+		const replaceable = this.cliReplaceableTranscripts.get(token);
+		if (trigger === 'command' && replaceable?.transcriptPath === previous.transcriptPath
+			&& this.hookReachedTokens.get(token)?.has(discovered.agent) !== true) {
+			return replaceable.mode !== 'resume' || (discovered.createdAt !== undefined && discovered.createdAt < replaceable.commandAt);
+		}
+		// WSL のペインには hook が原理的に届かないので、作業フォルダが唯一の手がかり。ここだけはこれまでどおり推測で追う
+		// （/clear・/resume のたびに止まるほうが害が大きい。外のターミナルの会話との取り違えは残る）
+		const cwd = this.tokenToCwd.get(token);
+		if (cwd !== undefined && paradisResolveAgentHomes(cwd).wsl !== undefined) {
+			return true;
+		}
+		if (discovered.agent === 'codex' && previous.agent === 'codex' && previous.sessionId !== undefined) {
+			const forkedFromId = await paradisCodexForkedFromId(discovered.transcriptPath);
+			return forkedFromId === previous.sessionId;
+		}
+		return false;
 	}
 
 	/**
@@ -10994,6 +11167,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		if (event.remoteHostId === undefined) {
 			const seenAt = Date.now();
+			const reached = this.hookReachedTokens.get(event.token) ?? new Set<ParadisAgentKind>();
+			reached.add(agentKindForPath(sessionTranscriptPath));
+			this.hookReachedTokens.set(event.token, reached);
 			this.hookTranscriptSightings.note(sessionTranscriptPath, event.token, 'root', seenAt);
 			if (transcriptPath !== sessionTranscriptPath) {
 				this.hookTranscriptSightings.note(transcriptPath, event.token, 'nested', seenAt);
@@ -11198,7 +11374,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			// デスクトップのチャット表示のためだけに入れる（モバイル向けの注入が動いていない）ときは、
 			// モバイルへの質問通知を出さない。モバイルから見た振る舞いを変えないため。
 			const mobileWants = this.eagerTailing || this.subscribers.has(event.token);
-			this.ensureTailer(event.token, this.paneSessions.get(event.token) ?? info).injectLiveQuestions(event.toolInput, !mobileWants);
+			this.ensureTailer(event.token, this.paneSessions.get(event.token) ?? info).injectLiveQuestions(event.toolInput, !mobileWants, undefined, event.toolUseId);
 		}
 
 		// Codex の非同期の質問（request_user_input_async）。rollout の item_completed が正で、ここは早く知るための補助
@@ -11262,6 +11438,18 @@ export class ParadisMobileAgentChat extends Disposable {
 		// PermissionDenied は承認の拒否であってターン終了ではないので質問は残す。
 		const questionSettled = (event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') && event.toolName === 'AskUserQuestion';
 		if (questionSettled) {
+			// その hook で注入したカードの質問の通知を片付ける（通知の ID は群キーで、hook の tool_use_id とは一致しない）。
+			// カードの登録は tailer のキューの中なので、キューの後で引く
+			const settledTailer = this.tailers.get(event.token);
+			const settledToolUseId = event.toolUseId;
+			if (settledTailer !== undefined && settledToolUseId !== undefined) {
+				void settledTailer.afterQueue(() => {
+					const settledGroup = settledTailer.liveQuestionGroupForHook(settledToolUseId);
+					if (settledGroup !== undefined) {
+						this._onDidSettleLiveQuestions.fire({ token: event.token, interactionIds: [settledGroup] });
+					}
+				});
+			}
 			this.tailers.get(event.token)?.clearPendingQuestions();
 			// 決着した interaction の claim も解放する（残すと次の回答が60秒間ロックされる）。
 			// 質問の決着では question の claim だけを解く。まとめて解放すると、同じターンで
@@ -11435,6 +11623,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				// エディタのターミナル右上の使用率（Codex の token_count はメッセージを伴わないので、onDelta だけでは知らせが出ない）
 				this.scheduleDesktopInsightCheck();
 			},
+			onLiveQuestionsAnswered: groups => this._onDidSettleLiveQuestions.fire({ token, interactionIds: groups }),
 			onAsyncQuestions: (added, settledCalls) => {
 				this.pushAsyncQuestionsIfChanged(token);
 				this.scheduleDesktopInsightCheck();

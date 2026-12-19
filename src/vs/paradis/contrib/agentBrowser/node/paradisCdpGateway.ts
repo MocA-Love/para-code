@@ -17,8 +17,9 @@
 // 呼び出し元の識別は接続ごとに行う（paradisCdpPeerResolver.ts参照）:
 //   1. URLクエリ `?pane=<token>`（最優先）
 //   2. loopbackピアPID → 祖先チェーンのenv / 既知シェルPID表 → ペイントークン
-// どちらで決めても、接続を持つプロセスがほかのペインのシェルの子孫だと分かったら断る（verifyIngressPeer）。
-// トークンは同じ利用者のプロセスなら `ps -wwE` で読めるので、ほかのペインの中から名乗っただけでは通さない。
+// どちらで決めても、接続を持つプロセスが名乗ったペインの中（か SSH の戻り経路、Para Code が起こしたそのキーの
+// chrome-devtools-mcp の子）だと確かめられなければ断る（verifyIngressPeer）。トークンは同じ利用者のプロセスなら
+// `ps -wwE` で読めるので、ほかのペインの中や端末から切り離したプロセスから名乗っただけでは通さない。
 // 解決したトークンをバインディングレジストリと突合し、バインド済みページの
 // targetId（とその子孫）だけが見える・触れるようにフィルタする（paradisCdpFilterProxy.ts）。
 //
@@ -112,8 +113,8 @@ export interface IParadisCdpGatewayDelegate {
 	isTunnelPeer(remotePort: number, localPort: number): Promise<boolean>;
 	/**
 	 * この loopback 接続を、`token`（ペインのトークンかタブのスコープキー）のペインとして通してよいか。接続を持つプロセスが
-	 * ほかの（手元の）ペインのシェルの子孫だと分かったときだけ false（ほかのペインの中のプロセスがトークンを名乗った）。
-	 * どのペインの子孫でもない・確かめが取れないときは true（paradisPaneCallerCheck.ts）。
+	 * 名乗ったペインのシェルの子孫・SSH の戻り経路・Para Code が起こしたそのキーの chrome-devtools-mcp の子だと確かめられた
+	 * ときだけ true（paradisPaneCallerCheck.ts）。
 	 */
 	verifyIngressPeer(token: string, socket: Socket): Promise<boolean>;
 	/** 接続先のペインの upload_file が写した一時ファイルだけを指す `DOM.setFileInputFiles` の `files` か。 */
@@ -812,7 +813,7 @@ export class ParadisCdpGateway extends Disposable {
 			allowed = false;
 		}
 		if (!allowed) {
-			this._debugNonThrowing('[ParadisCdpGateway] Refused a connection from a process inside another terminal pane than the one it named');
+			this._debugNonThrowing('[ParadisCdpGateway] Refused a connection from a process that is not inside the terminal pane it named');
 			this._socketTokens.delete(req.socket as Socket);
 			return undefined;
 		}

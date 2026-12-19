@@ -17,7 +17,7 @@ import { paradisIsOtherPaneCaller, paradisOtherPaneShellPids, paradisToolNeedsPa
 suite('paradisPaneCallerCheck', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	test('ブラウザの道具・内蔵 chrome-devtools-mcp の道具は接続元を調べ、プロバイダの道具とタブに触れない道具は調べない', () => {
+	test('ブラウザの道具・内蔵 chrome-devtools-mcp の道具・ファイルのプレビュー・スペースのメモは接続元を調べ、プロバイダの道具と固定の一覧は調べない', () => {
 		assert.deepStrictEqual({
 			takeSnapshot: paradisToolNeedsPaneCaller('take_snapshot', { local: false, provider: false }),
 			evaluateScript: paradisToolNeedsPaneCaller('evaluate_script', { local: false, provider: false }),
@@ -26,6 +26,7 @@ suite('paradisPaneCallerCheck', () => {
 			setCursorLabel: paradisToolNeedsPaneCaller('set_cursor_label', { local: true, provider: false }),
 			listViewports: paradisToolNeedsPaneCaller('list_viewports', { local: true, provider: false }),
 			previewFile: paradisToolNeedsPaneCaller('preview_file', { local: true, provider: false }),
+			readSpaceNote: paradisToolNeedsPaneCaller('read_space_note', { local: true, provider: false }),
 			providerTool: paradisToolNeedsPaneCaller('mobile_tap', { local: false, provider: true }),
 			empty: paradisToolNeedsPaneCaller('', { local: false, provider: false }),
 		}, {
@@ -35,7 +36,8 @@ suite('paradisPaneCallerCheck', () => {
 			getCdpEndpoint: true,
 			setCursorLabel: true,
 			listViewports: false,
-			previewFile: false,
+			previewFile: true,
+			readSpaceNote: true,
 			providerTool: false,
 			empty: false,
 		});

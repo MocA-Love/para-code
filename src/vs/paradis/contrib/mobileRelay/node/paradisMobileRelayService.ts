@@ -1227,6 +1227,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.agentChat.setCodexAutoContinueStoppedNotifier((token, terminalId, owner) => this.notifyAgentAutoContinueStopped(token, terminalId, owner));
 		// Codex の非同期の質問に全部答えた: その質問の通知を片付ける（ほかの端末とロック画面からも消す）
 		this._register(this.agentChat.onDidAnswerAsyncQuestions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
+		this._register(this.agentChat.onDidSettleLiveQuestions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
 		// Rex のペインの会話は、Rex 連携で許可した端末にだけ見せる（許可を外したら送らない）
 		this.agentChat.setPaneAccessCheck((mobileId, owner) => owner.windowId !== PARADIS_REX_AGENT_WINDOW_ID || this.rexBridge?.agentAccessFor(mobileId) !== undefined);
 		this._register(this.agentChat.onDidCheckDesktopPanes(() => this.rexBridge?.refreshAgents()));
