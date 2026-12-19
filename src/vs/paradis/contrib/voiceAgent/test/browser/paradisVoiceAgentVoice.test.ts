@@ -63,6 +63,7 @@ class FakeSession implements IParadisVoiceAgentSession {
 	async stop(): Promise<void> { this.calls.push(['stop']); }
 	verdict: 'match' | 'mismatch' | 'unavailable' = 'unavailable';
 	async wake(): Promise<void> { this.calls.push(['wake']); }
+	async holdAwake(hold: boolean): Promise<void> { this.calls.push(['holdAwake', hold]); }
 	async verifyLastUtterance(): Promise<'match' | 'mismatch' | 'unavailable'> { return this.verdict; }
 	async startEnroll(): Promise<void> { this.calls.push(['startEnroll']); }
 	async finishEnroll(): Promise<'tooShort'> { return 'tooShort'; }

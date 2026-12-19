@@ -62,7 +62,7 @@ export type IParadisVoiceAgentSessionEvent =
 	| { readonly type: 'usage'; readonly listenSeconds: number; readonly speechChars: number }
 	| { readonly type: 'failed'; readonly where: 'mic'; readonly code: ParadisVoiceIoErrorCode; readonly detail: string }
 	| { readonly type: 'failed'; readonly where: 'listen' | 'speech'; readonly code: ParadisVoiceAgentServiceFailure; readonly detail: string }
-	| { readonly type: 'failed'; readonly where: 'wake'; readonly code: 'modelMissing'; readonly detail: string };
+	| { readonly type: 'failed'; readonly where: 'wake'; readonly code: 'modelMissing' | 'engineMissing'; readonly detail: string };
 
 export interface IParadisVoiceAgentSession {
 	readonly onDidChange: Event<IParadisVoiceAgentSessionEvent>;
@@ -79,6 +79,8 @@ export interface IParadisVoiceAgentSession {
 	setTalking(talking: boolean): Promise<void>;
 	/** 終える（マイクを閉じ、接続を切る）。 */
 	stop(): Promise<void>;
+	/** 操作の確かめの答えを待っている間は、待ち受けに戻らない。 */
+	holdAwake(hold: boolean): Promise<void>;
 	/** 待ち受けから起こす（文字で話しかけた・見張りの知らせ）。 */
 	wake(): Promise<void>;
 	/** 直前の発話が登録した声か。 */

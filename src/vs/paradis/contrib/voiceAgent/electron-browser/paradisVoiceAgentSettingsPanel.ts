@@ -257,7 +257,10 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		this.renderListening(listening);
 		this.renderLlm(listening, provider);
 		this.renderVoice();
-		this.renderWake();
+		// ウェイクワードは Mac だけ（音を voice-io から受け、モデルを /usr/bin/tar で取り出すため）
+		if (this.voiceService.supported) {
+			this.renderWake();
+		}
 		this.renderKeys(listening, provider);
 		this.renderCost();
 		this.renderShare();

@@ -14,6 +14,7 @@ import {
 	paradisVoiceAgentSameSpeaker,
 	paradisVoiceAgentVoiceprint,
 	paradisVoiceAgentWakeKey,
+	paradisVoiceAgentWakeRest,
 } from '../../common/paradisVoiceAgentWake.js';
 
 suite('Paradis voice agent: wake word and speaker', () => {
@@ -25,11 +26,13 @@ suite('Paradis voice agent: wake word and speaker', () => {
 			neepara: ['ねえパラ', 'ねえ、パラ、ビルドは？', 'ニーパラ', 'ねえパパ', 'ネパール', 'ねえ腹減った'].map(text => paradisVoiceAgentMatchWake(text, 'neepara')),
 			heypara: ['ヘイ、パラ', 'へいぱら', 'ヘイ、パパ', '平原'].map(text => paradisVoiceAgentMatchWake(text, 'heypara')),
 			parachan: ['パラちゃん', 'パパちゃん'].map(text => paradisVoiceAgentMatchWake(text, 'parachan')),
+			rest: ['ねえパラ', 'ねえパラ、ビルドは終わった？', 'ねえパラ、うん'].map(text => paradisVoiceAgentWakeRest(text, 'neepara')),
 		}, {
 			keys: ['nepara', 'hepara', 'parachan', 'neparu', 'hepara'],
 			neepara: [true, true, true, false, false, false],
 			heypara: [true, true, false, false],
 			parachan: [true, false],
+			rest: [undefined, 'pirudohawata', undefined],
 		});
 	});
 

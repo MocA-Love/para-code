@@ -80,6 +80,8 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 			return { text: localize('paradis.voiceAgent.window.liveNotYetVoice', "Gemini Live の作りはまだ使えません。今は設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: true };
 		case 'noVoiceKey':
 			return { text: localize('paradis.voiceAgent.window.noVoiceKey', "ElevenLabs の API キーがありません。声の聞き取りと読み上げに使います。設定の「音声エージェント」で入れてください。"), danger: false, openSettings: true };
+		case 'wakeEngine':
+			return { text: localize('paradis.voiceAgent.window.wakeEngine', "ウェイクワードの部品を読めませんでした。Para Code を入れ直してください。今はウェイクワードを使わずに話しかけられます。"), danger: true, openSettings: false };
 		case 'wakeModels':
 			return { text: localize('paradis.voiceAgent.window.wakeModels', "ウェイクワードのモデルを読めませんでした。設定の「音声エージェント」で、モデルを落とし直してください。"), danger: true, openSettings: true };
 		case 'noVoice':

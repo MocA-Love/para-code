@@ -60,6 +60,20 @@ export function paradisVoiceAgentMatchWake(text: string, phrase: ParadisVoiceAge
 	return key.length > 0 && word !== undefined && word.keys.some(candidate => key.includes(candidate));
 }
 
+/**
+ * ウェイクワードの後に続けて話した分があるか（ローマ字で 4 文字以上）。あれば、その書き起こし全体を最初の発話にする。
+ * 無ければ undefined。
+ */
+export function paradisVoiceAgentWakeRest(text: string, phrase: ParadisVoiceAgentWakePhrase): string | undefined {
+	const key = paradisVoiceAgentWakeKey(text);
+	const word = PARADIS_VOICE_AGENT_WAKE_WORDS[phrase]?.keys.find(candidate => key.includes(candidate));
+	if (!word) {
+		return undefined;
+	}
+	const rest = key.slice(key.indexOf(word) + word.length);
+	return rest.length >= 4 ? rest : undefined;
+}
+
 /** コサイン類似度。 */
 export function paradisVoiceAgentCosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
 	let dot = 0;

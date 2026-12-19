@@ -24,6 +24,7 @@ import { IParadisWakeSegment, paradisLoadSherpa, PARADIS_VOICE_AGENT_SPEAKER_MOD
 import {
 	IParadisVoiceAgentVoiceprint,
 	paradisVoiceAgentMatchWake,
+	paradisVoiceAgentWakeRest,
 	paradisVoiceAgentSameSpeaker,
 	paradisVoiceAgentVoiceprint,
 } from '../common/paradisVoiceAgentWake.js';
@@ -51,6 +52,9 @@ export interface IParadisVoiceAgentSessionHost {
 	readonly createWakeListener?: (modelDir: string) => Promise<IParadisWakeListenerLike>;
 }
 
+/** sherpa-onnx の部品（native）を読めなかった。 */
+class ParadisWakeEngineError extends Error { }
+
 /** ウェイクワードを使うときの状態。 */
 interface IParadisWakeState {
 	readonly phrase: NonNullable<IParadisVoiceAgentSessionStart['wake']>['phrase'];
@@ -70,6 +74,8 @@ class ParadisVoiceAgentRun extends Disposable {
 	/** これまでの接続で送った音の長さ（秒）。 */
 	listenedSeconds = 0;
 	wake: IParadisWakeState | undefined;
+	/** 操作の確かめの答えを待っている（待ち受けに戻さない）。 */
+	holdAwake = false;
 	/** 今の返事の読み上げ（と、その知らせの受け口）。止めると捨てる */
 	readonly speechStore = this._register(new MutableDisposable<DisposableStore>());
 	speech: ParadisElevenLabsSpeech | undefined;
@@ -140,7 +146,8 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			}
 			switch (event.type) {
 				case 'ready':
-					this.fire({ type: 'state', state: 'listening', voiceProcessing: event.voiceProcessing });
+					// ウェイクワードを使うなら、マイクが入っても待ち受けから始める
+					this.fire({ type: 'state', state: run.wake?.standby ? 'standby' : 'listening', voiceProcessing: event.voiceProcessing });
 					return;
 				case 'mic':
 					this.onMic(run, event.pcm);
@@ -167,10 +174,19 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		}));
 		if (options.wake) {
 			try {
-				const listener = await (this.host.createWakeListener ?? (async (modelDir: string) => new ParadisVoiceAgentWakeListener(await paradisLoadSherpa(), modelDir)))(options.wake.modelDir);
+				const listener = await (this.host.createWakeListener ?? (async (modelDir: string) => {
+					let sherpa;
+					try {
+						sherpa = await paradisLoadSherpa();
+					} catch (error) {
+						// 部品（native）が読めない。モデルを落とし直しても直らない
+						throw new ParadisWakeEngineError(error instanceof Error ? error.message : String(error));
+					}
+					return new ParadisVoiceAgentWakeListener(sherpa, modelDir);
+				}))(options.wake.modelDir);
 				run.wake = { phrase: options.wake.phrase, listener, voiceprint: options.wake.voiceprint, standby: true, lastActivityAt: this.now(), enroll: undefined };
 			} catch (error) {
-				this.fire({ type: 'failed', where: 'wake', code: 'modelMissing', detail: error instanceof Error ? error.message : String(error) });
+				this.fire({ type: 'failed', where: 'wake', code: error instanceof ParadisWakeEngineError ? 'engineMissing' : 'modelMissing', detail: error instanceof Error ? error.message : String(error) });
 				this.end(run);
 				return;
 			}
@@ -253,12 +269,23 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		if (!wake || wake.standby || wake.enroll || this.run.value !== run) {
 			return;
 		}
-		if (run.turns.speaking(now) || run.turns.isThinking) {
+		if (run.turns.speaking(now) || run.turns.isThinking || run.holdAwake) {
 			wake.lastActivityAt = now;
 			return;
 		}
 		if (now - wake.lastActivityAt > PARADIS_VOICE_AGENT_WAKE_IDLE_MS) {
 			this.enterStandby(run);
+		}
+	}
+
+	/** 操作の確かめの答えを待っている間は、待ち受けに戻らない。 */
+	async holdAwake(hold: boolean): Promise<void> {
+		const run = this.run.value;
+		if (run) {
+			run.holdAwake = hold;
+			if (run.wake) {
+				run.wake.lastActivityAt = this.now();
+			}
 		}
 	}
 
@@ -448,7 +475,8 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			return true;
 		}
 		for (const segment of segments) {
-			if (!paradisVoiceAgentMatchWake(wake.listener.transcribe(segment.joined), wake.phrase)) {
+			const heard = wake.listener.transcribe(segment.joined);
+			if (!paradisVoiceAgentMatchWake(heard, wake.phrase)) {
 				continue;
 			}
 			// 声を登録していれば、反応した区間が登録した声か比べる（別の人の声では起きない）
@@ -464,6 +492,11 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				this.fire({ type: 'wake', woke: true });
 			}
 			this.wakeUp(run);
+			// 「ねえパラ、ビルドは終わった？」のように続けて話した分があれば、それを最初の発話として渡す（試作と同じ）
+			const rest = paradisVoiceAgentWakeRest(heard, wake.phrase);
+			if (rest !== undefined) {
+				this.apply(run, run.turns.committed(heard, this.now()));
+			}
 			break;
 		}
 		return false;

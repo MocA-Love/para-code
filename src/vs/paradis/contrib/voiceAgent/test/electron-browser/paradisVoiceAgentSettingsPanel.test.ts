@@ -102,6 +102,7 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 		instantiationService.stub(IParadisDialogService, upcastPartial<IParadisDialogService>({ confirm: async () => ({ confirmed: false }) }));
 		instantiationService.stub(IParadisVoiceAgentKeysService, keys);
 		instantiationService.stub(IParadisVoiceAgentVoiceService, upcastPartial<IParadisVoiceAgentVoiceService>({
+			supported: true,
 			listVoices: async () => keys.hasKey('elevenlabs') ? [
 				{ voiceId: 'voice-a', name: 'Aki', description: '日本語 · 女性', category: 'premade', previewUrl: null, japanese: true },
 				{ voiceId: 'voice-b', name: 'Ben', description: '', category: 'premade', previewUrl: null, japanese: false },

@@ -341,6 +341,8 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 		disposables.add(session.onDidChange(event => events.push(event)));
 		const voiceprint = { version: 1 as const, model: 'm', embedding: [1, 0, 0], segments: 3, seconds: 6, savedAt: '' };
 		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false, wake: { phrase: 'neepara', modelDir: '/models', voiceprint } });
+		helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+		await flush();
 		const mic = async (text: string, embedding: number[]) => {
 			heard.push({ text, embedding });
 			helpers[0].send({ type: 'mic', pcm: SILENT_100MS });
@@ -372,7 +374,7 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 			scribeClosed: true,
 			yes: 'match',
 			otherYes: 'mismatch',
-			events: [['state', 'starting'], ['wake', false], ['wake', true], ['state', 'listening'], ['state', 'standby']],
+			events: [['state', 'starting'], ['state', 'standby'], ['wake', false], ['wake', true], ['state', 'listening'], ['state', 'standby']],
 		});
 		await session.stop();
 	});

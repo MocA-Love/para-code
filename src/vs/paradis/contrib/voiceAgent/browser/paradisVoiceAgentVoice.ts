@@ -84,6 +84,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private _interim: string | undefined;
 	private turnSequence = 0;
 	private _usesWake = false;
+	private holdingAwake = false;
 	/** 声の登録で集めた声の長さ（秒）。登録していなければ undefined。 */
 	private _enrollSeconds: number | undefined;
 	/** 話者の確かめ（11b でつなぐ。無ければ確かめない）。 */
@@ -109,10 +110,20 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				void this.voice.session().setRate(this.rate());
 			}
 		}));
-		// 操作の確かめは、声の会話の間なら読み上げる（答えは次の発話で受ける）
+		// 操作の確かめは、声の会話の間なら読み上げる（答えは次の発話で受ける）。答えを待つ間は待ち受けに戻さない
 		this._register(this.conversation.onDidRequestApproval(question => {
 			if (this._state !== 'off' && this._state !== 'starting') {
 				void this.voice.session().speak(question);
+				this.holdingAwake = true;
+				void this.voice.session().holdAwake(true);
+			}
+		}));
+		this._register(this.conversation.onDidChange(() => {
+			if (this.holdingAwake && !this.conversation.approval) {
+				this.holdingAwake = false;
+				if (this._state !== 'off') {
+					void this.voice.session().holdAwake(false);
+				}
 			}
 		}));
 		this._register(this.voice.onDidCrash(() => {
@@ -251,6 +262,11 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	/** ウェイクワードを使うなら、その設定（モデルが無ければ使わずに始め、帯で知らせる）。 */
 	private async wakeOptions(): Promise<IParadisVoiceAgentSessionStart['wake']> {
 		if (this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_WAKE_SETTING) !== true) {
+			return undefined;
+		}
+		if (this._pushToTalk) {
+			// 押している間だけ聞く設定では、マイクを押していない間は音を受けないので、ウェイクワードは使わない
+			this.conversation.addNote(localize('paradis.voiceAgent.voice.wakeWithPushToTalk', "「押している間だけ聞く」がオンなので、ウェイクワードは使わずに始めました。"));
 			return undefined;
 		}
 		const models = await this.wakeService.refresh();
@@ -397,7 +413,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				if (event.where === 'mic') {
 					conversation.setProblem({ kind: 'voice', code: event.code });
 				} else if (event.where === 'wake') {
-					conversation.setProblem({ kind: 'wakeModels' });
+					conversation.setProblem(event.code === 'engineMissing' ? { kind: 'wakeEngine' } : { kind: 'wakeModels' });
 				} else {
 					if (event.code === 'invalidKey') {
 						this.keys.markInvalid('elevenlabs');
@@ -425,6 +441,11 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			const verdict = this.speakerCheck ? await this.speakerCheck.verifyLastUtterance() : 'unavailable';
 			if (verdict === 'mismatch') {
 				conversation.addNote(localize('paradis.voiceAgent.voice.approvalOtherSpeaker', "登録した声と違ったので、許可しませんでした。窓の「許可」を押すか、もう一度答えてください。"));
+				return;
+			}
+			// 声を登録しているのに確かめられなかった（ウェイクワードを使っていない・短すぎた）ときも、声では許可しない
+			if (verdict === 'unavailable' && this.wakeService.enrolled) {
+				conversation.addNote(localize('paradis.voiceAgent.voice.approvalUnverified', "登録した声か確かめられなかったので、許可しませんでした。窓の「許可」を押すか、少し長めに「はい、お願いします」と答えてください。"));
 				return;
 			}
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvedByVoice', "「{0}」と答えたので、許可しました。", text));
