@@ -243,6 +243,62 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		}
 	}));
 
+	test('ties every question of one hook call to its answer, ignores a repeated hook, and adds no card when the hook comes after the record', () => withClaudeHome(async claudeHome => {
+		const token = 'pane-desktop-question-group';
+		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-group.jsonl');
+		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '決めて' } }));
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		const hook = (event: string, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token, event, sessionId: 'session-group', transcriptPath, cwd: '/repo', at: Date.now(), ...extra });
+		const twoQuestions = { questions: [{ question: '色は?', options: [{ label: '赤' }, { label: '青' }] }, { question: '形は?', options: [{ label: '丸' }, { label: '角' }] }] };
+		const oneQuestion = { questions: [{ question: '遅れた?', options: [{ label: 'はい' }, { label: 'いいえ' }] }] };
+		const record = (id: string, input: unknown, second: number) => appendFile(transcriptPath,
+			line({ type: 'assistant', timestamp: `2026-09-27T10:00:${second}.000Z`, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input }] } })
+			+ line({ type: 'user', timestamp: `2026-09-27T10:00:${second + 1}.000Z`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'User has answered your questions.' }] } }));
+		const view = async () => (await chat.getDesktopChat(token, undefined))?.messages ?? [];
+		const summary = async () => {
+			const messages = await view();
+			const answered = new Set(messages.filter(message => message.kind === 'tool_result').map(message => message.toolUseId));
+			return messages.filter(message => message.kind === 'question').map(message => `${message.text}:${answered.has(message.toolUseId) ? 'answered' : 'open'}`);
+		};
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			hook('SessionStart');
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			chat.setEagerTailing(true);
+
+			// 2 問の呼び出し。hook が重ねて届いても 1 組だけ。PostToolUse が記録より先
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_g', toolInput: twoQuestions });
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_g', toolInput: twoQuestions });
+			await settled();
+			hook('PostToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_g' });
+			await settled();
+			await record('toolu_g', twoQuestions, 10);
+			await waitFor(async () => (await view()).some(message => message.kind === 'tool_result'), 'the answer was not read');
+			await settled();
+			const group = await summary();
+
+			// 記録が先に質問と答えを出し、hook が後から届く。カードを足さない
+			await record('toolu_late', oneQuestion, 20);
+			await waitFor(async () => (await summary()).length === 3, 'the late question was not read');
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_late', toolInput: oneQuestion });
+			await settled();
+			const late = { questions: await summary(), interaction: (await chat.getDesktopChat(token, undefined))?.interaction ?? null };
+
+			assert.deepStrictEqual({ group, late }, {
+				group: ['色は?:answered', '形は?:answered'],
+				late: { questions: ['色は?:answered', '形は?:answered', '遅れた?:answered'], interaction: null },
+			});
+		} finally {
+			chat.dispose();
+		}
+	}));
+
 	test('does not capture questions for panes nobody is watching when no mobile is paired', () => withClaudeHome(async claudeHome => {
 		const token = 'pane-unwatched';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-2.jsonl');

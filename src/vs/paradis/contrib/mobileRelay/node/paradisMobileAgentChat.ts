@@ -3009,8 +3009,9 @@ class TranscriptTailer {
 					if (syntheticIds !== undefined) {
 						this.liveQuestionRealIds.delete(message.toolUseId);
 						this.liveQuestionHookIds.delete(message.toolUseId);
-						answeredLiveGroups.push(...new Set(this.messages.concat(added).filter(existing => existing.kind === 'question' && existing.toolUseId !== undefined && syntheticIds.includes(existing.toolUseId))
-							.map(existing => existing.questionGroup ?? existing.toolUseId!)));
+						answeredLiveGroups.push(...(hookQuestion !== undefined ? [hookQuestion.group]
+							: new Set(this.messages.filter(existing => existing.kind === 'question' && existing.toolUseId !== undefined && syntheticIds.includes(existing.toolUseId))
+								.map(existing => existing.questionGroup ?? existing.toolUseId!))));
 						for (const syntheticId of syntheticIds) {
 							signals.answeredIds.push(syntheticId);
 							this.setPosition(this.rev, position);
@@ -3685,6 +3686,9 @@ class TranscriptTailer {
 	 * 質問が「表示済み」として間引かれ、その tool_result も古いIDへ付け替えられて、新しく
 	 * 注入したカードだけが未回答で残る＝同じ固着が即座に再発する。epoch reset の経路と同じ
 	 * 組で消すのが不変条件。
+	 *
+	 * hook の tool_use_id で結ぶ台帳（liveQuestionHookIds）はここでは捨てない。本物の ID で引くので同じ文の別の質問へ
+	 * 流れず、捨てると決着の後に届く記録の答えを合成カードへ付けられなくなる（PC で答えた質問がアプリで未回答に残る）。
 	 */
 	private discardPendingQuestions(): boolean {
 		if (this.pendingQuestions.size === 0 && this.liveQuestions.size === 0 && this.liveQuestionRealIds.size === 0) {
@@ -3750,8 +3754,10 @@ class TranscriptTailer {
 	 */
 	injectLiveQuestions(input: unknown, quiet = false, requestId?: string, hookToolUseId?: string): void {
 		this.enqueue(async () => {
-			// 同じ呼び出しの hook が重ねて届いた（リトライ等）。カードは最初の 1 回分だけ
-			if (requestId === undefined && hookToolUseId !== undefined && this.liveQuestionHookIds.has(hookToolUseId)) {
+			// 同じ呼び出しの hook が重ねて届いた（リトライ等）か、記録が先に同じ呼び出しの質問を出している（hook の配送が記録の読み取りより
+			// 遅れた。答えの行も読み終えていると、ここで注入したカードには答えが付かない）。どちらもカードを足さない
+			if (requestId === undefined && hookToolUseId !== undefined
+				&& (this.liveQuestionHookIds.has(hookToolUseId) || this.messages.some(message => message.kind === 'question' && message.toolUseId === hookToolUseId))) {
 				return;
 			}
 			const parsed = parseAskUserQuestions(input, undefined, Date.now());
@@ -11329,10 +11335,17 @@ export class ParadisMobileAgentChat extends Disposable {
 		// PermissionDenied は承認の拒否であってターン終了ではないので質問は残す。
 		const questionSettled = (event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') && event.toolName === 'AskUserQuestion';
 		if (questionSettled) {
-			// その hook で注入したカードの質問の通知を片付ける（通知の ID は群キーで、hook の tool_use_id とは一致しない）
-			const settledGroup = event.toolUseId !== undefined ? this.tailers.get(event.token)?.liveQuestionGroupForHook(event.toolUseId) : undefined;
-			if (settledGroup !== undefined) {
-				this._onDidSettleLiveQuestions.fire({ token: event.token, interactionIds: [settledGroup] });
+			// その hook で注入したカードの質問の通知を片付ける（通知の ID は群キーで、hook の tool_use_id とは一致しない）。
+			// カードの登録は tailer のキューの中なので、キューの後で引く
+			const settledTailer = this.tailers.get(event.token);
+			const settledToolUseId = event.toolUseId;
+			if (settledTailer !== undefined && settledToolUseId !== undefined) {
+				void settledTailer.afterQueue(() => {
+					const settledGroup = settledTailer.liveQuestionGroupForHook(settledToolUseId);
+					if (settledGroup !== undefined) {
+						this._onDidSettleLiveQuestions.fire({ token: event.token, interactionIds: [settledGroup] });
+					}
+				});
 			}
 			this.tailers.get(event.token)?.clearPendingQuestions();
 			// 決着した interaction の claim も解放する（残すと次の回答が60秒間ロックされる）。
