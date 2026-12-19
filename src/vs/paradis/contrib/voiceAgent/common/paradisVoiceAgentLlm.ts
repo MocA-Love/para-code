@@ -11,7 +11,7 @@
 // thinkingConfig.thinkingLevel、Claude は Messages API と output_config.effort）。OpenAI は Responses API。
 // 道具の呼び出しは後の PR で足す（この段は文字の往復だけ）。
 
-import { IParadisVoiceAgentModel, ParadisVoiceAgentLlmProvider } from './paradisVoiceAgent.js';
+import { IParadisVoiceAgentModel, PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER, ParadisVoiceAgentLlmProvider } from './paradisVoiceAgent.js';
 
 /** 会話の 1 発言。`user` は利用者（声の書き起こしか文字の欄）、`assistant` は音声エージェント。 */
 export interface IParadisVoiceAgentTurn {
@@ -51,7 +51,7 @@ export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvid
 		case 'anthropic':
 			return {
 				url: 'https://api.anthropic.com/v1/messages',
-				headers: { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+				headers: { 'anthropic-version': '2023-06-01', 'content-type': 'application/json', [PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER]: 'true' },
 				body: JSON.stringify({
 					model: model.id,
 					max_tokens: MAX_OUTPUT_TOKENS,

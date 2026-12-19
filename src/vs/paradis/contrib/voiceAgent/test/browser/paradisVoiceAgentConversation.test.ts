@@ -72,7 +72,7 @@ suite('ParadisVoiceAgentConversation', () => {
 			state: 'idle',
 			cost: 0.00015,
 			stored: JSON.stringify({ month: '2026-12', usd: 0.00015 }),
-			headers: [['anthropic-version', 'content-type', 'x-api-key']],
+			headers: [['anthropic-dangerous-direct-browser-access', 'anthropic-version', 'content-type', 'x-api-key']],
 		});
 	});
 

@@ -129,8 +129,8 @@ function keyWarning(has: boolean, required: boolean, verdict: ParadisVoiceAgentK
 	if (saveError === 'malformed') {
 		return { text: localize('paradis.voiceAgent.settings.malformed', "キーとして読めませんでした。空白や改行を含めずに、キーだけを貼り付けてください。"), danger: true };
 	}
-	if (saveError === 'notPersisted') {
-		return { text: localize('paradis.voiceAgent.settings.notPersisted', "この環境ではキーを暗号化して保存できないため、保存しませんでした。"), danger: true };
+	if (saveError === 'plaintextOnDisk') {
+		return { text: localize('paradis.voiceAgent.settings.plaintextOnDisk', "キーチェーンが使えないため、このキーは暗号化しないまま残ってしまいます。保存しませんでした。"), danger: true };
 	}
 	if (has && verdict === 'invalid') {
 		return { text: localize('paradis.voiceAgent.settings.invalid', "このキーは通りませんでした（認証に失敗）。キーを貼り直して「確かめる」を押してください。"), danger: true };
@@ -343,6 +343,11 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 			line.classList.toggle('paradis-voice-agent-danger', warning.danger);
 			dom.append(line, $(ThemeIcon.asCSSSelector(warning.danger ? Codicon.error : Codicon.warning)));
 			dom.append(line, $('span')).textContent = warning.text;
+		}
+		if (has && provider !== 'elevenlabs' && this.keys.isSessionOnly()) {
+			// キーチェーンが使えない起動（開発版の --use-inmemory-secretstorage など）では、メモリにだけ置いている
+			const note = dom.append(main, $('.psd-row-desc.paradis-voice-agent-session-only'));
+			note.textContent = localize('paradis.voiceAgent.settings.sessionOnly', "この起動の間だけ覚えます（キーチェーンが使えないため）。");
 		}
 
 		const controls = dom.append(row, $('.paradis-voice-agent-key-controls'));

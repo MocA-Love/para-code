@@ -161,6 +161,12 @@ export function paradisVoiceAgentCleanKey(input: string): string | undefined {
 	return /^[\x21-\x7E]+$/.test(value) ? value : undefined;
 }
 
+/**
+ * 窓（renderer）から Anthropic の API を呼ぶときに要るヘッダー。renderer の要求はブラウザと同じく CORS の確認を通り、
+ * Anthropic はこのヘッダーが無い要求を断る（2026-12-20、開発版で preflight を確かめた）。ほかの 3 社は CORS を許している。
+ */
+export const PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER = 'anthropic-dangerous-direct-browser-access';
+
 /** キーが通るかを確かめる要求（料金の掛からない一覧の API を 1 回読む）。 */
 export interface IParadisVoiceAgentKeyCheckRequest {
 	readonly url: string;
@@ -174,7 +180,7 @@ export function paradisVoiceAgentKeyCheckRequest(provider: ParadisVoiceAgentKeyP
 		case 'gemini':
 			return { url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headers: { 'x-goog-api-key': key } };
 		case 'anthropic':
-			return { url: 'https://api.anthropic.com/v1/models?limit=1', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } };
+			return { url: 'https://api.anthropic.com/v1/models?limit=1', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', [PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER]: 'true' } };
 		case 'openai':
 			return { url: 'https://api.openai.com/v1/models', headers: { 'Authorization': `Bearer ${key}` } };
 	}

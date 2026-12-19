@@ -103,11 +103,19 @@ suite('ParadisVoiceAgentKeysService', () => {
 		});
 	});
 
-	test('refuses to save a key where secret storage cannot encrypt', async () => {
+	test('keeps keys for this launch only where the keychain is not available, and refuses the ElevenLabs key that would stay unencrypted on disk', async () => {
 		const secrets = new TestSecretStorageService();
-		const { service } = create(secrets, () => ({ status: 200, body: '{}' }));
+		const { service, notifications } = create(secrets, () => ({ status: 200, body: '{}' }));
 		await service.whenLoaded();
-		assert.deepStrictEqual([await service.setKey('openai', 'openai-test-key'), service.hasKey('openai'), await secrets.get(PARADIS_VOICE_AGENT_KEY_SECRETS.openai)], ['notPersisted', false, undefined]);
+		assert.deepStrictEqual({
+			sessionOnly: service.isSessionOnly(),
+			openai: [await service.setKey('openai', 'openai-test-key'), service.hasKey('openai'), await secrets.get(PARADIS_VOICE_AGENT_KEY_SECRETS.openai)],
+			elevenlabs: [await service.setKey('elevenlabs', 'eleven-test-key'), service.hasKey('elevenlabs'), notifications.getAivisSettings().elevenLabsApiKey],
+		}, {
+			sessionOnly: true,
+			openai: [undefined, true, 'openai-test-key'],
+			elevenlabs: ['plaintextOnDisk', false, ''],
+		});
 	});
 
 	test('checks a key with one read-only request and keeps the verdict until the key changes', async () => {
@@ -129,7 +137,7 @@ suite('ParadisVoiceAgentKeysService', () => {
 			afterChange: undefined,
 			requests: [
 				{ url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headerNames: ['x-goog-api-key'] },
-				{ url: 'https://api.anthropic.com/v1/models?limit=1', headerNames: ['x-api-key', 'anthropic-version'] },
+				{ url: 'https://api.anthropic.com/v1/models?limit=1', headerNames: ['x-api-key', 'anthropic-version', 'anthropic-dangerous-direct-browser-access'] },
 			],
 		});
 	});

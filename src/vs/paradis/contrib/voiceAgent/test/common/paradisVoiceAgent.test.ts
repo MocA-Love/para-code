@@ -71,7 +71,7 @@ suite('paradisVoiceAgent', () => {
 		assert.deepStrictEqual(requests, [
 			{ url: 'https://api.elevenlabs.io/v1/models', headers: { 'xi-api-key': 'k' } },
 			{ url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headers: { 'x-goog-api-key': 'k' } },
-			{ url: 'https://api.anthropic.com/v1/models?limit=1', headers: { 'x-api-key': 'k', 'anthropic-version': '2023-06-01' } },
+			{ url: 'https://api.anthropic.com/v1/models?limit=1', headers: { 'x-api-key': 'k', 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } },
 			{ url: 'https://api.openai.com/v1/models', headers: { 'Authorization': 'Bearer k' } },
 		]);
 	});

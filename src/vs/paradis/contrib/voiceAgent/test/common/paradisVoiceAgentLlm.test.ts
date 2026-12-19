@@ -31,7 +31,7 @@ suite('paradisVoiceAgentLlm', () => {
 		assert.deepStrictEqual(requests, [
 			{
 				url: 'https://api.anthropic.com/v1/messages',
-				headers: { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+				headers: { 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
 				body: { model: 'claude-haiku-5-5', max_tokens: 800, system: 'SYSTEM', output_config: { effort: 'low' }, messages: [{ role: 'user', content: '止まってるのは？' }, { role: 'assistant', content: '2 つです。' }, { role: 'user', content: 'ありがとう' }] },
 			},
 			{
