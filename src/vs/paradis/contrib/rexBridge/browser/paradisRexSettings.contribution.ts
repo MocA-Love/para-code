@@ -9,7 +9,7 @@
 import { localize } from '../../../../nls.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { ConfigurationScope, Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
-import { PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING } from '../common/paradisRexModel.js';
+import { PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING, PARADIS_REX_FIT_SETTING } from '../common/paradisRexModel.js';
 
 // Rex 連携の設定。値は shared process の Rex ブリッジが読む（paradisRexBridge.ts）。
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
@@ -30,6 +30,12 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			scope: ConfigurationScope.APPLICATION,
 			additionalProperties: { type: 'string', enum: ['input', 'view'] },
 			markdownDescription: localize('paradis.rex.devices', "Rex を見せるモバイル端末（端末の ID ごとに `input` は見る・入力する、`view` は見るだけ）。載っていない端末には見せません。「設定 (Para Code)」の「Rex 連携」で選べます。"),
+		},
+		[PARADIS_REX_FIT_SETTING]: {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.APPLICATION,
+			markdownDescription: localize('paradis.rex.fitToPhone', "モバイルで Rex のペインを開いている間、そのペインの桁数と行数をモバイルの画面に合わせます。閉じた・離れた・接続が切れたときは元の大きさに戻します。合わせている間は Mac の Rex にも同じ大きさで表示されます。Mac の Rex がペインを取り戻したときは、取り返さずに Mac 側へ譲ります。入力を許可した端末（`#paradis.rex.devices#` が `input`）だけが合わせられます。"),
 		},
 	},
 });

@@ -116,6 +116,7 @@ export class ParadisRexControl extends Disposable {
 	private closed = false;
 	private _maxMessageBytes = 65_536;
 	private _apiRevision = 0;
+	private _clientId: string | undefined;
 
 	private readonly _onDidEvent = this._register(new Emitter<IParadisRexEvent>());
 	readonly onDidEvent: Event<IParadisRexEvent> = this._onDidEvent.event;
@@ -133,6 +134,11 @@ export class ParadisRexControl extends Disposable {
 
 	get apiRevision(): number {
 		return this._apiRevision;
+	}
+
+	/** Rex がこの接続に振ったクライアントの ID（`welcome` の `client.id`）。持ち主の比べ合わせに使う。接続ごとに変わる。 */
+	get clientId(): string | undefined {
+		return this._clientId;
 	}
 
 	get isOpen(): boolean {
@@ -173,6 +179,8 @@ export class ParadisRexControl extends Disposable {
 						this._maxMessageBytes = limits.max_message_bytes;
 					}
 					this._apiRevision = typeof message.api_revision === 'number' ? message.api_revision : 0;
+					const client = message.client as { id?: unknown } | undefined;
+					this._clientId = typeof client?.id === 'string' ? client.id : undefined;
 					resolve();
 					return;
 				}

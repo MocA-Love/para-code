@@ -1463,6 +1463,7 @@ export const useAppStore = create<AppState>(set => ({
 	browserInputRejected: undefined,
 	browserCursors: EMPTY_BROWSER_CURSORS,
 	agentChats: new Map(),
+	rexAgentTerminals: [],
 	// アプリ起動直後は「初期化中」。init 完了までゲートに誤った未接続画面を出さない。
 	initializing: true,
 	initError: undefined,

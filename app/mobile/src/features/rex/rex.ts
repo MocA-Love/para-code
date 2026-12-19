@@ -8,7 +8,8 @@
  *
  * 決まり（引き継ぎメモ）:
  *  - 一覧は全件、画面の配信は開いたペインだけ
- *  - 見ているだけで Mac 側のペインの大きさとフォーカスを変えない（寸法の申告をしない）
+ *  - 見ているだけで Mac 側のペインの大きさとフォーカスを変えない（寸法の申告をしない）。PC の設定
+ *    「スマホの大きさに合わせる」がオンのときだけ、開いている間ペインをこの端末の大きさにする（`rexFit.ts`）
  *  - 切断中の入力は送らず、つながっても自動では送らない
  */
 
@@ -19,6 +20,19 @@ export interface RexPane {
 	readonly title: string;
 	/** 動いているコマンド（`vim`・`zsh` など）。 */
 	readonly command?: string;
+	/** 手前で動いている Claude Code・Codex（会話表示で開ける）。 */
+	readonly agent?: RexPaneAgentMark;
+}
+
+/** 一覧・タブに出すエージェントの印。 */
+export interface RexPaneAgentMark {
+	readonly kind: 'claude' | 'codex' | 'opencode' | 'antigravity';
+	/** 会話を開けない理由（同じフォルダに 2 つ以上で決められない・Rex のペインでは写せない）。 */
+	readonly unavailable?: 'ambiguous' | 'unsupported';
+	/** 今も動いている（終わった後も会話は開ける）。 */
+	readonly running: boolean;
+	/** 今のターミナルと同じ言葉の状態（`agentStatus.ts` が読む）。分からなければ無い。 */
+	readonly status?: string;
 }
 
 /** Rex のウィンドウ（タブ）。中に分割したペインが並ぶ。 */
@@ -57,6 +71,8 @@ export interface RexState {
 	readonly server: RexServerStatus;
 	/** 見つかった Rex の版（あれば）。 */
 	readonly version?: string;
+	/** PC の設定「スマホの大きさに合わせる」がオンで、この端末が合わせてよい。 */
+	readonly fit?: true;
 	readonly hosts: readonly RexHost[];
 }
 

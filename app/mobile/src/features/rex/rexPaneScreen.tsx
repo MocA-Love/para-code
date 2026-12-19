@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { CircleArrowUp, Ellipsis, Lock, PanelLeftOpen, RefreshCw, Server, SquareTerminal, Unplug } from 'lucide-react-native';
+import { CircleArrowUp, Ellipsis, Lock, MessageSquare, PanelLeftOpen, RefreshCw, Server, SquareTerminal, Unplug } from 'lucide-react-native';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../../appState.js';
 import { haptic } from '../../haptics.js';
@@ -21,7 +21,11 @@ import { findRexPane, rexDraftKey, rexHostLabel, rexNoticeFor, rexPaneState, rex
 import { holdRexPane, markRexPaneShown, refreshRexState, resyncRexPane, rexStreamStatusOf, useRexStore } from './rexStore.js';
 import type { RexPaneRef } from './rexStream.js';
 import { RexTerminal } from './rexTerminal.js';
-import { REX_CAPABILITY, holdRexWatch } from './rexWire.js';
+import { AgentChatPane } from '../session/agentChatPane.js';
+import { useSessionView } from '../session/useSessionView.js';
+import { otherSessionView } from '../session/sessionViewMode.js';
+import { AgentLogo } from '../pc/agentLogo.js';
+import { REX_CAPABILITY, REX_FIT_CAPABILITY, holdRexWatch } from './rexWire.js';
 
 /** 見出しの状態の点の色（ライブは緑、つなぎ直しは琥珀、切断は灰）。 */
 function dotColorOf(state: RexPaneState): string {
@@ -65,6 +69,10 @@ const NOTICE_ICON: Partial<Record<RexPaneState, LucideIcon>> = {
  *    ペインが閉じた、は本文を案内に差し替える
  *
  * 配信を頼むのは、この画面が出ていて PC とつながっている間だけ（つながり直したら新しい初期画面を取り直す）。
+ *
+ * Claude Code・Codex が動いているペイン（PC の一覧の `agent`）は、今のターミナルのエージェントと同じく会話表示
+ * （`AgentChatPane`）とターミナル表示を切り替えられる（見出しのボタンと ⋯）。既定と保存はセッションの画面と同じ
+ * （`useSessionView`）。切り替えてもターミナル表示は外さない（隠すだけ。配信と入力欄の文字を保つ）。
  */
 export function RexPaneScreen() {
 	const router = useRouter();
@@ -89,6 +97,7 @@ export function RexPaneScreen() {
 	})));
 	// 最後に届いた広告で判断する（切断中も同じ PC なら同じ機能を持っている）
 	const pcSupported = useAppStore(s => active && pcHasCapability(s.workspace, REX_CAPABILITY));
+	const pcSupportsFit = useAppStore(s => active && pcHasCapability(s.workspace, REX_FIT_CAPABILITY));
 	const loaded = useAppStore(s => active && s.workspace !== undefined);
 	const rexState = useRexStore(s => (pcId !== undefined ? s.states[pcId] : undefined));
 	const location = hostId !== undefined && paneId !== undefined ? findRexPane(rexState, hostId, paneId) : undefined;
@@ -109,6 +118,8 @@ export function RexPaneScreen() {
 
 	// 配信を頼む条件: つながっていて、連携が使えて、一覧にこのペインがある間（閉じたペインは頼まない）
 	const wantsStream = relay === 'online' && rexState !== undefined && rexState.enabled && rexState.access !== 'none' && rexState.server === 'running' && location !== undefined;
+	// スマホの大きさに合わせてよいか（PC が対応・設定がオン・入力できる端末）
+	const fitAllowed = pcSupportsFit && rexState?.fit === true && rexState.access === 'input';
 	// 閉じた・案内に替わった後も表示の購読（最後の画面）を残すため、頼むのは条件の間だけにする
 	useEffect(() => (paneRef !== undefined && wantsStream ? holdRexPane(paneRef) : undefined), [paneRef, wantsStream]);
 	useEffect(() => (focused && pcId !== undefined && paneId !== undefined ? markRexPaneShown(pcId, paneId) : undefined), [focused, pcId, paneId]);
@@ -120,6 +131,14 @@ export function RexPaneScreen() {
 	const title = location !== undefined ? rexPaneTitle(location.pane) : 'Rex';
 	const subtitle = location !== undefined ? rexPaneSubtitle(location) : undefined;
 	const tabs = useMemo(() => (location !== undefined ? rexSessionRows(location.host.id, location.session) : []), [location]);
+	// 会話を開けるペイン（PC が Rex のペインの Claude Code・Codex を見分けたもの）
+	const agentTerminal = useAppStore(s => (active && paneId !== undefined ? s.rexAgentTerminals.find(terminal => terminal.terminalKey === paneId) : undefined));
+	const { view, setView } = useSessionView(pcId, agentTerminal?.terminalKey);
+	const showChat = agentTerminal !== undefined && view === 'chat';
+	const toggleView = () => {
+		haptic('move');
+		setView(otherSessionView(view));
+	};
 
 	// 2列で左の列を隠しているときは、見出しの左端に戻すボタンを出す（セッションの画面と同じ）
 	const detailOwned = useDetailColumnOpen(useDetailColumnKey());
@@ -179,7 +198,18 @@ export function RexPaneScreen() {
 						<HeaderButton icon={PanelLeftOpen} label="サイドバーを出す" round onPress={() => { haptic('move'); setSidebarCollapsed(false); }} />
 					),
 				} : {})}
-				right={rexShowsTerminal(state) ? <HeaderButton icon={Ellipsis} label="その他の操作" onPress={() => { haptic('move'); setMoreOpen(true); }} /> : undefined}
+				right={rexShowsTerminal(state) ? (
+					<View style={styles.headerRight}>
+						{agentTerminal !== undefined ? (
+							<HeaderButton
+								icon={showChat ? SquareTerminal : MessageSquare}
+								label={showChat ? 'ターミナル表示に切り替え' : 'チャット表示に切り替え'}
+								onPress={toggleView}
+							/>
+						) : null}
+						<HeaderButton icon={Ellipsis} label="その他の操作" onPress={() => { haptic('move'); setMoreOpen(true); }} />
+					</View>
+				) : undefined}
 			>
 				{rexShowsTerminal(state) && tabs.length > 0 ? <RexPaneTabStrip rows={tabs} activeId={paneId} onSelect={selectPane} /> : null}
 			</ScreenHeader>
@@ -192,14 +222,24 @@ export function RexPaneScreen() {
 					{...(noticeAction !== undefined ? { action: noticeAction } : {})}
 				/>
 			) : paneRef !== undefined && draftKeyOf(pcId, hostId, paneId) !== undefined ? (
-				<RexTerminal
-					paneRef={paneRef}
-					state={state}
-					draftKey={draftKeyOf(pcId, hostId, paneId)!}
-					keyboardVisible={keyboardVisible}
-					bottomInset={bottomInset}
-					onReconnect={reconnect}
-				/>
+				<View style={styles.body}>
+					<View style={showChat ? styles.kept : styles.body} {...keptProps(!showChat)}>
+						<RexTerminal
+							paneRef={paneRef}
+							state={state}
+							fitAllowed={fitAllowed}
+							draftKey={draftKeyOf(pcId, hostId, paneId)!}
+							keyboardVisible={keyboardVisible}
+							bottomInset={bottomInset}
+							onReconnect={reconnect}
+						/>
+					</View>
+					{agentTerminal !== undefined ? (
+						<View style={showChat ? styles.body : styles.kept} {...keptProps(showChat)}>
+							<AgentChatPane key={agentTerminal.terminalKey} terminal={agentTerminal} latest={undefined} active={focused && showChat} bottomInset={bottomInset} />
+						</View>
+					) : null}
+				</View>
 			) : (
 				<EmptyState title="このペインは見つかりません" />
 			)}
@@ -207,6 +247,9 @@ export function RexPaneScreen() {
 				visible={moreOpen}
 				title={title}
 				actions={[
+					...(agentTerminal !== undefined ? [showChat
+						? { label: 'ターミナル表示に切り替え', icon: SquareTerminal, onPress: toggleView, immediate: true }
+						: { label: 'チャット表示に切り替え', icon: MessageSquare, onPress: toggleView, immediate: true }] : []),
 					{
 						label: '画面を取り直す',
 						icon: RefreshCw,
@@ -219,6 +262,15 @@ export function RexPaneScreen() {
 			/>
 		</Screen>
 	);
+}
+
+/** 隠した表示は触れず、読み上げにも出さない。 */
+function keptProps(shown: boolean) {
+	return {
+		pointerEvents: shown ? 'auto' as const : 'none' as const,
+		accessibilityElementsHidden: !shown,
+		importantForAccessibility: shown ? 'auto' as const : 'no-hide-descendants' as const,
+	};
 }
 
 function draftKeyOf(pcId: string | undefined, hostId: string | undefined, paneId: string | undefined): string | undefined {
@@ -254,7 +306,9 @@ function RexPaneTabStrip({ rows, activeId, onSelect }: { rows: readonly RexPaneR
 							accessibilityState={{ selected: on }}
 							accessibilityLabel={`${label}、${row.meta}`}
 						>
-							<Icon icon={SquareTerminal} size={13} color={on ? colors.text : colors.textMuted} />
+							{row.pane.agent !== undefined
+								? <AgentLogo kind={row.pane.agent.kind} size={13} />
+								: <Icon icon={SquareTerminal} size={13} color={on ? colors.text : colors.textMuted} />}
 							<Text style={[styles.tabText, on ? styles.tabTextOn : undefined]} numberOfLines={1}>{label}</Text>
 						</Pressable>
 					</PointerHover>
@@ -289,6 +343,22 @@ const styles = StyleSheet.create({
 	},
 	notice: {
 		flex: 1,
+	},
+	body: {
+		flex: 1,
+	},
+	// 隠した方も外さず、同じ大きさのまま後ろに置く（セッションの画面の隠したターミナルと同じ）
+	kept: {
+		position: 'absolute',
+		top: 0,
+		right: 0,
+		bottom: 0,
+		left: 0,
+		opacity: 0,
+	},
+	headerRight: {
+		flexDirection: 'row',
+		alignItems: 'center',
 	},
 	tabs: {
 		alignItems: 'stretch',

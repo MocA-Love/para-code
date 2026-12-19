@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisRexPaneLive, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexStatusFromRecord, paradisRexWithDeviceAccess } from '../../common/paradisRexModel.js';
+import { IParadisRexPaneLive, paradisRexAccessFor, paradisRexFitAllowed, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexStatusFromRecord, paradisRexWithDeviceAccess } from '../../common/paradisRexModel.js';
 
 const B1 = 'block:01a28921-8d77-7a6b-a8a5-054e9765bc9f';
 const B2 = 'block:01a28921-8d77-7a6b-a8a5-054e9765bca0';
@@ -50,6 +50,16 @@ suite('ParadisRexModel', () => {
 			],
 			detached: [{ pane: `rex:local|${B4}`, blockId: B4, label: 'bg', focused: false }],
 		});
+	});
+
+	test('スマホの大きさに合わせてよいかは、連携と「合わせる」がオンで入力できる端末だけ', () => {
+		assert.deepStrictEqual([
+			paradisRexFitAllowed(true, true, 'input'),
+			paradisRexFitAllowed(true, true, 'view'),
+			paradisRexFitAllowed(true, undefined, 'input'),
+			paradisRexFitAllowed(false, true, 'input'),
+			paradisRexFitAllowed(true, true, undefined),
+		], [true, 'read-only', 'off', 'off', 'off']);
 	});
 
 	test('設定から端末の権限を決める', () => {

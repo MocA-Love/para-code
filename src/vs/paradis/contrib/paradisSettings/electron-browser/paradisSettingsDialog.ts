@@ -55,7 +55,7 @@ import { PARADIS_PRESET_FOLDERS_SETTING } from '../../terminalPresets/common/par
 import { PARADIS_BROWSER_HOME_PAGE_SETTING, PARADIS_BROWSER_IMPORT_LOGINS_COMMAND_ID, PARADIS_BROWSER_SITE_PERMISSIONS_COMMAND_ID } from '../../browserSettings/common/paradisBrowserSettings.js';
 import { paradisResourceTitleBarFormatTitle, paradisResourceTitleBarItemLabel } from '../../resourceMonitor/common/paradisResourceTitleBar.js';
 import { PARADIS_TRANSPARENCY_ENABLED_KEY, paradisTransparencyRestartPending } from '../../windowTransparency/common/paradisTransparency.js';
-import { PARADIS_REX_ENABLED_SETTING } from '../../rexBridge/common/paradisRexModel.js';
+import { PARADIS_REX_ENABLED_SETTING, PARADIS_REX_FIT_SETTING } from '../../rexBridge/common/paradisRexModel.js';
 import { ParadisRexSettingsPanel } from '../../rexBridge/electron-browser/paradisRexSettingsPanel.js';
 import { PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../../bots/common/paradisBotsApi.js';
 import { PARADIS_AGENT_HIBERNATION_ENABLED_SETTING, PARADIS_AGENT_HIBERNATION_IDLE_MINUTES_SETTING } from '../../agentHibernation/common/paradisAgentHibernation.js';
@@ -231,7 +231,7 @@ const SECTIONS: readonly IParadisSettingsSectionSpec[] = [
 		// allow-any-unicode-next-line
 		heading: localize('paradis.settings.headRex', "Rex 連携"),
 		// allow-any-unicode-next-line
-		description: localize('paradis.settings.descRex', "この Mac で動いている Rex のターミナルを、ペアリングしたモバイル端末から一覧し、開いたペインの画面を見て入力できるようにします。モバイル連携と同じ暗号化リレーを通り、新しいポートは開きません。モバイルで見ているだけでは、Mac 側のペインの大きさとフォーカスは変えません。"),
+		description: localize('paradis.settings.descRex', "この Mac で動いている Rex のターミナルを、ペアリングしたモバイル端末から一覧し、開いたペインの画面を見て入力できるようにします。モバイル連携と同じ暗号化リレーを通り、新しいポートは開きません。「スマホの大きさに合わせる」をオンにしない限り、モバイルで見ているだけでは Mac 側のペインの大きさとフォーカスは変えません。"),
 	},
 	{
 		id: 'psd-sec-remote',
@@ -1812,6 +1812,16 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		description: localize('paradis.settings.rexEnabledDesc', "オフの間は、Rex の一覧も画面もモバイルへ送りません。"),
 		keywords: 'rex terminal multiplexer mobile iphone ipad remote',
+	},
+	{
+		sectionId: PARADIS_REX_SETTINGS_SECTION_ID,
+		key: PARADIS_REX_FIT_SETTING,
+		experimental: true,
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.rexFitToPhone', "スマホの大きさに合わせる"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.rexFitToPhoneDesc', "モバイルでペインを開いている間、ペインの桁数と行数をモバイルの画面に合わせます。閉じたら元の大きさに戻します。合わせている間は Mac の Rex も同じ大きさになり、Mac の Rex が取り戻したときは Mac に譲ります。入力を許可した端末だけが合わせます。"),
+		keywords: 'rex resize fit phone size columns rows mobile iphone ipad',
 	},
 	// --- リモート (SSH) ---
 	{
