@@ -435,7 +435,7 @@ suite('ParadisAgentIdeChannel', () => {
 			pressed: pressed.ok,
 			actWithAgent: actWithAgent.error,
 			created: created.ok,
-			launchNamed: messages.some(message => message.includes('音声エージェント（声で確かめた）')),
+			launchNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）が') && message.includes('を起動しました（')),
 			createNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）がスペース')),
 			removed: [removed.ok, (removed.data as { requested?: boolean } | undefined)?.requested === true, env.commands.slice(commandsBefore).map(command => (command[2] as { requestedByAgent?: string } | undefined)?.requestedByAgent)],
 		}, {

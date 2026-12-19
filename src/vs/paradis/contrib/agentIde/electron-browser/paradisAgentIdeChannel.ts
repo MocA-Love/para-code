@@ -1236,8 +1236,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (closeWhenDone && launched.paneToken !== undefined) {
 			this.closeWhenDoneService.watch(launched.paneToken, `${agent.value.label} (${space.value.name})`);
 		}
-		// allow-any-unicode-next-line
-		this._notifyCreated(localize('paradis.agentIde.notify.launched', "エージェント「{0}」が {1} を起動しました（{2}）。", this._describeCaller(callerToken), agent.value.label, space.value.name));
+		this._notifyCreated(callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)
+			// allow-any-unicode-next-line
+			? localize('paradis.agentIde.notify.launchedByBuiltin', "{0}が {1} を起動しました（{2}）。", this._describeCaller(callerToken, context), agent.value.label, space.value.name)
+			// allow-any-unicode-next-line
+			: localize('paradis.agentIde.notify.launched', "エージェント「{0}」が {1} を起動しました（{2}）。", this._describeCaller(callerToken), agent.value.label, space.value.name));
 		return {
 			ok: true,
 			data: {

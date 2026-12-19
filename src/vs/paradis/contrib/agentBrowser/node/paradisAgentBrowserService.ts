@@ -611,7 +611,11 @@ const EMBEDDED_DEVTOOLS_WS_ID = 'paradis-embedded';
 const LIVE_TAB_INFO_TIMEOUT_MS = 3_000;
 const CDP_LIMITATIONS_NOTE = 'One gateway connection exposes one page: httpBase shows the page shared with this terminal pane, and tabWebSocketDebuggerUrl (present when a tab is resolved) shows only that tab. A browser-level connection also sees the pages that page opened with a target=_blank link or window.open. new_page (Target.createTarget) and close_page (Target.closeTarget) are not supported - use the open_browser_tab / close_browser_tab tools of this server and the tab_id argument of the browser tools instead (you can only close tabs you opened). list_pages / select_page see only that page and the pages it opened with a target=_blank link or window.open; list_browser_tabs shows every tab you can use, including tabs your tabs opened (openedFrom), which you can pass as tab_id. Browser.setDownloadBehavior on the browser root is answered but not applied: downloads keep going to the Para Code download folder (download_by_click, read_download), so a Playwright client gets no download events. resize_page is not supported because the embedded browser is laid out by the workbench - use the set_viewport tool (or the emulate tool) instead. Clearing cookies/storage/cache over CDP is blocked because the browser partition is shared across Para Code.';
 
+/** 組み込みの呼び元から、同時に窓へ送る要求の上限。 */
+const PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX = 4;
+
 /** DevTools proxyのtoken別generationと、最終retireを待つactive operationを調停する。 */
+
 export class ParadisDevtoolsGenerationCoordinator {
 
 	private readonly _generations = new Map<string, number>();
@@ -953,7 +957,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	private _cliClientRequestsInFlight = 0;
 	/** 設定 `paradis.cliExternal.enabled`（外の接続先を受けるか）。 */
 	private readonly _cliExternalEnabled: () => boolean;
-	/** 組み込みの呼び元の、窓へ送っている要求の数。 */
+	/** 組み込みの呼び元の、窓へ送っている要求の数（{@link PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX} まで）。 */
 	private _builtinCallsInFlight = 0;
 	/** 設定 `paradis.agentIde.elevateWithTouchId`（人だけの操作に Touch ID を重ねる）。 */
 	private readonly _elevateWithTouchId: () => boolean;
@@ -4572,15 +4576,16 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (confirmation === 'refuse') {
 			return error(`${request.name} needs the user to confirm it (hold the talk key and say allow, or press the button).`);
 		}
-		if (this._builtinCallsInFlight >= 4) {
+		if (this._builtinCallsInFlight >= PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX) {
 			return error('Para Code is busy with other requests from this caller. Try again in a few seconds.');
 		}
-		const window = await this._cliPairingWindowOf(ctx);
-		if (!window) {
-			return error('Para Code could not reach the window of this request.');
-		}
+		// 数は確かめた直後に足す（窓を引く待ちの間に、同時の要求が上限を越えて通らないように）
 		this._builtinCallsInFlight++;
 		try {
+			const window = await this._cliPairingWindowOf(ctx);
+			if (!window) {
+				return error('Para Code could not reach the window of this request.');
+			}
 			const result = await raceTimeout(
 				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === ctx).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [
 					`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}${caller.id}`, parsed.request, window.id,
