@@ -101,6 +101,8 @@ import {
 	paradisAgentIdeClientTierAllows,
 	ParadisAgentIdeClientTier,
 	PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX,
+	PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX,
+	PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX,
 	PARADIS_AGENT_IDE_CLIENT_METHOD,
 	PARADIS_AGENT_IDE_CLIENT_OPS,
 } from '../common/paradisAgentIde.js';
@@ -206,6 +208,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	private readonly _launchedIdle = new Set<string>();
 	/** ペイントークン → ID の計算結果。 */
 	private readonly _idCache = new Map<string, string>();
+	/** 組み込みの呼び元の、最後の要求に人の印があったか（通知に「声で確かめた」と出す）。 */
+	private readonly _builtinHumanPressed = new Map<string, boolean>();
 	/** 外の接続先の段（最後に届いた要求のもの。shared process が台帳から渡す）。 */
 	private readonly _clientTiers = new Map<string, ParadisAgentIdeClientTier>();
 	/** 外の接続先ごとの、起動中のエージェントの数（上限を同時の要求で越えさせない）。 */
@@ -330,6 +334,19 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			// 名前は通知（リンクを読む）と確認の文に出るので、リンクや括弧に使う文字を除く
 			const name = args[4].replace(/[\[\]()<>`\u300c\u300d"]/g, '').trim().slice(0, 60);
 			this._clientNames.set(`${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${first}`, name.length > 0 ? name : 'terminal');
+		}
+		// 組み込みの呼び元（shared process が許可リストと確かめ方を決めて送る）。Touch ID を求められていれば、ここで確かめる
+		const builtin = command === PARADIS_AGENT_IDE_CLIENT_METHOD && first.startsWith(PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX);
+		if (builtin) {
+			const options = (args[5] && typeof args[5] === 'object' ? args[5] : {}) as { readonly humanPressed?: unknown; readonly requireTouchId?: unknown };
+			this._builtinHumanPressed.set(`${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${first}`, options.humanPressed === true);
+			if (options.requireTouchId === true) {
+				// allow-any-unicode-next-line
+				const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdBuiltin', "{0} の依頼を行います（{1}）", this._describeCaller(`${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${first}`), request.op));
+				if (refused !== undefined) {
+					return fail(refused) as T;
+				}
+			}
 		}
 		if (command === PARADIS_AGENT_IDE_METHOD && first.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
 			return fail('Malformed request.') as T;
@@ -572,7 +589,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 			// 外の接続先（c_）の台帳は、ペインと違って生きているかを確かめられないので残す（作ったスペースを後で消せるように。作ったスペースが
 			// 無くなれば空になり、保存の対象から外れる）
-			if (!callerId.startsWith('c_') && !live.has(callerId) && ledger.terminals.size === 0) {
+			if (!callerId.startsWith('c_') && !callerId.startsWith('b_') && !live.has(callerId) && ledger.terminals.size === 0) {
 				// 呼び出し元のペインが居なくなり、作ったターミナルも残っていない（スペースは残すと閉じられないだけ）
 				this._ledgers.delete(callerId);
 				changed = true;
@@ -600,8 +617,14 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	private _id(token: string): string {
 		let id = this._idCache.get(token);
 		if (id === undefined) {
-			// 外の接続先は c_ で始まる ID（台帳の片付けで、居なくなったペインと取り違えない）
-			id = token.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX) ? `c_${paradisAgentIdeTerminalId(token).slice(2)}` : paradisAgentIdeTerminalId(token);
+			// 外の接続先は c_、組み込みの呼び元は b_ で始まる ID（台帳の片付けで、居なくなったペインと取り違えない）
+			if (token.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
+				id = `b_${paradisAgentIdeTerminalId(token).slice(2)}`;
+			} else if (token.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
+				id = `c_${paradisAgentIdeTerminalId(token).slice(2)}`;
+			} else {
+				id = paradisAgentIdeTerminalId(token);
+			}
 			if (this._idCache.size > 1000) {
 				this._idCache.clear();
 			}
@@ -815,6 +838,14 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 
 	/** 利用者への知らせに使う、呼び出し元の名乗り。タイトルはプログラムが書けるので短く均す。 */
 	private _describeCaller(callerToken: string): string {
+		if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
+			// allow-any-unicode-next-line
+			const name = localize('paradis.agentIde.builtinVoice', "音声エージェント");
+			return this._builtinHumanPressed.get(callerToken) === true
+				// allow-any-unicode-next-line
+				? localize('paradis.agentIde.builtinCallerConfirmed', "{0}（声で確かめた）", name)
+				: name;
+		}
 		const clientName = this._clientNames.get(callerToken);
 		if (clientName !== undefined) {
 			// allow-any-unicode-next-line
@@ -1149,9 +1180,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const client = callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX);
 		const callerId = this._id(callerToken);
 		if (client) {
-			// 外の接続先からの起動は、毎回利用者の指で確かめる（鍵は同じ利用者のプロセスが読めるので、鍵だけでは人と言えない）
+			// 外の接続先からの起動は、毎回利用者の指で確かめる（鍵は同じ利用者のプロセスが読めるので、鍵だけでは人と言えない）。
+			// 組み込みの呼び元は、shared process が段と人の印で決めた確かめ方を call で済ませている
 			// allow-any-unicode-next-line
-			const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdLaunch', "{0} が {1} を起動します（{2}）", this._describeCaller(callerToken), agent.value.label, space.value.name));
+			const refused = callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) ? undefined : await this._confirmClientDelegation(localize('paradis.agentIde.touchIdLaunch', "{0} が {1} を起動します（{2}）", this._describeCaller(callerToken), agent.value.label, space.value.name));
 			if (refused !== undefined) {
 				return fail(refused);
 			}
@@ -1246,7 +1278,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			if ((request.agent !== undefined || request.prompt !== undefined) && this._clientTiers.get(callerToken) !== 'delegate') {
 				return fail('This terminal was not allowed to start agents. Create the space without --agent and --prompt, or log in again and allow "act and delegate to agents".');
 			}
-			if (request.agent !== undefined) {
+			if (request.agent !== undefined && !callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
 				// allow-any-unicode-next-line
 				const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdCreateWithAgent', "{0} がスペースを作り、{1} を起動します", this._describeCaller(callerToken), request.agent));
 				if (refused !== undefined) {
@@ -1585,6 +1617,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const repository = worktree !== undefined ? this.workspaceSwitchService.repositories.find(candidate => candidate.id === worktree.repositoryId) : undefined;
 		if (!worktree || !repository) {
 			return fail(UNKNOWN_SPACE(space));
+		}
+		// 組み込みの呼び元（声など）の削除は、取り返せないので必ず窓の確認を通す
+		if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
+			// allow-any-unicode-next-line
+			return this._askUserToRemove(callerToken, canonical, worktree, localize('paradis.agentIde.builtinRemoveReason', "{0}からの依頼です。", this._describeCaller(callerToken)));
 		}
 		const decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, request.force === true);
 		switch (decision.kind) {

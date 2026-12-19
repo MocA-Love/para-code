@@ -4669,4 +4669,58 @@ suite('ParadisAgentBrowser authority integration', () => {
 		});
 		fixture.service.dispose();
 	});
+	test('a built-in caller reaches only its own window with the confirmation decided from the tier and the human mark, and unknown callers, windows and tools are refused', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
+			getChannel: (name: string, filter: (connection: { ctx: string }) => boolean) => {
+				const ctx = ['window:1', 'window:2'].find(candidate => filter({ ctx: candidate }))!;
+				return {
+					call: async (method: string, args: unknown) => {
+						if (name === 'paradisCliPairing') {
+							return { id: `ws-${ctx}`, name: ctx };
+						}
+						windowCalls.push(`${ctx}:${method}:${JSON.stringify(args)}`);
+						return { ok: true, data: { done: true } };
+					},
+				};
+			},
+		});
+		const call = (ctx: string, request: object) => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, ctx, request) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+		const read = await call('window:2', { caller: 'voice', name: 'read_terminal', arguments: { terminal: 't_000000000001' }, humanPressed: false });
+		const launchNoMark = await call('window:2', { caller: 'voice', name: 'launch_agent', arguments: { agent: 'claude', space: 's1' }, humanPressed: false });
+		const launchMarked = await call('window:1', { caller: 'voice', name: 'launch_agent', arguments: { agent: 'claude', space: 's1' }, humanPressed: true });
+		const remove = await call('window:1', { caller: 'voice', name: 'remove_space', arguments: { space: 's1' }, humanPressed: true });
+		const unknownCaller = await call('window:1', { caller: 'nobody', name: 'list_spaces', humanPressed: true });
+		const unknownWindow = await call('window:9', { caller: 'voice', name: 'list_spaces', humanPressed: true });
+		const unknownTool = await call('window:1', { caller: 'voice', name: 'evaluate_script', humanPressed: true });
+		assert.deepStrictEqual({
+			read: read.isError === true ? read.content[0].text : 'ok',
+			launchNoMark: launchNoMark.isError === true ? launchNoMark.content[0].text : 'ok',
+			launchMarked: launchMarked.isError === true ? launchMarked.content[0].text : 'ok',
+			remove: remove.isError === true ? remove.content[0].text : 'ok',
+			unknownCaller: unknownCaller.isError,
+			unknownWindow: unknownWindow.isError,
+			unknownTool: unknownTool.isError,
+			windowCalls,
+		}, {
+			read: 'ok',
+			launchNoMark: 'ok',
+			launchMarked: 'ok',
+			remove: 'ok',
+			unknownCaller: true,
+			unknownWindow: true,
+			unknownTool: true,
+			windowCalls: [
+				'window:2:runForClient:["builtin-voice",{"op":"readTerminal","terminal":"t_000000000001","scrollbackLines":0},"ws-window:2","read","Voice Agent",{"humanPressed":false,"requireTouchId":false}]',
+				'window:2:runForClient:["builtin-voice",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-window:2","delegate","Voice Agent",{"humanPressed":false,"requireTouchId":true}]',
+				'window:1:runForClient:["builtin-voice",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-window:1","delegate","Voice Agent",{"humanPressed":true,"requireTouchId":false}]',
+				'window:1:runForClient:["builtin-voice",{"op":"removeSpace","space":"s1"},"ws-window:1","delegate","Voice Agent",{"humanPressed":true,"requireTouchId":false}]',
+			],
+		});
+		fixture.service.dispose();
+	});
 });

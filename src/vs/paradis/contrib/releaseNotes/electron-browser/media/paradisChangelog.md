@@ -6,6 +6,7 @@ Para Code が本家 VS Code に加えた変更の一覧です。新しいバー�
 
 ## 未リリース
 
+- Para Code の外のターミナル（`para auth login` でつないだ端末）から、`para terminal read` で許可したウィンドウのターミナルの画面を読めるようにしました。
 - Para Code の外のターミナルで「操作＋エージェントに頼む」まで許可した端末から、`para ide launch-agent --space <キー>` でエージェントを起動し、`para ide create-space --agent --prompt` でスペースを作ってそのままエージェントに任せられるようにしました。起動するたびに Touch ID で確かめます（Touch ID の無い Mac では外の端末から起動できません）。起動したエージェントは、あなたの既定の権限モードで動きます。外の端末をつなぐときの既定の範囲は「操作」にしました。
 - Para Code の外のターミナルで「操作」まで許可した端末から、`para ide create-space --repository <キー>` でワークツリーのスペースを作り、自分で作った変更の無いスペースを `para ide remove-space` で消せるようにしました。作ると通知に端末の名前が出ます。エージェントの起動・setup スクリプト・変更ごとの削除は、まだ外の端末からはできません。
 - `para agent sessions --include-past` で、閉じたターミナルの過去の会話も一覧できるようにしました。`para agent history --session <id>` で過去の会話を記録から読み、`--before` でさかのぼれます。読める範囲は動いている会話と同じです。各会話には、Para Code のターミナルで始めたもの（`para-code`）か、ほかで動かしたもの（`external`）かの印が付きます。

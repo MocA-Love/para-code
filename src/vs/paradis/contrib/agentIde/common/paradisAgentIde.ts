@@ -76,6 +76,10 @@ export function paradisAgentIdeClientTierAllows(granted: ParadisAgentIdeClientTi
 }
 /** 外の接続先を、窓の処理の中で呼び出し元として表す印（ペインのトークンとは重ならない）。 */
 export const PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX = 'cli-client:';
+/** 組み込みの呼び元（声など。agentBrowser/common/paradisBuiltinCaller.ts）の ID の頭。外の接続先の ID（16 進）とは重ならない。 */
+export const PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX = 'builtin-';
+/** 組み込みの呼び元を、窓の処理の中で呼び出し元として表す印。 */
+export const PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX = `${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}`;
 
 /** スキルファイルの設置を受け持つ shared process のチャネル名。 */
 export const PARADIS_AGENT_IDE_SKILLS_CHANNEL = 'paradisAgentIdeSkills';
@@ -88,6 +92,8 @@ export const PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING = 'paradis.agentIde.allowAc
 export const PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING = 'paradis.agentIde.actionScope';
 /** 別のスペースのターミナルも読めるようにするか（既定オフ）。 */
 export const PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING = 'paradis.agentIde.readOtherSpaces';
+/** 人だけの操作に Touch ID を重ねる設定（ペインの中の昇格・組み込みの呼び元の human の段。登録は外の CLI の PR 5）。 */
+export const PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING = 'paradis.agentIde.elevateWithTouchId';
 /** エージェントの動いていないシェルへ Enter を送る（コマンドを実行する）ことを許すか（既定オフ）。 */
 export const PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING = 'paradis.agentIde.allowShellCommands';
 /** エージェントが自分で作ったスペースを、未コミットの変更ごと確認なしで消すこと（remove_space の force）を許すか（既定オフ）。 */

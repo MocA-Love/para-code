@@ -15,6 +15,7 @@ import { IParadisCliClientRecord, ParadisCliClientTier } from '../common/paradis
 import { ParadisCliGroup } from '../common/paradisCliCatalog.js';
 import { IParadisMcpToolDefinition } from '../common/paradisMcpToolProvider.js';
 import { PARADIS_AGENT_IDE_TOOLS } from '../../agentIde/common/paradisAgentIde.js';
+import { PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
 
 /** 外の接続先に開く道具: 窓へ送る要求、CLI の分野、要る段。 */
 export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: string; readonly group: ParadisCliGroup; readonly tier: ParadisCliClientTier }> = new Map([
@@ -54,4 +55,24 @@ function clientNote(name: string, tier: ParadisCliClientTier): string {
 		default:
 			return '';
 	}
+}
+
+/**
+ * 組み込みの呼び元（声など）に開く道具と段（agentBrowser/common/paradisBuiltinCaller.ts）。外の接続先と同じ道具に、取り返せない
+ * 削除だけ `delete` の段を当てる（窓の確認を通す）。#1421 の段の表が入ったら、そちらに寄せる。
+ */
+export const PARADIS_BUILTIN_CALLER_TOOLS: ReadonlyMap<string, { readonly op: string; readonly tier: ParadisBuiltinCallerTier }> = new Map(
+	[...PARADIS_CLI_CLIENT_TOOL_OPS].map(([name, entry]) => [name, { op: entry.op, tier: name === 'remove_space' ? 'delete' as const : entry.tier }]),
+);
+
+/** その組み込みの呼び元に見せる道具（段の上限に収まるもの）。 */
+export function paradisBuiltinCallerTools(callerId: string): readonly IParadisMcpToolDefinition[] {
+	const caller = PARADIS_BUILTIN_CALLERS.get(callerId);
+	if (!caller) {
+		return [];
+	}
+	return PARADIS_AGENT_IDE_TOOLS.filter(tool => {
+		const entry = PARADIS_BUILTIN_CALLER_TOOLS.get(tool.name);
+		return entry !== undefined && paradisBuiltinCallerTierAllows(caller.maxTier, entry.tier);
+	});
 }
