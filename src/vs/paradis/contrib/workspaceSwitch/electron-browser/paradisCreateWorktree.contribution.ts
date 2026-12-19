@@ -33,7 +33,7 @@ import { IParadisIssueStatus, IParadisIssueStatusesResult } from '../../../commo
 import { paradisWithSettledProgress } from '../../../common/paradisSettledProgress.js';
 import { paradisGithubStatusMaxAge } from '../common/paradisGithubLookupCache.js';
 import { ParadisScopeRetirementPreparation } from '../common/paradisEditorScope.js';
-import { paradisRemoveWorktreePrepareMessage, ParadisWorktreeRemovalGuard } from '../common/paradisWorktreeRemoval.js';
+import { paradisRemoveWorktreePrepareMessage, paradisWorktreeRemovalGuard } from '../common/paradisWorktreeRemoval.js';
 import { openParadisCreateWorktreeDialog } from './paradisCreateWorktreeDialog.js';
 import { paradisIsLifecycleScriptApproved, paradisPrefersTeardown, paradisReadWorkspaceLifecycleConfig, paradisRememberTeardownChoice, paradisRunWorkspaceLifecycleScript } from './paradisWorkspaceLifecycleService.js';
 import { IParadisWorktreeGitHost, paradisCollectPerWorktree, paradisWorktreeGitHostResolver, paradisWorktreeGitWriteHostResolver } from './paradisWorktreeGitChannelClient.js';
@@ -280,8 +280,6 @@ export async function paradisRemoveWorktreeSequence(actions: IParadisRemoveWorkt
 	await actions.switchToParent();
 	await actions.remove();
 }
-
-const paradisWorktreeRemovalGuard = new ParadisWorktreeRemovalGuard();
 
 /**
  * ワークツリー（スペース）をディスクごと削除するコマンド。Workspaces ビューの worktree 行の

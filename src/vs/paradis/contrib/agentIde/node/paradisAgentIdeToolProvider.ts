@@ -95,6 +95,8 @@ const STOP_SETTLE_MS = 400;
 const CREATE_SPACE_TIMEOUT_MS = 150_000;
 /** ターミナルを開いてシェルが立ち上がるのを待つ上限。 */
 const OPEN_TERMINAL_TIMEOUT_MS = 30_000;
+/** 確認なしのスペースの削除（ターミナルを閉じる・git worktree remove・ブランチの削除）を待つ上限。 */
+const REMOVE_SPACE_TIMEOUT_MS = 180_000;
 
 const NEEDS_HUMAN_MESSAGE = 'That terminal is waiting for the user to answer a permission request or a question, so Para Code does not send anything to it. Tell the user which terminal is waiting (its id and title from list_terminals) and let them answer.';
 const WORKING_MESSAGE = 'The agent in that terminal is working right now, so Para Code does not press Enter there (a permission prompt could appear at any moment and Enter would answer it). Wait with wait_for_terminal until="agent_stopped" and send again.';
@@ -391,9 +393,11 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 	private async _callWindow(paneToken: string, request: ParadisAgentIdeRequest, toolName: string, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined): Promise<ParadisAgentIdeResult> {
 		const timeoutMs = request.op === 'createSpace'
 			? CREATE_SPACE_TIMEOUT_MS
-			: request.op === 'launchAgent' || request.op === 'createTerminal'
-				? OPEN_TERMINAL_TIMEOUT_MS
-				: undefined;
+			: request.op === 'removeSpace'
+				? REMOVE_SPACE_TIMEOUT_MS
+				: request.op === 'launchAgent' || request.op === 'createTerminal'
+					? OPEN_TERMINAL_TIMEOUT_MS
+					: undefined;
 		const call = await context.callOwningWindow<ParadisAgentIdeResult>({
 			channelName: PARADIS_AGENT_IDE_CHANNEL,
 			method: PARADIS_AGENT_IDE_METHOD,
@@ -401,7 +405,9 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider {
 			failureLabel: toolName,
 			failureMessage: request.op === 'createSpace'
 				? 'Para Code did not finish creating the space in time, or failed. It may still appear: call list_spaces before trying again, so that you do not create it twice.'
-				: `Para Code failed to run ${toolName} in its window. Retry once; if it keeps failing, tell the user.`,
+				: request.op === 'removeSpace'
+					? 'Para Code did not finish removing the space in time, or failed. It may still be removed: call list_spaces before trying again.'
+					: `Para Code failed to run ${toolName} in its window. Retry once; if it keeps failing, tell the user.`,
 			...(timeoutMs !== undefined ? { timeoutMs } : {}),
 		}, signal);
 		if (!call.ok) {

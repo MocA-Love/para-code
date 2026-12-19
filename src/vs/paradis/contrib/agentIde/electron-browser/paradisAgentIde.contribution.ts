@@ -27,6 +27,7 @@ import {
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
 	PARADIS_AGENT_IDE_CHANNEL,
+	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
 	PARADIS_AGENT_IDE_INSTALL_SKILLS_COMMAND_ID,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
 	PARADIS_AGENT_IDE_SKILLS_CHANNEL,
@@ -84,6 +85,14 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			restricted: true,
 			// allow-any-unicode-next-line
 			markdownDescription: localize('paradis.agentIde.allowShellCommands', "エージェントが、Claude Code / Codex の動いていないシェルへ Enter を送る（コマンドを実行する）こと、シェルのターミナルを開くこと、スペースを作るときに setup スクリプトと自動実行のコマンドを走らせることを許可します。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n**これらのコマンドは、エージェント自身のサンドボックスと許可設定の外で、あなたの権限のまま実行されます。**"),
+		},
+		[PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING]: {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.APPLICATION,
+			restricted: true,
+			// allow-any-unicode-next-line
+			markdownDescription: localize('paradis.agentIde.forceRemoveOwnSpaces', "エージェントが自分で作ったスペース（ワークツリー）を、未コミットの変更や未追跡のファイルが残っていても、確認なしで削除できるようにします（`remove_space` の `force`）。オフの間は、変更の残ったスペースの削除は確認のダイアログを出します。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n変更の無いスペースは、この設定に関係なく、作ったエージェントが確認なしで削除できます（あなたが開いているスペース、あなたのターミナルがあるスペースを除く）。"),
 		},
 	}
 });

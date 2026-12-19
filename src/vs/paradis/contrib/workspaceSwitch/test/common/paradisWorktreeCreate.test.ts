@@ -299,6 +299,17 @@ suite('paradisWorktreeCreate', () => {
 		]);
 	});
 
+	test('starts OpenCode with --prompt only when there is an instruction', () => {
+		const opencode = PARADIS_DEFAULT_AGENT_COMMANDS.find(agent => agent.id === 'opencode')!;
+		assert.deepStrictEqual({
+			choices: [opencode.models, opencode.efforts, opencode.permissions],
+			commands: [paradisBuildAgentCommand(opencode, 'fix the test', PosixShellType.Zsh), paradisBuildAgentCommand(opencode, '', PosixShellType.Zsh)],
+		}, {
+			choices: [undefined, undefined, undefined],
+			commands: ['opencode --prompt \'fix the test\'', 'opencode'],
+		});
+	});
+
 	test('starts Antigravity CLI with the chosen flags before -i, and leaves -i out without an instruction', () => {
 		const antigravity = PARADIS_DEFAULT_AGENT_COMMANDS.find(agent => agent.id === 'antigravity')!;
 		const all = { modelId: 'claude-sonnet-4-6', effortId: 'high', permissionId: 'auto' };
@@ -337,7 +348,7 @@ suite('paradisWorktreeCreate', () => {
 			antigravityPromptFlag: sent.find(agent => agent.id === 'antigravity')?.promptFlag,
 			refused: ['antigravity', 'claude', 'codex', 'gemini', 'none', undefined].map(id => paradisMobileAgentRefusal(id) !== undefined),
 		}, {
-			sent: ['claude', 'codex', 'antigravity', 'gemini'],
+			sent: ['claude', 'codex', 'opencode', 'antigravity', 'gemini'],
 			antigravityPromptFlag: '-i',
 			refused: [false, false, false, false, false, false],
 		});
