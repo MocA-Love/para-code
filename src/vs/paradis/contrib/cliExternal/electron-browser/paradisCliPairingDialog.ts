@@ -127,13 +127,13 @@ export function paradisShowCliPairingDialog(container: HTMLElement, prompt: IPar
 				{ value: 'delegate', label: localize('paradis.cliPairing.tierDelegate', "操作＋エージェントに頼む") },
 			]
 			: [
-				{ value: 'delegate', label: localize('paradis.cliPairing.tierDelegate', "操作＋エージェントに頼む") },
 				{ value: 'act', label: localize('paradis.cliPairing.tierAct', "操作") },
+				{ value: 'delegate', label: localize('paradis.cliPairing.tierDelegate', "操作＋エージェントに頼む") },
 				{ value: 'read', label: localize('paradis.cliPairing.tierRead', "読むだけ") },
 			];
 		const tierRow = fieldRow(localize('paradis.cliPairing.tier', "できること"), agent
 			? localize('paradis.cliPairing.tierDescAgent', "人だけの操作は許せません。「エージェントに頼む」を選ぶと、起動したエージェントがあなたの権限モードでコマンドを打てます。")
-			: localize('paradis.cliPairing.tierDesc', "読むだけ・操作（スペースを作る）・エージェントに頼む（起動と指示）"));
+			: localize('paradis.cliPairing.tierDesc', "読むだけ・操作（スペースを作る）・エージェントに頼む（起動と指示）。エージェントを起動するたびに Touch ID で確かめます。起動したエージェントは、あなたの既定の権限モードでコマンドを打てます。"));
 		// コードの打ち込みで許可するときは読むだけに固定する（打ち込みは人の証として弱い）
 		const tier = services.canPromptTouchId ? store.add(new ParadisSelect(tierRow, services.contextViewService, services.configurationService, tierOptions, tierOptions[0].value, { ariaLabel: localize('paradis.cliPairing.tier', "できること") })) : undefined;
 		if (!tier) {

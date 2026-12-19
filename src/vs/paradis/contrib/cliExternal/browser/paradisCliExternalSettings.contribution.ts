@@ -26,7 +26,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			// リポジトリの .vscode/settings.json から勝手にオンにされないよう、利用者の設定でだけ変えられる
 			scope: ConfigurationScope.APPLICATION,
 			restricted: true,
-			markdownDescription: localize('paradis.cliExternal.enabled', "Para Code の外のターミナル（Warp・iTerm など）から `para` コマンドを使えるようにします（試験的）。コマンド「シェルに para コマンドを入れる」で外のターミナルに `para` を入れ、`para auth login` を打つと Para Code に確認が出て、Touch ID で許可した端末だけがつながります。\n\nつないだ端末から、許可したウィンドウのスペースとターミナルの一覧を読めます（`para ide list-spaces`・`para terminal list`）。「操作」まで許可した端末は、スペースの作成と自分で作ったスペースの削除もできます。エージェントの起動やブラウザは、これから使えるようにします。オフにすると、外からの要求と新しい登録をすべて断ります。"),
+			markdownDescription: localize('paradis.cliExternal.enabled', "Para Code の外のターミナル（Warp・iTerm など）から `para` コマンドを使えるようにします（試験的）。コマンド「シェルに para コマンドを入れる」で外のターミナルに `para` を入れ、`para auth login` を打つと Para Code に確認が出て、Touch ID で許可した端末だけがつながります。\n\nつないだ端末から、許可したウィンドウのスペースとターミナルの一覧を読めます（`para ide list-spaces`・`para terminal list`）。「操作」まで許可した端末は、スペースの作成と自分で作ったスペースの削除もでき、「エージェントに頼む」まで許可した端末はエージェントの起動もできます。ブラウザは、これから使えるようにします。オフにすると、外からの要求と新しい登録をすべて断ります。"),
 		},
 	},
 });

@@ -856,7 +856,7 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.cliExternalEnabled', "Para Code の外のターミナルから para を使えるようにする（試験的）"),
 		// allow-any-unicode-next-line
-		description: localize('paradis.settings.cliExternalEnabledDesc', "Warp や iTerm など外のターミナルで para auth login を打つと、Para Code に確認が出ます。Touch ID で許可した端末だけがつながります。つないだ端末から、許可したウィンドウのスペースとターミナルの一覧を読めます。「操作」まで許可した端末は、スペースの作成と自分で作ったスペースの削除もできます。オフにすると、外からの要求と新しい登録をすべて断ります。"),
+		description: localize('paradis.settings.cliExternalEnabledDesc', "Warp や iTerm など外のターミナルで para auth login を打つと、Para Code に確認が出ます。Touch ID で許可した端末だけがつながります。つないだ端末から、許可したウィンドウのスペースとターミナルの一覧を読めます。「操作」まで許可した端末は、スペースの作成と自分で作ったスペースの削除もでき、「エージェントに頼む」まで許可した端末はエージェントの起動もできます。オフにすると、外からの要求と新しい登録をすべて断ります。"),
 		keywords: 'cli para outside terminal external login touch id',
 	},
 	{
