@@ -319,23 +319,29 @@ suite('ParadisAgentIdeChannel', () => {
 		);
 	});
 
-	test('an outside terminal reads every terminal of its own window through runForClient only, and cannot read terminals or pose as a client through run', async () => {
+	test('an outside terminal lists and reads every terminal of its own window through runForClient only, cannot run other reads, and cannot pose as a client through run', async () => {
 		const narrow = setup();
 		const call = (method: string, args: unknown[]) => narrow.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, method, args);
 		const listed = await call('runForClient', ['0123456789abcdef', { op: 'listTerminals' }, 'workspace-1']);
 		const otherWorkspace = await call('runForClient', ['0123456789abcdef', { op: 'listTerminals' }, 'workspace-2']);
 		const readOp = await call('runForClient', ['0123456789abcdef', { op: 'readTerminal', terminal: id(narrow.otherSpace), scrollbackLines: 0 }, 'workspace-1']);
+		const probeOp = await call('runForClient', ['0123456789abcdef', { op: 'probeTerminal', terminal: id(narrow.otherSpace) }, 'workspace-1']);
+		const unknownTerminal = await call('runForClient', ['0123456789abcdef', { op: 'readTerminal', terminal: 't_000000000000', scrollbackLines: 0 }, 'workspace-1']);
 		const posing = await call('run', ['cli-client:0123456789abcdef', { op: 'listTerminals' }]);
 		const rows = listed.ok ? (listed.data as { terminals: { space: string; can_send: boolean }[] }).terminals : [];
 		assert.deepStrictEqual({
 			listed: [listed.ok, rows.length, rows.some(row => row.space !== REPOSITORY.id), rows.every(row => !row.can_send)],
 			otherWorkspace: otherWorkspace.ok,
-			readOp: [readOp.ok, readOp.error?.startsWith('Outside terminals cannot run readTerminal')],
+			readOp: [readOp.ok, (readOp.data as { id?: string } | undefined)?.id === id(narrow.otherSpace)],
+			probeOp: [probeOp.ok, probeOp.error?.startsWith('Outside terminals cannot run probeTerminal')],
+			unknownTerminal: unknownTerminal.ok,
 			posing: posing.ok,
 		}, {
 			listed: [true, 3, true, true],
 			otherWorkspace: false,
-			readOp: [false, true],
+			readOp: [true, true],
+			probeOp: [false, true],
+			unknownTerminal: false,
 			posing: false,
 		});
 	});
@@ -370,7 +376,7 @@ suite('ParadisAgentIdeChannel', () => {
 			noRepository: [false, true],
 			created: NEW_WORKTREE_KEY,
 			notifiedByName: true,
-			readOther: false,
+			readOther: true,
 			forced: [false, true],
 			others: false,
 			removed: true,

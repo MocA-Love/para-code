@@ -60,6 +60,7 @@ export const PARADIS_AGENT_IDE_CLIENT_METHOD = 'runForClient';
 export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, ParadisAgentIdeClientTier> = new Map<string, ParadisAgentIdeClientTier>([
 	['listSpaces', 'read'],
 	['listTerminals', 'read'],
+	['readTerminal', 'read'],
 	['createSpace', 'act'],
 	['removeSpace', 'act'],
 	['launchAgent', 'delegate'],

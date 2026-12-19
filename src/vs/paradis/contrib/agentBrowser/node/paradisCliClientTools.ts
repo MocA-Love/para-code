@@ -20,6 +20,7 @@ import { PARADIS_AGENT_IDE_TOOLS } from '../../agentIde/common/paradisAgentIde.j
 export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: string; readonly group: ParadisCliGroup; readonly tier: ParadisCliClientTier }> = new Map([
 	['list_spaces', { op: 'listSpaces', group: 'ide', tier: 'read' }],
 	['list_terminals', { op: 'listTerminals', group: 'terminal', tier: 'read' }],
+	['read_terminal', { op: 'readTerminal', group: 'terminal', tier: 'read' }],
 	['create_space', { op: 'createSpace', group: 'ide', tier: 'act' }],
 	['remove_space', { op: 'removeSpace', group: 'ide', tier: 'act' }],
 	['launch_agent', { op: 'launchAgent', group: 'ide', tier: 'delegate' }],

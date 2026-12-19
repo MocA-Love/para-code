@@ -953,7 +953,12 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	}
 
 	private _readTerminal(callerToken: string, id: string, scrollbackLines: number): ParadisAgentIdeResult {
-		const resolved = this._resolveReadable(callerToken, id);
+		// 外の呼び元は、許した窓のどのターミナルでも読める（範囲 window。_checkReadable は一覧と同じく素通しにしない）
+		const client = callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX);
+		const found = client ? this._findTerminal(id) : undefined;
+		const resolved: { readonly ok: true; readonly value: IResolvedTerminal } | Failure = client
+			? (found ? { ok: true, value: found } : fail(UNKNOWN_TERMINAL(id)))
+			: this._resolveReadable(callerToken, id);
 		if (!resolved.ok) {
 			return resolved;
 		}
