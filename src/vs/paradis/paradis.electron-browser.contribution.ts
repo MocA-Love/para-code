@@ -89,6 +89,8 @@ import './contrib/remoteHosts/electron-browser/paradisRemoteHostBrowser.js';
 // アクティビティバーが作られる前に登録する必要があるので、ここでの読み込みに頼る
 import './contrib/fileTransfer/electron-browser/paradisFileTransfer.contribution.js';
 import './contrib/paradisSettings/electron-browser/paradisSettingsDialog.contribution.js';
+// 統合のモーダルの「権限」の領域（散らばった許可と macOS の権限を 1 か所で見る）
+import './contrib/permissions/electron-browser/paradisPermissions.contribution.js';
 import './contrib/usageDashboard/electron-browser/paradisUsageDashboard.contribution.js';
 import './contrib/ccusage/electron-browser/paradisCcusage.contribution.js';
 import './contrib/rtk/electron-browser/paradisRtk.contribution.js';
