@@ -27,6 +27,9 @@ export const PARADIS_READ_AGENT_HISTORY_TOOL = 'read_agent_history';
 /** 1 回に返す発言の数の既定と上限。 */
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 400;
+/** 新しい発言を待つ長さの上限（CLI の 1 回の呼び出しとシェルの道具の制限より短く）。 */
+const MAX_WAIT_SECONDS = 25;
+const WAIT_POLL_MS = 500;
 
 /** 会話の持ち主（モバイル中継）から読むもの。 */
 export interface IParadisAgentHistorySource {
@@ -65,6 +68,7 @@ const TOOLS: readonly IParadisMcpToolDefinition[] = [
 				before_rev: { type: 'integer', minimum: 1, description: 'Return only messages before this revision (to page back).' },
 				limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `How many messages at most (default ${DEFAULT_LIMIT}, newest ones).` },
 				include_tool_output: { type: 'boolean', description: 'Include tool results and thinking (only for conversations in your own space).' },
+				wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `With epoch and after_rev: wait up to this many seconds for a new message before answering (at most ${MAX_WAIT_SECONDS}). The CLI's --follow uses this.` },
 			},
 			required: ['terminal'],
 			additionalProperties: false,
@@ -176,7 +180,33 @@ export class ParadisAgentHistoryToolProvider implements IParadisMcpToolProvider 
 		const afterRev = integer(parsed.after_rev, 0);
 		const beforeRev = integer(parsed.before_rev, 1);
 		const limit = Math.min(MAX_LIMIT, integer(parsed.limit, 1) ?? DEFAULT_LIMIT);
-		const chat = await this.source.chat(session.token, epoch !== undefined && afterRev !== undefined ? { epoch, rev: afterRev } : undefined);
+		const waitSeconds = Math.min(MAX_WAIT_SECONDS, integer(parsed.wait_seconds, 0) ?? 0);
+		const cursor = epoch !== undefined && afterRev !== undefined ? { epoch, rev: afterRev } : undefined;
+		let chat = await this.source.chat(session.token, cursor);
+		// 続きを待つ（新しい発言が来る・会話が入れ替わる・エージェントが終わる・時間切れのどれかまで）
+		if (cursor !== undefined && waitSeconds > 0 && chat) {
+			const deadline = Date.now() + waitSeconds * 1000;
+			// 発言にならない変化（承認が解けた・作業の段階が変わった）でも返す
+			const pendingId = chat.interaction?.id;
+			const phase = chat.live?.phase;
+			const unchanged = (current: IParadisAgentChatView) => current.epoch === cursor.epoch && current.rev <= cursor.rev && !current.agentExited
+				&& current.interaction?.id === pendingId && current.live?.phase === phase;
+			while (chat && unchanged(chat) && Date.now() < deadline && !signal?.aborted) {
+				await new Promise<void>(resolve => {
+					const timer = setTimeout(done, WAIT_POLL_MS);
+					function done() {
+						clearTimeout(timer);
+						signal?.removeEventListener('abort', done);
+						resolve();
+					}
+					signal?.addEventListener('abort', done, { once: true });
+				});
+				if (signal?.aborted) {
+					break;
+				}
+				chat = await this.source.chat(session.token, cursor);
+			}
+		}
 		if (!chat) {
 			return toolError('That conversation is not available right now (the agent may have just started or ended). Call list_agent_sessions again.');
 		}

@@ -14,7 +14,8 @@
 import { homedir } from 'os';
 import { paradisCliIgnoreClosedOutput, paradisRunCli } from './paradisCliCore.js';
 
-paradisCliIgnoreClosedOutput(process.stdout);
+let outputClosed = false;
+paradisCliIgnoreClosedOutput(process.stdout, () => { outputClosed = true; });
 
 paradisRunCli({
 	env: process.env,
@@ -23,6 +24,7 @@ paradisRunCli({
 	argv: process.argv.slice(2),
 	stdout: text => { process.stdout.write(text); },
 	stderr: text => { process.stderr.write(text); },
+	isOutputClosed: () => outputClosed,
 }).then(code => {
 	process.exitCode = code;
 }, error => {

@@ -112,4 +112,17 @@ suite('paradisAgentHistoryToolProvider', () => {
 		const result = paradisSliceAgentHistory(messages, 1, 5, 2);
 		assert.deepStrictEqual({ revs: result.messages.map(entry => entry.rev), more: result.more }, { revs: [3, 4], more: true });
 	});
+	test('waits with wait_seconds until a new message arrives, and answers at once without a cursor', async () => {
+		let reads = 0;
+		const base = view(own, messages);
+		const waiting = new ParadisAgentHistoryToolProvider({
+			tokens: () => [own],
+			// 3 回目の読み取りで新しい発言が届く
+			chat: async () => ++reads >= 3 ? { ...base, rev: base.rev + 1, messages: [...messages, message(7, 'text', 'new')] } : base,
+		});
+		const startedAt = Date.now();
+		const answer = json(await waiting.callTool(own, 'read_agent_history', { terminal: paradisAgentIdeTerminalId(own), epoch: 'e1', after_rev: base.rev, wait_seconds: 5 }, undefined, context('pane', terminals)));
+		const waited = Date.now() - startedAt;
+		assert.deepStrictEqual({ texts: (answer.messages as { text: string }[]).map(entry => entry.text), reads, waitedSomething: waited >= 900 && waited < 4000 }, { texts: ['new'], reads: 3, waitedSomething: true });
+	});
 });
