@@ -8777,7 +8777,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		let interaction: IParadisNotifyPaneContent['interaction'];
 		if (current?.kind === 'approval') {
 			const agentId = current.request?.agent?.id;
-			interaction = { kind: 'approval', id: current.id, ...(current.detail !== undefined ? { text: current.detail } : {}), ...(agentId !== undefined ? { agentId } : {}) };
+			const toolName = current.request?.tool;
+			interaction = { kind: 'approval', id: current.id, ...(current.detail !== undefined ? { text: current.detail } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(toolName !== undefined ? { toolName } : {}) };
 		} else if (current?.kind === 'question' && tailer !== undefined) {
 			const text = tailer.pendingQuestionMessages(current.id).map(message => message.text).filter(text => text.trim().length > 0).join('\n\n');
 			interaction = { kind: 'question', id: current.id, ...(text.length > 0 ? { text } : {}) };

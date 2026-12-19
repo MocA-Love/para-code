@@ -3,10 +3,12 @@
 /**
  * 通知のボタン（許可・拒否・返信・開く）の定義と、押されたあとに何を送るかの判断（純関数）。
  *
- * **ボタンはアプリを前面で開き、Face ID の後に送る。** ロックされたまま裏で送ることはしない（裏でリレーへ
- * 繋ぎ直す必要があり、アプリのロックも通らないため）。iOS のボタンは `opensAppToForeground` と
- * `isAuthenticationRequired`（端末のロック解除）を付け、アプリ側はさらにアプリのロック（`AuthGate`）が
- * 解けるまで待つ。送る処理は `notificationActionRunner.ts`。
+ * - **許可・拒否（計画の確認では承認・却下）はアプリを前面に出さずに裏で送る**（2026-12-19。Apple Watch の通知から
+ *   答えられるようにするため。Watch のアプリが無いと、前面で開くボタンは Watch に出ない）。iOS が裏でアプリを起こし、
+ *   アプリはリレーへ一時的につないで答えを送り、結果をローカル通知で知らせる。許可は `isAuthenticationRequired`
+ *   （iPhone の端末のロック解除。Face ID）を付ける。拒否は付けない。**アプリのロック（`AuthGate`）は通らない**
+ * - 返信（文字を入れる）は今までどおりアプリを前面で開き、アプリのロックが解けてから送る
+ * 送る処理は `notificationActionRunner.ts`。
  *
  * カテゴリの識別子は PC の `paradisNotifyCompose.ts`（`para.<種類>`）、通知拡張（NotificationService.swift）、
  * 長押しの画面（ParaCodeNotifyContent の Info.plist の `UNNotificationExtensionCategory`）と一致させる。
@@ -41,17 +43,28 @@ const REPLY: NotifyCategoryAction = {
 	options: { opensAppToForeground: true, isAuthenticationRequired: true },
 };
 
-/** 登録するカテゴリ。質問の選択肢は通知ごとに違うので、ボタンは「開く」だけにしてアプリで答える。 */
+/** 計画の確認のカテゴリ（ボタンが「承認」「却下」）。 */
+export const PLAN_APPROVAL_CATEGORY = 'para.approval.plan';
+
+/** 裏で送る答えのボタン。「許可」側だけ端末のロック解除を求める（Watch から押すときは Watch の解除で足りる）。 */
+function answerActions(approveTitle: string, denyTitle: string): readonly NotifyCategoryAction[] {
+	return [
+		{ identifier: NOTIFY_ACTION_IDS.approve, buttonTitle: approveTitle, options: { opensAppToForeground: false, isAuthenticationRequired: true } },
+		{ identifier: NOTIFY_ACTION_IDS.deny, buttonTitle: denyTitle, options: { opensAppToForeground: false, isDestructive: true } },
+		OPEN,
+	];
+}
+
+/**
+ * 登録するカテゴリ。質問の選択肢は通知ごとに違い、カテゴリは前もって登録する決まった形なので、質問のボタンは
+ * 「開く」だけにしてアプリで答える。
+ */
 export const NOTIFY_CATEGORIES: readonly NotifyCategoryDefinition[] = [
 	{ identifier: 'para.done', actions: [REPLY, OPEN] },
 	{ identifier: 'para.error', actions: [REPLY, OPEN] },
-	{
-		identifier: 'para.approval', actions: [
-			{ identifier: NOTIFY_ACTION_IDS.approve, buttonTitle: '許可', options: { opensAppToForeground: true, isAuthenticationRequired: true } },
-			{ identifier: NOTIFY_ACTION_IDS.deny, buttonTitle: '拒否', options: { opensAppToForeground: true, isAuthenticationRequired: true, isDestructive: true } },
-			OPEN,
-		],
-	},
+	{ identifier: 'para.approval', actions: answerActions('許可', '拒否') },
+	// 計画の確認（PC の `approvalKind: 'plan'`）。答える値は許可・拒否と同じ yes / no。
+	{ identifier: PLAN_APPROVAL_CATEGORY, actions: answerActions('承認', '却下') },
 	{ identifier: 'para.question', actions: [OPEN] },
 	// どの承認かの ID が無い承認（PC が付けられなかった）。許可・拒否のボタンは出さない。
 	{ identifier: 'para.approval.open', actions: [OPEN] },
@@ -59,13 +72,22 @@ export const NOTIFY_CATEGORIES: readonly NotifyCategoryDefinition[] = [
 
 /**
  * 通知の種類からカテゴリの識別子を引く。種類の無い旧 PC の通知はカテゴリを付けない（ボタンを出さない）。
- * どの承認かの ID が無い承認は、許可・拒否のボタンが無いカテゴリにする。通知拡張（NotificationService.swift）と同じ規則。
+ * どの承認かの ID が無い承認は、許可・拒否のボタンが無いカテゴリにする。計画の確認は「承認」「却下」のカテゴリにする。
+ * 通知拡張（NotificationService.swift）と同じ規則。
  */
-export function notifyCategoryIdentifier(category: string | undefined, interactionId?: string): string | undefined {
+export function notifyCategoryIdentifier(category: string | undefined, interactionId?: string, approvalKind?: string): string | undefined {
 	if (category === 'approval' && (interactionId === undefined || interactionId.length === 0)) {
 		return 'para.approval.open';
 	}
+	if (category === 'approval' && approvalKind === 'plan') {
+		return PLAN_APPROVAL_CATEGORY;
+	}
 	return category === 'done' || category === 'approval' || category === 'question' || category === 'error' ? `para.${category}` : undefined;
+}
+
+/** 裏で送るボタンか（許可・拒否）。返信は前面で開いてアプリのロックの後に送る。 */
+export function isBackgroundNotificationAction(request: NotificationActionRequest): boolean {
+	return request.kind === 'approve' || request.kind === 'deny';
 }
 
 /** 押されたボタンで頼まれたこと。「開く」・本体のタップは遷移だけなので undefined。 */
@@ -107,8 +129,17 @@ export interface PendingNotificationAction {
 	readonly sendId?: string;
 	/** 通知の ID。答えられたら、ほかの端末からもこの通知を消す（Q241 A）。 */
 	readonly notifyId?: string;
+	/** 計画の確認の通知（ボタンが「承認」「却下」）。結果の文に使う。 */
+	readonly plan?: true;
+	/** 通知の ws（結果の通知を押したとき、同じエージェントの画面を開く）。 */
+	readonly ws?: string;
 }
 
+/**
+ * 裏で送るボタンを押してから、結果を出すまでの上限。iOS が裏でアプリを動かしてくれるのは約 30 秒で、それを
+ * 過ぎると止められて結果の通知も出せないため、少し手前で打ち切って「届かない」を知らせる。
+ */
+export const NOTIFICATION_ACTION_BACKGROUND_BUDGET_MS = 25_000;
 /** 預かってからこれを過ぎたら送らない（Face ID に手間取った・PC につながらない）。 */
 export const NOTIFICATION_ACTION_MAX_WAIT_MS = 60_000;
 /** 届いてからこれを過ぎた通知のボタンは送らない（起動時に取り出した古い応答で送らないため。バナーの上限と同じ 30 分）。 */
@@ -153,7 +184,7 @@ export function planNotificationActionSend(pending: PendingNotificationAction, c
 	| { readonly kind: 'wait' }
 	| { readonly kind: 'approval'; readonly interactionId: string; readonly choice: string }
 	| { readonly kind: 'reply'; readonly text: string }
-	| { readonly kind: 'drop'; readonly message: string } {
+	| { readonly kind: 'drop'; readonly message: string; readonly settled?: true } {
 	if (chat === undefined || (chat.syncedAt ?? 0) < since || (chat.none !== true && chat.capabilities?.agentActions !== true)) {
 		return { kind: 'wait' };
 	}
@@ -168,16 +199,41 @@ export function planNotificationActionSend(pending: PendingNotificationAction, c
 	}
 	const interaction = chat.interaction;
 	if (interaction?.kind !== 'approval') {
-		return { kind: 'drop', message: 'この確認はもう終わっています' };
+		return { kind: 'drop', message: 'この確認はもう終わっています', settled: true };
 	}
 	// 通知がどの確認を指していたか分からない（PC が ID を付けられなかった）ときは答えない。後から来た別の確認に
 	// 答えてしまうため。
-	if (pending.interactionId === undefined || pending.interactionId !== interaction.id) {
+	if (pending.interactionId === undefined) {
 		return { kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください。' };
+	}
+	// 通知の確認は終わり、別の確認が待っている（通知の確認には PC かほかの端末で答えた）
+	if (pending.interactionId !== interaction.id) {
+		return { kind: 'drop', message: '確認の対象が変わりました。画面で確かめてください。', settled: true };
 	}
 	const choice = pending.request.kind === 'approve' ? 'yes' : 'no';
 	if (interaction.choices !== undefined && !interaction.choices.some(candidate => candidate.id === choice)) {
 		return { kind: 'drop', message: 'この確認は画面の選択肢から答えてください' };
 	}
 	return { kind: 'approval', interactionId: interaction.id, choice };
+}
+
+/** 裏で送った答えの結果（ローカル通知の文）。 */
+export type NotificationActionOutcome =
+	| { readonly kind: 'sent' }
+	/** 通知の確認はもう終わっていた（PC や別の端末で答えた）。 */
+	| { readonly kind: 'settled'; readonly message: string }
+	/** 届かなかった・届いたか分からない・断られた。 */
+	| { readonly kind: 'failed'; readonly message: string };
+
+/** 結果の通知のタイトルと本文。`plan` は計画の確認（ボタンが「承認」「却下」）。 */
+export function notificationActionOutcomeText(request: NotificationActionRequest, outcome: NotificationActionOutcome, plan: boolean): { readonly title: string; readonly body?: string } {
+	const verb = request.kind === 'approve' ? (plan ? '承認' : '許可') : request.kind === 'deny' ? (plan ? '却下' : '拒否') : '返信';
+	switch (outcome.kind) {
+		case 'sent':
+			return { title: request.kind === 'reply' ? '返信を送りました' : `${verb}しました` };
+		case 'settled':
+			return { title: 'この確認はもう答え済みです', body: outcome.message };
+		case 'failed':
+			return { title: `${verb}を送れませんでした`, body: outcome.message };
+	}
 }

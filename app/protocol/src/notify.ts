@@ -81,7 +81,15 @@ export interface NotifyPayload {
 	readonly detail?: string;
 	/** 承認・質問の ID（通知のボタンで答えるとき、同じ確認かを確かめる）。 */
 	readonly interactionId?: string;
+	/**
+	 * 承認の種類。`plan` は計画の確認（Claude Code の ExitPlanMode など）で、通知のボタンを「承認」「却下」にする
+	 * （iOS のカテゴリ `para.approval.plan`）。付けない PC・読まないアプリは従来の「許可」「拒否」のまま（答える値は同じ yes / no）。
+	 */
+	readonly approvalKind?: NotifyApprovalKind;
 }
+
+/** 承認の種類（{@link NotifyPayload.approvalKind}）。 */
+export type NotifyApprovalKind = 'plan';
 
 /** 通知の送り主のエージェント。PC の `ParadisAgentKind`（`paradisMobileProtocol.ts` の `NotifyPayload.agent`）と一致させる。 */
 type NotifyAgent = 'claude' | 'codex' | 'opencode' | 'antigravity';
@@ -132,9 +140,10 @@ export function decodeNotify(bytes: Uint8Array): NotifyPayload {
 	const tab = typeof raw['tab'] === 'string' && raw['tab'].length > 0 && raw['tab'].length <= 100 ? raw['tab'] : undefined;
 	const detail = typeof raw['detail'] === 'string' && raw['detail'].length > 0 && raw['detail'].length <= NOTIFY_DETAIL_MAX_LENGTH ? raw['detail'] : undefined;
 	const interactionId = typeof raw['interactionId'] === 'string' && raw['interactionId'].length > 0 && raw['interactionId'].length <= 200 ? raw['interactionId'] : undefined;
+	const approvalKind = raw['approvalKind'] === 'plan' ? raw['approvalKind'] : undefined;
 	return { kind, id, title, body, at, ...(dismiss !== undefined && dismiss.length > 0 ? { dismiss } : {}),
 		...(category !== undefined ? { category } : {}), ...(agent !== undefined ? { agent } : {}), ...(tab !== undefined ? { tab } : {}),
-		...(detail !== undefined ? { detail } : {}), ...(interactionId !== undefined ? { interactionId } : {}), ...(subtitle !== undefined ? { subtitle } : {}), ...(ws !== undefined ? { ws } : {}), ...(terminalId !== undefined ? { terminalId } : {}), ...(terminalKey !== undefined ? { terminalKey } : {}), ...(windowId !== undefined ? { windowId } : {}), ...(agentToken !== undefined ? { agentToken } : {}), ...(pcId !== undefined ? { pcId } : {}), ...(pcName !== undefined ? { pcName } : {}), ...(quiet !== undefined ? { quiet } : {}) };
+		...(detail !== undefined ? { detail } : {}), ...(interactionId !== undefined ? { interactionId } : {}), ...(approvalKind !== undefined ? { approvalKind } : {}), ...(subtitle !== undefined ? { subtitle } : {}), ...(ws !== undefined ? { ws } : {}), ...(terminalId !== undefined ? { terminalId } : {}), ...(terminalKey !== undefined ? { terminalKey } : {}), ...(windowId !== undefined ? { windowId } : {}), ...(agentToken !== undefined ? { agentToken } : {}), ...(pcId !== undefined ? { pcId } : {}), ...(pcName !== undefined ? { pcName } : {}), ...(quiet !== undefined ? { quiet } : {}) };
 }
 
 function isNotifyKind(value: string): value is NotifyKind {

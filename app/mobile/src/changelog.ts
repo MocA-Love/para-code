@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.45',
+		date: '2026-12-19',
+		items: [
+			{
+				icon: 'watch-outline',
+				title: '許可を求める通知の「許可」「拒否」を、アプリを開かずにその場で送れるようにしました',
+				body: 'Apple Watch の通知からも選べます。計画の確認は「承認」「却下」で出ます。送った結果は通知で知らせます。「許可」はロック中だと Face ID の後に送ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.44',
 		date: '2026-12-18',
 		items: [

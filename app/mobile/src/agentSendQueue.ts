@@ -310,7 +310,8 @@ async function flush(pcId: string): Promise<void> {
 	}
 }
 
-function isLive(state: { readonly connection: string; readonly pcOnline: boolean; readonly sessionProtocolReady: boolean; readonly protocolError: string | undefined; readonly workspace: unknown }): boolean {
+/** いま見ている PC とやり取りできるか（フックの外から読むとき。通知のボタンを裏で送る notificationActionRunner.ts）。 */
+export function isLive(state: { readonly connection: string; readonly pcOnline: boolean; readonly sessionProtocolReady: boolean; readonly protocolError: string | undefined; readonly workspace: unknown }): boolean {
 	return state.connection === 'online' && state.pcOnline && state.sessionProtocolReady && state.protocolError === undefined && state.workspace !== undefined;
 }
 

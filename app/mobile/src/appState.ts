@@ -879,7 +879,12 @@ function graceTarget(runtime: PcRuntime): BackgroundGraceTarget {
 		id: runtime.pc.id,
 		canHold: () => target.canHoldInBackground(),
 		requestGrace: timeoutMs => target.requestBackgroundGrace(timeoutMs),
-		suspend: () => target.suspendForBackground(),
+		// 通知のボタンの答えを送っている間は閉じない（送り終えたら holdConnectionForNotificationAction が閉じる）
+		suspend: () => {
+			if (!notificationActionHolds.has(runtime.pc.id)) {
+				target.suspendForBackground();
+			}
+		},
 		resume: () => target.resumeFromBackground(),
 		sendForeground: () => {
 			target.sendForegroundVisibility();
@@ -887,6 +892,53 @@ function graceTarget(runtime: PcRuntime): BackgroundGraceTarget {
 			target.ensureConnected();
 		},
 	};
+}
+
+/** 通知のボタン（許可・拒否）の答えを裏で送る間、つないでおく PC と、その数（notificationActionRunner.ts）。 */
+const notificationActionHolds = new Map<string, number>();
+
+/**
+ * 通知のボタンの答えを送る間、その PC とつないでおく。アプリが裏にいてもソケットを開け、PC には「裏にいる」と
+ * 知らせる（知らせないと PC はアプリを前面と信じて通知をプッシュせず、裏のアプリはバナーを出さないので、その間の
+ * 通知が出ない）。返した関数で手放す。手放したときまだ裏にいれば、ソケットを閉じる（閉じないと PC は以後も
+ * 「つながっている」と見る）。
+ */
+export function holdConnectionForNotificationAction(pcId: string): () => void {
+	notificationActionHolds.set(pcId, (notificationActionHolds.get(pcId) ?? 0) + 1);
+	const runtime = runtimes.get(pcId);
+	if (runtime !== undefined && !useAppStore.getState().manualOffline && isBackgroundAppState()) {
+		if (runtime.started) {
+			runtime.controller.resumeFromBackground();
+		} else {
+			runtime.started = true;
+			runtime.controller.connect(runtime.pc.creds);
+		}
+		runtime.controller.announceBackground();
+	}
+	let released = false;
+	return () => {
+		if (released) {
+			return;
+		}
+		released = true;
+		const count = (notificationActionHolds.get(pcId) ?? 1) - 1;
+		if (count > 0) {
+			notificationActionHolds.set(pcId, count);
+			return;
+		}
+		notificationActionHolds.delete(pcId);
+		const current = runtimes.get(pcId);
+		const state = useAppStore.getState();
+		if (current !== undefined && isBackgroundAppState() && !state.voiceNotifications.desired && !backgroundGrace.isHolding(pcId)) {
+			current.controller.suspendForBackground();
+		}
+	};
+}
+
+/** 画面が見えていない（裏で起こされた起動の直後は 'unknown' のことがあるので、前面と inactive 以外を裏とみなす）。 */
+function isBackgroundAppState(): boolean {
+	const state = RNAppState.currentState;
+	return state !== 'active' && state !== 'inactive';
 }
 
 /** 通知センターの突き合わせを「次に届くPCの状態」まで待たせる台帳（W2-02）。 */
@@ -1273,7 +1325,7 @@ function handleNotify(runtime: PcRuntime, payload: NotifyPayload): void {
 		...(payload.agent !== undefined ? { agent: payload.agent } : {}),
 		...(payload.detail !== undefined ? { detail: payload.detail } : {}),
 		...(payload.interactionId !== undefined ? { interactionId: payload.interactionId } : {}),
-	}, notifyCollapseKey(runtime.pc.id, payload.kind, payload.agentToken, payload.terminalKey), notifyCategoryIdentifier(payload.category, payload.interactionId))
+	}, notifyCollapseKey(runtime.pc.id, payload.kind, payload.agentToken, payload.terminalKey), notifyCategoryIdentifier(payload.category, payload.interactionId, payload.approvalKind))
 		.catch(err => console.warn('[appState] failed to present a notification', err));
 }
 
@@ -1298,8 +1350,8 @@ function applyConnectionPolicy(): void {
 			runtime.started = true;
 			runtime.controller.connect(runtime.pc.creds);
 		}
-		// 裏で保っている PC（W2-34）は閉じない（期限・前面復帰で BackgroundGrace が片付ける）。
-		if (suspended && !backgroundGrace.isHolding(runtime.pc.id)) {
+		// 裏で保っている PC（W2-34）・通知のボタンの答えを送っている PC は閉じない（期限・前面復帰・送り終えで片付ける）。
+		if (suspended && !backgroundGrace.isHolding(runtime.pc.id) && !notificationActionHolds.has(runtime.pc.id)) {
 			runtime.controller.suspendForBackground();
 		}
 	}
@@ -1432,7 +1484,9 @@ const voiceLifecycle = new MobileVoiceLifecycle({
 			// バックグラウンドで繋がったまま残り、PCからは「オンライン＝プッシュ不要」に見えて
 			// その間の通知が届かなくなる。
 			for (const runtime of runtimes.values()) {
-				runtime.controller.suspendForBackground();
+				if (!notificationActionHolds.has(runtime.pc.id)) {
+					runtime.controller.suspendForBackground();
+				}
 			}
 		}
 	},
@@ -1724,6 +1778,8 @@ export const useAppStore = create<AppState>(set => ({
 							for (const runtime of runtimes.values()) {
 								// 音声通知のために裏で保っていた PC へ「前面に戻った」を送る（設計 4 章 #4）
 								runtime.controller.leaveVoiceBackground();
+								// 通知のボタンの答えのために裏でつないでいた PC へも
+								runtime.controller.leaveActionBackground();
 							}
 							for (const runtime of targets) {
 								// PCで既に見た通知をロック画面・通知センターから消す（W2-02）
