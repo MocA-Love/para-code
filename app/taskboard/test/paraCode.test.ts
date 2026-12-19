@@ -313,6 +313,24 @@ describe('ParaCodeAgents', () => {
 		expect({ afterTerminal, askHuman: engine.getTask(id)!.status }).toEqual({ afterTerminal: { status: 'working', question: undefined }, askHuman: 'question' });
 	});
 
+	test('an ask_human question closes on the board when the person answers it in the terminal after the turn ended', async () => {
+		const { engine, bridge, id } = await setup();
+		engine.start(id, { agent: 'claude' });
+		await until(() => engine.getTask(id)!.activities.some(a => a.label.includes('始めました')));
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
+		bridge.emit({ type: 'report', terminal: 't_1', replyId: 'q1', tool: 'ask_human', args: { question: 'どちらにしますか？', options: ['A', 'B'] } });
+		await until(() => engine.getTask(id)!.status === 'question');
+		// 聞いたターンが終わる。質問は出したまま
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'idle' });
+		await new Promise(resolve => setTimeout(resolve, 50));
+		const afterTurn = engine.getTask(id)!.status;
+		// 人がターミナルに答えを打ち、エージェントが動き出した
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
+		await until(() => engine.getTask(id)!.status === 'working');
+		expect({ afterTurn, question: engine.getTask(id)!.question, answered: engine.getTask(id)!.activities.some(a => a.label === 'ターミナルで答えられました') })
+			.toEqual({ afterTurn: 'question', question: undefined, answered: true });
+	});
+
 	test('a turn that ends without complete_step stalls the task; exit fails it; cancel closes the terminal', async () => {
 		const { engine, bridge, id } = await setup();
 		engine.start(id, { agent: 'claude' });

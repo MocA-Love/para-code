@@ -66,4 +66,21 @@ suite('ParadisNotifyDismissStore (Q242 A)', () => {
 		store.handleHookEvent({ token: 'tok-a', event: 'PostToolUse', toolUseId: 'tool-mate', sessionId: 'sess-1', payload: { agent_id: 'a05cdbe863549a180' }, at: 700 });
 		assert.deepStrictEqual({ answered, afterMainStop }, { answered: [['main'], ['mate']], afterMainStop: false });
 	});
+
+	test('a terminal exit seen by Para Code settles every prompt of the pane, including a teammate\'s and a Codex async question', async () => {
+		const store = createStore({ content: undefined });
+		await store.ready;
+		store.ledger.record('main', 'tok-a', 'agent-question', 500, 'tool-main', { sessionId: 'sess-1' });
+		store.ledger.record('mate', 'tok-a', 'agent-question', 510, 'tool-mate', { sessionId: 'sess-1', agentId: 'a05cdbe863549a180' });
+		store.ledger.record('async', 'tok-a', 'agent-question', 520, 'codex-async:call_1');
+		store.ledger.record('other', 'tok-b', 'agent-question', 530, 'tool-other');
+		// エージェントが hook の HTTP で送った TerminalExit（observedExit の無いもの）では片付けない
+		store.handleHookEvent({ token: 'tok-a', event: 'TerminalExit', at: 600 });
+		const byAgent = ['main', 'mate', 'async'].map(id => store.ledger.isSettled(id));
+		store.handleHookEvent({ token: 'tok-a', event: 'TerminalExit', observedExit: true, at: 700 });
+		assert.deepStrictEqual({ byAgent, settled: ['main', 'mate', 'async', 'other'].map(id => store.ledger.isSettled(id)) }, {
+			byAgent: [false, false, false],
+			settled: [true, true, true, false],
+		});
+	});
 });
