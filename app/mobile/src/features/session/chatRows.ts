@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { pinnedQuestionIndex } from '../../agentConversationUx.js';
+import { pinnedQuestionIndex, USER_TURN_ROW } from '../../agentConversationUx.js';
 import type { AgentChatMessage, AgentInteraction } from '../../store.js';
 import { advisorInfoOf } from './advisor.js';
 import { foldSubagentRows, type SubagentCardChatRow } from './subagentCards.js';
@@ -163,7 +163,7 @@ export function splitPinnedQuestion(
 	const index = pinnedQuestionIndex(
 		rows.map(row => row.type === 'question' || row.type === 'questionGroup'
 			? { interactionId: questionRowId(row), answered: row.answered }
-			: undefined),
+			: row.type === 'msg' && row.m.role === 'user' && row.m.kind === 'text' ? USER_TURN_ROW : undefined),
 		interaction,
 		agentStatus,
 	);

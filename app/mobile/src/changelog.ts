@@ -53,6 +53,11 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				title: 'Rex のペインで動いている Claude Code・Codex・Antigravity CLI を見分け、チャット表示で読めるようにしました',
 				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられ、チャットから発言や質問・許可への答えも送れます。OpenCode は印と状態だけを出します。',
 			},
+			{
+				icon: 'checkmark-done-outline',
+				title: 'PC で前に答えた質問が、答えられる質問としてもう一度出ることがあったのを直しました',
+				body: '前の指示より前の質問は、答え待ちとして固定しなくなりました。PC の Para Code も更新すると、PC で答えた質問は会話でも答え済みになり、その通知も片付きます。',
+			},
 		],
 	},
 	{
