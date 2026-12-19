@@ -27,6 +27,7 @@ import {
 } from '../common/paradisVoiceAgent.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent } from '../common/paradisVoiceAgentSession.js';
 import { ParadisVoiceAgentDropReason } from '../common/paradisVoiceAgentTurnTaking.js';
+import { paradisVoiceAgentConfirmAnswer } from '../common/paradisVoiceAgentConfirm.js';
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 
@@ -95,6 +96,12 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration(PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING) && this._state !== 'off') {
 				void this.voice.session().setRate(this.rate());
+			}
+		}));
+		// 操作の確かめは、声の会話の間なら読み上げる（答えは次の発話で受ける）
+		this._register(this.conversation.onDidRequestApproval(question => {
+			if (this._state !== 'off' && this._state !== 'starting') {
+				void this.voice.session().speak(question);
 			}
 		}));
 		this._register(this.voice.onDidCrash(() => {
@@ -251,6 +258,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			case 'turn':
 				this._interim = undefined;
 				this.chargeUsage();
+				if (conversation.approval) {
+					this.answerApproval(event.text);
+					return;
+				}
 				void this.answer(event.text);
 				return;
 			case 'stopped':
@@ -288,6 +299,27 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				}
 				return;
 		}
+	}
+
+	/**
+	 * 操作の確かめを待っている間の発話。「はい」なら許し、「いいえ」ならやめる。どちらとも取れなければ確かめを
+	 * 取り下げて、その発話を新しい話として扱う。前の返事は確かめの答えを受けて続き、読み上げは前の返事の側で行う。
+	 */
+	private answerApproval(text: string): void {
+		const conversation = this.conversation;
+		const answer = paradisVoiceAgentConfirmAnswer(text);
+		if (answer === 'yes') {
+			conversation.addNote(localize('paradis.voiceAgent.voice.approvedByVoice', "「{0}」と答えたので、許可しました。", text));
+			conversation.approve();
+			return;
+		}
+		conversation.decline();
+		if (answer === 'no') {
+			conversation.addNote(localize('paradis.voiceAgent.voice.declinedByVoice', "「{0}」と答えたので、やめました。", text));
+			return;
+		}
+		conversation.addNote(localize('paradis.voiceAgent.voice.declinedUnclear', "答えがはっきりしなかったので、操作はやめて、新しい話として聞きました。"));
+		void this.answer(text);
 	}
 
 	/** 確定した発話に返事を作り、読み上げる。作れなかったら理由は帯に出ている（conversation.problem）。 */

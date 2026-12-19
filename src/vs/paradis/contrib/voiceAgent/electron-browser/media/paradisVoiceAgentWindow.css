@@ -149,6 +149,35 @@
 	color: var(--vscode-paradis-textMuted);
 }
 
+/* 操作の確かめ（許可・やめる） */
+.paradis-voice-agent-approval {
+	align-self: stretch;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size100);
+	border: 1px solid var(--vscode-paradis-line);
+	border-radius: var(--paradis-radius-inner);
+	background-color: var(--vscode-paradis-raised);
+}
+
+.paradis-voice-agent-approval-text {
+	line-height: 1.6;
+	color: var(--vscode-paradis-textStrong);
+	overflow-wrap: anywhere;
+}
+
+.paradis-voice-agent-approval-buttons {
+	display: flex;
+	gap: var(--vscode-spacing-size60);
+}
+
+.paradis-voice-agent-approval-hint,
+.paradis-voice-agent-approval-result {
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+}
+
 .paradis-voice-agent-meta {
 	margin-top: calc(-1 * var(--vscode-spacing-size40));
 	font-size: var(--vscode-fontSize-label2);

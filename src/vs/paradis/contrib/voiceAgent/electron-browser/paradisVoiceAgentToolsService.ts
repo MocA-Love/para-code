@@ -67,7 +67,7 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 		}
 	}
 
-	async callTool(name: string, args: unknown): Promise<IParadisVoiceAgentToolResultText> {
+	async callTool(name: string, args: unknown, humanPressed = false): Promise<IParadisVoiceAgentToolResultText> {
 		switch (name) {
 			case PARADIS_VOICE_AGENT_WATCH_TERMINAL_TOOL: return this.watchTerminal(args);
 			case PARADIS_VOICE_AGENT_REMIND_TOOL: return this.addWatch(paradisVoiceAgentRemindRequest(args, Date.now()));
@@ -75,7 +75,7 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 			case PARADIS_VOICE_AGENT_CANCEL_WATCH_TOOL: return this.cancelWatch(args);
 		}
 		try {
-			const result = await this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call<IMcpToolResult>(ParadisBuiltinCallerMethod.CallTool, { caller: CALLER_ID, name, arguments: args, humanPressed: false });
+			const result = await this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call<IMcpToolResult>(ParadisBuiltinCallerMethod.CallTool, { caller: CALLER_ID, name, arguments: args, humanPressed });
 			const text = (result?.content ?? []).filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
 			return { text, isError: result?.isError === true };
 		} catch {

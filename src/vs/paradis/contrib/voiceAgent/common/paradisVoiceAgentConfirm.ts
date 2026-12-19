@@ -1,0 +1,94 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// 音声エージェントが操作の道具を使う前の確かめ（設計書 9 章。段と確かめ方は src/vs/paradis/common/paradisToolTiers.ts）。
+// - 読むだけ（read）は確かめない
+// - 操作（act）とエージェントに頼む（delegate）は、中身を読み上げて「はい」（か窓の「許可」）で行う（restate）
+// - 消す（delete）は声では確かめず、窓の確認ダイアログに任せる（screen。shared process が必ず出す）
+// - 人の印が要る（human）と、使わせない（never）は、この段では LLM に渡さない
+// ここは副作用の無い関数だけ。
+
+import { localize } from '../../../../nls.js';
+import { paradisToolConfirmation, paradisToolTier, ParadisToolConfirmation } from '../../../common/paradisToolTiers.js';
+import type { IParadisVoiceAgentToolCall } from './paradisVoiceAgentLlm.js';
+import { paradisNormalizeJa } from './paradisVoiceAgentEchoGuard.js';
+
+/** その道具を声で使う前の確かめ方。表に無い道具は human の段（holdKey）になる。 */
+export function paradisVoiceAgentToolConfirmation(name: string): ParadisToolConfirmation {
+	return paradisToolConfirmation(paradisToolTier(name));
+}
+
+/** 声の確かめ（restate）が要る呼び出しがあるか。 */
+export function paradisVoiceAgentNeedsRestate(calls: readonly IParadisVoiceAgentToolCall[]): boolean {
+	return calls.some(call => paradisVoiceAgentToolConfirmation(call.name) === 'restate');
+}
+
+function text(args: unknown, key: string): string | undefined {
+	if (args === null || typeof args !== 'object') {
+		return undefined;
+	}
+	const value = (args as Record<string, unknown>)[key];
+	return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** 頼みの本文は長いことがあるので、読み上げでは頭だけにする。 */
+function short(value: string, max = 40): string {
+	return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/** 1 つの呼び出しを、読み上げる一文にする。 */
+export function paradisVoiceAgentRestateCall(call: IParadisVoiceAgentToolCall): string {
+	const args = call.arguments;
+	switch (call.name) {
+		case 'create_space': {
+			const name = text(args, 'name') ?? text(args, 'branch') ?? text(args, 'existing_branch');
+			const agent = text(args, 'agent');
+			const prompt = text(args, 'prompt');
+			const space = name ? localize('paradis.voiceAgent.confirm.createNamed', "スペース「{0}」を作ります", name) : localize('paradis.voiceAgent.confirm.create', "新しいスペースを作ります");
+			return agent && prompt
+				? localize('paradis.voiceAgent.confirm.createAndAsk', "{0}。{1} を起動して「{2}」と頼みます", space, agent, short(prompt))
+				: agent ? localize('paradis.voiceAgent.confirm.createAndLaunch', "{0}。{1} を起動します", space, agent) : space;
+		}
+		case 'launch_agent': {
+			const agent = text(args, 'agent') ?? localize('paradis.voiceAgent.confirm.someAgent', "エージェント");
+			const space = text(args, 'space');
+			const prompt = text(args, 'prompt');
+			if (space) {
+				return prompt
+					? localize('paradis.voiceAgent.confirm.launchInAndAsk', "{0} で {1} を起動して「{2}」と頼みます", space, agent, short(prompt))
+					: localize('paradis.voiceAgent.confirm.launchIn', "{0} で {1} を起動します", space, agent);
+			}
+			return prompt
+				? localize('paradis.voiceAgent.confirm.launchAndAsk', "{0} を起動して「{1}」と頼みます", agent, short(prompt))
+				: localize('paradis.voiceAgent.confirm.launch', "{0} を起動します", agent);
+		}
+		default:
+			return localize('paradis.voiceAgent.confirm.other', "{0} を使います", call.name);
+	}
+}
+
+/** 確かめの問い（読み上げと、窓の確かめのカードの文）。 */
+export function paradisVoiceAgentRestate(calls: readonly IParadisVoiceAgentToolCall[]): string {
+	const lines = calls.filter(call => paradisVoiceAgentToolConfirmation(call.name) === 'restate').map(paradisVoiceAgentRestateCall);
+	return localize('paradis.voiceAgent.confirm.question', "{0}。よろしいですか？", lines.join('。'));
+}
+
+const YES = /^(はい|うん|ええ|おねがい|お願い|おねがいします|お願いします|いいよ|いいです|いいですよ|ok|okay|オーケー|おけ|どうぞ|やって|やってください|送って|おくって|許可|きょか|実行|じっこう|それで|よろしく)+(します|してください|お願いします|おねがいします)?$/;
+const NO = /^(いいえ|いや|やめ|やめて|やめる|やめよう|やっぱりやめ|キャンセル|きゃんせる|だめ|ダメ|ストップ|すとっぷ|ちょっと待って|まって|待って|no|いらない|なし)/;
+
+/** 確かめの答え。はっきりしなければ undefined（確かめは取り下げ、その発話は新しい話として扱う）。 */
+export function paradisVoiceAgentConfirmAnswer(utterance: string): 'yes' | 'no' | undefined {
+	const normalized = paradisNormalizeJa(utterance);
+	if (!normalized) {
+		return undefined;
+	}
+	if (NO.test(normalized)) {
+		return 'no';
+	}
+	return YES.test(normalized) ? 'yes' : undefined;
+}

@@ -123,7 +123,7 @@ suite('ParadisVoiceAgentConversation', () => {
 
 	test('looks with the read-only tools, passes the results back with the reply, and masks paths and tokens', async () => {
 		const toolUse = JSON.stringify({
-			content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'launch_agent', input: { space: 'a' } }],
+			content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'computer_click', input: { x: 1 } }],
 			stop_reason: 'tool_use', usage: { input_tokens: 2000, output_tokens: 50 },
 		});
 		const calls: unknown[] = [];
@@ -137,19 +137,19 @@ suite('ParadisVoiceAgentConversation', () => {
 			entries: conversation.entries.map(entry => [entry.role, entry.text, entry.failed ?? null]),
 			cost: Number(conversation.costUsd.toFixed(6)),
 		}, {
-			// 画面の文字を送らない設定では read_terminal を渡さない。読むだけでない道具も渡さない
-			offered: ['list_spaces', 'list_terminals', 'watch_terminal', 'remind_me', 'list_watches', 'cancel_watch'],
+			// 画面の文字を送らない設定では read_terminal を渡さない。人の印が要る道具（computer_click）も渡さない
+			offered: ['list_spaces', 'list_terminals', 'create_space', 'launch_agent', 'watch_terminal', 'remind_me', 'list_watches', 'cancel_watch'],
 			calls: [['list_terminals', {}]],
 			followUp: [
-				{ role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'launch_agent', input: { space: 'a' } }] },
+				{ role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'computer_click', input: { x: 1 } }] },
 				{
 					role: 'user', content: [
 						{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'cwd ~/project token [secret]' },
-						{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'launch_agent is not available to the voice agent.', is_error: true },
+						{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'computer_click is not available to the voice agent.', is_error: true },
 					]
 				},
 			],
-			entries: [['user', '止まってるのはどれ？', null], ['tool', 'list_terminals', false], ['tool', 'launch_agent', true], ['assistant', '2 つ止まっています。', null]],
+			entries: [['user', '止まってるのはどれ？', null], ['tool', 'list_terminals', false], ['tool', 'computer_click', true], ['assistant', '2 つ止まっています。', null]],
 			// 道具を呼んだ回（2000/50）と答えた回（1000/100）の合計
 			cost: 0.000375,
 		});
@@ -160,5 +160,46 @@ suite('ParadisVoiceAgentConversation', () => {
 		const { conversation, requests } = create({}, { status: 200, body: toolUse }, keys(['anthropic']), fakeTools({ list_spaces: '[]' }));
 		await conversation.send('a');
 		assert.deepStrictEqual({ problem: conversation.problem, requests: requests.bodies.length, state: conversation.state }, { problem: { kind: 'toolLoop' }, requests: 4, state: 'idle' });
+	});
+
+	test('waits for a yes before acting, passes the yes on as the human mark, and does not act on a no', async () => {
+		const toolUse = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_1', name: 'launch_agent', input: { agent: 'claude', prompt: 'テストを直して' } }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 10 } });
+		const run = async (answer: 'approve' | 'decline') => {
+			const calls: unknown[] = [];
+			const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+				listTools: async () => [{ name: 'launch_agent', description: '', inputSchema: { type: 'object' } }],
+				callTool: async (name: string, args: unknown, humanPressed?: boolean) => {
+					calls.push([name, humanPressed]);
+					return { text: '{"terminal":"t_1"}', isError: false };
+				},
+			});
+			const { conversation, requests } = create({}, [{ status: 200, body: toolUse }, { status: 200, body: HAIKU_REPLY }], keys(['anthropic']), tools);
+			const asked: string[] = [];
+			store.add(conversation.onDidRequestApproval(question => asked.push(question)));
+			const askedOnce = Event.toPromise(conversation.onDidRequestApproval);
+			const sent = conversation.send('claude でテストを直して');
+			await askedOnce;
+			const state = conversation.state;
+			conversation[answer]();
+			await sent;
+			const second = requests.bodies[1] as { messages: { content: unknown }[] };
+			return { state, asked, calls, result: second.messages.at(-1)?.content, approval: conversation.entries.find(entry => entry.role === 'approval')?.decision };
+		};
+		assert.deepStrictEqual([await run('approve'), await run('decline')], [
+			{
+				state: 'confirming',
+				asked: ['claude を起動して「テストを直して」と頼みます。よろしいですか？'],
+				calls: [['launch_agent', true]],
+				result: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '{"terminal":"t_1"}' }],
+				approval: 'approved',
+			},
+			{
+				state: 'confirming',
+				asked: ['claude を起動して「テストを直して」と頼みます。よろしいですか？'],
+				calls: [],
+				result: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'The user declined, so this was not done.', is_error: true }],
+				approval: 'declined',
+			},
+		]);
 	});
 });

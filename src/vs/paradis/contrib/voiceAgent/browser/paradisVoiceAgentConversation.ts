@@ -14,7 +14,7 @@
 
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
-import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { asText, IRequestService } from '../../../../platform/request/common/request.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -56,17 +56,20 @@ import type { ParadisVoiceIoErrorCode } from '../common/paradisVoiceIo.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from './paradisVoiceAgentToolsService.js';
 import { PARADIS_VOICE_AGENT_WATCH_TOOLS } from '../common/paradisVoiceAgentWatchTools.js';
-import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentReadTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
+import { paradisVoiceAgentRestate, paradisVoiceAgentToolConfirmation } from '../common/paradisVoiceAgentConfirm.js';
+import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentOfferedTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
 
 /** 今月の使用量の保存先（この機能だけが読み書きする）。 */
 const USAGE_STORAGE_KEY = 'paradis.voiceAgent.monthlyUsage';
+/** 操作の確かめの答えを待つ上限。 */
+const APPROVAL_TIMEOUT_MS = 120_000;
 /** 1 回の返事を待つ上限。 */
 const REPLY_TIMEOUT_MS = 60_000;
 
 /** 記録の 1 件。 */
 export interface IParadisVoiceAgentEntry {
 	/** note は声の会話の知らせ（聞き取った発話を渡さなかった理由など）。LLM には渡さない */
-	readonly role: 'user' | 'assistant' | 'note' | 'tool';
+	readonly role: 'user' | 'assistant' | 'note' | 'tool' | 'approval';
 	readonly text: string;
 	readonly at: number;
 	/** 返事の費用（米ドル）。 */
@@ -77,6 +80,8 @@ export interface IParadisVoiceAgentEntry {
 	readonly model?: string;
 	/** 道具（role が tool）が失敗したか。 */
 	readonly failed?: boolean;
+	/** 操作の確かめ（role が approval）の答え。まだなら無い。 */
+	readonly decision?: ParadisVoiceAgentApprovalDecision;
 }
 
 /** 返事を作れなかった理由（窓の帯に出す）。 */
@@ -99,7 +104,11 @@ export type ParadisVoiceAgentProblem =
 	/** 聞き取り（Scribe）か読み上げ（ElevenLabs）の失敗 */
 	| { readonly kind: 'voiceService'; readonly where: 'listen' | 'speech'; readonly failure: ParadisVoiceAgentServiceFailure };
 
-export type ParadisVoiceAgentState = 'idle' | 'thinking';
+/** idle・考え中・操作の確かめの答え待ち。 */
+export type ParadisVoiceAgentState = 'idle' | 'thinking' | 'confirming';
+
+/** 操作の確かめの答え。 */
+export type ParadisVoiceAgentApprovalDecision = 'approved' | 'declined' | 'timedOut';
 
 export class ParadisVoiceAgentConversation extends Disposable {
 	private readonly _onDidChange = this._register(new Emitter<void>());
@@ -111,6 +120,10 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	private _costUsd = 0;
 	private pending: CancellationTokenSource | undefined;
 	private declarations: Promise<readonly IParadisVoiceAgentToolDeclaration[]> | undefined;
+	private _approval: { readonly index: number; readonly text: string; readonly settle: (decision: ParadisVoiceAgentApprovalDecision) => void } | undefined;
+	private readonly _onDidRequestApproval = this._register(new Emitter<string>());
+	/** 操作の確かめを出した（声の会話は、この文を読み上げる）。 */
+	readonly onDidRequestApproval: Event<string> = this._onDidRequestApproval.event;
 
 	constructor(
 		private readonly now: () => number,
@@ -198,7 +211,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		const shareScreen = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
 		const maskSecrets = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING) !== false;
 		// 読むだけの道具（組み込みの呼び元）と、見張りの道具（Para Code の中だけで動く）
-		const tools = [...paradisVoiceAgentReadTools(await this.toolDeclarations(), shareScreen), ...PARADIS_VOICE_AGENT_WATCH_TOOLS];
+		const tools = [...paradisVoiceAgentOfferedTools(await this.toolDeclarations(), shareScreen), ...PARADIS_VOICE_AGENT_WATCH_TOOLS];
 		if (cancelled()) {
 			source.dispose();
 			return;
@@ -252,12 +265,29 @@ export class ParadisVoiceAgentConversation extends Disposable {
 					this.finish({ kind: 'toolLoop' });
 					return;
 				}
+				// 操作の道具は、中身を読み上げて「はい」（か窓の「許可」）を待ってから行う
+				let decision: ParadisVoiceAgentApprovalDecision | undefined;
+				const asked = reply.calls.filter(call => allowed.has(call.name) && paradisVoiceAgentToolConfirmation(call.name) === 'restate');
+				if (asked.length > 0) {
+					this._state = 'confirming';
+					decision = await this.askApproval(paradisVoiceAgentRestate(asked), source);
+					if (cancelled()) {
+						this.addCost(cost);
+						source.dispose();
+						return;
+					}
+					this._state = 'thinking';
+				}
 				const results: IParadisVoiceAgentToolResult[] = [];
 				for (const call of reply.calls) {
 					const callStarted = this.now();
-					const result = allowed.has(call.name)
-						? await this.tools.callTool(call.name, call.arguments)
-						: { text: `${call.name} is not available to the voice agent.`, isError: true };
+					const needsApproval = asked.includes(call);
+					const result = !allowed.has(call.name)
+						? { text: `${call.name} is not available to the voice agent.`, isError: true }
+						: needsApproval && decision !== 'approved'
+							? { text: decision === 'timedOut' ? 'The user did not answer in time, so this was not done.' : 'The user declined, so this was not done.', isError: true }
+							// 人が「はい」と言った（窓の「許可」を押した）呼び出しだけに、人の印を付ける
+							: await this.tools.callTool(call.name, call.arguments, needsApproval && decision === 'approved');
 					if (cancelled()) {
 						this.addCost(cost);
 						source.dispose();
@@ -276,6 +306,56 @@ export class ParadisVoiceAgentConversation extends Disposable {
 			this.finish(undefined);
 			return;
 		}
+	}
+
+	/** 操作の確かめを出して、答えを待つ（答えが無ければ上限の時間で取り下げる）。 */
+	private async askApproval(question: string, source: CancellationTokenSource): Promise<ParadisVoiceAgentApprovalDecision> {
+		const index = this._entries.length;
+		this._entries.push({ role: 'approval', text: question, at: this.now() });
+		const decision = await new Promise<ParadisVoiceAgentApprovalDecision>(resolve => {
+			const disposables = new DisposableStore();
+			let settled = false;
+			const settle = (value: ParadisVoiceAgentApprovalDecision) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				disposables.dispose();
+				if (this._approval?.index === index) {
+					this._approval = undefined;
+				}
+				resolve(value);
+			};
+			const timer = setTimeout(() => settle('timedOut'), APPROVAL_TIMEOUT_MS);
+			disposables.add(toDisposable(() => clearTimeout(timer)));
+			disposables.add(source.token.onCancellationRequested(() => settle('declined')));
+			if (!settled) {
+				this._approval = { index, text: question, settle };
+				this._onDidChange.fire();
+				this._onDidRequestApproval.fire(question);
+			}
+		});
+		const entry = this._entries[index];
+		if (entry) {
+			this._entries[index] = { ...entry, decision };
+		}
+		this._onDidChange.fire();
+		return decision;
+	}
+
+	/** 待っている操作の確かめ（窓のカードと、声の答えを受ける側が使う）。 */
+	get approval(): { readonly index: number; readonly text: string } | undefined {
+		return this._approval ? { index: this._approval.index, text: this._approval.text } : undefined;
+	}
+
+	/** 待っている操作を許す（「はい」・窓の「許可」）。 */
+	approve(): void {
+		this._approval?.settle('approved');
+	}
+
+	/** 待っている操作をやめる（「いいえ」・窓の「やめる」・答えがはっきりしない）。 */
+	decline(): void {
+		this._approval?.settle('declined');
 	}
 
 	/** この会話で使う道具（初めて要るときに 1 回だけ読む）。 */
