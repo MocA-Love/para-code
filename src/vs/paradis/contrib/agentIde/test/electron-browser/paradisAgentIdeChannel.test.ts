@@ -5,6 +5,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import assert from 'assert';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { posix } from '../../../../../base/common/path.js';
@@ -174,6 +175,7 @@ suite('ParadisAgentIdeChannel', () => {
 				getTokenForInstance: (instanceId: number) => live().find(terminal => terminal.instanceId === instanceId)?.token,
 				getInstanceForToken: (token: string) => live().find(terminal => terminal.token === token)?.instanceId,
 			}),
+			upcastPartial<IWorkspaceContextService>({ getWorkspace: () => ({ id: 'workspace-1', folders: [] }) as never }),
 			upcastPartial<ITerminalService>({
 				get instances() { return live().map(terminal => instances.get(terminal.instanceId)!); },
 				safeDisposeTerminal: async (instance: ITerminalInstance) => instance.dispose(),
@@ -312,6 +314,27 @@ suite('ParadisAgentIdeChannel', () => {
 			{ stable: paradisAgentIdeTerminalId('secret') === paradisAgentIdeTerminalId('secret'), shape: /^t_[0-9a-f]{12}$/.test(paradisAgentIdeTerminalId('secret')), leaks: paradisAgentIdeTerminalId('secret').includes('secret') },
 			{ stable: true, shape: true, leaks: false },
 		);
+	});
+
+	test('an outside terminal reads every terminal of its own window through runForClient only, and cannot read terminals or pose as a client through run', async () => {
+		const narrow = setup();
+		const call = (method: string, args: unknown[]) => narrow.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, method, args);
+		const listed = await call('runForClient', ['0123456789abcdef', { op: 'listTerminals' }, 'workspace-1']);
+		const otherWorkspace = await call('runForClient', ['0123456789abcdef', { op: 'listTerminals' }, 'workspace-2']);
+		const readOp = await call('runForClient', ['0123456789abcdef', { op: 'readTerminal', terminal: id(narrow.otherSpace), scrollbackLines: 0 }, 'workspace-1']);
+		const posing = await call('run', ['cli-client:0123456789abcdef', { op: 'listTerminals' }]);
+		const rows = listed.ok ? (listed.data as { terminals: { space: string; can_send: boolean }[] }).terminals : [];
+		assert.deepStrictEqual({
+			listed: [listed.ok, rows.length, rows.some(row => row.space !== REPOSITORY.id), rows.every(row => !row.can_send)],
+			otherWorkspace: otherWorkspace.ok,
+			readOp: [readOp.ok, readOp.error?.startsWith('Outside terminals cannot run readTerminal')],
+			posing: posing.ok,
+		}, {
+			listed: [true, 3, true, true],
+			otherWorkspace: false,
+			readOp: [false, true],
+			posing: false,
+		});
 	});
 
 	test('reading is limited to the own space unless allowed', async () => {

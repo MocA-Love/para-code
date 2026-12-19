@@ -20,15 +20,17 @@ import type * as http from 'http';
 import type { Socket } from 'net';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { promises as fsPromises, writeFileSync } from 'fs';
-import { timeout } from '../../../../base/common/async.js';
+import { raceTimeout, timeout } from '../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
-import { IParadisCliClientAuthorization, IParadisCliPairingAnswer, IParadisCliPairingPrompt, paradisParseCliClientAuthorization, PARADIS_CLI_CLIENT_LOGOUT_METHOD, PARADIS_CLI_CLIENT_WHOAMI_METHOD, PARADIS_CLI_EXTERNAL_ENABLED_SETTING, PARADIS_CLI_PAIR_PATH, PARADIS_CLI_PAIR_WAIT_PATH, PARADIS_CLI_PAIRING_CHANNEL, ParadisCliPairingMethod } from '../common/paradisCliClientProtocol.js';
+import { IParadisCliClientAuthorization, IParadisCliClientRecord, IParadisCliClientWindow, IParadisCliPairingAnswer, IParadisCliPairingPrompt, paradisParseCliClientAuthorization, PARADIS_CLI_CLIENT_LOGOUT_METHOD, PARADIS_CLI_CLIENT_WHOAMI_METHOD, PARADIS_CLI_EXTERNAL_ENABLED_SETTING, PARADIS_CLI_PAIR_PATH, PARADIS_CLI_PAIR_WAIT_PATH, PARADIS_CLI_PAIRING_CHANNEL, ParadisCliPairingMethod } from '../common/paradisCliClientProtocol.js';
 import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.js';
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
+import { PARADIS_CLI_CLIENT_TOOL_OPS, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
+import { PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -4224,8 +4226,8 @@ export class ParadisAgentBrowserService extends Disposable {
 	/**
 	 * Para Code の外の接続先（`Authorization: ParaClient …`）からの要求（設計: mock/cli-external/cli-external-design.html）。
 	 * 署名・期限・取り消しを確かめ、接続元がペインの中のプロセスなら断る（ペインの中のエージェントが外用の鍵を読んで、
-	 * ペインの制限を抜けないように）。今は自分の登録を返す `para-cli/whoami` だけを受け、道具はまだ使わせない
-	 * （範囲を道具へ当てる作業は別の PR）。呼び出しはすべて記録に残す。
+	 * ペインの制限を抜けないように）。道具は許可リスト（paradisCliClientTools.ts）に載せた読むだけのものだけを、許可した窓へ届ける。
+	 * 呼び出しの記録には、道具の呼び出しと断ったものを残す。
 	 */
 	private async _handleCliClientRequest(req: http.IncomingMessage, res: http.ServerResponse, authorization: IParadisCliClientAuthorization | 'malformed'): Promise<void> {
 		const refuse = (status: number, reason: string, message: string) => {
@@ -4323,8 +4325,31 @@ export class ParadisAgentBrowserService extends Disposable {
 				});
 				return;
 			}
+			if (rpc.method === 'ping') {
+				this._sendJsonRpc(res, { jsonrpc: '2.0', id: rpc.id ?? null, result: {} });
+				return;
+			}
+			if (rpc.method === 'tools/list' || rpc.method === PARADIS_CLI_CATALOG_METHOD) {
+				const tools = paradisCliClientTools(client);
+				this._sendJsonRpc(res, {
+					jsonrpc: '2.0', id: rpc.id ?? null,
+					result: rpc.method === 'tools/list' ? { tools } : paradisBuildCliCatalog(tools, [], new Map(tools.map(tool => [tool.name, PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name)!.group]))),
+				});
+				return;
+			}
+			if (rpc.method === 'tools/call') {
+				const params = rpc.params && typeof rpc.params === 'object' ? rpc.params as { name?: unknown } : {};
+				const name = typeof params.name === 'string' ? params.name : '';
+				const result = await this._callCliClientTool(client, name);
+				if (result.ok) {
+					await this._cliClients.touch(client.id);
+				}
+				void log(result.ok ? 'ok' : `refused:${result.reason}`);
+				this._sendJsonRpc(res, { jsonrpc: '2.0', id: rpc.id ?? null, result: result.ok ? { content: [{ type: 'text', text: JSON.stringify(result.data, null, 2) }] } : { isError: true, content: [{ type: 'text', text: result.message }] } });
+				return;
+			}
 			void log('refused:not-available');
-			this._sendJsonRpc(res, { jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: 'This Para Code does not let outside terminals use its tools yet. Run para in a terminal inside Para Code.' } });
+			this._sendJsonRpc(res, { jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: `Outside terminals cannot call ${rpc.method}.` } });
 		} finally {
 			this._cliClientRequestsInFlight--;
 		}
@@ -4403,7 +4428,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// 確認を出せるのは、このチャネルに答えた窓だけ（Agent Sessions の窓などには無く、確認を頼むと答えが返らない）
 		const answers = await Promise.all(contexts.map(async ctx => {
 			try {
-				const focused = await Promise.race([channelOf(ctx).call<boolean>(ParadisCliPairingMethod.HasFocus), timeout(2000).then(() => undefined)]);
+				const focused = await raceTimeout(channelOf(ctx).call<boolean>(ParadisCliPairingMethod.HasFocus), 2000);
 				return typeof focused === 'boolean' ? { ctx, focused } : undefined;
 			} catch {
 				return undefined;
@@ -4426,15 +4451,77 @@ export class ParadisAgentBrowserService extends Disposable {
 		});
 		try {
 			const answer = await Promise.race([channel.call<IParadisCliPairingAnswer>(ParadisCliPairingMethod.Confirm, prompt).catch(() => ({ approved: false } as const)), aborted]);
-			return !signal.aborted && answer && typeof answer === 'object' && answer.approved === true ? answer : { approved: false };
+			if (signal.aborted || !answer || typeof answer !== 'object' || answer.approved !== true) {
+				return { approved: false };
+			}
+			// 許可した窓を覚える（要求はこの窓へ届け、範囲 window はこの窓のスペースを指す）
+			const window = await this._cliPairingWindowOf(target);
+			return window ? { ...answer, window } : answer;
 		} finally {
 			signal.removeEventListener('abort', onAbort);
 		}
 	}
 
 	/**
+	 * 外の接続先の道具を 1 つ実行する。既定は断り、{@link PARADIS_CLI_CLIENT_TOOL_OPS} に載せた読むだけの道具だけを、
+	 * 許可した窓へ届ける（範囲は今はその窓のすべて）。
+	 */
+	private async _callCliClientTool(client: IParadisCliClientRecord, name: string): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
+		const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(name);
+		if (!entry) {
+			return { ok: false, reason: 'not-allowed', message: `Outside terminals cannot use ${name || 'that tool'} yet. Run it in a terminal inside Para Code.` };
+		}
+		if (!paradisCliClientTierAllows(client.scope.tier, entry.tier)) {
+			return { ok: false, reason: 'tier', message: `This terminal was allowed only to ${client.scope.tier === 'read' ? 'read' : 'act'}, so it cannot use ${name}.` };
+		}
+		if (client.scope.spaces !== 'window') {
+			return { ok: false, reason: 'scope', message: 'This terminal was allowed for chosen spaces, which Para Code cannot apply yet. Run para auth login again.' };
+		}
+		if (!client.window) {
+			return { ok: false, reason: 'no-window', message: 'This terminal was connected before Para Code remembered which window it is for. Run para auth login again.' };
+		}
+		const target = await this._cliClientWindowCtx(client.window.id);
+		if (target === undefined) {
+			return { ok: false, reason: 'window-closed', message: `The Para Code window this terminal is allowed for ("${client.window.name}") is not open. Open it and run the command again.` };
+		}
+		try {
+			const result = await raceTimeout(
+				// 窓の側でも、許可したワークスペースかを照らす（窓を見つけてから送るまでに、同じ窓が別のフォルダを開き直したとき）
+				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, { op: entry.op }, client.window.id]),
+				15_000,
+			);
+			if (!result || result.ok !== true) {
+				return { ok: false, reason: 'window-failed', message: result?.error ?? 'Para Code did not answer in time. Run the command again.' };
+			}
+			return { ok: true, data: result.data };
+		} catch {
+			return { ok: false, reason: 'window-failed', message: 'Para Code could not reach the window. Run the command again in a few seconds.' };
+		}
+	}
+
+	/** そのワークスペースの窓（ペアリングのチャネルに答える窓だけ）。無ければ undefined。 */
+	private async _cliClientWindowCtx(workspaceId: string): Promise<string | undefined> {
+		const contexts = [...new Set(this.ipcServer.connections.map(connection => connection.ctx))].filter(ctx => this._knownRendererContexts.has(ctx));
+		const windows = await Promise.all(contexts.map(async ctx => ({ ctx, window: await this._cliPairingWindowOf(ctx) })));
+		const matches = windows.filter(entry => entry.window?.id === workspaceId);
+		// 同じワークスペースの窓が 2 つあると、どちらへ送るか決められないので送らない
+		return matches.length === 1 ? matches[0].ctx : undefined;
+	}
+
+	/** その窓のワークスペース（ペアリングのチャネルの Workspace）。答えなければ undefined。 */
+	private async _cliPairingWindowOf(ctx: string): Promise<IParadisCliClientWindow | undefined> {
+		try {
+			const window = await raceTimeout(this.ipcServer.getChannel(PARADIS_CLI_PAIRING_CHANNEL, connection => connection.ctx === ctx).call<IParadisCliClientWindow>(ParadisCliPairingMethod.Workspace), 2000);
+			return window && typeof window.id === 'string' && window.id.length > 0 && window.id.length <= 200 && typeof window.name === 'string' ? { id: window.id, name: window.name.slice(0, 200) } : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
 	 * 接続を持つプロセスが、手元のどれかのペインのシェル（構造化した子を含む）の子孫だと分かったか。確かめられなかった
-	 * ときは undefined（呼ぶ側が扱いを決める。今の入口は自分の登録を返すだけなので通し、登録の確認ではエージェント扱いにする）。
+	 * ときは undefined（呼ぶ側が扱いを決める。今の入口は読むだけの道具しか開いていないので通し、登録の確認ではエージェント扱いにする。
+	 * 操作の道具を開くときは、確かめられない要求を断る）。
 	 */
 	private async _isCallerInsideAnyPane(socket: Socket): Promise<boolean | undefined> {
 		const port = this._port;

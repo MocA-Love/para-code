@@ -125,6 +125,7 @@ export class ParadisCliPairing {
 				expiresAt: decidedAt + days * DAY_MS,
 				maxExpiresAt: decidedAt + (person ? PERSON_MAX_DAYS * DAY_MS : days * DAY_MS),
 				...(person ? { slidingMs: PERSON_SLIDING_MS } : {}),
+				...(answer.window !== undefined ? { window: { id: answer.window.id.slice(0, 200), name: answer.window.name.slice(0, 200) } } : {}),
 			};
 			if (!await this.host.add(record)) {
 				return { approved: false, reason: 'not-written' };

@@ -48,6 +48,15 @@ import { StringSHA1 } from '../../../../base/common/hash.js';
 export const PARADIS_AGENT_IDE_CHANNEL = 'paradisAgentIde';
 /** {@link PARADIS_AGENT_IDE_CHANNEL} の呼び出しメソッド名。引数は `[呼び出し元のペイントークン, 要求]`。 */
 export const PARADIS_AGENT_IDE_METHOD = 'run';
+/**
+ * Para Code の外の接続先（`para auth login` で登録した端末）の読み取りを、窓で行うメソッド。引数は `[接続先の ID, 要求]`。
+ * 受けるのは読むだけの要求（{@link PARADIS_AGENT_IDE_CLIENT_OPS}）だけで、範囲はその窓のすべて（接続先の範囲 `window`）。
+ */
+export const PARADIS_AGENT_IDE_CLIENT_METHOD = 'runForClient';
+/** 外の接続先に許す窓の要求。 */
+export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlySet<string> = new Set(['listSpaces', 'listTerminals']);
+/** 外の接続先を、窓の処理の中で呼び出し元として表す印（ペインのトークンとは重ならない）。 */
+export const PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX = 'cli-client:';
 
 /** スキルファイルの設置を受け持つ shared process のチャネル名。 */
 export const PARADIS_AGENT_IDE_SKILLS_CHANNEL = 'paradisAgentIdeSkills';

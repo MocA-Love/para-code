@@ -18,7 +18,7 @@ import { createHash, createPublicKey, KeyObject, verify as verifySignature } fro
 import { promises as fs } from 'fs';
 import { dirname, join } from '../../../../base/common/path.js';
 import {
-	IParadisCliClientAuthorization, IParadisCliClientRecord, ParadisCliClientKind, PARADIS_CLI_CLIENT_CLOCK_SKEW_MS,
+	IParadisCliClientAuthorization, IParadisCliClientRecord, IParadisCliClientWindow, ParadisCliClientKind, PARADIS_CLI_CLIENT_CLOCK_SKEW_MS,
 	PARADIS_CLI_CLIENT_NONCE_TTL_MS, paradisCliClientSigningInput, paradisIsCliClientId, paradisParseCliClientScope,
 } from '../common/paradisCliClientProtocol.js';
 
@@ -150,7 +150,13 @@ export function paradisParseCliClientRecord(value: unknown): IParadisCliClientRe
 		maxExpiresAt: record.maxExpiresAt,
 		...(record.slidingMs !== undefined ? { slidingMs: record.slidingMs } : {}),
 		...(record.lastUsedAt !== undefined ? { lastUsedAt: record.lastUsedAt } : {}),
+		...(paradisIsCliClientWindow(record.window) ? { window: { id: record.window.id, name: record.window.name } } : {}),
 	};
+}
+
+function paradisIsCliClientWindow(value: unknown): value is IParadisCliClientWindow {
+	const window = value as IParadisCliClientWindow | undefined;
+	return !!window && typeof window === 'object' && typeof window.id === 'string' && window.id.length > 0 && window.id.length <= 200 && typeof window.name === 'string' && window.name.length <= 200;
 }
 
 /** Ed25519 の公開鍵（SPKI の DER を base64url）を読む。Ed25519 でなければ undefined。 */

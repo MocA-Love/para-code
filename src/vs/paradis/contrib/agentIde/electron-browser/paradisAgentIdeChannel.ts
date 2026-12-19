@@ -21,6 +21,7 @@
 // 設定（送信・作成の可否）は shared process でも見ているが、ここでも見る（どちらか片方の
 // 取りこぼしで送らないように）。
 
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { disposableTimeout, Sequencer } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
@@ -95,6 +96,9 @@ import {
 	paradisAgentIdeUntrustedTitle,
 	paradisAgentIdeWorktreeLocationRefusal,
 	paradisAgentIdeTerminalId,
+	PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX,
+	PARADIS_AGENT_IDE_CLIENT_METHOD,
+	PARADIS_AGENT_IDE_CLIENT_OPS,
 } from '../common/paradisAgentIde.js';
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
@@ -218,6 +222,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 
 	constructor(
 		@IParadisPaneTokenService private readonly paneTokenService: IParadisPaneTokenService,
+		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@ITerminalGroupService private readonly terminalGroupService: ITerminalGroupService,
 		@ITerminalEditorService private readonly terminalEditorService: ITerminalEditorService,
@@ -285,15 +290,28 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	}
 
 	async call<T>(_ctx: unknown, command: string, arg?: unknown): Promise<T> {
-		if (command !== PARADIS_AGENT_IDE_METHOD) {
+		if (command !== PARADIS_AGENT_IDE_METHOD && command !== PARADIS_AGENT_IDE_CLIENT_METHOD) {
 			throw new Error(`Method not found: ${command}`);
 		}
 		const args = Array.isArray(arg) ? arg : [];
-		const callerToken = typeof args[0] === 'string' ? args[0] : undefined;
+		const first = typeof args[0] === 'string' ? args[0] : undefined;
 		const request = args[1] as ParadisAgentIdeRequest | undefined;
-		if (!callerToken || !request || typeof request !== 'object' || typeof request.op !== 'string') {
+		if (!first || !request || typeof request !== 'object' || typeof request.op !== 'string') {
 			return fail('Malformed request.') as T;
 		}
+		// 外の接続先は、読むだけの要求だけを窓のすべての範囲で受ける。ペインの口からは接続先の印を名乗らせない
+		if (command === PARADIS_AGENT_IDE_CLIENT_METHOD && !PARADIS_AGENT_IDE_CLIENT_OPS.has(request.op)) {
+			return fail(`Outside terminals cannot run ${request.op} yet.`) as T;
+		}
+		// 外の接続先は、許可したワークスペースの窓でだけ受ける（3 つ目の引数。shared process が窓を選んでから届くまでの間に、
+		// 同じ窓が別のフォルダを開き直したときに読ませない）
+		if (command === PARADIS_AGENT_IDE_CLIENT_METHOD && args[2] !== this.workspaceContextService.getWorkspace().id) {
+			return fail('This window is no longer the one this terminal was allowed for. Run the command again.') as T;
+		}
+		if (command === PARADIS_AGENT_IDE_METHOD && first.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
+			return fail('Malformed request.') as T;
+		}
+		const callerToken = command === PARADIS_AGENT_IDE_CLIENT_METHOD ? `${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${first}` : first;
 		try {
 			return await this.run(callerToken, request) as T;
 		} catch (error) {
@@ -635,6 +653,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	/** 自分自身・自分が作ったもの・自分のスペースのもの（設定でウィンドウ全体）だけ読める。 */
 	private _checkReadable(callerToken: string, target: IResolvedTerminal): string | undefined {
 		if (target.token === callerToken) {
+			return undefined;
+		}
+		// 外の接続先は、登録で許した範囲（今は窓のすべて）を読める（call で読むだけの要求に限っている）
+		if (callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
 			return undefined;
 		}
 		const ledger = this._createdBy(callerToken);

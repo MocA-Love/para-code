@@ -321,6 +321,7 @@ function createFixture(): {
 }
 
 import { paradisCliClientSigningInput, paradisFormatCliClientAuthorization, PARADIS_CLI_CLIENT_WHOAMI_METHOD } from '../../common/paradisCliClientProtocol.js';
+import { PARADIS_CLI_CATALOG_METHOD } from '../../common/paradisCliCatalog.js';
 import { ParadisCliClients, paradisCliClientBodySha256 } from '../../node/paradisCliClients.js';
 
 suite('ParadisAgentBrowser authority integration', () => {
@@ -4467,7 +4468,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			unregisteredRefused: true,
 		});
 	});
-	test('an outside terminal is answered only after its signature checks out, is refused from inside a pane, and cannot call tools yet; every call is logged', async () => {
+	test('an outside terminal is answered only after its signature checks out, is refused from inside a pane, and cannot call tools outside its list; every call is logged', async () => {
 		const fixture = createFixture();
 		const now = Date.now();
 		const files = new Map<string, string>();
@@ -4523,7 +4524,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const log = (files.get('/userdata/logs/paradis-cli-access.jsonl') ?? '').trim().split('\n').map(line => (JSON.parse(line) as { method: string; result: string })).map(entry => `${entry.method}:${entry.result}`);
 		assert.deepStrictEqual({
 			whoami: { status: whoami.status, name: (JSON.parse(whoami.body) as { result?: { name?: string } }).result?.name },
-			tool: (JSON.parse(tool.body) as { error?: { code?: number } }).error?.code,
+			tool: (JSON.parse(tool.body) as { result?: { isError?: boolean } }).result?.isError,
 			tampered: [tampered.status, (JSON.parse(tampered.body) as { reason: string }).reason],
 			relayed: [relayed.status, (JSON.parse(relayed.body) as { reason: string }).reason],
 			fromPage: fromPage.status,
@@ -4532,13 +4533,100 @@ suite('ParadisAgentBrowser authority integration', () => {
 			log,
 		}, {
 			whoami: { status: 200, name: 'Warp' },
-			tool: -32601,
+			tool: true,
 			tampered: [401, 'bad-signature'],
 			relayed: [401, 'bad-signature'],
 			fromPage: 403,
 			fromPane: [403, 'from-pane'],
 			disabled: [403, 'disabled'],
-			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
+			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-allowed', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
+		});
+		fixture.service.dispose();
+	});
+	test('an outside terminal reads the spaces and terminals of the window it was allowed for, sees only those tools, and is refused when that window is closed or it has no window', async () => {
+		const fixture = createFixture();
+		const now = Date.now();
+		const files = new Map<string, string>();
+		const ledger = new ParadisCliClients('/userdata', {
+			now: Date.now,
+			readFile: async path => { const text = files.get(path); if (text === undefined) { throw new Error('ENOENT'); } return text; },
+			writeFileAtomic: async (path, data) => { files.set(path, data); },
+			appendFile: async (path, data) => { files.set(path, (files.get(path) ?? '') + data); },
+			fileSize: async path => files.get(path)?.length,
+			rename: async () => undefined,
+		});
+		const keys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>();
+		const register = async (id: string, window: { id: string; name: string } | undefined) => {
+			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+			keys.set(id, privateKey);
+			await ledger.add({
+				id, name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+				scope: { tier: 'read', spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
+				...(window ? { window } : {}),
+			});
+		};
+		await register('0123456789abcdef', { id: 'ws-b', name: 'mobile' });
+		await register('1123456789abcdef', undefined);
+		await register('2123456789abcdef', { id: 'ws-gone', name: 'old' });
+		Reflect.set(fixture.service, '_cliClients', ledger);
+		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
+		Reflect.set(fixture.service, '_cliExternalEnabled', () => true);
+		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => false);
+		Reflect.set(fixture.service, '_port', 47286);
+		// 窓 2 つ: window:1 はワークスペース ws-a、window:2 は ws-b
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
+			getChannel: (name: string, filter: (connection: { ctx: string }) => boolean) => {
+				const ctx = ['window:1', 'window:2'].find(candidate => filter({ ctx: candidate }))!;
+				return {
+					call: async (method: string, args: unknown) => {
+						if (name === 'paradisCliPairing') {
+							return { id: ctx === 'window:1' ? 'ws-a' : 'ws-b', name: ctx };
+						}
+						windowCalls.push(`${ctx}:${method}:${JSON.stringify(args)}`);
+						return { ok: true, data: { spaces: [{ space: 's1', name: 'mobile' }] } };
+					},
+				};
+			},
+		});
+		let nonce = 0;
+		const send = async (id: string, method: string, params?: object) => {
+			const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) });
+			const timestamp = Date.now();
+			const nonceText = (++nonce).toString(16).padStart(16, '0');
+			const signature = sign(null, Buffer.from(paradisCliClientSigningInput(id, timestamp, nonceText, 'POST', '127.0.0.1:47286', '/', paradisCliClientBodySha256(body))), keys.get(id)!).toString('base64url');
+			const request = new TestRequest('POST', '/', body);
+			request.headers.host = '127.0.0.1:47286';
+			request.headers.authorization = paradisFormatCliClientAuthorization({ id, timestamp, nonce: nonceText, signature });
+			Reflect.set(fixture.service, '_readBodyBytes', async () => Buffer.from(body));
+			const response = new TestResponse();
+			await Reflect.get(fixture.service, '_handleRequest').call(fixture.service, request, response);
+			return JSON.parse(response.body) as { result?: { tools?: { name: string }[]; isError?: boolean; content?: { text: string }[]; commands?: { tool: string; group: string }[] } };
+		};
+		const tools = await send('0123456789abcdef', 'tools/list');
+		const catalog = await send('0123456789abcdef', PARADIS_CLI_CATALOG_METHOD);
+		const spaces = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces', arguments: {} });
+		const action = await send('0123456789abcdef', 'tools/call', { name: 'send_terminal_input', arguments: { terminal: 't', text: 'x' } });
+		const noWindow = await send('1123456789abcdef', 'tools/call', { name: 'list_spaces' });
+		const closed = await send('2123456789abcdef', 'tools/call', { name: 'list_terminals' });
+		assert.deepStrictEqual({
+			tools: tools.result?.tools?.map(tool => tool.name),
+			catalog: catalog.result?.commands?.map(command => `${command.group}:${command.tool}`),
+			spaces: JSON.parse(spaces.result?.content?.[0]?.text ?? '{}'),
+			windowCalls,
+			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use send_terminal_input')],
+			noWindow: [noWindow.result?.isError, noWindow.result?.content?.[0]?.text.includes('para auth login again')],
+			closed: [closed.result?.isError, closed.result?.content?.[0]?.text.includes('("old") is not open')],
+		}, {
+			tools: ['list_spaces', 'list_terminals'],
+			catalog: ['ide:list_spaces', 'terminal:list_terminals'],
+			spaces: { spaces: [{ space: 's1', name: 'mobile' }] },
+			windowCalls: ['window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b"]'],
+			action: [true, true],
+			noWindow: [true, true],
+			closed: [true, true],
 		});
 		fixture.service.dispose();
 	});
