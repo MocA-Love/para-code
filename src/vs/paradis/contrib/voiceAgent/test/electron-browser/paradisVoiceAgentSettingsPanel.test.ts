@@ -54,7 +54,7 @@ function fakeKeys(present: readonly ParadisVoiceAgentKeyProvider[], verdicts: Pa
 		whenLoaded: async () => { },
 		hasKey: provider => present.includes(provider),
 		getVerdict: provider => verdicts[provider],
-		canPersist: () => true,
+		isSessionOnly: () => false,
 		checkKey: async (_provider: ParadisVoiceAgentKeyProvider, _token: CancellationToken) => undefined,
 	});
 }

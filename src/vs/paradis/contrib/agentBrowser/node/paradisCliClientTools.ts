@@ -15,11 +15,13 @@ import { IParadisCliClientRecord, ParadisCliClientTier } from '../common/paradis
 import { ParadisCliGroup } from '../common/paradisCliCatalog.js';
 import { IParadisMcpToolDefinition } from '../common/paradisMcpToolProvider.js';
 import { PARADIS_AGENT_IDE_TOOLS } from '../../agentIde/common/paradisAgentIde.js';
+import { PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
 
 /** 外の接続先に開く道具: 窓へ送る要求、CLI の分野、要る段。 */
 export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: string; readonly group: ParadisCliGroup; readonly tier: ParadisCliClientTier }> = new Map([
 	['list_spaces', { op: 'listSpaces', group: 'ide', tier: 'read' }],
 	['list_terminals', { op: 'listTerminals', group: 'terminal', tier: 'read' }],
+	['read_terminal', { op: 'readTerminal', group: 'terminal', tier: 'read' }],
 	['create_space', { op: 'createSpace', group: 'ide', tier: 'act' }],
 	['remove_space', { op: 'removeSpace', group: 'ide', tier: 'act' }],
 	['launch_agent', { op: 'launchAgent', group: 'ide', tier: 'delegate' }],
@@ -53,4 +55,29 @@ function clientNote(name: string, tier: ParadisCliClientTier): string {
 		default:
 			return '';
 	}
+}
+
+/**
+ * 組み込みの呼び元（声など）に開く道具と段（agentBrowser/common/paradisBuiltinCaller.ts）。外の接続先の道具とは別に明示する（外の CLI に
+ * 足した道具が黙って開かないように）。取り返せない削除は `delete` の段（窓の確認を通す）。#1421 の段の表が入ったら、そちらに寄せる。
+ */
+export const PARADIS_BUILTIN_CALLER_TOOLS: ReadonlyMap<string, { readonly op: string; readonly tier: ParadisBuiltinCallerTier }> = new Map<string, { readonly op: string; readonly tier: ParadisBuiltinCallerTier }>([
+	['list_spaces', { op: 'listSpaces', tier: 'read' }],
+	['list_terminals', { op: 'listTerminals', tier: 'read' }],
+	['read_terminal', { op: 'readTerminal', tier: 'read' }],
+	['create_space', { op: 'createSpace', tier: 'act' }],
+	['remove_space', { op: 'removeSpace', tier: 'delete' }],
+	['launch_agent', { op: 'launchAgent', tier: 'delegate' }],
+]);
+
+/** その組み込みの呼び元に見せる道具（段の上限に収まるもの）。 */
+export function paradisBuiltinCallerTools(callerId: string): readonly IParadisMcpToolDefinition[] {
+	const caller = PARADIS_BUILTIN_CALLERS.get(callerId);
+	if (!caller) {
+		return [];
+	}
+	return PARADIS_AGENT_IDE_TOOLS.filter(tool => {
+		const entry = PARADIS_BUILTIN_CALLER_TOOLS.get(tool.name);
+		return entry !== undefined && paradisBuiltinCallerTierAllows(caller.maxTier, entry.tier);
+	});
 }

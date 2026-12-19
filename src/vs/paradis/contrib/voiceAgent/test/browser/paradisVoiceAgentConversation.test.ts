@@ -1,0 +1,105 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+import assert from 'assert';
+import { bufferToStream, VSBuffer } from '../../../../../base/common/buffer.js';
+import { CancellationToken } from '../../../../../base/common/cancellation.js';
+import { Event } from '../../../../../base/common/event.js';
+import { IRequestContext, IRequestOptions } from '../../../../../base/parts/request/common/request.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { AuthInfo, Credentials, IRequestService } from '../../../../../platform/request/common/request.js';
+import { InMemoryStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
+import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
+import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
+import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
+
+/** 決めた応答を返し、届いた要求のヘッダーの名前を覚える。 */
+class ScriptedRequestService implements IRequestService {
+	declare readonly _serviceBrand: undefined;
+	readonly onDidCompleteRequest = Event.None;
+	readonly headerNames: string[][] = [];
+	constructor(private readonly reply: { readonly status: number; readonly body: string }) { }
+	async request(options: IRequestOptions, _token: CancellationToken): Promise<IRequestContext> {
+		this.headerNames.push(Object.keys(options.headers ?? {}).sort());
+		return { res: { headers: {}, statusCode: this.reply.status }, stream: bufferToStream(VSBuffer.fromString(this.reply.body)) };
+	}
+	async resolveProxy(_url: string): Promise<string | undefined> { return undefined; }
+	async lookupAuthorization(_authInfo: AuthInfo): Promise<Credentials | undefined> { return undefined; }
+	async lookupKerberosAuthorization(_url: string): Promise<string | undefined> { return undefined; }
+	async loadCertificates(): Promise<string[]> { return []; }
+}
+
+function keys(present: readonly ParadisVoiceAgentKeyProvider[], invalid: ParadisVoiceAgentKeyProvider[] = []): IParadisVoiceAgentKeysService {
+	return upcastPartial<IParadisVoiceAgentKeysService>({
+		useKey: async <T>(provider: ParadisVoiceAgentKeyProvider, use: (key: string) => Promise<T>) => present.includes(provider) ? use('fake-key') : undefined,
+		markInvalid: provider => { invalid.push(provider); },
+	});
+}
+
+const HAIKU_REPLY = JSON.stringify({ content: [{ type: 'text', text: '2 つ止まっています。' }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 } });
+
+suite('ParadisVoiceAgentConversation', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	function create(settings: Record<string, unknown>, reply: { readonly status: number; readonly body: string }, keyService: IParadisVoiceAgentKeysService) {
+		const storage = store.add(new InMemoryStorageService());
+		const requests = new ScriptedRequestService(reply);
+		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), new TestConfigurationService(settings), requests, storage, keyService));
+		return { conversation, storage, requests };
+	}
+
+	test('answers with the text LLM, prices the reply and adds it to the monthly usage', async () => {
+		const { conversation, storage, requests } = create({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }, { status: 200, body: HAIKU_REPLY }, keys(['anthropic']));
+		await conversation.send('  今どれが止まってる？ ');
+		assert.deepStrictEqual({
+			entries: conversation.entries.map(entry => [entry.role, entry.text, entry.costUsd ?? null, entry.model ?? null]),
+			problem: conversation.problem,
+			state: conversation.state,
+			cost: conversation.costUsd,
+			stored: storage.get('paradis.voiceAgent.monthlyUsage', StorageScope.APPLICATION),
+			headers: requests.headerNames,
+		}, {
+			entries: [['user', '今どれが止まってる？', null, null], ['assistant', '2 つ止まっています。', 0.00015, 'claude-haiku-5-5']],
+			problem: undefined,
+			state: 'idle',
+			cost: 0.00015,
+			stored: JSON.stringify({ month: '2026-12', usd: 0.00015 }),
+			headers: [['anthropic-dangerous-direct-browser-access', 'anthropic-version', 'content-type', 'x-api-key']],
+		});
+	});
+
+	test('says why it could not answer: no key, a refused key, the budget, Gemini Live', async () => {
+		const invalid: ParadisVoiceAgentKeyProvider[] = [];
+		const noKey = create({}, { status: 200, body: HAIKU_REPLY }, keys([]));
+		await noKey.conversation.send('a');
+		const badKey = create({ 'paradis.voiceAgent.llm.provider': 'gemini' }, { status: 400, body: '{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}' }, keys(['gemini'], invalid));
+		await badKey.conversation.send('a');
+		const over = create({ 'paradis.voiceAgent.monthlyBudgetUsd': 5 }, { status: 200, body: HAIKU_REPLY }, keys(['anthropic']));
+		over.storage.store('paradis.voiceAgent.monthlyUsage', JSON.stringify({ month: '2026-12', usd: 5 }), StorageScope.APPLICATION, 0);
+		await over.conversation.send('a');
+		const live = create({ 'paradis.voiceAgent.listening': 'live' }, { status: 200, body: HAIKU_REPLY }, keys(['gemini']));
+		await live.conversation.send('a');
+		assert.deepStrictEqual({
+			problems: [noKey.conversation.problem, badKey.conversation.problem, over.conversation.problem, live.conversation.problem],
+			requests: [noKey.requests.headerNames.length, badKey.requests.headerNames.length, over.requests.headerNames.length, live.requests.headerNames.length],
+			invalid,
+		}, {
+			problems: [
+				{ kind: 'noKey', provider: 'anthropic' },
+				{ kind: 'failure', provider: 'gemini', failure: 'invalidKey' },
+				{ kind: 'overBudget', budget: 5 },
+				{ kind: 'liveNotYet' },
+			],
+			requests: [0, 1, 0, 0],
+			invalid: ['gemini'],
+		});
+	});
+});

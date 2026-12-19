@@ -29,8 +29,9 @@ import { IParadisCliClientAuthorization, IParadisCliClientRecord, IParadisCliCli
 import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.js';
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
-import { PARADIS_CLI_CLIENT_TOOL_OPS, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
-import { PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
+import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
+import { IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
+import { PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -610,7 +611,11 @@ const EMBEDDED_DEVTOOLS_WS_ID = 'paradis-embedded';
 const LIVE_TAB_INFO_TIMEOUT_MS = 3_000;
 const CDP_LIMITATIONS_NOTE = 'One gateway connection exposes one page: httpBase shows the page shared with this terminal pane, and tabWebSocketDebuggerUrl (present when a tab is resolved) shows only that tab. A browser-level connection also sees the pages that page opened with a target=_blank link or window.open. new_page (Target.createTarget) and close_page (Target.closeTarget) are not supported - use the open_browser_tab / close_browser_tab tools of this server and the tab_id argument of the browser tools instead (you can only close tabs you opened). list_pages / select_page see only that page and the pages it opened with a target=_blank link or window.open; list_browser_tabs shows every tab you can use, including tabs your tabs opened (openedFrom), which you can pass as tab_id. Browser.setDownloadBehavior on the browser root is answered but not applied: downloads keep going to the Para Code download folder (download_by_click, read_download), so a Playwright client gets no download events. resize_page is not supported because the embedded browser is laid out by the workbench - use the set_viewport tool (or the emulate tool) instead. Clearing cookies/storage/cache over CDP is blocked because the browser partition is shared across Para Code.';
 
+/** 組み込みの呼び元から、同時に窓へ送る要求の上限。 */
+const PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX = 4;
+
 /** DevTools proxyのtoken別generationと、最終retireを待つactive operationを調停する。 */
+
 export class ParadisDevtoolsGenerationCoordinator {
 
 	private readonly _generations = new Map<string, number>();
@@ -952,6 +957,10 @@ export class ParadisAgentBrowserService extends Disposable {
 	private _cliClientRequestsInFlight = 0;
 	/** 設定 `paradis.cliExternal.enabled`（外の接続先を受けるか）。 */
 	private readonly _cliExternalEnabled: () => boolean;
+	/** 組み込みの呼び元の、窓へ送っている要求の数（{@link PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX} まで）。 */
+	private _builtinCallsInFlight = 0;
+	/** 設定 `paradis.agentIde.elevateWithTouchId`（人だけの操作に Touch ID を重ねる）。 */
+	private readonly _elevateWithTouchId: () => boolean;
 	/** 外の接続先の登録の受付（paradisCliPairing.ts）。 */
 	private readonly _cliPairing: ParadisCliPairing;
 	/** トークンごとの、最後に接続元を確かめられなかった理由（断る文を選ぶため。256 件で空にする）。 */
@@ -1154,6 +1163,21 @@ export class ParadisAgentBrowserService extends Disposable {
 		super();
 		this._cliClients = new ParadisCliClients(this._userDataPath, undefined, error => this._runNonThrowingDiagnostic(() => this.logService.warn('[ParadisAgentBrowser] CLI client ledger error', error)));
 		this._cliExternalEnabled = () => configurationService?.getValue(PARADIS_CLI_EXTERNAL_ENABLED_SETTING) === true;
+		this._elevateWithTouchId = () => configurationService?.getValue(PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING) === true;
+		// 組み込みの呼び元（声など）が外の CLI と同じ経路で道具を呼ぶ口。呼び元の窓は、呼んできた接続の ctx で決める
+		this.ipcServer.registerChannel(PARADIS_BUILTIN_CALLER_CHANNEL, {
+			listen: <T>(_ctx: string, event: string): Event<T> => { throw new Error(`Event not found: ${event}`); },
+			call: async <T>(ctx: string, command: string, arg?: unknown): Promise<T> => {
+				if (command === ParadisBuiltinCallerMethod.ListTools) {
+					const listed: unknown = { tools: paradisBuiltinCallerTools(typeof arg === 'string' ? arg : '') };
+					return listed as T;
+				}
+				if (command === ParadisBuiltinCallerMethod.CallTool) {
+					return await this._callBuiltinTool(ctx, arg) as T;
+				}
+				throw new Error(`Method not found: ${command}`);
+			},
+		});
 		this._cliPairing = new ParadisCliPairing({
 			now: Date.now,
 			random: paradisCliPairingRandom,
@@ -4476,7 +4500,8 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (!paradisCliClientTierAllows(client.scope.tier, entry.tier)) {
 			return { ok: false, reason: 'tier', message: `This terminal was allowed only to ${client.scope.tier === 'read' ? 'read' : 'act'}, so it cannot use ${name}.` };
 		}
-		if (entry.tier !== 'read' && !callerVerified) {
+		// 画面を返す道具は、一覧と違って中身を読めるので、ペインの外と確かめられた要求だけに通す
+		if ((entry.tier !== 'read' || name === 'read_terminal') && !callerVerified) {
 			return { ok: false, reason: 'caller-unverified', message: `Para Code could not confirm that this request comes from outside its own terminals, so it does not run ${name} for it. Run the command again; if it keeps failing, run it in a terminal inside Para Code.` };
 		}
 		if (entry.tier !== 'read' && !this._cliExternalEnabled()) {
@@ -4513,6 +4538,73 @@ export class ParadisAgentBrowserService extends Disposable {
 			return { ok: true, data: result.data };
 		} catch {
 			return { ok: false, reason: 'window-failed', message: 'Para Code could not reach the window. Run the command again in a few seconds.' };
+		}
+	}
+
+	/**
+	 * 組み込みの呼び元の道具の呼び出し（{@link PARADIS_BUILTIN_CALLER_CHANNEL}）。呼び元の一覧・段の上限・許可リストを
+	 * 確かめ、段と人の印で確かめ方を決めてから、呼んできた窓へ外の接続先と同じ口（runForClient）で届ける。
+	 */
+	private async _callBuiltinTool(ctx: string, arg: unknown): Promise<unknown> {
+		const error = (text: string) => ({ isError: true, content: [{ type: 'text', text }] });
+		const request = (arg && typeof arg === 'object' ? arg : {}) as Partial<IParadisBuiltinCallRequest>;
+		const caller = typeof request.caller === 'string' ? PARADIS_BUILTIN_CALLERS.get(request.caller) : undefined;
+		if (!caller || typeof request.name !== 'string') {
+			return error('Unknown built-in caller or tool.');
+		}
+		// 呼んできたのが今つながっている窓か（renderer が名乗った値は使わない）
+		if (!this._knownRendererContexts.has(ctx)) {
+			return error('Para Code could not tell which window made this request.');
+		}
+		const tool = PARADIS_BUILTIN_CALLER_TOOLS.get(request.name);
+		if (!tool) {
+			return error(`The ${caller.label} cannot use ${request.name} yet.`);
+		}
+		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tool.tier)) {
+			return error(`The ${caller.label} is not allowed to use ${request.name}.`);
+		}
+		const parsed = paradisParseAgentIdeCall(request.name, request.arguments);
+		if (parsed.kind !== 'window' || parsed.request.op !== tool.op) {
+			return error(parsed.kind === 'error' ? parsed.error : `Para Code could not read the arguments of ${request.name}.`);
+		}
+		// create_space でエージェントを起こすときは「エージェントに頼む」の段として扱う
+		const tier: ParadisBuiltinCallerTier = parsed.request.op === 'createSpace' && (parsed.request.agent !== undefined || parsed.request.prompt !== undefined) ? 'delegate' : tool.tier;
+		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tier)) {
+			return error(`The ${caller.label} is not allowed to use ${request.name} this way.`);
+		}
+		const confirmation = paradisBuiltinCallerConfirmation(tier, request.humanPressed === true, this._elevateWithTouchId());
+		if (confirmation === 'refuse') {
+			return error(`${request.name} needs the user to confirm it (hold the talk key and say allow, or press the button).`);
+		}
+		if (this._builtinCallsInFlight >= PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX) {
+			return error('Para Code is busy with other requests from this caller. Try again in a few seconds.');
+		}
+		// 数は確かめた直後に足す（窓を引く待ちの間に、同時の要求が上限を越えて通らないように）
+		this._builtinCallsInFlight++;
+		try {
+			const window = await this._cliPairingWindowOf(ctx);
+			if (!window) {
+				return error('Para Code could not reach the window of this request.');
+			}
+			const result = await raceTimeout(
+				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === ctx).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [
+					`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}${caller.id}`, parsed.request, window.id,
+					// 窓の段の比べ直しは外の接続先の 3 段で行う（削除は窓が必ず確認を出すので act で足りる。human の道具は、まだ窓に開いていない）
+					tier === 'read' ? 'read' : tier === 'delegate' || tier === 'human' ? 'delegate' : 'act',
+					caller.label,
+					{ humanPressed: request.humanPressed === true, requireTouchId: confirmation === 'touchId' },
+				]),
+				tool.tier === 'read' ? 15_000 : 180_000,
+			);
+			if (!result || result.ok !== true) {
+				return error(result?.error ?? 'Para Code did not answer in time.');
+			}
+			return { content: [{ type: 'text', text: JSON.stringify(result.data, null, 2) }] };
+		} catch (err) {
+			this.logService.warn(`[ParadisBuiltinCaller] ${request.name} failed`, err);
+			return error('Para Code could not reach the window.');
+		} finally {
+			this._builtinCallsInFlight--;
 		}
 	}
 

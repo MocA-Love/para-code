@@ -319,23 +319,29 @@ suite('ParadisAgentIdeChannel', () => {
 		);
 	});
 
-	test('an outside terminal reads every terminal of its own window through runForClient only, and cannot read terminals or pose as a client through run', async () => {
+	test('an outside terminal lists and reads every terminal of its own window through runForClient only, cannot run other reads, and cannot pose as a client through run', async () => {
 		const narrow = setup();
 		const call = (method: string, args: unknown[]) => narrow.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, method, args);
 		const listed = await call('runForClient', ['0123456789abcdef', { op: 'listTerminals' }, 'workspace-1']);
 		const otherWorkspace = await call('runForClient', ['0123456789abcdef', { op: 'listTerminals' }, 'workspace-2']);
 		const readOp = await call('runForClient', ['0123456789abcdef', { op: 'readTerminal', terminal: id(narrow.otherSpace), scrollbackLines: 0 }, 'workspace-1']);
+		const probeOp = await call('runForClient', ['0123456789abcdef', { op: 'probeTerminal', terminal: id(narrow.otherSpace) }, 'workspace-1']);
+		const unknownTerminal = await call('runForClient', ['0123456789abcdef', { op: 'readTerminal', terminal: 't_000000000000', scrollbackLines: 0 }, 'workspace-1']);
 		const posing = await call('run', ['cli-client:0123456789abcdef', { op: 'listTerminals' }]);
 		const rows = listed.ok ? (listed.data as { terminals: { space: string; can_send: boolean }[] }).terminals : [];
 		assert.deepStrictEqual({
 			listed: [listed.ok, rows.length, rows.some(row => row.space !== REPOSITORY.id), rows.every(row => !row.can_send)],
 			otherWorkspace: otherWorkspace.ok,
-			readOp: [readOp.ok, readOp.error?.startsWith('Outside terminals cannot run readTerminal')],
+			readOp: [readOp.ok, (readOp.data as { id?: string } | undefined)?.id === id(narrow.otherSpace)],
+			probeOp: [probeOp.ok, probeOp.error?.startsWith('Outside terminals cannot run probeTerminal')],
+			unknownTerminal: unknownTerminal.ok,
 			posing: posing.ok,
 		}, {
 			listed: [true, 3, true, true],
 			otherWorkspace: false,
-			readOp: [false, true],
+			readOp: [true, true],
+			probeOp: [false, true],
+			unknownTerminal: false,
 			posing: false,
 		});
 	});
@@ -370,7 +376,7 @@ suite('ParadisAgentIdeChannel', () => {
 			noRepository: [false, true],
 			created: NEW_WORKTREE_KEY,
 			notifiedByName: true,
-			readOther: false,
+			readOther: true,
 			forced: [false, true],
 			others: false,
 			removed: true,
@@ -409,6 +415,38 @@ suite('ParadisAgentIdeChannel', () => {
 			touchIdAsked: 2,
 			denied: [false, true, 3],
 			noTouchId: [false, true],
+		});
+	});
+
+	test('a built-in caller asks for Touch ID only when the shared process says so, always asks the user to remove a space, and is named with the voice mark', async () => {
+		const env = setup({ touchId: 'failed' });
+		const call = (request: object, tier: string, options: object, id = 'builtin-voice') => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', [id, request, 'workspace-1', tier, 'Voice Agent', options]);
+		const unknown = await call({ op: 'listSpaces' }, 'read', {}, 'builtin-other');
+		const denied = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'delegate', { humanPressed: false, requireTouchId: true });
+		const pressed = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'delegate', { humanPressed: true, requireTouchId: false });
+		const actWithAgent = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude' }, 'act', { humanPressed: true, requireTouchId: false });
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id }, 'act', { humanPressed: true, requireTouchId: false });
+		const commandsBefore = env.commands.length;
+		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY }, 'act', { humanPressed: false, requireTouchId: false });
+		const messages = env.notifications.map(notification => String(notification.message));
+		assert.deepStrictEqual({
+			unknown: unknown.error,
+			denied: [denied.ok, denied.error?.startsWith('The user did not confirm'), env.touchIdReasons.length],
+			pressed: pressed.ok,
+			actWithAgent: actWithAgent.error,
+			created: created.ok,
+			launchNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）が') && message.includes('を起動しました（')),
+			createNamed: messages.some(message => message.startsWith('音声エージェント（声で確かめた）がスペース')),
+			removed: [removed.ok, (removed.data as { requested?: boolean } | undefined)?.requested === true, env.commands.slice(commandsBefore).map(command => (command[2] as { requestedByAgent?: string } | undefined)?.requestedByAgent)],
+		}, {
+			unknown: 'Unknown built-in caller.',
+			denied: [false, true, 1],
+			pressed: true,
+			actWithAgent: 'This caller is not allowed to start agents. Create the space without agent and prompt.',
+			created: true,
+			launchNamed: true,
+			createNamed: true,
+			removed: [true, true, ['音声エージェント']],
 		});
 	});
 

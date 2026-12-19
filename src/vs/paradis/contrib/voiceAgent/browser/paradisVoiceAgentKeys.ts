@@ -32,8 +32,11 @@ import {
 /** 確かめるときの待ち時間の上限。 */
 const CHECK_TIMEOUT_MS = 15_000;
 
-/** キーを保存できなかった理由。 */
-export type ParadisVoiceAgentKeySaveError = 'malformed' | 'notPersisted';
+/**
+ * キーを保存できなかった理由。`plaintextOnDisk` は、暗号化しないままディスクに残ってしまうので保存しなかった
+ * （キーチェーンが使えない環境の ElevenLabs のキー。通知の設定はそのとき JSON に残すため）。
+ */
+export type ParadisVoiceAgentKeySaveError = 'malformed' | 'plaintextOnDisk';
 
 export interface IParadisVoiceAgentKeysService {
 	readonly _serviceBrand: undefined;
@@ -45,15 +48,22 @@ export interface IParadisVoiceAgentKeysService {
 	/** 最後に確かめた結果（今のキーについて。キーを変えると消える）。 */
 	getVerdict(provider: ParadisVoiceAgentKeyProvider): ParadisVoiceAgentKeyVerdict | undefined;
 	/**
-	 * secret storage が暗号化して保存できるか。できない環境（暗号化の仕組みが無い）では、キーを保存しない
-	 * （平文で残さないため）。ElevenLabs は通知の設定の扱いに従う。
+	 * キーチェーンが使えず、secret storage がメモリに置くだけか（この起動の間だけ覚える。ディスクには残らない）。
+	 * 読み込みの前は false。
 	 */
-	canPersist(): boolean;
-	/** キーを保存する。整えた後に空・不正な文字のときと、保存できない環境では保存せずに理由を返す。 */
+	isSessionOnly(): boolean;
+	/** キーを保存する。整えた後に空・不正な文字のときと、暗号化しないままディスクに残ってしまうときは保存せずに理由を返す。 */
 	setKey(provider: ParadisVoiceAgentKeyProvider, value: string): Promise<ParadisVoiceAgentKeySaveError | undefined>;
 	deleteKey(provider: ParadisVoiceAgentKeyProvider): Promise<void>;
 	/** 料金の掛からない一覧の API を 1 回読んで、キーが通るかを確かめる。キーが無ければ undefined。 */
 	checkKey(provider: ParadisVoiceAgentKeyProvider, token: CancellationToken): Promise<ParadisVoiceAgentKeyVerdict | undefined>;
+	/**
+	 * キーを使って会社の API を呼ぶ。キーは `use` の中でだけ渡し、ほかへ持ち出さない（記録・例外の文に載せない）。
+	 * キーが無ければ `use` を呼ばずに undefined。
+	 */
+	useKey<T>(provider: ParadisVoiceAgentKeyProvider, use: (key: string) => Promise<T>): Promise<T | undefined>;
+	/** 会社の API がキーを断った（401 など）と分かったとき。確かめた結果を「通らない」にする。 */
+	markInvalid(provider: ParadisVoiceAgentKeyProvider): void;
 }
 
 export const IParadisVoiceAgentKeysService = createDecorator<IParadisVoiceAgentKeysService>('paradisVoiceAgentKeysService');
@@ -100,8 +110,8 @@ export class ParadisVoiceAgentKeysService extends Disposable implements IParadis
 		return this.verdicts.get(provider);
 	}
 
-	canPersist(): boolean {
-		return this.secretStorageService.type === 'persisted';
+	isSessionOnly(): boolean {
+		return this.secretStorageService.type === 'in-memory';
 	}
 
 	async setKey(provider: ParadisVoiceAgentKeyProvider, value: string): Promise<ParadisVoiceAgentKeySaveError | undefined> {
@@ -111,11 +121,13 @@ export class ParadisVoiceAgentKeysService extends Disposable implements IParadis
 		}
 		if (provider === 'elevenlabs') {
 			await this.notificationsSettings.whenApiKeysLoaded();
+			// 通知の設定は、キーチェーンが使えないとキーを JSON（ディスク）に残す。暗号化しないまま残すことになるので断る
+			if (this.secretStorageService.type !== 'persisted') {
+				return 'plaintextOnDisk';
+			}
 			this.notificationsSettings.setAivisSettings({ elevenLabsApiKey: key });
 		} else {
-			if (!this.canPersist()) {
-				return 'notPersisted';
-			}
+			// secret storage はキーチェーンが使えないときメモリにだけ置く（ディスクに平文で残さない）ので、そのまま保存する
 			await this.secretStorageService.set(PARADIS_VOICE_AGENT_KEY_SECRETS[provider], key);
 		}
 		this.verdicts.delete(provider);
@@ -160,6 +172,18 @@ export class ParadisVoiceAgentKeysService extends Disposable implements IParadis
 		this.verdicts.set(provider, verdict);
 		this._onDidChange.fire(provider);
 		return verdict;
+	}
+
+	async useKey<T>(provider: ParadisVoiceAgentKeyProvider, use: (key: string) => Promise<T>): Promise<T | undefined> {
+		const key = await this.readKey(provider);
+		return key ? use(key) : undefined;
+	}
+
+	markInvalid(provider: ParadisVoiceAgentKeyProvider): void {
+		if (this.present.has(provider) && this.verdicts.get(provider) !== 'invalid') {
+			this.verdicts.set(provider, 'invalid');
+			this._onDidChange.fire(provider);
+		}
 	}
 
 	private async loadAll(): Promise<void> {
