@@ -43,6 +43,8 @@ function toolLine(name: string, failed: boolean): string {
 		case 'list_spaces': return failed ? localize('paradis.voiceAgent.window.toolSpacesFailed', "スペースの一覧を読めませんでした") : localize('paradis.voiceAgent.window.toolSpaces', "スペースの一覧を読みました");
 		case 'list_terminals': return failed ? localize('paradis.voiceAgent.window.toolTerminalsFailed', "ターミナルの一覧を読めませんでした") : localize('paradis.voiceAgent.window.toolTerminals', "ターミナルの一覧を読みました");
 		case 'read_terminal': return failed ? localize('paradis.voiceAgent.window.toolReadFailed', "ターミナルの画面を読めませんでした") : localize('paradis.voiceAgent.window.toolRead', "ターミナルの画面を読みました");
+		case 'send_terminal_input': return failed ? localize('paradis.voiceAgent.window.toolSendFailed', "ターミナルへ送れませんでした") : localize('paradis.voiceAgent.window.toolSend', "ターミナルへ送りました");
+		case 'send_terminal_key': return failed ? localize('paradis.voiceAgent.window.toolKeyFailed', "キーを押せませんでした") : localize('paradis.voiceAgent.window.toolKey', "キーを押しました");
 		case 'watch_terminal': return failed ? localize('paradis.voiceAgent.window.toolWatchFailed', "見張りを足せませんでした") : localize('paradis.voiceAgent.window.toolWatch', "見張りを足しました（終わったら知らせます）");
 		case 'remind_me': return failed ? localize('paradis.voiceAgent.window.toolRemindFailed', "知らせる時刻を足せませんでした") : localize('paradis.voiceAgent.window.toolRemind', "知らせる時刻を足しました");
 		case 'list_watches': return failed ? localize('paradis.voiceAgent.window.toolListWatchesFailed', "見張りの一覧を読めませんでした") : localize('paradis.voiceAgent.window.toolListWatches', "見張りの一覧を読みました");

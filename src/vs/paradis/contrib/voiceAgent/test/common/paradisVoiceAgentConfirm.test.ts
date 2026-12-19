@@ -32,6 +32,21 @@ suite('Paradis voice agent: confirming actions', () => {
 		});
 	});
 
+	test('reads a terminal send back in full, with or without Enter, and names the key', () => {
+		const long = 'ログイン画面のテストが落ちているので、原因を調べて直してください。直したらテストを全部流して結果を教えてください。';
+		assert.deepStrictEqual([
+			paradisVoiceAgentToolConfirmation('send_terminal_input'),
+			paradisVoiceAgentRestate([{ id: '1', name: 'send_terminal_input', arguments: { terminal: 't_1', text: long, press_enter: true } }]),
+			paradisVoiceAgentRestate([{ id: '1', name: 'send_terminal_input', arguments: { terminal: 't_1', text: 'y', press_enter: false } }]),
+			paradisVoiceAgentRestate([{ id: '1', name: 'send_terminal_key', arguments: { terminal: 't_1', key: 'ctrl_c' } }]),
+		], [
+			'restate',
+			`ターミナルに「${long}」と入れて Enter を押します。よろしいですか？`,
+			'ターミナルに「y」と入れます（Enter は押しません）。よろしいですか？',
+			'ターミナルで Control C キーを押します。よろしいですか？',
+		]);
+	});
+
 	test('hears yes and no, and nothing else', () => {
 		assert.deepStrictEqual(['はい', 'はい、お願いします', 'OK', 'うん、やって', 'いいえ', 'やっぱりやめて', 'キャンセル', 'ちょっと待って', 'その前にブラウザを見せて', ''].map(paradisVoiceAgentConfirmAnswer),
 			['yes', 'yes', 'yes', 'yes', 'no', 'no', 'no', 'no', undefined, undefined]);
