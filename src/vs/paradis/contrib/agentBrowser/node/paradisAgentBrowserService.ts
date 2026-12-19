@@ -25,6 +25,7 @@ import { CancellationTokenSource } from '../../../../base/common/cancellation.js
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
+import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -567,6 +568,15 @@ const CALLER_UNVERIFIED_PAGE_OPS_MESSAGE = 'Para Code could not confirm that thi
 /** ほかのペインの中のプロセスが、このペインのトークンでタブを読む・操作しようとしたときの文（paradisPaneCallerCheck.ts）。 */
 const PARADIS_OTHER_PANE_CALLER_MESSAGE = 'This call came from a process inside another Para Code terminal but used this terminal\'s identity (PARA_CODE_TERMINAL_PANE_ID). Para Code refuses it, so a terminal cannot read or operate another terminal\'s browser tabs. Call the tools from your own terminal without changing that variable.';
 
+/** ペインがまだ Para Code に登録されていない（窓の再読み込み・SSH のつなぎ直しの直後）ので、接続元を確かめられないときの文。 */
+const CALLER_PANE_NOT_REGISTERED_MESSAGE = 'Para Code has not registered this terminal pane yet (the window may have just been reloaded or reconnected), so it cannot confirm where this request comes from. Wait a few seconds and call the tool again.';
+
+/** 機械が忙しく、接続元を調べるコマンドが失敗・時間切れし続けたときの文。 */
+const CALLER_CHECK_FAILED_MESSAGE = 'Para Code could not finish checking which process sent this request (the machine is busy). Nothing was done. Call the tool again in a few seconds.';
+
+/** ブラウザの残りの道具（読み取り・内蔵 DevTools の道具・メモ）で、接続元を確かめられなかったときの文。 */
+const CALLER_UNVERIFIED_PANE_TOOLS_MESSAGE = 'Para Code could not confirm that this request comes from a process inside the Para Code terminal pane it names (or from Para Code\'s SSH port forwarding), so it does not read or operate that terminal\'s browser tabs, notes or files for it. Processes detached from the terminal (for example inside tmux, or started with nohup or setsid) cannot use these tools. Run the command directly in a terminal inside Para Code.';
+
 const CALLER_UNVERIFIED_BROWSER_MESSAGE = 'Para Code could not confirm that this request comes from a process inside a Para Code terminal pane (or from Para Code\'s SSH port forwarding), so it does not open, switch or delete browser pages or profiles for it. Start this agent CLI from a terminal inside Para Code.';
 
 /** para-browser側の静的ツール名（chrome-devtools-mcp側で同名ツールが現れた場合に隠すための予約集合）。 */
@@ -922,6 +932,10 @@ export class ParadisAgentBrowserService extends Disposable {
 	private readonly _confinedCallerChecks = new WeakMap<Socket, Map<string, { readonly key: string; readonly result: Promise<boolean> }>>();
 	/** 接続元を確かめられなかった回数（ペインと理由の組ごと）。ログを初回と 2 の累乗の回だけに間引く。 */
 	private readonly _callerUnverifiedCounts = new Map<string, number>();
+	/** トークンごとの、最後に接続元を確かめられなかった理由（断る文を選ぶため。256 件で空にする）。 */
+	private readonly _lastCallerUnverifiedReason = new Map<string, ParadisPeerUnknownReason | 'pane-not-registered'>();
+	/** 接続元の分類（テストで差し替える）。 */
+	private readonly _classifyPeer: typeof paradisClassifyPeer = paradisClassifyPeer;
 	/**
 	 * ペインで動いている会話（hook の session_id）。再起動後に復元したタブから前の会話を続ける
 	 * ために renderer へ渡す。SessionEnd（会話を終えた）と TerminalExit（ペインが消えた）で消す。
@@ -1171,7 +1185,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				releaseBoundPageEmulation: connection => this._releaseBoundPageEmulation(connection),
 				isRemotePane: key => this._isRemotePaneForGateway(paradisPaneTokenOfScopeKey(key)),
 				isTunnelPeer: (remotePort, localPort) => this._isTunnelPeer(remotePort, localPort),
-				verifyIngressPeer: async (key, socket) => !await this._isOtherPaneCaller(paradisPaneTokenOfScopeKey(key), socket),
+				verifyIngressPeer: (key, socket) => this._verifyCdpIngressPeer(key, socket),
 				permitsRemoteFileInput: (key, files) => this._remoteFileTransfer.permitsFileInput(paradisPaneTokenOfScopeKey(key), files),
 			},
 			// 冷スタート（起動時点で `DevToolsActivePort` が他インスタンスに上書きされていた）でも
@@ -4166,10 +4180,52 @@ export class ParadisAgentBrowserService extends Disposable {
 	}
 
 	/**
+	 * ブラウザの残りの道具を断るときの文。照合を通れなかった理由で選ぶ（ペインがまだ登録されていない・機械が忙しくて
+	 * 確かめられなかったときは、やり直せば通ることを伝える。そうでなければ、ほかのペインの中から名乗ったか、端末から
+	 * 切り離したプロセスかを分ける）。
+	 */
+	private async _paneToolsRefusalMessage(token: string, socket: Socket | undefined, signal: AbortSignal | undefined): Promise<string> {
+		const reason = this._lastCallerUnverifiedReason.get(token);
+		if (reason === 'pane-not-registered') {
+			return CALLER_PANE_NOT_REGISTERED_MESSAGE;
+		}
+		if (reason === 'probe-failed') {
+			return CALLER_CHECK_FAILED_MESSAGE;
+		}
+		return await this._isOtherPaneCaller(token, socket, signal) ? PARADIS_OTHER_PANE_CALLER_MESSAGE : CALLER_UNVERIFIED_PANE_TOOLS_MESSAGE;
+	}
+
+	/**
+	 * CDP ゲートウェイへの接続を通すか（paradisPaneCallerCheck.ts）。名乗ったペインの中（pane）・SSH の戻り経路（tunnel）か、
+	 * Para Code が起こしたそのキーの chrome-devtools-mcp の子プロセス（`?pane=` で名乗る）だと確かめられたときだけ通す。
+	 * MCP の道具の照合（{@link _callerRefusalBeforeLane}）と同じ厳しさにそろえる。ペインの照合は接続ごとに覚えるので先に見る。
+	 */
+	private async _verifyCdpIngressPeer(key: string, socket: Socket): Promise<boolean> {
+		const token = paradisPaneTokenOfScopeKey(key);
+		if (await this._classifyCaller(token, socket) !== 'unverified') {
+			return true;
+		}
+		const childPid = this._devtoolsProxy.childPidFor(key);
+		const port = this._port;
+		if (childPid !== undefined && port !== undefined && typeof socket.remotePort === 'number' && socket.localPort === port) {
+			try {
+				// 子そのもの（puppeteer は子の中で接続を張る）か、その子孫なら通す
+				if (await this._classifyPeer(socket.remotePort, port, process.pid, { ancestorPids: [childPid] }) === 'descendant') {
+					return true;
+				}
+			} catch {
+				// 確かめられなければ断る
+			}
+		}
+		// Windows はまだ以前の決まり（{@link _callerRefusalBeforeLane} と同じ理由）
+		return isWindows ? !await this._isOtherPaneCaller(token, socket) : false;
+	}
+
+	/**
 	 * 接続を持つプロセスが、`paneToken` 以外の手元のペインのシェルの子孫だと分かったか（paradisPaneCallerCheck.ts）。
 	 * 分かったときだけ true（ほかのペインの中のプロセスがこのペインのトークンを名乗った）。どのペインの子孫でもない・
-	 * 確かめが取れないときは false（今までどおり通す）。結果は接続とトークンの組ごとに、照合したシェルが変わるまで覚える
-	 * （確かめが取れなかった結果は覚えない）。MCP の道具と CDP ゲートウェイの両方が使う。
+	 * 確かめが取れないときは false。断る文を選ぶのに使う（通すかどうかは {@link _classifyCaller} で決める）。
+	 * 結果は接続とトークンの組ごとに、照合したシェルが変わるまで覚える（確かめが取れなかった結果は覚えない）。
 	 */
 	private async _isOtherPaneCaller(paneToken: string, socket: Socket | undefined, signal?: AbortSignal): Promise<boolean> {
 		const port = this._port;
@@ -4258,6 +4314,10 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 後から見分けるため。token そのものは出さない。
 	 */
 	private _noteCallerUnverified(token: string, reason: ParadisPeerUnknownReason | 'pane-not-registered', attempts: number): void {
+		if (!this._lastCallerUnverifiedReason.has(token) && this._lastCallerUnverifiedReason.size >= 256) {
+			this._lastCallerUnverifiedReason.clear();
+		}
+		this._lastCallerUnverifiedReason.set(token, reason);
 		this._runNonThrowingDiagnostic(() => {
 			const pane = this._tokenFingerprint(token);
 			const key = `${pane}|${reason}`;
@@ -7112,12 +7172,24 @@ export class ParadisAgentBrowserService extends Disposable {
 		} else if (local && (name === 'read_download' || name === 'capture_screenshot' || PARADIS_PAGE_OPS_TOOL_NAME_SET.has(name) || PARADIS_BROWSER_ACT_TOOL_NAME_SET.has(name))) {
 			message = CALLER_UNVERIFIED_PAGE_OPS_MESSAGE;
 		} else if (paradisToolNeedsPaneCaller(name, { local, provider: !local && this._isProviderTool(ingressLease.token, name) })) {
-			// トークンだけでほかのペインのタブを読ませない（para-browser の残りの道具、内蔵 chrome-devtools-mcp の道具、
-			// サイトのメモと手順）。断るのは、接続元がほかのペインの中だと分かったときだけ（paradisPaneCallerCheck.ts）。
-			// プロバイダの道具は各自の決まりで確かめる
-			const fromOtherPane = await this._isOtherPaneCaller(ingressLease.token, socket, signal);
+			// トークンだけでタブを読ませない（para-browser の残りの道具、内蔵 chrome-devtools-mcp の道具、サイトのメモと手順、
+			// スペースのメモ、ファイルのプレビュー）。IDE の道具の読み取りと同じく、接続元がそのペインの中（pane）か SSH の
+			// 戻り経路（tunnel）だと確かめられたときだけ通す（paradisPaneCallerCheck.ts）。プロバイダの道具は各自の決まりで確かめる
+			const caller = await this._classifyCaller(ingressLease.token, socket, signal);
 			this._requireIngressLease(ingressLease);
-			return fromOtherPane ? this._toolError(PARADIS_OTHER_PANE_CALLER_MESSAGE) : undefined;
+			if (caller !== 'unverified') {
+				return undefined;
+			}
+			if (isWindows) {
+				// Windows はまだ以前の決まり（ほかのペインの中と分かったときだけ断る）。Codex のランチャーが無く、素の codex が
+				// 共有 daemon（ペインの子孫でない）から MCP を呼ぶことがあるため。daemon を止める手立てが入ったら厳しくする
+				const fromOtherPane = await this._isOtherPaneCaller(ingressLease.token, socket, signal);
+				this._requireIngressLease(ingressLease);
+				return fromOtherPane ? this._toolError(PARADIS_OTHER_PANE_CALLER_MESSAGE) : undefined;
+			}
+			const message = await this._paneToolsRefusalMessage(ingressLease.token, socket, signal);
+			this._requireIngressLease(ingressLease);
+			return this._toolError(message);
 		}
 		if (message === undefined) {
 			return undefined;
@@ -7944,8 +8016,8 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * `tunnel` と `pane` のどちらで確かめるかを決めるのと同じ、ペインの `remoteAuthority` で見る
 	 * （名乗りや環境変数では決めない）。加えて、手元のペインのトークンでも、接続の相手が Para Code の
 	 * 張った戻り経路の ssh なら接続先からの呼び出しとして扱う（トークンが接続先へ漏れた場合）。
-	 * 手元のペインに `pane`（シェルの子孫）であることは求めない（tmux・WSL・採用した Codex app-server で
-	 * パスが使えなくなるため）。
+	 * 手元のペインに `pane`（シェルの子孫）であることはここでは求めない。道具そのものを使えるかは、その前に
+	 * {@link _callerRefusalBeforeLane} が確かめている（Windows 以外では pane か tunnel だけが通る）。
 	 */
 	private async _devtoolsPathCaller(token: string, socket: Socket | undefined): Promise<IParadisDevtoolsPathCaller> {
 		if (this._paneRemoteAuthorityOf(token) !== undefined) {
