@@ -15,15 +15,17 @@
  * - 画面の配信は開いたペインだけ（{@link ParadisRexPaneStream}）。データ接続のためにそのセッションにだけ付く。
  * - 連携のオン・オフと端末ごとの許可（見るだけ／入力も）は、一覧・開く・入力のすべてで確かめる。設定が変わったら
  *   一覧を送り直し、許可を外された端末の配信は止める。
- * - Rex の持ち主・寸法・フォーカスは変えない。Rex を起動もしない。ログに端末の出力・チケット・ID を残さない。
- * - ペインの手前の Claude Code・Codex を見分け（{@link ParadisRexAgentPanes}）、会話の写し（agent チャネル）へ仮のペインとして
- *   載せる。一覧のペインにエージェントの印と会話を開く鍵を付ける。会話への発言はこのブリッジが Rex へ打つ
- *   （{@link handleAgentAction}）。承認・質問のキーは画面を確かめられないので打たない。
+ * - Rex の持ち主・寸法・フォーカスは既定では変えない。設定「スマホの大きさに合わせる」がオンのときだけ、入力できる
+ *   端末の `rex-fit` でペインの持ち主になって寸法を合わせ、閉じた・切れた・裏へ行ったら元の寸法へ戻して手放す
+ *   （{@link ParadisRexPaneFit}）。フォーカスは変えない。Rex を起動もしない。ログに端末の出力・チケット・ID を残さない。
+ * - ペインの手前の Claude Code・Codex・OpenCode・Antigravity CLI を見分け（{@link ParadisRexAgentPanes}）、会話の写し（agent
+ *   チャネル）へ仮のペインとして載せる。一覧のペインにエージェントの印と会話を開く鍵を付ける。会話への発言と質問・承認の答えは、
+ *   このブリッジが Rex の画面を確かめてから Rex へ打つ（{@link handleAgentAction}）。
  */
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
-import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
+import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexFitAllowed, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
 import { type IParadisRexHost, type IParadisRexPaneAgent, type IParadisRexSession, type ParadisRexAccess, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_AGENT_WINDOW_ID, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
 import { paradisRexReadProcess } from '../common/paradisRexAgent.js';
 import { paradisDecodeMobileAgentAction } from '../../mobileRelay/common/paradisMobileAgentAction.js';
@@ -35,6 +37,7 @@ import { PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, paradisClaudeResumeScreenPro
 import { ParadisRexScreenText } from './paradisRexScreenText.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { type IParadisRexAgentHost, ParadisRexAgentPanes } from './paradisRexAgentPanes.js';
+import { ParadisRexPaneFit } from './paradisRexPaneFit.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
 
 export type { IParadisRexServerStatus } from '../common/paradisRexModel.js';
@@ -48,7 +51,7 @@ export interface IParadisRexBridgeHost {
 	/** モバイルへ term チャネルで送る。 */
 	send(mobileId: string, payload: Uint8Array): void;
 	/** 設定の今の値。 */
-	readSettings(): { readonly enabled: unknown; readonly devices: unknown };
+	readSettings(): { readonly enabled: unknown; readonly devices: unknown; readonly fit?: unknown };
 	readonly onDidChangeSettings: Event<void>;
 	/** Rex に名乗る版。 */
 	readonly clientVersion: string;
@@ -103,6 +106,8 @@ export class ParadisRexBridge extends Disposable {
 	/** ペインごとの、処理中の開く要求の数。その間はストリームを捨てない（重なった要求が待っている）。 */
 	private readonly pendingOpens = new Map<string, number>();
 	private readonly panes = new Map<string, ParadisRexPaneStream>();
+	/** スマホの大きさに合わせているペイン（手放し終えるまで残る。その間はセッションから離れない）。 */
+	private readonly fits = new Map<string, ParadisRexPaneFit>();
 	private readonly opening = new Map<string, Promise<ParadisRexPaneStream | undefined>>();
 	private readonly sessions = new Map<string, ISessionEntry>();
 	private sessionOrder: string[] = [];
@@ -138,6 +143,11 @@ export class ParadisRexBridge extends Disposable {
 				stream.dispose();
 			}
 			this.panes.clear();
+			// 待てないので、持ち主のままのペインは元の寸法へ戻す要求を送りっぱなしにしてから閉じる
+			for (const fit of this.fits.values()) {
+				fit.abandon();
+			}
+			this.fits.clear();
 			this.dropControl();
 		}));
 		if (!this.enabled) {
@@ -188,6 +198,12 @@ export class ParadisRexBridge extends Disposable {
 				this.openRequests.delete(`${mobileId}\n${message.pane}`);
 				this.closeFor(mobileId, message.pane);
 				return;
+			case 'rex-fit':
+				this.fitFor(mobileId, message.pane, message.epoch, message.cols, message.rows, message.takeover === true);
+				return;
+			case 'rex-unfit':
+				this.fits.get(message.pane)?.unfit(mobileId);
+				return;
 			case 'rex-input': {
 				const stream = this.panes.get(message.pane);
 				if (stream === undefined) {
@@ -211,6 +227,9 @@ export class ParadisRexBridge extends Disposable {
 	/** モバイルのセッションが終わった（切れた・ペアリングを外した）。 */
 	dropMobile(mobileId: string): void {
 		this.watchers.delete(mobileId);
+		for (const fit of [...this.fits.values()]) {
+			fit.forget(mobileId);
+		}
 		for (const key of [...this.openRequests.keys()]) {
 			if (key.startsWith(`${mobileId}\n`)) {
 				this.openRequests.delete(key);
@@ -221,6 +240,72 @@ export class ParadisRexBridge extends Disposable {
 			this.releaseIfUnused(pane, stream);
 		}
 		this.scheduleIdleDisconnect();
+	}
+
+	/**
+	 * その端末が合わせているペインを元の寸法へ戻して手放す（端末が切れた・裏へ行った）。アプリは前面に戻ったら
+	 * 頼み直す。
+	 */
+	releaseFitsOf(mobileId: string): void {
+		for (const fit of [...this.fits.values()]) {
+			fit.forget(mobileId, true);
+		}
+	}
+
+	private get fitSetting(): unknown {
+		return this.host.readSettings().fit;
+	}
+
+	/** `rex-fit`。開いていて、今の epoch で、入力できる端末だけ。 */
+	private fitFor(mobileId: string, pane: string, epoch: number, cols: number, rows: number, takeover: boolean): void {
+		const stream = this.panes.get(pane);
+		const control = this.control;
+		const reply = (reason: 'off' | 'read-only' | 'failed') => this.sendTo(mobileId, { t: 'rex-fit-state', pane, epoch, holder: 'none', reason });
+		if (stream === undefined || control === undefined || stream.subscriberEpoch(mobileId) !== epoch) {
+			// 開いていない・開き直す前の要求。開き直した後にアプリが頼み直す
+			return;
+		}
+		const access = this.accessFor(mobileId);
+		if (access.status !== 'ok' || this.fitSetting !== true) {
+			reply('off');
+			return;
+		}
+		if (access.access !== 'input') {
+			reply('read-only');
+			return;
+		}
+		let fit = this.fits.get(pane);
+		if (fit === undefined) {
+			const key = paradisParseRexPaneKey(pane);
+			if (key === undefined) {
+				reply('failed');
+				return;
+			}
+			const created: ParadisRexPaneFit = new ParadisRexPaneFit({
+				control, sessionId: stream.sessionId, blockId: key.blockId, pane,
+				send: (target, message) => this.sendTo(target, message),
+				onIdle: () => {
+					if (this.fits.get(pane) === created && !created.busy) {
+						this.fits.delete(pane);
+						// 手放し終えるまで待っていたセッションから離れる
+						this.detachIfUnused(created.sessionId);
+						this.scheduleIdleDisconnect();
+					}
+				},
+				warn: (message, error) => this.host.warn(message, error),
+			});
+			fit = created;
+			this.fits.set(pane, fit);
+		}
+		fit.fit(mobileId, epoch, { cols, rows }, takeover);
+	}
+
+	/** Rex との接続が切れた・捨てた。Rex は切れた接続の持ち主を自分で外すので、呼び出しはしない。 */
+	private dropFits(): void {
+		for (const fit of this.fits.values()) {
+			fit.dispose();
+		}
+		this.fits.clear();
 	}
 
 	private accessFor(mobileId: string) {
@@ -598,9 +683,19 @@ export class ParadisRexBridge extends Disposable {
 		const stream = new ParadisRexPaneStream({
 			control, sessionId, blockId, pane,
 			send: (mobileId, payload) => this.host.send(mobileId, payload),
-			onEnded: () => {
+			onEnded: reason => {
 				if (this.panes.get(pane) === stream) {
 					this.panes.delete(pane);
+				}
+				const fit = this.fits.get(pane);
+				if (fit !== undefined) {
+					if (reason === 'closed' || reason === 'not-found' || !control.isOpen) {
+						// ペインが無い・Rex と切れた。戻す先が無い（データ接続だけが切れたなら、制御の接続で戻して手放す）
+						fit.dispose();
+						this.fits.delete(pane);
+					} else {
+						void fit.releaseAll();
+					}
 				}
 				stream.dispose();
 				this.detachIfUnused(sessionId);
@@ -614,6 +709,7 @@ export class ParadisRexBridge extends Disposable {
 	}
 
 	private closeFor(mobileId: string, pane: string): void {
+		this.fits.get(pane)?.forget(mobileId);
 		const stream = this.panes.get(pane);
 		if (stream === undefined) {
 			return;
@@ -633,7 +729,8 @@ export class ParadisRexBridge extends Disposable {
 	}
 
 	private detachIfUnused(sessionId: string): void {
-		if (!this.attached.has(sessionId) || [...this.panes.values()].some(stream => stream.sessionId === sessionId)) {
+		// 手放し（元の寸法へ戻す・disown）が終わるまでは離れない。離れると持ち主の口が使えず、小さいまま残る
+		if (!this.attached.has(sessionId) || [...this.panes.values()].some(stream => stream.sessionId === sessionId) || [...this.fits.values()].some(fit => fit.sessionId === sessionId)) {
 			return;
 		}
 		this.attached.delete(sessionId);
@@ -690,6 +787,7 @@ export class ParadisRexBridge extends Disposable {
 			...(status === 'ok' && access.status === 'ok' ? { access: access.access } : {}),
 			...(this.version !== undefined ? { rexVersion: this.version } : {}),
 			...(status === 'outdated' ? { minRexVersion: PARADIS_REX_MIN_VERSION_LABEL } : {}),
+			...(status === 'ok' && access.status === 'ok' && paradisRexFitAllowed(true, this.fitSetting, access.access) === true ? { fit: true as const } : {}),
 			hosts: status === 'ok' ? hosts ?? this.buildHosts() : [],
 		});
 	}
@@ -858,6 +956,7 @@ export class ParadisRexBridge extends Disposable {
 			return;
 		}
 		this.dropControl();
+		this.dropFits();
 		for (const stream of [...this.panes.values()]) {
 			stream.end('disconnected');
 		}
@@ -881,11 +980,11 @@ export class ParadisRexBridge extends Disposable {
 
 	private scheduleIdleDisconnect(): void {
 		clearTimeout(this.idleTimer);
-		if (this.allowedWatcherCount() > 0 || this.panes.size > 0) {
+		if (this.allowedWatcherCount() > 0 || this.panes.size > 0 || this.fits.size > 0) {
 			return;
 		}
 		this.idleTimer = setTimeout(() => {
-			if (this.allowedWatcherCount() === 0 && this.panes.size === 0) {
+			if (this.allowedWatcherCount() === 0 && this.panes.size === 0 && this.fits.size === 0) {
 				this.dropControl();
 			}
 		}, IDLE_DISCONNECT_MS);
@@ -978,6 +1077,17 @@ export class ParadisRexBridge extends Disposable {
 					this.onBlockEvent(inner);
 					return;
 				}
+				if (event.type === 'block_owner_changed') {
+					// 構造は変わらないので一覧は読み直さない。合わせているペインだけが見る
+					if (typeof inner.block_id === 'string') {
+						for (const fit of this.fits.values()) {
+							if (fit.blockId === inner.block_id) {
+								fit.onOwnerChanged(typeof inner.owner === 'string' ? inner.owner : undefined, typeof inner.reason === 'string' ? inner.reason : undefined);
+							}
+						}
+					}
+					return;
+				}
 				if (event.type === 'block_closed' && typeof inner.block_id === 'string') {
 					this.live.delete(inner.block_id);
 					this.agentPanes?.forget(inner.block_id);
@@ -1065,12 +1175,20 @@ export class ParadisRexBridge extends Disposable {
 	// ---- 設定 ----
 
 	private onSettingsChanged(): void {
+		// 合わせるのをやめた端末は、配信を止める前に元の寸法へ戻して手放す（接続を捨てた後では戻せない）
+		const releasing = this.releaseRevokedFits();
 		if (!this.enabled) {
 			for (const stream of [...this.panes.values()]) {
 				stream.end('revoked');
 			}
 			this.panes.clear();
-			this.dropControl();
+			// 配信を止めたペインの手放し（onEnded）も含め、全部の鎖が空になってから接続を捨てる
+			void Promise.allSettled([releasing, ...[...this.fits.values()].map(fit => fit.settled())]).finally(() => {
+				if (!this.enabled) {
+					this.dropFits();
+					this.dropControl();
+				}
+			});
 			clearTimeout(this.reconnectTimer);
 			this.setStatus({ state: 'off' });
 		} else {
@@ -1091,6 +1209,22 @@ export class ParadisRexBridge extends Disposable {
 			}
 		}
 		this.scheduleListPush();
+	}
+
+	/** 設定・許可が変わって合わせられなくなった端末の分を手放す。全部終わったら解決する。 */
+	private releaseRevokedFits(): Promise<unknown> {
+		const settings = this.host.readSettings();
+		const tasks: Promise<void>[] = [];
+		for (const fit of [...this.fits.values()]) {
+			for (const mobileId of fit.mobiles()) {
+				const access = this.accessFor(mobileId);
+				const allowed = paradisRexFitAllowed(settings.enabled, settings.fit, access.status === 'ok' ? access.access : undefined);
+				if (allowed !== true) {
+					tasks.push(fit.revoke(mobileId, allowed));
+				}
+			}
+		}
+		return Promise.allSettled(tasks);
 	}
 
 	private subscribersOf(stream: ParadisRexPaneStream): string[] {

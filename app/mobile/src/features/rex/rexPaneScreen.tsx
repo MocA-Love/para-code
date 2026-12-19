@@ -25,7 +25,7 @@ import { AgentChatPane } from '../session/agentChatPane.js';
 import { useSessionView } from '../session/useSessionView.js';
 import { otherSessionView } from '../session/sessionViewMode.js';
 import { AgentLogo } from '../pc/agentLogo.js';
-import { REX_CAPABILITY, holdRexWatch } from './rexWire.js';
+import { REX_CAPABILITY, REX_FIT_CAPABILITY, holdRexWatch } from './rexWire.js';
 
 /** 見出しの状態の点の色（ライブは緑、つなぎ直しは琥珀、切断は灰）。 */
 function dotColorOf(state: RexPaneState): string {
@@ -97,6 +97,7 @@ export function RexPaneScreen() {
 	})));
 	// 最後に届いた広告で判断する（切断中も同じ PC なら同じ機能を持っている）
 	const pcSupported = useAppStore(s => active && pcHasCapability(s.workspace, REX_CAPABILITY));
+	const pcSupportsFit = useAppStore(s => active && pcHasCapability(s.workspace, REX_FIT_CAPABILITY));
 	const loaded = useAppStore(s => active && s.workspace !== undefined);
 	const rexState = useRexStore(s => (pcId !== undefined ? s.states[pcId] : undefined));
 	const location = hostId !== undefined && paneId !== undefined ? findRexPane(rexState, hostId, paneId) : undefined;
@@ -117,6 +118,8 @@ export function RexPaneScreen() {
 
 	// 配信を頼む条件: つながっていて、連携が使えて、一覧にこのペインがある間（閉じたペインは頼まない）
 	const wantsStream = relay === 'online' && rexState !== undefined && rexState.enabled && rexState.access !== 'none' && rexState.server === 'running' && location !== undefined;
+	// スマホの大きさに合わせてよいか（PC が対応・設定がオン・入力できる端末）
+	const fitAllowed = pcSupportsFit && rexState?.fit === true && rexState.access === 'input';
 	// 閉じた・案内に替わった後も表示の購読（最後の画面）を残すため、頼むのは条件の間だけにする
 	useEffect(() => (paneRef !== undefined && wantsStream ? holdRexPane(paneRef) : undefined), [paneRef, wantsStream]);
 	useEffect(() => (focused && pcId !== undefined && paneId !== undefined ? markRexPaneShown(pcId, paneId) : undefined), [focused, pcId, paneId]);
@@ -224,6 +227,7 @@ export function RexPaneScreen() {
 						<RexTerminal
 							paneRef={paneRef}
 							state={state}
+							fitAllowed={fitAllowed}
 							draftKey={draftKeyOf(pcId, hostId, paneId)!}
 							keyboardVisible={keyboardVisible}
 							bottomInset={bottomInset}

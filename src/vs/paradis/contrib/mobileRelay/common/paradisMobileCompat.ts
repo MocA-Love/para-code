@@ -349,6 +349,12 @@ export const ParadisMobileCapability = {
 	 * いるときだけ答える。連携のオン・オフや端末の許可は、広告ではなく `rex-list` の `status` で知らせる。
 	 */
 	RexTerminal: 'rex.terminal.v1',
+	/**
+	 * Rex のペインをスマホの大きさに合わせる口（`paradisRexProtocol.ts` の `rex-fit`・`rex-unfit`・`rex-fit-state`）。
+	 * PC だけが広告する。アプリは広告している PC で、`rex-list` に `fit: true` が載っているときだけ `rex-fit` を送る。
+	 * 古い PC は知らない `t` を捨てるので、広告の無い PC ではアプリは今までどおり縮めて表示する。
+	 */
+	RexFit: 'rex.fit.v1',
 } as const;
 
 /** この PC のビルドが実装している capability。State の `capabilities` で広告する。 */
@@ -423,6 +429,7 @@ export const PARADIS_MOBILE_PC_CAPABILITIES: readonly string[] = [
 	ParadisMobileCapability.HumanAsk,
 	ParadisMobileCapability.StateSections,
 	ParadisMobileCapability.RexTerminal,
+	ParadisMobileCapability.RexFit,
 ];
 
 /**
