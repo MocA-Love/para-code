@@ -62,6 +62,31 @@ suite('ParadisAgentChatSession', () => {
 			changes: 3,
 		});
 	});
+	test('tells why a pane has no conversation, and notices when the reason goes away', async () => {
+		let unavailable: 'ambiguous' | undefined = 'ambiguous';
+		const source: IParadisAgentChatSource = {
+			onDidChangeAgentChat: Event.None,
+			watchAgentChat: async () => { },
+			getAgentChat: async () => undefined,
+			getAgentChatUnavailable: async () => unavailable,
+			getAgentChatFullText: async () => undefined,
+			getAgentChatImage: async () => undefined,
+			getAgentChatCommands: async () => [],
+			answerAgentChatApproval: async () => false,
+			claimAgentChatInteraction: async () => true,
+			releaseAgentChatInteraction: async () => { },
+		};
+		const disposables = store.add(new DisposableStore());
+		const session = disposables.add(new ParadisAgentChatSession('t', source, new NullLogService()));
+		let changes = 0;
+		disposables.add(session.onDidChange(() => changes++));
+		await session.refresh();
+		const first = session.unavailable;
+		unavailable = undefined;
+		await session.refresh();
+		assert.deepStrictEqual({ first, second: session.unavailable, changes }, { first: 'ambiguous', second: undefined, changes: 2 });
+	});
+
 	test('a refresh requested while another is in flight waits for a read that starts after the request', async () => {
 		let reads = 0;
 		let release: (() => void) | undefined;

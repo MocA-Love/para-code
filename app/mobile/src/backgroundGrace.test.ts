@@ -66,6 +66,18 @@ describe('background grace (W2-34)', () => {
 		expect(logs).toEqual(['a:grace-requested', 'b:grace-requested', 'a:grace-held', 'b:grace-refused', 'a:grace-ended']);
 	});
 
+	test('handing off a held PC keeps the socket open and stops the grace from closing it later', async () => {
+		const clock = new Clock();
+		const calls: string[] = [];
+		const grace = new BackgroundGrace(clock, () => clock.now);
+		const a = target('a', { ack: true }, calls);
+		grace.enterBackground([a]);
+		await flush();
+		expect([grace.handOff('a'), grace.isHolding('a'), grace.handOff('a')]).toEqual([true, false, false]);
+		clock.advance(BACKGROUND_GRACE_MS);
+		expect(calls).toEqual([`a:request(${BACKGROUND_GRACE_ACK_TIMEOUT_MS})`]);
+	});
+
 	test('coming back within the grace keeps the socket and tells the PC it is in front again', async () => {
 		const clock = new Clock();
 		const calls: string[] = [];

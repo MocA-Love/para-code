@@ -1759,6 +1759,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.agentChat.watchDesktopChat(watcherId, tokens.filter(token => paradisIsAgentChatToken(token)), visibleTokens);
 	}
 
+	async getAgentChatUnavailable(token: string): Promise<'ambiguous' | undefined> {
+		return paradisIsAgentChatToken(token) ? this.agentChat.getDesktopChatUnavailable(token) : undefined;
+	}
+
 	async getAgentChat(token: string, cursor: IParadisAgentChatCursor | undefined): Promise<IParadisAgentChatView | undefined> {
 		if (!paradisIsAgentChatToken(token)) {
 			return undefined;
@@ -2413,6 +2417,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			...(agent !== undefined ? { agent } : {}),
 			...(tab !== undefined ? { tab } : {}),
 			...(resolution.interactionId !== undefined ? { interactionId: resolution.interactionId } : {}),
+			...(resolution.approvalKind !== undefined ? { approvalKind: resolution.approvalKind } : {}),
 		};
 		delete base.subtitle;
 		delete base.detail;
@@ -2869,7 +2874,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	 * agentチャネル用: renderer から「ターミナルinstanceId ⇔ ペイントークン」対応表を同期する
 	 * （ウィンドウ単位の全置換）。チャットミラーはこの対応でモバイルの attach(id) を transcript へ解決する。
 	 */
-	async syncAgentPanes(lease: IParadisMobileWindowLease, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string }[]): Promise<void> {
+	async syncAgentPanes(lease: IParadisMobileWindowLease, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string; pid?: number }[]): Promise<void> {
 		await this.withCurrentRegisteredLease(lease, async () => {
 			const synced = this.agentChat.syncPanes(lease.windowId, lease.windowSession, lease.rendererGeneration, revision, entries);
 			if (!synced) {

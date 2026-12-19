@@ -24,8 +24,8 @@
 //   - 祖先に Claude Code の daemon がいる         → background（`/fork` の分岐先・`claude --bg`。後述）
 //     ただし、ペインのシェルの子孫の `claude attach <id>` が見ている会話は、その attach を所有者にする
 //   - 所有者がいない（未確定・pid 不明・死亡）のに、発信元がペインのシェルの子孫でなく、Claude Code の
-//     Codex plugin が起動した codex と判定できる → invalid（plugin が detached で起動した `codex app-server` が、
-//     継承したトークンで所有者になるのを防ぐ。素の `codex` の共有 daemon や tmux 等は従来どおり後継になれる）
+//     Codex plugin が起動した codex か、Codex の共有 daemon と判定できる → invalid（ペインの外の app-server が、
+//     継承したトークンで所有者になるのを防ぐ。ユーザーが起こした `codex app-server --listen`・tmux 等は従来どおり後継になれる）
 // PIDが取れない場合（旧スクリプト・プロセス消滅・ps失敗）は fail-closed:
 // 既知の所有者と同じtranscriptへのイベントだけを通す。ただし接続先のペイン（hook が pid を持たない）では、
 // 所有者の SessionEnd の後の SessionStart（/resume・/clear・起動し直し）にだけ所有者を移す（classifyWithoutIdentity）。
@@ -531,6 +531,31 @@ function claudeArgumentsStart(tokens: readonly ICommandLineToken[]): number | un
 	return undefined;
 }
 
+/** codex の、次の語を値に取るオプション（共有 daemon の起動行を読むときに飛ばす）。 */
+const CODEX_OPTIONS_WITH_VALUE = new Set(['-c', '--config', '-m', '--model', '-p', '--profile', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '--enable', '--disable']);
+
+/**
+ * Codex の共有 daemon（`codex app-server … --managed-daemon`・`codex app-server daemon …`）の起動行か。
+ * 見るのは codex 本体（argv[0] のベース名が codex で始まる）の次の語が `app-server` で、その後ろに `--managed-daemon` か
+ * `daemon` があるときだけ。ユーザーが自分で起こした `codex app-server --listen …`（`--remote` の相手）は当てない。
+ */
+export function paradisIsCodexSharedDaemonCommand(command: string): boolean {
+	const tokens = tokenizeCommandLine(command).map(token => token.value);
+	const first = tokens[0];
+	if (first === undefined || !/^codex(?:[-.][\w.-]*)?$/i.test(normalizedBasename(first))) {
+		return false;
+	}
+	let i = 1;
+	while (i < tokens.length && tokens[i].startsWith('-')) {
+		i += CODEX_OPTIONS_WITH_VALUE.has(tokens[i]) ? 2 : 1;
+	}
+	if (tokens[i] !== 'app-server') {
+		return false;
+	}
+	const rest = tokens.slice(i + 1);
+	return rest.includes('--managed-daemon') || rest[0] === 'daemon';
+}
+
 /**
  * Claude Code の daemon（`claude daemon run`）か、その配下で会話を動かすプロセス（`bg-pty-host`・`bg-spare`）か。
  * 見るのは claude 本体の次の語だけ（`claude bg-spare …`・`node …/claude bg-spare …`・`node …/cli.js daemon run`・
@@ -646,7 +671,8 @@ async function readRolloutHead(transcriptPath: string): Promise<string | undefin
 
 const TERMINAL_MULTIPLEXER_BASENAMES = /^(?:tmux|zellij|screen|dtach|abduco)(?::)?$/;
 
-function isTerminalMultiplexerCommand(command: string): boolean {
+/** tmux・screen・zellij などのサーバー・クライアントの起動行か。 */
+export function paradisIsTerminalMultiplexerCommand(command: string): boolean {
 	const first = tokenizeCommandLine(command)[0]?.value;
 	return first !== undefined && TERMINAL_MULTIPLEXER_BASENAMES.test(normalizedBasename(first));
 }
@@ -998,7 +1024,7 @@ export class ParadisAgentHookOwnership {
 		// 所有者からペインのシェルまでの間に daemon や tmux が居れば、止めてもペインの会話は止まらない（別の会話を止めうる）
 		const chain = this.ancestorChain(snapshot, ownerPid);
 		const shellIndex = chain.findIndex(entry => entry.pid === paneShellPid);
-		if (chain.slice(0, shellIndex < 0 ? chain.length : shellIndex).some(entry => paradisIsClaudeBackgroundHostCommand(entry.command) || isTerminalMultiplexerCommand(entry.command))) {
+		if (chain.slice(0, shellIndex < 0 ? chain.length : shellIndex).some(entry => paradisIsClaudeBackgroundHostCommand(entry.command) || paradisIsTerminalMultiplexerCommand(entry.command))) {
 			return { ok: false, reason: 'daemon-hosted' };
 		}
 		const ownerProcess = snapshot.get(ownerPid)!;
@@ -1123,10 +1149,13 @@ export class ParadisAgentHookOwnership {
 			// Claude Code の Codex plugin が detached で起動した `codex app-server`（親は PID 1 の broker）は、
 			// ペインの外で動くのにトークンだけを継承している。所有者のいない隙（`claude attach` の会話・pid の無い
 			// 所有者・Para Code の再起動直後）にペインの会話を奪わないよう、ペインのシェルの子孫でない発信元のうち
-			// plugin 由来と判定できるものは後継にしない。素の `codex` の共有 daemon（TUI の起動し直しの後は親を
-			// 辿ってもペインのシェルに届かない）は従来どおり後継になれる。tmux 等のサーバー配下も上の既知の制限のとおり絞らない。
-			if (paneShellPid !== undefined && !chain.some(entry => isTerminalMultiplexerCommand(entry.command)) && !this.isDescendantOf(snapshot, emitter.pid, paneShellPid)
-				&& await this.isCodexPluginOrigin(chain, emitter, eventKind, transcriptPath)) {
+			// plugin 由来と判定できるものは後継にしない。ペインの外の Codex の共有 daemon も後継にしない。
+			// Para Code のペインの Codex は `--no-daemon` で動くので、ペインの会話が daemon の中で動くことは無い。daemon は
+			// 起こしたペインの環境を持ち続け（`codex update` が起こし直したときも同じ）、外のターミナルの TUI が相乗りすると、
+			// その会話の hook がそのペインのトークンで届く（外の会話がペインの会話に置き換わる）。
+			// tmux 等のサーバー配下は上の既知の制限のとおり絞らない。
+			if (paneShellPid !== undefined && !chain.some(entry => paradisIsTerminalMultiplexerCommand(entry.command)) && !this.isDescendantOf(snapshot, emitter.pid, paneShellPid)
+				&& (paradisIsCodexSharedDaemonCommand(emitter.command) || await this.isCodexPluginOrigin(chain, emitter, eventKind, transcriptPath))) {
 				return {
 					origin: 'invalid', agentKind: emitterKind,
 					rejection: {

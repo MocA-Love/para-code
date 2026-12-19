@@ -152,7 +152,13 @@ function classifyInvocation(args) {
 	if (firstPositional === 'agents') {
 		return { kind: 'delegated', agents: true };
 	}
-	return NON_INTERACTIVE_COMMANDS.has(firstPositional) ? { kind: 'delegated' } : { kind: 'tui' };
+	if (!NON_INTERACTIVE_COMMANDS.has(firstPositional)) {
+		return { kind: 'tui' };
+	}
+	// `codex update` (0.179 restarts the shared background server after updating) and `codex app-server daemon ...`
+	// start the shared server, which keeps the environment of whichever terminal started it (see the POSIX launcher)
+	const startsSharedServer = firstPositional === 'update' || (firstPositional === 'app-server' && args.includes('daemon'));
+	return startsSharedServer ? { kind: 'delegated', startsSharedServer: true } : { kind: 'delegated' };
 }
 
 function cleanPathEntries() {
@@ -252,10 +258,16 @@ function spawnCodex(real, args, options) {
 	return childProcess.spawn(real.command, [...real.prefixArgs, ...args], options);
 }
 
-function runDelegated(real, pathEntries, args) {
+function runDelegated(real, pathEntries, args, withoutPaneIdentity) {
+	const env = childEnvironment(pathEntries, real.useOwnNode);
+	if (withoutPaneIdentity) {
+		// The shared server would report the hooks of every session that joins it to this pane
+		delete env.PARA_CODE_TERMINAL_PANE_ID;
+		delete env.PARA_CODE_MCP_PORT_FILE;
+	}
 	const child = spawnCodex(real, args, {
 		stdio: 'inherit',
-		env: childEnvironment(pathEntries, real.useOwnNode),
+		env,
 	});
 	process.on('SIGINT', () => { });
 	process.on('SIGTERM', () => { try { child.kill(); } catch { /* already gone */ } });
@@ -282,7 +294,7 @@ function main() {
 	const invocation = classifyInvocation(args);
 	if (invocation.kind === 'delegated') {
 		// Codex 0.167 and later open `codex agents` on an embedded app server, like the POSIX launcher
-		runDelegated(real, pathEntries, invocation.agents && agentsRunEmbedded(real, pathEntries) ? ['--no-daemon', ...args] : args);
+		runDelegated(real, pathEntries, invocation.agents && agentsRunEmbedded(real, pathEntries) ? ['--no-daemon', ...args] : args, invocation.startsSharedServer === true);
 		return;
 	}
 	runUnmanaged(real, pathEntries, args);

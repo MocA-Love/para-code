@@ -475,6 +475,28 @@ suite('ParadisDevtoolsMcpProxy', () => {
 		assert.ok(!JSON.stringify(reports).includes('alice'));
 	});
 
+	test('with a tool failure sink, hands the failures to it instead of reporting each one, and tells it about every call', async () => {
+		const failed = { content: [{ type: 'text', text: 'PARA_BROWSER_DIALOG_OPEN: a JavaScript dialog is open on the page.' }], isError: true };
+		const fixture = createFakeDevtoolsChildren({ toolsListResult: { tools: [{ name: 'evaluate_script', inputSchema: { type: 'object', properties: { function: { type: 'string' } } } }] }, toolCallResults: [failed, { content: [{ type: 'text', text: 'ok' }] }] });
+		const sunk: { token: string; operation: string; tool: unknown; agentTool: unknown }[] = [];
+		const calls: string[] = [];
+		const proxy = disposables.add(new ParadisDevtoolsMcpProxy(new Set(), new NullLogService(), {
+			temporaryDirectory: TEST_TEMPORARY_DIRECTORY,
+			spawnChild: fixture.spawn,
+			toolFailureSink: (token, failure) => sunk.push({ token, operation: failure.operation, tool: failure.extra.safe_tool_name, agentTool: failure.extra.safe_agent_tool }),
+			onToolCall: token => calls.push(token),
+		}));
+		const { reports } = await withRecordedReports(async () => [
+			await proxy.tryCallTool('pane-token', 1, 'ws://one', 'evaluate_script', { function: '() => 1' }, undefined, { agentTool: 'click_by', internal: 'observe' }),
+			await proxy.tryCallTool('pane-token', 1, 'ws://one', 'evaluate_script', { function: '() => 1' }),
+		]);
+		assert.deepStrictEqual({ reports, sunk, calls }, {
+			reports: [],
+			sunk: [{ token: 'pane-token', operation: 'devtools-observe-error-dialog', tool: 'evaluate_script', agentTool: 'click_by' }],
+			calls: ['pane-token', 'pane-token'],
+		});
+	});
+
 	// q.html Q462 D1・D2
 	test('reports the tool the agent called, and the observation around an action under its own operation', async () => {
 		const failed = { content: [{ type: 'text', text: 'PARA_BROWSER_DIALOG_OPEN: a JavaScript dialog is open on the page.' }], isError: true };

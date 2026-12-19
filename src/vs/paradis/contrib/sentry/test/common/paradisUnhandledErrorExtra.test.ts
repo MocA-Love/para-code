@@ -10,7 +10,7 @@ import { transformErrorFromSerialization } from '../../../../../base/common/erro
 import { ListenerLeakError, ListenerRefusalError } from '../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisSafeErrorExtra } from '../../common/paradisSentryDiagnostics.js';
-import { paradisErrorStack, paradisExtensionIdFromProposalError, paradisExtensionIdFromStack, paradisIsExtensionHostRelay, paradisRelayedExtensionId, paradisUnhandledErrorSafeExtra } from '../../common/paradisUnhandledErrorExtra.js';
+import { ParadisListenerLeakFold, paradisErrorStack, paradisExtensionIdFromProposalError, paradisExtensionIdFromStack, paradisIsExtensionHostRelay, paradisRelayedExtensionId, paradisUnhandledErrorSafeExtra } from '../../common/paradisUnhandledErrorExtra.js';
 
 suite('paradisUnhandledErrorSafeExtra', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -27,6 +27,24 @@ suite('paradisUnhandledErrorSafeExtra', () => {
 			undefined,
 			undefined,
 		]);
+	});
+
+	test('reports the same listener leak once per run, and a different leak or a refusal on its own', () => {
+		const titleMenu = 'Error\n    at Stacktrace.create (app:///out/vs/workbench/workbench.desktop.main.js:1:1)\n    at SCMTitleMenu.constructor (app:///out/vs/workbench/workbench.desktop.main.js:2:2)';
+		const other = 'Error\n    at Stacktrace.create (app:///out/vs/workbench/workbench.desktop.main.js:1:1)\n    at Other.constructor (app:///out/vs/workbench/workbench.desktop.main.js:3:3)';
+		const fold = new ParadisListenerLeakFold();
+		assert.deepStrictEqual([
+			fold.shouldReport(new ListenerLeakError('popular', 'details', titleMenu, 200)),
+			// upstream は本数が 5 割増えるたびに報告し直す
+			fold.shouldReport(new ListenerLeakError('popular', 'details', titleMenu, 300)),
+			fold.shouldReport(new ListenerLeakError('popular', 'details', titleMenu, 450)),
+			fold.shouldReport(new ListenerLeakError('popular', 'details', other, 200)),
+			fold.shouldReport(new ListenerLeakError('dominated', 'details', titleMenu, 675)),
+			fold.shouldReport(new ListenerRefusalError('popular', 'details', titleMenu, 40_000)),
+			fold.shouldReport(new ListenerLeakError('popular', 'details', titleMenu, 200, 'contextKeyService')),
+			fold.shouldReport(new Error('not a leak')),
+			fold.shouldReport(new Error('not a leak')),
+		], [true, false, false, true, true, true, true, true, true]);
 	});
 
 	test('an extension host error keeps its Node code through serialization, so every report gets safe_errno', () => {

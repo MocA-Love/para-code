@@ -315,6 +315,18 @@ export class ParadisAgentBrowserUsage implements IDisposable {
 		}
 	}
 
+	/**
+	 * chrome-devtools-mcp の道具が失敗した（paradisDevtoolsFailureDigest.ts）。Sentry のエラーは 1 回の利用につき 1 件に
+	 * まとめるので、回数はここで数える。`kind` は `tool_error_protocol_error`・`query_error_unresponsive`・`call_timeout` など、
+	 * `tool` は子プロセスの道具の名前。種類ごとの回数（`devtools_<kind>`）と道具ごとの回数（`devtools_failed_<tool>`）を別に数える。
+	 */
+	noteDevtoolsFailure(kind: string, tool: string): void {
+		this.tally.add('devtools_failures');
+		this.tally.add(`devtools_${kind.length <= 39 ? kind : 'other'}`);
+		// 回数の名前は 48 文字まで。長い道具の名前は `other` に寄せる（送れない名前は数えられずに捨てられる）
+		this.tally.add(`devtools_failed_${tool.length <= 32 ? tool : 'other'}`);
+	}
+
 	/** エージェントの take_snapshot（設定に関わらず数える）。 */
 	noteSnapshotCall(): void {
 		this.tally.add('snap_calls');

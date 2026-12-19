@@ -11,6 +11,8 @@ export interface IParadisMobilePaneEntry {
 	readonly token: string;
 	readonly cwd?: string;
 	readonly ws?: string;
+	/** ペインのシェルの pid（手元のペインだけ）。常駐スキャンが、ペインでエージェントが動いているかを確かめるのに使う。 */
+	readonly pid?: number;
 }
 
 export interface IParadisMobilePaneOwner extends IParadisMobilePaneEntry {
