@@ -26,6 +26,10 @@ export const PARADIS_VOICE_AGENT_LLM_MODEL_SETTING = 'paradis.voiceAgent.llm.mod
 export const PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING = 'paradis.voiceAgent.llm.effort';
 /** 読み上げを再生するときの速さ（再生の側で変える。ElevenLabs の v4 Turbo は声の速さを変えられないため）。 */
 export const PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING = 'paradis.voiceAgent.playbackRate';
+/** 読み上げの声（ElevenLabs の voice_id）。空なら通知の音声報告の声に従う。 */
+export const PARADIS_VOICE_AGENT_VOICE_SETTING = 'paradis.voiceAgent.voiceId';
+/** 押している間だけ聞く（オフなら、マイクのボタンを押してから止めるまで聞き続ける）。 */
+export const PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING = 'paradis.voiceAgent.pushToTalk';
 /** 1 か月の費用の上限（米ドル）。0 なら上限なし。 */
 export const PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING = 'paradis.voiceAgent.monthlyBudgetUsd';
 /** ターミナルの画面の文字を LLM の会社へ送ってよいか。オフなら状態とペインの名前だけを送る。 */
@@ -115,6 +119,12 @@ export function paradisVoiceAgentPlaybackRate(value: unknown): number {
 		}
 	}
 	return best;
+}
+
+/** 使う声。設定の声が空なら、通知の音声報告の声。どちらも無ければ空。 */
+export function paradisVoiceAgentVoiceId(value: unknown, notificationVoiceId: string): string {
+	const chosen = typeof value === 'string' ? value.trim() : '';
+	return chosen || notificationVoiceId.trim();
 }
 
 /** 1 か月の上限を、0〜上限の整数へ丸める。読めない値は既定。 */

@@ -18,7 +18,9 @@ import { TestConfigurationService } from '../../../../../platform/configuration/
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
+import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../../../notifications/browser/paradisNotificationsSettings.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
+import { IParadisVoiceAgentVoiceService } from '../../browser/paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentKeyProvider, ParadisVoiceAgentKeyVerdict } from '../../common/paradisVoiceAgent.js';
 import { ParadisVoiceAgentSettingsPanel } from '../../electron-browser/paradisVoiceAgentSettingsPanel.js';
 
@@ -97,6 +99,16 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 		instantiationService.stub(IContextViewService, upcastPartial<IContextViewService>({ showContextView: () => ({ close: () => { } }), hideContextView: () => { }, layout: () => { } }));
 		instantiationService.stub(IParadisDialogService, upcastPartial<IParadisDialogService>({ confirm: async () => ({ confirmed: false }) }));
 		instantiationService.stub(IParadisVoiceAgentKeysService, keys);
+		instantiationService.stub(IParadisVoiceAgentVoiceService, upcastPartial<IParadisVoiceAgentVoiceService>({
+			listVoices: async () => keys.hasKey('elevenlabs') ? [
+				{ voiceId: 'voice-a', name: 'Aki', description: '日本語 · 女性', category: 'premade', previewUrl: null, japanese: true },
+				{ voiceId: 'voice-b', name: 'Ben', description: '', category: 'premade', previewUrl: null, japanese: false },
+			] : undefined,
+		}));
+		instantiationService.stub(IParadisNotificationsSettingsService, upcastPartial<IParadisNotificationsSettingsService>({
+			onDidChange: Event.None,
+			getAivisSettings: () => upcastPartial<IParadisAivisSettings>({ elevenLabsVoiceId: 'voice-a' }),
+		}));
 		store.add(instantiationService.createInstance(ParadisVoiceAgentSettingsPanel, section));
 		return { content, section };
 	}
@@ -145,6 +157,27 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 			wideBeside: wideLayout.every(Boolean),
 			narrowScrollsSideways: narrow.content.scrollWidth > narrow.content.clientWidth,
 			narrowInside,
-		}, { wideRows: 12, wideBeside: true, narrowScrollsSideways: false, narrowInside: true });
+		}, { wideRows: 14, wideBeside: true, narrowScrollsSideways: false, narrowInside: true });
+	});
+
+	test('offers the notification voice first and the ElevenLabs voices after it, and the hold-to-talk switch', async () => {
+		const { section } = build(900, { 'paradis.voiceAgent.enabled': true, 'paradis.voiceAgent.voiceId': 'voice-old' }, fakeKeys(['elevenlabs'], { elevenlabs: 'valid' }));
+		await new Promise<void>(resolve => setTimeout(resolve, 10));
+		const labels = [...section.querySelectorAll<HTMLElement>('.psd-row-label > span')].map(label => label.textContent);
+		const voiceSelect = [...section.querySelectorAll<HTMLElement>('.psd-row')].find(row => row.querySelector('.psd-row-label > span')?.textContent === '声')!.querySelector('select')!;
+		assert.deepStrictEqual({
+			hasRows: ['声', '押している間だけ聞く'].every(label => labels.includes(label)),
+			options: [...voiceSelect.options].map(option => [option.value, option.textContent]),
+			selected: voiceSelect.value,
+		}, {
+			hasRows: true,
+			options: [
+				['', '通知の音声報告と同じ声（Aki）'],
+				['voice-a', 'Aki（日本語 · 女性）'],
+				['voice-b', 'Ben'],
+				['voice-old', '選んだ声（voice-old）'],
+			],
+			selected: 'voice-old',
+		});
 	});
 });

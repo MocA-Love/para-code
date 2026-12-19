@@ -92,6 +92,8 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 	private readonly input: ParadisInputField;
 	private readonly sendButton: ParadisButton;
 	private readonly micButton: ParadisButton;
+	private readonly talkButton: ParadisButton;
+	private readonly stopButton: ParadisButton;
 	private readonly bannerStore = this._register(new DisposableStore());
 
 	constructor(
@@ -123,6 +125,22 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this.micButton.element.classList.add('paradis-voice-agent-mic');
 		this.micButton.element.classList.toggle('hidden', !this.voice.supported);
 		this._register(this.micButton.onDidClick(() => void this.voice.toggle()));
+		// 押して話す（設定「押している間だけ聞く」のときだけ出る）。押している間だけ聞く
+		this.talkButton = this._register(new ParadisButton(bar, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.talk', "押して話す") }));
+		this.talkButton.element.classList.add('paradis-voice-agent-talk');
+		this._register(dom.addDisposableListener(this.talkButton.element, dom.EventType.POINTER_DOWN, (e: PointerEvent) => {
+			if (e.button === 0) {
+				this.talkButton.element.setPointerCapture(e.pointerId);
+				void this.voice.setTalking(true);
+			}
+		}));
+		for (const type of [dom.EventType.POINTER_UP, 'pointercancel', 'lostpointercapture']) {
+			this._register(dom.addDisposableListener(this.talkButton.element, type, () => void this.voice.setTalking(false)));
+		}
+		// 読み上げを止める（話している間だけ出る。Esc でも止まる）
+		this.stopButton = this._register(new ParadisButton(bar, { kind: 'icon', small: true, icon: Codicon.debugStop, ariaLabel: localize('paradis.voiceAgent.window.stopSpeaking', "読み上げを止める (Esc)") }));
+		this.stopButton.element.classList.add('paradis-voice-agent-stop');
+		this._register(this.stopButton.onDidClick(() => void this.voice.stopSpeaking()));
 		this.input = this._register(new ParadisInputField(bar, {
 			ariaLabel: localize('paradis.voiceAgent.window.inputAria', "音声エージェントに話しかける"),
 			placeholder: localize('paradis.voiceAgent.window.placeholderText', "文字で話しかける"),
@@ -138,6 +156,15 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			}
 		}));
 
+		this._register(dom.addDisposableListener(this.root, dom.EventType.KEY_DOWN, (e: KeyboardEvent) => this.onKeyDown(e)));
+		this._register(dom.addDisposableListener(this.root, dom.EventType.KEY_UP, (e: KeyboardEvent) => {
+			if (e.key === ' ' && this.voice.talking) {
+				e.preventDefault();
+				void this.voice.setTalking(false);
+			}
+		}));
+		this._register(dom.addDisposableListener(dom.getWindow(container), dom.EventType.BLUR, () => void this.voice.setTalking(false)));
+
 		this._register(this.conversation.onDidChange(() => this.render()));
 		this._register(this.voice.onDidChange(() => this.render()));
 		this.render();
@@ -150,6 +177,20 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 	layout(): void {
 		// 高さは CSS の flex で決まる。記録の末尾を見せ続ける
 		this.log.scrollTop = this.log.scrollHeight;
+	}
+
+	/** Esc で読み上げを止める。「押している間だけ聞く」なら、文字の欄の外でスペースを押している間だけ聞く。 */
+	private onKeyDown(e: KeyboardEvent): void {
+		if (e.key === 'Escape' && this.voice.state === 'speaking') {
+			e.preventDefault();
+			e.stopPropagation();
+			void this.voice.stopSpeaking();
+			return;
+		}
+		if (e.key === ' ' && this.voice.pushToTalk && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !dom.isEditableElement(e.target as Element)) {
+			e.preventDefault();
+			void this.voice.setTalking(true);
+		}
 	}
 
 	private submit(): void {
@@ -171,6 +212,26 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			await timeout(50);
 		}
 		await this.commandService.executeCommand(OPEN_SETTINGS_COMMAND_ID, SETTINGS_SECTION_ID);
+	}
+
+	/** 下の帯の状態の文字。読み上げ中を最優先し、次に考え中、マイクの状態の順。 */
+	private statusText(thinking: boolean): string {
+		const state = this.voice.state;
+		if (state === 'speaking') {
+			return localize('paradis.voiceAgent.window.speaking', "話しています");
+		}
+		if (thinking) {
+			return localize('paradis.voiceAgent.window.thinking', "考え中");
+		}
+		if (state === 'starting') {
+			return localize('paradis.voiceAgent.window.starting', "マイクを準備中");
+		}
+		if (state === 'listening') {
+			return this.voice.pushToTalk && !this.voice.talking
+				? localize('paradis.voiceAgent.window.holdToTalk', "押している間だけ聞きます")
+				: localize('paradis.voiceAgent.window.listening', "聞いています");
+		}
+		return localize('paradis.voiceAgent.window.idle', "待機");
 	}
 
 	private render(): void {
@@ -235,12 +296,13 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this.status.classList.toggle('thinking', thinking);
 		this.status.classList.toggle('listening', voiceState === 'listening' && !thinking);
 		this.status.classList.toggle('speaking', voiceState === 'speaking');
-		this.status.textContent = voiceState === 'speaking' ? localize('paradis.voiceAgent.window.speaking', "話しています")
-			: thinking ? localize('paradis.voiceAgent.window.thinking', "考え中")
-				: voiceState === 'starting' ? localize('paradis.voiceAgent.window.starting', "マイクを準備中")
-					: voiceState === 'listening' ? localize('paradis.voiceAgent.window.listening', "聞いています")
-						: localize('paradis.voiceAgent.window.idle', "待機");
+		this.status.textContent = this.statusText(thinking);
 		const on = voiceState !== 'off';
+		const talkable = this.voice.pushToTalk && (voiceState === 'listening' || voiceState === 'speaking');
+		this.talkButton.element.classList.toggle('hidden', !talkable);
+		this.talkButton.element.classList.toggle('active', talkable && this.voice.talking);
+		this.talkButton.element.setAttribute('aria-pressed', String(this.voice.talking));
+		this.stopButton.element.classList.toggle('hidden', voiceState !== 'speaking');
 		this.micButton.element.classList.toggle('active', on);
 		this.micButton.element.setAttribute('aria-pressed', String(on));
 		this.micButton.element.setAttribute('aria-label', on ? localize('paradis.voiceAgent.window.micStop', "声の会話を止める") : localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）"));

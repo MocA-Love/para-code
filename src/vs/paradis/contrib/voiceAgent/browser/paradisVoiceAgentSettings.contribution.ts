@@ -30,7 +30,9 @@ import {
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_DEFAULT,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATES,
+	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
 	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
+	PARADIS_VOICE_AGENT_VOICE_SETTING,
 } from '../common/paradisVoiceAgent.js';
 
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
@@ -87,6 +89,20 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			scope: ConfigurationScope.APPLICATION,
 			tags: ['experimental'],
 			markdownDescription: localize('paradis.voiceAgent.playbackRate', "音声エージェント（試験中）の読み上げを再生する速さ。声の高さは変えずに、再生の側で速さを変えます。"),
+		},
+		[PARADIS_VOICE_AGENT_VOICE_SETTING]: {
+			type: 'string',
+			default: '',
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['experimental'],
+			markdownDescription: localize('paradis.voiceAgent.voiceId', "音声エージェント（試験中）が読み上げに使う ElevenLabs の声（voice_id）。空なら通知の音声報告で選んだ声を使います。"),
+		},
+		[PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING]: {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['experimental'],
+			markdownDescription: localize('paradis.voiceAgent.pushToTalk', "音声エージェント（試験中）が、「押して話す」ボタンかスペースキーを押している間だけ聞きます。オフなら、マイクのボタンを押してから止めるまで聞き続けます。次に声の会話を始めたときから効きます。"),
 		},
 		[PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING]: {
 			type: 'number',

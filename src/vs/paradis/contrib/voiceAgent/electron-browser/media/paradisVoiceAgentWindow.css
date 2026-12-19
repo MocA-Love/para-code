@@ -208,8 +208,22 @@
 	animation: paradis-status-pulse 1.6s ease-in-out infinite;
 }
 
-.paradis-voice-agent-mic.hidden {
+.paradis-voice-agent-mic.hidden,
+.paradis-voice-agent-talk.hidden,
+.paradis-voice-agent-stop.hidden {
 	display: none;
+}
+
+/* 押して話す: 押している間 */
+.paradis-voice-agent-talk.active {
+	color: var(--vscode-paradis-primaryForeground);
+	background-color: var(--vscode-paradis-primary);
+	border-color: var(--vscode-paradis-primary);
+}
+
+.paradis-voice-agent-talk {
+	touch-action: none;
+	user-select: none;
 }
 
 /* 声の会話中。押すと止まる */

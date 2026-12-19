@@ -13,7 +13,7 @@
 // 確かめ方（設計書 10 章。段の確かめ方 paradisToolConfirmation と同じ値を使う）:
 // - 費用が上がる変更（高いモデル・会社、深いエフォート、Scribe から Gemini Live）は `restate`（見積もりを読んで「変えて」で確定）
 // - 1 か月の上限を上げるのは `holdKey`（費用の安全装置なので、読み上げてキーを押しながら確定）。下げるのは確かめない
-// - それ以外（安くなる・同じ・速さ）は `none`
+// - それ以外（安くなる・同じ・速さ・声）は `none`
 // - API キーは声では受けない（声と書き起こしに載せないため）。`refuse` を返し、設定を開くよう案内する
 
 import type { ParadisToolConfirmation } from '../../../common/paradisToolTiers.js';
@@ -27,7 +27,9 @@ import {
 	PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_PLAYBACK_RATES,
+	PARADIS_VOICE_AGENT_VOICE_SETTING,
 	paradisVoiceAgentEffort,
+	paradisVoiceAgentVoiceId,
 	paradisVoiceAgentModel,
 	paradisVoiceAgentMonthlyBudget,
 	paradisVoiceAgentPlaybackRate,
@@ -43,6 +45,8 @@ export interface IParadisVoiceAgentSettingsSnapshot {
 	readonly effort: string;
 	readonly playbackRate: number;
 	readonly monthlyBudget: number;
+	/** 設定の声（空なら通知の音声報告の声に従っている）。 */
+	readonly voiceId: string;
 }
 
 /** 声で頼まれた変更。LLM が道具の引数として組み立てる。 */
@@ -54,6 +58,8 @@ export type ParadisVoiceAgentSelfSettingRequest =
 	| { readonly kind: 'effortStep'; readonly direction: 'up' | 'down' }
 	| { readonly kind: 'playbackStep'; readonly direction: 'slower' | 'faster' }
 	| { readonly kind: 'monthlyBudget'; readonly value: number }
+	/** 読み上げの声（ElevenLabs の voice_id）。空なら通知の音声報告の声に戻す */
+	| { readonly kind: 'voice'; readonly value: string }
 	| { readonly kind: 'apiKey' };
 
 /** 変更の理由（読み上げの文を選ぶのに使う）。 */
@@ -165,6 +171,13 @@ export function paradisVoiceAgentSelfSettingPlan(current: IParadisVoiceAgentSett
 				? none('limit')
 				: { writes: [{ key: PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING, value: rates[index] }], confirmation: 'none', reason: 'same' };
 		}
+		case 'voice': {
+			// 声の高さ・話し方だけが変わり、費用は変わらない
+			const value = request.value.trim();
+			return value === current.voiceId
+				? none('same')
+				: { writes: [{ key: PARADIS_VOICE_AGENT_VOICE_SETTING, value: value || undefined }], confirmation: 'none', reason: 'same' };
+		}
 		case 'monthlyBudget': {
 			const value = paradisVoiceAgentMonthlyBudget(request.value);
 			if (value === current.monthlyBudget) {
@@ -190,5 +203,6 @@ export function paradisVoiceAgentSettingsSnapshot(read: (key: string) => unknown
 		effort: paradisVoiceAgentEffort(model, read(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING)),
 		playbackRate: paradisVoiceAgentPlaybackRate(read(PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING)),
 		monthlyBudget: paradisVoiceAgentMonthlyBudget(read(PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING)),
+		voiceId: paradisVoiceAgentVoiceId(read(PARADIS_VOICE_AGENT_VOICE_SETTING), ''),
 	};
 }

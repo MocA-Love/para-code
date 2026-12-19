@@ -15,9 +15,14 @@ import { Disposable, MutableDisposable } from '../../../../base/common/lifecycle
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { getDelayedChannel, IChannel, ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { IUtilityProcessWorker, IUtilityProcessWorkerWorkbenchService } from '../../../../workbench/services/utilityProcess/electron-browser/utilityProcessWorkerWorkbenchService.js';
 import { IParadisVoiceAgentSession, PARADIS_VOICE_AGENT_SESSION_CHANNEL, PARADIS_VOICE_AGENT_SESSION_MODULE_ID } from '../common/paradisVoiceAgentSession.js';
+import { IParadisVoiceAgentKeysService } from '../browser/paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentVoiceService } from '../browser/paradisVoiceAgentVoice.js';
+import { PARADIS_NOTIFICATIONS_CHANNEL } from '../../notifications/common/paradisNotifications.js';
+import type { IParadisElevenLabsVoice } from '../../notifications/common/paradisElevenLabs.js';
+import { paradisElevenLabsVoiceCache } from '../../notifications/electron-browser/paradisElevenLabsApiCache.js';
 
 class ParadisVoiceAgentVoiceService extends Disposable implements IParadisVoiceAgentVoiceService {
 	declare readonly _serviceBrand: undefined;
@@ -33,8 +38,27 @@ class ParadisVoiceAgentVoiceService extends Disposable implements IParadisVoiceA
 
 	constructor(
 		@IUtilityProcessWorkerWorkbenchService private readonly utilityProcessWorkerWorkbenchService: IUtilityProcessWorkerWorkbenchService,
+		@ISharedProcessService private readonly sharedProcessService: ISharedProcessService,
+		@IParadisVoiceAgentKeysService private readonly keys: IParadisVoiceAgentKeysService,
 	) {
 		super();
+	}
+
+	/** 通知の音声報告と同じ経路（shared process の ElevenLabs）で一覧を読み、同じ控えを使う。 */
+	async listVoices(): Promise<readonly IParadisElevenLabsVoice[] | undefined> {
+		try {
+			return await this.keys.useKey('elevenlabs', async key => {
+				const cached = paradisElevenLabsVoiceCache.get(key);
+				if (cached) {
+					return cached;
+				}
+				const voices = await this.sharedProcessService.getChannel(PARADIS_NOTIFICATIONS_CHANNEL).call<IParadisElevenLabsVoice[]>('listElevenLabsVoices', [key]);
+				paradisElevenLabsVoiceCache.set(key, voices);
+				return voices;
+			});
+		} catch {
+			return undefined;
+		}
 	}
 
 	session(): IParadisVoiceAgentSession {

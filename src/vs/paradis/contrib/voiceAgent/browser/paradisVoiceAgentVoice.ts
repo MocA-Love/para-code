@@ -15,11 +15,15 @@ import { localize } from '../../../../nls.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { IParadisNotificationsSettingsService } from '../../notifications/browser/paradisNotificationsSettings.js';
+import type { IParadisElevenLabsVoice } from '../../notifications/common/paradisElevenLabs.js';
 import {
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
+	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
+	PARADIS_VOICE_AGENT_VOICE_SETTING,
 	paradisVoiceAgentOverBudget,
 	paradisVoiceAgentPlaybackRate,
 	paradisVoiceAgentVoiceCostUsd,
+	paradisVoiceAgentVoiceId,
 } from '../common/paradisVoiceAgent.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent } from '../common/paradisVoiceAgentSession.js';
 import { ParadisVoiceAgentDropReason } from '../common/paradisVoiceAgentTurnTaking.js';
@@ -37,6 +41,8 @@ export interface IParadisVoiceAgentVoiceService {
 	session(): IParadisVoiceAgentSession;
 	/** utility process が落ちた（声の会話は止まっている。次に使うと起動し直す）。 */
 	readonly onDidCrash: Event<void>;
+	/** ElevenLabs の声の一覧（通知の音声報告と同じ一覧）。キーが無い・読めなければ undefined。 */
+	listVoices(): Promise<readonly IParadisElevenLabsVoice[] | undefined>;
 }
 
 export type ParadisVoiceAgentVoiceState = 'off' | 'starting' | 'listening' | 'speaking';
@@ -71,6 +77,9 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private _state: ParadisVoiceAgentVoiceState = 'off';
 	private _interim: string | undefined;
 	private turnSequence = 0;
+	/** 今の声の会話が「押している間だけ聞く」か（始めたときの設定）。 */
+	private _pushToTalk = false;
+	private _talking = false;
 	/** 今回の声の会話で、すでに費用に足した分と、まだ足していない分。足すのは発話の区切りと終わりだけ（毎秒書くと記録が描き直され続ける）。 */
 	private chargedUsd = 0;
 	private unchargedUsd = 0;
@@ -107,6 +116,26 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		return this._state;
 	}
 
+	/** 今の声の会話が「押している間だけ聞く」か。 */
+	get pushToTalk(): boolean {
+		return this._pushToTalk;
+	}
+
+	/** 押して話すで、今押しているか。 */
+	get talking(): boolean {
+		return this._talking;
+	}
+
+	/** 押して話す: 押した・離した。「押している間だけ聞く」で声の会話が動いているときだけ効く。 */
+	async setTalking(talking: boolean): Promise<void> {
+		if (!this._pushToTalk || this._state === 'off' || this._state === 'starting' || this._talking === talking) {
+			return;
+		}
+		this._talking = talking;
+		this._onDidChange.fire();
+		await this.voice.session().setTalking(talking);
+	}
+
 	/** 聞き取りの途中の文字（確定するか消えるまで）。 */
 	get interim(): string | undefined {
 		return this._interim;
@@ -141,7 +170,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			conversation.setProblem({ kind: 'overBudget', budget });
 			return;
 		}
-		const voiceId = this.notificationsSettings.getAivisSettings().elevenLabsVoiceId.trim();
+		const voiceId = paradisVoiceAgentVoiceId(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_VOICE_SETTING), this.notificationsSettings.getAivisSettings().elevenLabsVoiceId);
 		if (!voiceId) {
 			conversation.setProblem({ kind: 'noVoice' });
 			return;
@@ -152,10 +181,12 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		store.add(session.onDidChange(event => this.onSessionEvent(event)));
 		this.chargedUsd = 0;
 		this.unchargedUsd = 0;
+		this._pushToTalk = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING) === true;
+		this._talking = false;
 		this.setState('starting');
 		conversation.setProblem(undefined);
 		const started = await this.keys.useKey('elevenlabs', async key => {
-			await session.start({ elevenLabsKey: key, voiceId, rate: this.rate(), language: paradisVoiceAgentListeningLanguage(this.configurationService.getValue<unknown>(SPEECH_LANGUAGE_SETTING)), pushToTalk: false });
+			await session.start({ elevenLabsKey: key, voiceId, rate: this.rate(), language: paradisVoiceAgentListeningLanguage(this.configurationService.getValue<unknown>(SPEECH_LANGUAGE_SETTING)), pushToTalk: this._pushToTalk });
 			return true;
 		});
 		if (!started) {
@@ -279,6 +310,9 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	}
 
 	private setState(state: ParadisVoiceAgentVoiceState): void {
+		if (state === 'off') {
+			this._talking = false;
+		}
 		if (this._state !== state) {
 			this._state = state;
 			this._onDidChange.fire();
