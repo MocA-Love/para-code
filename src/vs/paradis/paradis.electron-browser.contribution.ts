@@ -198,3 +198,5 @@ import './contrib/agentDocs/electron-browser/paradisAgentDocsRelocate.contributi
 import './contrib/processSnapshot/electron-browser/paradisProcessSnapshot.contribution.js';
 // 音声エージェント（試験中）の別ウィンドウ「声」とタイトルバーのボタン（試験の機能がオンの間だけ出す）
 import './contrib/voiceAgent/electron-browser/paradisVoiceAgentWindow.contribution.js';
+// 見張りの台帳（「終わったら教えて」「30 分後に教えて」）がなったとき、窓の 1 つが通知の読み上げと OS の通知を出す
+import './contrib/watches/electron-browser/paradisWatchDelivery.contribution.js';

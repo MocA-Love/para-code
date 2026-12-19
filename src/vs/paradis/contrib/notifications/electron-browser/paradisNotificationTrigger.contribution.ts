@@ -41,6 +41,7 @@ import { PARADIS_MOBILE_RELAY_CHANNEL } from '../../mobileRelay/common/paradisMo
 import '../../notificationInbox/electron-browser/paradisNotificationInboxService.js';
 import { IParadisNotificationInboxService, PARADIS_NOTIFICATION_INCLUDE_MESSAGE_SETTING, ParadisInboxDelivery, paradisInboxHasRecorded, paradisInboxPaneKey, paradisNotificationBody, paradisNotificationPreview, paradisPickNotificationMessage } from '../../notificationInbox/common/paradisNotificationInbox.js';
 import { ParadisAgentStatusNotificationConsumer, ParadisAgentStatusNotificationTracker, ParadisAgentNotifyStatus } from './paradisAgentStatusNotificationTracker.js';
+import { paradisNotificationSpeech } from './paradisNotificationSpeech.js';
 
 /** 読み上げの前に API キーの読み込みを待つ上限。 */
 const API_KEY_WAIT_TIMEOUT_MS = 3000;
@@ -311,38 +312,8 @@ export class ParadisNotificationTrigger extends Disposable implements IWorkbench
 			}
 		}
 		const aivis = this.settingsService.getAivisSettings();
-		if (aivis.enabled && aivis.engine === 'elevenlabs') {
-			if (aivis.elevenLabsApiKey && aivis.elevenLabsVoiceId) {
-				const template = needsAction ? aivis.formatPermission : aivis.format;
-				const text = renderParadisAivisTemplate(template, placeholders).trim();
-				if (text) {
-					request.elevenLabs = {
-						apiKey: aivis.elevenLabsApiKey,
-						voiceId: aivis.elevenLabsVoiceId,
-						modelId: aivis.elevenLabsModelId,
-						text,
-						speed: aivis.elevenLabsSpeed,
-						dictionaryId: aivis.elevenLabsDictionaryId || undefined,
-						volume: aivis.volume,
-						...aivis.elevenLabsVoiceSettings[aivis.elevenLabsVoiceId],
-						cache: aivis.elevenLabsVoiceCache,
-					};
-				}
-			}
-		} else if (aivis.enabled && aivis.apiKey && aivis.modelUuid) {
-			const template = needsAction ? aivis.formatPermission : aivis.format;
-			const text = renderParadisAivisTemplate(template, placeholders).trim();
-			if (text) {
-				request.aivis = {
-					apiKey: aivis.apiKey,
-					modelUuid: aivis.modelUuid,
-					text,
-					speakingRate: aivis.speakingRate,
-					userDictionaryUuid: aivis.userDictionaryUuid || undefined,
-					volume: aivis.volume,
-				};
-			}
-		}
+		const text = renderParadisAivisTemplate(needsAction ? aivis.formatPermission : aivis.format, placeholders).trim();
+		Object.assign(request, paradisNotificationSpeech(aivis, text));
 
 		if (!request.ringtone && !request.aivis && !request.elevenLabs) {
 			return; // ミュート かつ Aivis 無効なら何もしない（モバイルへだけ流すときは、読み上げが無ければ何もしない）
