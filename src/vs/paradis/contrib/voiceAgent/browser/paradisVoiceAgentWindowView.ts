@@ -14,7 +14,10 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
+import { timeout } from '../../../../base/common/async.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { createParadisChip } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
 import { ParadisInputField } from '../../../browser/paradisInputField.js';
@@ -72,6 +75,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		container: HTMLElement,
 		private readonly conversation: ParadisVoiceAgentConversation,
 		@ICommandService private readonly commandService: ICommandService,
+		@IHostService private readonly hostService: IHostService,
 	) {
 		super();
 		this.root = dom.append(container, $('.paradis-voice-agent-window'));
@@ -82,7 +86,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		dom.append(toolbar, $('span.paradis-voice-agent-grow'));
 		this.cost = dom.append(toolbar, $('span.paradis-voice-agent-cost'));
 		const settings = this._register(new ParadisButton(toolbar, { kind: 'icon', small: true, icon: Codicon.gear, ariaLabel: localize('paradis.voiceAgent.window.settings', "音声エージェントの設定") }));
-		this._register(settings.onDidClick(() => this.openSettings()));
+		this._register(settings.onDidClick(() => void this.openSettings()));
 
 		this.banner = dom.append(this.root, $('.paradis-voice-agent-banner'));
 		this.log = dom.append(this.root, $('.paradis-voice-agent-log'));
@@ -128,8 +132,16 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		void this.conversation.send(text);
 	}
 
-	private openSettings(): void {
-		void this.commandService.executeCommand(OPEN_SETTINGS_COMMAND_ID, SETTINGS_SECTION_ID);
+	/**
+	 * 設定はメインの窓で開く。統合のモーダルは今フォーカスのある窓に開くので、「声」の小さな窓から押すと狭い窓の中に
+	 * 開いてしまう。先にメインの窓を前へ出し、フォーカスが移るのを少し待ってから開く。
+	 */
+	private async openSettings(): Promise<void> {
+		await this.hostService.focus(mainWindow);
+		for (let waited = 0; waited < 1000 && !mainWindow.document.hasFocus(); waited += 50) {
+			await timeout(50);
+		}
+		await this.commandService.executeCommand(OPEN_SETTINGS_COMMAND_ID, SETTINGS_SECTION_ID);
 	}
 
 	private render(): void {
@@ -158,7 +170,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			dom.append(this.banner, $('span.paradis-voice-agent-banner-text')).textContent = view.text;
 			if (view.openSettings) {
 				const button = this.bannerStore.add(new ParadisButton(this.banner, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.openSettings', "設定を開く") }));
-				this.bannerStore.add(button.onDidClick(() => this.openSettings()));
+				this.bannerStore.add(button.onDidClick(() => void this.openSettings()));
 			}
 		}
 
