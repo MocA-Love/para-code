@@ -72,7 +72,7 @@ suite('Paradis local transcription service', () => {
 
 	test('starts the Para speech process, never the Foundry Local one, and refuses the Foundry model import', async () => {
 		const { service, workers } = create('25.0.0');
-		await assert.rejects(service.start({ cacheDir: '/tmp/models', model: 'nemotron-3.5-asr-streaming-0.6b', language: 'ja-JP', runtimeUrlTemplate: 'https://example.com/{target}.tgz' }));
+		await assert.rejects(service.start({ cacheDir: '/tmp/models', model: 'nemotron-3.5-asr-streaming-0.6b', language: 'ja-JP', runtimeDownload: { version: '1.2.3', urlTemplate: 'https://example.com/{target}.tgz', integrityByTarget: {} } }));
 		await assert.rejects(service.importModel({ sourcePath: '/tmp/pack.zip', cacheDir: '/tmp/models' }));
 		assert.deepStrictEqual({ workers }, {
 			workers: [{ moduleId: 'vs/paradis/contrib/dictation/node/paradisSpeechEngineMain', type: 'paradisSpeechEngine', name: 'paradis-speech' }],

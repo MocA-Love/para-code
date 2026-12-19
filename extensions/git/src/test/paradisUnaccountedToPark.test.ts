@@ -5,7 +5,6 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import 'mocha';
 import * as assert from 'assert';
 import { commitRepositoriesForParking, IParadisParkingSnapshot, IParadisUnaccountedCandidate, paradisHasWorkingTreeBetween, paradisRepositoryBelongsToFolder, selectRepositoriesForUnifiedParking, selectUnaccountedForParking } from '../paradisUnaccountedToPark';
 

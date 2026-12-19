@@ -28,11 +28,11 @@
 import { Schemas } from '../../../../base/common/network.js';
 import { isString } from '../../../../base/common/types.js';
 import { URI } from '../../../../base/common/uri.js';
-import { ILinkComputerTarget, LinkComputer } from '../../../../editor/common/languages/linkComputer.js';
+import { LinkComputer } from '../../../../editor/common/languages/linkComputer.js';
 import { ITerminalBackend } from '../../../../platform/terminal/common/terminal.js';
 import { ITerminalConfigurationService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { ITerminalLinkDetector, ITerminalLinkResolver, ITerminalSimpleLink, TerminalBuiltinLinkType } from '../../../../workbench/contrib/terminalContrib/links/browser/links.js';
-import { convertLinkRangeToBuffer, getXtermLineContent } from '../../../../workbench/contrib/terminalContrib/links/browser/terminalLinkHelpers.js';
+import { TerminalLinkLine } from '../../../../workbench/contrib/terminalContrib/links/browser/terminalLinkHelpers.js';
 import { ITerminalProcessManager } from '../../../../workbench/contrib/terminal/common/terminal.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import type { IBufferLine, Terminal } from '@xterm/xterm';
@@ -65,7 +65,7 @@ export class ParadisTerminalFileUriLinkDetector implements ITerminalLinkDetector
 	) {
 	}
 
-	async detect(lines: IBufferLine[], startLine: number, endLine: number): Promise<ITerminalSimpleLink[]> {
+	async detect(lines: IBufferLine[], startLine: number): Promise<ITerminalSimpleLink[]> {
 		// Respect the user's allowed link schemes the same way the native xterm link handler does
 		// (terminalLinkManager.ts) — this detector's links end up shelling out to the OS' default
 		// handler via TerminalUrlLinkOpener, same as a plain http(s) link would.
@@ -75,8 +75,10 @@ export class ParadisTerminalFileUriLinkDetector implements ITerminalLinkDetector
 
 		const links: ITerminalSimpleLink[] = [];
 
-		const linkComputerTarget = new ParadisFileUriLinkAdapter(this.xterm, startLine, endLine);
-		const computedLinks = LinkComputer.computeLinks(linkComputerTarget);
+		// Mirrors TerminalUriLinkDetector (upstream 1.151 maps link offsets through TerminalLinkLine so
+		// wrapped wide characters keep their ranges).
+		const linkLine = new TerminalLinkLine(lines, this.xterm.cols, startLine);
+		const computedLinks = LinkComputer.computeLinks({ getLineCount: () => 1, getLineContent: () => linkLine.text });
 
 		let resolvedLinkCount = 0;
 		for (const computedLink of computedLinks) {
@@ -112,7 +114,7 @@ export class ParadisTerminalFileUriLinkDetector implements ITerminalLinkDetector
 				continue;
 			}
 
-			const bufferRange = convertLinkRangeToBuffer(lines, this.xterm.cols, computedLink.range, startLine);
+			const bufferRange = linkLine.getBufferRange(computedLink.range);
 			links.push({
 				text,
 				uri,
@@ -130,21 +132,5 @@ export class ParadisTerminalFileUriLinkDetector implements ITerminalLinkDetector
 
 	private _excludeLineAndColSuffix(path: string): string {
 		return path.replace(/:\d+(:\d+)?$/, '');
-	}
-}
-
-class ParadisFileUriLinkAdapter implements ILinkComputerTarget {
-	constructor(
-		private _xterm: Terminal,
-		private _lineStart: number,
-		private _lineEnd: number
-	) { }
-
-	getLineCount(): number {
-		return 1;
-	}
-
-	getLineContent(): string {
-		return getXtermLineContent(this._xterm.buffer.active, this._lineStart, this._lineEnd, this._xterm.cols);
 	}
 }

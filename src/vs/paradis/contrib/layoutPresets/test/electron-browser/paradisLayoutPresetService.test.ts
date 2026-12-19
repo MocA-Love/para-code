@@ -55,7 +55,7 @@ suite('ParadisLayoutPresetService', () => {
 			return upcastPartial<IEditorPart>({
 				windowId,
 				groups,
-				applyLayout: () => { },
+				applyLayout: () => true,
 				getGroups: () => groups,
 				getGroup: (id: number) => groups.find(group => group.id === id),
 			});

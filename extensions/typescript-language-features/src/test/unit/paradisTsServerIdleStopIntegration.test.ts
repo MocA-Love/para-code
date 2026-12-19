@@ -7,7 +7,6 @@
 
 import * as assert from 'assert';
 import { execFileSync } from 'child_process';
-import 'mocha';
 import * as vscode from 'vscode';
 
 /** TS Server processes that this extension host started. */

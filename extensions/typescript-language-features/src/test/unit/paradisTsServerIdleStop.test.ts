@@ -6,7 +6,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import * as assert from 'assert';
-import 'mocha';
 import { IParadisTsServerIdleStopHost, ParadisTsServerIdleStop, paradisIdleStopDelay } from '../../paradis/paradisTsServerIdleStop';
 
 class FakeHost implements IParadisTsServerIdleStopHost {

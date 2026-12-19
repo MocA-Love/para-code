@@ -34,7 +34,8 @@ import { ITelemetryService } from '../../../../../platform/telemetry/common/tele
 import { IListStyles } from '../../../../../base/browser/ui/list/listWidget.js';
 // PARA-PATCH: defaultFindWidgetStyles/defaultToggleStyles for the findWidgetStyles override below
 import { IStyleOverride, defaultFindWidgetStyles, defaultToggleStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
-import { AgentSessionChatContextMenu, IAgentSessionsControl } from './agentSessions.js';
+import { AgentSessionChatContextMenu, IAgentSessionsControl, markCloudTaskOpen } from './agentSessions.js';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { HoverPosition } from '../../../../../base/browser/ui/hover/hoverWidget.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ISessionOpenOptions, openSession } from './agentSessionsOpener.js';
@@ -135,6 +136,7 @@ export class AgentSessionsControl extends Disposable implements IAgentSessionsCo
 		@IStorageService private readonly storageService: IStorageService,
 		@IAccessibilityService private readonly accessibilityService: IAccessibilityService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super();
 		this.visible = options.initiallyVisible ?? true;
@@ -361,7 +363,7 @@ export class AgentSessionsControl extends Disposable implements IAgentSessionsCo
 			],
 			sessionDataSource,
 			{
-				accessibilityProvider: new AgentSessionsAccessibilityProvider(),
+				accessibilityProvider: this.instantiationService.createInstance(AgentSessionsAccessibilityProvider),
 				dnd: this.instantiationService.createInstance(AgentSessionsDragAndDrop),
 				identityProvider: new AgentSessionsIdentityProvider(),
 				horizontalScrolling: false,
@@ -756,6 +758,7 @@ export class AgentSessionsControl extends Disposable implements IAgentSessionsCo
 			providerType: element.providerType,
 			source: this.options.source
 		});
+		await markCloudTaskOpen(this.commandService, element.resource, 'sessionsList').catch(onUnexpectedError);
 
 		const options = this.options.overrideSessionOpenOptions?.(e) ?? e;
 		if (this.options.overrideSessionOpen) {

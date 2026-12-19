@@ -13,7 +13,7 @@ suite('Paradis dictation availability', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('turns dictation off by default only off the Mac when the build has no runtime download source', () => {
-		const runtime = { dictationRuntime: { version: '1.2.3', urlTemplate: 'https://example.com/{target}.tgz' } };
+		const runtime = { dictationRuntime: { version: '1.2.3', urlTemplate: 'https://example.com/{target}.tgz', integrityByTarget: {} } };
 		assert.deepStrictEqual({
 			withoutRuntime: paradisDictationDefaultOverrides({}, false),
 			withRuntime: paradisDictationDefaultOverrides(runtime, false),

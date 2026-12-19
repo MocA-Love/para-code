@@ -339,6 +339,9 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
 						};
 						listeners.add(this.modelService.onModelAdded(updateIfUntitledModel));
 						listeners.add(this.modelService.onModelLanguageChanged(e => updateIfUntitledModel(e.model)));
+						listeners.add(activeEditor.onDidChangeCapabilities(() => {
+							applyAvailableEditorIds(groupActiveEditorAvailableEditorIds, activeEditor, this.editorResolverService, this.modelService);
+						}));
 					}
 				} else {
 					groupActiveEditorCanSplitInGroupContext.set(false);
@@ -1673,8 +1676,8 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
 
 	//#region closeEditor()
 
-	async closeEditor(editor: EditorInput | undefined = this.activeEditor || undefined, options?: ICloseEditorOptions): Promise<boolean> {
-		return this.doCloseEditorWithConfirmationHandling(editor, options);
+	async closeEditor(editor: EditorInput | undefined = this.activeEditor || undefined, options?: ICloseEditorOptions, internalOptions?: IInternalEditorCloseOptions): Promise<boolean> {
+		return this.doCloseEditorWithConfirmationHandling(editor, options, internalOptions);
 	}
 
 	// PARA-PATCH: scope unsaved editors to spaces — detach a retained editor without confirmation or disposal
@@ -1696,8 +1699,7 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
 		}
 
 		// Check for confirmation and veto
-		const veto = await this.handleCloseConfirmation([editor]);
-		if (veto) {
+		if (!internalOptions?.skipConfirmation && await this.handleCloseConfirmation([editor])) {
 			return false;
 		}
 
