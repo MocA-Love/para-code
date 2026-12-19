@@ -43,6 +43,7 @@ import { paradisRegisterPtyDaemonStatus } from './contrib/ptyDaemon/electron-mai
 import { paradisRegisterUpdateTerminals } from './contrib/updateTerminals/electron-main/paradisUpdateTerminalsMain.js';
 import { paradisRegisterMenuBar } from './contrib/menuBar/electron-main/paradisMenuBarMain.js';
 import { paradisRegisterKeepAwake } from './contrib/keepAwake/electron-main/paradisKeepAwakeMain.js';
+import { paradisRegisterCliTouchId } from './contrib/cliExternal/electron-main/paradisCliTouchIdMain.js';
 import { paradisRegisterTaskBoardHost } from './contrib/taskBoard/electron-main/paradisTaskBoardHostMain.js';
 import { PARADIS_MOBILE_WINDOW_LEASE_CHANNEL } from './contrib/mobileRelay/common/paradisMobileWindowLease.js';
 import { ParadisMobileWindowLeaseChannel } from './contrib/mobileRelay/electron-main/paradisMobileWindowLeaseChannel.js';
@@ -141,6 +142,7 @@ export function registerParadisMainProcessContributions(
 	// menu bar (tray) icon with the notification inbox and agent usage, off by default (see paradis/contrib/menuBar)
 	disposables.add(paradisRegisterMenuBar(mainProcessElectronServer, accessor.get(IWindowsMainService), configurationService, logService));
 	disposables.add(paradisRegisterKeepAwake(mainProcessElectronServer, accessor.get(IWindowsMainService))); // stop a window's sleep prevention when it reloads, crashes and reopens, or closes (see paradis/contrib/keepAwake)
+	paradisRegisterCliTouchId(mainProcessElectronServer); // Touch ID for allowing an outside terminal to use para (see paradis/contrib/cliExternal)
 	paradisRegisterTaskBoardHost(mainProcessElectronServer, configurationService, environmentMainService, lifecycleMainService, logService, accessor.get(IStateService), sharedProcessClient); // start the bundled task board and open it in its own window (see paradis/contrib/taskBoard). Not in `disposables`: see the health beacon above
 
 	// Renderer reload世代の唯一の権威。Main lifetimeで単調増加し、Shared再起動を跨ぐ。
