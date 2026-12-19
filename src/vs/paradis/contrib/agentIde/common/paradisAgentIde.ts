@@ -43,6 +43,8 @@ import { PARADIS_SUBAGENT_WAIT_MAX_SECONDS } from '../../agentBrowser/common/par
 import { PARADIS_CLOSE_WHEN_DONE_QUIET_MS } from '../../scheduledRuns/common/paradisCloseWhenDone.js';
 
 /** ウィンドウが shared process の IPCServer へ登録するチャネル名。 */
+import { StringSHA1 } from '../../../../base/common/hash.js';
+
 export const PARADIS_AGENT_IDE_CHANNEL = 'paradisAgentIde';
 /** {@link PARADIS_AGENT_IDE_CHANNEL} の呼び出しメソッド名。引数は `[呼び出し元のペイントークン, 要求]`。 */
 export const PARADIS_AGENT_IDE_METHOD = 'run';
@@ -1081,3 +1083,10 @@ export function paradisParseAgentIdeCall(name: string, rawArgs: unknown, options
 	}
 }
 
+
+/** ペイントークンからエージェントへ見せる ID を作る。トークンは推測できない乱数なので、ハッシュから元へは戻せない。 */
+export function paradisAgentIdeTerminalId(paneToken: string): string {
+	const sha = new StringSHA1();
+	sha.update(`paradis-agent-ide:${paneToken}`);
+	return `t_${sha.digest().slice(0, 12)}`;
+}
