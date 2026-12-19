@@ -18,9 +18,22 @@ import { paradisToolConfirmation, paradisToolTier, ParadisToolConfirmation } fro
 import type { IParadisVoiceAgentToolCall } from './paradisVoiceAgentLlm.js';
 import { paradisNormalizeJa } from './paradisVoiceAgentEchoGuard.js';
 
+/**
+ * Para Code の中だけで動く音声エージェントの道具の確かめ方（段の表には載せていない。表は MCP の道具の表のため）。
+ * 見張りの道具と、待ちの一覧は確かめない。エージェントの承認・質問への答えは人の段（holdKey）。
+ */
+const LOCAL_TOOL_CONFIRMATION: Readonly<Record<string, ParadisToolConfirmation>> = {
+	watch_terminal: 'none',
+	remind_me: 'none',
+	list_watches: 'none',
+	cancel_watch: 'none',
+	list_agent_requests: 'none',
+	answer_agent_request: 'holdKey',
+};
+
 /** その道具を声で使う前の確かめ方。表に無い道具は human の段（holdKey）になる。 */
 export function paradisVoiceAgentToolConfirmation(name: string): ParadisToolConfirmation {
-	return paradisToolConfirmation(paradisToolTier(name));
+	return Object.prototype.hasOwnProperty.call(LOCAL_TOOL_CONFIRMATION, name) ? LOCAL_TOOL_CONFIRMATION[name] : paradisToolConfirmation(paradisToolTier(name));
 }
 
 /** 声の確かめ（restate）が要る呼び出しがあるか。 */
