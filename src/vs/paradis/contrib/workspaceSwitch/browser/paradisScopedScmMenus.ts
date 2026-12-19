@@ -13,7 +13,11 @@ import { IMenu } from '../../../../platform/actions/common/actions.js';
 import { ISCMArtifact, ISCMArtifactGroup } from '../../../../workbench/contrib/scm/common/artifact.js';
 import { ISCMMenus, ISCMProvider, ISCMRepository, ISCMRepositoryMenus, ISCMResource, ISCMResourceGroup, ISCMTitleMenu } from '../../../../workbench/contrib/scm/common/scm.js';
 
-/** 見えていないリポジトリのメニューが作られたとき、捨て直すまで待つ時間（ビューが古い行を外し終えるのを待つ）。 */
+/**
+ * 見えなくなったリポジトリのメニューを捨てるまで待つ時間。ビューは行の更新を非同期に行うので、すぐに捨てると、
+ * まだ残っている古い行がメニューを取り直したり、すぐ元のスペースへ戻ったときに描き直されない行が捨てたメニューを
+ * 持ち続けたりする。ビューが行を外し終えた後に捨てる。
+ */
 const OUT_OF_SCOPE_SWEEP_DELAY_MS = 5_000;
 
 /**
@@ -24,11 +28,8 @@ const OUT_OF_SCOPE_SWEEP_DELAY_MS = 5_000;
  * 一度表示したリポジトリのメニュー（タイトルのメニューとリソースのグループのメニュー）が、待避している間も
  * context の変化を購読し続けていた（Sentry K8: SCMTitleMenu の listener が 200 本を超えた警告）。
  *
- * ここでは、見えなくなったリポジトリのメニューを捨て、次に表示されたときに作り直す。メニューは表示するときに
- * `getRepositoryMenus` で取り直されるので、捨てた後に戻ってきたリポジトリには新しいメニューが渡る。
- *
- * ビューは行の更新を非同期に行うので、見えなくなった直後に古い行がメニューを取り直すことがある。そのときは
- * {@link OUT_OF_SCOPE_SWEEP_DELAY_MS} 後にもう一度捨て直す。
+ * ここでは、見えなくなったリポジトリのメニューを {@link OUT_OF_SCOPE_SWEEP_DELAY_MS} 後に捨て、次に表示されたときに作り直す。
+ * メニューは表示するときに `getRepositoryMenus` で取り直されるので、捨てた後に戻ってきたリポジトリには新しいメニューが渡る。
  */
 export class ParadisScopedScmMenus extends Disposable implements ISCMMenus {
 
@@ -52,18 +53,24 @@ export class ParadisScopedScmMenus extends Disposable implements ISCMMenus {
 	}
 
 	getRepositoryMenus(provider: ISCMProvider): ISCMRepositoryMenus {
+		// 行を描くたびに呼ばれるので、範囲の判定は作るときだけにする
 		let menus = this.menus.get(provider);
 		if (!menus) {
 			menus = new ParadisDisposingScmRepositoryMenus(this.createMenus(provider));
 			this.menus.set(provider, menus);
-		}
-		if (!this.isInScope(provider)) {
-			this.sweep.schedule();
+			if (!this.isInScope(provider)) {
+				this.sweep.schedule();
+			}
 		}
 		return menus;
 	}
 
-	/** 見えていないリポジトリのメニューを捨てる。 */
+	/** 見えるリポジトリが変わった。少し待ってから、見えていないリポジトリのメニューを捨てる。 */
+	scheduleRetainInScope(): void {
+		this.sweep.schedule();
+	}
+
+	/** 見えていないリポジトリのメニューを今すぐ捨てる。 */
 	retainInScope(): void {
 		for (const provider of [...this.menus.keys()]) {
 			if (!this.isInScope(provider)) {

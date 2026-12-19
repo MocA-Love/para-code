@@ -39,8 +39,9 @@ The same listener leak (`ListenerLeakError`) is reported once per run, and the m
 connection failure once per outage (until the channel is established again).
 
 Every event is sent with an empty `user.geo`. Sentry otherwise looks up the city of the connection's
-IP and stores it as `user.geo` (it does not overwrite a `geo` that is already there); `infer_ip: never`
-and the project's IP scrubbing do not stop that lookup.
+IP and stores it as `user.geo`; `infer_ip: never` and the project's IP scrubbing do not stop that
+lookup. Relay's source skips it when the event already has a `geo` (2026-12-19, not yet confirmed on
+production events: check `user.geo` on events of the first release that sends the empty one).
 
 Explicit diagnostics should go through `reportParadisDiagnosticError` on desktop and
 `reportMobileDiagnosticError` on mobile. Do not pass paths, commands, prompts, URLs, credentials, or

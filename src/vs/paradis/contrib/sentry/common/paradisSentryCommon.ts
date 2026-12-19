@@ -783,8 +783,9 @@ export function paradisSanitizeSentryEvent<T extends IParadisSentryEvent>(event:
 		sdk: paradisSanitizeSdk(event.sdk),
 		// `user` is never sent, but Sentry looks up the city of the connection's IP and stores it
 		// as `user.geo` when an event arrives without one (Relay's `enrich_user_geo`, which `infer_ip: never` and the
-		// project's IP scrubbing do not stop). A `geo` that is already there, even an empty one, is not overwritten,
-		// so every event carries an empty `geo` and nothing else of the user.
+		// project's IP scrubbing do not stop). Relay's source skips the lookup when the event already has a `geo`,
+		// even an empty one, so every event carries an empty `geo` and nothing else of the user. Whether this stops
+		// the lookup in production is to be checked on events of the first release with it.
 		user: { geo: {} },
 		measurements: paradisSanitizeMeasurements(event.measurements),
 		// A tag whose name is not a plain identifier is dropped: a key is free text too (`para.` keys are fixed words).

@@ -8,11 +8,23 @@
 
 import assert from 'assert';
 import { timeout } from '../../../../../base/common/async.js';
-import { Emitter } from '../../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../../base/common/event.js';
 import { IDisposable } from '../../../../../base/common/lifecycle.js';
+import { constObservable } from '../../../../../base/common/observable.js';
+import { URI } from '../../../../../base/common/uri.js';
+import { mock } from '../../../../../base/test/common/mock.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IMenu } from '../../../../../platform/actions/common/actions.js';
+import { IMenu, IMenuService, MenuId, MenuRegistry } from '../../../../../platform/actions/common/actions.js';
+import { MenuService } from '../../../../../platform/actions/common/menuService.js';
+import { NullCommandService } from '../../../../../platform/commands/test/common/nullCommandService.js';
+import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
+import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { ContextKeyService } from '../../../../../platform/contextkey/browser/contextKeyService.js';
+import { MockKeybindingService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
+import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
+import { SCMRepositoryMenus } from '../../../../../workbench/contrib/scm/browser/menus.js';
 import { ISCMArtifact, ISCMArtifactGroup } from '../../../../../workbench/contrib/scm/common/artifact.js';
 import { ISCMProvider, ISCMRepository, ISCMRepositoryMenus } from '../../../../../workbench/contrib/scm/common/scm.js';
 import { ParadisScopedScmMenus } from '../../browser/paradisScopedScmMenus.js';
@@ -91,6 +103,62 @@ suite('ParadisScopedScmMenus', () => {
 			created: ['parked:true', 'active:false', 'parked:false'],
 		});
 	});
+
+	test('a switch drops the menus only after the view settled, so switching straight back keeps them', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const { created, inScope, menus, provider } = setup();
+		const repo = provider('repo');
+		inScope.add('repo');
+		const first = menus.getRepositoryMenus(repo);
+
+		inScope.delete('repo');
+		menus.scheduleRetainInScope();
+		inScope.add('repo');
+		await timeout(10_000);
+		const keptAfterQuickReturn = menus.getRepositoryMenus(repo) === first && !created[0].disposed;
+
+		inScope.delete('repo');
+		menus.scheduleRetainInScope();
+		const beforeDelay = created[0].disposed;
+		await timeout(10_000);
+		assert.deepStrictEqual({ keptAfterQuickReturn, beforeDelay, afterDelay: created[0].disposed }, { keptAfterQuickReturn: true, beforeDelay: false, afterDelay: true });
+	}));
+
+	test('with the real SCMRepositoryMenus, dropped title menus stop following menu changes and the fresh ones follow them', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const instantiationService = store.add(new TestInstantiationService());
+		instantiationService.stub(IContextKeyService, store.add(new ContextKeyService(new TestConfigurationService())));
+		instantiationService.stub(IMenuService, store.add(new MenuService(NullCommandService, new MockKeybindingService(), store.add(new InMemoryStorageService()))));
+		const scmProvider = new class extends mock<ISCMProvider>() {
+			override readonly providerId = 'git';
+			override readonly rootUri = URI.file('/repo');
+			override readonly groups = [];
+			override readonly onDidChangeResourceGroups = Event.None;
+			override readonly contextValue = constObservable(undefined);
+		}();
+		let inScope = true;
+		const menus = store.add(new ParadisScopedScmMenus(provider => instantiationService.createInstance(SCMRepositoryMenus, provider), Event.None, () => inScope));
+
+		const first = menus.getRepositoryMenus(scmProvider);
+		let firstChanges = 0;
+		store.add(first.titleMenu.onDidChangeTitle(() => firstChanges++));
+		inScope = false;
+		menus.retainInScope();
+		inScope = true;
+		const second = menus.getRepositoryMenus(scmProvider);
+		let secondChanges = 0;
+		store.add(second.titleMenu.onDidChangeTitle(() => secondChanges++));
+
+		const item = MenuRegistry.appendMenuItem(MenuId.SCMTitle, { command: { id: 'paradis.test.scopedScmTitle', title: 'Scoped SCM Title' }, group: 'navigation' });
+		await timeout(500);
+		const result = {
+			fresh: second !== first,
+			firstChanges,
+			secondChanges,
+			secondShowsIt: second.titleMenu.actions.some(action => action.id === 'paradis.test.scopedScmTitle'),
+		};
+		item.dispose();
+		await timeout(500);
+		assert.deepStrictEqual(result, { fresh: true, firstChanges: 0, secondChanges: 1, secondShowsIt: true });
+	}));
 
 	test('menus asked for a repository out of the space are dropped again a little later', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 		const { created, menus, provider } = setup();

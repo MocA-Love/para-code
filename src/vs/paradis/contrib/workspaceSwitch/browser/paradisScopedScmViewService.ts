@@ -240,8 +240,8 @@ export class ParadisScopedScmViewService extends Disposable implements ISCMViewS
 			this._onDidChangeVisibleRepositories.fire(visibleChange);
 		}
 
-		// 見えなくなった（待避した）リポジトリのメニューを捨てる。ビューは上のイベントでその行を外している。
-		this._menus.retainInScope();
+		// 見えなくなった（待避した）リポジトリのメニューを、ビューが上のイベントで行を外し終えた後に捨てる。
+		this._menus.scheduleRetainInScope();
 	}
 
 	get menus(): ISCMMenus { return this._menus; }

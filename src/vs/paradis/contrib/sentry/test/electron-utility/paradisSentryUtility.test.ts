@@ -39,7 +39,7 @@ suite('ParadisSentryUtility', () => {
 
 	test('re-sanitizes forwarded events without replacing their originating process', () => {
 		assert.deepStrictEqual(result.forwardedEvent, {
-			message: 'failed for ~/private.ts while requesting https://example.test/private',
+			message: 'failed for ~/private.ts while requesting https://[host]/\u2026',
 			user: { geo: {} },
 			request: null,
 			serverName: null,
