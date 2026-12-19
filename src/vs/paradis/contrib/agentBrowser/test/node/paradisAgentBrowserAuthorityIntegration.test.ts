@@ -4556,22 +4556,24 @@ suite('ParadisAgentBrowser authority integration', () => {
 			rename: async () => undefined,
 		});
 		const keys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>();
-		const register = async (id: string, window: { id: string; name: string } | undefined) => {
+		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' = 'read') => {
 			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 			keys.set(id, privateKey);
 			await ledger.add({
 				id, name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
-				scope: { tier: 'read', spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
+				scope: { tier, spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
 				...(window ? { window } : {}),
 			});
 		};
 		await register('0123456789abcdef', { id: 'ws-b', name: 'mobile' });
 		await register('1123456789abcdef', undefined);
 		await register('2123456789abcdef', { id: 'ws-gone', name: 'old' });
+		await register('3123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'act');
 		Reflect.set(fixture.service, '_cliClients', ledger);
 		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
 		Reflect.set(fixture.service, '_cliExternalEnabled', () => true);
-		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => false);
+		let insidePane: boolean | undefined = false;
+		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => insidePane);
 		Reflect.set(fixture.service, '_port', 47286);
 		// 窓 2 つ: window:1 はワークスペース ws-a、window:2 は ws-b
 		const windowCalls: string[] = [];
@@ -4611,6 +4613,13 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const action = await send('0123456789abcdef', 'tools/call', { name: 'send_terminal_input', arguments: { terminal: 't', text: 'x' } });
 		const noWindow = await send('1123456789abcdef', 'tools/call', { name: 'list_spaces' });
 		const closed = await send('2123456789abcdef', 'tools/call', { name: 'list_terminals' });
+		const readerCreates = await send('0123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
+		const actorTools = await send('3123456789abcdef', 'tools/list');
+		const actorCreates = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', branch: 'feature/x' } });
+		const actorBadArgs = await send('3123456789abcdef', 'tools/call', { name: 'remove_space', arguments: {} });
+		insidePane = undefined;
+		const actorUnverified = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
+		const readerUnverified = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces' });
 		assert.deepStrictEqual({
 			tools: tools.result?.tools?.map(tool => tool.name),
 			catalog: catalog.result?.commands?.map(command => `${command.group}:${command.tool}`),
@@ -4619,14 +4628,30 @@ suite('ParadisAgentBrowser authority integration', () => {
 			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use send_terminal_input')],
 			noWindow: [noWindow.result?.isError, noWindow.result?.content?.[0]?.text.includes('para auth login again')],
 			closed: [closed.result?.isError, closed.result?.content?.[0]?.text.includes('("old") is not open')],
+			readerCreates: readerCreates.result?.content?.[0]?.text.startsWith('This terminal was allowed only to read'),
+			actorTools: actorTools.result?.tools?.map(tool => tool.name),
+			actorCreates: actorCreates.result?.isError === true ? actorCreates.result.content?.[0]?.text : 'ok',
+			actorBadArgs: actorBadArgs.result?.isError,
+			actorUnverified: actorUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
+			readerUnverified: readerUnverified.result?.isError === true ? 'refused' : 'ok',
 		}, {
 			tools: ['list_spaces', 'list_terminals'],
 			catalog: ['ide:list_spaces', 'terminal:list_terminals'],
 			spaces: { spaces: [{ space: 's1', name: 'mobile' }] },
-			windowCalls: ['window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b"]'],
+			windowCalls: [
+				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
+				'window:2:runForClient:["3123456789abcdef",{"op":"createSpace","repository":"r1","branch":"feature/x","runSetup":false},"ws-b","act","Warp"]',
+				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
+			],
 			action: [true, true],
 			noWindow: [true, true],
 			closed: [true, true],
+			readerCreates: true,
+			actorTools: ['list_spaces', 'list_terminals', 'create_space', 'remove_space'],
+			actorCreates: 'ok',
+			actorBadArgs: true,
+			actorUnverified: true,
+			readerUnverified: 'ok',
 		});
 		fixture.service.dispose();
 	});

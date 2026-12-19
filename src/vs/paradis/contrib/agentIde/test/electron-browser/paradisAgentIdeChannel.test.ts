@@ -337,6 +337,43 @@ suite('ParadisAgentIdeChannel', () => {
 		});
 	});
 
+	test('an outside terminal allowed to act creates a space without an agent in any repository of its window, removes only its own clean space, and keeps its ledger', async () => {
+		const env = setup();
+		const call = (request: object, tier = 'act', name = 'Warp') => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, name]);
+		const readOnly = await call({ op: 'createSpace', repository: REPOSITORY.id }, 'read');
+		const withAgent = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude' });
+		const withSetup = await call({ op: 'createSpace', repository: REPOSITORY.id, runSetup: true });
+		const noRepository = await call({ op: 'createSpace' });
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id }, 'act', '[Warp](command:x)');
+		const readOther = await call({ op: 'readTerminal', terminal: id(env.otherSpace), scrollbackLines: 0 });
+		const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
+		const others = await call({ op: 'removeSpace', space: WORKTREE_KEY });
+		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY });
+		assert.deepStrictEqual({
+			readOnly: [readOnly.ok, readOnly.error?.startsWith('Outside terminals cannot run createSpace')],
+			withAgent: [withAgent.ok, withAgent.error?.startsWith('Outside terminals cannot start an agent')],
+			withSetup: withSetup.ok,
+			noRepository: [noRepository.ok, noRepository.error?.startsWith('Pass "repository"')],
+			created: created.ok ? (created.data as { space: string }).space : created.error,
+			notifiedByName: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('「Warpcommand:x」')),
+			readOther: readOther.ok,
+			forced: [forced.ok, forced.error?.startsWith('Outside terminals cannot remove a space together')],
+			others: others.ok,
+			removed: removed.ok ? (removed.data as { removed: boolean }).removed : removed.error,
+		}, {
+			readOnly: [false, true],
+			withAgent: [false, true],
+			withSetup: false,
+			noRepository: [false, true],
+			created: NEW_WORKTREE_KEY,
+			notifiedByName: true,
+			readOther: false,
+			forced: [false, true],
+			others: false,
+			removed: true,
+		});
+	});
+
 	test('reading is limited to the own space unless allowed', async () => {
 		const narrow = setup();
 		const wide = setup({ readOtherSpaces: true });
