@@ -1,0 +1,176 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+// allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
+
+// PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
+
+// 窓の声の会話。utility process・LLM・鍵はすべて偽物（通信もマイクも使わない）。
+
+import assert from 'assert';
+import { bufferToStream, VSBuffer } from '../../../../../base/common/buffer.js';
+import { CancellationToken } from '../../../../../base/common/cancellation.js';
+import { Emitter, Event } from '../../../../../base/common/event.js';
+import { IRequestContext, IRequestOptions } from '../../../../../base/parts/request/common/request.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { AuthInfo, Credentials, IRequestService } from '../../../../../platform/request/common/request.js';
+import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
+import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../../../notifications/browser/paradisNotificationsSettings.js';
+import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
+import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
+import { IParadisVoiceAgentVoiceService, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
+import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
+import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../../common/paradisVoiceAgentSession.js';
+
+const HAIKU_REPLY = JSON.stringify({ content: [{ type: 'text', text: 'ターミナルは三つです。' }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 } });
+
+class ScriptedRequestService implements IRequestService {
+	declare readonly _serviceBrand: undefined;
+	readonly onDidCompleteRequest = Event.None;
+	constructor(private readonly reply: { readonly status: number; readonly body: string }) { }
+	async request(_options: IRequestOptions, _token: CancellationToken): Promise<IRequestContext> {
+		return { res: { headers: {}, statusCode: this.reply.status }, stream: bufferToStream(VSBuffer.fromString(this.reply.body)) };
+	}
+	async resolveProxy(_url: string): Promise<string | undefined> { return undefined; }
+	async lookupAuthorization(_authInfo: AuthInfo): Promise<Credentials | undefined> { return undefined; }
+	async lookupKerberosAuthorization(_url: string): Promise<string | undefined> { return undefined; }
+	async loadCertificates(): Promise<string[]> { return []; }
+}
+
+/** utility process の声の会話の代わり。呼ばれたことを記録し、知らせは手で流す。 */
+class FakeSession implements IParadisVoiceAgentSession {
+	readonly emitter = new Emitter<IParadisVoiceAgentSessionEvent>();
+	readonly onDidChange = this.emitter.event;
+	readonly calls: unknown[] = [];
+	async start(options: IParadisVoiceAgentSessionStart): Promise<void> { this.calls.push(['start', { ...options, elevenLabsKey: options.elevenLabsKey ? 'given' : 'missing' }]); }
+	async speak(text: string): Promise<void> { this.calls.push(['speak', text]); }
+	async endReply(): Promise<void> { this.calls.push(['endReply']); }
+	async stopSpeaking(): Promise<void> { this.calls.push(['stopSpeaking']); }
+	async setRate(rate: number): Promise<void> { this.calls.push(['setRate', rate]); }
+	async setTalking(talking: boolean): Promise<void> { this.calls.push(['setTalking', talking]); }
+	async stop(): Promise<void> { this.calls.push(['stop']); }
+}
+
+suite('Paradis voice agent: voice in the window', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } } = {}) {
+		const present = options.keys ?? ['elevenlabs', 'anthropic'];
+		const invalid: ParadisVoiceAgentKeyProvider[] = [];
+		const keys = upcastPartial<IParadisVoiceAgentKeysService>({
+			useKey: async <T>(provider: ParadisVoiceAgentKeyProvider, use: (key: string) => Promise<T>) => present.includes(provider) ? use('fake-key') : undefined,
+			markInvalid: provider => { invalid.push(provider); },
+		});
+		const configuration = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.playbackRate': 1.1, ...options.settings });
+		const storage = store.add(new InMemoryStorageService());
+		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys));
+		const session = new FakeSession();
+		store.add(session.emitter);
+		const crash = store.add(new Emitter<void>());
+		const voiceService: IParadisVoiceAgentVoiceService = { _serviceBrand: undefined, supported: true, session: () => session, onDidCrash: crash.event };
+		const notifications = upcastPartial<IParadisNotificationsSettingsService>({
+			getAivisSettings: () => upcastPartial<IParadisAivisSettings>({ elevenLabsVoiceId: options.voiceId ?? 'voice-fake' }),
+		});
+		const controller = store.add(new ParadisVoiceAgentVoiceController(conversation, voiceService, keys, notifications, configuration));
+		const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+		return { controller, conversation, session, invalid, crash, settle };
+	}
+
+	test('a finished utterance is answered by the text LLM and read aloud; what was not passed on is written down with the reason', async () => {
+		const { controller, conversation, session, settle } = create();
+		await controller.toggle();
+		session.emitter.fire({ type: 'state', state: 'listening', voiceProcessing: true });
+		session.emitter.fire({ type: 'interim', text: 'ターミナルは' });
+		const interim = controller.interim;
+		session.emitter.fire({ type: 'turn', text: 'ターミナルはいくつある', supersedes: false });
+		await settle();
+		await settle();
+		session.emitter.fire({ type: 'speaking', speaking: true });
+		const speakingState = controller.state;
+		session.emitter.fire({ type: 'dropped', reason: 'backchannel', text: 'うん' });
+		session.emitter.fire({ type: 'usage', listenSeconds: 3600, speechChars: 1000 });
+		assert.deepStrictEqual({
+			interim,
+			speakingState,
+			calls: session.calls,
+			entries: conversation.entries.map(entry => [entry.role, entry.text]),
+			cost: Number(conversation.costUsd.toFixed(5)),
+		}, {
+			interim: 'ターミナルは',
+			speakingState: 'speaking',
+			calls: [
+				['start', { elevenLabsKey: 'given', voiceId: 'voice-fake', rate: 1.1, language: 'en', pushToTalk: false }],
+				['speak', 'ターミナルは三つです。'],
+			],
+			entries: [
+				['user', 'ターミナルはいくつある'],
+				['assistant', 'ターミナルは三つです。'],
+				['note', '「うん」は読み上げ中の相づちだけなので、返事は作りませんでした。'],
+			],
+			// Haiku 1000/100 トークン（$0.00015）＋ Scribe 1 時間（$0.22）＋ 読み上げ 1,000 文字（$0.04）
+			cost: 0.26015,
+		});
+		await controller.stop();
+	});
+
+	test('a turn the LLM cannot answer ends the reply so listening goes on, and the reason is in the banner', async () => {
+		const { controller, conversation, session, settle } = create({ keys: ['elevenlabs'] });
+		await controller.start();
+		session.emitter.fire({ type: 'turn', text: '状況を教えて', supersedes: false });
+		await settle();
+		await settle();
+		assert.deepStrictEqual({ calls: session.calls.slice(1), problem: conversation.problem }, {
+			calls: [['endReply']],
+			problem: { kind: 'noKey', provider: 'anthropic' },
+		});
+		await controller.stop();
+	});
+
+	test('does not start without the ElevenLabs key or a voice, and reports a denied microphone and a crash', async () => {
+		const noKey = create({ keys: ['anthropic'] });
+		await noKey.controller.start();
+		const noVoice = create({ voiceId: ' ' });
+		await noVoice.controller.start();
+		const denied = create();
+		await denied.controller.start();
+		denied.session.emitter.fire({ type: 'failed', where: 'mic', code: 'micDenied', detail: '' });
+		denied.session.emitter.fire({ type: 'state', state: 'stopped' });
+		const crashed = create();
+		await crashed.controller.start();
+		crashed.crash.fire();
+		const badKey = create();
+		await badKey.controller.start();
+		badKey.session.emitter.fire({ type: 'failed', where: 'listen', code: 'invalidKey', detail: '' });
+		assert.deepStrictEqual({
+			noKey: [noKey.controller.state, noKey.conversation.problem, noKey.session.calls.length],
+			noVoice: [noVoice.controller.state, noVoice.conversation.problem, noVoice.session.calls.length],
+			denied: [denied.controller.state, denied.conversation.problem],
+			crashed: [crashed.controller.state, crashed.conversation.problem],
+			badKey: [badKey.conversation.problem, badKey.invalid],
+		}, {
+			noKey: ['off', { kind: 'noVoiceKey' }, 0],
+			noVoice: ['off', { kind: 'noVoice' }, 0],
+			denied: ['off', { kind: 'voice', code: 'micDenied' }],
+			crashed: ['off', { kind: 'voice', code: 'exited' }],
+			badKey: [{ kind: 'voiceService', where: 'listen', failure: 'invalidKey' }, ['elevenlabs']],
+		});
+		await badKey.controller.stop();
+	});
+
+	test('stops listening once the monthly budget is used up', async () => {
+		const { controller, conversation, session } = create({ settings: { 'paradis.voiceAgent.monthlyBudgetUsd': 1 } });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		session.emitter.fire({ type: 'usage', listenSeconds: 5 * 3600, speechChars: 0 });
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		assert.deepStrictEqual({ state: controller.state, problem: conversation.problem, last: session.calls.at(-1) }, {
+			state: 'off',
+			problem: { kind: 'overBudget', budget: 1 },
+			last: ['stop'],
+		});
+	});
+});

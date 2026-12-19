@@ -7,7 +7,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 // 音声エージェントの別ウィンドウ「声」の中身（設計の案 A「会話の記録」）。上から、作りとモデルと費用の帯、
-// 返事を作れなかった理由の帯、会話の記録、話しかける欄。この段は文字の欄だけで、声は後の PR で足す。
+// 返事を作れなかった理由の帯、会話の記録、話しかける欄（マイクのボタンで声の会話を始める・止める）。
 
 import * as dom from '../../../../base/browser/dom.js';
 import { Codicon } from '../../../../base/common/codicons.js';
@@ -22,6 +22,7 @@ import { createParadisChip } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
 import { ParadisInputField } from '../../../browser/paradisInputField.js';
 import { ParadisVoiceAgentConversation, ParadisVoiceAgentProblem } from './paradisVoiceAgentConversation.js';
+import { ParadisVoiceAgentVoiceController } from './paradisVoiceAgentVoice.js';
 
 const $ = dom.$;
 
@@ -55,7 +56,28 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 		case 'overBudget':
 			return { text: localize('paradis.voiceAgent.window.overBudget', "今月の上限 ${0} を超えたので、返事を止めています。", problem.budget), danger: true, openSettings: true };
 		case 'liveNotYet':
-			return { text: localize('paradis.voiceAgent.window.liveNotYet', "Gemini Live の作りは声と一緒に次の版で使えます。今は設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: true };
+			return { text: localize('paradis.voiceAgent.window.liveNotYetVoice', "Gemini Live の作りはまだ使えません。今は設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: true };
+		case 'noVoiceKey':
+			return { text: localize('paradis.voiceAgent.window.noVoiceKey', "ElevenLabs の API キーがありません。声の聞き取りと読み上げに使います。設定の「音声エージェント」で入れてください。"), danger: false, openSettings: true };
+		case 'noVoice':
+			return { text: localize('paradis.voiceAgent.window.noVoice', "読み上げの声が決まっていません。設定の「通知」の音声報告で ElevenLabs の声を選んでください。"), danger: false, openSettings: true };
+		case 'voice':
+			switch (problem.code) {
+				case 'micDenied': return { text: localize('paradis.voiceAgent.window.micDenied', "マイクが許可されていません。macOS のシステム設定の「プライバシーとセキュリティ」→「マイク」で Para Code を許可してください。"), danger: true, openSettings: false };
+				case 'noInput': return { text: localize('paradis.voiceAgent.window.noInput', "使えるマイクが見つかりません。マイクをつないでから、もう一度マイクのボタンを押してください。"), danger: true, openSettings: false };
+				case 'helperMissing': return { text: localize('paradis.voiceAgent.window.helperMissing', "マイクと読み上げの補助プログラムが見つかりません。Para Code を入れ直してください。"), danger: true, openSettings: false };
+				case 'engine':
+				case 'exited': return { text: localize('paradis.voiceAgent.window.voiceEngine', "マイクと読み上げが止まりました。もう一度マイクのボタンを押してください。"), danger: true, openSettings: false };
+			}
+		case 'voiceService': {
+			const what = problem.where === 'listen' ? localize('paradis.voiceAgent.window.listenWhat', "聞き取り（ElevenLabs Scribe）") : localize('paradis.voiceAgent.window.speechWhat', "読み上げ（ElevenLabs）");
+			switch (problem.failure) {
+				case 'invalidKey': return { text: localize('paradis.voiceAgent.window.voiceInvalidKey', "{0} の API キーが通りません（認証に失敗）。", what), danger: true, openSettings: true };
+				case 'limited': return { text: localize('paradis.voiceAgent.window.voiceLimited', "{0} の回数か残高の上限に当たりました。", what), danger: true, openSettings: false };
+				case 'server': return { text: localize('paradis.voiceAgent.window.voiceServer', "{0} のサーバーとの接続が切れました。もう一度マイクのボタンを押してください。", what), danger: false, openSettings: false };
+				case 'network': return { text: localize('paradis.voiceAgent.window.voiceNetwork', "{0} につながりませんでした。ネットワークを確かめてください。", what), danger: false, openSettings: false };
+			}
+		}
 	}
 }
 
@@ -69,11 +91,13 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 	private readonly status: HTMLElement;
 	private readonly input: ParadisInputField;
 	private readonly sendButton: ParadisButton;
+	private readonly micButton: ParadisButton;
 	private readonly bannerStore = this._register(new DisposableStore());
 
 	constructor(
 		container: HTMLElement,
 		private readonly conversation: ParadisVoiceAgentConversation,
+		private readonly voice: ParadisVoiceAgentVoiceController,
 		@ICommandService private readonly commandService: ICommandService,
 		@IHostService private readonly hostService: IHostService,
 	) {
@@ -95,9 +119,13 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 
 		const bar = dom.append(this.root, $('.paradis-voice-agent-bar'));
 		this.status = dom.append(bar, $('span.paradis-voice-agent-status'));
+		this.micButton = this._register(new ParadisButton(bar, { kind: 'icon', small: true, icon: Codicon.mic, ariaLabel: localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）") }));
+		this.micButton.element.classList.add('paradis-voice-agent-mic');
+		this.micButton.element.classList.toggle('hidden', !this.voice.supported);
+		this._register(this.micButton.onDidClick(() => void this.voice.toggle()));
 		this.input = this._register(new ParadisInputField(bar, {
 			ariaLabel: localize('paradis.voiceAgent.window.inputAria', "音声エージェントに話しかける"),
-			placeholder: localize('paradis.voiceAgent.window.placeholder', "文字で話しかける（声は次の版で使えます）"),
+			placeholder: localize('paradis.voiceAgent.window.placeholderText', "文字で話しかける"),
 			small: true,
 		}));
 		this.input.element.classList.add('paradis-voice-agent-input');
@@ -111,6 +139,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		}));
 
 		this._register(this.conversation.onDidChange(() => this.render()));
+		this._register(this.voice.onDidChange(() => this.render()));
 		this.render();
 	}
 
@@ -176,11 +205,16 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 
 		dom.clearNode(this.log);
 		if (conversation.entries.length === 0) {
-			dom.append(this.log, $('.paradis-voice-agent-empty')).textContent = localize('paradis.voiceAgent.window.empty', "下の欄から文字で話しかけられます。声での聞き取りと読み上げ、エージェントの状況を読む道具は、次の版で足します。");
+			dom.append(this.log, $('.paradis-voice-agent-empty')).textContent = this.voice.supported
+				? localize('paradis.voiceAgent.window.emptyVoice', "マイクのボタンを押すと声で話しかけられます。下の欄から文字でも話しかけられます。エージェントの状況を読む道具は、次の版で足します。")
+				: localize('paradis.voiceAgent.window.emptyText', "下の欄から文字で話しかけられます。声の会話は Mac のデスクトップ版で使えます。");
 		}
 		for (const entry of conversation.entries) {
 			const message = dom.append(this.log, $(`.paradis-voice-agent-message.${entry.role}`));
 			message.textContent = entry.text;
+			if (entry.role === 'note') {
+				continue;
+			}
 			const meta: string[] = [new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })];
 			if (entry.latencyMs !== undefined) {
 				meta.push(localize('paradis.voiceAgent.window.latency', "{0} 秒", (entry.latencyMs / 1000).toFixed(1)));
@@ -191,9 +225,25 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			dom.append(this.log, $(`.paradis-voice-agent-meta.${entry.role}`)).textContent = meta.join(' · ');
 		}
 
+		const interim = this.voice.interim;
+		if (interim) {
+			dom.append(this.log, $('.paradis-voice-agent-message.user.interim')).textContent = interim;
+		}
+
 		const thinking = conversation.state === 'thinking';
+		const voiceState = this.voice.state;
 		this.status.classList.toggle('thinking', thinking);
-		this.status.textContent = thinking ? localize('paradis.voiceAgent.window.thinking', "考え中") : localize('paradis.voiceAgent.window.idle', "待機");
+		this.status.classList.toggle('listening', voiceState === 'listening' && !thinking);
+		this.status.classList.toggle('speaking', voiceState === 'speaking');
+		this.status.textContent = voiceState === 'speaking' ? localize('paradis.voiceAgent.window.speaking', "話しています")
+			: thinking ? localize('paradis.voiceAgent.window.thinking', "考え中")
+				: voiceState === 'starting' ? localize('paradis.voiceAgent.window.starting', "マイクを準備中")
+					: voiceState === 'listening' ? localize('paradis.voiceAgent.window.listening', "聞いています")
+						: localize('paradis.voiceAgent.window.idle', "待機");
+		const on = voiceState !== 'off';
+		this.micButton.element.classList.toggle('active', on);
+		this.micButton.element.setAttribute('aria-pressed', String(on));
+		this.micButton.element.setAttribute('aria-label', on ? localize('paradis.voiceAgent.window.micStop', "声の会話を止める") : localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）"));
 		this.layout();
 	}
 }

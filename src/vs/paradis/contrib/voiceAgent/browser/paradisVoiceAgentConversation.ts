@@ -45,6 +45,8 @@ import {
 	paradisVoiceAgentRecentTurns,
 	ParadisVoiceAgentLlmFailure,
 } from '../common/paradisVoiceAgentLlm.js';
+import type { ParadisVoiceAgentServiceFailure } from '../common/paradisVoiceAgentSession.js';
+import type { ParadisVoiceIoErrorCode } from '../common/paradisVoiceIo.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 
 /** 今月の使用量の保存先（この機能だけが読み書きする）。 */
@@ -54,7 +56,8 @@ const REPLY_TIMEOUT_MS = 60_000;
 
 /** 記録の 1 件。 */
 export interface IParadisVoiceAgentEntry {
-	readonly role: 'user' | 'assistant';
+	/** note は声の会話の知らせ（聞き取った発話を渡さなかった理由など）。LLM には渡さない */
+	readonly role: 'user' | 'assistant' | 'note';
 	readonly text: string;
 	readonly at: number;
 	/** 返事の費用（米ドル）。 */
@@ -72,8 +75,16 @@ export type ParadisVoiceAgentProblem =
 	| { readonly kind: 'refused' }
 	| { readonly kind: 'unreadable' }
 	| { readonly kind: 'overBudget'; readonly budget: number }
-	/** Gemini Live の作りは声の PR で足す。 */
-	| { readonly kind: 'liveNotYet' };
+	/** Gemini Live の作りは後の PR で足す。 */
+	| { readonly kind: 'liveNotYet' }
+	/** 声に使う ElevenLabs の API キーが無い */
+	| { readonly kind: 'noVoiceKey' }
+	/** 読み上げの声（ElevenLabs）が決まっていない */
+	| { readonly kind: 'noVoice' }
+	/** マイクと読み上げの補助プログラムが使えない・止まった */
+	| { readonly kind: 'voice'; readonly code: ParadisVoiceIoErrorCode }
+	/** 聞き取り（Scribe）か読み上げ（ElevenLabs）の失敗 */
+	| { readonly kind: 'voiceService'; readonly where: 'listen' | 'speech'; readonly failure: ParadisVoiceAgentServiceFailure };
 
 export type ParadisVoiceAgentState = 'idle' | 'thinking';
 
@@ -155,7 +166,12 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		const provider = paradisVoiceAgentLlmProvider(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_PROVIDER_SETTING));
 		const model = paradisVoiceAgentModel(provider, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_MODEL_SETTING));
 		const effort = paradisVoiceAgentEffort(model, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING));
-		const turns: IParadisVoiceAgentTurn[] = this._entries.map(entry => ({ role: entry.role, text: entry.text }));
+		const turns: IParadisVoiceAgentTurn[] = [];
+		for (const entry of this._entries) {
+			if (entry.role !== 'note') {
+				turns.push({ role: entry.role, text: entry.text });
+			}
+		}
 		const request = paradisVoiceAgentLlmRequest(provider, model, effort, paradisVoiceAgentRecentTurns(turns));
 
 		const source = new CancellationTokenSource();
@@ -211,6 +227,24 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		}
 		this._entries.push({ role: 'assistant', text: reply.text, at: this.now(), costUsd: cost, latencyMs: this.now() - started, model: model.id });
 		this.finish(undefined);
+	}
+
+	/** 声の会話の知らせを記録に足す（LLM には渡さない）。 */
+	addNote(text: string): void {
+		this._entries.push({ role: 'note', text, at: this.now() });
+		this._onDidChange.fire();
+	}
+
+	/** 声の会話から、返事とは別の理由を帯に出す。undefined で消す。 */
+	setProblem(problem: ParadisVoiceAgentProblem | undefined): void {
+		this._problem = problem;
+		this._onDidChange.fire();
+	}
+
+	/** 声の費用（聞き取り・読み上げ）を、この会話と今月の使用量に足す。 */
+	addUsageCost(usd: number): void {
+		this.addCost(usd);
+		this._onDidChange.fire();
 	}
 
 	/** 待っている返事を捨てる（窓を閉じた・試験の機能を切った・次の発言が来た）。 */
