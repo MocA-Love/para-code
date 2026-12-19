@@ -841,6 +841,15 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 	},
 	{
 		sectionId: 'psd-sec-agentide',
+		key: 'paradis.cliExternal.enabled',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.cliExternalEnabled', "Para Code の外のターミナルから para を使えるようにする（試験的）"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.cliExternalEnabledDesc', "Warp や iTerm など外のターミナルで para auth login を打つと、Para Code に確認が出ます。Touch ID で許可した端末だけがつながります。今はつないだ端末の確認と取り消しだけができます。オフにすると、外からの要求と新しい登録をすべて断ります。"),
+		keywords: 'cli para outside terminal external login touch id',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.agentIdeSkills', "Claude Code と Codex にスキルを設置"),
 		// allow-any-unicode-next-line

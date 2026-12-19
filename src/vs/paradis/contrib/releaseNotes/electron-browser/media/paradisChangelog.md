@@ -24,6 +24,7 @@ Para Code が本家 VS Code に加えた変更の一覧です。新しいバー�
 - Para Code Mobile の通知から計画の確認を「承認」したときは、編集を自動で受け入れる選択肢ではなく普通の承認の選択肢を選ぶようにしました。普通の承認の選択肢が画面に無いときは送らず、アプリで答えるよう知らせます。
 - PC のターミナルで拒否した許可や、ターミナルを閉じたペインの許可・質問の通知が、Para Code Mobile の通知の一覧とロック画面に残り続けることがあったのを直しました。タスクボードで `board_ask_human` の質問に、ボードではなくターミナルで答えたときも、ボードの質問が閉じるようになりました。
 - エージェントが `para agent sessions` と `para agent history`（MCP の `list_agent_sessions`・`read_agent_history`）で、Para Code のターミナルで動いている Claude Code・Codex・OpenCode・Antigravity CLI の会話を、チャット表示と同じ形で読めるようにしました。発言・返事・ツールの呼び出し・質問・使用量と、今の承認待ちや作業中の様子を返します。読めるのは `para terminal list` と同じ範囲（自分のスペースのターミナルと自分が作ったもの）で、ツールの結果と思考は自分のスペースの会話でだけ出せます。Rex のペインは含めません。
+- Para Code の外のターミナル（Warp・iTerm など）から `para` を使う準備として、「設定 (Para Code)」に **Para Code の外のターミナルから para を使えるようにする**（試験的）を足しました。オンにして外のターミナルで `para auth login` を打つと Para Code に確認が出て、確認コードを見比べて Touch ID で許可した端末だけがつながります（Touch ID の無い Mac では、ターミナルに出たコードを打ち込みます）。今はつないだ端末の確認（`para auth status`）と取り消し（`para auth logout`）だけができます。
 
 ## paracode-212（2026-12-19）
 

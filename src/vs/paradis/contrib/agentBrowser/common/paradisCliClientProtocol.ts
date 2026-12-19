@@ -195,3 +195,87 @@ export function paradisParseCliClientScope(value: unknown): IParadisCliClientSco
 		...(commands !== undefined ? { commands: [...commands as string[]] } : {}),
 	};
 }
+
+// ---- 登録（ペアリング） ----------------------------------------------------------------------------------------
+
+/** 外の接続先を受けるかの設定（既定オフ）。オフの間は登録も要求も断る。 */
+export const PARADIS_CLI_EXTERNAL_ENABLED_SETTING = 'paradis.cliExternal.enabled';
+/** 登録を頼む入口（本文 {@link IParadisCliPairRequest}、答え {@link IParadisCliPairStarted}）。 */
+export const PARADIS_CLI_PAIR_PATH = '/paradis-cli/pair';
+/** 登録の答えを待つ入口（本文 `{ requestId }`、答え {@link ParadisCliPairOutcome}）。 */
+export const PARADIS_CLI_PAIR_WAIT_PATH = '/paradis-cli/pair/wait';
+/** 自分の登録を外す JSON-RPC のメソッド（`para auth logout`）。 */
+export const PARADIS_CLI_CLIENT_LOGOUT_METHOD = 'para-cli/logout';
+/** 利用者が答えるまで待つ長さ。 */
+export const PARADIS_CLI_PAIR_TIMEOUT_MS = 120_000;
+/** shared process が窓へ登録の確認を頼むチャネル。 */
+export const PARADIS_CLI_PAIRING_CHANNEL = 'paradisCliPairing';
+
+export const enum ParadisCliPairingMethod {
+	/** その窓が前面か（どの窓に確認を出すかを決める）。 */
+	HasFocus = 'hasFocus',
+	/** 確認を出して答えを返す（{@link IParadisCliPairingPrompt} → {@link IParadisCliPairingAnswer}）。 */
+	Confirm = 'confirm',
+	/** 待っている確認を閉じる（時間切れ・CLI が切れた）。引数は requestId。 */
+	Dismiss = 'dismiss',
+}
+
+/** CLI が送る登録の要求。 */
+export interface IParadisCliPairRequest {
+	/** 利用者が付けた名前（無ければ CLI が端末の名前を入れる）。 */
+	readonly name: string;
+	/** Ed25519 の公開鍵（SPKI の DER を base64url）。 */
+	readonly publicKey: string;
+}
+
+/** 登録の要求を受けた答え。CLI は {@link code} を出して待つ。 */
+export interface IParadisCliPairStarted {
+	readonly requestId: string;
+	readonly code: string;
+	readonly timeoutSeconds: number;
+}
+
+/** 登録の結果。 */
+export type ParadisCliPairOutcome =
+	| { readonly approved: true; readonly id: string; readonly kind: ParadisCliClientKind; readonly scope: IParadisCliClientScope; readonly expiresAt: string }
+	| { readonly approved: false; readonly reason: 'denied' | 'timeout' | 'unknown-request' | 'not-written' };
+
+/** 窓に出す確認の中身。 */
+export interface IParadisCliPairingPrompt {
+	readonly requestId: string;
+	readonly name: string;
+	readonly code: string;
+	/** 起動元の鎖（自分から祖先へ）。読めなければ空。 */
+	readonly ancestry: readonly string[];
+	/** 祖先に居たエージェントの名前。 */
+	readonly agent?: string;
+	/** 起動元を読めなかった・ペインの中かを確かめられなかった（エージェントとして扱う）。 */
+	readonly ancestryUnknown?: boolean;
+	/** SSH でこの Mac に入った中から。 */
+	readonly ssh: boolean;
+	readonly timeoutMs: number;
+}
+
+/** 窓の答え。 */
+export type IParadisCliPairingAnswer =
+	| { readonly approved: false }
+	| { readonly approved: true; readonly kind: 'person' | 'agent'; readonly tier: ParadisCliClientTier; readonly spaces: 'window'; readonly browser: boolean; readonly days: number; readonly confirmedBy: 'touchid' | 'code' };
+
+/** 確認コード（紛らわしい文字を除いた 6 文字を `XXX-XXX` に並べる）。 */
+export function paradisCliPairingCode(randomBytes: Uint8Array): string {
+	const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+	let code = '';
+	for (let index = 0; index < 6; index++) {
+		code += alphabet[(randomBytes[index] ?? 0) % alphabet.length];
+		if (index === 2) {
+			code += '-';
+		}
+	}
+	return code;
+}
+
+/** 打ち込まれた確認コードが合っているか（大小文字・区切りを無視する）。 */
+export function paradisCliPairingCodeMatches(typed: string, code: string): boolean {
+	const normalize = (value: string) => value.toUpperCase().replace(/[^0-9A-Z]/g, '');
+	return normalize(typed).length > 0 && normalize(typed) === normalize(code);
+}

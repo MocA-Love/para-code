@@ -20,6 +20,7 @@ import { promises as fs } from 'fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from '../../../../base/common/path.js';
 import { IParadisCliCatalog, IParadisCliCallMeta, IParadisCliCommand, PARADIS_CLI_CATALOG_METHOD, PARADIS_CLI_CONVERSATION_MAX_LENGTH, PARADIS_CLI_META_KEY, PARADIS_CLI_PROTOCOL_VERSION, PARADIS_CLI_RESERVED_FLAGS } from '../common/paradisCliCatalog.js';
 import { paradisArgumentAliasTarget } from './paradisToolArgumentAliasSchema.js';
+import { paradisCliAuth, paradisCliAuthHttpPost } from './paradisCliClientAuth.js';
 
 export const PARADIS_CLI_TOKEN_ENV = 'PARA_CODE_TERMINAL_PANE_ID';
 export const PARADIS_CLI_PORT_FILE_ENV = 'PARA_CODE_MCP_PORT_FILE';
@@ -294,7 +295,7 @@ export function paradisCliCallMeta(env: Readonly<Record<string, string | undefin
 export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string, params: Record<string, unknown> | undefined, readOnly: boolean): Promise<unknown> {
 	const token = runtime.env[PARADIS_CLI_TOKEN_ENV];
 	if (token === undefined || token.length === 0) {
-		throw new ParadisCliUnavailableError(`${PARADIS_CLI_TOKEN_ENV} is not set. Run para in a terminal of Para Code.`);
+		throw new ParadisCliUnavailableError(`${PARADIS_CLI_TOKEN_ENV} is not set. Run para in a terminal of Para Code. (Outside terminals can only run para auth login, para auth status and para auth logout for now.)`);
 	}
 	const post = runtime.post ?? paradisCliHttpPost;
 	const now = runtime.now ?? Date.now;
@@ -1021,6 +1022,16 @@ async function run(runtime: IParadisCliRuntime): Promise<ParadisCliExit> {
 	const argv = runtime.argv;
 	const refresh = argv.includes('--refresh');
 	const [first, second, ...rest] = argv.filter(arg => arg !== '--refresh');
+	if (first === 'auth') {
+		// Para Code の外のターミナルの登録（ペインのトークンも品書きも使わない）
+		return await paradisCliAuth({
+			env: runtime.env, home: runtime.home, platform: process.platform,
+			stdout: runtime.stdout, stderr: runtime.stderr,
+			post: paradisCliAuthHttpPost,
+			isProcessAlive: runtime.isProcessAlive ?? paradisCliProcessAlive,
+			now: runtime.now ?? Date.now,
+		}, [second, ...rest].filter((arg): arg is string => arg !== undefined)) as ParadisCliExit;
+	}
 	if (first === 'status') {
 		const now = runtime.now ?? Date.now;
 		const startedAt = now();

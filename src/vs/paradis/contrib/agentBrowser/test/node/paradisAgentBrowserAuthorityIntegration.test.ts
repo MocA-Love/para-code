@@ -4487,6 +4487,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 		});
 		Reflect.set(fixture.service, '_cliClients', ledger);
 		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
+		let enabled = true;
+		Reflect.set(fixture.service, '_cliExternalEnabled', () => enabled);
 		let insidePane = false;
 		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => insidePane);
 		let nonce = 0;
@@ -4515,6 +4517,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const fromPage = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { origin: 'https://example.com' });
 		insidePane = true;
 		const fromPane = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
+		insidePane = false;
+		enabled = false;
+		const disabled = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
 		const log = (files.get('/userdata/logs/paradis-cli-access.jsonl') ?? '').trim().split('\n').map(line => (JSON.parse(line) as { method: string; result: string })).map(entry => `${entry.method}:${entry.result}`);
 		assert.deepStrictEqual({
 			whoami: { status: whoami.status, name: (JSON.parse(whoami.body) as { result?: { name?: string } }).result?.name },
@@ -4523,6 +4528,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			relayed: [relayed.status, (JSON.parse(relayed.body) as { reason: string }).reason],
 			fromPage: fromPage.status,
 			fromPane: [fromPane.status, (JSON.parse(fromPane.body) as { reason: string }).reason],
+			disabled: [disabled.status, (JSON.parse(disabled.body) as { reason: string }).reason],
 			log,
 		}, {
 			whoami: { status: 200, name: 'Warp' },
@@ -4531,6 +4537,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			relayed: [401, 'bad-signature'],
 			fromPage: 403,
 			fromPane: [403, 'from-pane'],
+			disabled: [403, 'disabled'],
 			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
 		});
 		fixture.service.dispose();
