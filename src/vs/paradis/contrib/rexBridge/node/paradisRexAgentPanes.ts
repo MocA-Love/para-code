@@ -30,6 +30,8 @@ import { type IParadisRexPaneAgent, type ParadisRexAgentKind, type ParadisRexPan
 const TERMINAL_ID_BASE = 1_000_000_000;
 /** Claude Code の `~/.claude/sessions/<pid>.json` を読み直す間隔。 */
 const CLAUDE_POLL_MS = 3_000;
+/** 覚えておく閉じたブロックの数。 */
+const CLOSED_BLOCKS_MAX = 1_000;
 /** Rex のペインのトークンの頭（ログ・テストで見分けるため。残りは乱数）。 */
 const REX_TOKEN_PREFIX = 'rex-agent-';
 
@@ -85,6 +87,8 @@ interface IEntry {
 export class ParadisRexAgentPanes {
 
 	private readonly entries = new Map<string, IEntry>();
+	/** 閉じたブロック（Rex のブロックの ID は使い回されない）。閉じた後に届いた読み直しで台帳を作り直さない。 */
+	private readonly closedBlocks = new Set<string>();
 	private readonly windowSession = `rex-${randomBytes(9).toString('base64url')}`;
 	private revision = 0;
 	private nextTerminalId = TERMINAL_ID_BASE;
@@ -115,7 +119,7 @@ export class ParadisRexAgentPanes {
 
 	/** そのブロックの手前のプロセス（読み直した・`process_changed`）。`startedNow` は起動を今見た（起動の前の状態を知っている）。 */
 	observe(blockId: string, process: IParadisRexProcessInfo | undefined, startedNow: boolean): void {
-		if (this.disposed) {
+		if (this.disposed || this.closedBlocks.has(blockId)) {
 			return;
 		}
 		const kind = paradisRexAgentOfProcess(process);
@@ -181,6 +185,10 @@ export class ParadisRexAgentPanes {
 
 	/** ブロックが閉じた。 */
 	forget(blockId: string): void {
+		this.closedBlocks.add(blockId);
+		if (this.closedBlocks.size > CLOSED_BLOCKS_MAX) {
+			this.closedBlocks.delete(this.closedBlocks.values().next().value!);
+		}
 		const entry = this.entries.get(blockId);
 		if (entry === undefined) {
 			return;

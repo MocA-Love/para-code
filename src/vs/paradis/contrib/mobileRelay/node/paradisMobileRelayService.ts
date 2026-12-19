@@ -2092,6 +2092,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	 * 出口（composeNotifyVariants）が transcript のターンの終わりから決める。
 	 */
 	private notifyAgentAutoContinueStopped(token: string, terminalId: number, owner: IParadisMobilePaneOwner): void {
+		if (owner.windowId === PARADIS_REX_AGENT_WINDOW_ID) {
+			// Rex のペインには自動の continue を頼まない（ここへは来ないはず。来ても開く先が無いので知らせない）
+			return;
+		}
 		this.dispatchAgentNotify(owner, { kind: 'agent-error', idPrefix: 'e', body: '', category: 'error', agent: 'codex', terminalId, agentToken: token });
 	}
 

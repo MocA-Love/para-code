@@ -94,6 +94,7 @@ import { paradisAntigravityApprovalHold } from '../../agentBrowser/node/paradisA
 import { IParadisStructuredAgentRequest, IParadisStructuredAgentSession, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
 import { paradisIsStructuredAgentToken, paradisStructuredAgentPanes } from '../../agentBrowser/node/paradisStructuredAgentPanes.js';
 import { paradisIsRexAgentToken } from '../../rexBridge/node/paradisRexAgentPanes.js';
+import { PARADIS_REX_AGENT_WINDOW_ID } from '../../rexBridge/common/paradisRexProtocol.js';
 import { paradisIsAntigravityTranscriptPath, PARADIS_ANTIGRAVITY_QUESTION_TOOL } from '../../agentBrowser/common/paradisAntigravityHooks.js';
 import { paradisAntigravityBrainRoot, paradisAntigravityConversationIdFromTranscriptPath, paradisAntigravityTranscriptStartsAsChild, paradisIsAntigravityChildConversation, paradisReadAntigravityConversationLineage } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisAgentMonitor, ParadisAgentMonitorWatch, paradisMonitorsForStoppedPane } from '../../agentChat/common/paradisAgentMonitors.js';
@@ -4631,7 +4632,8 @@ export class ParadisMobileAgentChat extends Disposable {
 		const session = this.paneSessions.get(token);
 		const terminalId = this.terminalIdForToken(token);
 		const owner = terminalId !== undefined ? this.ownerForPane(terminalId, token) : undefined;
-		if (session?.agent !== 'codex' || terminalId === undefined || owner === undefined || !this.tailers.has(token)) {
+		// Rex のペイン（仮のウィンドウ）には打つウィンドウが無い。頼まない（知らせも出さない）
+		if (session?.agent !== 'codex' || terminalId === undefined || owner === undefined || !this.tailers.has(token) || owner.windowId === PARADIS_REX_AGENT_WINDOW_ID) {
 			return false;
 		}
 		this.requestAction('', owner.windowId, owner.windowSession, owner.rendererGeneration, encoder.encode(JSON.stringify({

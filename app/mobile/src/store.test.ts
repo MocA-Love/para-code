@@ -1569,9 +1569,13 @@ describe('MobileController Rex pane agents', () => {
 		await flush();
 		const opened = latest?.agentChats.get(pane);
 		// State が届き直しても、Rex のペインの会話は消さない
-		pcMux.send(Channels.State, encode(desktopState([])));
+		pcMux.send(Channels.State, encode(desktopState([], 2)));
 		await flush();
 		const afterState = latest?.agentChats.has(pane);
+		// PC が起動し直した（desktopEpoch が替わった）ら、会話を取り直す
+		pcMux.send(Channels.State, encode({ ...desktopState([], 3), desktopEpoch: 'desktop-restarted' }));
+		await flush();
+		const attachesAfterRestart = requests.filter(request => request.t === 'attach').length;
 		// エージェントの印が消えたら会話を片付ける
 		pcMux.send(Channels.Terminal, rexList(undefined));
 		await flush();
@@ -1580,12 +1584,14 @@ describe('MobileController Rex pane agents', () => {
 			terminals: latest?.rexAgentTerminals.length,
 			opened: opened?.messages.map(message => message.text),
 			afterState,
+			attachesAfterRestart,
 			afterGone: latest?.agentChats.has(pane),
 		}).toMatchObject({
 			attach: { t: 'attach', id: 1_000_000_000, token: 'rex-agent-a' },
 			terminals: 0,
 			opened: ['こんにちは'],
 			afterState: true,
+			attachesAfterRestart: 2,
 			afterGone: false,
 		});
 	});

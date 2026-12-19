@@ -2538,6 +2538,7 @@ export class MobileController {
 			this.state.browserFocus = undefined;
 			this.state.browserCursors = EMPTY_BROWSER_CURSORS;
 			this.state.agentChats = new Map();
+			this.state.rexAgentTerminals = [];
 			this.emit({ notifications: true, agentChats: true });
 		} catch (error) {
 			// durable clearに失敗した場合は旧pairとcached stateを維持し、再試行できる状態へ戻す。
@@ -5371,6 +5372,7 @@ export class MobileController {
 					this.resumeFrames.clear();
 					this.state.workspace = undefined;
 					this.state.agentChats.clear();
+					this.state.rexAgentTerminals = [];
 					this.pendingAgentLiveResyncs.clear();
 					this.state.browserFrame = undefined;
 					this.state.browserPage = undefined;
@@ -5486,6 +5488,13 @@ export class MobileController {
 				if (epochChanged) {
 					this.state.agentChats.clear();
 					this.pendingAgentLiveResyncs.clear();
+					// Rex のペインの会話の宛先（rexAgentRendererTarget）は desktopEpoch を含まない。会話を消したので、下の付け直しで
+					// 取り直させる（今のターミナルは宛先に desktopEpoch が入るので、何もしなくても付け直される）
+					for (const terminalKey of [...this.attachedAgentTargets.keys()]) {
+						if (paradisIsRexPaneKey(terminalKey)) {
+							this.attachedAgentTargets.delete(terminalKey);
+						}
+					}
 					for (const stream of this.termStreams.values()) {
 						stream.epoch = 0;
 						stream.lastSeq = undefined;

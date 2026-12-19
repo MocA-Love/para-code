@@ -712,7 +712,8 @@ export class ParadisRexBridge extends Disposable {
 				this.agentPanes !== undefined ? control.call<{ foreground?: unknown }>('com.superlogical.terminal.process', target).catch(() => undefined) : undefined,
 			]);
 			const root = status?.records?.find(record => record.id === undefined || record.id === null);
-			if (this.control === control && process !== undefined) {
+			// 読む間にブロックが閉じたら、台帳を作り直さない（ParadisRexAgentPanes が閉じたブロックを覚えている）
+			if (this.control === control && process !== undefined && this.sessions.get(sessionId) === entry) {
 				// 前から動いていたエージェント（起動は見ていない）
 				this.agentPanes?.noteProgramStatus(blockId, root !== undefined ? paradisRexStatusFromRecord(root) : undefined);
 				this.agentPanes?.observe(blockId, paradisRexReadProcess(process.foreground), false);

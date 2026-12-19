@@ -19,7 +19,7 @@ import { Emitter } from '../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisParseRexServerMessage, paradisRexPaneKey, ParadisRexServerMessage } from '../../common/paradisRexProtocol.js';
 import { IParadisRexBridgeAgentHost, ParadisRexBridge } from '../../node/paradisRexBridge.js';
-import type { IParadisRexAgentPaneEntry } from '../../node/paradisRexAgentPanes.js';
+import { ParadisRexAgentPanes, type IParadisRexAgentPaneEntry } from '../../node/paradisRexAgentPanes.js';
 
 const SESSION = 'session:01a28921-8d77-7616-a169-886a721b07fb';
 const BLOCK = 'block:01a28921-8d77-7a6b-a8a5-054e9765bc9f';
@@ -497,6 +497,37 @@ suite('ParadisRexBridge', function () {
 			finishedInteractions: ['r2'],
 			afterExit: undefined,
 			neverOwnedOrResized: false,
+		});
+	});
+});
+
+suite('ParadisRexAgentPanes', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('閉じたブロックは、閉じた後に届いた読み直しで台帳に戻らない。つながりが切れたら全部外す', () => {
+		const syncs: number[] = [];
+		const finished: string[] = [];
+		let n = 0;
+		const panes = new ParadisRexAgentPanes({
+			syncPanes: (_session, _revision, entries) => { syncs.push(entries.length); },
+			removePanes: () => { },
+			cliStarted: () => { },
+			cliFinished: token => { finished.push(token); },
+			chatState: () => undefined,
+			readClaudePidFile: async () => undefined,
+		}, () => { }, () => `rex-agent-${++n}`, 60_000);
+		const claude = { pid: 10, name: 'claude', cwd: '/w' };
+		panes.observe('block:a', claude, true);
+		panes.observe('block:b', { pid: 11, name: 'codex', cwd: '/w' }, true);
+		panes.forget('block:a');
+		panes.observe('block:a', claude, false);
+		const afterForget = [...panes.agents().keys()];
+		panes.clear();
+		panes.dispose();
+		assert.deepStrictEqual({ syncs, afterForget, finished }, {
+			syncs: [1, 2, 1, 0],
+			afterForget: ['block:b'],
+			finished: ['rex-agent-1', 'rex-agent-2'],
 		});
 	});
 });
