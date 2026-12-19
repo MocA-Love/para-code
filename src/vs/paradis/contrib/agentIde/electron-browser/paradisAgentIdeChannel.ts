@@ -316,7 +316,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		}
 		if (command === PARADIS_AGENT_IDE_CLIENT_METHOD && typeof args[4] === 'string') {
 			// 名前は通知（リンクを読む）と確認の文に出るので、リンクや括弧に使う文字を除く
-			const name = args[4].replace(/[\[\]()<>`「」"]/g, '').trim().slice(0, 60);
+			const name = args[4].replace(/[\[\]()<>`\u300c\u300d"]/g, '').trim().slice(0, 60);
 			this._clientNames.set(`${PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX}${first}`, name.length > 0 ? name : 'terminal');
 		}
 		if (command === PARADIS_AGENT_IDE_METHOD && first.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
