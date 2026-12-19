@@ -74,10 +74,15 @@ export function queueNotificationAction(key: string, received: Omit<BackgroundNo
 		return;
 	}
 	const raw: BackgroundNotificationAction = { ...received, terminalKey };
-	if (isBackgroundNotificationAction(raw.request)) {
+	if (isBackgroundNotificationAction(raw.request, useAppStore.getState().answerFromNotifications)) {
 		void runBackgroundNotificationAction(raw);
 		return;
 	}
+	queueForegroundAction(raw);
+}
+
+/** 前面で開いたボタン（返信と、設定「通知から答える」がオフのときの許可・拒否）を、アプリのロックが解けてから送るよう預ける。 */
+function queueForegroundAction(raw: BackgroundNotificationAction): void {
 	const pcId = raw.pcId ?? useAppStore.getState().activePcId;
 	if (pcId === undefined) {
 		return;
@@ -157,7 +162,7 @@ function activePcTarget(pcId: string): ActionTarget {
 		attachAgent: terminalKey => store().attachAgent(terminalKey),
 		detachAgent: terminalKey => store().detachAgent(terminalKey),
 		refreshAgent: terminalKey => store().refreshAgent(terminalKey),
-		answerAgentApproval: (terminalKey, interactionId, choice) => store().answerAgentApproval(terminalKey, interactionId, choice),
+		answerAgentApproval: (terminalKey, interactionId, choice, plain) => store().answerAgentApproval(terminalKey, interactionId, choice, undefined, undefined, plain),
 		markNotificationSeen: notifyId => store().markNotificationSeen(pcId, notifyId),
 	};
 }
@@ -198,7 +203,8 @@ async function run(action: PendingNotificationAction, target: ActionTarget, budg
 			return;
 		}
 		const sending = decision.kind === 'approval'
-			? target.answerAgentApproval(action.terminalKey, decision.interactionId, decision.choice)
+			// 計画の確認の「承認」は、編集を自動で受け入れる選択肢を選ばせない（普通の承認の選択肢だけ。PC が画面で選ぶ）
+			? target.answerAgentApproval(action.terminalKey, decision.interactionId, decision.choice, action.plan === true)
 			: sendReply(action, decision.text);
 		const result = budgetDeadline === undefined ? await sending : await withDeadline(sending, budgetDeadline);
 		if (result === undefined) {
@@ -300,6 +306,11 @@ async function sendInBackground(raw: BackgroundNotificationAction, deadline: num
 	// 止まっていたアプリが起こされたときは、PC の台帳を読み終えるまで待つ
 	if (!await waitUntil(() => useAppStore.getState().ready, deadline)) {
 		fail(withPc(raw), 'アプリの準備が間に合いませんでした');
+		return;
+	}
+	// 止まっていたアプリでは、設定を読み終える前にここへ来る。「通知から答える」がオフなら、前面の経路（アプリのロックの後）へ回す
+	if (!useAppStore.getState().answerFromNotifications) {
+		queueForegroundAction(raw);
 		return;
 	}
 	const action = withPc(raw);

@@ -201,7 +201,7 @@ type AgentInbound =
 	 */
 	| { t: 'action/clarifyQuestion'; id: number; token?: string; requestId: string; epoch: string; interactionId: string; response?: string; answers?: readonly (AgentQuestionAnswer | null)[] }
 	/** `message`: 拒否（`no`）に添える指示（`agent.approval.detail.v1`。承認の `answerVia: 'mod'` のときだけ。mod へ値で渡す）。 */
-	| { t: 'action/answerApproval'; id: number; token?: string; requestId: string; epoch: string; interactionId: string; choice: string; optionLabel?: string; promptHash?: string; message?: string }
+	| { t: 'action/answerApproval'; id: number; token?: string; requestId: string; epoch: string; interactionId: string; choice: string; optionLabel?: string; promptHash?: string; message?: string; plain?: true }
 	/** 承認の画面に出ている番号付きの選択肢を求める（W2-21、`agent.approval.options.v1`）。答えは所有ウィンドウが直接返す。 */
 	| { t: 'approval-options'; id: number; token?: string; requestId: string; epoch: string; interactionId: string }
 	| { t: 'action/claudeSetting'; id: number; token?: string; requestId: string; epoch: string; setting: 'model' | 'effort'; value: string }
@@ -1050,6 +1050,8 @@ function isValidApprovalAction(msg: AgentInboundCandidate): msg is AgentInboundC
 		&& (msg.optionLabel === undefined || (typeof msg.optionLabel === 'string' && msg.optionLabel.length > 0 && msg.optionLabel.length <= 500))
 		&& (msg.promptHash === undefined || (typeof msg.promptHash === 'string' && /^[0-9a-f]{40}$/.test(msg.promptHash)))
 		&& (msg.message === undefined || (msg.choice === 'no' && typeof msg.message === 'string' && paradisSanitizeApprovalInstruction(msg.message).length > 0 && msg.message.length <= PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT))
+		// 普通の許可の行だけを選ぶ（通知の「承認」。`yes` にだけ付く）
+		&& (msg.plain === undefined || (msg.plain === true && msg.choice === 'yes'))
 		&& isValidControlRequest(msg);
 }
 
@@ -6820,7 +6822,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		// （MCP のツールの許可のフォームは、選択肢の名前がどのツールでも同じ。フォームへ数字を送るのは、この承認の確認だと
 		// 確かめられたときだけ）
 		const piece = agent === 'codex' && token !== undefined ? paradisApprovalScreenPiece(this.tailers.get(token)?.approvalDetail(msg.interactionId), 'codex') : undefined;
-		const approvalAnswer = { agent: agent === 'codex' ? 'codex' as const : 'claude' as const, ...(piece !== undefined ? { piece } : {}) };
+		const approvalAnswer = { agent: agent === 'codex' ? 'codex' as const : 'claude' as const, ...(piece !== undefined ? { piece } : {}), ...(msg.plain === true ? { plain: true as const } : {}) };
 		if (validOption) {
 			// キーは送る直前に所有ウィンドウが画面を読み直して決める（Codex は行末の近道が要る）。ここでは
 			// 番号を仮に置き、確かめる文言を添える。
@@ -6867,7 +6869,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		/** 画面の番号付きの選択肢で答えたとき（W2-21）: 送る直前に確かめる番号と文言、キーを決めるためのエージェントの種類。 */
 		approvalOption?: { readonly expectOption: IParadisAgentApprovalOption; readonly agent: 'claude' | 'codex'; readonly promptHash?: string },
 		/** 許可・拒否で答えたとき: キーを決めるエージェントの種類と、どの承認の確認かを画面で確かめる一片。 */
-		approvalAnswer?: { readonly agent: 'claude' | 'codex' | 'antigravity'; readonly piece?: string },
+		approvalAnswer?: { readonly agent: 'claude' | 'codex' | 'antigravity'; readonly piece?: string; readonly plain?: true },
 		/** 質問の回答で、複数選択のチェックを送信ボタンへ降りる前に画面で確かめる箇所（paradisAgentQuestionKeyPlan）。 */
 		questionChecks?: readonly IParadisAgentQuestionKeyCheck[],
 		/** Antigravity CLI の質問の回答で、各キーの直前に前に出ているはずの問い（paradisAntigravityQuestionKeyPlan）。 */
@@ -6901,7 +6903,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			t: 'action/interaction', id: msg.id, token, requestId: msg.requestId, epoch: msg.epoch, interaction, parts, delayMs: 300, windowId: owner.windowId,
 			...(readyMarker !== undefined ? { readyMarker } : {}),
 			...(approvalOption !== undefined ? { expectOption: approvalOption.expectOption, agent: approvalOption.agent, ...(approvalOption.promptHash !== undefined ? { expectPromptHash: approvalOption.promptHash } : {}) } : {}),
-			...(approvalAnswer !== undefined ? { agent: approvalAnswer.agent, ...(approvalAnswer.piece !== undefined ? { approvalPiece: approvalAnswer.piece } : {}) } : {}),
+			...(approvalAnswer !== undefined ? { agent: approvalAnswer.agent, ...(approvalAnswer.piece !== undefined ? { approvalPiece: approvalAnswer.piece } : {}), ...(approvalAnswer.plain === true ? { plainAllow: true } : {}) } : {}),
 			...(questionChecks !== undefined && questionChecks.length > 0 ? { questionChecks } : {}),
 			...(antigravityScreens !== undefined ? { agent: 'antigravity', antigravityScreens } : {}),
 		})));

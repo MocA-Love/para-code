@@ -127,6 +127,8 @@ const CLAUDE_RESUME_PROMPT_CODE = 'resume-prompt';
 const CLAUDE_ALLOW_ON_PC_CODE = 'approval-on-pc';
 const CLAUDE_ALLOW_ON_PC_MESSAGE = 'PC の画面で、許可にあたる選択肢を確かめられなかったため送りませんでした。PC のターミナルで選んでください';
 const CLAUDE_PLAN_APPROVAL_ON_PC_CODE = 'plan-approval-on-pc';
+/** 通知の「承認」で、普通の承認の選択肢（編集を自動で受け入れない行）を画面で見つけられなかったときの断り。 */
+const CLAUDE_PLAIN_ALLOW_UNAVAILABLE_MESSAGE = 'PC の画面で普通の承認の選択肢を確かめられなかったため送りませんでした。アプリで答えてください';
 const CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE = 'PC のターミナルに子エージェントの計画の承認が出ています。PC で選んでください';
 /** PC の Claude Code の入力欄の書きかけのために、質問・許可の確認が止まっているときの断り（code は入力欄に文が残っているときと同じ）。 */
 const PARADIS_PC_DRAFT_HOLD_MESSAGE = 'PC の Claude Code の入力欄に書きかけの文があります。その文を送るか消すまで質問・許可には答えられないので、何も打っていません。PC で送るか消してから答えてください';
@@ -1970,7 +1972,9 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				const claudeAllow = interactionKind === 'approval' && expectOption === undefined && optionAgent === 'claude' && parts.length === 1 && parts[0] === '1';
 				// 選択肢は、許可の確認の見出しより後の行から読む（上に残った本文の番号付きの箇条書きを拾わない）。見出しを知らない形の
 				// 確認は、画面の下端の並びから読む（今まで `1` で通っていた確認を断らない）
-				const claudeAllowKeyOn = (screen: string): string | undefined => paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? screen);
+				// 通知の「承認」は普通の許可の行だけを選ぶ（編集を自動で受け入れる行を選ばない）
+				const plainAllow = msg.plainAllow === true;
+				const claudeAllowKeyOn = (screen: string): string | undefined => paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? screen, plainAllow);
 				// 画面の番号付きの選択肢で答えたとき（W2-21）は、送る直前に画面を読み直し、その番号が同じ文言のままかを
 				// 確かめる。違えば送らない（押したものと違う選択肢を確定させないため）。キーもここで画面から決める。
 				let optionCheckPending = expectOption !== undefined;
@@ -2045,7 +2049,9 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					if (claudeAllow) {
 						const key = claudeAllowKeyOn(paradisVisibleTerminalLogicalText(instance));
 						if (key === undefined) {
-							stopped.reason = { code: CLAUDE_ALLOW_ON_PC_CODE, message: CLAUDE_ALLOW_ON_PC_MESSAGE };
+							stopped.reason = plainAllow
+								? { code: CLAUDE_ALLOW_ON_PC_CODE, message: CLAUDE_PLAIN_ALLOW_UNAVAILABLE_MESSAGE }
+								: { code: CLAUDE_ALLOW_ON_PC_CODE, message: CLAUDE_ALLOW_ON_PC_MESSAGE };
 							return false;
 						}
 						parts = [key];

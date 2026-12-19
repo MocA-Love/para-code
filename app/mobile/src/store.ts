@@ -3047,7 +3047,7 @@ export class MobileController {
 	/**
 	 * 承認に答える。`denyMessage` は拒否（`no`）に添える指示（`agent.approval.detail.v1`。承認の `answerVia: 'mod'` のときだけ）。
 	 */
-	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string): Promise<AgentMessageSendResult> {
+	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string, plain?: boolean): Promise<AgentMessageSendResult> {
 		const optionLabel = option?.label;
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
@@ -3079,6 +3079,8 @@ export class MobileController {
 			t: 'action/answerApproval', token: this.agentToken(terminalKey), epoch: chat.epoch, interactionId, choice,
 			...(screenOption ? { optionLabel, ...(option?.promptHash !== undefined && /^[0-9a-f]{40}$/.test(option.promptHash) ? { promptHash: option.promptHash } : {}) } : {}),
 			...(message !== undefined ? { message } : {}),
+			// 普通の許可の行だけを選ばせる（通知の計画の確認の「承認」。編集を自動で受け入れる行を選ばない）
+			...(plain === true && choice === 'yes' ? { plain: true } : {}),
 		}, 60_000));
 	}
 

@@ -46,8 +46,18 @@ const REPLY: NotifyCategoryAction = {
 /** 計画の確認のカテゴリ（ボタンが「承認」「却下」）。 */
 export const PLAN_APPROVAL_CATEGORY = 'para.approval.plan';
 
-/** 裏で送る答えのボタン。「許可」側だけ端末のロック解除を求める（Watch から押すときは Watch の解除で足りる）。 */
-function answerActions(approveTitle: string, denyTitle: string): readonly NotifyCategoryAction[] {
+/**
+ * 答えのボタン。`inBackground`（設定「通知から答える」。既定オン）なら裏で送り、「許可」側だけ端末のロック解除を求める
+ * （Watch から押すときは Watch の解除で足りる）。オフなら今までどおりアプリを前面で開き、端末の解除とアプリのロックの後に送る。
+ */
+function answerActions(approveTitle: string, denyTitle: string, inBackground: boolean): readonly NotifyCategoryAction[] {
+	if (!inBackground) {
+		return [
+			{ identifier: NOTIFY_ACTION_IDS.approve, buttonTitle: approveTitle, options: { opensAppToForeground: true, isAuthenticationRequired: true } },
+			{ identifier: NOTIFY_ACTION_IDS.deny, buttonTitle: denyTitle, options: { opensAppToForeground: true, isAuthenticationRequired: true, isDestructive: true } },
+			OPEN,
+		];
+	}
 	return [
 		{ identifier: NOTIFY_ACTION_IDS.approve, buttonTitle: approveTitle, options: { opensAppToForeground: false, isAuthenticationRequired: true } },
 		{ identifier: NOTIFY_ACTION_IDS.deny, buttonTitle: denyTitle, options: { opensAppToForeground: false, isDestructive: true } },
@@ -56,19 +66,21 @@ function answerActions(approveTitle: string, denyTitle: string): readonly Notify
 }
 
 /**
- * 登録するカテゴリ。質問の選択肢は通知ごとに違い、カテゴリは前もって登録する決まった形なので、質問のボタンは
- * 「開く」だけにしてアプリで答える。
+ * 登録するカテゴリ。`answerInBackground` は設定「通知から答える」。質問の選択肢は通知ごとに違い、カテゴリは前もって
+ * 登録する決まった形なので、質問のボタンは「開く」だけにしてアプリで答える。
  */
-export const NOTIFY_CATEGORIES: readonly NotifyCategoryDefinition[] = [
-	{ identifier: 'para.done', actions: [REPLY, OPEN] },
-	{ identifier: 'para.error', actions: [REPLY, OPEN] },
-	{ identifier: 'para.approval', actions: answerActions('許可', '拒否') },
-	// 計画の確認（PC の `approvalKind: 'plan'`）。答える値は許可・拒否と同じ yes / no。
-	{ identifier: PLAN_APPROVAL_CATEGORY, actions: answerActions('承認', '却下') },
-	{ identifier: 'para.question', actions: [OPEN] },
-	// どの承認かの ID が無い承認（PC が付けられなかった）。許可・拒否のボタンは出さない。
-	{ identifier: 'para.approval.open', actions: [OPEN] },
-];
+export function notifyCategories(answerInBackground: boolean): readonly NotifyCategoryDefinition[] {
+	return [
+		{ identifier: 'para.done', actions: [REPLY, OPEN] },
+		{ identifier: 'para.error', actions: [REPLY, OPEN] },
+		{ identifier: 'para.approval', actions: answerActions('許可', '拒否', answerInBackground) },
+		// 計画の確認（PC の `approvalKind: 'plan'`）。答える値は許可・拒否と同じ yes / no。
+		{ identifier: PLAN_APPROVAL_CATEGORY, actions: answerActions('承認', '却下', answerInBackground) },
+		{ identifier: 'para.question', actions: [OPEN] },
+		// どの承認かの ID が無い承認（PC が付けられなかった）。許可・拒否のボタンは出さない。
+		{ identifier: 'para.approval.open', actions: [OPEN] },
+	];
+}
 
 /**
  * 通知の種類からカテゴリの識別子を引く。種類の無い旧 PC の通知はカテゴリを付けない（ボタンを出さない）。
@@ -85,9 +97,12 @@ export function notifyCategoryIdentifier(category: string | undefined, interacti
 	return category === 'done' || category === 'approval' || category === 'question' || category === 'error' ? `para.${category}` : undefined;
 }
 
-/** 裏で送るボタンか（許可・拒否）。返信は前面で開いてアプリのロックの後に送る。 */
-export function isBackgroundNotificationAction(request: NotificationActionRequest): boolean {
-	return request.kind === 'approve' || request.kind === 'deny';
+/**
+ * 裏で送るボタンか（許可・拒否で、設定「通知から答える」がオン）。返信と、設定がオフのときの許可・拒否は、前面で開いて
+ * アプリのロックの後に送る。
+ */
+export function isBackgroundNotificationAction(request: NotificationActionRequest, answerInBackground = true): boolean {
+	return answerInBackground && (request.kind === 'approve' || request.kind === 'deny');
 }
 
 /** 押されたボタンで頼まれたこと。「開く」・本体のタップは遷移だけなので undefined。 */

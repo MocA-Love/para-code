@@ -228,7 +228,7 @@ function RootLayout() {
 			// 通知のボタン（notificationActionRunner.ts）。許可・拒否はアプリを前面に出さずに裏で送り、画面は動かさない。
 			// 返信は遷移と同じ通知の先へ、アプリのロックが解けてから送る。
 			const action = readNotificationAction(response.actionIdentifier, response.userText);
-			const background = action !== undefined && isBackgroundNotificationAction(action);
+			const background = action !== undefined && isBackgroundNotificationAction(action, useAppStore.getState().answerFromNotifications);
 			if (!background) {
 				pendingRef.current = link;
 				switchedForPendingRef.current = undefined;
