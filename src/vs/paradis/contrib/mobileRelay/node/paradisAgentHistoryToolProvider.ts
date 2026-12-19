@@ -15,10 +15,11 @@
 // 読める範囲は、IDE の道具の `list_terminals` と同じ（自分のスペースのターミナルと自分が作ったもの。設定
 // `paradis.agentIde.readOtherSpaces` で同じウィンドウのすべて）。窓に `listTerminals` を聞き、そこに載ったターミナルの
 // 会話だけを返す。ツールの結果と思考は既定で伏せ、自分のスペースの会話でだけ `include_tool_output` で出す。
-// Rex のペインは含めない。今はメモリに持つ直近の発言（ペインごとに 400 件）までで、記録ファイルからさかのぼる読み取りと、
-// 過去（閉じたペイン）の会話は別の PR。
+// Rex のペインは含めない。動いている会話はメモリに持つ直近の発言（ペインごとに 400 件）まで。過去（閉じたペイン）の会話は、
+// セッション履歴の台帳と記録ファイルから読む（paradisAgentPastHistory.ts）。
 
-import { IParadisAgentChatCursor, IParadisAgentChatMessage, IParadisAgentChatView, IParadisAgentInteraction, IParadisAgentLiveState } from '../../agentChat/common/paradisAgentChat.js';
+import { IParadisAgentChatCursor, IParadisAgentChatMessage, IParadisAgentChatView, IParadisAgentInteraction, IParadisAgentLiveState, ParadisAgentKind } from '../../agentChat/common/paradisAgentChat.js';
+import { IParadisResumeSession } from '../../sessionResume/common/paradisSessionResume.js';
 import { IParadisMcpToolCallContext, IParadisMcpToolDefinition, IParadisMcpToolProvider, paradisMcpToolError as toolError, paradisMcpToolJson as toolJson } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 import { PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_METHOD, paradisAgentIdeTerminalId } from '../../agentIde/common/paradisAgentIde.js';
 
@@ -30,6 +31,8 @@ const MAX_LIMIT = 400;
 /** 新しい発言を待つ長さの上限（CLI の 1 回の呼び出しとシェルの道具の制限より短く）。 */
 const MAX_WAIT_SECONDS = 25;
 const WAIT_POLL_MS = 500;
+const DEFAULT_PAST_SESSIONS = 20;
+const MAX_PAST_SESSIONS = 100;
 
 /** 会話の持ち主（モバイル中継）から読むもの。 */
 export interface IParadisAgentHistorySource {
@@ -37,6 +40,27 @@ export interface IParadisAgentHistorySource {
 	tokens(): readonly string[];
 	/** そのペインの会話。`cursor` の続きがメモリに残っていれば差分、無ければ全部。 */
 	chat(token: string, cursor: IParadisAgentChatCursor | undefined): Promise<IParadisAgentChatView | undefined>;
+	/** 設定 `paradis.agentIde.readOtherSpaces`（ほかのスペースも読める）。 */
+	readOtherSpaces(): boolean;
+	/** 過去の会話（セッション履歴の台帳）。無ければ過去の会話は出さない。 */
+	readonly past?: IParadisAgentPastHistory;
+}
+
+/** 過去の会話の一覧と本文（セッション履歴の台帳と、記録ファイルを後ろから読む部品）。 */
+export interface IParadisAgentPastHistory {
+	list(spaces: readonly { readonly stateKey: string; readonly name: string; readonly cwd: string; readonly current: boolean }[]): Promise<readonly IParadisResumeSession[]>;
+	/** 古い方へ `limit` 件読む（`before` は前の答えの `older`。省けば最後から）。読めなければ undefined。 */
+	read(catalogId: string, agent: ParadisAgentKind, before: string | undefined, limit: number): Promise<{ readonly messages: readonly IParadisAgentChatMessage[]; readonly older?: string } | undefined>;
+	/** Para Code のペインで起動した会話か（起動の控えがあるか）。 */
+	launchedInParaCode(agent: ParadisAgentKind, sessionId: string): Promise<boolean>;
+}
+
+/** 窓の `listSpaces` の 1 件（使う項目だけ）。 */
+interface IVisibleSpace {
+	readonly space: string;
+	readonly name: string;
+	readonly path: string;
+	readonly current?: true;
 }
 
 /** 窓の `listTerminals` の 1 件（使う項目だけ）。 */
@@ -53,7 +77,14 @@ const TOOLS: readonly IParadisMcpToolDefinition[] = [
 	{
 		name: PARADIS_LIST_AGENT_SESSIONS_TOOL,
 		description: 'List the agent conversations (Claude Code, Codex, OpenCode, Antigravity CLI) running in Para Code terminals you can read: the same terminals as list_terminals (your own space and the terminals you created, or the whole window when the user allows it). Each entry has the terminal id, its space, the agent, model and effort, whether it is working or waiting for a person, and the latest revision. Read a conversation with read_agent_history.',
-		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+		inputSchema: {
+			type: 'object',
+			properties: {
+				include_past: { type: 'boolean', description: 'Also list past conversations recorded for the folders of the spaces you can read, newest first. Each has source "para-code" (started in a Para Code terminal) or "external" (run elsewhere in that folder, or started before Para Code kept a record). Read one with read_agent_history and its session id.' },
+				limit: { type: 'integer', minimum: 1, maximum: MAX_PAST_SESSIONS, description: `How many past conversations at most (default ${DEFAULT_PAST_SESSIONS}).` },
+			},
+			additionalProperties: false,
+		},
 		annotations: { readOnlyHint: true },
 	},
 	{
@@ -62,7 +93,9 @@ const TOOLS: readonly IParadisMcpToolDefinition[] = [
 		inputSchema: {
 			type: 'object',
 			properties: {
-				terminal: { type: 'string', description: 'Terminal id from list_agent_sessions or list_terminals.' },
+				terminal: { type: 'string', description: 'Terminal id from list_agent_sessions or list_terminals (a running conversation).' },
+				session: { type: 'string', description: 'Session id of a past conversation from list_agent_sessions with include_past. Pass instead of terminal.' },
+				before: { type: 'string', description: 'With session: the older value from the previous answer, to read further back.' },
 				epoch: { type: 'string', description: 'The epoch from the previous answer (with after_rev).' },
 				after_rev: { type: 'integer', minimum: 0, description: 'The rev from the previous answer (with epoch): return only messages from that revision on.' },
 				before_rev: { type: 'integer', minimum: 1, description: 'Return only messages before this revision (to page back).' },
@@ -70,7 +103,6 @@ const TOOLS: readonly IParadisMcpToolDefinition[] = [
 				include_tool_output: { type: 'boolean', description: 'Include tool results and thinking (only for conversations in your own space).' },
 				wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `With epoch and after_rev: wait up to this many seconds for a new message before answering (at most ${MAX_WAIT_SECONDS}). The CLI's --follow uses this.` },
 			},
-			required: ['terminal'],
 			additionalProperties: false,
 		},
 		annotations: { readOnlyHint: true },
@@ -167,9 +199,42 @@ export class ParadisAgentHistoryToolProvider implements IParadisMcpToolProvider 
 					...(terminal.self ? { self: true } : {}),
 				});
 			}
-			return toolJson({ schema: 'para.agent.sessions/1', sessions: list });
+			const parsedList = args && typeof args === 'object' ? args as Record<string, unknown> : {};
+			if (parsedList.include_past !== true || !this.source.past) {
+				return toolJson({ schema: 'para.agent.sessions/1', sessions: list });
+			}
+			const spaces = await this._readableSpaces(paneToken, context, signal);
+			if (typeof spaces === 'string') {
+				return toolError(spaces);
+			}
+			const limitPast = Math.min(MAX_PAST_SESSIONS, typeof parsedList.limit === 'number' && Number.isSafeInteger(parsedList.limit) && parsedList.limit > 0 ? parsedList.limit : DEFAULT_PAST_SESSIONS);
+			const past = await this._pastSessions(spaces);
+			const shown = past.slice(0, limitPast);
+			// 出どころ: Para Code のペインで起動した控えがあれば para-code、無ければ external（Rex・ほかのアプリ・控えを残す前の会話）
+			const pastSource = this.source.past;
+			const sources = await Promise.all(shown.map(session => pastSource.launchedInParaCode(session.agent, session.id).catch(() => false)));
+			return toolJson({
+				schema: 'para.agent.sessions/1',
+				sessions: list,
+				past: shown.map((session, index) => ({
+					session: session.catalogId,
+					source: sources[index] ? 'para-code' : 'external',
+					agent: session.agent,
+					title: session.title,
+					space: session.spaceStateKey,
+					space_name: session.spaceName,
+					...(session.model !== undefined ? { model: session.model } : {}),
+					...(session.effort !== undefined ? { effort: session.effort } : {}),
+					updated_at: new Date(session.updatedAt).toISOString(),
+				})),
+				...(past.length > limitPast ? { more_past: past.length - limitPast } : {}),
+				...(spaces.readable.some(space => !space.path.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(space.path)) ? { past_note: 'Past conversations of spaces on an SSH host are not listed yet.' } : {}),
+			});
 		}
 		const parsed = args && typeof args === 'object' ? args as Record<string, unknown> : {};
+		if (typeof parsed.session === 'string') {
+			return this._readPast(paneToken, parsed, caller, context, signal);
+		}
 		const terminalId = typeof parsed.terminal === 'string' ? parsed.terminal : '';
 		const session = sessions.find(entry => entry.terminal.id === terminalId);
 		if (!session) {
@@ -240,6 +305,73 @@ export class ParadisAgentHistoryToolProvider implements IParadisMcpToolProvider 
 			live: showToolOutput ? chat.live : paradisRedactAgentLiveState(chat.live),
 			...(parsed.include_tool_output === true && !showToolOutput ? { note: 'Tool output, thinking and shell output are hidden: they are shown only for conversations in your own space, read from your own terminal.' } : {}),
 		});
+	}
+
+	/** 過去の会話（記録ファイル）を読む。台帳の ID が、このペインの読めるスペースのものかを確かめてから読む。 */
+	private async _readPast(paneToken: string, parsed: Record<string, unknown>, caller: string, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined): Promise<unknown> {
+		const past = this.source.past;
+		if (!past) {
+			return toolError('This Para Code cannot read past conversations.');
+		}
+		const spaces = await this._readableSpaces(paneToken, context, signal);
+		if (typeof spaces === 'string') {
+			return toolError(spaces);
+		}
+		const sessionId = parsed.session as string;
+		const session = (await this._pastSessions(spaces)).find(entry => entry.catalogId === sessionId);
+		if (!session) {
+			return toolError(`No past conversation that you can read has the session id "${sessionId}". Call list_agent_sessions with include_past to see them.`);
+		}
+		if (session.agent === 'opencode') {
+			return toolError('Past OpenCode conversations cannot be read as messages yet.');
+		}
+		const limit = Math.min(MAX_LIMIT, typeof parsed.limit === 'number' && Number.isSafeInteger(parsed.limit) && parsed.limit > 0 ? parsed.limit : DEFAULT_LIMIT);
+		const page = await past.read(sessionId, session.agent, typeof parsed.before === 'string' ? parsed.before : undefined, limit);
+		if (!page) {
+			return toolError('Para Code could not read that conversation (its log may have been moved or removed).');
+		}
+		const sameSpace = spaces.readable.some(space => space.current === true && space.space === session.spaceStateKey);
+		const launchedHere = await past.launchedInParaCode(session.agent, session.id).catch(() => false);
+		const showToolOutput = parsed.include_tool_output === true && sameSpace && caller === 'pane';
+		return toolJson({
+			schema: 'para.agent.history/1',
+			session: { session: session.catalogId, past: true, source: launchedHere ? 'para-code' : 'external', agent: session.agent, title: session.title, space: session.spaceStateKey, space_name: session.spaceName, ...(session.model !== undefined ? { model: session.model } : {}) },
+			messages: showToolOutput ? page.messages : page.messages.map(paradisRedactAgentHistoryMessage),
+			...(page.older !== undefined ? { older: page.older } : {}),
+			...(parsed.include_tool_output === true && !showToolOutput ? { note: 'Tool output, thinking and shell output are hidden: they are shown only for conversations in your own space, read from your own terminal.' } : {}),
+		});
+	}
+
+	/** 読めるスペース（自分のスペース。設定 readOtherSpaces がオンなら窓のすべて）。窓に listSpaces を聞く。 */
+	private async _readableSpaces(paneToken: string, context: IParadisMcpToolCallContext, signal: AbortSignal | undefined): Promise<{ readonly all: readonly IVisibleSpace[]; readonly readable: readonly IVisibleSpace[] } | string> {
+		const call = await context.callOwningWindow<{ readonly ok: boolean; readonly data?: { readonly spaces?: unknown }; readonly error?: string }>({
+			channelName: PARADIS_AGENT_IDE_CHANNEL,
+			method: PARADIS_AGENT_IDE_METHOD,
+			args: [paneToken, { op: 'listSpaces' }],
+			failureLabel: 'list_agent_sessions',
+			failureMessage: 'Para Code could not reach the window of this terminal pane. Retry in a few seconds.',
+		}, signal);
+		if (!call.ok) {
+			return call.error;
+		}
+		if (!call.value?.ok || !Array.isArray(call.value.data?.spaces)) {
+			return call.value?.error ?? 'Para Code could not list the spaces of this window.';
+		}
+		const spaces = call.value.data.spaces.filter((space): space is IVisibleSpace => !!space && typeof space === 'object'
+			&& typeof (space as IVisibleSpace).space === 'string' && typeof (space as IVisibleSpace).name === 'string' && typeof (space as IVisibleSpace).path === 'string');
+		const readOthers = this.source.readOtherSpaces();
+		return { all: spaces, readable: spaces.filter(space => readOthers || space.current === true) };
+	}
+
+	private async _pastSessions(spaces: { readonly all: readonly IVisibleSpace[]; readonly readable: readonly IVisibleSpace[] }): Promise<readonly IParadisResumeSession[]> {
+		if (!this.source.past || spaces.readable.length === 0) {
+			return [];
+		}
+		const readable = new Set(spaces.readable.map(space => space.space));
+		// 台帳には窓のすべてのスペースを渡す（入れ子のスペースの会話を、最も深いスペースへ割り当てさせる）。そのうえで読める
+		// スペースの会話だけに絞る
+		const sessions = await this.source.past.list(spaces.all.map(space => ({ stateKey: space.space, name: space.name, cwd: space.path, current: space.current === true })));
+		return [...sessions].filter(session => readable.has(session.spaceStateKey) && session.empty !== true).sort((a, b) => b.updatedAt - a.updatedAt);
 	}
 
 	/** 窓に、このペインが読めるターミナルを聞く（IDE の道具の list_terminals と同じ範囲）。 */
