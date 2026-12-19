@@ -8,6 +8,7 @@
 import { IMainProcessService } from '../../../../../platform/ipc/common/mainProcessService.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import assert from 'assert';
+import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { posix } from '../../../../../base/common/path.js';
 import { basename, extUri } from '../../../../../base/common/resources.js';
@@ -676,6 +677,20 @@ suite('ParadisAgentIdeChannel', () => {
 			external: false,
 			enterNamed: true,
 			sentNamed: true,
+		});
+	});
+
+	test('a built-in write that was cancelled while Touch ID was up types nothing', async () => {
+		const env = setup({ shellCommands: true });
+		const shell = env.add(4, REPOSITORY.id, undefined, null);
+		const cancelled = new CancellationTokenSource();
+		cancelled.cancel();
+		const result = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['builtin-voice', { op: 'sendInput', terminal: id(shell), text: 'ls' }, 'workspace-1', 'delegate', 'Voice Agent', { humanPressed: true, requireTouchId: true, decidedTier: 'human' }], cancelled.token);
+		cancelled.dispose();
+		assert.deepStrictEqual({ error: result.error, touchId: env.touchIdReasons.length, typed: shell.sent.length }, {
+			error: 'The request was cancelled because the voice window was closed.',
+			touchId: 1,
+			typed: 0,
 		});
 	});
 

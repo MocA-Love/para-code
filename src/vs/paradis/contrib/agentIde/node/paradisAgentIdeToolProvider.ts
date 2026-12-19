@@ -273,6 +273,10 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 		}
 		const writeRoute: IParadisAgentIdeWriteRoute = {
 			call: async request => {
+				// 呼び元が取り消したら（声の窓を閉じたなど）、窓へはもう送らない
+				if (signal?.aborted) {
+					return { ok: false, error: 'The request was cancelled because the voice window was closed.' };
+				}
 				const result = await route.callWindow(request);
 				return result && typeof result === 'object' && typeof (result as { ok?: unknown }).ok === 'boolean'
 					? result as ParadisAgentIdeResult

@@ -25,6 +25,7 @@ import { IMainProcessService } from '../../../../platform/ipc/common/mainProcess
 import { ParadisCliTouchIdMethod, ParadisCliTouchIdResult, PARADIS_CLI_TOUCH_ID_CHANNEL } from '../../cliExternal/common/paradisCliTouchId.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { disposableTimeout, raceTimeout, Sequencer } from '../../../../base/common/async.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { PromptInputState } from '../../../../platform/terminal/common/capabilities/commandDetection/promptInputModel.js';
 import { Event } from '../../../../base/common/event.js';
@@ -206,7 +207,12 @@ interface IParadisAgentIdeCallContext {
 	readonly requireTouchId?: boolean;
 	/** 組み込みの呼び元: shared process が送り先を見て決めた書き込みの段（素のシェルへの Enter は human）。 */
 	readonly decidedTier?: 'act' | 'human';
+	/** 組み込みの呼び元: 呼び元の取り消し（声の窓を閉じた）。Touch ID の後に見て、取り消されていれば何もしない。 */
+	readonly cancellation?: CancellationToken;
 }
+
+/** 組み込みの呼び元が要求を取り消した（声の窓を閉じた）ときの答え。 */
+const BUILTIN_CANCELLED = 'The request was cancelled because the voice window was closed.';
 
 /** Touch ID の答えを待つ上限（shared process が窓を待つ 180 秒より短く）。 */
 const PARADIS_AGENT_IDE_TOUCH_ID_TIMEOUT_MS = 150_000;
@@ -324,7 +330,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		throw new Error(`Event not found: ${event}`);
 	}
 
-	async call<T>(_ctx: unknown, command: string, arg?: unknown): Promise<T> {
+	async call<T>(_ctx: unknown, command: string, arg?: unknown, cancellationToken?: CancellationToken): Promise<T> {
 		if (command !== PARADIS_AGENT_IDE_METHOD && command !== PARADIS_AGENT_IDE_CLIENT_METHOD) {
 			throw new Error(`Method not found: ${command}`);
 		}
@@ -360,7 +366,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				return fail('Unknown built-in caller.') as T;
 			}
 			const options = (args[5] && typeof args[5] === 'object' ? args[5] : {}) as { readonly humanPressed?: unknown; readonly requireTouchId?: unknown; readonly decidedTier?: unknown };
-			context = { clientTier, humanPressed: options.humanPressed === true, requireTouchId: options.requireTouchId === true, decidedTier: options.decidedTier === 'human' ? 'human' : 'act' };
+			context = { clientTier, humanPressed: options.humanPressed === true, requireTouchId: options.requireTouchId === true, decidedTier: options.decidedTier === 'human' ? 'human' : 'act', ...(cancellationToken ? { cancellation: cancellationToken } : {}) };
 		}
 		if (command === PARADIS_AGENT_IDE_METHOD && first.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
 			return fail('Malformed request.') as T;
@@ -884,7 +890,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const command = paradisAgentIdeBuiltinCommandForDisplay(text ?? '');
 		// allow-any-unicode-next-line
 		const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdBuiltinWrite', "{0}がターミナル「{1}」で「{2}」を実行します", this._describeCaller(callerToken, context), paradisAgentIdeUntrustedTitle(resolved.value.instance.title), command), 'send anything');
-		return refused === undefined ? this._resolveWritable(callerToken, id) : fail(refused);
+		if (refused !== undefined) {
+			return fail(refused);
+		}
+		return context.cancellation?.isCancellationRequested ? fail(BUILTIN_CANCELLED) : this._resolveWritable(callerToken, id);
 	}
 
 	/**
@@ -1295,6 +1304,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				if (refused !== undefined) {
 					return fail(refused);
 				}
+				if (context.cancellation?.isCancellationRequested) {
+					return fail(BUILTIN_CANCELLED);
+				}
 			}
 			// 確かめている間に上限へ届いていないか、もう一度見る
 			const again = this._checkCanCreate(callerToken, this._terminals());
@@ -1397,6 +1409,9 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdCreateWithAgent', "{0} がスペースを作り、{1} を起動します", this._describeCaller(callerToken, context), request.agent));
 				if (refused !== undefined) {
 					return fail(refused);
+				}
+				if (context.cancellation?.isCancellationRequested) {
+					return fail(BUILTIN_CANCELLED);
 				}
 			}
 			if (request.runSetup === true) {
