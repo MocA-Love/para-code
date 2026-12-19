@@ -40,7 +40,9 @@ const KANA: Readonly<Record<string, string>> = {
 
 /** 書き起こしを、比べやすいローマ字に寄せる（カナ→ローマ字、英字は小文字、b→p・l→r・v→b、長音と同じ母音の続きを 1 つに）。 */
 export function paradisVoiceAgentWakeKey(text: string): string {
-	const hira = text.normalize('NFKC').replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+	// 正規表現の中の日本語は \uXXXX で書く（デスクトップの workbench の起動バンドルを 1 バイト文字に保つ決まり。build/next/bundle.ts）。
+	// 読み: const hira = text.normalize('NFKC').replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+	const hira = text.normalize('NFKC').replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 	let romaji = '';
 	for (const ch of hira) {
 		romaji += KANA[ch] ?? (/[a-zA-Z]/.test(ch) ? ch.toLowerCase() : '');
