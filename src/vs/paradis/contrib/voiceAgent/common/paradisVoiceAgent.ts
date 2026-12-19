@@ -53,6 +53,9 @@ export interface IParadisVoiceAgentModel {
 	readonly efforts: readonly string[];
 	/** 声の操作で既定にするエフォート（浅いほど返事が速い）。 */
 	readonly defaultEffort: string;
+	/** 1M トークンあたりの米ドル（入力・出力）。費用が上がる切り替えかを比べるのに使う。 */
+	readonly inputUsdPerMTok: number;
+	readonly outputUsdPerMTok: number;
 }
 
 /**
@@ -60,21 +63,22 @@ export interface IParadisVoiceAgentModel {
  * - Anthropic: effort は low・medium・high・xhigh・max（Claude Opus 5.5 / Sonnet 5.5 / Haiku 5.5）
  * - Gemini: thinking_level はモデルごと（gemini-3.5-flash-lite は minimal〜high、gemini-3.8-flash は low〜high）
  * - OpenAI: reasoning.effort はモデルごとに none・minimal を受けないものがあるため、共通の low〜xhigh だけにする
+ * 単価は同じ日の各社の料金ページ（短い文脈の値）。gemini-3.8-flash は 2026-12-31 までの値（2027-01-01 から $1.50 / $7.50）。
  */
 export const PARADIS_VOICE_AGENT_MODELS: Readonly<Record<ParadisVoiceAgentLlmProvider, readonly IParadisVoiceAgentModel[]>> = Object.freeze({
 	anthropic: [
-		{ id: 'claude-haiku-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low' },
-		{ id: 'claude-sonnet-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low' },
-		{ id: 'claude-opus-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low' },
+		{ id: 'claude-haiku-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 },
+		{ id: 'claude-sonnet-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
+		{ id: 'claude-opus-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 4, outputUsdPerMTok: 20 },
 	],
 	gemini: [
-		{ id: 'gemini-3.5-flash-lite', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'minimal' },
-		{ id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'], defaultEffort: 'low' },
+		{ id: 'gemini-3.5-flash-lite', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'minimal', inputUsdPerMTok: 0.3, outputUsdPerMTok: 2.5 },
+		{ id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'], defaultEffort: 'low', inputUsdPerMTok: 0.75, outputUsdPerMTok: 3.75 },
 	],
 	openai: [
-		{ id: 'gpt-6-luna', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'low' },
-		{ id: 'gpt-6.1-terra', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'low' },
-		{ id: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'low' },
+		{ id: 'gpt-6-luna', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'low', inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 },
+		{ id: 'gpt-6.1-terra', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'low', inputUsdPerMTok: 1, outputUsdPerMTok: 5 },
+		{ id: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'low', inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
 	],
 });
 
