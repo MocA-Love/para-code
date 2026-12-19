@@ -126,6 +126,27 @@ if [ "$command_kind" = delegated ] && [ "$first_positional" = agents ] && [ "$ea
 	exec env PATH="$clean_path" "$real_codex" --no-daemon "$@"
 fi
 
+# `codex update` (0.179 restarts the shared background server after updating) and
+# `codex app-server daemon ...` start the shared server, which keeps the environment of
+# whichever terminal started it. With this pane's identity in it, hooks of every session that
+# later joins the server (a TUI in another terminal app included) would report to this pane.
+# Start those without the pane's identity, so their hooks report to no pane.
+if [ "$command_kind" = delegated ] && [ "$early_delegate" -eq 0 ]; then
+	starts_shared_server=0
+	if [ "$first_positional" = update ]; then
+		starts_shared_server=1
+	elif [ "$first_positional" = app-server ]; then
+		for argument in "$@"; do
+			if [ "$argument" = daemon ]; then
+				starts_shared_server=1
+			fi
+		done
+	fi
+	if [ "$starts_shared_server" -eq 1 ]; then
+		exec env -u PARA_CODE_TERMINAL_PANE_ID -u PARA_CODE_MCP_PORT_FILE PATH="$clean_path" "$real_codex" "$@"
+	fi
+fi
+
 if [ "$command_kind" = delegated ]; then
 	exec env PATH="$clean_path" "$real_codex" "$@"
 fi

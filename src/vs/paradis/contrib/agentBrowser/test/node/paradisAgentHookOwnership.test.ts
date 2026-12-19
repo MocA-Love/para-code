@@ -10,7 +10,7 @@ import { paradisSetOpenCodeCompatibleCommands } from '../../../../../platform/te
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IParadisClaudeJob } from '../../node/paradisClaudeJobNames.js';
-import { IParadisHookProcessInfo, ParadisAgentHookOwnership, paradisClaudeAttachNameFromCommandLine, paradisClaudeAttachTargetFromCommandLine, paradisHookAgentKindForTranscript, paradisHookAgentKindFromCommandLine, paradisIsClaudeBackgroundHostCommand, paradisIsCodexPluginCommand } from '../../node/paradisAgentHookOwnership.js';
+import { IParadisHookProcessInfo, ParadisAgentHookOwnership, paradisClaudeAttachNameFromCommandLine, paradisClaudeAttachTargetFromCommandLine, paradisHookAgentKindForTranscript, paradisHookAgentKindFromCommandLine, paradisIsClaudeBackgroundHostCommand, paradisIsCodexAppServerCommand, paradisIsCodexPluginCommand } from '../../node/paradisAgentHookOwnership.js';
 
 suite('ParadisAgentHookOwnership', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -1007,29 +1007,36 @@ suite('ParadisAgentHookOwnership', () => {
 		return `${first.origin}${first.rejection?.outsidePane === true ? ' (outside pane)' : ''}, reads ${reads.length}`;
 	}
 
-	test('only a codex started by the Claude Code Codex plugin is kept from succeeding the pane owner from outside the pane', async () => {
+	test('a codex app-server outside the pane (the shared daemon, or one the Claude Code Codex plugin started) does not succeed the pane owner', async () => {
 		const sharedDaemonMeta = '{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"x","originator":"codex_cli_rs","source":"cli"}}\n{"type":"event_msg"}';
 		const pluginMeta = '{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"x","originator":"Claude Code","source":"vscode"}}\n{"type":"event_msg"}';
 		assert.deepStrictEqual([
-			// 素の codex の共有 daemon: 従来どおり後継になれる
+			// 素の codex の共有 daemon: 外のターミナルの TUI が相乗りした会話かもしれないので後継にしない（rollout は読まない）
 			await successorOutsidePane(undefined, sharedDaemonMeta),
-			// rollout がまだ無い: 判定できないので後継にする
 			await successorOutsidePane(undefined, undefined),
 			// 祖先に plugin の broker がいる: rollout を読まずに捨てる
 			await successorOutsidePane('node /home/user/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/app-server-broker.mjs serve --cwd /repo', sharedDaemonMeta),
 			// 起動行が取れない（Windows で CommandLine が空になり Name だけが見える）: rollout の originator で捨てる
 			await successorOutsidePane('node.exe', pluginMeta),
 		], [
-			'owner, reads 1',
-			'owner, reads 1',
 			'invalid (outside pane), reads 0',
-			'invalid (outside pane), reads 1',
+			'invalid (outside pane), reads 0',
+			'invalid (outside pane), reads 0',
+			'invalid (outside pane), reads 0',
 		]);
+		assert.deepStrictEqual([
+			'/opt/codex/vendor/bin/codex app-server --listen unix:///tmp/codex/app-server.sock',
+			'/Users/u/.codex/packages/app-server-daemon/releases/0.179.0-aarch64-apple-darwin/bin/codex app-server daemon pid-update-loop',
+			'C:\\tools\\codex.exe -c features.x=true app-server --listen ws://127.0.0.1:0',
+			'/opt/homebrew/bin/codex --no-daemon',
+			'/opt/homebrew/bin/codex resume app-server-notes',
+		].map(paradisIsCodexAppServerCommand), [true, true, true, false, false]);
 	});
 
 	test('a session_meta line cut before originator is read again on the next hook', async () => {
 		const tree = attachTree();
-		tree.set(810, proc(810, 1, '/opt/codex/vendor/bin/codex app-server --listen unix:///tmp/codex/app-server.sock'));
+		// app-server は rollout を読まずに外れるので、ここではペインの外の `codex exec`（起動行では plugin か分からない）で確かめる
+		tree.set(810, proc(810, 1, '/opt/codex/vendor/bin/codex exec --json'));
 		tree.set(811, proc(811, 810, '/bin/sh /home/user/.para-code/hooks/notify-v5.sh'));
 		const heads = [
 			'{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"x","forked_from_id":null,"times',

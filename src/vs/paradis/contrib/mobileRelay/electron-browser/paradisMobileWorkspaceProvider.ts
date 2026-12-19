@@ -801,7 +801,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		private readonly paneTokenService: IParadisPaneTokenService,
 		private readonly terminalIdentityService: IParadisTerminalIdentityService,
 		private readonly syncTerminalState: (state: IParadisMobileWindowStateV2) => void,
-		private readonly syncAgentPanes: (revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string }[]) => Promise<void>,
+		private readonly syncAgentPanes: (revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string; pid?: number }[]) => Promise<void>,
 		private readonly completeTerminalOperation: (mobileId: string, operationId: string, status: ParadisMobileTerminalOperationStatus) => Promise<void>,
 		private readonly claimAgentAction: (mobileId: string, requestId: string, token: string, epoch: string) => Promise<'claimed' | 'stale' | 'expired'>,
 		private readonly continueAgentInteraction: (mobileId: string, requestId: string, token: string, epoch: string, terminalId: number, windowId: number) => Promise<'valid' | 'completed' | 'stale'>,
@@ -1035,7 +1035,9 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		const result = Promise.all(livePanes.map(async ({ instance: inst, token }) => {
 			const cwd = await paradisResolveLocalAgentPaneCwd(inst);
 			const ws = this.resolveTerminalStateKey(inst.instanceId);
-			return { terminalId: inst.instanceId, token, ...(cwd !== undefined ? { cwd } : {}), ...(ws !== undefined ? { ws } : {}) };
+			// シェルの pid は手元のペインだけ（接続先の pid は手元のプロセス表と関係が無い）
+			const pid = inst.remoteAuthority === undefined ? inst.processId : undefined;
+			return { terminalId: inst.instanceId, token, ...(cwd !== undefined ? { cwd } : {}), ...(ws !== undefined ? { ws } : {}), ...(pid !== undefined ? { pid } : {}) };
 		})).then(entries => this.syncAgentPanes(revision, entries.filter(entry =>
 			this.paneTokenService.getInstanceForToken(entry.token) === entry.terminalId
 			&& this.paneTokenService.getTokenForInstance(entry.terminalId) === entry.token,

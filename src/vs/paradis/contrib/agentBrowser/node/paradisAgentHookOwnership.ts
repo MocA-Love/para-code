@@ -24,8 +24,8 @@
 //   - 祖先に Claude Code の daemon がいる         → background（`/fork` の分岐先・`claude --bg`。後述）
 //     ただし、ペインのシェルの子孫の `claude attach <id>` が見ている会話は、その attach を所有者にする
 //   - 所有者がいない（未確定・pid 不明・死亡）のに、発信元がペインのシェルの子孫でなく、Claude Code の
-//     Codex plugin が起動した codex と判定できる → invalid（plugin が detached で起動した `codex app-server` が、
-//     継承したトークンで所有者になるのを防ぐ。素の `codex` の共有 daemon や tmux 等は従来どおり後継になれる）
+//     Codex plugin が起動した codex か、`codex app-server`（共有 daemon を含む）と判定できる → invalid（ペインの外の
+//     app-server が、継承したトークンで所有者になるのを防ぐ。tmux 等は従来どおり後継になれる）
 // PIDが取れない場合（旧スクリプト・プロセス消滅・ps失敗）は fail-closed:
 // 既知の所有者と同じtranscriptへのイベントだけを通す。ただし接続先のペイン（hook が pid を持たない）では、
 // 所有者の SessionEnd の後の SessionStart（/resume・/clear・起動し直し）にだけ所有者を移す（classifyWithoutIdentity）。
@@ -537,6 +537,11 @@ function claudeArgumentsStart(tokens: readonly ICommandLineToken[]): number | un
  * argv[0] が版のディレクトリのパスの `…/versions/2.1.289 --bg-spare …`）。`claude "--bg-spare について"` のように、
  * プロンプトや後ろの引数に同じ綴りが出るだけのものは当てない。
  */
+/** `codex app-server …`（共有 daemon・plugin が起こしたものを含む）の起動行か。見るのは codex 本体の次の語だけ。 */
+export function paradisIsCodexAppServerCommand(command: string): boolean {
+	return /(?:^|[\\/\s"'])codex(?:\.exe)?"?\s+(?:-c\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*app-server(?:\s|$)/i.test(command);
+}
+
 export function paradisIsClaudeBackgroundHostCommand(command: string): boolean {
 	const tokens = tokenizeCommandLine(command);
 	if (tokens.length < 2) {
@@ -1123,10 +1128,13 @@ export class ParadisAgentHookOwnership {
 			// Claude Code の Codex plugin が detached で起動した `codex app-server`（親は PID 1 の broker）は、
 			// ペインの外で動くのにトークンだけを継承している。所有者のいない隙（`claude attach` の会話・pid の無い
 			// 所有者・Para Code の再起動直後）にペインの会話を奪わないよう、ペインのシェルの子孫でない発信元のうち
-			// plugin 由来と判定できるものは後継にしない。素の `codex` の共有 daemon（TUI の起動し直しの後は親を
-			// 辿ってもペインのシェルに届かない）は従来どおり後継になれる。tmux 等のサーバー配下も上の既知の制限のとおり絞らない。
+			// plugin 由来と判定できるものは後継にしない。ペインの外の `codex app-server`（共有 daemon）も後継にしない。
+			// Para Code のペインの Codex は `--no-daemon` で動くので、ペインの会話が daemon の中で動くことは無い。daemon は
+			// 起こしたペインの環境を持ち続け（`codex update` が起こし直したときも同じ）、外のターミナルの TUI が相乗りすると、
+			// その会話の hook がそのペインのトークンで届く（外の会話がペインの会話に置き換わる）。
+			// tmux 等のサーバー配下は上の既知の制限のとおり絞らない。
 			if (paneShellPid !== undefined && !chain.some(entry => isTerminalMultiplexerCommand(entry.command)) && !this.isDescendantOf(snapshot, emitter.pid, paneShellPid)
-				&& await this.isCodexPluginOrigin(chain, emitter, eventKind, transcriptPath)) {
+				&& (paradisIsCodexAppServerCommand(emitter.command) || await this.isCodexPluginOrigin(chain, emitter, eventKind, transcriptPath))) {
 				return {
 					origin: 'invalid', agentKind: emitterKind,
 					rejection: {

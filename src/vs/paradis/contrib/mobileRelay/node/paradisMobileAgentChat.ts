@@ -56,6 +56,9 @@ import { PARADIS_JSON_GZIP_RESPONSE_ENCODING } from '../common/paradisMobileGzip
 import { paradisEncodeAgentOutboundPayload } from './paradisAgentChatGzip.js';
 import { paradisMobileLinkMetrics } from '../common/paradisMobileLinkMetricsRecorder.js';
 import { fireParadisAgentTranscriptEntries } from '../../agentBrowser/node/paradisAgentTranscriptEntryBus.js';
+import { paradisHookAgentKindFromCommandLine } from '../../agentBrowser/node/paradisAgentHookOwnership.js';
+import { listProcesses } from '../../../../base/node/ps.js';
+import type { ProcessItem } from '../../../../base/common/processes.js';
 import { PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE, paradisClaudeWorkflowRunLastWrite, paradisDiscoverClaudeSubagentFiles, paradisFindClaudeSubagentTranscript, paradisParseClaudeSubagentTranscriptPath } from './paradisClaudeSubagentFiles.js';
 import { IParadisAgentQuestionKeyCheck, paradisAgentApprovalKeySequence, paradisAgentQuestionKeyPlan, paradisQuestionChecksMaxWaitMs } from '../common/paradisAgentQuestionKeys.js';
 import { PARADIS_AGENT_QUESTION_NOTES_LIMIT, PARADIS_AGENT_QUESTION_RESPONSE_LIMIT, paradisAgentQuestionClarifyDeny, paradisBuildModQuestionAnswer } from '../common/paradisAgentQuestionModAnswer.js';
@@ -255,7 +258,7 @@ type AgentOutbound =
 	 */
 	| { t: 'history'; id: number; requestId: string; epoch: string; messages?: readonly IParadisAgentChatMessage[]; cursor?: string; hasMore?: boolean; capped?: true; copyStart?: true; error?: string }
 	| ParadisAgentShellOutbound
-	| { t: 'none'; id: number };
+	| { t: 'none'; id: number; reason?: 'ambiguous' };
 
 /**
  * 1 問ぶんの回答。`notes`（メモ、`agent.question.notes.v1`）は preview のある質問にだけ付けられ、mod が待っているときしか渡せない。
@@ -1331,11 +1334,16 @@ export function paradisSelectUnambiguousSessionCandidate<T extends { readonly tr
 	minMtime: number | undefined,
 	excludedPaths: ReadonlySet<string>,
 ): T | undefined {
-	const fresh = candidates
+	const fresh = paradisFreshSessionCandidates(candidates, minMtime, excludedPaths);
+	return fresh.length === 1 ? fresh[0] : undefined;
+}
+
+/** 外す会話を除いた、`minMtime` 以降に更新された候補（新しい順）。2 つ以上なら、作業フォルダからはどれか決められない。 */
+function paradisFreshSessionCandidates<T extends { readonly transcriptPath: string; readonly mtime: number }>(candidates: readonly T[], minMtime: number | undefined, excludedPaths: ReadonlySet<string>): T[] {
+	return candidates
 		.filter(candidate => !excludedPaths.has(candidate.transcriptPath))
 		.filter(candidate => minMtime === undefined || candidate.mtime >= minMtime)
 		.sort((a, b) => b.mtime - a.mtime);
-	return fresh.length === 1 ? fresh[0] : undefined;
 }
 
 
@@ -1777,7 +1785,7 @@ function paradisClaudeSessionIdOfTranscript(transcriptPath: string): string | un
  * - Codex:  ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl の直近ファイルのうち
  *           先頭行 session_meta の cwd が一致する最新のもの
  */
-async function discoverSessionByCwd(cwd: string, agent: ParadisAgentKind, minMtime?: number, excludedPaths: ReadonlySet<string> = new Set(), mode?: ParadisCliDiscoveryMode, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void, codexForkPolicy?: IParadisCodexForkPolicy): Promise<{ agent: ParadisAgentKind; transcriptPath: string; mtime: number; sessionId?: string; createdAt?: number } | undefined> {
+async function discoverSessionByCwd(cwd: string, agent: ParadisAgentKind, minMtime?: number, excludedPaths: ReadonlySet<string> = new Set(), mode?: ParadisCliDiscoveryMode, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void, codexForkPolicy?: IParadisCodexForkPolicy, onAmbiguous?: () => void): Promise<{ agent: ParadisAgentKind; transcriptPath: string; mtime: number; sessionId?: string; createdAt?: number } | undefined> {
 	const candidates: { agent: ParadisAgentKind; transcriptPath: string; mtime: number; sessionId?: string; createdAt?: number }[] = [];
 	// エージェントCLIが実際に読み書きしているホームと、その CLI から見た作業ディレクトリ。
 	// ペインが WSL の中を指していれば、ここでディストロ側へ切り替わる。
@@ -1868,11 +1876,17 @@ async function discoverSessionByCwd(cwd: string, agent: ParadisAgentKind, minMti
 	// 採らないよう、fork 先は forked_from_id がそのペインの会話（または `codex fork X` の X）のときだけ残す。
 	if (agent === 'codex' && codexForkPolicy !== undefined) {
 		const { kept, unreadable } = await paradisWithCodexForkPolicy(eligible, minMtime, excludedPaths, codexForkPolicy);
+		if (paradisFreshSessionCandidates(kept, minMtime, excludedPaths).length > 1) {
+			onAmbiguous?.();
+		}
 		const selected = paradisSelectUnambiguousSessionCandidate(kept, minMtime, excludedPaths);
 		// 素性を読めなかった候補は、一意かどうかの判定には数えるが、選ばれても結ばない（次の照合で読み直す）
 		return selected !== undefined && unreadable.has(selected.transcriptPath) ? undefined : selected;
 	}
 	const inPane = agent === 'claude' ? await paradisWithoutClaudeBackgroundTranscripts(eligible, minMtime, excludedPaths) : eligible;
+	if (paradisFreshSessionCandidates(inPane, minMtime, excludedPaths).length > 1) {
+		onAmbiguous?.();
+	}
 	return paradisSelectUnambiguousSessionCandidate(inPane, minMtime, excludedPaths);
 }
 
@@ -4698,7 +4712,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * 空配列も「生存中だがペインがない」状態として保持する。ウィンドウの破棄は
 	 * removePanesでsession一致を確認してから削除する。
 	 */
-	syncPanes(windowId: number, windowSession: string, rendererGeneration: number, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string }[]): boolean {
+	syncPanes(windowId: number, windowSession: string, rendererGeneration: number, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string; pid?: number }[]): boolean {
 		if (!this.paneRegistry.syncWindow(windowId, windowSession, rendererGeneration, revision, entries)) {
 			return false;
 		}
@@ -4928,6 +4942,16 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.hookReachedTokens.delete(token);
 			}
 		}
+		for (const token of [...this.evidenceBoundTokens]) {
+			if (!liveTokens.has(token)) {
+				this.evidenceBoundTokens.delete(token);
+			}
+		}
+		for (const token of [...this.ambiguousPanes.keys()]) {
+			if (!liveTokens.has(token)) {
+				this.ambiguousPanes.delete(token);
+			}
+		}
 		this.hookTranscriptSightings.forgetRootsExcept(token => liveTokens.has(token) || this.retiredSessions.has(token));
 		for (const token of [...this.attachProjectScans.keys()]) {
 			if (!liveTokens.has(token)) {
@@ -5102,6 +5126,10 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * 結ばれた会話を置き換えない（CLI を打ち直したときも、新しい会話の hook を待つ）。
 	 */
 	private readonly hookReachedTokens = new Map<string, Set<ParadisAgentKind>>();
+	/** hook かコマンドに書かれた会話の id で結んだ会話を持つペイン（推測で結んだペインは入らない）。 */
+	private readonly evidenceBoundTokens = new Set<string>();
+	/** 同じフォルダで会話が 2 つ以上動いていて、どれか決められないペイン（→ エージェントの種類）。 */
+	private readonly ambiguousPanes = new Map<string, ParadisAgentKind>();
 	/**
 	 * `claude attach <id>` で全作業フォルダを見て一致があった結果。同じ起動（世代）の再試行では使い回す
 	 * （再試行は 4 回あり、毎回 `~/.claude/projects` 全体を読むと重い）。
@@ -5218,6 +5246,11 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.releaseInteractionClaimsFor(token);
 			// このペインの会話は、別のペインで `--resume` し直されうる。照合で採れるように控えから外す。
 			this.hookTranscriptSightings.forgetRoots(token);
+			// CLI が終わったので、どの会話か決められないという案内も外す
+			if (this.ambiguousPanes.delete(token)) {
+				this.pushToSubscribers(token);
+				this.scheduleDesktopChatCheck();
+			}
 		} else {
 			fireParadisAgentTurnEnded(token);
 		}
@@ -7312,7 +7345,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				// 記録しておき、後からhookでセッションが判明したら自動でスナップショットを
 				// 送り直す(エージェント起動を待たずにattachしたケースの自己回復)。
 				this.addSubscriber(token, mobileId, owner, msg);
-				this.sendTo(mobileId, { t: 'none', id: msg.id }, token, owner);
+				this.sendTo(mobileId, { t: 'none', id: msg.id, ...(this.ambiguousPanes.has(token) ? { reason: 'ambiguous' as const } : {}) }, token, owner);
 				return;
 			}
 			this.addSubscriber(token, mobileId, owner, msg);
@@ -9456,7 +9489,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	private desktopChatSignature(token: string): string {
 		const tailer = this.tailers.get(token);
 		if (tailer === undefined || !this.paneSessions.has(token)) {
-			return '';
+			return this.ambiguousPanes.has(token) ? 'ambiguous' : '';
 		}
 		const interaction = tailer.currentInteraction();
 		const info = this.infoOf(token, tailer);
@@ -10423,7 +10456,7 @@ export class ParadisMobileAgentChat extends Disposable {
 					const allowCodexDirectoryWalk = agent === 'codex' && this.codexDirectoryWalkLedger.mayRun(cwdGroupKey);
 					// state DB が使えず、実際に Codex の sessions/ 走査へ入ったcallbackでだけ予算を消費する。
 					const onCodexDirectoryWalk = agent === 'codex' ? () => this.codexDirectoryWalkLedger.mark(cwdGroupKey) : undefined;
-					await this.discoverAndNotify(token, agent, 'resume', cwd, minMtime, generation, undefined, retained, allowCodexDirectoryWalk, onCodexDirectoryWalk)
+					await this.discoverAndNotify(token, agent, 'resume', cwd, minMtime, generation, undefined, retained, allowCodexDirectoryWalk, onCodexDirectoryWalk, 'scan')
 						.catch(err => this.logService.trace(`[paradisAgentChat] standing session scan failed: ${err instanceof Error ? err.message : String(err)}`));
 				}
 			}
@@ -10468,9 +10501,10 @@ export class ParadisMobileAgentChat extends Disposable {
 	/** cwdからセッションを探し、見つかれば登録して購読者へスナップショットを送り直す。 */
 	/**
 	 * @param trigger `command` はペインで打ったエージェントの CLI を受けた探索。コマンドを打つ前に結ばれていた会話に限って
-	 * 推測で置き換えてよい。`guess`（照合・常駐スキャン）は、結ばれた会話を推測では置き換えない（{@link canGuessReplaceSession}）
+	 * 推測で置き換えてよい。`guess`（CLI の照合）は、結ばれた会話を推測では置き換えない（{@link canGuessReplaceSession}）。
+	 * `scan`（常駐スキャン）は CLI を見ていないペインなので、ペインのシェルの子孫にそのエージェントが居るときだけ結ぶ
 	 */
-	private async discoverAndNotify(token: string, agent: ParadisAgentKind, mode: ParadisCliDiscoveryMode, cwd: string, minMtime: number | undefined, generation: number, requestedSessionId?: string, additionalExcludedPaths?: ReadonlySet<string>, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void, trigger: 'command' | 'guess' = 'guess'): Promise<void> {
+	private async discoverAndNotify(token: string, agent: ParadisAgentKind, mode: ParadisCliDiscoveryMode, cwd: string, minMtime: number | undefined, generation: number, requestedSessionId?: string, additionalExcludedPaths?: ReadonlySet<string>, allowCodexDirectoryWalk: boolean = true, onCodexDirectoryWalk?: () => void, trigger: 'command' | 'guess' | 'scan' = 'guess'): Promise<void> {
 		// 探索先はどれも手元のディスク（~/.claude/projects と ~/.codex/sessions）。接続先で
 		// 動いているペインに当てると、たまたま同じ綴りの手元のセッションを結び付けてしまう。
 		// shell integration 由来の cwd も向こうの綴りなので、ここが最後の関所になる。
@@ -10560,7 +10594,19 @@ export class ParadisMobileAgentChat extends Disposable {
 					guessExcluded.add(entry.session.transcriptPath);
 				}
 			}
-			discovered = await discoverSessionByCwd(cwd, agent, minMtime, guessExcluded, mode, allowCodexDirectoryWalk, onCodexDirectoryWalk, codexForkPolicy);
+			let ambiguousOthers = false;
+			discovered = await discoverSessionByCwd(cwd, agent, minMtime, guessExcluded, mode, allowCodexDirectoryWalk, onCodexDirectoryWalk, codexForkPolicy, () => { ambiguousOthers = true; });
+			if (await this.guessIsAmbiguous(token, agent, previous, discovered, ambiguousOthers, minMtime, trigger)) {
+				if (this.attachDisposed || this.cliDiscoveryGenerations.get(token) !== generation || !this.isLiveToken(token)
+					|| this.tokenToCwd.get(token) !== cwd || this.paneSessions.get(token) !== previous) {
+					return;
+				}
+				this.markPaneAmbiguous(token, agent, previous);
+				return;
+			}
+			if (discovered === undefined && !ambiguousOthers && previous === undefined && this.ambiguousPanes.get(token) === agent) {
+				this.clearPaneAmbiguous(token); // 同じフォルダで動いている会話が減った（次に動いた会話を結ぶ）
+			}
 		}
 		if (discovered === undefined || this.attachDisposed
 			|| this.cliDiscoveryGenerations.get(token) !== generation
@@ -10589,6 +10635,10 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		if (previous?.transcriptPath === discovered.transcriptPath) {
+			this.clearPaneAmbiguous(token);
+			return;
+		}
+		if (trigger === 'scan' && !exactSession && await this.paneRunsAgent(token, discovered.agent) === false) {
 			return;
 		}
 		if (previous !== undefined && !exactSession && !(await this.canGuessReplaceSession(token, previous, discovered, trigger))) {
@@ -10601,19 +10651,16 @@ export class ParadisMobileAgentChat extends Disposable {
 			return;
 		}
 		if (previous !== undefined) {
-			this.paneSessions.delete(token);
-			if (this.transcriptClaims.get(previous.transcriptPath) === token) {
-				this.transcriptClaims.delete(previous.transcriptPath);
-			}
-			this.disposeTailer(token);
-			this.clearLiveState(token);
-			this.activityTrackers.delete(token);
-			this.advisorLiveIds.delete(token);
-			this.clearClaudeSubagentTranscripts(token);
-			this.activeTurnTokens.delete(token);
+			this.releasePaneSession(token, previous);
 		}
 		const session: IPaneSessionInfo = { token, agent: discovered.agent, transcriptPath: discovered.transcriptPath, sessionId: discovered.sessionId };
 		this.paneSessions.set(token, session);
+		this.clearPaneAmbiguous(token);
+		if (exactSession) {
+			this.evidenceBoundTokens.add(token);
+		} else {
+			this.evidenceBoundTokens.delete(token);
+		}
 		this.retiredSessions.delete(token);
 		// `codex fork X` の fork 先が結ばれた（以後の `/fork` は、今の会話を元にして追う）
 		this.cliCodexForkRequests.delete(token);
@@ -10623,6 +10670,110 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.emitConfirmedAgentPanesIfChanged();
 		this.ensureEagerTailer(token, session);
 		this.pushToSubscribers(token);
+	}
+
+	/** ペインから会話を外す（tailer・状態・claim も外す）。 */
+	private releasePaneSession(token: string, previous: IPaneSessionInfo): void {
+		this.paneSessions.delete(token);
+		this.evidenceBoundTokens.delete(token);
+		if (this.transcriptClaims.get(previous.transcriptPath) === token) {
+			this.transcriptClaims.delete(previous.transcriptPath);
+		}
+		this.disposeTailer(token);
+		this.clearLiveState(token);
+		this.activityTrackers.delete(token);
+		this.advisorLiveIds.delete(token);
+		this.clearClaudeSubagentTranscripts(token);
+		this.activeTurnTokens.delete(token);
+	}
+
+	/**
+	 * 作業フォルダからの推測で、どの会話か決められないか（「会話を特定できません」と出す）。
+	 *
+	 * 決められないのは、ペインにエージェントが居るのに、同じフォルダで会話が 2 つ以上動いているとき:
+	 * - 外す会話を除いて、最近動いた候補が 2 つ以上ある
+	 * - 推測で結んだ今の会話も最近動いていて、ほかに最近動いた会話（今の会話の分岐先は除く）がある
+	 * ペインの hook が届いている・コマンドに書かれた id や hook で結んだ会話は、推測しないので決められないことは無い。
+	 * 常駐スキャン（CLI を見ていない）では、ペインのシェルの子孫にそのエージェントが居るときだけ。
+	 */
+	private async guessIsAmbiguous(token: string, agent: ParadisAgentKind, previous: IPaneSessionInfo | undefined, discovered: { readonly transcriptPath: string } | undefined, ambiguousOthers: boolean, minMtime: number | undefined, trigger: 'command' | 'guess' | 'scan'): Promise<boolean> {
+		if (this.hookReachedTokens.get(token)?.has(agent) === true || (previous !== undefined && this.evidenceBoundTokens.has(token))) {
+			return false;
+		}
+		let ambiguous = ambiguousOthers && discovered === undefined;
+		// CLI を打ち直した探索では、打つ前の会話は前の起動のもの（動いていても、今の CLI の会話と並べて数えない）
+		const previousIsBeforeCommand = trigger === 'command' && previous !== undefined && this.cliReplaceableTranscripts.get(token)?.transcriptPath === previous.transcriptPath;
+		if (!ambiguous && !previousIsBeforeCommand && discovered !== undefined && previous !== undefined && previous.agent === agent && discovered.transcriptPath !== previous.transcriptPath) {
+			const previousMtime = (await fs.stat(previous.transcriptPath).catch(() => undefined))?.mtimeMs;
+			const forkOfPrevious = agent === 'codex' && previous.sessionId !== undefined && await paradisCodexForkedFromId(discovered.transcriptPath) === previous.sessionId;
+			ambiguous = !forkOfPrevious && previousMtime !== undefined && (minMtime === undefined || previousMtime >= minMtime);
+		}
+		if (!ambiguous) {
+			return false;
+		}
+		return trigger !== 'scan' || await this.paneRunsAgent(token, agent) === true;
+	}
+
+	/** どの会話か決められない。推測で結んでいた会話は外し、PC とスマホに「会話を特定できません」を出す。 */
+	private markPaneAmbiguous(token: string, agent: ParadisAgentKind, previous: IPaneSessionInfo | undefined): void {
+		const changed = this.ambiguousPanes.get(token) !== agent;
+		this.ambiguousPanes.set(token, agent);
+		if (previous !== undefined) {
+			this.logService.info(`[paradisAgentChat] could not tell which ${agent} session in the folder runs in the pane; unbinding the guessed one`);
+			this.releasePaneSession(token, previous);
+			this.persistSessions();
+			this.emitConfirmedAgentPanesIfChanged();
+		}
+		if (changed || previous !== undefined) {
+			this.pushToSubscribers(token);
+			this.scheduleDesktopChatCheck();
+		}
+	}
+
+	private clearPaneAmbiguous(token: string): void {
+		if (this.ambiguousPanes.delete(token)) {
+			this.scheduleDesktopChatCheck();
+		}
+	}
+
+	/** そのペインの会話を作業フォルダからは決められない（PC のチャット表示の案内に使う）。 */
+	getDesktopChatUnavailable(token: string): 'ambiguous' | undefined {
+		return this.ambiguousPanes.has(token) && !this.paneSessions.has(token) ? 'ambiguous' : undefined;
+	}
+
+	/**
+	 * ペインのシェルの子孫に、そのエージェントのプロセスが居るか。シェルの pid が分からない（古いウィンドウ・pty の起動前）
+	 * ときと、子孫を見られない WSL のペインは undefined。
+	 */
+	private async paneRunsAgent(token: string, agent: ParadisAgentKind): Promise<boolean | undefined> {
+		const cwd = this.tokenToCwd.get(token);
+		if (cwd !== undefined && paradisResolveAgentHomes(cwd).wsl !== undefined) {
+			return undefined;
+		}
+		const shellPid = this.paneRegistry.allEntries().find(entry => entry.token === token)?.pid;
+		if (shellPid === undefined || !Number.isSafeInteger(shellPid) || shellPid <= 0) {
+			return undefined;
+		}
+		let tree: ProcessItem | undefined;
+		try {
+			tree = await this.listPaneProcesses(shellPid);
+		} catch {
+			return undefined;
+		}
+		const stack = [...(tree?.children ?? [])];
+		while (stack.length > 0) {
+			const item = stack.pop()!;
+			if (paradisHookAgentKindFromCommandLine(item.cmd) === agent) {
+				return true;
+			}
+			stack.push(...(item.children ?? []));
+		}
+		return false;
+	}
+
+	/** ペインのシェルの子孫（テストで差し替える）。 */
+	protected listPaneProcesses(shellPid: number): Promise<ProcessItem | undefined> {
+		return listProcesses(shellPid);
 	}
 
 	/**
@@ -10640,7 +10791,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * hook（所有者の判定つき）と、コマンドに書かれた会話の id は、この関門を通らない。そのほかの hook の届かないペイン
 	 * （hook を信頼していない CLI）の TUI 内の切り替えは、CLI を打ち直すまで追わない。
 	 */
-	private async canGuessReplaceSession(token: string, previous: IPaneSessionInfo, discovered: { readonly agent: ParadisAgentKind; readonly transcriptPath: string; readonly createdAt?: number }, trigger: 'command' | 'guess'): Promise<boolean> {
+	private async canGuessReplaceSession(token: string, previous: IPaneSessionInfo, discovered: { readonly agent: ParadisAgentKind; readonly transcriptPath: string; readonly createdAt?: number }, trigger: 'command' | 'guess' | 'scan'): Promise<boolean> {
 		const replaceable = this.cliReplaceableTranscripts.get(token);
 		if (trigger === 'command' && replaceable?.transcriptPath === previous.transcriptPath
 			&& this.hookReachedTokens.get(token)?.has(discovered.agent) !== true) {
@@ -10666,6 +10817,8 @@ export class ParadisMobileAgentChat extends Disposable {
 	 */
 	private bindPaneSession(info: IPaneSessionInfo, previous: IPaneSessionInfo | undefined, keepTurn = false): void {
 		const token = info.token;
+		this.evidenceBoundTokens.add(token);
+		this.clearPaneAmbiguous(token);
 		if (previous !== undefined && previous.transcriptPath !== info.transcriptPath
 			&& this.transcriptClaims.get(previous.transcriptPath) === token) {
 			this.transcriptClaims.delete(previous.transcriptPath);

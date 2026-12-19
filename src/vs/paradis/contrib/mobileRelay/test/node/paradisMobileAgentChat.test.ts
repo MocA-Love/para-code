@@ -2688,6 +2688,55 @@ suite('ParadisMobileAgentChat', () => {
 			});
 		});
 
+		test('the standing scan binds only a pane whose shell runs that agent, and says it cannot tell when the folder has two sessions', async () => {
+			await withDirectoryWalkFixture(async ({ workspace, codexHome }) => {
+				await mkdir(join(codexHome, 'sessions', '2026', '10', '04'), { recursive: true });
+				const ids = ['01a10509-0000-7000-8000-0000000000c1', '01a10509-0000-7000-8000-0000000000c2'] as const;
+				for (const id of ids) {
+					await writeFile(rolloutPath(codexHome, id), jsonl([meta(id, workspace), user(1, id)]));
+				}
+				const now = Date.now();
+				const row = (id: string, updatedAt: number): IThreadRow => ({ id, path: rolloutPath(codexHome, id), cwd: workspace, createdAt: now - 600_000, updatedAt });
+				const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+				const access = chat as unknown as ICodexForkAccess & { listPaneProcesses(pid: number): Promise<unknown> };
+				const processes = { codex: false };
+				const lister = sinon.stub(access, 'listPaneProcesses').callsFake(async (pid: number) => ({
+					name: 'zsh', cmd: '/bin/zsh -il', pid, ppid: 1, load: 0, mem: 0,
+					children: processes.codex ? [{ name: 'codex', cmd: '/opt/homebrew/bin/codex --no-daemon', pid: pid + 1, ppid: pid, load: 0, mem: 0 }] : [],
+				}));
+				try {
+					assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-shell', cwd: workspace, pid: 4242 }]), true);
+					// 外の Codex が同じフォルダで動いている。ペインは素のシェル
+					await writeStateDatabase(codexHome, [row(ids[0], now)]);
+					await access.scanPanesForUnclaimedSessions();
+					const plainShell = access.paneSessions.get('pane-shell')?.sessionId;
+					// ペインでも Codex が動いている（ペインの会話はまだ state DB に無い）
+					processes.codex = true;
+					await access.scanPanesForUnclaimedSessions();
+					const withCodex = access.paneSessions.get('pane-shell')?.sessionId;
+					// 同じフォルダで会話が 2 つ動いている: 推測で結んだ会話を外し、決められないと出す
+					await writeStateDatabase(codexHome, [row(ids[0], now + 1_000), row(ids[1], now + 1_000)]);
+					await access.discoverAndNotify('pane-shell', 'codex', 'resume', workspace, now - 60_000, access.cliDiscoveryGenerations.get('pane-shell') ?? 0);
+					const unavailable = chat.getDesktopChatUnavailable('pane-shell');
+					const afterAmbiguous = access.paneSessions.get('pane-shell')?.sessionId;
+					// ペインの hook が会話を知らせると、それを結んで案内を外す
+					fireParadisAgentHookEvent({ token: 'pane-shell', event: 'UserPromptSubmit', sessionId: ids[1], transcriptPath: rolloutPath(codexHome, ids[1]), cwd: workspace, payload: { prompt: 'hi' }, at: Date.now() });
+					await waitFor(() => access.paneSessions.get('pane-shell')?.sessionId === ids[1], 'the hook was not applied');
+					assert.deepStrictEqual({ plainShell, withCodex, unavailable, afterAmbiguous, afterHook: chat.getDesktopChatUnavailable('pane-shell'), listedShell: lister.firstCall?.args[0] }, {
+						plainShell: undefined,
+						withCodex: ids[0],
+						unavailable: 'ambiguous',
+						afterAmbiguous: undefined,
+						afterHook: undefined,
+						listedShell: 4242,
+					});
+				} finally {
+					lister.restore();
+					chat.dispose();
+				}
+			});
+		});
+
 		test('codex fork X binds the new fork of X, not X itself, and leaves X with the pane that runs it', async () => {
 			await withDirectoryWalkFixture(async ({ workspace, codexHome }) => {
 				await mkdir(join(codexHome, 'sessions', '2026', '10', '04'), { recursive: true });
@@ -2974,7 +3023,8 @@ suite('ParadisMobileAgentChat', () => {
 					await touch(hooklessFork, 18);
 					await tick('fork updated');
 					// 同じフォルダで別の会話が動いた。SessionStart を出さない TUI 内の切り替え（Codex の /resume など）と、
-					// Para Code の外のターミナルで始めた会話は、ファイルからは見分けられない。照合は推測では乗り換えない
+					// Para Code の外のターミナルで始めた会話は、ファイルからは見分けられない。照合は推測では乗り換えない。
+					// hook の来ないペインは、推測で結んだ会話も動いているので、どちらか決められない（会話を外して案内を出す）
 					await write(resumed, transcript('resumed'), 24);
 					await write(hooklessResumed, transcript('hookless-resumed'), 24);
 					await tick('another session moved in the folder');
@@ -2987,8 +3037,8 @@ suite('ParadisMobileAgentChat', () => {
 						{ step: 'forked', hooked: original, hookless: hooklessOriginal, reconciling: true },
 						{ step: 'original updated', hooked: original, hookless: hooklessOriginal, reconciling: true },
 						{ step: 'fork updated', hooked: original, hookless: hooklessOriginal, reconciling: true },
-						{ step: 'another session moved in the folder', hooked: original, hookless: hooklessOriginal, reconciling: true },
-						{ step: 'the next prompt in the switched session', hooked: resumed, hookless: hooklessOriginal, reconciling: true },
+						{ step: 'another session moved in the folder', hooked: original, hookless: undefined, reconciling: true },
+						{ step: 'the next prompt in the switched session', hooked: resumed, hookless: undefined, reconciling: true },
 					]);
 				} finally {
 					clock.restore();
