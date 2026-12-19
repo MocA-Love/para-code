@@ -9,7 +9,8 @@
 // 音声エージェントの「文字の LLM」へ投げる要求の組み立てと、返事の読み方（3 社）。副作用の無い関数だけ。
 // 形は試作（~/para-voice-proto、2026-12-20）で実際に通した要求に合わせた（Gemini は generateContent と
 // thinkingConfig.thinkingLevel、Claude は Messages API と output_config.effort）。OpenAI は Responses API。
-// 道具の呼び出しは後の PR で足す（この段は文字の往復だけ）。
+// 道具（読むだけの道具）の呼び出しも、3 社それぞれの形で組み立てて読む。道具を呼んだ回の返事は、考えた跡（Claude の
+// thinking ブロック、Gemini の thoughtSignature、OpenAI の reasoning の項目）ごと、そのまま次の要求へ戻す（崩すと断られるため）。
 
 import { IParadisVoiceAgentModel, PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER, ParadisVoiceAgentLlmProvider } from './paradisVoiceAgent.js';
 
@@ -26,6 +27,39 @@ export interface IParadisVoiceAgentLlmRequest {
 	readonly body: string;
 }
 
+/** LLM に渡す道具（MCP の tools/list の 1 件の形）。 */
+export interface IParadisVoiceAgentToolDeclaration {
+	readonly name: string;
+	readonly description: string;
+	readonly inputSchema: object;
+}
+
+/** LLM が呼んだ道具。`id` は会社がつけた呼び出しの ID（Gemini で無ければ名前と順番から作る）。 */
+export interface IParadisVoiceAgentToolCall {
+	readonly id: string;
+	readonly name: string;
+	readonly arguments: unknown;
+}
+
+export interface IParadisVoiceAgentToolResult {
+	readonly id: string;
+	readonly name: string;
+	readonly text: string;
+	readonly isError: boolean;
+}
+
+/** 道具を呼んだ 1 回分。`raw` はその回の返事の会社の形のまま（次の要求へそのまま戻す）。 */
+export interface IParadisVoiceAgentToolRound {
+	readonly raw: unknown;
+	readonly results: readonly IParadisVoiceAgentToolResult[];
+}
+
+export interface IParadisVoiceAgentLlmRequestOptions {
+	readonly system?: string;
+	readonly tools?: readonly IParadisVoiceAgentToolDeclaration[];
+	readonly rounds?: readonly IParadisVoiceAgentToolRound[];
+}
+
 /** 返事 1 つ分の出力の上限（声で読むので短くてよい）。 */
 const MAX_OUTPUT_TOKENS = 800;
 
@@ -34,7 +68,9 @@ export const PARADIS_VOICE_AGENT_SYSTEM_PROMPT = [
 	'You are the voice agent of Para Code, an editor where the user runs several coding agents (Claude Code, Codex and others) in terminals.',
 	'The user talks to you by voice; your reply is read aloud. Answer in the language of the user (usually Japanese).',
 	'Keep replies short: one to three sentences, no lists, no Markdown, no code blocks, no URLs read out character by character.',
-	'You cannot see or operate the terminals yet in this version. If the user asks you to, say so briefly.',
+	'You can look at Para Code with read-only tools: list_spaces (repositories and worktrees), list_terminals (terminals and the agents in them, with their state) and read_terminal (the screen of one terminal, when the user allows sending screen text).',
+	'Use them when the question is about the user\'s spaces, terminals or agents; do not guess. Summarize what you found in plain words; never read out paths, IDs or long output.',
+	'You cannot operate anything yet (no typing into terminals, no starting agents, no approvals). If the user asks for that, say briefly that this version can only look.',
 ].join('\n');
 
 export function paradisVoiceAgentLlmKeyHeaders(provider: ParadisVoiceAgentLlmProvider, key: string): Record<string, string> {
@@ -46,9 +82,17 @@ export function paradisVoiceAgentLlmKeyHeaders(provider: ParadisVoiceAgentLlmPro
 }
 
 /** 会話の続きから、その会社の要求を組み立てる。 */
-export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvider, model: IParadisVoiceAgentModel, effort: string, turns: readonly IParadisVoiceAgentTurn[], system = PARADIS_VOICE_AGENT_SYSTEM_PROMPT): IParadisVoiceAgentLlmRequest {
+export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvider, model: IParadisVoiceAgentModel, effort: string, turns: readonly IParadisVoiceAgentTurn[], options: IParadisVoiceAgentLlmRequestOptions = {}): IParadisVoiceAgentLlmRequest {
+	const system = options.system ?? PARADIS_VOICE_AGENT_SYSTEM_PROMPT;
+	const tools = options.tools ?? [];
+	const rounds = options.rounds ?? [];
 	switch (provider) {
-		case 'anthropic':
+		case 'anthropic': {
+			const messages: unknown[] = turns.map(turn => ({ role: turn.role, content: turn.text }));
+			for (const round of rounds) {
+				messages.push({ role: 'assistant', content: round.raw });
+				messages.push({ role: 'user', content: round.results.map(result => ({ type: 'tool_result', tool_use_id: result.id, content: result.text, ...(result.isError ? { is_error: true } : {}) })) });
+			}
 			return {
 				url: 'https://api.anthropic.com/v1/messages',
 				headers: { 'anthropic-version': '2023-06-01', 'content-type': 'application/json', [PARADIS_ANTHROPIC_BROWSER_ACCESS_HEADER]: 'true' },
@@ -57,37 +101,57 @@ export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvid
 					max_tokens: MAX_OUTPUT_TOKENS,
 					system,
 					output_config: { effort },
-					messages: turns.map(turn => ({ role: turn.role, content: turn.text })),
+					...(tools.length ? { tools: tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema })) } : {}),
+					messages,
 				}),
 			};
-		case 'gemini':
+		}
+		case 'gemini': {
+			const contents: unknown[] = turns.map(turn => ({ role: turn.role === 'assistant' ? 'model' : 'user', parts: [{ text: turn.text }] }));
+			for (const round of rounds) {
+				contents.push({ role: 'model', parts: round.raw });
+				contents.push({ role: 'user', parts: round.results.map(result => ({ functionResponse: { id: result.id, name: result.name, response: result.isError ? { error: result.text } : { output: result.text } } })) });
+			}
 			return {
 				url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent`,
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					systemInstruction: { parts: [{ text: system }] },
-					contents: turns.map(turn => ({ role: turn.role === 'assistant' ? 'model' : 'user', parts: [{ text: turn.text }] })),
+					contents,
+					...(tools.length ? { tools: [{ functionDeclarations: tools.map(tool => ({ name: tool.name, description: tool.description, parametersJsonSchema: tool.inputSchema })) }] } : {}),
 					generationConfig: { thinkingConfig: { thinkingLevel: effort }, maxOutputTokens: MAX_OUTPUT_TOKENS },
 				}),
 			};
-		case 'openai':
+		}
+		case 'openai': {
+			const input: unknown[] = turns.map(turn => ({ role: turn.role, content: turn.text }));
+			for (const round of rounds) {
+				input.push(...asArray(round.raw));
+				for (const result of round.results) {
+					input.push({ type: 'function_call_output', call_id: result.id, output: result.text });
+				}
+			}
 			return {
 				url: 'https://api.openai.com/v1/responses',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					model: model.id,
 					instructions: system,
-					input: turns.map(turn => ({ role: turn.role, content: turn.text })),
+					input,
+					...(tools.length ? { tools: tools.map(tool => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.inputSchema })) } : {}),
 					reasoning: { effort },
 					max_output_tokens: MAX_OUTPUT_TOKENS,
 				}),
 			};
+		}
 	}
 }
 
 /** 返事を読んだ結果。`usage` は課金されたトークン（考えた分は出力に含める）。 */
 export type ParadisVoiceAgentLlmReply =
 	| { readonly kind: 'text'; readonly text: string; readonly inputTokens: number; readonly outputTokens: number }
+	/** 道具を呼びたい。`raw` は次の要求へそのまま戻す返事の中身。`text` は呼ぶ前に言ったこと（無いことが多い） */
+	| { readonly kind: 'tools'; readonly calls: readonly IParadisVoiceAgentToolCall[]; readonly raw: unknown; readonly text: string; readonly inputTokens: number; readonly outputTokens: number }
 	/** 会社が断った（安全の判断など）。 */
 	| { readonly kind: 'refused'; readonly inputTokens: number; readonly outputTokens: number }
 	/** 読めない（形が違う・文字が無い）。 */
@@ -120,6 +184,8 @@ export function paradisVoiceAgentLlmReply(provider: ParadisVoiceAgentLlmProvider
 	let inputTokens = 0;
 	let outputTokens = 0;
 	let refused = false;
+	const calls: IParadisVoiceAgentToolCall[] = [];
+	let raw: unknown;
 	switch (provider) {
 		case 'anthropic': {
 			for (const block of asArray(json.content)) {
@@ -127,7 +193,11 @@ export function paradisVoiceAgentLlmReply(provider: ParadisVoiceAgentLlmProvider
 				if (record?.type === 'text' && typeof record.text === 'string') {
 					text += record.text;
 				}
+				if (record?.type === 'tool_use' && typeof record.id === 'string' && typeof record.name === 'string') {
+					calls.push({ id: record.id, name: record.name, arguments: record.input ?? {} });
+				}
 			}
+			raw = json.content;
 			const usage = asRecord(json.usage);
 			inputTokens = num(usage?.input_tokens) + num(usage?.cache_creation_input_tokens) + num(usage?.cache_read_input_tokens);
 			outputTokens = num(usage?.output_tokens);
@@ -136,12 +206,18 @@ export function paradisVoiceAgentLlmReply(provider: ParadisVoiceAgentLlmProvider
 		}
 		case 'gemini': {
 			const candidate = asRecord(asArray(json.candidates)[0]);
-			for (const part of asArray(asRecord(candidate?.content)?.parts)) {
+			const parts = asArray(asRecord(candidate?.content)?.parts);
+			for (const part of parts) {
 				const record = asRecord(part);
 				if (typeof record?.text === 'string' && record.thought !== true) {
 					text += record.text;
 				}
+				const call = asRecord(record?.functionCall);
+				if (call && typeof call.name === 'string') {
+					calls.push({ id: typeof call.id === 'string' ? call.id : `${call.name}-${calls.length}`, name: call.name, arguments: call.args ?? {} });
+				}
 			}
+			raw = parts;
 			const usage = asRecord(json.usageMetadata);
 			inputTokens = num(usage?.promptTokenCount);
 			outputTokens = num(usage?.candidatesTokenCount) + num(usage?.thoughtsTokenCount);
@@ -150,7 +226,17 @@ export function paradisVoiceAgentLlmReply(provider: ParadisVoiceAgentLlmProvider
 		}
 		case 'openai': {
 			for (const item of asArray(json.output)) {
-				for (const part of asArray(asRecord(item)?.content)) {
+				const record = asRecord(item);
+				if (record?.type === 'function_call' && typeof record.call_id === 'string' && typeof record.name === 'string') {
+					let args: unknown = {};
+					try {
+						args = typeof record.arguments === 'string' && record.arguments ? JSON.parse(record.arguments) : {};
+					} catch {
+						args = {};
+					}
+					calls.push({ id: record.call_id, name: record.name, arguments: args });
+				}
+				for (const part of asArray(record?.content)) {
 					const record = asRecord(part);
 					if (record?.type === 'output_text' && typeof record.text === 'string') {
 						text += record.text;
@@ -163,6 +249,7 @@ export function paradisVoiceAgentLlmReply(provider: ParadisVoiceAgentLlmProvider
 			const usage = asRecord(json.usage);
 			inputTokens = num(usage?.input_tokens);
 			outputTokens = num(usage?.output_tokens);
+			raw = json.output;
 			break;
 		}
 	}
@@ -170,6 +257,9 @@ export function paradisVoiceAgentLlmReply(provider: ParadisVoiceAgentLlmProvider
 		return { kind: 'refused', inputTokens, outputTokens };
 	}
 	text = text.trim();
+	if (calls.length > 0) {
+		return { kind: 'tools', calls, raw, text, inputTokens, outputTokens };
+	}
 	return text.length > 0 ? { kind: 'text', text, inputTokens, outputTokens } : { kind: 'unreadable' };
 }
 

@@ -21,6 +21,7 @@ import { InMemoryStorageService } from '../../../../../platform/storage/common/s
 import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../../../notifications/browser/paradisNotificationsSettings.js';
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
+import { IParadisVoiceAgentToolsService } from '../../browser/paradisVoiceAgentToolsService.js';
 import { IParadisVoiceAgentVoiceService, paradisVoiceAgentListeningLanguage, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../../common/paradisVoiceAgentSession.js';
@@ -67,7 +68,7 @@ suite('Paradis voice agent: voice in the window', () => {
 		const configuration = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.playbackRate': 1.1, ...options.settings });
 		const storage = store.add(new InMemoryStorageService());
 		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys, upcastPartial<IParadisVoiceAgentToolsService>({ listTools: async () => [], callTool: async () => ({ text: '', isError: true }) })));
 		const session = new FakeSession();
 		store.add(session.emitter);
 		const crash = store.add(new Emitter<void>());
