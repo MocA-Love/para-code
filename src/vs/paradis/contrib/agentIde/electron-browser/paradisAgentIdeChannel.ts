@@ -107,6 +107,8 @@ import {
 	PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_IDS,
+	paradisAgentIdeBuiltinCommandForDisplay,
+	paradisAgentIdeBuiltinCommandRefusal,
 	PARADIS_AGENT_IDE_BUILTIN_OUT_OF_READ_SCOPE_MESSAGE,
 	PARADIS_AGENT_IDE_BUILTIN_WRITE_OPS,
 	PARADIS_AGENT_IDE_CLIENT_METHOD,
@@ -874,7 +876,12 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!resolved.ok || !callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) || context.requireTouchId !== true) {
 			return resolved;
 		}
-		const command = paradisAgentIdeUntrustedTitle(text ?? '');
+		// 実行する文は全文を見せる（長いもの・制御文字を含むものは、見せた文と実行する文がずれるので断る）
+		const commandRefusal = paradisAgentIdeBuiltinCommandRefusal(text ?? '');
+		if (commandRefusal !== undefined) {
+			return fail(commandRefusal);
+		}
+		const command = paradisAgentIdeBuiltinCommandForDisplay(text ?? '');
 		// allow-any-unicode-next-line
 		const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdBuiltinWrite', "{0}がターミナル「{1}」で「{2}」を実行します", this._describeCaller(callerToken, context), paradisAgentIdeUntrustedTitle(resolved.value.instance.title), command), 'send anything');
 		return refused === undefined ? this._resolveWritable(callerToken, id) : fail(refused);
@@ -894,6 +901,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		}
 		if (typedText === undefined || typedText.trim().length === 0) {
 			return 'To run a command in a plain shell, send the whole command with send_terminal_input and press_enter in one call.';
+		}
+		const commandRefusal = paradisAgentIdeBuiltinCommandRefusal(typedText);
+		if (commandRefusal !== undefined) {
+			return commandRefusal;
 		}
 		const detection = target.instance.capabilities.get(TerminalCapability.CommandDetection);
 		const model = detection?.promptInputModel;

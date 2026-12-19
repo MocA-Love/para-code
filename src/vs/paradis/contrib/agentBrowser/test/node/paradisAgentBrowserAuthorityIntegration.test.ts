@@ -4771,22 +4771,26 @@ suite('ParadisAgentBrowser authority integration', () => {
 			const call = (humanPressed: boolean, text = 'ls') => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text, press_enter: true }, humanPressed }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
 			const unmarked = await call(false);
 			const empty = await call(true, '');
+			const long = await call(true, `ls${' '.repeat(90)}; rm -rf ~`);
 			const marked = await call(true);
 			elevate = true;
 			const elevated = await call(true);
 			assert.deepStrictEqual({
 				unmarked: unmarked.content[0].text.startsWith('send_terminal_input needs the user to confirm it'),
 				empty: empty.content[0].text.startsWith('To run a command in a plain shell'),
+				long: long.content[0].text.startsWith('The command is longer than 80 characters'),
 				marked: marked.content[0].text,
 				elevated: elevated.content[0].text,
 				windowCalls,
 			}, {
 				unmarked: true,
 				empty: true,
+				long: true,
 				marked: 'sent',
 				elevated: 'sent',
 				windowCalls: [
 					'resolveWriteTarget:act:{"humanPressed":false,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
 					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
 					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
 					'sendInput:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',

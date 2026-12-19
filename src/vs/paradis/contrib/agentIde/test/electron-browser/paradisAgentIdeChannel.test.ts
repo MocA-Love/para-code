@@ -636,6 +636,12 @@ suite('ParadisAgentIdeChannel', () => {
 		const actTier = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, { humanPressed: true, decidedTier: 'act' });
 		const touchIdFailed = await call({ op: 'sendInput', terminal: id(shell), text: 'ls' }, { ...human, requireTouchId: true });
 		const typedAfterTouchId = shell.sent.length;
+		const padded = `ls${' '.repeat(90)}; rm -rf ~`;
+		const longTouchId = await call({ op: 'sendInput', terminal: id(shell), text: padded }, { ...human, requireTouchId: true });
+		shell.promptLine = padded;
+		const longEnter = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: padded }, human);
+		shell.promptLine = undefined;
+		const quoted = await call({ op: 'sendInput', terminal: id(shell), text: 'echo \u300dx\u300c' }, { ...human, requireTouchId: true });
 		const noText = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, human);
 		shell.promptLine = 'rm -rf build; ls';
 		const otherLine = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
@@ -648,6 +654,8 @@ suite('ParadisAgentIdeChannel', () => {
 			outside: [outside.ok, elsewhere.sent.length],
 			actTier: actTier.error?.startsWith('That terminal is a plain shell'),
 			touchIdFailed: [touchIdFailed.error, env.touchIdReasons, typedAfterTouchId],
+			long: [longTouchId.error?.startsWith('The command is longer than 80 characters'), longEnter.error?.startsWith('The command is longer than 80 characters')],
+			quoted: quoted.ok,
 			noText: noText.error?.startsWith('To run a command in a plain shell'),
 			otherLine: otherLine.error?.startsWith('The command line of that shell is not exactly'),
 			ran: [ran.ok, shell.sent.length],
@@ -658,7 +666,9 @@ suite('ParadisAgentIdeChannel', () => {
 		}, {
 			outside: [false, 0],
 			actTier: true,
-			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します'], 0],
+			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します', '音声エージェント（声で確かめた）がターミナル「Terminal 4」で「echo \u300fx\u300e」を実行します'], 0],
+			long: [true, true],
+			quoted: false,
 			noText: true,
 			otherLine: true,
 			ran: [true, 1],

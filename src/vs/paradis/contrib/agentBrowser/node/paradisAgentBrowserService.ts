@@ -31,7 +31,7 @@ import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
 import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
 import { IParadisBuiltinCaller, IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerNeedsHumanMessage, paradisBuiltinCallerWriteTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
-import { PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
+import { paradisAgentIdeBuiltinCommandRefusal, PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -4627,6 +4627,11 @@ export class ParadisAgentBrowserService extends Disposable {
 						// 素のシェルでコマンドを実行するのは、同じ要求で送るコマンドがあるときだけ（前もって置いた行を実行させない）
 						if (tier === 'human' && target.text.trim().length === 0) {
 							return 'To run a command in a plain shell, send the whole command with send_terminal_input and press_enter in one call.';
+						}
+						// 確認の文に全文を出せないコマンド（長い・制御文字を含む）は、人の確認で実行しない
+						const commandRefusal = tier === 'human' ? paradisAgentIdeBuiltinCommandRefusal(target.text) : undefined;
+						if (commandRefusal !== undefined) {
+							return commandRefusal;
 						}
 						const decided = paradisBuiltinCallerConfirmation(tier, humanPressed, this._elevateWithTouchId());
 						if (decided === 'refuse') {
