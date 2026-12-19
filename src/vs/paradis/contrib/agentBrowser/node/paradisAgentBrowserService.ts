@@ -4265,7 +4265,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				rpc = undefined;
 			}
 			const method = rpc?.method ?? '(invalid)';
-			const verification = await this._cliClients.verify(authorization, req.method, req.headers.host ?? '', req.url ?? '/', paradisCliClientBodySha256(bodyBytes));
+			// 署名した受け口は、要求の Host ではなくこのサーバー自身の番号で確かめる（偽の受け口が Host ごと流し直しても通さない）
+			const verification = await this._cliClients.verify(authorization, req.method, `127.0.0.1:${this._port ?? 0}`, req.url ?? '/', paradisCliClientBodySha256(bodyBytes));
 			if (!verification.ok) {
 				return refusedVerification(verification, method);
 			}

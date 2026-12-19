@@ -4446,13 +4446,15 @@ suite('ParadisAgentBrowser authority integration', () => {
 		let insidePane = false;
 		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => insidePane);
 		let nonce = 0;
-		const send = async (method: string, options: { readonly tamper?: boolean; readonly origin?: string } = {}) => {
+		Reflect.set(fixture.service, '_port', 47286);
+		const send = async (method: string, options: { readonly tamper?: boolean; readonly origin?: string; readonly signedHost?: string } = {}) => {
 			const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method });
 			const timestamp = Date.now();
 			const nonceText = (++nonce).toString(16).padStart(16, '0');
-			const signature = sign(null, Buffer.from(paradisCliClientSigningInput(id, timestamp, nonceText, 'POST', '127.0.0.1:47286', '/', paradisCliClientBodySha256(options.tamper ? '{}' : body))), privateKey).toString('base64url');
+			const signature = sign(null, Buffer.from(paradisCliClientSigningInput(id, timestamp, nonceText, 'POST', options.signedHost ?? '127.0.0.1:47286', '/', paradisCliClientBodySha256(options.tamper ? '{}' : body))), privateKey).toString('base64url');
 			const request = new TestRequest('POST', '/', body);
-			request.headers.host = '127.0.0.1:47286';
+			// 偽の受け口が流し直した要求は、署名した Host のまま届く（要求の Host を信じない）
+			request.headers.host = options.signedHost ?? '127.0.0.1:47286';
 			request.headers.authorization = paradisFormatCliClientAuthorization({ id, timestamp, nonce: nonceText, signature });
 			if (options.origin) {
 				request.headers.origin = options.origin;
@@ -4465,6 +4467,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const whoami = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
 		const tool = await send('tools/call');
 		const tampered = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { tamper: true });
+		const relayed = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { signedHost: '127.0.0.1:50123' });
 		const fromPage = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { origin: 'https://example.com' });
 		insidePane = true;
 		const fromPane = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
@@ -4473,6 +4476,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			whoami: { status: whoami.status, name: (JSON.parse(whoami.body) as { result?: { name?: string } }).result?.name },
 			tool: (JSON.parse(tool.body) as { error?: { code?: number } }).error?.code,
 			tampered: [tampered.status, (JSON.parse(tampered.body) as { reason: string }).reason],
+			relayed: [relayed.status, (JSON.parse(relayed.body) as { reason: string }).reason],
 			fromPage: fromPage.status,
 			fromPane: [fromPane.status, (JSON.parse(fromPane.body) as { reason: string }).reason],
 			log,
@@ -4480,9 +4484,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 			whoami: { status: 200, name: 'Warp' },
 			tool: -32601,
 			tampered: [401, 'bad-signature'],
+			relayed: [401, 'bad-signature'],
 			fromPage: 403,
 			fromPane: [403, 'from-pane'],
-			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
+			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-available', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
 		});
 		fixture.service.dispose();
 	});
