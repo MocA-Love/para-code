@@ -5,6 +5,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { IMainProcessService } from '../../../../../platform/ipc/common/mainProcessService.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import assert from 'assert';
 import { Emitter, Event } from '../../../../../base/common/event.js';
@@ -99,7 +100,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -145,6 +146,7 @@ suite('ParadisAgentIdeChannel', () => {
 		let goneWorktrees: IParadisWorktree[] = options.goneWorktrees ? [GONE_WORKTREE, UNSURE_WORKTREE] : [];
 		const removedFromList: string[] = [];
 		const dialogs: string[] = [];
+		const touchIdReasons: string[] = [];
 		// create_space で作ったワークツリー（作成のフローの偽物が足す。確認なしの削除で消える）
 		let createdWorktrees: IParadisWorktree[] = options.existingCreatedWorktree ? [{ repositoryId: REPOSITORY.id, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI }] : [];
 		// 確認なしの削除に渡された引数（ワークツリーの名前・force・消すブランチ）
@@ -176,6 +178,7 @@ suite('ParadisAgentIdeChannel', () => {
 				getInstanceForToken: (token: string) => live().find(terminal => terminal.token === token)?.instanceId,
 			}),
 			upcastPartial<IWorkspaceContextService>({ getWorkspace: () => ({ id: 'workspace-1', folders: [] }) as never }),
+			upcastPartial<IMainProcessService>({ getChannel: () => ({ call: async (_method: string, reason: string) => { touchIdReasons.push(reason); return options.touchId ?? 'ok'; } }) as never }),
 			upcastPartial<ITerminalService>({
 				get instances() { return live().map(terminal => instances.get(terminal.instanceId)!); },
 				safeDisposeTerminal: async (instance: ITerminalInstance) => instance.dispose(),
@@ -303,7 +306,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live, worktreeParents };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live, worktreeParents, touchIdReasons };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -351,7 +354,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY });
 		assert.deepStrictEqual({
 			readOnly: [readOnly.ok, readOnly.error?.startsWith('Outside terminals cannot run createSpace')],
-			withAgent: [withAgent.ok, withAgent.error?.startsWith('Outside terminals cannot start an agent')],
+			withAgent: [withAgent.ok, withAgent.error?.startsWith('This terminal was not allowed to start agents')],
 			withSetup: withSetup.ok,
 			noRepository: [noRepository.ok, noRepository.error?.startsWith('Pass "repository"')],
 			created: created.ok ? (created.data as { space: string }).space : created.error,
@@ -371,6 +374,41 @@ suite('ParadisAgentIdeChannel', () => {
 			forced: [false, true],
 			others: false,
 			removed: true,
+		});
+	});
+
+	test('an outside terminal allowed to delegate launches an agent in a named space of its window and creates a space with an agent, while an act terminal cannot', async () => {
+		const env = setup();
+		const call = (request: object, tier: string) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, 'Warp']);
+		const actLaunch = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'act');
+		const noSpace = await call({ op: 'launchAgent', agent: 'claude' }, 'delegate');
+		const launched = await call({ op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY, prompt: 'fix it' }, 'delegate');
+		const actCreate = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude', prompt: 'x' }, 'act');
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id, agent: 'claude', prompt: 'x' }, 'delegate');
+		const denied = setup({ touchId: 'failed' });
+		const deniedLaunch = await denied.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'launchAgent', agent: 'claude', space: WORKTREE_KEY }, 'workspace-1', 'delegate', 'Warp']);
+		const noTouchId = setup({ touchId: 'unavailable' });
+		const noTouchIdCreate = await noTouchId.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'createSpace', repository: REPOSITORY.id, agent: 'claude' }, 'workspace-1', 'delegate', 'Warp']);
+		assert.deepStrictEqual({
+			touchIdAsked: env.touchIdReasons.length,
+			denied: [deniedLaunch.ok, deniedLaunch.error?.startsWith('The user did not confirm'), denied.live().length],
+			noTouchId: [noTouchIdCreate.ok, noTouchIdCreate.error?.includes('needs Touch ID')],
+			actLaunch: [actLaunch.ok, actLaunch.error?.startsWith('Outside terminals cannot run launchAgent')],
+			noSpace: [noSpace.ok, noSpace.error?.startsWith('Pass "space"')],
+			launched: launched.ok ? (launched.data as { space: string }).space : launched.error,
+			actCreate: [actCreate.ok, actCreate.error?.startsWith('This terminal was not allowed to start agents')],
+			created: created.ok ? typeof (created.data as { agent_terminal?: string }).agent_terminal : created.error,
+			notified: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('Warp')),
+		}, {
+			actLaunch: [false, true],
+			noSpace: [false, true],
+			launched: WORKTREE_KEY,
+			actCreate: [false, true],
+			created: 'string',
+			notified: true,
+			touchIdAsked: 2,
+			denied: [false, true, 3],
+			noTouchId: [false, true],
 		});
 	});
 

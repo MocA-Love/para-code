@@ -4487,6 +4487,10 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (parsed.kind !== 'window' || parsed.request.op !== entry.op) {
 			return { ok: false, reason: 'arguments', message: parsed.kind === 'error' ? parsed.error : `Para Code could not read the arguments of ${name}.` };
 		}
+		// create_space でエージェントを起こすのは「エージェントに頼む」の段だけ
+		if (parsed.request.op === 'createSpace' && (parsed.request.agent !== undefined || parsed.request.prompt !== undefined) && !paradisCliClientTierAllows(client.scope.tier, 'delegate')) {
+			return { ok: false, reason: 'tier', message: 'This terminal was not allowed to start agents, so create_space cannot take agent or prompt. Log in again and allow delegating to agents.' };
+		}
 		if (client.scope.spaces !== 'window') {
 			return { ok: false, reason: 'scope', message: 'This terminal was allowed for chosen spaces, which Para Code cannot apply yet. Run para auth login again.' };
 		}
