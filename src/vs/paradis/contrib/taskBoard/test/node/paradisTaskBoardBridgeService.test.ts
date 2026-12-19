@@ -274,7 +274,7 @@ suite('ParadisTaskBoardBridgeService', () => {
 		});
 	});
 
-	test('hook tool events are forwarded only for board terminals', async () => {
+	test('hook tool events and human prompts are forwarded only for board terminals', async () => {
 		const router = new FakeRouter();
 		const service = create(router);
 		await launch(service);
@@ -283,8 +283,16 @@ suite('ParadisTaskBoardBridgeService', () => {
 		service.onHookEvent({ token: PANE_TOKEN, event: 'PreToolUse', sessionId: 's', transcriptPath: undefined, cwd: undefined, toolName: 'Bash', toolInput: { command: 'npm test' }, at: 0 });
 		service.onHookEvent({ token: 'other', event: 'PreToolUse', sessionId: 's', transcriptPath: undefined, cwd: undefined, toolName: 'Bash', toolInput: { command: 'ls' }, at: 0 });
 		service.onHookEvent({ token: PANE_TOKEN, event: 'Stop', sessionId: 's', transcriptPath: undefined, cwd: undefined, at: 0 });
+		// 人の発言だけを prompt として流す（バックグラウンドの完了・モデルの切り替え・子・持ち主の不明・ほかのペインは流さない）
+		const prompt = (payload: Record<string, unknown>, extra: { ownerUnverified?: true; token?: string } = {}) => service.onHookEvent({ token: extra.token ?? PANE_TOKEN, event: 'UserPromptSubmit', sessionId: 's', transcriptPath: undefined, cwd: undefined, payload, ...(extra.ownerUnverified ? { ownerUnverified: true } : {}), at: 0 });
+		prompt({ prompt: 'A にします' });
+		prompt({ prompt: '<task-notification>done</task-notification>' });
+		prompt({ prompt: '/model opus' });
+		prompt({ prompt: 'child', agent_id: 'a1234567890abcdef0' });
+		prompt({ prompt: 'forked' }, { ownerUnverified: true });
+		prompt({ prompt: 'other pane' }, { token: 'other' });
 		client.dispose();
-		assert.deepStrictEqual(parseEvents(chunks).slice(1), [{ type: 'tool', terminal: TERMINAL, name: 'Bash', detail: 'npm test' }]);
+		assert.deepStrictEqual(parseEvents(chunks).slice(1), [{ type: 'tool', terminal: TERMINAL, name: 'Bash', detail: 'npm test' }, { type: 'prompt', terminal: TERMINAL }]);
 	});
 
 	test('a window that does not come back marks its terminals exited', async () => {

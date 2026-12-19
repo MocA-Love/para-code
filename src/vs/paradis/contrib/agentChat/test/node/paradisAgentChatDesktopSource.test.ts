@@ -184,7 +184,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		// 質問の通知の ID（群キー）。答えが決まったら片付けの知らせが出る
 		const groups: string[] = [];
 		const settledGroups = new Set<string>();
-		const settleListener = chat.onDidSettleLiveQuestions(event => event.interactionIds.forEach(id => settledGroups.add(id)));
+		const settleListener = chat.onDidSettleInteractions(event => event.interactionIds.forEach(id => settledGroups.add(id)));
 		const captureGroup = async () => {
 			await waitFor(async () => (await chat.getDesktopChat(token, undefined))?.interaction?.kind === 'question', 'question was not captured');
 			groups.push((await chat.getDesktopChat(token, undefined))!.interaction!.id);
@@ -295,6 +295,56 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 				late: { questions: ['色は?:answered', '形は?:answered', '遅れた?:answered'], interaction: null },
 			});
 		} finally {
+			chat.dispose();
+		}
+	}));
+
+	test('tells the notification ledger when an approval is denied in the terminal (record only) and when a synthetic approval settles', () => withClaudeHome(async claudeHome => {
+		const token = 'pane-desktop-approval-settle';
+		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-approval-settle.jsonl');
+		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '読んで' } }));
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		const hook = (event: string, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token, event, sessionId: 'session-approval-settle', transcriptPath, cwd: '/repo', at: Date.now(), ...extra });
+		const settledIds: string[] = [];
+		const listener = chat.onDidSettleInteractions(event => settledIds.push(...event.interactionIds));
+		const interaction = async () => (await chat.getDesktopChat(token, undefined))?.interaction ?? null;
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			hook('SessionStart');
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			chat.setEagerTailing(true);
+
+			// ターミナルで拒否: hook は来ず、記録に is_error の結果だけが書かれる
+			hook('PreToolUse', { toolName: 'Read', toolUseId: 'toolu_r', toolInput: { file_path: '/outside/r.txt' } });
+			hook('PermissionRequest', { toolName: 'Read', toolInput: { file_path: '/outside/r.txt' } });
+			await settled();
+			const denied = (await interaction())?.id;
+			await appendFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:05.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_r', is_error: true, content: `The user doesn't want to proceed with this tool use.` }] } }));
+			await waitFor(async () => (await interaction()) === null, 'the denied approval was not settled by the record');
+			const afterDeny = [...settledIds];
+
+			// 同じ入力の呼び出しが 2 つで決まらない承認は合成 ID。両方が終わって解けたときに知らせる
+			hook('PreToolUse', { toolName: 'Bash', toolUseId: 'toolu_c', toolInput: { command: 'npm test' } });
+			hook('PreToolUse', { toolName: 'Bash', toolUseId: 'toolu_d', toolInput: { command: 'npm test' } });
+			hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'npm test' } });
+			await settled();
+			const synthetic = (await interaction())?.id ?? '';
+			hook('PostToolUse', { toolName: 'Bash', toolUseId: 'toolu_c' });
+			hook('PostToolUse', { toolName: 'Bash', toolUseId: 'toolu_d' });
+			await settled();
+			await waitFor(async () => (await interaction()) === null, 'the synthetic approval was not settled');
+
+			assert.deepStrictEqual({ denied, afterDeny, syntheticPrefix: synthetic.startsWith('approval:'), syntheticSettled: settledIds.includes(synthetic) }, {
+				denied: 'toolu_r', afterDeny: ['toolu_r'], syntheticPrefix: true, syntheticSettled: true,
+			});
+		} finally {
+			listener.dispose();
 			chat.dispose();
 		}
 	}));
