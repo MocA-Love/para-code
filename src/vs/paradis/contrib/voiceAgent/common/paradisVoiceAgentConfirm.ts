@@ -80,10 +80,33 @@ export function paradisVoiceAgentRestateCall(call: IParadisVoiceAgentToolCall): 
 				? localize('paradis.voiceAgent.confirm.launchAndAsk', "{0} を起動して「{1}」と頼みます", agent, short(prompt))
 				: localize('paradis.voiceAgent.confirm.launch', "{0} を起動します", agent);
 		}
+		case 'send_terminal_input': {
+			// 送る文は省かずに全文を読む（何がエージェントへ渡るかを、聞いて確かめられるように）
+			const body = text(args, 'text') ?? '';
+			const enter = args !== null && typeof args === 'object' && (args as Record<string, unknown>).press_enter === true;
+			return enter
+				? localize('paradis.voiceAgent.confirm.sendEnter', "ターミナルに「{0}」と入れて Enter を押します", body)
+				: localize('paradis.voiceAgent.confirm.sendNoEnter', "ターミナルに「{0}」と入れます（Enter は押しません）", body);
+		}
+		case 'send_terminal_key':
+			return localize('paradis.voiceAgent.confirm.sendKey', "ターミナルで {0} キーを押します", KEY_NAMES[text(args, 'key') ?? ''] ?? text(args, 'key') ?? '');
 		default:
 			return localize('paradis.voiceAgent.confirm.other', "{0} を使います", call.name);
 	}
 }
+
+/** 読み上げるキーの名前。 */
+const KEY_NAMES: Readonly<Record<string, string>> = {
+	enter: 'Enter',
+	escape: 'Escape',
+	ctrl_c: 'Control C',
+	tab: 'Tab',
+	backspace: 'Backspace',
+	up: localize('paradis.voiceAgent.confirm.keyUp', "上矢印"),
+	down: localize('paradis.voiceAgent.confirm.keyDown', "下矢印"),
+	left: localize('paradis.voiceAgent.confirm.keyLeft', "左矢印"),
+	right: localize('paradis.voiceAgent.confirm.keyRight', "右矢印"),
+};
 
 /** 確かめの問い（読み上げと、窓の確かめのカードの文）。 */
 export function paradisVoiceAgentRestate(calls: readonly IParadisVoiceAgentToolCall[]): string {
@@ -96,6 +119,19 @@ export function paradisVoiceAgentRestate(calls: readonly IParadisVoiceAgentToolC
 const YES = /^(\u306f\u3044|\u3046\u3093|\u3048\u3048|\u304a\u306d\u304c\u3044|\u304a\u9858\u3044|\u304a\u306d\u304c\u3044\u3057\u307e\u3059|\u304a\u9858\u3044\u3057\u307e\u3059|\u3044\u3044\u3088|\u3044\u3044\u3067\u3059|\u3044\u3044\u3067\u3059\u3088|ok|okay|\u30aa\u30fc\u30b1\u30fc|\u304a\u3051|\u3069\u3046\u305e|\u3084\u3063\u3066|\u3084\u3063\u3066\u304f\u3060\u3055\u3044|\u9001\u3063\u3066|\u304a\u304f\u3063\u3066|\u8a31\u53ef|\u304d\u3087\u304b|\u5b9f\u884c|\u3058\u3063\u3053\u3046|\u305d\u308c\u3067|\u3088\u308d\u3057\u304f)+(\u3057\u307e\u3059|\u3057\u3066\u304f\u3060\u3055\u3044|\u304a\u9858\u3044\u3057\u307e\u3059|\u304a\u306d\u304c\u3044\u3057\u307e\u3059)?$/;
 // 読み: const NO = /^(いいえ|いや|やめ|やめて|やめる|やめよう|やっぱりやめ|キャンセル|きゃんせる|だめ|ダメ|ストップ|すとっぷ|ちょっと待って|まって|待って|no|いらない|なし)/;
 const NO = /^(\u3044\u3044\u3048|\u3044\u3084|\u3084\u3081|\u3084\u3081\u3066|\u3084\u3081\u308b|\u3084\u3081\u3088\u3046|\u3084\u3063\u3071\u308a\u3084\u3081|\u30ad\u30e3\u30f3\u30bb\u30eb|\u304d\u3083\u3093\u305b\u308b|\u3060\u3081|\u30c0\u30e1|\u30b9\u30c8\u30c3\u30d7|\u3059\u3068\u3063\u3077|\u3061\u3087\u3063\u3068\u5f85\u3063\u3066|\u307e\u3063\u3066|\u5f85\u3063\u3066|no|\u3044\u3089\u306a\u3044|\u306a\u3057)/;
+
+/**
+ * 確かめの「はい」を言ったのが、登録した利用者の声か（11b の話者の確かめでつなぐ）。
+ * - `match`: 登録した声
+ * - `mismatch`: 別の人の声（確かめは通さない）
+ * - `unavailable`: 声を登録していない・確かめられない（今までどおり「はい」で通す）
+ */
+export type ParadisVoiceAgentSpeakerVerdict = 'match' | 'mismatch' | 'unavailable';
+
+/** 話者の確かめの口。確定した発話（聞き取りの 1 回分）について答える。 */
+export interface IParadisVoiceAgentSpeakerCheck {
+	verifyLastUtterance(): Promise<ParadisVoiceAgentSpeakerVerdict>;
+}
 
 /** 確かめの答え。はっきりしなければ undefined（確かめは取り下げ、その発話は新しい話として扱う）。 */
 export function paradisVoiceAgentConfirmAnswer(utterance: string): 'yes' | 'no' | undefined {

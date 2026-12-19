@@ -202,4 +202,35 @@ suite('ParadisVoiceAgentConversation', () => {
 			},
 		]);
 	});
+
+	test('a turn cancelled while the reply is on its way (the window was closed) never calls a tool afterwards', async () => {
+		const toolUse = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 10 } });
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		const requests: string[] = [];
+		const requestService = upcastPartial<IRequestService>({
+			request: async (options: IRequestOptions) => {
+				requests.push(String(options.url));
+				await gate;
+				return { res: { headers: {}, statusCode: 200 }, stream: bufferToStream(VSBuffer.fromString(toolUse)) };
+			},
+		});
+		const calls: unknown[] = [];
+		const storage = store.add(new InMemoryStorageService());
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, new TestConfigurationService({}), requestService, storage, keys(['anthropic']), fakeTools({ list_terminals: '[]' }, calls)));
+		const sent = conversation.send('ターミナルを見て');
+		while (requests.length === 0) {
+			await Promise.resolve();
+		}
+		// 声の窓を閉じた（窓の側は会話を止めてから、組み込みの呼び元の cancel を呼ぶ）
+		conversation.cancel();
+		release();
+		await sent;
+		assert.deepStrictEqual({ requests: requests.length, calls, state: conversation.state, entries: conversation.entries.map(entry => entry.role) }, {
+			requests: 1,
+			calls: [],
+			state: 'idle',
+			entries: ['user'],
+		});
+	});
 });

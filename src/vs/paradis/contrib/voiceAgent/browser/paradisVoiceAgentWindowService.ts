@@ -25,6 +25,7 @@ import { paradisApplyAuxiliaryWindowTransparency, paradisIsAuxiliaryWindowTransp
 import { IParadisAuxiliaryWindowScopeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { PARADIS_VOICE_AGENT_ENABLED_SETTING } from '../common/paradisVoiceAgent.js';
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
+import { IParadisVoiceAgentToolsService } from './paradisVoiceAgentToolsService.js';
 import { ParadisVoiceAgentVoiceController } from './paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentWindowView } from './paradisVoiceAgentWindowView.js';
 
@@ -45,6 +46,7 @@ export const IParadisVoiceAgentWindowService = createDecorator<IParadisVoiceAgen
 export class ParadisVoiceAgentWindowService extends Disposable implements IParadisVoiceAgentWindowService {
 	declare readonly _serviceBrand: undefined;
 
+	private windowConversation: ParadisVoiceAgentConversation | undefined;
 	private windowDisposables: DisposableStore | undefined;
 	private focusWindow: (() => void) | undefined;
 	private closeWindow: (() => void) | undefined;
@@ -58,6 +60,7 @@ export class ParadisVoiceAgentWindowService extends Disposable implements IParad
 		@IWorkbenchLayoutService private readonly layoutService: IWorkbenchLayoutService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
+		@IParadisVoiceAgentToolsService private readonly toolsService: IParadisVoiceAgentToolsService,
 	) {
 		super();
 		// 試験の機能を切ったら、窓と待っている返事を止める（API キーは残す）
@@ -118,7 +121,10 @@ export class ParadisVoiceAgentWindowService extends Disposable implements IParad
 			ParadisVoiceAgentWindowFocusContext.bindTo(scopedContextKeyService).set(true);
 			const scopedInstantiationService = disposables.add(this.instantiationService.createChild(new ServiceCollection([IContextKeyService, scopedContextKeyService])));
 
+			// 新しい会話を始める。前の窓を閉じたときに断るようにした組み込みの呼び元を、また通すようにする
+			void this.toolsService.open();
 			const conversation = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentConversation, () => Date.now()));
+			this.windowConversation = conversation;
 			const voice = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentVoiceController, conversation));
 			const view = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentWindowView, auxiliaryWindow.container, conversation, voice));
 			disposables.add(auxiliaryWindow.onUnload(() => this.onWindowClosed(disposables, auxiliaryWindow.createState())));
@@ -148,6 +154,10 @@ export class ParadisVoiceAgentWindowService extends Disposable implements IParad
 		this.windowDisposables = undefined;
 		this.focusWindow = undefined;
 		this.closeWindow = undefined;
+		// 閉じたら、その会話の手番をすぐ止め（開き直した後に古い手番の要求が届かないように）、順番待ちの書き込みも捨てる
+		this.windowConversation?.cancel();
+		this.windowConversation = undefined;
+		void this.toolsService.cancel();
 		if (state.bounds) {
 			this.storageService.store(WINDOW_STATE_STORAGE_KEY, JSON.stringify(state.bounds), StorageScope.WORKSPACE, StorageTarget.MACHINE);
 		}

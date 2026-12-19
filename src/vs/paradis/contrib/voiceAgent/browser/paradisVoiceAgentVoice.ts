@@ -27,7 +27,7 @@ import {
 } from '../common/paradisVoiceAgent.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent } from '../common/paradisVoiceAgentSession.js';
 import { ParadisVoiceAgentDropReason } from '../common/paradisVoiceAgentTurnTaking.js';
-import { paradisVoiceAgentConfirmAnswer } from '../common/paradisVoiceAgentConfirm.js';
+import { IParadisVoiceAgentSpeakerCheck, paradisVoiceAgentConfirmAnswer } from '../common/paradisVoiceAgentConfirm.js';
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 
@@ -78,6 +78,8 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private _state: ParadisVoiceAgentVoiceState = 'off';
 	private _interim: string | undefined;
 	private turnSequence = 0;
+	/** 話者の確かめ（11b でつなぐ。無ければ確かめない）。 */
+	private speakerCheck: IParadisVoiceAgentSpeakerCheck | undefined;
 	/** 今の声の会話が「押している間だけ聞く」か（始めたときの設定）。 */
 	private _pushToTalk = false;
 	private _talking = false;
@@ -121,6 +123,11 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 
 	get state(): ParadisVoiceAgentVoiceState {
 		return this._state;
+	}
+
+	/** 話者の確かめの口を入れる（声の登録の PR でつなぐ）。 */
+	setSpeakerCheck(check: IParadisVoiceAgentSpeakerCheck | undefined): void {
+		this.speakerCheck = check;
 	}
 
 	/** 今の声の会話が「押している間だけ聞く」か。 */
@@ -259,7 +266,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				this._interim = undefined;
 				this.chargeUsage();
 				if (conversation.approval) {
-					this.answerApproval(event.text);
+					void this.answerApproval(event.text);
 					return;
 				}
 				void this.answer(event.text);
@@ -305,10 +312,16 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	 * 操作の確かめを待っている間の発話。「はい」なら許し、「いいえ」ならやめる。どちらとも取れなければ確かめを
 	 * 取り下げて、その発話を新しい話として扱う。前の返事は確かめの答えを受けて続き、読み上げは前の返事の側で行う。
 	 */
-	private answerApproval(text: string): void {
+	private async answerApproval(text: string): Promise<void> {
 		const conversation = this.conversation;
 		const answer = paradisVoiceAgentConfirmAnswer(text);
 		if (answer === 'yes') {
+			// 声を登録しているときは、「はい」も登録した声か確かめる（別の人の声なら通さない）
+			const verdict = this.speakerCheck ? await this.speakerCheck.verifyLastUtterance() : 'unavailable';
+			if (verdict === 'mismatch') {
+				conversation.addNote(localize('paradis.voiceAgent.voice.approvalOtherSpeaker', "登録した声と違ったので、許可しませんでした。窓の「許可」を押すか、もう一度答えてください。"));
+				return;
+			}
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvedByVoice', "「{0}」と答えたので、許可しました。", text));
 			conversation.approve();
 			return;
