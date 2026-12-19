@@ -60,7 +60,7 @@ import {
 } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisAgentCommandTemplate, ParadisAgentPromptQuotingError } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { paradisDefaultWorktreeParent, paradisLaunchAgentInWorkspace, paradisOpenEditorTerminalInSpace, paradisRunWorktreeCreateFlow } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
-import { paradisCanPasteMultiline, paradisTerminalRunsAgent } from '../browser/paradisAgentIdeTerminalInput.js';
+import { paradisAgentIdeCanPasteMultiline, paradisTerminalRunsAgentCli } from '../browser/paradisAgentIdeTerminalInput.js';
 import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
@@ -631,7 +631,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	}
 
 	private _runsAgent(terminal: IResolvedTerminal): boolean {
-		return paradisTerminalRunsAgent(terminal.instance);
+		return paradisTerminalRunsAgentCli(terminal.instance);
 	}
 
 	/** 自分自身・自分が作ったもの・自分のスペースのもの（設定でウィンドウ全体）だけ読める。 */
@@ -937,8 +937,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			return fail(NEEDS_HUMAN);
 		}
 		// 貼り付けを受け付けないプログラム（素のシェルなど）へ複数行を送ると、行ごとに実行される
-		if (text.includes('\n') && !paradisCanPasteMultiline(target.instance)) {
-			return fail('That terminal does not run Claude Code / Codex in the foreground, so pasted lines could run one by one as commands. Send one line at a time.');
+		if (text.includes('\n') && !paradisAgentIdeCanPasteMultiline(target.instance)) {
+			return fail('That terminal does not run an agent CLI (Claude Code, Codex, OpenCode, Antigravity CLI) in the foreground, so pasted lines could run one by one as commands. Send one line at a time.');
 		}
 		// 受け取ったエージェントが「利用者の指示」と取り違えないよう、エージェントからだと印を付ける
 		const agent = this._runsAgent(target);

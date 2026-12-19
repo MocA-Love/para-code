@@ -28,7 +28,7 @@ export function paradisAgentIdeGuide(state: { readonly actionsEnabled: boolean; 
 	const reading = state.readOtherSpaces ? 'You may also read terminals in other spaces of this window (the user allowed it).' : 'You can only read terminals in your own space and terminals you created.';
 	return `# Para Code IDE tools
 
-Para Code is the editor this terminal runs in. Its window groups work into **spaces**: a registered repository, or a git worktree of it. Each space has its own terminal tabs. Several agents (Claude Code, Codex) often run side by side in different spaces.
+Para Code is the editor this terminal runs in. Its window groups work into **spaces**: a registered repository, or a git worktree of it. Each space has its own terminal tabs. Several agents (Claude Code, Codex, OpenCode, Antigravity CLI) often run side by side in different spaces.
 
 ${actions}
 

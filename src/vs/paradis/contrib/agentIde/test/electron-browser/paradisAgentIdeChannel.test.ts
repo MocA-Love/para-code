@@ -480,6 +480,28 @@ suite('ParadisAgentIdeChannel', () => {
 		assert.deepStrictEqual({ ok: result.ok, sent: sameSpace.sent.length }, { ok: false, sent: 0 });
 	});
 
+	test('OpenCode and Antigravity CLI panes count as agents: listed with agent true, Enter and multi-line text go through like Claude Code', async () => {
+		const { channel, caller, add } = setup();
+		const opencode = add(5, REPOSITORY.id, 'review', 'opencode --prompt \'fix it\'');
+		const agy = add(6, REPOSITORY.id, 'review', 'agy --model claude-sonnet-4-6 -i go');
+		const subcommand = add(7, REPOSITORY.id, undefined, 'opencode models');
+		const listed = await channel.run(caller.token, { op: 'listTerminals' });
+		const agentOf = (terminal: IFakeTerminal) => listed.ok ? (listed.data as { terminals: { id: string; agent: boolean }[] }).terminals.find(row => row.id === id(terminal))?.agent : undefined;
+		assert.deepStrictEqual({
+			agents: [agentOf(opencode), agentOf(agy), agentOf(subcommand)],
+			enter: [outcome(await channel.run(caller.token, { op: 'sendKey', terminal: id(opencode), key: 'enter' })), outcome(await channel.run(caller.token, { op: 'sendKey', terminal: id(agy), key: 'enter' }))],
+			multiline: outcome(await channel.run(caller.token, { op: 'sendInput', terminal: id(opencode), text: 'a\nb' })),
+			marked: opencode.sent[opencode.sent.length - 1]?.text.startsWith('[Message from another agent'),
+			shellEnter: (await channel.run(caller.token, { op: 'sendKey', terminal: id(subcommand), key: 'enter' })).ok,
+		}, {
+			agents: [true, true, false],
+			enter: ['ok', 'ok'],
+			multiline: 'ok',
+			marked: true,
+			shellEnter: false,
+		});
+	});
+
 	test('window scope reaches other spaces', async () => {
 		const { channel, caller, otherSpace } = setup({ scope: 'window' });
 		assert.strictEqual(outcome(await channel.run(caller.token, { op: 'sendKey', terminal: id(otherSpace), key: 'ctrl_c' })), 'ok');
