@@ -21,12 +21,15 @@ export const PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX = 4;
 /** LLM の会社へ送る道具の結果の長さの上限（文字）。 */
 const RESULT_MAX_CHARS = 6000;
 
+/** LLM に渡す段。人の印が要る道具（human）と使わせない道具（never）は渡さない。 */
+const OFFERED_TIERS: ReadonlySet<string> = new Set(['read', 'act', 'delegate', 'delete']);
+
 /**
- * 組み込みの呼び元に開いている道具から、この段で LLM に渡す道具を選ぶ。読むだけ（段の表で `read`）の道具に限り、
- * 画面の文字を送らない設定なら画面を読む道具も外す。
+ * 組み込みの呼び元に開いている道具から、LLM に渡す道具を選ぶ。読む・操作・エージェントに頼む・消すの段に限り
+ * （操作と頼むは声で確かめ、消すは窓のダイアログで確かめる）、画面の文字を送らない設定なら画面を読む道具も外す。
  */
-export function paradisVoiceAgentReadTools(offered: readonly IParadisVoiceAgentToolDeclaration[], shareScreenText: boolean): IParadisVoiceAgentToolDeclaration[] {
-	return offered.filter(tool => paradisToolTier(tool.name) === 'read' && (shareScreenText || !PARADIS_VOICE_AGENT_SCREEN_TOOLS.has(tool.name)));
+export function paradisVoiceAgentOfferedTools(offered: readonly IParadisVoiceAgentToolDeclaration[], shareScreenText: boolean): IParadisVoiceAgentToolDeclaration[] {
+	return offered.filter(tool => OFFERED_TIERS.has(paradisToolTier(tool.name)) && (shareScreenText || !PARADIS_VOICE_AGENT_SCREEN_TOOLS.has(tool.name)));
 }
 
 const HOME_PATH = /(?:\/Users|\/home)\/[^/\s"'`]+/g;

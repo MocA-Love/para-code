@@ -8,19 +8,19 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisVoiceAgentMaskSecrets, paradisVoiceAgentReadTools, paradisVoiceAgentToolResultText } from '../../common/paradisVoiceAgentTools.js';
+import { paradisVoiceAgentMaskSecrets, paradisVoiceAgentOfferedTools, paradisVoiceAgentToolResultText } from '../../common/paradisVoiceAgentTools.js';
 
 suite('Paradis voice agent: tools', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	const declaration = (name: string) => ({ name, description: '', inputSchema: {} });
 
-	test('offers only the read tools, and the screen only when screen text may be sent', () => {
+	test('offers the read, act, delegate and delete tools, and the screen only when screen text may be sent', () => {
 		const offered = ['list_spaces', 'list_terminals', 'read_terminal', 'create_space', 'remove_space', 'launch_agent'].map(declaration);
 		assert.deepStrictEqual([
-			paradisVoiceAgentReadTools(offered, true).map(tool => tool.name),
-			paradisVoiceAgentReadTools(offered, false).map(tool => tool.name),
-		], [['list_spaces', 'list_terminals', 'read_terminal'], ['list_spaces', 'list_terminals']]);
+			paradisVoiceAgentOfferedTools([...offered, declaration('computer_click'), declaration('unknown_tool')], true).map(tool => tool.name),
+			paradisVoiceAgentOfferedTools(offered, false).map(tool => tool.name),
+		], [['list_spaces', 'list_terminals', 'read_terminal', 'create_space', 'remove_space', 'launch_agent'], ['list_spaces', 'list_terminals', 'create_space', 'remove_space', 'launch_agent']]);
 	});
 
 	test('masks home paths and tokens, keeps IDs in lists, and keeps the end of long screens', () => {

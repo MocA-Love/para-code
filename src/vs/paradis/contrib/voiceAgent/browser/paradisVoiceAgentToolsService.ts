@@ -23,6 +23,9 @@ export interface IParadisVoiceAgentToolsService {
 	readonly _serviceBrand: undefined;
 	/** 音声エージェントに開いている道具（段の上限に収まるもの）。読めなければ空。 */
 	listTools(): Promise<readonly IParadisVoiceAgentToolDeclaration[]>;
-	/** 道具を 1 つ呼ぶ。人が押して確かめた印は、この段では渡さない（読むだけの道具しか呼ばない）。 */
-	callTool(name: string, args: unknown): Promise<IParadisVoiceAgentToolResultText>;
+	/**
+	 * 道具を 1 つ呼ぶ。`humanPressed` は、この 1 回について人が「はい」と言った・窓の「許可」を押した印（会話の側だけが
+	 * 決める。コマンドの引数からは受けない）。
+	 */
+	callTool(name: string, args: unknown, humanPressed?: boolean): Promise<IParadisVoiceAgentToolResultText>;
 }

@@ -14,8 +14,11 @@
 export function paradisNormalizeJa(text: string): string {
 	return text
 		.normalize('NFKC')
-		.replace(/[\s、。，．・！？!?「」『』（）()\[\]【】…ー〜~,.:;'"`-]/g, '')
-		.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+		// 正規表現の中の日本語は \uXXXX で書く（デスクトップの workbench の起動バンドルを 1 バイト文字に保つ決まり。build/next/bundle.ts）。
+		// 読み: .replace(/[\s、。，．・！？!?「」『』（）()\[\]【】…ー〜~,.:;'"`-]/g, '')
+		.replace(/[\s\u3001\u3002\uff0c\uff0e\u30fb\uff01\uff1f!?\u300c\u300d\u300e\u300f\uff08\uff09()\[\]\u3010\u3011\u2026\u30fc\u301c~,.:;'"`-]/g, '')
+		// 読み: .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+		.replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
 		.toLowerCase();
 }
 
@@ -86,7 +89,8 @@ export function paradisClassifyHeard(heard: string, spoken: string, unsureMin = 
 	return novel >= unsureMin ? 'unsure' : 'echo';
 }
 
-const BACKCHANNEL = /^(うん|ううん|はい|ええ|ああ|おお|そう|そうか|そうね|なるほど|へえ|ふうん|ふーん|うんうん|はいはい|えっと|あの|まあ|ん)+$/;
+// 読み: const BACKCHANNEL = /^(うん|ううん|はい|ええ|ああ|おお|そう|そうか|そうね|なるほど|へえ|ふうん|ふーん|うんうん|はいはい|えっと|あの|まあ|ん)+$/;
+const BACKCHANNEL = /^(\u3046\u3093|\u3046\u3046\u3093|\u306f\u3044|\u3048\u3048|\u3042\u3042|\u304a\u304a|\u305d\u3046|\u305d\u3046\u304b|\u305d\u3046\u306d|\u306a\u308b\u307b\u3069|\u3078\u3048|\u3075\u3046\u3093|\u3075\u30fc\u3093|\u3046\u3093\u3046\u3093|\u306f\u3044\u306f\u3044|\u3048\u3063\u3068|\u3042\u306e|\u307e\u3042|\u3093)+$/;
 
 /** 相づち（読み上げを止めるほどではない短い声）か。 */
 export function paradisIsBackchannel(text: string): boolean {

@@ -23,6 +23,7 @@ import { ParadisButton } from '../../../browser/paradisButton.js';
 import { ParadisInputField } from '../../../browser/paradisInputField.js';
 import { ParadisVoiceAgentConversation, ParadisVoiceAgentProblem } from './paradisVoiceAgentConversation.js';
 import { ParadisVoiceAgentVoiceController } from './paradisVoiceAgentVoice.js';
+import { paradisVoiceAgentConfirmAnswer } from '../common/paradisVoiceAgentConfirm.js';
 
 const $ = dom.$;
 
@@ -111,6 +112,8 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 	private readonly talkButton: ParadisButton;
 	private readonly stopButton: ParadisButton;
 	private readonly bannerStore = this._register(new DisposableStore());
+	/** 記録の中のボタン（描き直すたびに捨てる）。 */
+	private readonly logStore = this._register(new DisposableStore());
 
 	constructor(
 		container: HTMLElement,
@@ -215,6 +218,18 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			return;
 		}
 		this.input.value = '';
+		// 操作の確かめを待っている間は、文字の「はい」「いいえ」も答えとして受ける
+		if (this.conversation.approval) {
+			const answer = paradisVoiceAgentConfirmAnswer(text);
+			if (answer === 'yes') {
+				this.conversation.approve();
+				return;
+			}
+			if (answer === 'no') {
+				this.conversation.decline();
+				return;
+			}
+		}
 		void this.conversation.send(text);
 	}
 
@@ -230,11 +245,34 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		await this.commandService.executeCommand(OPEN_SETTINGS_COMMAND_ID, SETTINGS_SECTION_ID);
 	}
 
+	/** 操作の確かめのカード。待っている間だけ「許可」「やめる」のボタンを出す。 */
+	private renderApproval(text: string, decision: string | undefined, pending: boolean): void {
+		const card = dom.append(this.log, $('.paradis-voice-agent-approval'));
+		dom.append(card, $('.paradis-voice-agent-approval-text')).textContent = text;
+		if (pending) {
+			const buttons = dom.append(card, $('.paradis-voice-agent-approval-buttons'));
+			const allow = this.logStore.add(new ParadisButton(buttons, { kind: 'primary', small: true, label: localize('paradis.voiceAgent.window.approve', "許可") }));
+			this.logStore.add(allow.onDidClick(() => this.conversation.approve()));
+			const decline = this.logStore.add(new ParadisButton(buttons, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.decline', "やめる") }));
+			this.logStore.add(decline.onDidClick(() => this.conversation.decline()));
+			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
+			return;
+		}
+		dom.append(card, $('.paradis-voice-agent-approval-result')).textContent = decision === 'approved'
+			? localize('paradis.voiceAgent.window.approved', "許可しました")
+			: decision === 'timedOut'
+				? localize('paradis.voiceAgent.window.approvalTimedOut', "答えが無かったので、やめました")
+				: localize('paradis.voiceAgent.window.declined', "やめました");
+	}
+
 	/** 下の帯の状態の文字。読み上げ中を最優先し、次に考え中、マイクの状態の順。 */
 	private statusText(thinking: boolean): string {
 		const state = this.voice.state;
 		if (state === 'speaking') {
 			return localize('paradis.voiceAgent.window.speaking', "話しています");
+		}
+		if (this.conversation.state === 'confirming') {
+			return localize('paradis.voiceAgent.window.confirming', "許可を待っています");
 		}
 		if (thinking) {
 			return localize('paradis.voiceAgent.window.thinking', "考え中");
@@ -280,19 +318,24 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			}
 		}
 
+		this.logStore.clear();
 		dom.clearNode(this.log);
 		if (conversation.entries.length === 0) {
 			dom.append(this.log, $('.paradis-voice-agent-empty')).textContent = this.voice.supported
 				? localize('paradis.voiceAgent.window.emptyVoiceTools', "マイクのボタンを押すと声で話しかけられます。下の欄から文字でも話しかけられます。スペースとターミナルの一覧、ターミナルの画面（設定で許したとき）を読んで答えます。")
 				: localize('paradis.voiceAgent.window.emptyText', "下の欄から文字で話しかけられます。声の会話は Mac のデスクトップ版で使えます。");
 		}
-		for (const entry of conversation.entries) {
+		for (const [index, entry] of conversation.entries.entries()) {
 			if (entry.role === 'tool') {
 				const line = dom.append(this.log, $('.paradis-voice-agent-message.note.tool'));
 				line.classList.toggle('failed', entry.failed === true);
 				line.textContent = entry.latencyMs !== undefined
 					? localize('paradis.voiceAgent.window.toolWithTime', "{0}（{1} 秒）", toolLine(entry.text, entry.failed === true), (entry.latencyMs / 1000).toFixed(1))
 					: toolLine(entry.text, entry.failed === true);
+				continue;
+			}
+			if (entry.role === 'approval') {
+				this.renderApproval(entry.text, entry.decision, conversation.approval?.index === index);
 				continue;
 			}
 			const message = dom.append(this.log, $(`.paradis-voice-agent-message.${entry.role}`));

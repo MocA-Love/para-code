@@ -8,9 +8,12 @@
 
 // 返事の文字を読み上げに回す単位に切る・声にしない記号を落とす（試作の takeSegments・speakable と同じ）。
 
-const SENTENCE_END = /[。！？!?\n]/;
+// 正規表現の中の日本語は \uXXXX で書く（デスクトップの workbench の起動バンドルを 1 バイト文字に保つ決まり。build/next/bundle.ts）。
+// 読み: const SENTENCE_END = /[。！？!?\n]/;
+const SENTENCE_END = /[\u3002\uff01\uff1f!?\n]/;
 /** 返事の最初だけ、読点でも切って最初の音を早く出す。 */
-const FIRST_COMMA = /[、，,]/;
+// 読み: const FIRST_COMMA = /[、，,]/;
+const FIRST_COMMA = /[\u3001\uff0c,]/;
 
 /** 文の区切り（。！？と改行）と、8 文字以上続いた後の読点で切り出す。force なら残りも出す。 */
 export function paradisTakeSpeechSegments(buffer: string, force: boolean): { readonly segments: string[]; readonly rest: string } {
@@ -54,16 +57,21 @@ export function paradisFirstSpeechCut(buffer: string): number {
  */
 export function paradisSpeakable(segment: string): string {
 	const text = segment
-		.replace(/^\s*(?:[-*+•・]|\d+[.)]|#{1,6}|>)\s*/u, '')
+		// 読み: .replace(/^\s*(?:[-*+•・]|\d+[.)]|#{1,6}|>)\s*/u, '')
+		.replace(/^\s*(?:[-*+\u2022\u30fb]|\d+[.)]|#{1,6}|>)\s*/u, '')
 		.replace(/(\*\*|__|`+|~~)/g, '')
 		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
 		.replace(/\s*\|\s*/g, '、')
 		.replace(/([A-Za-z0-9])[-_]+(?=[A-Za-z0-9])/g, '$1 ')
-		.replace(/\s*[:：]\s*(?=$|\s)/g, '、')
+		// 読み: .replace(/\s*[:：]\s*(?=$|\s)/g, '、')
+		.replace(/\s*[:\uff1a]\s*(?=$|\s)/g, '、')
 		.replace(/[*#]/g, '')
-		.replace(/、\s+/g, '、')
-		.replace(/^[、\s]+/, '')
-		.replace(/、{2,}/g, '、')
+		// 読み: .replace(/、\s+/g, '、')
+		.replace(/\u3001\s+/g, '、')
+		// 読み: .replace(/^[、\s]+/, '')
+		.replace(/^[\u3001\s]+/, '')
+		// 読み: .replace(/、{2,}/g, '、')
+		.replace(/\u3001{2,}/g, '、')
 		.trim();
 	return /[\p{L}\p{N}]/u.test(text) ? text : '';
 }

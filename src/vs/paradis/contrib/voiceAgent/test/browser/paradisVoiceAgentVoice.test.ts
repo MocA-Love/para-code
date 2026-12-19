@@ -31,9 +31,14 @@ const HAIKU_REPLY = JSON.stringify({ content: [{ type: 'text', text: 'ターミ�
 class ScriptedRequestService implements IRequestService {
 	declare readonly _serviceBrand: undefined;
 	readonly onDidCompleteRequest = Event.None;
-	constructor(private readonly reply: { readonly status: number; readonly body: string }) { }
+	private count = 0;
+	private readonly replies: readonly { readonly status: number; readonly body: string }[];
+	constructor(reply: { readonly status: number; readonly body: string } | readonly { readonly status: number; readonly body: string }[]) {
+		this.replies = Array.isArray(reply) ? reply : [reply as { readonly status: number; readonly body: string }];
+	}
 	async request(_options: IRequestOptions, _token: CancellationToken): Promise<IRequestContext> {
-		return { res: { headers: {}, statusCode: this.reply.status }, stream: bufferToStream(VSBuffer.fromString(this.reply.body)) };
+		const reply = this.replies[Math.min(this.count++, this.replies.length - 1)];
+		return { res: { headers: {}, statusCode: reply.status }, stream: bufferToStream(VSBuffer.fromString(reply.body)) };
 	}
 	async resolveProxy(_url: string): Promise<string | undefined> { return undefined; }
 	async lookupAuthorization(_authInfo: AuthInfo): Promise<Credentials | undefined> { return undefined; }
@@ -47,7 +52,8 @@ class FakeSession implements IParadisVoiceAgentSession {
 	readonly onDidChange = this.emitter.event;
 	readonly calls: unknown[] = [];
 	async start(options: IParadisVoiceAgentSessionStart): Promise<void> { this.calls.push(['start', { ...options, elevenLabsKey: options.elevenLabsKey ? 'given' : 'missing' }]); }
-	async speak(text: string): Promise<void> { this.calls.push(['speak', text]); }
+	readonly spoke = new Emitter<string>();
+	async speak(text: string): Promise<void> { this.calls.push(['speak', text]); this.spoke.fire(text); }
 	async endReply(): Promise<void> { this.calls.push(['endReply']); }
 	async stopSpeaking(): Promise<void> { this.calls.push(['stopSpeaking']); }
 	async setRate(rate: number): Promise<void> { this.calls.push(['setRate', rate]); }
@@ -58,7 +64,7 @@ class FakeSession implements IParadisVoiceAgentSession {
 suite('Paradis voice agent: voice in the window', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } } = {}) {
+	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } | { status: number; body: string }[]; readonly tools?: IParadisVoiceAgentToolsService } = {}) {
 		const present = options.keys ?? ['elevenlabs', 'anthropic'];
 		const invalid: ParadisVoiceAgentKeyProvider[] = [];
 		const keys = upcastPartial<IParadisVoiceAgentKeysService>({
@@ -68,9 +74,10 @@ suite('Paradis voice agent: voice in the window', () => {
 		const configuration = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.playbackRate': 1.1, ...options.settings });
 		const storage = store.add(new InMemoryStorageService());
 		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys, upcastPartial<IParadisVoiceAgentToolsService>({ listTools: async () => [], callTool: async () => ({ text: '', isError: true }) })));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys, options.tools ?? upcastPartial<IParadisVoiceAgentToolsService>({ listTools: async () => [], callTool: async () => ({ text: '', isError: true }) })));
 		const session = new FakeSession();
 		store.add(session.emitter);
+		store.add(session.spoke);
 		const crash = store.add(new Emitter<void>());
 		const voiceService: IParadisVoiceAgentVoiceService = { _serviceBrand: undefined, supported: true, session: () => session, onDidCrash: crash.event, listVoices: async () => [] };
 		const notifications = upcastPartial<IParadisNotificationsSettingsService>({
@@ -143,6 +150,30 @@ suite('Paradis voice agent: voice in the window', () => {
 				['setTalking', false],
 				['stopSpeaking'],
 			],
+		});
+		await controller.stop();
+	});
+
+	test('reads the question before an action aloud and takes a spoken yes as the approval', async () => {
+		const toolUse = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_1', name: 'launch_agent', input: { agent: 'codex' } }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 10 } });
+		const toolCalls: unknown[] = [];
+		const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+			listTools: async () => [{ name: 'launch_agent', description: '', inputSchema: { type: 'object' } }],
+			callTool: async (name: string, _args: unknown, humanPressed?: boolean) => { toolCalls.push([name, humanPressed]); return { text: '{}', isError: false }; },
+		});
+		const { controller, conversation, session } = create({ reply: [{ status: 200, body: toolUse }, { status: 200, body: HAIKU_REPLY }], tools });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const asked = Event.toPromise(conversation.onDidRequestApproval);
+		session.emitter.fire({ type: 'turn', text: 'codex を起動して', supersedes: false });
+		await asked;
+		const answered = Event.toPromise(Event.filter(session.spoke.event, text => text === 'ターミナルは三つです。'));
+		session.emitter.fire({ type: 'turn', text: 'はい、お願いします', supersedes: false });
+		await answered;
+		assert.deepStrictEqual({ speaks: session.calls.filter(call => Array.isArray(call) && call[0] === 'speak'), toolCalls, notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text) }, {
+			speaks: [['speak', 'codex を起動します。よろしいですか？'], ['speak', 'ターミナルは三つです。']],
+			toolCalls: [['launch_agent', true]],
+			notes: ['「はい、お願いします」と答えたので、許可しました。'],
 		});
 		await controller.stop();
 	});
