@@ -92,6 +92,23 @@ class ParadisVoiceAgentToolsService implements IParadisVoiceAgentToolsService {
 		return typeof answer === 'string' ? answer : { entry, answer };
 	}
 
+	async open(): Promise<void> {
+		await this.callerControl('open');
+	}
+
+	async cancel(): Promise<void> {
+		await this.callerControl('cancel');
+	}
+
+	/** 組み込みの呼び元の open・cancel（#1433 の ParadisBuiltinCallerMethod.Open・Cancel）。届かなくても声の窓は動かす。 */
+	private async callerControl(method: 'open' | 'cancel'): Promise<void> {
+		try {
+			await this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call(method, CALLER_ID);
+		} catch {
+			// 古い shared process（口がまだ無い）では何もしない
+		}
+	}
+
 	async listTools(): Promise<readonly IParadisVoiceAgentToolDeclaration[]> {
 		try {
 			const listed = await this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call<IMcpToolList>(ParadisBuiltinCallerMethod.ListTools, CALLER_ID);
