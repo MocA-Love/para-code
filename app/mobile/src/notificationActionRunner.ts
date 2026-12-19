@@ -125,6 +125,9 @@ function fail(action: PendingNotificationAction, message: string, settled?: bool
  */
 function report(action: PendingNotificationAction, outcome: NotificationActionOutcome): void {
 	const text = notificationActionOutcomeText(action.request, outcome, action.plan === true);
+	if (__DEV__) {
+		console.info(`[notificationAction] ${outcome.kind}: ${text.title}${text.body !== undefined ? ` / ${text.body}` : ''} (app ${RNAppState.currentState})`);
+	}
 	if (RNAppState.currentState === 'active') {
 		showResult(outcome.kind === 'sent', text.title, text.body);
 		return;
@@ -243,6 +246,9 @@ async function waitUntil(ready: () => boolean, deadline: number): Promise<boolea
 	return true;
 }
 
+/** 送り終えてから iOS の実行時間を手放すまでの間（閉じたソケットの close をリレーへ届けるため）。 */
+const HOLD_RELEASE_DELAY_MS = 1_500;
+
 /** PC ごとの、裏で送っている許可・拒否（同じ PC へは 1 件ずつ送る。ほかの PC へは並べて送る）。 */
 const backgroundChains = new Map<string, Promise<void>>();
 /** 裏で送っている件数（0 になったら iOS の実行時間を手放す）。 */
@@ -271,7 +277,12 @@ export function runBackgroundNotificationAction(action: BackgroundNotificationAc
 		}
 		backgroundRunning--;
 		if (backgroundRunning === 0) {
-			paraNotifyActionsModule?.endHold();
+			// 閉じたソケットの close がリレーへ届いてから手放す（すぐ手放すと iOS が先に止め、PC は「つながっている」と見続ける）
+			setTimeout(() => {
+				if (backgroundRunning === 0) {
+					paraNotifyActionsModule?.endHold();
+				}
+			}, HOLD_RELEASE_DELAY_MS);
 		}
 	});
 }

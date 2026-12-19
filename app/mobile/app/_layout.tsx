@@ -261,6 +261,10 @@ function RootLayout() {
 			tryNavigate();
 		};
 		const sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
+		// 開発ビルドだけ、通知のボタンを押したときと同じ処理をデバッガから呼べるようにする（通知の UI を操作できない試験用）
+		if (__DEV__) {
+			(globalThis as { __paraDevNotificationResponse?: unknown }).__paraDevNotificationResponse = handleResponse;
+		}
 		// コールドスタート（通知タップでアプリが起動された）対応。取り出したら消す（次の起動で同じボタンの操作を
 		// もう一度送らないように）。
 		void Notifications.getLastNotificationResponseAsync().then(response => {
