@@ -378,11 +378,12 @@ export const PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH = 80;
 
 /**
  * 組み込みの呼び元がシェルで実行するコマンドを断る理由。確認の文に出す文と実行する文を同じにするため、制御文字
- * （改行・タブを含む）を含むものと、前後の空白を除いて {@link PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH} 文字を超えるものは断る。
+ * （改行・タブを含む）・書式文字（双方向の上書き・ゼロ幅の文字）・行と段落の区切りを含むものと、前後の空白を除いて {@link PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH} 文字を超えるものは断る。
  */
 export function paradisAgentIdeBuiltinCommandRefusal(text: string): string | undefined {
-	if (/[\u0000-\u001f\u007f-\u009f]/.test(text)) {
-		return 'The command contains control characters (such as tabs or new lines), so Para Code does not run it for the voice agent. Ask the user to run it.';
+	// 書式文字（双方向の上書き・ゼロ幅の文字など）と行・段落の区切りも、見せた文と実行する文をずらすので断る
+	if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) {
+		return 'The command contains control or invisible formatting characters (such as tabs, new lines or bidirectional overrides), so Para Code does not run it for the voice agent. Ask the user to run it.';
 	}
 	if (Array.from(text.trim()).length > PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH) {
 		return `The command is longer than ${PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH} characters, so it cannot be shown in full for confirmation. Ask the user to run it.`;
