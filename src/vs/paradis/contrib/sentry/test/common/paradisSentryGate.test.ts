@@ -68,7 +68,7 @@ suite('ParadisSentryGate', () => {
 		const captured: IParadisSentryGateRecord[] = [];
 		const transport = createParadisGatedTransport({ gate, network: undefined, capture: record => { captured.push(record); } });
 		await transport.send([{}, [[{ type: 'event' }, { message: 'mail alice@example.test', user: { email: 'alice@example.test' } }]]]);
-		assert.deepStrictEqual(captured.map(record => [record.outcome, record.decision.envelope?.[1][0][1]]), [['captured', { message: 'mail [email]' }]]);
+		assert.deepStrictEqual(captured.map(record => [record.outcome, record.decision.envelope?.[1][0][1]]), [['captured', { message: 'mail [email]', user: { geo: {} } }]]);
 		assert.strictEqual(await transport.flush(), true);
 	});
 

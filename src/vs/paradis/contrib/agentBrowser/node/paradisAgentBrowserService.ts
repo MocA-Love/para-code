@@ -114,6 +114,7 @@ import { paradisFillFallbackArgs, paradisFillNeedsInsertTextFallback, paradisMer
 import { IParadisSiteNote, PARADIS_SITE_NOTE_TOOL_NAMES, PARADIS_SITE_NOTE_TOOLS, ParadisSiteNotesStore, paradisFormatSiteNotesHint, paradisSiteNoteCommit, paradisSiteNoteContainsCardNumber, paradisSiteNoteLooksSecret, paradisSiteMemoryInstructions, paradisSiteNoteOrigin, paradisSiteNotesDefaultPath } from './paradisBrowserSiteNotes.js';
 import { paradisRunStepsFlow, paradisRunStepsFlowDescriptor } from './paradisBrowserRunStepsFlow.js';
 import { IParadisAgentBrowserUsageSettings, IParadisRunStepsStats, ParadisAgentBrowserUsage, ParadisRecipeRunner, ParadisSiteNoteOutcome, ParadisSiteRecipeOutcome, paradisRunStepsFeatures } from '../common/paradisAgentBrowserUsage.js';
+import { ParadisDevtoolsFailureDigest } from '../common/paradisDevtoolsFailureDigest.js';
 import { ParadisBrowserSiteStoreFullError } from './paradisBrowserSiteStore.js';
 import { PARADIS_SITE_NUDGE_ACTION_TOOLS, ParadisSiteNudges, paradisSiteNudgeText } from './paradisBrowserSiteNudge.js';
 import { PARADIS_HUMAN_CHECK_POLL_MS, PARADIS_HUMAN_CHECK_TOOLS, ParadisHumanCheckTracker, paradisHumanCheckNotice, paradisParseHumanCheckObservation } from '../common/paradisBrowserHumanCheck.js';
@@ -1067,6 +1068,14 @@ export class ParadisAgentBrowserService extends Disposable {
 	private readonly _siteNoteSpaces = new Map<string, { readonly space: Promise<{ readonly key: string; readonly folder?: string } | undefined>; readonly at: number }>();
 	/** 設定 4 件の使われ方を Sentry へまとめて送る（paradisAgentBrowserUsage.ts、q.html Q611）。 */
 	private readonly _browserUsage = new ParadisAgentBrowserUsage(() => this._usageSettings());
+	/**
+	 * chrome-devtools-mcp の道具の失敗を、ペインの 1 回の利用につき Sentry のエラー 1 件にまとめる（回数は {@link _browserUsage} の
+	 * transaction へ数える。paradisDevtoolsFailureDigest.ts）。
+	 */
+	private readonly _devtoolsFailures = new ParadisDevtoolsFailureDigest({
+		send: extra => reportParadisDiagnosticError('owned', 'agent-browser', 'devtools-failure-summary', new Error('chrome-devtools-mcp tools failed during one use of a pane'), extra, 'warning'),
+		tally: (kind, tool) => this._browserUsage.noteDevtoolsFailure(kind, tool),
+	});
 	/** run_recipe の手順を、この起動の中でどのペインが保存したか（キーは「スペース\nオリジン\n名前」。Sentry の集計用）。 */
 	private readonly _recipeSavers = new Map<string, string>();
 	/** 操作の結果に添える、操作の後のページとブラウザの状態（paradisBrowserObserve.ts）。 */
@@ -1186,6 +1195,9 @@ export class ParadisAgentBrowserService extends Disposable {
 			resolveRoots: key => this._resolveDevtoolsRoots(paradisPaneTokenOfScopeKey(key)),
 			recentInputRejection: (token, since) => this._inputRejections.recent(token, since),
 			onToolFailure: (token, failure) => this._noteBrowserDiagnostic(token, { kind: 'tool-failure', ...failure }),
+			// 1 回の利用はペインごと（同じペインのタブをまとめる）
+			toolFailureSink: (token, failure) => this._devtoolsFailures.noteFailure(paradisPaneTokenOfScopeKey(token), failure),
+			onToolCall: token => this._devtoolsFailures.noteCall(paradisPaneTokenOfScopeKey(token)),
 		}));
 		this._agentNetworkFilter = configurationService ? this._register(new AgentNetworkFilterService(configurationService)) : undefined;
 		this._pageOps = new ParadisBrowserPageOps({
@@ -1241,6 +1253,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._siteNotesEnabled = () => configurationService?.getValue(PARADIS_BROWSER_SITE_NOTES_SETTING) === true;
 		this._siteRecipesEnabled = () => configurationService?.getValue(PARADIS_BROWSER_SITE_RECIPES_SETTING) === true;
 		this._register(this._browserUsage);
+		this._register(this._devtoolsFailures);
 		this._devtoolsGenerationCoordinator = new ParadisDevtoolsGenerationCoordinator(token => this._devtoolsProxy.forget(token));
 		// Renderer IPC切断はreloadでも発生するため、退役根拠にはしない。実windowの生存権威は
 		// Electron Mainのmanifestであり、reload gap中はpending entryが残り、destroy時だけ消える。

@@ -21,13 +21,26 @@ para.feature:codex-app-server
 para.feature:terminal-environment
 para.feature:terminal-preset
 para.feature:agent-browser
-para.operation:devtools-tool-error-target-closed
-para.operation:devtools-call-timeout
+para.operation:devtools-failure-summary
 para.operation:devtools-child-exited
 para.operation:cdp-upstream-closed
 para.feature:desktop-relay
 para.feature:run-marker
 ```
+
+Built-in browser tool failures (a result with `isError`, a call timeout, a JSON-RPC error) are not
+sent one by one: each pane sends at most one `devtools-failure-summary` per use (until its tool calls
+pause for ten minutes), with the top failure kinds and tools in `safe_kinds` / `safe_tools`. Every
+failure is still counted, without the error quota, in the `para.agentBrowser.usage` transaction
+(`safe_devtools_<kind>`, `safe_devtools_failed_<tool>`). See
+`agentBrowser/common/paradisDevtoolsFailureDigest.ts`.
+
+The same listener leak (`ListenerLeakError`) is reported once per run, and the mobile relay sends each
+connection failure once per outage (until the channel is established again).
+
+Every event is sent with an empty `user.geo`. Sentry otherwise looks up the city of the connection's
+IP and stores it as `user.geo` (it does not overwrite a `geo` that is already there); `infer_ip: never`
+and the project's IP scrubbing do not stop that lookup.
 
 Explicit diagnostics should go through `reportParadisDiagnosticError` on desktop and
 `reportMobileDiagnosticError` on mobile. Do not pass paths, commands, prompts, URLs, credentials, or

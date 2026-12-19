@@ -100,6 +100,10 @@ try {
 		'para.scope': 'owned',
 		'process.type': 'mobile',
 	});
+	// Sentry は geo の無い event に、接続元の IP から引いた市区町村を user.geo として付ける（infer_ip: never でも止まらない）。
+	// 既にある geo は空でも上書きしないので、空の geo を持たせる。JS の event は beforeSend（sanitize）で入れるが、
+	// ネイティブのクラッシュ・App Hang は beforeSend を通らないので、ネイティブのスコープにも同じ user を置く。
+	Sentry.setUser({ geo: {} });
 	configureMobileDiagnosticTagSetter((key, value) => Sentry.setTag(key, value));
 	configureMobileDiagnosticReporter((feature, operation, error, safeExtra) => {
 		captureMobileException(feature, operation, error, safeExtra);

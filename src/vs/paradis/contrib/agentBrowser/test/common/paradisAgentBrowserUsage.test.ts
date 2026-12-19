@@ -72,6 +72,16 @@ suite('Para Browser experimental feature usage (Sentry)', () => {
 		usage.noteBrowserState({ tabs: true, newPage: true, download: true, dialog: true, chars: 1_000 }, true);
 		usage.noteBrowserState({ tabs: false, newPage: false, download: true, dialog: false, chars: 2_000 }, false);
 		usage.noteBrowserStateUnchanged();
+		// chrome-devtools-mcp の道具の失敗（paradisDevtoolsFailureDigest.ts が渡す種類と道具の名前）
+		const devtoolsTools = ['click', 'drag', 'fill', 'fill_form', 'handle_dialog', 'hover', 'press_key', 'type_text', 'upload_file', 'list_pages', 'navigate_page', 'select_page', 'wait_for', 'emulate', 'performance_start_trace', 'performance_stop_trace', 'performance_analyze_insight', 'list_network_requests', 'get_network_request', 'evaluate_script', 'list_console_messages', 'get_console_message', 'take_screenshot', 'take_snapshot', 'take_heapsnapshot', 'lighthouse_audit', 'other'];
+		const devtoolsKinds = ['call_timeout', 'rpc_error'];
+		for (const origin of ['tool', 'query', 'observe']) {
+			for (const kind of ['dialog', 'navigation', 'other', 'protocol_error', 'target_closed', 'timeout', 'unresponsive']) {
+				devtoolsKinds.push(`${origin}_error_${kind}`);
+			}
+		}
+		devtoolsKinds.forEach((kind, index) => usage.noteDevtoolsFailure(kind, devtoolsTools[index % devtoolsTools.length]));
+		devtoolsTools.forEach(tool => usage.noteDevtoolsFailure('tool_error_other', tool));
 		usage.dispose();
 		const keys = Object.keys(sent[0].attributes);
 		const values = Object.values(sent[0].attributes).filter((value): value is string => typeof value === 'string');

@@ -289,6 +289,7 @@ suite('ParadisSentryCommon', () => {
 			spans: [
 				{ op: 'para.workspaceSwitch.phases', description: 'switch ~/repo', data: { safe_total_ms: 3 } },
 			],
+			user: { geo: {} },
 		});
 	});
 
@@ -401,6 +402,7 @@ suite('ParadisSentryCommon', () => {
 			breadcrumbs: [{ category: 'para.x', message: 'b', data: { safe_count: 1 } }],
 			measurements: { 'main.rss': { value: 1, unit: 'byte' } },
 			spans: [{ op: 'para.x', span_id: 's', description: 'd', tags: { 'para.feature': 'f', k: '~/\u2026/x.md' }, data: { safe_y: 1 }, origin: 'manual' }],
+			user: { geo: {} },
 		});
 	});
 
@@ -415,7 +417,7 @@ suite('ParadisSentryCommon', () => {
 			configureParadisSentryIdentityLiterals({});
 		}
 		// Values of another type than Para Code gives them are not sent.
-		assert.deepStrictEqual(paradisSanitizeSentryEvent({ release: ['/Users/alice'], dist: { a: 1 }, environment: 5, fingerprint: '/Users/alice/x', logger: { a: 1 }, sdk: 'x', transaction_info: 'x', measurements: 'x' } as unknown as IParadisSentryEvent), {});
+		assert.deepStrictEqual(paradisSanitizeSentryEvent({ release: ['/Users/alice'], dist: { a: 1 }, environment: 5, fingerprint: '/Users/alice/x', logger: { a: 1 }, sdk: 'x', transaction_info: 'x', measurements: 'x' } as unknown as IParadisSentryEvent), { user: { geo: {} } });
 		assert.deepStrictEqual(['para-code@1.139.1.183+abcdef0', 'para-code@1.139.1.183-beta.2+abcdef0', 'ltd.paradis.paracode.mobile@0.11.0+42', 'darwin-arm64', 'production', '42'].filter(value => !isParadisPlainSentryReleaseValue(value)), []);
 	});
 
@@ -494,7 +496,7 @@ suite('ParadisSentryCommon', () => {
 			},
 		});
 
-		assert.strictEqual(event.user, undefined);
+		assert.deepStrictEqual(event.user, { geo: {} });
 		assert.strictEqual(event.request, undefined);
 		assert.deepStrictEqual(event.extra, { safe_count: 4 });
 		assert.strictEqual(event.tags?.['para.scope'], 'owned');
