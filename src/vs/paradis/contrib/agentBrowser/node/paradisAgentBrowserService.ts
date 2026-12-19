@@ -5842,7 +5842,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * ここで実行状態と実績を掃除し、hookバスへ TerminalExit を流してチャットミラーの
 	 * ライブ状態（考え中表示）も解除する。
 	 */
-	async notifyTerminalExit(connection: object, token: string): Promise<boolean> {
+	async notifyTerminalExit(connection: object, token: string, processGone = false): Promise<boolean> {
 		// The pane's shell process is gone, so there is no reason to keep this token isolated and its
 		// quarantined binding can never be referenced again. Release before the eligibility gate: a
 		// closed/reloaded window drops the connection (so eligibility can fail), and a token whose shell
@@ -5860,7 +5860,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._hibernatingTokens.delete(token);
 		this._cleanupTokenLocalState(token, generation, true);
 		this._hookOwnership.clear(token);
-		this._runNonThrowingCleanup('terminal-exit-hook', () => fireParadisAgentHookEvent({ token, event: 'TerminalExit', sessionId: undefined, transcriptPath: undefined, cwd: undefined, observedExit: true, at: Date.now() }));
+		this._runNonThrowingCleanup('terminal-exit-hook', () => fireParadisAgentHookEvent({ token, event: 'TerminalExit', sessionId: undefined, transcriptPath: undefined, cwd: undefined, observedExit: true, ...(processGone ? { processGone: true as const } : {}), at: Date.now() }));
 		this._runNonThrowingCleanup('terminal-exit-acknowledgement', () => this._onDidAcknowledgePane.fire(token));
 		return true;
 	}

@@ -320,15 +320,22 @@ describe('ParaCodeAgents', () => {
 		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
 		bridge.emit({ type: 'report', terminal: 't_1', replyId: 'q1', tool: 'ask_human', args: { question: 'どちらにしますか？', options: ['A', 'B'] } });
 		await until(() => engine.getTask(id)!.status === 'question');
-		// 聞いたターンが終わる。質問は出したまま
+		// ターンの途中の一瞬の idle の後に動き出しても、閉じない（誰も答えていない）
 		bridge.emit({ type: 'status', terminal: 't_1', status: 'idle' });
-		await new Promise(resolve => setTimeout(resolve, 50));
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
+		await new Promise(resolve => setTimeout(resolve, 150));
+		const afterBlip = engine.getTask(id)!.status;
+		// 聞いたターンが終わる。質問は出したまま（突き合わせで読むターミナルの一覧も idle にする）
+		bridge.terminals[0].status = 'idle';
+		bridge.emit({ type: 'status', terminal: 't_1', status: 'idle' });
+		await new Promise(resolve => setTimeout(resolve, 150));
 		const afterTurn = engine.getTask(id)!.status;
 		// 人がターミナルに答えを打ち、エージェントが動き出した
+		bridge.terminals[0].status = 'working';
 		bridge.emit({ type: 'status', terminal: 't_1', status: 'working' });
 		await until(() => engine.getTask(id)!.status === 'working');
-		expect({ afterTurn, question: engine.getTask(id)!.question, answered: engine.getTask(id)!.activities.some(a => a.label === 'ターミナルで答えられました') })
-			.toEqual({ afterTurn: 'question', question: undefined, answered: true });
+		expect({ afterBlip, afterTurn, question: engine.getTask(id)!.question, answered: engine.getTask(id)!.activities.some(a => a.label === 'ターミナルで答えられました') })
+			.toEqual({ afterBlip: 'question', afterTurn: 'question', question: undefined, answered: true });
 	});
 
 	test('a turn that ends without complete_step stalls the task; exit fails it; cancel closes the terminal', async () => {

@@ -3345,8 +3345,8 @@ class TranscriptTailer {
 			if (predicate(this.approvalQueue[index])) {
 				const removed = this.approvalQueue.splice(index, 1);
 				this.noteHeldApprovalsSettled(removed);
-				// 答え終えた印の付いたものは、印を付けたときに知らせ済み
-				settled.push(...removed.filter(entry => !entry.answered).map(entry => entry.interaction.id));
+				// 答え終えた印の付いたものも知らせる（画面からの推測の印では知らせていない。台帳は片付け済みの通知を二度は片付けない）
+				settled.push(...removed.map(entry => entry.interaction.id));
 				removedAny = true;
 			}
 		}
@@ -3476,9 +3476,8 @@ class TranscriptTailer {
 				? this.removeApprovals(() => true)
 				: toolUseId !== undefined && this.removeApprovals(entry => entry.interaction.id === toolUseId);
 			if (!removed && force && this.approvalQueue.length > 0) {
-				const popped = this.approvalQueue.pop();
-				this.noteHeldApprovalsSettled(popped !== undefined ? [popped] : []);
-				removed = true;
+				const last = this.approvalQueue[this.approvalQueue.length - 1];
+				removed = this.removeApprovals(entry => entry === last);
 			}
 			if (!removed) {
 				return;
@@ -3629,10 +3628,12 @@ class TranscriptTailer {
 	 * ペインが許可待ちのままになる。印を付け終えたら解ける（キューの他の処理の後）。
 	 */
 	markApprovalsSeenAnswered(interactionIds: readonly string[]): Promise<void> {
-		return this.markApprovalsAnswered(entry => interactionIds.includes(entry.interaction.id));
+		// 画面からの推測なので、通知は片付けない（見誤ると、まだ待っている許可の通知が消える）。ツールの完了・記録の結果で
+		// 列から外れたときに片付ける
+		return this.markApprovalsAnswered(entry => interactionIds.includes(entry.interaction.id), false);
 	}
 
-	private markApprovalsAnswered(predicate: (entry: IParadisApprovalEntry) => boolean): Promise<void> {
+	private markApprovalsAnswered(predicate: (entry: IParadisApprovalEntry) => boolean, settleNotifications = true): Promise<void> {
 		return this.enqueue(async () => {
 			let changed = false;
 			const answeredIds: string[] = [];
@@ -3644,7 +3645,7 @@ class TranscriptTailer {
 					changed = true;
 				}
 			}
-			if (answeredIds.length > 0) {
+			if (settleNotifications && answeredIds.length > 0) {
 				this.delegate.onApprovalsSettled?.(answeredIds);
 			}
 			if (changed) {

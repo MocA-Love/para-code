@@ -197,7 +197,7 @@ suite('ParadisNotifyDismissLedger (W2-27)', () => {
 				paradisNotifyAnswerFromHook('SessionEnd', undefined, { sessionId: 'sess-1' }),
 				paradisNotifyAnswerFromHook('SubagentStop', undefined, { ownerUnverified: true, payload: { agent_id: 'a1234567890abcdef0' } }),
 				// PC が見たペインの終了は全部を片付ける。エージェントが hook の HTTP で送った TerminalExit では片付けない
-				paradisNotifyAnswerFromHook('TerminalExit', undefined, { observedExit: true }),
+				paradisNotifyAnswerFromHook('TerminalExit', undefined, { processGone: true }),
 				paradisNotifyAnswerFromHook('TerminalExit', undefined),
 			],
 			interactionId: [paradisNotifyInteractionId(bytes({ kind: 'agent-question', interactionId: 'tool-1' })), paradisNotifyInteractionId(bytes({ kind: 'agent-done' })), paradisNotifyInteractionId(new Uint8Array([0xff]))],

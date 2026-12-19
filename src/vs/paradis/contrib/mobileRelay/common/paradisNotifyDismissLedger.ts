@@ -23,7 +23,7 @@ import { asFiniteNumber } from '../../../common/paradisGuards.js';
 // - スマホが一覧を「すべて消去」した（`opened` の無い `dismiss`）: 完了などの通知だけ。許可・質問は消さない
 //   （旧アプリは1件ずつの操作にも `opened` を付けないので、旧アプリからの許可・質問は消さない側に倒れる）
 // - PC がそのエージェントのペインを確認済みにした、またはターミナルが終わった（`onDidAcknowledgePane`）:
-//   確認した時刻より前に出した、許可・質問以外の通知だけ。ターミナルが終わったとき（hook バスの `TerminalExit`）は、
+//   確認した時刻より前に出した、許可・質問以外の通知だけ。ペインのプロセスが終わったとき（hook バスの `TerminalExit` の `processGone`）は、
 //   許可・質問も全部片付ける（もう誰も答えを待っていない）
 // 状態（working など）からは推測しない（hook が来ないと状態が残り、未回答でも消してしまう）。
 //
@@ -409,8 +409,8 @@ export interface IParadisNotifyAnswerHookContext {
 	readonly payload?: Readonly<Record<string, unknown>>;
 	/** hook の `session_id`。 */
 	readonly sessionId?: string;
-	/** Para Code 自身がペインの終了を見た `TerminalExit`（hook の HTTP から届いたものには付かない）。 */
-	readonly observedExit?: boolean;
+	/** Para Code 自身がペインのプロセスの終了を見た `TerminalExit`（窓を閉じる途中・hook の HTTP から届いたものには付かない）。 */
+	readonly processGone?: boolean;
 }
 
 /**
@@ -430,8 +430,8 @@ export function paradisNotifyAnswerFromHook(event: string, toolUseId: string | u
 	if (event === 'TerminalExit') {
 		// ペインのシェルが終わった（PC が見た終了。クラッシュ・強制終了で SessionEnd が来ない場合も）。そのペインの許可・質問は
 		// もう誰も待っていないので、子の分と Codex の非同期の質問も含めて全部片付ける。エージェントが hook の HTTP で送れる
-		// `TerminalExit`（ペインが生きていても届く）では片付けない
-		return context?.observedExit === true ? { interactionId: undefined, wholeSession: true } : undefined;
+		// `TerminalExit`（ペインが生きていても届く）と、窓を閉じる途中の終了（プロセスが生きていることがある）では片付けない
+		return context?.processGone === true ? { interactionId: undefined, wholeSession: true } : undefined;
 	}
 	if (context?.ownerUnverified === true) {
 		return undefined;

@@ -972,13 +972,15 @@ export class ParaCodeAgents implements ITaskBoardAgentPort {
 			}
 			case 'idle':
 			case 'review':
-				if (task.status === 'question' && task.question?.origin === 'agent') {
-					link.agentAskTurnEnded = task.question.id;
-				}
 				if (before === 'working' || before === 'question' || before === 'permission') {
 					const attempt = link.attempt;
 					const confirm = () => {
 						if (this.links.get(link.terminal) === link && link.attempt === attempt && (link.status === 'idle' || link.status === 'review')) {
+							// board_ask_human を聞いたターンが本当に終わった（一瞬の idle ではない）。この後に動き出したら人が答えた
+							const current = engine.getTask(task.id);
+							if (current?.attempt === attempt && current.status === 'question' && current.question?.origin === 'agent') {
+								link.agentAskTurnEnded = current.question.id;
+							}
 							engine.reportIdle(task.id, attempt);
 						}
 					};
