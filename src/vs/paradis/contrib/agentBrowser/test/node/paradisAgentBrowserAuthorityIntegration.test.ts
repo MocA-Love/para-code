@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { SequencerByKey } from '../../../../../base/common/async.js';
 import { generateKeyPairSync, sign } from 'crypto';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
@@ -25,7 +26,7 @@ import { ParadisToolCallLanes } from '../../common/paradisToolCallLanes.js';
 import { ParadisSubagentToolUses } from '../../common/paradisSubagentToolCalls.js';
 import { ParadisRemoteFileTransfer } from '../../node/paradisRemoteFileTransfer.js';
 import { clearParadisAgentPaneActivity, getParadisAgentPaneActivity, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity } from '../../node/paradisAgentHookBus.js';
-import { IParadisMcpToolCallContext } from '../../common/paradisMcpToolProvider.js';
+import { IParadisMcpBuiltinWriter, IParadisMcpBuiltinWriteRoute, IParadisMcpToolCallContext, IParadisMcpToolProvider, paradisRegisterMcpToolProvider } from '../../common/paradisMcpToolProvider.js';
 import { paradisOpenCodeBridge } from '../../node/paradisOpenCodeBridge.js';
 import { paradisAntigravityApprovalHold } from '../../node/paradisAntigravityApprovalHold.js';
 import { paradisOpenCodeCliRegistry } from '../../node/paradisOpenCodeCliRegistry.js';
@@ -4579,6 +4580,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 		// 窓 2 つ: window:1 はワークスペース ws-a、window:2 は ws-b
 		const windowCalls: string[] = [];
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
 		Reflect.set(fixture.service, 'ipcServer', {
 			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
 			getChannel: (name: string, filter: (connection: { ctx: string }) => boolean) => {
@@ -4676,6 +4679,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const fixture = createFixture();
 		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
 		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
 		const windowCalls: string[] = [];
 		Reflect.set(fixture.service, 'ipcServer', {
 			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
@@ -4729,5 +4734,154 @@ suite('ParadisAgentBrowser authority integration', () => {
 			],
 		});
 		fixture.service.dispose();
+	});
+	test('a built-in caller writes through the registered writer: Enter in a shell needs the human mark, and Touch ID goes only with the first write when elevated', async () => {
+		const fixture = createFixture();
+		let elevate = false;
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => elevate);
+		// the fixture builds the service without its constructor, so set the per-call fields it needs
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push(`${(args[1] as { op: string }).op}:${args[3]}:${JSON.stringify(args[5])}`);
+					return { ok: true, data: {} };
+				},
+			}),
+		});
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, _args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text });
+				if (refusal !== undefined) {
+					return { isError: true, content: [{ type: 'text', text: refusal }] };
+				}
+				await route.callWindow({ op: 'sendInput' });
+				await route.callWindow({ op: 'sendKey' });
+				return { content: [{ type: 'text', text: 'sent' }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const call = (humanPressed: boolean, text = 'ls') => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text, press_enter: true }, humanPressed }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+			const unmarked = await call(false);
+			const empty = await call(true, '');
+			const long = await call(true, `ls${' '.repeat(90)}; rm -rf ~`);
+			const marked = await call(true);
+			elevate = true;
+			const elevated = await call(true);
+			assert.deepStrictEqual({
+				unmarked: unmarked.content[0].text.startsWith('send_terminal_input needs the user to confirm it'),
+				empty: empty.content[0].text.startsWith('To run a command in a plain shell'),
+				long: long.content[0].text.startsWith('The command is longer than 80 characters'),
+				marked: marked.content[0].text,
+				elevated: elevated.content[0].text,
+				windowCalls,
+			}, {
+				unmarked: true,
+				empty: true,
+				long: true,
+				marked: 'sent',
+				elevated: 'sent',
+				windowCalls: [
+					'resolveWriteTarget:act:{"humanPressed":false,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":true,"decidedTier":"human"}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+				],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
+	});
+	test('closing the voice window drops the queued writes, cancels the one the window is still holding, and refuses new requests until it is opened again', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
+		const windowCalls: string[] = [];
+		let release: (() => void) | undefined;
+		let heldToken: { isCancellationRequested: boolean } | undefined;
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[], token?: { isCancellationRequested: boolean }) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push((args[1] as { op: string; text?: string }).text ?? '');
+					// the first write stands in for a window waiting on Touch ID
+					if (heldToken === undefined) {
+						heldToken = token;
+						await new Promise<void>(resolve => release = resolve);
+					}
+					return { ok: true, data: {} };
+				},
+			}),
+		});
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				const result = await route.callWindow({ op: 'sendInput', text: (args as { text: string }).text }) as { ok?: boolean; error?: string };
+				return result.ok ? { content: [{ type: 'text', text: 'sent' }] } : { isError: true, content: [{ type: 'text', text: result.error }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const service = fixture.service;
+			const call = (text: string) => Reflect.get(service, '_callBuiltinTool').call(service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text, press_enter: false }, humanPressed: false }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+			const first = call('first');
+			const second = call('second');
+			while (release === undefined) {
+				await new Promise(resolve => setImmediate(resolve));
+			}
+			const channel = (command: string) => Reflect.get(service, '_builtinCallerCall').call(service, 'window:1', command, 'voice');
+			await channel('cancel');
+			const cancelledInWindow = heldToken?.isCancellationRequested;
+			release();
+			const [firstResult, secondResult] = await Promise.all([first, second]);
+			const closed = await call('closed');
+			await channel('open');
+			const after = await call('after');
+			assert.deepStrictEqual({
+				cancelledInWindow,
+				first: firstResult.content[0].text,
+				second: secondResult.content[0].text,
+				closed: closed.content[0].text.startsWith('The voice window was closed'),
+				after: after.content[0].text,
+				windowCalls,
+			}, {
+				cancelledInWindow: true,
+				first: 'sent',
+				second: 'The request was cancelled because the voice window was closed.',
+				closed: true,
+				after: 'sent',
+				windowCalls: ['first', 'after'],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
 	});
 });

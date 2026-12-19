@@ -68,6 +68,9 @@ export const PARADIS_BUILTIN_CALLER_TOOLS: ReadonlyMap<string, { readonly op: st
 	['create_space', { op: 'createSpace', tier: 'act' }],
 	['remove_space', { op: 'removeSpace', tier: 'delete' }],
 	['launch_agent', { op: 'launchAgent', tier: 'delegate' }],
+	// 素のシェルへの Enter は、送り先を引いた後に human へ上げる（paradisBuiltinCallerWriteTier）
+	['send_terminal_input', { op: 'sendInput', tier: 'act' }],
+	['send_terminal_key', { op: 'sendKey', tier: 'act' }],
 ]);
 
 /** その組み込みの呼び元に見せる道具（段の上限に収まるもの）。 */

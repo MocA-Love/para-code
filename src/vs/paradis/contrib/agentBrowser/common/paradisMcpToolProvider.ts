@@ -73,6 +73,41 @@ export interface IParadisMcpToolProvider {
 	readonly cliGroup?: ParadisCliGroup;
 }
 
+/** 組み込みの呼び元が書こうとしている送り先（{@link IParadisMcpBuiltinWriteRoute.confirm}）。 */
+export interface IParadisMcpBuiltinWriteTarget {
+	/** 送り先の前面でエージェントの CLI が動いているか（でなければ素のシェル）。 */
+	readonly agent: boolean;
+	/** Enter を押すか（コマンドの実行・指示の送信）。 */
+	readonly pressesEnter: boolean;
+	/** この要求で貼る本文（無ければ空。送るのがキーだけのとき）。 */
+	readonly text: string;
+}
+
+/** 組み込みの呼び元（声など）がターミナルへ書く経路（paradisBuiltinCaller.ts）。 */
+export interface IParadisMcpBuiltinWriteRoute {
+	/** 呼んできた窓の IDE のチャネルへ、組み込みの呼び元として 1 回送る。 */
+	callWindow(request: object): Promise<unknown>;
+	readonly hooks: Pick<IParadisMcpToolCallContext, 'getPaneAgentStatus' | 'getUnconfirmedRelease' | 'hasAgentHookHistory'>;
+	/** 送り先が分かった後、最初に書く前に 1 回だけ呼ぶ。段と確かめ方を決め、断るなら理由を返す。 */
+	confirm(target: IParadisMcpBuiltinWriteTarget): Promise<string | undefined>;
+}
+
+/** 組み込みの呼び元からターミナルへ書く道具を持つ提供元（IDE の道具の提供元）。 */
+export interface IParadisMcpBuiltinWriter {
+	callBuiltinWrite(name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute, signal?: AbortSignal): Promise<unknown>;
+}
+
+/** 登録された提供元のうち、組み込みの呼び元の書き込みを受けるもの。無ければ undefined。 */
+export function paradisMcpBuiltinWriter(): IParadisMcpBuiltinWriter | undefined {
+	for (const provider of registeredProviders) {
+		const candidate = provider as Partial<IParadisMcpBuiltinWriter>;
+		if (typeof candidate.callBuiltinWrite === 'function') {
+			return candidate as IParadisMcpBuiltinWriter;
+		}
+	}
+	return undefined;
+}
+
 /**
  * MCP の接続元の分類。
  * - `pane`: 呼び出し元ペインのシェルの子孫（手元のエージェント）
