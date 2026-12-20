@@ -20,7 +20,7 @@ import type * as http from 'http';
 import type { Socket } from 'net';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { promises as fsPromises, writeFileSync } from 'fs';
-import { raceTimeout, timeout } from '../../../../base/common/async.js';
+import { raceTimeout, SequencerByKey, timeout } from '../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -30,8 +30,8 @@ import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
 import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
-import { IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
-import { PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
+import { IParadisBuiltinCaller, IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerNeedsHumanMessage, paradisBuiltinCallerWriteTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
+import { paradisAgentIdeBuiltinCommandRefusal, PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -110,7 +110,7 @@ import { IParadisDevtoolsPathCaller, paradisDevtoolsCaptureOverwriteRefusal, par
 // PARA-PATCH: 他のparadis contribがこのMCPサーバーへ自前のツールを足すための拡張点（モバイル端末操作など）
 import { PARADIS_AGENT_CLI_ENABLED_SETTING, PARADIS_CURSOR_LABEL_INSTRUCTION, PARADIS_SHARED_PAGE_ACTION_INSTRUCTION, paradisAgentCliEnabled } from '../common/paradisAgentCliSkill.js';
 import { IParadisAgentInstructionPart, IParadisAgentInstructionSection, IParadisCliCatalog, PARADIS_CLI_CATALOG_METHOD, ParadisCliConversations, ParadisCliGroup, paradisBuildCliCatalog, paradisCliCallMetaOf, paradisMcpInstructionsText } from '../common/paradisCliCatalog.js';
-import { IParadisMcpCursorIdentity, IParadisMcpOwningWindowRequest, IParadisMcpPaneAgentStatus, IParadisMcpPaneTab, IParadisMcpToolCallContext, IParadisMcpToolProvider, ParadisMcpCallerKind, ParadisMcpOwningWindowResult, paradisActiveMcpConfinedPanes, paradisMcpCallRefusalFor, paradisRegisteredMcpToolProviders } from '../common/paradisMcpToolProvider.js';
+import { IParadisMcpCursorIdentity, IParadisMcpOwningWindowRequest, IParadisMcpPaneAgentStatus, IParadisMcpPaneTab, IParadisMcpToolCallContext, IParadisMcpToolProvider, ParadisMcpCallerKind, ParadisMcpOwningWindowResult, paradisActiveMcpConfinedPanes, paradisMcpBuiltinWriter, paradisMcpCallRefusalFor, paradisRegisteredMcpToolProviders } from '../common/paradisMcpToolProvider.js';
 import { paradisWithReadOnlyToolAnnotation } from '../common/paradisMcpReadOnlyTools.js';
 import { PARADIS_SCREENSHOT_FETCH_PATH, ParadisScreenshotHandoff, paradisAppendScreenshotFetchHint, paradisReadScreenshotFile, paradisScreenshotContentType, paradisScreenshotIdFromUrl, paradisScreenshotPathsFromToolResult } from './paradisScreenshotHandoff.js';
 import { PARADIS_PAGE_OPS_TOOL_NAME_SET, ParadisBrowserPageOps, paradisPageOpsOwnerKey } from './paradisBrowserPageOps.js';
@@ -611,6 +611,16 @@ const EMBEDDED_DEVTOOLS_WS_ID = 'paradis-embedded';
 const LIVE_TAB_INFO_TIMEOUT_MS = 3_000;
 const CDP_LIMITATIONS_NOTE = 'One gateway connection exposes one page: httpBase shows the page shared with this terminal pane, and tabWebSocketDebuggerUrl (present when a tab is resolved) shows only that tab. A browser-level connection also sees the pages that page opened with a target=_blank link or window.open. new_page (Target.createTarget) and close_page (Target.closeTarget) are not supported - use the open_browser_tab / close_browser_tab tools of this server and the tab_id argument of the browser tools instead (you can only close tabs you opened). list_pages / select_page see only that page and the pages it opened with a target=_blank link or window.open; list_browser_tabs shows every tab you can use, including tabs your tabs opened (openedFrom), which you can pass as tab_id. Browser.setDownloadBehavior on the browser root is answered but not applied: downloads keep going to the Para Code download folder (download_by_click, read_download), so a Playwright client gets no download events. resize_page is not supported because the embedded browser is laid out by the workbench - use the set_viewport tool (or the emulate tool) instead. Clearing cookies/storage/cache over CDP is blocked because the browser partition is shared across Para Code.';
 
+/** 組み込みの呼び元の、窓と呼び元ごとの記録のキー。 */
+function paradisBuiltinCallKey(ctx: string, callerId: string): string {
+	return `${ctx}\u0000${callerId}`;
+}
+
+/** 組み込みの呼び元への、道具の失敗の答え（MCP の形）。 */
+function builtinError(text: string): unknown {
+	return { isError: true, content: [{ type: 'text', text }] };
+}
+
 /** 組み込みの呼び元から、同時に窓へ送る要求の上限。 */
 const PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX = 4;
 
@@ -957,6 +967,14 @@ export class ParadisAgentBrowserService extends Disposable {
 	private _cliClientRequestsInFlight = 0;
 	/** 設定 `paradis.cliExternal.enabled`（外の接続先を受けるか）。 */
 	private readonly _cliExternalEnabled: () => boolean;
+	/** 閉じた（`cancel` を受けた）窓と呼び元。`open` まで要求を断る。 */
+	private readonly _builtinClosed = new Set<string>();
+	/** 組み込みの呼び元の要求の取り消し（キーは窓の ctx と呼び元の ID）。取り消すと捨て、次の要求は新しいものを使う。 */
+	private readonly _builtinAborts = new Map<string, AbortController>();
+	/** 組み込みの呼び元の書き込み（呼び元ごとに 1 本ずつ）。 */
+	private readonly _builtinWrites = new SequencerByKey<string>();
+	/** 組み込みの呼び元ごとの、順番を待っている書き込みの数。 */
+	private readonly _builtinWritesWaiting = new Map<string, number>();
 	/** 組み込みの呼び元の、窓へ送っている要求の数（{@link PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX} まで）。 */
 	private _builtinCallsInFlight = 0;
 	/** 設定 `paradis.agentIde.elevateWithTouchId`（人だけの操作に Touch ID を重ねる）。 */
@@ -1167,16 +1185,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// 組み込みの呼び元（声など）が外の CLI と同じ経路で道具を呼ぶ口。呼び元の窓は、呼んできた接続の ctx で決める
 		this.ipcServer.registerChannel(PARADIS_BUILTIN_CALLER_CHANNEL, {
 			listen: <T>(_ctx: string, event: string): Event<T> => { throw new Error(`Event not found: ${event}`); },
-			call: async <T>(ctx: string, command: string, arg?: unknown): Promise<T> => {
-				if (command === ParadisBuiltinCallerMethod.ListTools) {
-					const listed: unknown = { tools: paradisBuiltinCallerTools(typeof arg === 'string' ? arg : '') };
-					return listed as T;
-				}
-				if (command === ParadisBuiltinCallerMethod.CallTool) {
-					return await this._callBuiltinTool(ctx, arg) as T;
-				}
-				throw new Error(`Method not found: ${command}`);
-			},
+			call: async <T>(ctx: string, command: string, arg?: unknown): Promise<T> => await this._builtinCallerCall(ctx, command, arg) as T,
 		});
 		this._cliPairing = new ParadisCliPairing({
 			now: Date.now,
@@ -1793,7 +1802,16 @@ export class ParadisAgentBrowserService extends Disposable {
 			registerConnection(connection);
 		}
 		this._register(this.ipcServer.onDidAddConnection(registerConnection));
-		this._register(this.ipcServer.onDidRemoveConnection(connection => this.unregisterRendererConnection(connection.ctx, connection)));
+		this._register(this.ipcServer.onDidRemoveConnection(connection => {
+			this.unregisterRendererConnection(connection.ctx, connection);
+			// 窓が閉じた・読み込み直したら、その窓の組み込みの呼び元の要求も取り消す（その ctx はもう使われない）
+			this._cancelBuiltinCalls(connection.ctx, undefined);
+			for (const key of [...this._builtinClosed]) {
+				if (key.startsWith(`${connection.ctx}\u0000`)) {
+					this._builtinClosed.delete(key);
+				}
+			}
+		}));
 	}
 
 	/**
@@ -4137,16 +4155,9 @@ export class ParadisAgentBrowserService extends Disposable {
 	/** プロバイダへ渡す、この呼び出し（ingress lease）に結び付いた機能。 */
 	private _toolCallContext(ingressLease: IParadisAgentBrowserIngressLease, socket: Socket | undefined): IParadisMcpToolCallContext {
 		return {
-			hasAgentHookHistory: (paneToken: string): boolean => this._hookReportedTokens.has(paneToken),
+			...this._paneHookState(),
 			classifyCaller: (): Promise<ParadisMcpCallerKind> => this._classifyCaller(ingressLease.token, socket),
 			callOwningWindow: <T>(request: IParadisMcpOwningWindowRequest, signal?: AbortSignal): Promise<ParadisMcpOwningWindowResult<T>> => this._callOwningWindow<T>(ingressLease, request, signal),
-			getPaneAgentStatus: (paneToken: string): IParadisMcpPaneAgentStatus | undefined => {
-				const entry = this._paneStatuses.get(paneToken);
-				const unconfirmedRelease = this._unconfirmedReleaseOf(paneToken);
-				return entry ? { status: entry.status, changedAt: entry.changedAt, ...(unconfirmedRelease !== undefined ? { unconfirmedRelease } : {}) } : undefined;
-			},
-			// 状態の項目は既読（acknowledgePaneStatus）や idle で消えるので、印は状態とは別に引けるようにする
-			getUnconfirmedRelease: (paneToken: string) => this._unconfirmedReleaseOf(paneToken),
 			// tab_id を省いたら今のタブ。ペインが使えるタブの一覧に無いものは返さない（他のペインのタブを読ませない）
 			getPaneTab: async (tabId: string | undefined, signal?: AbortSignal): Promise<IParadisMcpPaneTab | undefined> => {
 				const tabs = await this._listPaneTabs(ingressLease, signal);
@@ -4541,71 +4552,233 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 	}
 
+	/** 組み込みの呼び元のチャネル（{@link PARADIS_BUILTIN_CALLER_CHANNEL}）の 1 回の呼び出し。 */
+	private async _builtinCallerCall(ctx: string, command: string, arg: unknown): Promise<unknown> {
+		if (command === ParadisBuiltinCallerMethod.ListTools) {
+			const listed: unknown = { tools: paradisBuiltinCallerTools(typeof arg === 'string' ? arg : '') };
+			return listed;
+		}
+		if (command === ParadisBuiltinCallerMethod.CallTool) {
+			return await this._callBuiltinTool(ctx, arg);
+		}
+		if (command === ParadisBuiltinCallerMethod.Cancel) {
+			const callerId = typeof arg === 'string' ? arg : undefined;
+			this._cancelBuiltinCalls(ctx, callerId);
+			// 閉じた状態を残す（取り消しの後に遅れて届いた要求も、open までは断る）
+			if (callerId !== undefined && PARADIS_BUILTIN_CALLERS.has(callerId)) {
+				this._builtinClosed.add(paradisBuiltinCallKey(ctx, callerId));
+			}
+			return undefined;
+		}
+		if (command === ParadisBuiltinCallerMethod.Open) {
+			if (typeof arg === 'string') {
+				this._builtinClosed.delete(paradisBuiltinCallKey(ctx, arg));
+			}
+			return undefined;
+		}
+		throw new Error(`Method not found: ${command}`);
+	}
+
 	/**
 	 * 組み込みの呼び元の道具の呼び出し（{@link PARADIS_BUILTIN_CALLER_CHANNEL}）。呼び元の一覧・段の上限・許可リストを
 	 * 確かめ、段と人の印で確かめ方を決めてから、呼んできた窓へ外の接続先と同じ口（runForClient）で届ける。
 	 */
 	private async _callBuiltinTool(ctx: string, arg: unknown): Promise<unknown> {
-		const error = (text: string) => ({ isError: true, content: [{ type: 'text', text }] });
 		const request = (arg && typeof arg === 'object' ? arg : {}) as Partial<IParadisBuiltinCallRequest>;
 		const caller = typeof request.caller === 'string' ? PARADIS_BUILTIN_CALLERS.get(request.caller) : undefined;
-		if (!caller || typeof request.name !== 'string') {
-			return error('Unknown built-in caller or tool.');
+		const name = request.name;
+		if (!caller || typeof name !== 'string') {
+			return builtinError('Unknown built-in caller or tool.');
 		}
 		// 呼んできたのが今つながっている窓か（renderer が名乗った値は使わない）
 		if (!this._knownRendererContexts.has(ctx)) {
-			return error('Para Code could not tell which window made this request.');
+			return builtinError('Para Code could not tell which window made this request.');
 		}
-		const tool = PARADIS_BUILTIN_CALLER_TOOLS.get(request.name);
+		const tool = PARADIS_BUILTIN_CALLER_TOOLS.get(name);
 		if (!tool) {
-			return error(`The ${caller.label} cannot use ${request.name} yet.`);
+			return builtinError(`The ${caller.label} cannot use ${name} yet.`);
 		}
 		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tool.tier)) {
-			return error(`The ${caller.label} is not allowed to use ${request.name}.`);
+			return builtinError(`The ${caller.label} is not allowed to use ${name}.`);
 		}
-		const parsed = paradisParseAgentIdeCall(request.name, request.arguments);
+		if (this._builtinClosed.has(paradisBuiltinCallKey(ctx, caller.id))) {
+			return builtinError('The voice window was closed, so Para Code does not run this request. Open the voice window again to continue.');
+		}
+		const humanPressed = request.humanPressed === true;
+		const signal = this._builtinAbortSignal(ctx, caller.id);
+		if (tool.op === 'sendInput' || tool.op === 'sendKey') {
+			return this._callBuiltinWrite(ctx, caller, name, request.arguments, humanPressed, signal);
+		}
+		const parsed = paradisParseAgentIdeCall(name, request.arguments);
 		if (parsed.kind !== 'window' || parsed.request.op !== tool.op) {
-			return error(parsed.kind === 'error' ? parsed.error : `Para Code could not read the arguments of ${request.name}.`);
+			return builtinError(parsed.kind === 'error' ? parsed.error : `Para Code could not read the arguments of ${name}.`);
 		}
 		// create_space でエージェントを起こすときは「エージェントに頼む」の段として扱う
 		const tier: ParadisBuiltinCallerTier = parsed.request.op === 'createSpace' && (parsed.request.agent !== undefined || parsed.request.prompt !== undefined) ? 'delegate' : tool.tier;
 		if (!paradisBuiltinCallerTierAllows(caller.maxTier, tier)) {
-			return error(`The ${caller.label} is not allowed to use ${request.name} this way.`);
+			return builtinError(`The ${caller.label} is not allowed to use ${name} this way.`);
 		}
-		const confirmation = paradisBuiltinCallerConfirmation(tier, request.humanPressed === true, this._elevateWithTouchId());
+		const confirmation = paradisBuiltinCallerConfirmation(tier, humanPressed, this._elevateWithTouchId());
 		if (confirmation === 'refuse') {
-			return error(`${request.name} needs the user to confirm it (hold the talk key and say allow, or press the button).`);
+			return builtinError(paradisBuiltinCallerNeedsHumanMessage(name));
 		}
+		return this._withBuiltinSlot(ctx, async window => {
+			const result = await this._callBuiltinWindow(ctx, window, caller, parsed.request, tier, { humanPressed, requireTouchId: confirmation === 'touchId' }, tool.tier === 'read' ? 15_000 : 180_000, signal);
+			return result.ok === true ? { content: [{ type: 'text', text: JSON.stringify(result.data, null, 2) }] } : builtinError(result.error ?? 'Para Code did not answer in time.');
+		}, name);
+	}
+
+	/**
+	 * 組み込みの呼び元の send_terminal_input・send_terminal_key。ペインのエージェントと同じ送り先の確かめを IDE の
+	 * 道具の提供元に任せ、段は送り先を引いた後に決める（素のシェルへの Enter は human）。Touch ID は最初に書く要求に付け、
+	 * 窓が書く前に求める。書き込みは呼び元ごとに 1 本ずつ流す（別の書き込みが行に挟まって、人の確認で実行されないように）。
+	 */
+	private async _callBuiltinWrite(ctx: string, caller: IParadisBuiltinCaller, name: string, args: unknown, humanPressed: boolean, signal: AbortSignal): Promise<unknown> {
+		const writer = paradisMcpBuiltinWriter();
+		if (!writer) {
+			return builtinError('This Para Code build cannot send to terminals for the built-in caller.');
+		}
+		const waiting = this._builtinWritesWaiting.get(caller.id) ?? 0;
+		if (waiting >= PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX) {
+			return builtinError('Para Code is busy with other requests from this caller. Try again in a few seconds.');
+		}
+		this._builtinWritesWaiting.set(caller.id, waiting + 1);
+		try {
+			return await this._builtinWrites.queue(caller.id, () => signal.aborted ? Promise.resolve(builtinError('The request was cancelled because the voice window was closed.')) : this._withBuiltinSlot(ctx, async window => {
+				let touchIdPending = false;
+				let decidedTier: 'act' | 'human' = 'act';
+				return writer.callBuiltinWrite(name, args, {
+					callWindow: async windowRequest => {
+						const op = (windowRequest as { readonly op?: unknown }).op;
+						const writes = op === 'sendInput' || op === 'sendKey';
+						const requireTouchId = writes && touchIdPending;
+						if (writes) {
+							touchIdPending = false;
+						}
+						// Touch ID を待つ要求は、窓の待ちの上限（150 秒）より長く待つ
+						return this._callBuiltinWindow(ctx, window, caller, windowRequest, decidedTier, { humanPressed, requireTouchId, decidedTier }, requireTouchId ? 180_000 : 30_000, signal);
+					},
+					hooks: this._paneHookState(),
+					confirm: async target => {
+						const tier = paradisBuiltinCallerWriteTier(name, target);
+						if (!paradisBuiltinCallerTierAllows(caller.maxTier, tier)) {
+							return `The ${caller.label} is not allowed to use ${name} this way.`;
+						}
+						// 素のシェルでコマンドを実行するのは、同じ要求で送るコマンドがあるときだけ（前もって置いた行を実行させない）
+						if (tier === 'human' && target.text.trim().length === 0) {
+							return 'To run a command in a plain shell, send the whole command with send_terminal_input and press_enter in one call.';
+						}
+						// 確認の文に全文を出せないコマンド（長い・制御文字を含む）は、人の確認で実行しない
+						const commandRefusal = tier === 'human' ? paradisAgentIdeBuiltinCommandRefusal(target.text) : undefined;
+						if (commandRefusal !== undefined) {
+							return commandRefusal;
+						}
+						const decided = paradisBuiltinCallerConfirmation(tier, humanPressed, this._elevateWithTouchId());
+						if (decided === 'refuse') {
+							return paradisBuiltinCallerNeedsHumanMessage(name);
+						}
+						decidedTier = tier === 'human' ? 'human' : 'act';
+						touchIdPending = decided === 'touchId';
+						return undefined;
+					},
+				}, signal);
+			}, name));
+		} finally {
+			const left = (this._builtinWritesWaiting.get(caller.id) ?? 1) - 1;
+			if (left > 0) {
+				this._builtinWritesWaiting.set(caller.id, left);
+			} else {
+				this._builtinWritesWaiting.delete(caller.id);
+			}
+		}
+	}
+
+	/** 組み込みの呼び元の要求 1 件の枠（同時に {@link PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX} 件まで）。呼んできた窓を引いてから走らせる。 */
+	private async _withBuiltinSlot(ctx: string, run: (window: IParadisCliClientWindow) => Promise<unknown>, name: string): Promise<unknown> {
 		if (this._builtinCallsInFlight >= PARADIS_BUILTIN_CALLS_IN_FLIGHT_MAX) {
-			return error('Para Code is busy with other requests from this caller. Try again in a few seconds.');
+			return builtinError('Para Code is busy with other requests from this caller. Try again in a few seconds.');
 		}
 		// 数は確かめた直後に足す（窓を引く待ちの間に、同時の要求が上限を越えて通らないように）
 		this._builtinCallsInFlight++;
 		try {
 			const window = await this._cliPairingWindowOf(ctx);
 			if (!window) {
-				return error('Para Code could not reach the window of this request.');
+				return builtinError('Para Code could not reach the window of this request.');
 			}
-			const result = await raceTimeout(
-				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === ctx).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [
-					`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}${caller.id}`, parsed.request, window.id,
-					// 窓の段の比べ直しは外の接続先の 3 段で行う（削除は窓が必ず確認を出すので act で足りる。human の道具は、まだ窓に開いていない）
-					tier === 'read' ? 'read' : tier === 'delegate' || tier === 'human' ? 'delegate' : 'act',
-					caller.label,
-					{ humanPressed: request.humanPressed === true, requireTouchId: confirmation === 'touchId' },
-				]),
-				tool.tier === 'read' ? 15_000 : 180_000,
-			);
-			if (!result || result.ok !== true) {
-				return error(result?.error ?? 'Para Code did not answer in time.');
-			}
-			return { content: [{ type: 'text', text: JSON.stringify(result.data, null, 2) }] };
+			return await run(window);
 		} catch (err) {
-			this.logService.warn(`[ParadisBuiltinCaller] ${request.name} failed`, err);
-			return error('Para Code could not reach the window.');
+			this.logService.warn(`[ParadisBuiltinCaller] ${name} failed`, err);
+			return builtinError('Para Code could not reach the window.');
 		} finally {
 			this._builtinCallsInFlight--;
 		}
+	}
+
+	/** 呼んできた窓の IDE のチャネルへ、組み込みの呼び元として 1 回送る（窓の runForClient）。 */
+	private async _callBuiltinWindow(ctx: string, window: IParadisCliClientWindow, caller: IParadisBuiltinCaller, windowRequest: object, tier: ParadisBuiltinCallerTier, options: object, timeoutMs: number, signal: AbortSignal): Promise<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }> {
+		if (signal.aborted) {
+			return { ok: false, error: 'The request was cancelled because the voice window was closed.' };
+		}
+		// 取り消しは窓まで届ける（Touch ID を待っている窓が、指が触れた後に書かないように）
+		const cancellation = new CancellationTokenSource();
+		const onAbort = () => cancellation.cancel();
+		signal.addEventListener('abort', onAbort);
+		try {
+			return await this._callBuiltinWindowOnce(ctx, window, caller, windowRequest, tier, options, timeoutMs, cancellation);
+		} finally {
+			signal.removeEventListener('abort', onAbort);
+			cancellation.dispose();
+		}
+	}
+
+	private async _callBuiltinWindowOnce(ctx: string, window: IParadisCliClientWindow, caller: IParadisBuiltinCaller, windowRequest: object, tier: ParadisBuiltinCallerTier, options: object, timeoutMs: number, cancellation: CancellationTokenSource): Promise<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }> {
+		const result = await raceTimeout(
+			this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === ctx).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [
+				`${PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX}${caller.id}`, windowRequest, window.id,
+				// 窓の段の比べ直しは外の接続先の 3 段で行う（削除は窓が必ず確認を出すので act で足りる）
+				tier === 'read' ? 'read' : tier === 'delegate' || tier === 'human' ? 'delegate' : 'act',
+				caller.label,
+				options,
+			], cancellation.token),
+			timeoutMs,
+		);
+		return result ?? { ok: false, error: 'Para Code did not answer in time.' };
+	}
+
+	/** その窓・呼び元の今の取り消しの印。 */
+	private _builtinAbortSignal(ctx: string, callerId: string): AbortSignal {
+		const key = paradisBuiltinCallKey(ctx, callerId);
+		let controller = this._builtinAborts.get(key);
+		if (!controller) {
+			controller = new AbortController();
+			this._builtinAborts.set(key, controller);
+		}
+		return controller.signal;
+	}
+
+	/** その窓の組み込みの呼び元（省くとすべて）の要求を取り消す。 */
+	private _cancelBuiltinCalls(ctx: string, callerId: string | undefined): void {
+		for (const [key, controller] of [...this._builtinAborts]) {
+			const [keyCtx, keyCaller] = key.split('\u0000');
+			if (keyCtx === ctx && (callerId === undefined || keyCaller === callerId)) {
+				controller.abort();
+				this._builtinAborts.delete(key);
+			}
+		}
+	}
+
+	/** 送り先の状態の確かめに使う、hook の状態（MCP の呼び出しと同じもの）。 */
+	private _paneHookState(): Pick<IParadisMcpToolCallContext, 'getPaneAgentStatus' | 'getUnconfirmedRelease' | 'hasAgentHookHistory'> {
+		return {
+			getPaneAgentStatus: (paneToken: string): IParadisMcpPaneAgentStatus | undefined => {
+				const entry = this._paneStatuses.get(paneToken);
+				const unconfirmedRelease = this._unconfirmedReleaseOf(paneToken);
+				return entry ? { status: entry.status, changedAt: entry.changedAt, ...(unconfirmedRelease !== undefined ? { unconfirmedRelease } : {}) } : undefined;
+			},
+			// 状態の項目は既読（acknowledgePaneStatus）や idle で消えるので、印は状態とは別に引けるようにする
+			getUnconfirmedRelease: (paneToken: string) => this._unconfirmedReleaseOf(paneToken),
+			hasAgentHookHistory: (paneToken: string): boolean => this._hookReportedTokens.has(paneToken),
+		};
 	}
 
 	/** そのワークスペースの窓（ペアリングのチャネルに答える窓だけ）。無ければ undefined。 */

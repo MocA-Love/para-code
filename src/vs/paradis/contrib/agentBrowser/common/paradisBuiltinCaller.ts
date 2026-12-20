@@ -6,6 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { paradisTerminalSendTier } from '../../../common/paradisToolTiers.js';
+
 // Para Code の中の組み込みの呼び元（ペインでない呼び元。今は音声エージェント）が、外の CLI と同じ経路
 // （shared process の許可リスト → 窓の IDE のチャネルの runForClient）で道具を呼ぶための取り決め。
 //
@@ -23,6 +25,15 @@ export const enum ParadisBuiltinCallerMethod {
 	CallTool = 'callTool',
 	/** その呼び元に開いている道具の一覧（MCP の tools/list の形）。引数は呼び元の ID。 */
 	ListTools = 'listTools',
+	/**
+	 * その呼び元の、この窓からの待っている・走っている要求をすべて取り消す（声の窓を閉じたとき）。引数は呼び元の ID。
+	 * 順番を待つ書き込みは捨て、窓が Touch ID を待っている書き込み・起動は、指が触れても行わない。
+	 */
+	Cancel = 'cancel',
+	/**
+	 * 新しい会話を始める（声の窓を開いた）。`cancel` の後は、これを呼ぶまでその窓からの `callTool` を断る。引数は呼び元の ID。
+	 */
+	Open = 'open',
 }
 
 /** 段（外の CLI の設計の T1〜T3 と、取り返せない操作）。 */
@@ -83,4 +94,17 @@ export function paradisBuiltinCallerConfirmation(tier: ParadisBuiltinCallerTier,
 		case 'delete':
 			return 'screen';
 	}
+}
+
+/**
+ * ターミナルへ書く道具の段。送り先が素のシェルで Enter を押す（コマンドの実行になる）ものは `human`、それ以外は `act`
+ * （段の表 paradisToolTiers.ts の paradisTerminalSendTier と同じ判定）。
+ */
+export function paradisBuiltinCallerWriteTier(name: string, target: { readonly agent: boolean; readonly pressesEnter: boolean }): ParadisBuiltinCallerTier {
+	return paradisTerminalSendTier(name, target) === 'human' ? 'human' : 'act';
+}
+
+/** 人の印が要るのに無い要求を断る文（呼び元の LLM 向けの英語）。 */
+export function paradisBuiltinCallerNeedsHumanMessage(name: string): string {
+	return `${name} needs the user to confirm it (hold the talk key and say allow, or press the button).`;
 }
