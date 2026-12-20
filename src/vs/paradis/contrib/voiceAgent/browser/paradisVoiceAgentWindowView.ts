@@ -80,6 +80,10 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 			return { text: localize('paradis.voiceAgent.window.liveNotYetVoice', "Gemini Live の作りはまだ使えません。今は設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: true };
 		case 'noVoiceKey':
 			return { text: localize('paradis.voiceAgent.window.noVoiceKey', "ElevenLabs の API キーがありません。声の聞き取りと読み上げに使います。設定の「音声エージェント」で入れてください。"), danger: false, openSettings: true };
+		case 'wakeEngine':
+			return { text: localize('paradis.voiceAgent.window.wakeEngine', "ウェイクワードの部品を読めませんでした。Para Code を入れ直してください。今はウェイクワードを使わずに話しかけられます。"), danger: true, openSettings: false };
+		case 'wakeModels':
+			return { text: localize('paradis.voiceAgent.window.wakeModels', "ウェイクワードのモデルを読めませんでした。設定の「音声エージェント」で、モデルを落とし直してください。"), danger: true, openSettings: true };
 		case 'noVoice':
 			return { text: localize('paradis.voiceAgent.window.noVoice', "読み上げの声が決まっていません。設定の「通知」の音声報告で ElevenLabs の声を選んでください。"), danger: false, openSettings: true };
 		case 'voice':
@@ -115,6 +119,8 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 	private readonly micButton: ParadisButton;
 	private readonly talkButton: ParadisButton;
 	private readonly stopButton: ParadisButton;
+	private readonly enrollButton: ParadisButton;
+	private readonly enrollDoneButton: ParadisButton;
 	private readonly bannerStore = this._register(new DisposableStore());
 	/** 記録の中のボタン（描き直すたびに捨てる）。 */
 	private readonly logStore = this._register(new DisposableStore());
@@ -164,6 +170,13 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this.stopButton = this._register(new ParadisButton(bar, { kind: 'icon', small: true, icon: Codicon.debugStop, ariaLabel: localize('paradis.voiceAgent.window.stopSpeaking', "読み上げを止める (Esc)") }));
 		this.stopButton.element.classList.add('paradis-voice-agent-stop');
 		this._register(this.stopButton.onDidClick(() => void this.voice.stopSpeaking()));
+		// 声の登録（ウェイクワードを使う声の会話の間だけ出す）
+		this.enrollButton = this._register(new ParadisButton(bar, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.enroll', "声を登録") }));
+		this.enrollButton.element.classList.add('paradis-voice-agent-enroll');
+		this._register(this.enrollButton.onDidClick(() => void (this.voice.enrollSeconds === undefined ? this.voice.startEnroll() : this.voice.cancelEnroll())));
+		this.enrollDoneButton = this._register(new ParadisButton(bar, { kind: 'primary', small: true, label: localize('paradis.voiceAgent.window.enrollDone', "登録する") }));
+		this.enrollDoneButton.element.classList.add('paradis-voice-agent-enroll');
+		this._register(this.enrollDoneButton.onDidClick(() => void this.voice.finishEnroll()));
 		this.input = this._register(new ParadisInputField(bar, {
 			ariaLabel: localize('paradis.voiceAgent.window.inputAria', "音声エージェントに話しかける"),
 			placeholder: localize('paradis.voiceAgent.window.placeholderText', "文字で話しかける"),
@@ -222,6 +235,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			return;
 		}
 		this.input.value = '';
+		void this.voice.wakeIfStandby();
 		// 操作の確かめを待っている間は、文字の「はい」「いいえ」も答えとして受ける
 		if (this.conversation.approval) {
 			const answer = paradisVoiceAgentConfirmAnswer(text);
@@ -285,6 +299,13 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		}
 		if (state === 'starting') {
 			return localize('paradis.voiceAgent.window.starting', "マイクを準備中");
+		}
+		const enrollSeconds = this.voice.enrollSeconds;
+		if (enrollSeconds !== undefined) {
+			return localize('paradis.voiceAgent.window.enrolling', "声を登録中（{0} / 6 秒）。ふだんの声で話してください", enrollSeconds.toFixed(1));
+		}
+		if (state === 'standby') {
+			return localize('paradis.voiceAgent.window.standby', "ウェイクワードで起きます（音は手元で聞いています）");
 		}
 		if (state === 'listening') {
 			return this.voice.pushToTalk && !this.voice.talking
@@ -376,6 +397,10 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this.talkButton.element.classList.toggle('active', talkable && this.voice.talking);
 		this.talkButton.element.setAttribute('aria-pressed', String(this.voice.talking));
 		this.stopButton.element.classList.toggle('hidden', voiceState !== 'speaking');
+		const enrolling = this.voice.enrollSeconds !== undefined;
+		this.enrollButton.element.classList.toggle('hidden', !this.voice.usesWakeWord || voiceState === 'off' || voiceState === 'starting');
+		this.enrollButton.label = enrolling ? localize('paradis.voiceAgent.window.enrollCancel', "登録をやめる") : localize('paradis.voiceAgent.window.enroll', "声を登録");
+		this.enrollDoneButton.element.classList.toggle('hidden', !enrolling);
 		this.micButton.element.classList.toggle('active', on);
 		this.micButton.element.setAttribute('aria-pressed', String(on));
 		this.micButton.element.setAttribute('aria-label', on ? localize('paradis.voiceAgent.window.micStop', "声の会話を止める") : localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）"));

@@ -12,6 +12,8 @@
 import type { Event } from '../../../../base/common/event.js';
 import type { ParadisVoiceAgentBargeReason, ParadisVoiceAgentDropReason } from './paradisVoiceAgentTurnTaking.js';
 import type { ParadisVoiceIoErrorCode } from './paradisVoiceIo.js';
+import type { ParadisVoiceAgentSpeakerVerdict } from './paradisVoiceAgentConfirm.js';
+import type { IParadisVoiceAgentVoiceprint, ParadisVoiceAgentWakePhrase } from './paradisVoiceAgentWake.js';
 
 export const PARADIS_VOICE_AGENT_SESSION_CHANNEL = 'paradisVoiceAgentSession';
 /** 声の会話の utility process の入口。 */
@@ -30,10 +32,22 @@ export interface IParadisVoiceAgentSessionStart {
 	readonly language: string;
 	/** 押して話す。true なら setTalking(true) の間だけマイクを送る */
 	readonly pushToTalk: boolean;
+	/** ウェイクワードで起きる。あれば待ち受けから始め、聞き取りへは起きてから送る */
+	readonly wake?: {
+		readonly phrase: ParadisVoiceAgentWakePhrase;
+		/** 落としたモデルの置き場 */
+		readonly modelDir: string;
+		/** 登録した声（あれば、反応した声と確かめの「はい」を比べる） */
+		readonly voiceprint?: IParadisVoiceAgentVoiceprint;
+	};
 }
 
 export type IParadisVoiceAgentSessionEvent =
-	| { readonly type: 'state'; readonly state: 'starting' | 'listening' | 'stopped'; readonly voiceProcessing?: boolean }
+	| { readonly type: 'state'; readonly state: 'starting' | 'listening' | 'standby' | 'stopped'; readonly voiceProcessing?: boolean }
+	/** ウェイクワードに反応した。woke でなければ、登録した声と違ったので起きなかった */
+	| { readonly type: 'wake'; readonly woke: boolean; readonly similarity?: number }
+	/** 声の登録の途中 */
+	| { readonly type: 'enroll'; readonly state: 'collecting'; readonly segments: number; readonly seconds: number }
 	| { readonly type: 'interim'; readonly text: string }
 	| { readonly type: 'interimCleared' }
 	/** 自分の読み上げの回り込みを捨てた（数だけ） */
@@ -47,7 +61,8 @@ export type IParadisVoiceAgentSessionEvent =
 	| { readonly type: 'speaking'; readonly speaking: boolean }
 	| { readonly type: 'usage'; readonly listenSeconds: number; readonly speechChars: number }
 	| { readonly type: 'failed'; readonly where: 'mic'; readonly code: ParadisVoiceIoErrorCode; readonly detail: string }
-	| { readonly type: 'failed'; readonly where: 'listen' | 'speech'; readonly code: ParadisVoiceAgentServiceFailure; readonly detail: string };
+	| { readonly type: 'failed'; readonly where: 'listen' | 'speech'; readonly code: ParadisVoiceAgentServiceFailure; readonly detail: string }
+	| { readonly type: 'failed'; readonly where: 'wake'; readonly code: 'modelMissing' | 'engineMissing'; readonly detail: string };
 
 export interface IParadisVoiceAgentSession {
 	readonly onDidChange: Event<IParadisVoiceAgentSessionEvent>;
@@ -64,4 +79,13 @@ export interface IParadisVoiceAgentSession {
 	setTalking(talking: boolean): Promise<void>;
 	/** 終える（マイクを閉じ、接続を切る）。 */
 	stop(): Promise<void>;
+	/** 操作の確かめの答えを待っている間は、待ち受けに戻らない。 */
+	holdAwake(hold: boolean): Promise<void>;
+	/** 待ち受けから起こす（文字で話しかけた・見張りの知らせ）。 */
+	wake(): Promise<void>;
+	/** 直前の発話が登録した声か。 */
+	verifyLastUtterance(): Promise<ParadisVoiceAgentSpeakerVerdict>;
+	startEnroll(): Promise<void>;
+	finishEnroll(): Promise<IParadisVoiceAgentVoiceprint | 'tooShort' | 'notStarted'>;
+	cancelEnroll(forget: boolean): Promise<void>;
 }

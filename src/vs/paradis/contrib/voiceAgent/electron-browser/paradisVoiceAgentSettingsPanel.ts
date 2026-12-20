@@ -24,6 +24,7 @@ import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { createParadisChip, ParadisChipTone } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
@@ -33,6 +34,9 @@ import { ParadisSelect } from '../../../browser/paradisSelect.js';
 import { ParadisSwitch } from '../../../browser/paradisSwitch.js';
 import { IParadisVoiceAgentKeysService, ParadisVoiceAgentKeySaveError } from '../browser/paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentVoiceService } from '../browser/paradisVoiceAgentVoice.js';
+import { IParadisVoiceAgentWakeService } from '../browser/paradisVoiceAgentWake.js';
+import { PARADIS_VOICE_AGENT_WAKE_PHRASE_DEFAULT, PARADIS_VOICE_AGENT_WAKE_PHRASES, PARADIS_VOICE_AGENT_WAKE_WORDS, ParadisVoiceAgentWakePhrase } from '../common/paradisVoiceAgentWake.js';
+import { PARADIS_VOICE_AGENT_WAKE_MODELS_BYTES, paradisVoiceAgentMegabytes } from '../common/paradisVoiceAgentWakeModels.js';
 import { IParadisNotificationsSettingsService } from '../../notifications/browser/paradisNotificationsSettings.js';
 import type { IParadisElevenLabsVoice } from '../../notifications/common/paradisElevenLabs.js';
 import {
@@ -51,6 +55,8 @@ import {
 	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
 	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	PARADIS_VOICE_AGENT_VOICE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_SETTING,
 	paradisVoiceAgentEffort,
 	paradisVoiceAgentListening,
 	paradisVoiceAgentLlmProvider,
@@ -76,6 +82,8 @@ const WATCHED_SETTINGS = [
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_VOICE_SETTING,
 	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING,
 	PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING,
 	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING,
@@ -83,6 +91,8 @@ const WATCHED_SETTINGS = [
 
 const STR_GROUP_LISTENING = localize('paradis.voiceAgent.settings.groupListening', "聞き取り");
 const STR_GROUP_LLM = localize('paradis.voiceAgent.settings.groupLlm', "考える（文字の LLM）");
+/** 「声」の窓を開くコマンド（paradisVoiceAgentWindow.contribution.ts）。 */
+const OPEN_VOICE_WINDOW_COMMAND = 'paradis.voiceAgent.open';
 const STR_GROUP_VOICE = localize('paradis.voiceAgent.settings.groupVoice', "読み上げ");
 const STR_GROUP_KEYS = localize('paradis.voiceAgent.settings.groupKeys', "API キー（キーチェーンに保存し、設定ファイルには書きません）");
 const STR_GROUP_COST = localize('paradis.voiceAgent.settings.groupCost', "費用");
@@ -172,6 +182,8 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		@IParadisVoiceAgentKeysService private readonly keys: IParadisVoiceAgentKeysService,
 		@IParadisVoiceAgentVoiceService private readonly voiceService: IParadisVoiceAgentVoiceService,
 		@IParadisNotificationsSettingsService private readonly notificationsSettings: IParadisNotificationsSettingsService,
+		@IParadisVoiceAgentWakeService private readonly wakeService: IParadisVoiceAgentWakeService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super();
 		this.root = dom.append(section, $('.paradis-voice-agent-settings'));
@@ -195,6 +207,7 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		}));
 		// 通知の音声報告の声を替えたら、「同じ声」の名前を描き直す
 		this._register(this.notificationsSettings.onDidChange(() => this.scheduleRender()));
+		this._register(this.wakeService.onDidChange(() => this.scheduleRender()));
 		this.render();
 		void this.keys.whenLoaded().then(() => this.scheduleRender());
 	}
@@ -244,6 +257,10 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		this.renderListening(listening);
 		this.renderLlm(listening, provider);
 		this.renderVoice();
+		// ウェイクワードは Mac だけ（音を voice-io から受け、モデルを /usr/bin/tar で取り出すため）
+		if (this.voiceService.supported) {
+			this.renderWake();
+		}
 		this.renderKeys(listening, provider);
 		this.renderCost();
 		this.renderShare();
@@ -375,6 +392,83 @@ export class ParadisVoiceAgentSettingsPanel extends Disposable {
 		const select = this.body.add(new ParadisSelect(row, this.contextViewService, this.configurationService, options, current,
 			{ ariaLabel: localize('paradis.voiceAgent.settings.voice', "声"), className: 'psd-select' }));
 		this.body.add(select.onDidChange(value => this.write(PARADIS_VOICE_AGENT_VOICE_SETTING, value || undefined)));
+	}
+
+	/** ウェイクワードと声の登録。オンにするとき、モデルが無ければ大きさを知らせてから落とす。 */
+	private renderWake(): void {
+		this.groupHead(localize('paradis.voiceAgent.settings.groupWake', "ウェイクワード"));
+		const enabled = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_WAKE_SETTING) === true;
+		const models = this.wakeService.models;
+		const { row, main } = this.row(localize('paradis.voiceAgent.settings.wake', "ウェイクワードで起きる"), localize('paradis.voiceAgent.settings.wakeDesc', "「声」の窓でマイクを入れている間、ウェイクワードを聞いてから聞き取りを始めます。待ち受けの間の音は手元（この Mac の中）で聞き、外へは送りません。20 秒だれも話さなければ待ち受けに戻ります。待ち受けの CPU は、静かなときは 1 コアの 0.2%、話し声が続くときは 4.1% でした（Apple M5 Max での実測。マイクの処理の分は含みません。電池は測っていません）。"));
+		const wakeSwitch = this.body.add(new ParadisSwitch(row, { checked: enabled, disabled: models.kind === 'downloading', ariaLabel: localize('paradis.voiceAgent.settings.wake', "ウェイクワードで起きる") }));
+		this.body.add(wakeSwitch.onDidChange(checked => void this.setWake(checked)));
+		const status = models.kind === 'downloading'
+			? localize('paradis.voiceAgent.settings.wakeDownloading', "モデルを落としています（{0} / {1} MB）", paradisVoiceAgentMegabytes(models.receivedBytes), paradisVoiceAgentMegabytes(models.totalBytes))
+			: models.kind === 'failed'
+				? models.reason === 'checksum'
+					? localize('paradis.voiceAgent.settings.wakeChecksum', "落としたモデルの中身が、決めてある値と合いませんでした。使わずに消しました。")
+					: localize('paradis.voiceAgent.settings.wakeFailed', "モデルを落とせませんでした。ネットワークを確かめて、もう一度オンにしてください。")
+				: enabled && models.kind === 'missing'
+					? localize('paradis.voiceAgent.settings.wakeMissing', "モデルがありません。一度オフにしてからオンにすると落とします。")
+					: undefined;
+		if (status) {
+			const line = dom.append(main, $('.psd-row-warning'));
+			line.classList.toggle('paradis-voice-agent-danger', models.kind === 'failed');
+			dom.append(line, $('span')).textContent = status;
+		}
+
+		const phrase = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING);
+		const phraseRow = this.row(localize('paradis.voiceAgent.settings.wakePhrase', "ウェイクワード"), localize('paradis.voiceAgent.settings.wakePhraseDesc', "合成音声で試したところ、「ねえパラ」は 12 回中 10 回反応し、似た言葉 55 回では一度も反応しませんでした（「ヘイ、パラ」は「へえパラソル」に反応することがあります）。"), { dimmed: !enabled });
+		const phraseSelect = this.body.add(new ParadisSelect(phraseRow.row, this.contextViewService, this.configurationService,
+			PARADIS_VOICE_AGENT_WAKE_PHRASES.map(value => ({ value, label: PARADIS_VOICE_AGENT_WAKE_WORDS[value].label })),
+			PARADIS_VOICE_AGENT_WAKE_PHRASES.includes(phrase as ParadisVoiceAgentWakePhrase) ? phrase as string : PARADIS_VOICE_AGENT_WAKE_PHRASE_DEFAULT,
+			{ ariaLabel: localize('paradis.voiceAgent.settings.wakePhrase', "ウェイクワード"), className: 'psd-select' }));
+		phraseSelect.enabled = enabled;
+		this.body.add(phraseSelect.onDidChange(value => this.write(PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING, value)));
+
+		const enrolled = this.wakeService.enrolled;
+		const voiceRow = this.row(localize('paradis.voiceAgent.settings.voiceprint', "登録した声"), enrolled
+			? localize('paradis.voiceAgent.settings.voiceprintOn', "登録してあります。この声のときだけウェイクワードで起き、操作の確かめの「はい」もこの声か確かめます。声そのものは残さず、声の特徴の数値だけをキーチェーンに置いています。")
+			: localize('paradis.voiceAgent.settings.voiceprintOff', "登録していません。「声」の窓でマイクを入れ、「声を登録」から 6 秒ほど話すと登録できます（ウェイクワードがオンのとき）。"), { dimmed: !enabled && !enrolled });
+		if (enrolled) {
+			const forget = this.body.add(new ParadisButton(voiceRow.row, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.settings.voiceprintForget', "消す") }));
+			this.body.add(forget.onDidClick(() => void this.wakeService.forgetVoiceprint()));
+		} else {
+			const open = this.body.add(new ParadisButton(voiceRow.row, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.settings.voiceprintOpen', "「声」の窓を開く") }));
+			open.enabled = enabled;
+			this.body.add(open.onDidClick(() => void this.commandService.executeCommand(OPEN_VOICE_WINDOW_COMMAND)));
+		}
+		if (models.kind === 'ready' && !enabled) {
+			const removeRow = this.row(localize('paradis.voiceAgent.settings.wakeRemove', "落としたモデル"), localize('paradis.voiceAgent.settings.wakeRemoveDesc', "ウェイクワードを使わないなら、消して約 {0} MB を空けられます。", paradisVoiceAgentMegabytes(PARADIS_VOICE_AGENT_WAKE_MODELS_BYTES)));
+			const remove = this.body.add(new ParadisButton(removeRow.row, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.settings.wakeRemoveButton', "消す") }));
+			this.body.add(remove.onDidClick(() => void this.wakeService.removeModels()));
+		}
+	}
+
+	/** ウェイクワードを入れる・切る。モデルが無ければ、落とす量を知らせて確かめてから落とす。 */
+	private async setWake(enabled: boolean): Promise<void> {
+		if (!enabled) {
+			this.write(PARADIS_VOICE_AGENT_WAKE_SETTING, false);
+			return;
+		}
+		const models = await this.wakeService.refresh();
+		if (models.kind !== 'ready') {
+			const { confirmed } = await this.paradisDialogService.confirm({
+				message: localize('paradis.voiceAgent.settings.wakeDownloadMessage', "ウェイクワードのモデルを落としますか？"),
+				detail: this.wakeService.downloadBytes > PARADIS_VOICE_AGENT_WAKE_MODELS_BYTES
+					? localize('paradis.voiceAgent.settings.wakeDownloadDetail', "約 {0} MB を落とし、使う約 {1} MB だけを残します（日本語の書き起こしのモデルは、まとめた形でしか公開されていないため）。落としたファイルは、決めてある sha256 と合うときだけ使います。", paradisVoiceAgentMegabytes(this.wakeService.downloadBytes), paradisVoiceAgentMegabytes(PARADIS_VOICE_AGENT_WAKE_MODELS_BYTES))
+					: localize('paradis.voiceAgent.settings.wakeDownloadDetailFiles', "約 {0} MB を落とします（日本語の書き起こしのモデルは Para Code の配布の置き場から、声の比較と声の区間のモデルは sherpa-onnx の公開の場所から）。落としたファイルは、決めてある sha256 と合うときだけ使います。", paradisVoiceAgentMegabytes(this.wakeService.downloadBytes)),
+				primaryButton: localize('paradis.voiceAgent.settings.wakeDownloadButton', "落とす"),
+			});
+			if (!confirmed || this._store.isDisposed) {
+				this.scheduleRender();
+				return;
+			}
+			this.write(PARADIS_VOICE_AGENT_WAKE_SETTING, true);
+			await this.wakeService.download();
+			return;
+		}
+		this.write(PARADIS_VOICE_AGENT_WAKE_SETTING, true);
 	}
 
 	private renderKeys(listening: ParadisVoiceAgentListening, provider: ParadisVoiceAgentLlmProvider): void {

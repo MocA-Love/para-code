@@ -20,20 +20,62 @@ import { ParadisScribeLive } from './paradisVoiceAgentScribe.js';
 import { ParadisElevenLabsSpeech } from './paradisVoiceAgentSpeech.js';
 import { ParadisVoiceIo } from './paradisVoiceIo.js';
 import { IParadisVoiceSocketFactory } from './paradisVoiceSocket.js';
+import { IParadisWakeSegment, paradisLoadSherpa, PARADIS_VOICE_AGENT_SPEAKER_MODEL, ParadisVoiceAgentWakeListener } from './paradisVoiceAgentWakeListener.js';
+import {
+	IParadisVoiceAgentVoiceprint,
+	paradisVoiceAgentMatchWake,
+	paradisVoiceAgentWakeRest,
+	paradisVoiceAgentSameSpeaker,
+	paradisVoiceAgentVoiceprint,
+} from '../common/paradisVoiceAgentWake.js';
+import type { ParadisVoiceAgentSpeakerVerdict } from '../common/paradisVoiceAgentConfirm.js';
 
 /** 料金の目安を窓へ知らせる間隔の下限。 */
 const USAGE_INTERVAL_MS = 1000;
+/** ウェイクワードで起きた後、この間だれも話さず読み上げも考え中もなければ待ち受けに戻る（試作と同じ 20 秒）。 */
+export const PARADIS_VOICE_AGENT_WAKE_IDLE_MS = 20_000;
+
+/** 待ち受けの部品（テストで差し替える）。 */
+export interface IParadisWakeListenerLike {
+	accept(pcm: Uint8Array): IParadisWakeSegment[];
+	speaking(): boolean;
+	transcribe(samples: Float32Array): string;
+	embed(samples: Float32Array): Float32Array | undefined;
+	readonly lastSegment: IParadisWakeSegment | undefined;
+}
 
 export interface IParadisVoiceAgentSessionHost {
 	readonly helper: IParadisSpeechEngineHost;
 	readonly socketFactory: IParadisVoiceSocketFactory;
 	readonly now?: () => number;
+	/** 待ち受けの部品を作る（モデルの置き場から）。無ければ sherpa-onnx で作る。 */
+	readonly createWakeListener?: (modelDir: string) => Promise<IParadisWakeListenerLike>;
+}
+
+/** sherpa-onnx の部品（native）を読めなかった。 */
+class ParadisWakeEngineError extends Error { }
+
+/** ウェイクワードを使うときの状態。 */
+interface IParadisWakeState {
+	readonly phrase: NonNullable<IParadisVoiceAgentSessionStart['wake']>['phrase'];
+	readonly listener: IParadisWakeListenerLike;
+	voiceprint: IParadisVoiceAgentVoiceprint | undefined;
+	standby: boolean;
+	lastActivityAt: number;
+	enroll: { readonly embeddings: Float32Array[]; seconds: number } | undefined;
 }
 
 class ParadisVoiceAgentRun extends Disposable {
 	readonly turns = new ParadisVoiceAgentTurnTaking();
 	readonly io: ParadisVoiceIo;
-	readonly scribe: ParadisScribeLive;
+	/** 聞き取りの接続。ウェイクワードの待ち受けの間は切っておく（音を外へ送らない）。 */
+	readonly scribeStore = this._register(new MutableDisposable<DisposableStore>());
+	private scribeLive: ParadisScribeLive | undefined;
+	/** これまでの接続で送った音の長さ（秒）。 */
+	listenedSeconds = 0;
+	wake: IParadisWakeState | undefined;
+	/** 操作の確かめの答えを待っている（待ち受けに戻さない）。 */
+	holdAwake = false;
 	/** 今の返事の読み上げ（と、その知らせの受け口）。止めると捨てる */
 	readonly speechStore = this._register(new MutableDisposable<DisposableStore>());
 	speech: ParadisElevenLabsSpeech | undefined;
@@ -54,7 +96,20 @@ class ParadisVoiceAgentRun extends Disposable {
 		super();
 		this.rate = options.rate;
 		this.io = this._register(new ParadisVoiceIo(host.helper));
-		this.scribe = this._register(new ParadisScribeLive(host.socketFactory));
+	}
+
+	get scribe(): ParadisScribeLive | undefined {
+		return this.scribeLive;
+	}
+
+	/** 聞き取りの接続を入れ替える（知らせの受け口も一緒に捨てる）。 */
+	setScribe(store: DisposableStore | undefined, scribe: ParadisScribeLive | undefined): void {
+		this.scribeLive = scribe;
+		this.scribeStore.value = store;
+	}
+
+	get listenSeconds(): number {
+		return this.listenedSeconds + (this.scribe?.sentSeconds ?? 0);
 	}
 
 	add<T extends IDisposable>(disposable: T): T {
@@ -91,7 +146,8 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			}
 			switch (event.type) {
 				case 'ready':
-					this.fire({ type: 'state', state: 'listening', voiceProcessing: event.voiceProcessing });
+					// ウェイクワードを使うなら、マイクが入っても待ち受けから始める
+					this.fire({ type: 'state', state: run.wake?.standby ? 'standby' : 'listening', voiceProcessing: event.voiceProcessing });
 					return;
 				case 'mic':
 					this.onMic(run, event.pcm);
@@ -116,8 +172,47 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 					return;
 			}
 		}));
-		run.add(run.scribe.onDidReceiveEvent(event => {
+		if (options.wake) {
+			try {
+				const listener = await (this.host.createWakeListener ?? (async (modelDir: string) => {
+					let sherpa;
+					try {
+						sherpa = await paradisLoadSherpa();
+					} catch (error) {
+						// 部品（native）が読めない。モデルを落とし直しても直らない
+						throw new ParadisWakeEngineError(error instanceof Error ? error.message : String(error));
+					}
+					return new ParadisVoiceAgentWakeListener(sherpa, modelDir);
+				}))(options.wake.modelDir);
+				run.wake = { phrase: options.wake.phrase, listener, voiceprint: options.wake.voiceprint, standby: true, lastActivityAt: this.now(), enroll: undefined };
+			} catch (error) {
+				this.fire({ type: 'failed', where: 'wake', code: error instanceof ParadisWakeEngineError ? 'engineMissing' : 'modelMissing', detail: error instanceof Error ? error.message : String(error) });
+				this.end(run);
+				return;
+			}
 			if (this.run.value !== run) {
+				return;
+			}
+			run.add(this.interval(() => this.checkIdle(run), 1000));
+		} else {
+			this.connectScribe(run);
+		}
+		await run.io.start(options.rate);
+		if (this.run.value === run && options.pushToTalk) {
+			run.io.setMuted(true);
+		}
+	}
+
+	/** 聞き取りをつなぐ（起きたとき・ウェイクワードを使わないときは始めに）。 */
+	private connectScribe(run: ParadisVoiceAgentRun): void {
+		if (run.scribe) {
+			return;
+		}
+		const store = new DisposableStore();
+		const scribe = store.add(new ParadisScribeLive(this.host.socketFactory));
+		run.setScribe(store, scribe);
+		store.add(scribe.onDidReceiveEvent(event => {
+			if (this.run.value !== run || run.scribe !== scribe) {
 				return;
 			}
 			const now = this.now();
@@ -140,10 +235,112 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 					return;
 			}
 		}));
-		run.scribe.connect(options.elevenLabsKey, options.language);
-		await run.io.start(options.rate);
-		if (this.run.value === run && options.pushToTalk) {
-			run.io.setMuted(true);
+		scribe.connect(run.options.elevenLabsKey, run.options.language);
+	}
+
+	/** 待ち受けに戻る（聞き取りの接続を切る）。 */
+	private enterStandby(run: ParadisVoiceAgentRun): void {
+		if (!run.wake || run.wake.standby) {
+			return;
+		}
+		run.wake.standby = true;
+		const scribe = run.scribe;
+		if (scribe) {
+			run.listenedSeconds += scribe.sentSeconds;
+			run.setScribe(undefined, undefined);
+		}
+		this.fire({ type: 'state', state: 'standby' });
+	}
+
+	/** 起きる（ウェイクワード・文字で話しかけた・見張りの知らせ）。 */
+	private wakeUp(run: ParadisVoiceAgentRun): void {
+		if (!run.wake?.standby) {
+			return;
+		}
+		run.wake.standby = false;
+		run.wake.lastActivityAt = this.now();
+		this.connectScribe(run);
+		this.fire({ type: 'state', state: 'listening' });
+	}
+
+	private checkIdle(run: ParadisVoiceAgentRun): void {
+		const wake = run.wake;
+		const now = this.now();
+		if (!wake || wake.standby || wake.enroll || this.run.value !== run) {
+			return;
+		}
+		if (run.turns.speaking(now) || run.turns.isThinking || run.holdAwake) {
+			wake.lastActivityAt = now;
+			return;
+		}
+		if (now - wake.lastActivityAt > PARADIS_VOICE_AGENT_WAKE_IDLE_MS) {
+			this.enterStandby(run);
+		}
+	}
+
+	/** 操作の確かめの答えを待っている間は、待ち受けに戻らない。 */
+	async holdAwake(hold: boolean): Promise<void> {
+		const run = this.run.value;
+		if (run) {
+			run.holdAwake = hold;
+			if (run.wake) {
+				run.wake.lastActivityAt = this.now();
+			}
+		}
+	}
+
+	/** 窓から起こす（文字で話しかけたとき）。 */
+	async wake(): Promise<void> {
+		const run = this.run.value;
+		if (run) {
+			this.wakeUp(run);
+		}
+	}
+
+	/** 直前の発話が登録した声か（確かめの「はい」に使う）。声を登録していなければ unavailable。 */
+	async verifyLastUtterance(): Promise<ParadisVoiceAgentSpeakerVerdict> {
+		const wake = this.run.value?.wake;
+		const segment = wake?.listener.lastSegment;
+		if (!wake?.voiceprint || !segment) {
+			return 'unavailable';
+		}
+		const embedding = wake.listener.embed(segment.joined);
+		return embedding ? (paradisVoiceAgentSameSpeaker(wake.voiceprint, embedding).same ? 'match' : 'mismatch') : 'unavailable';
+	}
+
+	/** 声の登録を始める（この間の声の区間の埋め込みを集める。音は残さない）。 */
+	async startEnroll(): Promise<void> {
+		const run = this.run.value;
+		if (run?.wake) {
+			run.wake.enroll = { embeddings: [], seconds: 0 };
+			this.fire({ type: 'enroll', state: 'collecting', segments: 0, seconds: 0 });
+		}
+	}
+
+	/** 声の登録を終える。足りなければ tooShort。登録した声は窓が保存し、この後の比較に使う。 */
+	async finishEnroll(): Promise<IParadisVoiceAgentVoiceprint | 'tooShort' | 'notStarted'> {
+		const wake = this.run.value?.wake;
+		const enroll = wake?.enroll;
+		if (!wake || !enroll) {
+			return 'notStarted';
+		}
+		wake.enroll = undefined;
+		const voiceprint = paradisVoiceAgentVoiceprint(enroll.embeddings, enroll.seconds, PARADIS_VOICE_AGENT_SPEAKER_MODEL, new Date(this.now()));
+		if (!voiceprint) {
+			return 'tooShort';
+		}
+		wake.voiceprint = voiceprint;
+		return voiceprint;
+	}
+
+	/** 声の登録をやめる・登録した声を外す。 */
+	async cancelEnroll(forget: boolean): Promise<void> {
+		const wake = this.run.value?.wake;
+		if (wake) {
+			wake.enroll = undefined;
+			if (forget) {
+				wake.voiceprint = undefined;
+			}
 		}
 	}
 
@@ -231,7 +428,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		if (run === undefined) {
 			return;
 		}
-		run.scribe.close();
+		run.scribe?.close();
 		await run.io.close();
 		if (this.run.value === run) {
 			this.end(run);
@@ -243,12 +440,66 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			// 補助プログラムが mute を読むまでの間に届いた分も送らない
 			return;
 		}
-		run.scribe.sendAudio(pcm);
+		if (run.wake && !this.onWakeAudio(run, run.wake, pcm)) {
+			return;
+		}
+		run.scribe?.sendAudio(pcm);
 		const action = run.turns.micChunk(paradisPcmRms(pcm), paradisPcmDurationMs(pcm, PARADIS_VOICE_IO_MIC_SAMPLE_RATE), this.now());
 		if (action) {
 			this.apply(run, [action]);
 		}
 		this.reportUsage(run, false);
+	}
+
+	/** 待ち受けの部品へ音を渡す。聞き取りへも送るなら true（起きていて、声の登録中でない）。 */
+	private onWakeAudio(run: ParadisVoiceAgentRun, wake: IParadisWakeState, pcm: Uint8Array): boolean {
+		const segments = wake.listener.accept(pcm);
+		if (wake.listener.speaking()) {
+			wake.lastActivityAt = this.now();
+		}
+		if (wake.enroll) {
+			const enroll = wake.enroll;
+			for (const segment of segments) {
+				const embedding = wake.listener.embed(segment.samples);
+				if (embedding) {
+					enroll.embeddings.push(embedding);
+					enroll.seconds += segment.samples.length / PARADIS_VOICE_IO_MIC_SAMPLE_RATE;
+				}
+			}
+			if (segments.length) {
+				this.fire({ type: 'enroll', state: 'collecting', segments: enroll.embeddings.length, seconds: Math.round(enroll.seconds * 10) / 10 });
+			}
+			return false;
+		}
+		if (!wake.standby) {
+			return true;
+		}
+		for (const segment of segments) {
+			const heard = wake.listener.transcribe(segment.joined);
+			if (!paradisVoiceAgentMatchWake(heard, wake.phrase)) {
+				continue;
+			}
+			// 声を登録していれば、反応した区間が登録した声か比べる（別の人の声では起きない）
+			if (wake.voiceprint) {
+				const embedding = wake.listener.embed(segment.joined);
+				const verdict = embedding ? paradisVoiceAgentSameSpeaker(wake.voiceprint, embedding) : { same: false, score: 0 };
+				if (!verdict.same) {
+					this.fire({ type: 'wake', woke: false, similarity: verdict.score });
+					continue;
+				}
+				this.fire({ type: 'wake', woke: true, similarity: verdict.score });
+			} else {
+				this.fire({ type: 'wake', woke: true });
+			}
+			this.wakeUp(run);
+			// 「ねえパラ、ビルドは終わった？」のように続けて話した分があれば、それを最初の発話として渡す（試作と同じ）
+			const rest = paradisVoiceAgentWakeRest(heard, wake.phrase);
+			if (rest !== undefined) {
+				this.apply(run, run.turns.committed(heard, this.now()));
+			}
+			break;
+		}
+		return false;
 	}
 
 	private apply(run: ParadisVoiceAgentRun, actions: readonly ParadisVoiceAgentTurnAction[]): void {
@@ -320,7 +571,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			return;
 		}
 		run.lastUsageAt = now;
-		this.fire({ type: 'usage', listenSeconds: run.scribe.sentSeconds, speechChars: run.speechChars });
+		this.fire({ type: 'usage', listenSeconds: run.listenSeconds, speechChars: run.speechChars });
 	}
 
 	private end(run: ParadisVoiceAgentRun): void {
@@ -333,6 +584,11 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		}
 		this.run.clear();
 		this.fire({ type: 'state', state: 'stopped' });
+	}
+
+	private interval(callback: () => void, ms: number) {
+		const handle = setInterval(callback, ms);
+		return toDisposable(() => clearInterval(handle));
 	}
 
 	private timeout(callback: () => void, ms: number) {

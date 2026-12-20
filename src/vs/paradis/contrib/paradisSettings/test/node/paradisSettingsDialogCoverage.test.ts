@@ -44,6 +44,8 @@ const NOT_IN_DIALOG = new Map<string, string>([
 	['paradis.voiceAgent.playbackRate', 'drawn by the voice agent section while the experiment is on'],
 	['paradis.voiceAgent.voiceId', 'drawn by the voice agent section while the experiment is on'],
 	['paradis.voiceAgent.pushToTalk', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.wakeWord.enabled', 'drawn by the voice agent section while the experiment is on'],
+	['paradis.voiceAgent.wakeWord.phrase', 'drawn by the voice agent section while the experiment is on'],
 	['paradis.voiceAgent.monthlyBudgetUsd', 'drawn by the voice agent section while the experiment is on'],
 	['paradis.voiceAgent.shareScreenText', 'drawn by the voice agent section while the experiment is on'],
 	['paradis.voiceAgent.maskSecretsInScreenText', 'drawn by the voice agent section while the experiment is on'],

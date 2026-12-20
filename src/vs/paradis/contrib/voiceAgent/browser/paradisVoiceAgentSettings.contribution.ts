@@ -14,6 +14,7 @@ import './paradisVoiceAgentKeys.js';
 import { localize } from '../../../../nls.js';
 import { ConfigurationScope, Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
+import { PARADIS_VOICE_AGENT_WAKE_PHRASE_DEFAULT, PARADIS_VOICE_AGENT_WAKE_PHRASES } from '../common/paradisVoiceAgentWake.js';
 import {
 	PARADIS_VOICE_AGENT_ENABLED_SETTING,
 	PARADIS_VOICE_AGENT_LISTENING_DEFAULT,
@@ -33,6 +34,8 @@ import {
 	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
 	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	PARADIS_VOICE_AGENT_VOICE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_SETTING,
 } from '../common/paradisVoiceAgent.js';
 
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
@@ -103,6 +106,21 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			scope: ConfigurationScope.APPLICATION,
 			tags: ['experimental'],
 			markdownDescription: localize('paradis.voiceAgent.pushToTalk', "音声エージェント（試験中）が、「押して話す」ボタンかスペースキーを押している間だけ聞きます。オフなら、マイクのボタンを押してから止めるまで聞き続けます。次に声の会話を始めたときから効きます。"),
+		},
+		[PARADIS_VOICE_AGENT_WAKE_SETTING]: {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['experimental'],
+			markdownDescription: localize('paradis.voiceAgent.wakeWord.enabled', "音声エージェント（試験中）が、ウェイクワードを聞いてから聞き取りを始めます。待ち受けの間は音を手元で聞き、外へは送りません。初めてオンにするとモデルを落とします。"),
+		},
+		[PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING]: {
+			type: 'string',
+			enum: [...PARADIS_VOICE_AGENT_WAKE_PHRASES],
+			default: PARADIS_VOICE_AGENT_WAKE_PHRASE_DEFAULT,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['experimental'],
+			markdownDescription: localize('paradis.voiceAgent.wakeWord.phrase', "音声エージェント（試験中）のウェイクワード。"),
 		},
 		[PARADIS_VOICE_AGENT_MONTHLY_BUDGET_SETTING]: {
 			type: 'number',

@@ -30,6 +30,8 @@ import { checkApiProposalNamesTask, copyCodiconsTask } from './lib/compilation.t
 import { ensureCopilotPlatformPackage, getCopilotExcludeFilter, getCopilotRuntimePrebuildFiles, getCopilotRuntimeVersion, getCopilotTgrepExcludeFilter, getRipgrepExcludeFilter, prepareBuiltInCopilotRipgrepShim, renderCopilotShimLauncher } from './lib/copilot.ts';
 import { getLockedVersion } from './lib/pnpmLock.ts';
 import { ensureOSProxyResolverPlatformPackage, getOSProxyResolverExcludeFilter, getOSProxyResolverPlatformFiles } from './lib/osProxyResolver.ts';
+// PARA-PATCH: the voice agent's wake word (sherpa-onnx-node platform package).
+import { ensureParadisSherpaPlatformPackage, getParadisSherpaExcludeFilter, getParadisSherpaPlatformFiles } from './paradis/voiceAgent/paradisSherpaPackage.ts';
 import { readAgentSdkResults } from './agent-sdk/common.ts';
 import { readDictationRuntimeResults } from './dictation-runtime/common.ts';
 import { promisify } from 'util';
@@ -302,13 +304,17 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 		const copilotRuntimePrebuilds = gulp.src(getCopilotRuntimePrebuildFiles(platform, arch), { base: '.', dot: true, allowEmpty: true });
 		ensureOSProxyResolverPlatformPackage(platform, arch);
 		const osProxyResolverPlatformPackage = gulp.src(getOSProxyResolverPlatformFiles(platform, arch), { base: '.', dot: true, allowEmpty: true });
+		// PARA-PATCH: the voice agent's wake word ships sherpa-onnx's platform package for the target architecture (build/paradis/voiceAgent/paradisSherpaPackage.ts).
+		ensureParadisSherpaPlatformPackage(platform, arch);
+		const paradisSherpaPlatformPackage = gulp.src(getParadisSherpaPlatformFiles(platform, arch), { base: '.', dot: true, allowEmpty: true });
 		// `cleanedDeps` has already dropped dot files; keep those of the platform packages, such as SDK plugin manifests.
-		const deps = merge(cleanedDeps, copilotRuntimePrebuilds, osProxyResolverPlatformPackage)
+		const deps = merge(cleanedDeps, copilotRuntimePrebuilds, osProxyResolverPlatformPackage, paradisSherpaPlatformPackage) // PARA-PATCH: + paradisSherpaPlatformPackage
 			.pipe(filter(getCopilotExcludeFilter(platform, arch), { dot: true }))
 			.pipe(filter(getCopilotTgrepExcludeFilter(platform, arch), { dot: true }))
 			.pipe(filter(getRipgrepExcludeFilter(platform, arch), { dot: true }))
 			.pipe(filter(getFoundryLocalExcludeFilter(), { dot: true }))
 			.pipe(filter(getOSProxyResolverExcludeFilter(platform, arch), { dot: true }))
+			.pipe(filter(getParadisSherpaExcludeFilter(platform, arch), { dot: true })) // PARA-PATCH: drop sherpa-onnx packages of other targets
 			.pipe(jsFilter)
 			.pipe(util.rewriteSourceMappingURL(sourceMappingURLBase))
 			.pipe(jsFilter.restore)
@@ -334,6 +340,8 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 				'**/node-pty/package.json',
 				'**/*.wasm',
 				'**/@vscode/vsce-sign/bin/*',
+				// PARA-PATCH: the voice agent's wake word (sherpa-onnx-node). The addon loads the onnxruntime and sherpa-onnx dylibs next to it, so the whole platform package must stay on disk.
+				'**/sherpa-onnx-darwin-*/**',
 			], [
 				'**/*.mk',
 			], [

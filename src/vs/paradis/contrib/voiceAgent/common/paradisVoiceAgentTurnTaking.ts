@@ -89,6 +89,11 @@ export class ParadisVoiceAgentTurnTaking {
 		return this.speechPending;
 	}
 
+	/** 返事を作っている間か。 */
+	get isThinking(): boolean {
+		return this.thinking;
+	}
+
 	/** 鳴らし終える見込みの時刻。 */
 	get playingUntil(): number {
 		return this.playUntil;

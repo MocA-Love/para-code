@@ -16,11 +16,13 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../../../notifications/browser/paradisNotificationsSettings.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentVoiceService } from '../../browser/paradisVoiceAgentVoice.js';
+import { IParadisVoiceAgentWakeService } from '../../browser/paradisVoiceAgentWake.js';
 import { ParadisVoiceAgentKeyProvider, ParadisVoiceAgentKeyVerdict } from '../../common/paradisVoiceAgent.js';
 import { ParadisVoiceAgentSettingsPanel } from '../../electron-browser/paradisVoiceAgentSettingsPanel.js';
 
@@ -100,10 +102,18 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 		instantiationService.stub(IParadisDialogService, upcastPartial<IParadisDialogService>({ confirm: async () => ({ confirmed: false }) }));
 		instantiationService.stub(IParadisVoiceAgentKeysService, keys);
 		instantiationService.stub(IParadisVoiceAgentVoiceService, upcastPartial<IParadisVoiceAgentVoiceService>({
+			supported: true,
 			listVoices: async () => keys.hasKey('elevenlabs') ? [
 				{ voiceId: 'voice-a', name: 'Aki', description: '日本語 · 女性', category: 'premade', previewUrl: null, japanese: true },
 				{ voiceId: 'voice-b', name: 'Ben', description: '', category: 'premade', previewUrl: null, japanese: false },
 			] : undefined,
+		}));
+		instantiationService.stub(ICommandService, upcastPartial<ICommandService>({ executeCommand: async () => undefined }));
+		instantiationService.stub(IParadisVoiceAgentWakeService, upcastPartial<IParadisVoiceAgentWakeService>({
+			onDidChange: Event.None,
+			models: { kind: 'missing' },
+			enrolled: false,
+			downloadBytes: 466_894_780,
 		}));
 		instantiationService.stub(IParadisNotificationsSettingsService, upcastPartial<IParadisNotificationsSettingsService>({
 			onDidChange: Event.None,
@@ -135,7 +145,8 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 				{ label: 'Anthropic の API キー', chips: ['通らない'], warning: true, masked: true },
 				{ label: 'OpenAI の API キー', chips: ['未設定'], warning: false, masked: false },
 			],
-			dimmedLlmRows: 3,
+			// 文字の LLM の 3 行と、ウェイクワードがオフの間のウェイクワードの選択
+			dimmedLlmRows: 4,
 			keyTextShown: false,
 		});
 	});
@@ -157,7 +168,7 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 			wideBeside: wideLayout.every(Boolean),
 			narrowScrollsSideways: narrow.content.scrollWidth > narrow.content.clientWidth,
 			narrowInside,
-		}, { wideRows: 14, wideBeside: true, narrowScrollsSideways: false, narrowInside: true });
+		}, { wideRows: 17, wideBeside: true, narrowScrollsSideways: false, narrowInside: true });
 	});
 
 	test('offers the notification voice first and the ElevenLabs voices after it, and the hold-to-talk switch', async () => {
@@ -166,7 +177,7 @@ suite('ParadisVoiceAgentSettingsPanel', () => {
 		const labels = [...section.querySelectorAll<HTMLElement>('.psd-row-label > span')].map(label => label.textContent);
 		const voiceSelect = [...section.querySelectorAll<HTMLElement>('.psd-row')].find(row => row.querySelector('.psd-row-label > span')?.textContent === '声')!.querySelector('select')!;
 		assert.deepStrictEqual({
-			hasRows: ['声', '押している間だけ聞く'].every(label => labels.includes(label)),
+			hasRows: ['声', '押している間だけ聞く', 'ウェイクワードで起きる', 'ウェイクワード', '登録した声'].every(label => labels.includes(label)),
 			options: [...voiceSelect.options].map(option => [option.value, option.textContent]),
 			selected: voiceSelect.value,
 		}, {

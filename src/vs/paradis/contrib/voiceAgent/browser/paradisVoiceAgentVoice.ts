@@ -20,12 +20,16 @@ import {
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
 	PARADIS_VOICE_AGENT_VOICE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING,
+	PARADIS_VOICE_AGENT_WAKE_SETTING,
 	paradisVoiceAgentOverBudget,
 	paradisVoiceAgentPlaybackRate,
 	paradisVoiceAgentVoiceCostUsd,
 	paradisVoiceAgentVoiceId,
 } from '../common/paradisVoiceAgent.js';
-import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent } from '../common/paradisVoiceAgentSession.js';
+import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../common/paradisVoiceAgentSession.js';
+import { PARADIS_VOICE_AGENT_WAKE_PHRASE_DEFAULT, PARADIS_VOICE_AGENT_WAKE_PHRASES, ParadisVoiceAgentWakePhrase } from '../common/paradisVoiceAgentWake.js';
+import { IParadisVoiceAgentWakeService } from './paradisVoiceAgentWake.js';
 import { ParadisVoiceAgentDropReason } from '../common/paradisVoiceAgentTurnTaking.js';
 import { IParadisVoiceAgentSpeakerCheck, paradisVoiceAgentConfirmAnswer } from '../common/paradisVoiceAgentConfirm.js';
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
@@ -46,7 +50,8 @@ export interface IParadisVoiceAgentVoiceService {
 	listVoices(): Promise<readonly IParadisElevenLabsVoice[] | undefined>;
 }
 
-export type ParadisVoiceAgentVoiceState = 'off' | 'starting' | 'listening' | 'speaking';
+/** standby はウェイクワードの待ち受け（聞き取りの接続は切っていて、音は外へ送らない）。 */
+export type ParadisVoiceAgentVoiceState = 'off' | 'starting' | 'standby' | 'listening' | 'speaking';
 
 function dropNote(reason: ParadisVoiceAgentDropReason, text: string): string {
 	switch (reason) {
@@ -78,8 +83,12 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private _state: ParadisVoiceAgentVoiceState = 'off';
 	private _interim: string | undefined;
 	private turnSequence = 0;
+	private _usesWake = false;
+	private holdingAwake = false;
+	/** 声の登録で集めた声の長さ（秒）。登録していなければ undefined。 */
+	private _enrollSeconds: number | undefined;
 	/** 話者の確かめ（11b でつなぐ。無ければ確かめない）。 */
-	private speakerCheck: IParadisVoiceAgentSpeakerCheck | undefined;
+	private speakerCheck: IParadisVoiceAgentSpeakerCheck | undefined = { verifyLastUtterance: () => this.voice.session().verifyLastUtterance() };
 	/** 今の声の会話が「押している間だけ聞く」か（始めたときの設定）。 */
 	private _pushToTalk = false;
 	private _talking = false;
@@ -93,6 +102,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		@IParadisVoiceAgentKeysService private readonly keys: IParadisVoiceAgentKeysService,
 		@IParadisNotificationsSettingsService private readonly notificationsSettings: IParadisNotificationsSettingsService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@IParadisVoiceAgentWakeService private readonly wakeService: IParadisVoiceAgentWakeService,
 	) {
 		super();
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
@@ -100,10 +110,20 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				void this.voice.session().setRate(this.rate());
 			}
 		}));
-		// 操作の確かめは、声の会話の間なら読み上げる（答えは次の発話で受ける）
+		// 操作の確かめは、声の会話の間なら読み上げる（答えは次の発話で受ける）。答えを待つ間は待ち受けに戻さない
 		this._register(this.conversation.onDidRequestApproval(question => {
 			if (this._state !== 'off' && this._state !== 'starting') {
 				void this.voice.session().speak(question);
+				this.holdingAwake = true;
+				void this.voice.session().holdAwake(true);
+			}
+		}));
+		this._register(this.conversation.onDidChange(() => {
+			if (this.holdingAwake && !this.conversation.approval) {
+				this.holdingAwake = false;
+				if (this._state !== 'off') {
+					void this.voice.session().holdAwake(false);
+				}
 			}
 		}));
 		this._register(this.voice.onDidCrash(() => {
@@ -125,7 +145,12 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		return this._state;
 	}
 
-	/** 話者の確かめの口を入れる（声の登録の PR でつなぐ）。 */
+	/** 声の登録で集めた声の長さ（秒）。登録の途中でなければ undefined。 */
+	get enrollSeconds(): number | undefined {
+		return this._enrollSeconds;
+	}
+
+	/** 話者の確かめの口を入れ替える（テスト用。既定は声の会話の直前の発話を、登録した声と比べる）。 */
 	setSpeakerCheck(check: IParadisVoiceAgentSpeakerCheck | undefined): void {
 		this.speakerCheck = check;
 	}
@@ -199,8 +224,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		this._talking = false;
 		this.setState('starting');
 		conversation.setProblem(undefined);
+		const wake = await this.wakeOptions();
+		this._usesWake = wake !== undefined;
 		const started = await this.keys.useKey('elevenlabs', async key => {
-			await session.start({ elevenLabsKey: key, voiceId, rate: this.rate(), language: paradisVoiceAgentListeningLanguage(this.configurationService.getValue<unknown>(SPEECH_LANGUAGE_SETTING)), pushToTalk: this._pushToTalk });
+			await session.start({ elevenLabsKey: key, voiceId, rate: this.rate(), language: paradisVoiceAgentListeningLanguage(this.configurationService.getValue<unknown>(SPEECH_LANGUAGE_SETTING)), pushToTalk: this._pushToTalk, ...(wake ? { wake } : {}) });
 			return true;
 		});
 		if (!started) {
@@ -232,6 +259,82 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		}
 	}
 
+	/** ウェイクワードを使うなら、その設定（モデルが無ければ使わずに始め、帯で知らせる）。 */
+	private async wakeOptions(): Promise<IParadisVoiceAgentSessionStart['wake']> {
+		if (this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_WAKE_SETTING) !== true) {
+			return undefined;
+		}
+		if (this._pushToTalk) {
+			// 押している間だけ聞く設定では、マイクを押していない間は音を受けないので、ウェイクワードは使わない
+			this.conversation.addNote(localize('paradis.voiceAgent.voice.wakeWithPushToTalk', "「押している間だけ聞く」がオンなので、ウェイクワードは使わずに始めました。"));
+			return undefined;
+		}
+		const models = await this.wakeService.refresh();
+		if (models.kind !== 'ready') {
+			this.conversation.setProblem({ kind: 'wakeModels' });
+			return undefined;
+		}
+		const phrase = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING);
+		const voiceprint = await this.wakeService.readVoiceprint();
+		return {
+			phrase: PARADIS_VOICE_AGENT_WAKE_PHRASES.includes(phrase as ParadisVoiceAgentWakePhrase) ? phrase as ParadisVoiceAgentWakePhrase : PARADIS_VOICE_AGENT_WAKE_PHRASE_DEFAULT,
+			modelDir: models.modelDir,
+			...(voiceprint ? { voiceprint } : {}),
+		};
+	}
+
+	/** 待ち受けの間に文字で話しかけたら起こす。 */
+	async wakeIfStandby(): Promise<void> {
+		if (this._state === 'standby') {
+			await this.voice.session().wake();
+		}
+	}
+
+	/** 声の登録を始める（ウェイクワードを使う声の会話の間だけ）。 */
+	async startEnroll(): Promise<void> {
+		if (this._state === 'off' || this._state === 'starting') {
+			return;
+		}
+		this._enrollSeconds = 0;
+		this._onDidChange.fire();
+		await this.voice.session().startEnroll();
+	}
+
+	/** 声の登録を終える。足りなければ記録に出して、登録の途中のまま続ける。 */
+	async finishEnroll(): Promise<void> {
+		const result = await this.voice.session().finishEnroll();
+		if (result === 'tooShort') {
+			this.conversation.addNote(localize('paradis.voiceAgent.voice.enrollTooShort', "声が足りませんでした。6 秒以上話してから、もう一度「登録する」を押してください。"));
+			await this.voice.session().startEnroll();
+			return;
+		}
+		this._enrollSeconds = undefined;
+		this._onDidChange.fire();
+		if (result !== 'notStarted') {
+			await this.wakeService.saveVoiceprint(result);
+			this.conversation.addNote(localize('paradis.voiceAgent.voice.enrolled', "声を登録しました。この声のときだけウェイクワードで起き、確かめの「はい」も声で確かめます。"));
+		}
+	}
+
+	async cancelEnroll(): Promise<void> {
+		this._enrollSeconds = undefined;
+		this._onDidChange.fire();
+		await this.voice.session().cancelEnroll(false);
+	}
+
+	/** 登録した声を消す。 */
+	async forgetVoice(): Promise<void> {
+		await this.wakeService.forgetVoiceprint();
+		if (this._state !== 'off') {
+			await this.voice.session().cancelEnroll(true);
+		}
+	}
+
+	/** この声の会話がウェイクワードを使っているか。 */
+	get usesWakeWord(): boolean {
+		return this._usesWake;
+	}
+
 	private rate(): number {
 		return paradisVoiceAgentPlaybackRate(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING));
 	}
@@ -245,7 +348,9 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 					this.chargeUsage();
 					this._interim = undefined;
 					this.setState('off');
-				} else if (event.state === 'listening' && this._state === 'starting') {
+				} else if (event.state === 'standby') {
+					this.setState('standby');
+				} else if (event.state === 'listening' && (this._state === 'starting' || this._state === 'standby')) {
 					this.setState('listening');
 				}
 				return;
@@ -258,6 +363,15 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				this._onDidChange.fire();
 				return;
 			case 'echo':
+				return;
+			case 'wake':
+				if (!event.woke) {
+					conversation.addNote(localize('paradis.voiceAgent.voice.wakeOtherSpeaker', "ウェイクワードが聞こえましたが、登録した声と違ったので起きませんでした。"));
+				}
+				return;
+			case 'enroll':
+				this._enrollSeconds = event.seconds;
+				this._onDidChange.fire();
 				return;
 			case 'dropped':
 				conversation.addNote(dropNote(event.reason, event.text));
@@ -298,6 +412,8 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			case 'failed':
 				if (event.where === 'mic') {
 					conversation.setProblem({ kind: 'voice', code: event.code });
+				} else if (event.where === 'wake') {
+					conversation.setProblem(event.code === 'engineMissing' ? { kind: 'wakeEngine' } : { kind: 'wakeModels' });
 				} else {
 					if (event.code === 'invalidKey') {
 						this.keys.markInvalid('elevenlabs');
@@ -325,6 +441,11 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			const verdict = this.speakerCheck ? await this.speakerCheck.verifyLastUtterance() : 'unavailable';
 			if (verdict === 'mismatch') {
 				conversation.addNote(localize('paradis.voiceAgent.voice.approvalOtherSpeaker', "登録した声と違ったので、許可しませんでした。窓の「許可」を押すか、もう一度答えてください。"));
+				return;
+			}
+			// 声を登録しているのに確かめられなかった（ウェイクワードを使っていない・短すぎた）ときも、声では許可しない
+			if (verdict === 'unavailable' && this.wakeService.enrolled) {
+				conversation.addNote(localize('paradis.voiceAgent.voice.approvalUnverified', "登録した声か確かめられなかったので、許可しませんでした。窓の「許可」を押すか、少し長めに「はい、お願いします」と答えてください。"));
 				return;
 			}
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvedByVoice', "「{0}」と答えたので、許可しました。", text));
