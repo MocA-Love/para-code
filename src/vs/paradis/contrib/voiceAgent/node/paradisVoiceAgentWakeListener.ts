@@ -8,7 +8,7 @@
 
 // ウェイクワードの待ち受けと声の比較（utility process）。sherpa-onnx（sherpa-onnx-node 2.0.4）で、すべて手元で動かす。
 // - 声の区間: silero VAD
-// - 書き起こし: ReazonSpeech の zipformer（int8 の encoder と joiner）
+// - 書き起こし: ReazonSpeech の reazonspeech-k2-v2（日本語だけの zipformer。int8 の encoder と joiner）
 // - 声の埋め込み: 3D-Speaker の CAM++
 // 試作（音声会話の試作の wake.mjs の WakeListener）と同じ設定と同じ手順。モデルは初回に落としたものを使う（同梱しない）。
 
@@ -16,9 +16,9 @@ import { join } from '../../../../base/common/path.js';
 
 /** 使うモデルのファイル（モデルの置き場からの相対パス）。 */
 export const PARADIS_VOICE_AGENT_WAKE_MODEL_FILES = {
-	encoder: 'reazonspeech/encoder-epoch-35-avg-1.int8.onnx',
-	decoder: 'reazonspeech/decoder-epoch-35-avg-1.onnx',
-	joiner: 'reazonspeech/joiner-epoch-35-avg-1.int8.onnx',
+	encoder: 'reazonspeech/encoder-epoch-99-avg-1.int8.onnx',
+	decoder: 'reazonspeech/decoder-epoch-99-avg-1.onnx',
+	joiner: 'reazonspeech/joiner-epoch-99-avg-1.int8.onnx',
 	tokens: 'reazonspeech/tokens.txt',
 	speaker: '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx',
 	vad: 'silero_vad.onnx',

@@ -9,8 +9,8 @@
 // ウェイクワードと声の登録のモデルを落とす（shared process）。置き場は <userData>/paradis/voiceAgent/models。
 // - 落とす前に大きさを窓が知らせ、利用者がオンにしたときだけ落とす（このチャネルは頼まれたときしか通信しない）
 // - どのファイルも sha256 を確かめ、合わなければ使わずに消す
-// - ReazonSpeech は個別のファイルを公開している場所が無いため、sherpa-onnx の GitHub Releases の tar.bz2 を落として
-//   使う 4 ファイルだけを取り出し、tar は消す（macOS の /usr/bin/tar で展開する。この機能は Mac だけ）
+// - 落とす元は common/paradisVoiceAgentWakeModels.ts の表で決まる。表に tar.bz2 があれば、確かめてから使うファイルだけを
+//   取り出して tar は消す（macOS の /usr/bin/tar で展開する。この機能は Mac だけ）
 
 import { createHash } from 'crypto';
 import { createReadStream, createWriteStream, promises as fs } from 'fs';

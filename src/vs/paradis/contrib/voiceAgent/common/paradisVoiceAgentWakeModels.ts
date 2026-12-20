@@ -7,8 +7,11 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 // ウェイクワードと声の登録のモデル（配布に同梱せず、初めてオンにしたときに落とす）。大きさと sha256 を固定する。
-// ReazonSpeech は公式の sha256 が無いので、試作で落とした tar.bz2（sherpa-onnx の GitHub Releases、2025-01-17 版）の中身の
-// sha256 を固定値にした。CAM++ と silero VAD も試作で落としたものと同じ値。
+// 日本語の書き起こしは reazonspeech-k2-v2（Reazon Research、Apache License 2.0、日本語だけの版）。sherpa-onnx の GitHub Releases の
+// sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01.tar.bz2 から使う 4 ファイルを取り出し、LICENSE と出典と一緒に Para Code の
+// 配布の置き場（R2 の para-code-releases）に置いた（2026-12-21、Q718 で B）。公式の sha256 が無いので、取り出したファイルの
+// sha256 を固定値にした。CAM++ と silero VAD は sherpa-onnx の GitHub Releases から、試作で落としたものと同じ値で落とす。
+// 落とす元は下の表だけで決まる（tar.bz2 から取り出す形も、個別のファイルの形も、表を替えるだけで済む）。
 
 /** モデルの置き場の中のファイル。 */
 export interface IParadisVoiceAgentWakeModelFile {
@@ -18,10 +21,10 @@ export interface IParadisVoiceAgentWakeModelFile {
 }
 
 export const PARADIS_VOICE_AGENT_WAKE_MODEL_FILES_PINNED: readonly IParadisVoiceAgentWakeModelFile[] = [
-	{ path: 'reazonspeech/encoder-epoch-35-avg-1.int8.onnx', size: 70_876_409, sha256: 'ead1579e118b821a767242a8eb9272634b0e63ba16f8dfc4d126732406eae268' },
-	{ path: 'reazonspeech/decoder-epoch-35-avg-1.onnx', size: 5_165_084, sha256: '90b60985672df5023e187e9d25aa2dc93abc4286bfacf71a35a78a6b76d88df5' },
-	{ path: 'reazonspeech/joiner-epoch-35-avg-1.int8.onnx', size: 1_033_417, sha256: 'c7f4ba40a8ae307a6c30b5c06e2570add04466bcb45bab62699f0ec5d00ed495' },
-	{ path: 'reazonspeech/tokens.txt', size: 26_631, sha256: '144f8a4f639373a1bdf7eabb2437482ef64b0cc5db24ad27cce65f293e4faa24' },
+	{ path: 'reazonspeech/encoder-epoch-99-avg-1.int8.onnx', size: 154_670_139, sha256: '2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d' },
+	{ path: 'reazonspeech/decoder-epoch-99-avg-1.onnx', size: 11_767_836, sha256: '58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124' },
+	{ path: 'reazonspeech/joiner-epoch-99-avg-1.int8.onnx', size: 2_696_970, sha256: '49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de' },
+	{ path: 'reazonspeech/tokens.txt', size: 45_754, sha256: '2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def' },
 	{ path: '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', size: 28_281_165, sha256: '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b' },
 	{ path: 'silero_vad.onnx', size: 643_854, sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6' },
 ];
@@ -55,21 +58,21 @@ export interface IParadisModelSource {
 }
 
 const RELEASES = 'https://github.com/k2-fsa/sherpa-onnx/releases/download';
-const REAZON = 'sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17';
+/** Para Code の配布の置き場の、ウェイクワードのモデル（LICENSE・README・SOURCE.txt も同じ場所にある）。 */
+const PARA_MODELS = 'https://pub-753b4bcb636d45bfad234cefc4414031.r2.dev/models/voice-wake/reazonspeech-k2-v2-2024-08-01';
 
-/** 落とす元（試作で落としたものと同じ版。大きさと sha256 は試作で実測した値）。 */
+/** 置き場の中のファイルを、Para Code の配布の置き場から 1 つずつ落とす元。 */
+function paraModel(path: string): IParadisModelSource {
+	const pinned = PARADIS_VOICE_AGENT_WAKE_MODEL_FILES_PINNED.find(file => file.path === path)!;
+	return { url: `${PARA_MODELS}/${path.split('/').pop()}`, size: pinned.size, sha256: pinned.sha256, path };
+}
+
+/** 落とす元。 */
 export const PARADIS_VOICE_AGENT_MODEL_SOURCES: readonly IParadisModelSource[] = [
-	{
-		url: `${RELEASES}/asr-models/${REAZON}.tar.bz2`,
-		size: 437_969_761,
-		sha256: 'dc03758608c0280e2cbcaac4597467ffcf846ae0b06436f1706738a11da86f5d',
-		members: {
-			[`${REAZON}/encoder-epoch-35-avg-1.int8.onnx`]: 'reazonspeech/encoder-epoch-35-avg-1.int8.onnx',
-			[`${REAZON}/decoder-epoch-35-avg-1.onnx`]: 'reazonspeech/decoder-epoch-35-avg-1.onnx',
-			[`${REAZON}/joiner-epoch-35-avg-1.int8.onnx`]: 'reazonspeech/joiner-epoch-35-avg-1.int8.onnx',
-			[`${REAZON}/tokens.txt`]: 'reazonspeech/tokens.txt',
-		},
-	},
+	paraModel('reazonspeech/encoder-epoch-99-avg-1.int8.onnx'),
+	paraModel('reazonspeech/decoder-epoch-99-avg-1.onnx'),
+	paraModel('reazonspeech/joiner-epoch-99-avg-1.int8.onnx'),
+	paraModel('reazonspeech/tokens.txt'),
 	{ url: `${RELEASES}/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx`, size: 28_281_165, sha256: '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b', path: '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx' },
 	{ url: `${RELEASES}/asr-models/silero_vad.onnx`, size: 643_854, sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6', path: 'silero_vad.onnx' },
 ];
