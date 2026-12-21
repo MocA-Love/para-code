@@ -452,6 +452,19 @@ suite('paradisAgentIde (common)', () => {
 		});
 	});
 
+	test('startup screen: the Claude Code trust dialog of 2.1.346 and of 2.1.353 and later is read at any pane height, also when it sits at the top with blank rows below', () => {
+		// 実画面（2026-12-22、分けた HOME で起動）。開いたばかりのペインでは確認が上に出て、下は空行のまま残る
+		const choices = `\n \u276f ${words('No,', 'exit')}\n   ${words('Yes,', 'I', 'trust', 'this', 'folder')}\n\n enter to confirm \u00b7 esc to cancel`;
+		const until352 = `\n${'\u2500'.repeat(100)}\n Accessing workspace:\n\n /tmp/work\n\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a\n well-known open source project, or work from your team). If not, take a moment to review what's in\n this folder first.\n\n Claude Code'll be able to read, edit, and execute files here.\n\n Security guide\n${choices}`;
+		const since353 = `\n${'\u2500'.repeat(100)}\n Trust this folder?\n\n /tmp/work\n\n Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions\n${choices}`;
+		// 46 桁のペイン（パスが折り返して枠が付く）
+		const narrow = `\n${'\u2500'.repeat(46)}\n Trust this folder?\n\n \u2502 /tmp/a-long-folder-name-that-wraps-in-a-na\n \u2502 rrow-pane\n\n Files here can run code without asking.\n Learn more\n${choices}`;
+		const padded = (screen: string, rows: number) => screen + '\n'.repeat(rows - screen.split('\n').length);
+		const read = (screen: string) => [34, 40, 50, 60].map(rows => [paradisAgentStartupScreenState(padded(screen, rows)), paradisTrustDialogCursor(padded(screen, rows))]);
+		const expected = [34, 40, 50, 60].map(() => ['trust_dialog', { on: 'deny', acceptIsAbove: false }]);
+		assert.deepStrictEqual({ until352: read(until352), since353: read(since353), narrow: read(narrow) }, { until352: expected, since353: expected, narrow: expected });
+	});
+
 	test('choice menus: Codex menus that own the keyboard are read with their options, only while the key row ends the screen', () => {
 		const answered = CODEX_PLAN_MENU.replace(/\n\s*enter select.*$/s, '\n\u203a Ask Codex to do anything\n\n  ? for shortcuts');
 		const mentioned = `${CODEX_PLAN_MENU}\n\u203a Ask Codex to do anything`;

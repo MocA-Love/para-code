@@ -13,6 +13,7 @@
 // キー列そのものは mobileRelay/common/paradisAgentQuestionKeys.ts が組み立てる。ここは「いつ・どう流すか」だけを持つ。
 
 import { StringSHA1 } from '../../../../base/common/hash.js';
+import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAgentStartupScreen.js';
 import { runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisCodexApprovalFormHeadingAt } from '../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import type { ParadisAgentKind } from './paradisAgentDescriptor.js';
@@ -361,10 +362,11 @@ export function paradisClaudeDraftHoldKind(screen: string): 'permission' | 'ques
  * Codex と分かっているとき以外は含める。`agent` が `'claude'` のときは、会話を開き直した直後の Claude Code の確認
  * （{@link paradisClaudeResumeScreenPrompt}）も含める（Codex の画面に同じ文言が出ても断らないよう、分からなければ見ない）。
  * 書きかけのために止めている確認（{@link paradisScreenShowsClaudeDraftHold}）と、「その他」に文を打っている質問も、Codex と
- * 分かっているとき以外は含める。
+ * 分かっているとき以外は含める。フォルダを信頼するかの確認と、中身の分からない確認（{@link showsGenericConfirm}）も含める。
  */
 export function paradisScreenShowsAgentPrompt(screen: string, agent?: ParadisAgentKind): boolean {
 	return paradisScreenShowsPermissionPrompt(screen) || paradisScreenShowsQuestionPrompt(screen)
+		|| paradisScreenShowsStartupOrGenericConfirm(screen, agent)
 		|| (agent !== 'codex' && (paradisScreenShowsClaudeDraftHold(screen) || CLAUDE_QUESTION_TYPING_FOOTER.test(compact(promptRegion(screen).join('\n')))))
 		|| (agent !== 'codex' && paradisScreenShowsClaudeYesNoPlanPrompt(screen))
 		|| (agent === 'claude' && paradisScreenShowsClaudeResumePrompt(screen));
@@ -408,6 +410,21 @@ export const PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES: Readonly<Record<ParadisC
  * 見出しと選択肢（`body`）がそろうときだけ当たるので、ほかの確認とは取り違えない。
  */
 const GENERIC_CONFIRM_FOOTER = /toconfirm\u00b7.{1,20}tocancel/;
+
+/**
+ * 最下部（末尾の 2 行。狭いペインでは折り返す）に、Claude Code の汎用の確認の操作説明が出ているか。
+ *
+ * 見出しと選択肢を知らない確認でも、出ている間の Enter は選択肢を選ぶ。フォルダの信頼の確認は 2.1.353 で見出しが変わり、
+ * 判定から外れて文と Enter が送られ、「No, exit」が選ばれて Claude Code が終わっていた。文言が次に変わっても送らない側へ倒す。
+ */
+function showsGenericConfirm(screen: string): boolean {
+	return GENERIC_CONFIRM_FOOTER.test(compact(screenLines(screen).slice(-2).join('')));
+}
+
+/** フォルダを信頼するかの確認か、Codex と分かっているとき以外は中身の分からない確認（{@link showsGenericConfirm}）が出ているか。 */
+export function paradisScreenShowsStartupOrGenericConfirm(screen: string, agent?: ParadisAgentKind): boolean {
+	return paradisAgentStartupScreenState(screen) === 'trust_dialog' || (agent !== 'codex' && showsGenericConfirm(screen));
+}
 
 const CLAUDE_RESUME_SCREEN_PROMPTS: readonly { readonly kind: ParadisClaudeResumeScreenPrompt; readonly footer: RegExp; readonly body: readonly RegExp[] }[] = [
 	{ kind: 'resume', footer: /toconfirm\u00b7.{1,20}to(?:resume|dismiss)/, body: [/resumethisconversation\?/] },

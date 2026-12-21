@@ -51,9 +51,13 @@ interface IParadisAgentStartupScreenRule {
 	readonly lastPromptLine?: RegExp;
 }
 
-/** 信頼の確認の見出し（空白と罫線を落とした形）。準備完了の判定から外すために使う。 */
+/**
+ * 信頼の確認の見出し（空白と罫線を落とした形）。準備完了の判定から外すために使う。
+ * Claude Code は 2.1.353 で見出しが「Trust this folder?」だけになった。Codex の本文も同じ文で始まるので、
+ * どちらの確認かは選択肢の文言で分ける。
+ */
 const TRUST_DIALOG_HEADERS: readonly RegExp[] = [
-	/Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust\?|Accessingworkspace:/,
+	/Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust\?|Accessingworkspace:|Trustthisfolder\?/,
 	/Doyoutrustthecontentsofthisdirectory\?/,
 	// codex-cli 0.159.2 の本文。信頼する画面・制限付きで開く画面・既存のタスクを開く画面の3通り
 	/Trustthisfolder\?Codexcanread|Config,hooks,andexecpoliciesfromuntrustedfoldersstaydisabled\.|Thisexistingtaskmayretainsettings/,
@@ -72,11 +76,12 @@ const CODEX_CHOICE_SCREEN_TEXT = /Updateavailable\u00b7|entercontinue\u00b7escsk
  */
 export const PARADIS_AGENT_STARTUP_SCREEN_RULES: readonly IParadisAgentStartupScreenRule[] = [
 	{
-		// 見出しは「Accessing workspace:」と「Quick safety check: …」。選択肢は番号無しで、既定で
-		// 断る側にカーソルがある（2.1.283 の `hideIndexes` / `cancelFirst` / `focus: "cancel"`）。
+		// 見出しは 2.1.352 まで「Accessing workspace:」と「Quick safety check: …」、2.1.353 から
+		// 「Trust this folder?」。選択肢は番号無しで、既定で断る側にカーソルがある（2.1.283 の
+		// `hideIndexes` / `cancelFirst` / `focus: "cancel"`。2.1.354 の実画面でも同じ）。
 		agent: 'claude',
 		state: 'trust_dialog',
-		observedIn: 'Claude Code 2.1.283',
+		observedIn: 'Claude Code 2.1.283 / 2.1.346 / 2.1.353 / 2.1.354',
 		allOf: [TRUST_DIALOG_HEADERS[0]],
 		choices: [/^Yes, I trust this folder$/, /^No, (?:exit|continue without these permissions)$/],
 	},
@@ -132,8 +137,16 @@ export const PARADIS_AGENT_STARTUP_SCREEN_RULES: readonly IParadisAgentStartupSc
 	},
 ];
 
-/** 見る画面の末尾の行数（確認の画面と入力欄は画面の下の方に出る）。 */
+/** 見る画面の末尾の行数（確認の画面と入力欄は、出ている文字の下の方にある）。 */
 const STARTUP_SCREEN_TAIL_LINES = 30;
+
+/**
+ * 見る範囲の行。末尾の空行は数えない（開いたばかりのペインでは確認が画面の上に出て、その下は空行のまま残る。
+ * 空行も数えると、縦に長いペインで確認が範囲の外になる）。
+ */
+function startupScreenTail(screen: string): string[] {
+	return screen.trimEnd().split('\n').slice(-STARTUP_SCREEN_TAIL_LINES);
+}
 
 /** 空白（改行を含む）と罫線の文字を落とす。 */
 function compactScreen(text: string): string {
@@ -172,7 +185,7 @@ export function paradisTrustDialogCursor(screen: string | undefined): { readonly
 	if (paradisAgentStartupScreenState(screen) !== 'trust_dialog') {
 		return undefined;
 	}
-	const lines = screen!.split('\n').slice(-STARTUP_SCREEN_TAIL_LINES);
+	const lines = startupScreenTail(screen!);
 	const tail = compactScreen(lines.join('\n'));
 	const choices = lines.map(parseChoiceLine).filter((line): line is { readonly cursor: boolean; readonly label: string } => line !== undefined);
 	for (const rule of PARADIS_AGENT_STARTUP_SCREEN_RULES) {
@@ -226,7 +239,7 @@ export function paradisAgentStartupScreenState(screen: string | undefined): Para
 	if (screen === undefined || screen.length === 0) {
 		return undefined;
 	}
-	const lines = screen.split('\n').slice(-STARTUP_SCREEN_TAIL_LINES);
+	const lines = startupScreenTail(screen);
 	const tail = compactScreen(lines.join('\n'));
 	for (const rule of PARADIS_AGENT_STARTUP_SCREEN_RULES) {
 		if (rule.allOf.every(pattern => pattern.test(tail))

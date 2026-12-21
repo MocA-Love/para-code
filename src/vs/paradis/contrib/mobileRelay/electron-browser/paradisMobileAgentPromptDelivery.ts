@@ -173,7 +173,8 @@ export function paradisScreenShowsStartupConfirmation(screen: string): boolean {
 	if (paradisAgentStartupScreenState(screen) === 'trust_dialog') {
 		return true;
 	}
-	const tail = screen.split('\n').slice(-STARTUP_CONFIRMATION_TAIL_LINES).join('').replace(/[\s\u2500-\u257f]/g, '').toLowerCase();
+	// 末尾の空行は数えない（開いたばかりのペインでは確認が画面の上に出て、その下は空行のまま残る）
+	const tail = screen.trimEnd().split('\n').slice(-STARTUP_CONFIRMATION_TAIL_LINES).join('').replace(/[\s\u2500-\u257f]/g, '').toLowerCase();
 	return /doyoutrustthefilesinthisfolder\?|doyoutrustthecontentsofthisdirectory\?|trustthisfolder\?|pressentertocontinue/.test(tail);
 }
 

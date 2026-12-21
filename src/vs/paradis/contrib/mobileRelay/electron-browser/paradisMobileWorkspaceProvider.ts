@@ -101,7 +101,7 @@ import { PARADIS_ANTIGRAVITY_OTHER_CONVERSATION_MESSAGE, PARADIS_ANTIGRAVITY_SEN
 import { paradisLatestProgramStatus } from '../../agentBrowser/browser/paradisLatestProgramStatus.js';
 import { IParadisAntigravityPaneSession, paradisAntigravityPaneHoldsConversation } from '../common/paradisMobileAgentResume.js';
 import { paradisTerminalCommandEvidence, paradisTerminalRunsAntigravity } from '../../agentIde/browser/paradisAgentIdeTerminalInput.js';
-import { paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt, paradisVisibleTerminalLogicalText, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsStartupOrGenericConfirm, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt, paradisVisibleTerminalLogicalText, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { paradisCreateMobileUploadTarget, paradisResolveMobileWorkspacePath } from '../common/paradisMobileWorkspacePath.js';
 import { paradisIsInSearchDir, paradisSanitizeSearchDir } from '../common/paradisRemoteSearch.js';
 import { paradisResolveMobileUploadHome } from './paradisMobileUploadHome.js';
@@ -121,6 +121,9 @@ const CODEX_COMPOSER_RESIDUE_MAX_MS = 10 * 60_000;
  * （Claude Code 2.1.306・2.1.309 の実画面で確かめた）。
  */
 const CLAUDE_RESUME_PROMPT_CODE = 'resume-prompt';
+/** フォルダの信頼の確認など、PC で答えるしかない確認が画面に出ている。 */
+const CONFIRM_ON_PC_CODE = 'confirm-on-pc';
+const CONFIRM_ON_PC_MESSAGE = 'PC のターミナルに確認の画面が出ています。PC で答えてから送ってください';
 // 子エージェントの計画の承認・許可にあたる行が読めない・書きかけの待ちの断りは paradisAgentInteractionAnswer.ts に移した
 function claudeResumePromptMessage(kind: ParadisClaudeResumeScreenPrompt): string {
 	return `PC の Claude Code で${PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES[kind]}が出ています。PC で選んでから送り直してください`;
@@ -1788,6 +1791,11 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 				// 子エージェントの計画の承認が出ている間に貼り付けた文と Enter は捨てられる（Claude Code 2.1.326 で実測）
 				if (msg.agent === 'claude' && paradisScreenShowsClaudeYesNoPlanPrompt(paradisVisibleTerminalText(instance))) {
 					result('rejected', PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
+					return;
+				}
+				// フォルダの信頼の確認など、Enter が選択肢を選ぶ確認が出ている間は打たない（既定の「No, exit」で Claude Code が終わる）
+				if ((msg.agent === 'claude' || msg.agent === 'codex') && paradisScreenShowsStartupOrGenericConfirm(paradisVisibleTerminalText(instance), msg.agent)) {
+					result('rejected', CONFIRM_ON_PC_CODE, CONFIRM_ON_PC_MESSAGE);
 					return;
 				}
 				// Antigravity CLI は、入力欄で待っていると確かめられるときだけ打つ（キーの働きを実機で測っていない）。
