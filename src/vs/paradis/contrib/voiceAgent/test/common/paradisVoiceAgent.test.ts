@@ -44,6 +44,13 @@ suite('paradisVoiceAgent', () => {
 		);
 	});
 
+	test('moves a saved Claude version that left the table to the current one of the same family', () => {
+		assert.deepStrictEqual(
+			['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5-6', 'claude-haiku-4-5-20251001', 'claude-fable-5-2', 'gemini-3.8-flash'].map(id => paradisVoiceAgentModel('anthropic', id).id),
+			['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-haiku-5-5'],
+		);
+	});
+
 	test('rounds the playback rate and the monthly budget', () => {
 		assert.deepStrictEqual(
 			[paradisVoiceAgentPlaybackRate(0.85), paradisVoiceAgentPlaybackRate(2), paradisVoiceAgentPlaybackRate('fast'), paradisVoiceAgentPlaybackRate(Number.NaN),

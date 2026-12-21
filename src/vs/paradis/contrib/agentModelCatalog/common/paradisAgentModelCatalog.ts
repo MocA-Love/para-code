@@ -322,6 +322,12 @@ function claudeModelVersion(id: string): { family: string; number: number } | un
 	return family !== undefined && major !== undefined ? { family: family.toLowerCase(), number: Number(major) + Number(minor ?? 0) / 100 } : undefined;
 }
 
+/**
+ * 別名が指す版の 1 つ前の版も選択肢に残す系統（2026-12-22 に利用者が決定）。新しい版で依頼を断られたときなどに戻せるように。
+ * どの版が「1 つ前」かは CLI の一覧の版の番号から決めるので、次の版が出てもここは変えなくてよい。
+ */
+const CLAUDE_FAMILIES_KEEPING_PREVIOUS: ReadonlySet<string> = new Set(['opus', 'sonnet']);
+
 /** Codex のモデル名の世代（`gpt-6.1-sol` → 6、`gpt-5.5` → 5）。形が違えば undefined。 */
 function codexModelGeneration(id: string): number | undefined {
 	const match = /^gpt-(?<major>\d+)(?:\.\d+)?(?:-|$)/i.exec(id);
@@ -331,24 +337,38 @@ function codexModelGeneration(id: string): number | undefined {
 /**
  * CLI の一覧から、選択肢に出す今のモデルだけを残す。
  * - Claude: 別名（`opus`・`fable`・`sonnet`・`haiku` など）を出し、`claude-opus-5` のような版付きの id は出さない。
- *   ただし別名が一覧に無い系統（Claude Code 2.1.283 の `claude-fable-5-1` など）は、版付きのうち最も新しいものを残す
+ *   ただし別名が一覧に無い系統（Claude Code 2.1.283 の `claude-fable-5-1` など）は、版付きのうち最も新しいものを残す。
+ *   Opus と Sonnet は、別名が指す版の 1 つ前の版も版付きの id で残す（opus が Opus 5.6 なら `claude-opus-5-5`）。
+ *   CLI の一覧に無い版は出さない
  * - Codex: 後継（`upgrade`）が示されたものと、一覧の中で最も新しい世代より古い `gpt-<世代>` を出さない
  * 絞った結果が空になるときは絞らない。
  */
 export function paradisSelectCurrentModels(agentId: string, models: readonly IParadisDiscoveredModel[]): readonly IParadisDiscoveredModel[] {
 	let selected: readonly IParadisDiscoveredModel[] = models;
 	if (agentId === 'claude') {
-		const aliasFamilies = new Set(models.map(model => model.id.startsWith('claude-') ? undefined : claudeModelVersion(model.resolvedModel ?? '')?.family).filter((family): family is string => family !== undefined));
-		const newestByFamily = new Map<string, number>();
+		/** 系統ごとの、別名が指す版。 */
+		const aliasVersions = new Map<string, number>();
+		for (const model of models) {
+			const version = model.id.startsWith('claude-') ? undefined : claudeModelVersion(model.resolvedModel ?? '');
+			if (version !== undefined) {
+				aliasVersions.set(version.family, Math.max(aliasVersions.get(version.family) ?? 0, version.number));
+			}
+		}
+		/** 系統ごとの、版付きの id で残す版。別名のある系統は別名が指す版より古いもの、無い系統はすべての中で最も新しい版。 */
+		const keptVersions = new Map<string, number>();
 		for (const model of models) {
 			const version = claudeModelVersion(model.id);
-			if (version !== undefined && !aliasFamilies.has(version.family)) {
-				newestByFamily.set(version.family, Math.max(newestByFamily.get(version.family) ?? 0, version.number));
+			if (version === undefined) {
+				continue;
+			}
+			const aliasVersion = aliasVersions.get(version.family);
+			if (aliasVersion === undefined || (CLAUDE_FAMILIES_KEEPING_PREVIOUS.has(version.family) && version.number < aliasVersion)) {
+				keptVersions.set(version.family, Math.max(keptVersions.get(version.family) ?? 0, version.number));
 			}
 		}
 		selected = models.filter(model => {
-			const version = model.id.startsWith('claude-') ? claudeModelVersion(model.id) : undefined;
-			return version === undefined || (!aliasFamilies.has(version.family) && newestByFamily.get(version.family) === version.number);
+			const version = claudeModelVersion(model.id);
+			return version === undefined || keptVersions.get(version.family) === version.number;
 		});
 	} else if (agentId === 'codex') {
 		const generations = models.map(model => codexModelGeneration(model.id)).filter((generation): generation is number => generation !== undefined);

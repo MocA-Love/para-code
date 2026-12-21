@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.46',
+		date: '2026-12-22',
+		items: [
+			{
+				icon: 'hardware-chip-outline',
+				title: 'Claude Code のモデルの一覧を Opus 5.6・Sonnet 5.6 に合わせ、1 つ前の版も選べるようにしました',
+				body: 'Opus 5.5 と Sonnet 5.5 にも切り替えられます。1 つ前の版を選ぶには、PC の Para Code の更新と、その版を選べる Claude Code が要ります。',
+			},
+		],
+	},
+	{
 		version: '0.12.45',
 		date: '2026-12-19',
 		items: [
