@@ -8,6 +8,8 @@
 
 // 金額とトークン数の表示の整形。AI コストのタブと、スペース別の使用量のタブで共有する。
 
+import { localize } from '../../../../nls.js';
+
 /**
  * カテゴリカルパレット(モデル系列・コンテキストの内訳のカテゴリ)。ダーク面/ライト面それぞれで検証済みの固定順。
  * 順序自体が色覚多様性対策(隣接ΔE最大化)なので並べ替えないこと。
@@ -23,6 +25,19 @@ export function paradisFormatUsd(value: number): string {
 		return `$${Math.round(value).toLocaleString('en-US')}`;
 	}
 	return `$${value.toFixed(2)}`;
+}
+
+/**
+ * 単価の分からない分を含むかもしれない金額。金額がまったく出せなければ「単価不明」、分かった分だけの金額なら
+ * 「$12.34 以上」、すべて分かっていれば {@link paradisFormatUsd} のまま。
+ */
+export function paradisFormatPricedUsd(value: number, unpriced: boolean): string {
+	if (!unpriced) {
+		return paradisFormatUsd(value);
+	}
+	return value > 0
+		? localize('paradis.ccusage.costAtLeast', "{0} 以上", paradisFormatUsd(value))
+		: localize('paradis.ccusage.costUnknown', "単価不明");
 }
 
 /** 1.2K / 34M / 5.6B のような短い表記。 */

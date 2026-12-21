@@ -618,6 +618,8 @@ export interface UsageModelSlice {
 	outputTokens: number;
 	cacheCreationTokens: number;
 	cacheReadTokens: number;
+	/** PC の ccusage がこのモデルの単価を知らず、金額に入っていない分がある（旧PCでは未配信）。 */
+	missingPricing?: boolean;
 }
 export interface UsageDayData {
 	/** YYYY-MM-DD。 */
@@ -629,6 +631,8 @@ export interface UsageBlockData {
 	startTime: number;
 	endTime: number;
 	costUSD: number;
+	/** 単価の分からないモデルを使っていて、金額に入っていない分がある（旧PCでは未配信）。 */
+	unpriced?: boolean;
 	remainingMinutes?: number;
 	projectedCost?: number;
 	projectedTokens?: number;
@@ -642,6 +646,8 @@ export interface UsageSessionData {
 	models: string[];
 	totalTokens: number;
 	totalCost: number;
+	/** 単価の分からないモデルを使っていて、金額に入っていない分がある（旧PCでは未配信）。 */
+	unpriced?: boolean;
 }
 export interface UsageProjectData {
 	name: string;

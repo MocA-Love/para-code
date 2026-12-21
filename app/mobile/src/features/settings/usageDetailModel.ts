@@ -15,7 +15,7 @@ import {
 	type UsageAgent,
 	type UsageDashboardResult,
 } from '../../store.js';
-import { localDateKey } from '../../usageFormat.js';
+import { isUnpricedSlice, localDateKey } from '../../usageFormat.js';
 import { githubCallSiteLabel, githubResourceLabel, githubWorktreeLabel } from './usageGithubModel.js';
 
 /**
@@ -115,6 +115,8 @@ export interface ModelCost {
 	readonly agent: UsageAgent;
 	readonly cost: number;
 	readonly tokens: number;
+	/** 単価の分からない分があり、金額に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 /** データに実際に出てくるエージェント（使っていないものを選択肢に並べない）。 */
@@ -131,7 +133,7 @@ export function agentsInData(data: UsageDashboardResult): UsageAgent[] {
 /** 直近 windowDays 日のモデル別の合計（コストの多い順）。 */
 export function aggregateModels(data: UsageDashboardResult, windowDays: number, agent: AgentFilter, now: number = Date.now()): ModelCost[] {
 	const cutoff = localDateKey(new Date(now - (windowDays - 1) * DAY_MS));
-	const byModel = new Map<string, { model: string; agent: UsageAgent; cost: number; tokens: number }>();
+	const byModel = new Map<string, { model: string; agent: UsageAgent; cost: number; tokens: number; unpriced?: boolean }>();
 	for (const day of data.days) {
 		if (day.date < cutoff) {
 			continue;
@@ -143,6 +145,9 @@ export function aggregateModels(data: UsageDashboardResult, windowDays: number, 
 			const entry = byModel.get(slice.model) ?? { model: slice.model, agent: slice.agent, cost: 0, tokens: 0 };
 			entry.cost += slice.cost;
 			entry.tokens += slice.inputTokens + slice.outputTokens + slice.cacheCreationTokens + slice.cacheReadTokens;
+			if (isUnpricedSlice(slice)) {
+				entry.unpriced = true;
+			}
 			byModel.set(slice.model, entry);
 		}
 	}
@@ -150,12 +155,12 @@ export function aggregateModels(data: UsageDashboardResult, windowDays: number, 
 }
 
 /**
- * トークンを使っているのに金額が 0 のモデル（PC の ccusage の価格表がまだそのモデルを知らない）があれば、
+ * 単価の分からないモデル（PC の ccusage の価格表がまだそのモデルを知らない）があれば、
  * 「金額に含まれていない」ことを知らせる 1 行を返す。特定のモデル名は決め打ちしない（PC の使用量の画面と同じ判定）。
  * 上位だけに切る前の一覧を渡すこと（金額 0 のモデルは並びの最後に来る）。
  */
 export function unpricedModelNote(models: readonly ModelCost[]): string | undefined {
-	const names = models.filter(model => model.tokens > 0 && !(model.cost > 0)).map(model => prettyModelName(model.model));
+	const names = models.filter(model => model.unpriced === true || (model.tokens > 0 && !(model.cost > 0))).map(model => prettyModelName(model.model));
 	return names.length > 0 ? `${names.join('・')} は使用量の集計がまだ価格に対応していないため、金額に含まれていません` : undefined;
 }
 

@@ -57,6 +57,7 @@ describe('統計カード', () => {
 		expect(formatCost(1.5)).toBe('$1.50');
 		expect(formatCost(undefined)).toBe('—');
 		expect(formatCost(Number.NaN)).toBe('—');
+		expect([formatCost(0, true), formatCost(1.5, true), formatCost(undefined, true)]).toEqual(['単価不明', '$1.50', '—']);
 	});
 });
 

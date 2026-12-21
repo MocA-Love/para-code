@@ -40,6 +40,17 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.46',
+		date: '2026-12-22',
+		items: [
+			{
+				icon: 'cash-outline',
+				title: '単価の分からないモデルのコストを、$0.00 ではなく「単価不明」と出すようにしました',
+				body: '出たばかりのモデルなどで単価がまだ分からないとき、合計は「$12.34 以上」と出し、入っていない分があることが分かるようにしました。',
+			},
+		],
+	},
+	{
 		version: '0.12.45',
 		date: '2026-12-19',
 		items: [

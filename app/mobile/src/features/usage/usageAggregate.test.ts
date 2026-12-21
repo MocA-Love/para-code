@@ -408,6 +408,13 @@ describe('summarizeCost', () => {
 });
 
 describe('mergeUsageDashboards', () => {
+	it('単価の分かる PC と分からない PC を足しても、単価不明の印を残す', () => {
+		const known = dashboard([{ date: TODAY, cost: 2 }]);
+		const unknown = dashboard([{ date: TODAY, cost: 0 }]);
+		const merge = (values: UsageDashboardResult[]) => mergeUsageDashboards(values.map(value => ({ value, at: NOW, receivedAt: NOW })), NOW)?.days[0]?.models.map(model => [model.cost, model.missingPricing]);
+		expect([merge([known, unknown]), merge([unknown, known]), merge([known, known])]).toEqual([[[2, true]], [[2, true]], [[4, undefined]]]);
+	});
+
 	it('日付とモデルで足し、プロジェクトは名前で、セッションは新しい順にし、昨日以前に取った値の今日の行は入れない', () => {
 		const a = dashboard([{ date: TODAY, cost: 1, model: 'opus' }], {
 			projects: [{ name: 'app', rawName: '/a/app', dailyCosts: [{ date: YESTERDAY, cost: 1 }] }],
