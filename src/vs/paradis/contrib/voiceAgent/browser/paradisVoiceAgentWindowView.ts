@@ -25,6 +25,7 @@ import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { createParadisChip } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
+import { PARADIS_VOICE_AGENT_GEMINI_LIVE_MODEL } from '../common/paradisVoiceAgentGeminiLive.js';
 import { ParadisInputField } from '../../../browser/paradisInputField.js';
 import { ParadisVoiceAgentConversation, ParadisVoiceAgentProblem } from './paradisVoiceAgentConversation.js';
 import { ParadisVoiceAgentVoiceController } from './paradisVoiceAgentVoice.js';
@@ -81,8 +82,8 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 			return { text: localize('paradis.voiceAgent.window.unreadable', "LLM の返事を読めませんでした。もう一度話しかけてください。"), danger: false, openSettings: false };
 		case 'overBudget':
 			return { text: localize('paradis.voiceAgent.window.overBudget', "今月の上限 ${0} を超えたので、返事を止めています。", problem.budget), danger: true, openSettings: true };
-		case 'liveNotYet':
-			return { text: localize('paradis.voiceAgent.window.liveNotYetVoice', "Gemini Live の作りはまだ使えません。今は設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: true };
+		case 'liveNeedsVoice':
+			return { text: localize('paradis.voiceAgent.window.liveNeedsVoice', "Gemini Live の作りでは、マイクのボタンで声の会話を始めると、文字でも話しかけられます。文字だけで話すときは、設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: false };
 		case 'noVoiceKey':
 			return { text: localize('paradis.voiceAgent.window.noVoiceKey', "ElevenLabs の API キーがありません。声の聞き取りと読み上げに使います。設定の「音声エージェント」で入れてください。"), danger: false, openSettings: true };
 		case 'wakeEngine':
@@ -100,7 +101,7 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 				case 'exited': return { text: localize('paradis.voiceAgent.window.voiceEngine', "マイクと読み上げが止まりました。もう一度マイクのボタンを押してください。"), danger: true, openSettings: false };
 			}
 		case 'voiceService': {
-			const what = problem.where === 'listen' ? localize('paradis.voiceAgent.window.listenWhat', "聞き取り（ElevenLabs Scribe）") : localize('paradis.voiceAgent.window.speechWhat', "読み上げ（ElevenLabs）");
+			const what = problem.where === 'live' ? 'Gemini Live' : problem.where === 'listen' ? localize('paradis.voiceAgent.window.listenWhat', "聞き取り（ElevenLabs Scribe）") : localize('paradis.voiceAgent.window.speechWhat', "読み上げ（ElevenLabs）");
 			switch (problem.failure) {
 				case 'invalidKey': return { text: localize('paradis.voiceAgent.window.voiceInvalidKey', "{0} の API キーが通りません（認証に失敗）。", what), danger: true, openSettings: true };
 				case 'limited': return { text: localize('paradis.voiceAgent.window.voiceLimited', "{0} の回数か残高の上限に当たりました。", what), danger: true, openSettings: false };
@@ -368,7 +369,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		dom.clearNode(this.mode);
 		createParadisChip(this.mode, listening === 'live' ? 'Gemini Live' : localize('paradis.voiceAgent.window.scribe', "Scribe ＋文字の LLM"));
 		const brain = conversation.brain;
-		this.brain.textContent = listening === 'live' ? '' : `${brain.model} · ${brain.effort}`;
+		this.brain.textContent = listening === 'live' ? PARADIS_VOICE_AGENT_GEMINI_LIVE_MODEL : `${brain.model} · ${brain.effort}`;
 
 		const usage = conversation.monthlyUsage;
 		const budget = conversation.monthlyBudget;

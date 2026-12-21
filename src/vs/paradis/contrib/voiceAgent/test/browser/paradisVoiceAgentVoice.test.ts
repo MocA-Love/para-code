@@ -26,6 +26,7 @@ import { IParadisVoiceAgentWakeService } from '../../browser/paradisVoiceAgentWa
 import { ParadisVoiceAgentWakeModelsState } from '../../common/paradisVoiceAgentWakeModels.js';
 import { IParadisVoiceAgentVoiceService, paradisVoiceAgentListeningLanguage, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
+import type { IParadisVoiceAgentLiveToolResponse } from '../../common/paradisVoiceAgentGeminiLive.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../../common/paradisVoiceAgentSession.js';
 
 const HAIKU_REPLY = JSON.stringify({ content: [{ type: 'text', text: 'ターミナルは三つです。' }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 } });
@@ -68,6 +69,8 @@ class FakeSession implements IParadisVoiceAgentSession {
 	async startEnroll(): Promise<void> { this.calls.push(['startEnroll']); }
 	async finishEnroll(): Promise<'tooShort'> { return 'tooShort'; }
 	async cancelEnroll(): Promise<void> { this.calls.push(['cancelEnroll']); }
+	async liveToolResponse(responses: readonly IParadisVoiceAgentLiveToolResponse[]): Promise<void> { this.calls.push(['liveToolResponse', responses]); }
+	async liveSendText(text: string): Promise<void> { this.calls.push(['liveSendText', text]); }
 }
 
 suite('Paradis voice agent: voice in the window', () => {
@@ -338,6 +341,90 @@ suite('Paradis voice agent: voice in the window', () => {
 			state: 'off',
 			problem: { kind: 'overBudget', budget: 1 },
 			last: ['stop'],
+		});
+	});
+
+	test('Gemini Live: starts with the Gemini key and the tools, writes down what was heard and said, answers read tools at once, and charges the tokens', async () => {
+		const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+			listTools: async () => [{ name: 'list_terminals', description: 'list', inputSchema: { type: 'object' } }],
+			callTool: async (name: string) => ({ text: `${name} ok`, isError: false }),
+		});
+		const { controller, conversation, session, settle } = create({ keys: ['gemini'], settings: { 'paradis.voiceAgent.listening': 'live' }, tools });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		session.emitter.fire({ type: 'liveHeard', text: 'ターミナルはいくつある' });
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c1', name: 'list_terminals', args: {} }, { id: 'c2', name: 'remove_everything', args: {} }] });
+		await settle();
+		await settle();
+		session.emitter.fire({ type: 'liveReply', text: '三つです', interrupted: false });
+		session.emitter.fire({ type: 'liveUsage', usage: { audioIn: 1000, textIn: 2000, audioOut: 500, textOut: 300 } });
+		await conversation.send('ありがとう');
+		await controller.stop();
+		const start = session.calls[0] as [string, { live: { geminiKey: string; model: string; functions: { name: string }[] }; voiceId: string; elevenLabsKey: string }];
+		assert.deepStrictEqual({
+			live: { model: start[1].live.model, functions: start[1].live.functions.map(fn => fn.name).slice(0, 1), voiceId: start[1].voiceId, elevenLabsKey: start[1].elevenLabsKey },
+			calls: session.calls.slice(1),
+			entries: conversation.entries.map(entry => [entry.role, entry.text]),
+			cost: Number(conversation.costUsd.toFixed(5)),
+		}, {
+			live: { model: 'gemini-live-1', functions: ['list_terminals'], voiceId: '', elevenLabsKey: 'missing' },
+			calls: [
+				['liveToolResponse', [{ id: 'c1', name: 'list_terminals', text: 'list_terminals ok', isError: false }, { id: 'c2', name: 'remove_everything', text: 'remove_everything is not available to the voice agent.', isError: true }]],
+				['liveSendText', 'ありがとう'],
+				['stop'],
+			],
+			entries: [['user', 'ターミナルはいくつある'], ['tool', 'list_terminals'], ['tool', 'remove_everything'], ['assistant', '三つです'], ['user', 'ありがとう']],
+			cost: 0.01185,
+		});
+	});
+
+	test('Gemini Live: an action waits for a yes heard by Para Code, runs the call it kept, and tells Gemini; a withdrawn call is not run', async () => {
+		const toolCalls: unknown[] = [];
+		const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+			listTools: async () => [{ name: 'launch_agent', description: '', inputSchema: { type: 'object' } }],
+			callTool: async (name: string, args: unknown, humanPressed?: boolean) => { toolCalls.push([name, args, humanPressed]); return { text: 'launched', isError: false }; },
+		});
+		const { controller, conversation, session, settle } = create({ keys: ['gemini'], settings: { 'paradis.voiceAgent.listening': 'live' }, tools });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const asked = Event.toPromise(conversation.onDidRequestApproval);
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c1', name: 'launch_agent', args: { agent: 'codex' } }] });
+		const question = await asked;
+		// Gemini が同じ道具をもう一度呼んでも、それは新しい確かめ（前の確かめは取り下げる）
+		const pendingReply = session.calls.find(call => Array.isArray(call) && call[0] === 'liveToolResponse');
+		session.emitter.fire({ type: 'liveHeard', text: 'はい、お願いします' });
+		await settle();
+		await settle();
+		await settle();
+		const asked2 = Event.toPromise(conversation.onDidRequestApproval);
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c3', name: 'launch_agent', args: { agent: 'claude' } }] });
+		await asked2;
+		session.emitter.fire({ type: 'liveToolCancel', ids: ['c3'] });
+		await settle();
+		await settle();
+		await controller.stop();
+		assert.deepStrictEqual({
+			question,
+			pendingReply,
+			toolCalls,
+			notices: session.calls.filter(call => Array.isArray(call) && call[0] === 'liveSendText'),
+			decisions: conversation.entries.filter(entry => entry.role === 'approval').map(entry => entry.decision),
+		}, {
+			question: 'codex を起動します。よろしいですか？',
+			pendingReply: ['liveToolResponse', [{ id: 'c1', name: 'launch_agent', text: 'Not done yet: Para Code is waiting for the user\'s confirmation. Ask the user in one short sentence whether to do this, then wait: codex を起動します。よろしいですか？ Do not call this tool again; Para Code will tell you the result.', isError: false }]],
+			toolCalls: [['launch_agent', { agent: 'codex' }, true]],
+			notices: [['liveSendText', '[Para Code] The user confirmed. launch_agent: launched']],
+			decisions: ['approved', 'declined'],
+		});
+	});
+
+	test('Gemini Live: does not start without the Gemini key', async () => {
+		const { controller, conversation, session } = create({ keys: ['elevenlabs'], settings: { 'paradis.voiceAgent.listening': 'live' } });
+		await controller.start();
+		assert.deepStrictEqual({ state: controller.state, problem: conversation.problem, calls: session.calls }, {
+			state: 'off',
+			problem: { kind: 'noKey', provider: 'gemini' },
+			calls: [],
 		});
 	});
 });

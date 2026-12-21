@@ -9,6 +9,8 @@
 // 声の会話（utility process）。マイクと読み上げ（ParadisSpeech voice-io）、聞き取り（Scribe v3 Live）、
 // 読み上げの合成（ElevenLabs v4 Turbo）をつなぎ、誰が話す番かを ../common/paradisVoiceAgentTurnTaking.ts で決める。
 // 返事を作る文字の LLM は窓（renderer）にある。窓とは ../common/paradisVoiceAgentSession.ts の約束で話す。
+// Gemini Live の作りでは、Scribe と ElevenLabs の代わりに Gemini Live（./paradisVoiceAgentGeminiLive.ts）が聞き取り・
+// 返事・声を受け持つ。回り込み・相づち・割り込みの判断は同じ ParadisVoiceAgentTurnTaking で行い、道具は窓に頼む。
 
 import { Emitter } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -17,6 +19,9 @@ import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoic
 import { PARADIS_VOICE_AGENT_INTERIM_TIMEOUT_MS, PARADIS_VOICE_AGENT_SPEAKING_TAIL_MS, ParadisVoiceAgentTurnAction, ParadisVoiceAgentTurnTaking } from '../common/paradisVoiceAgentTurnTaking.js';
 import { PARADIS_VOICE_IO_MIC_SAMPLE_RATE, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE, paradisPcmDurationMs, paradisPcmRms } from '../common/paradisVoiceIo.js';
 import { ParadisScribeLive } from './paradisVoiceAgentScribe.js';
+import { ParadisGeminiLive } from './paradisVoiceAgentGeminiLive.js';
+import { IParadisVoiceAgentLiveToolResponse, ParadisVoiceAgentLiveMessage } from '../common/paradisVoiceAgentGeminiLive.js';
+import { decodeBase64 } from '../../../../base/common/buffer.js';
 import { ParadisElevenLabsSpeech } from './paradisVoiceAgentSpeech.js';
 import { ParadisVoiceIo } from './paradisVoiceIo.js';
 import { IParadisVoiceSocketFactory } from './paradisVoiceSocket.js';
@@ -71,6 +76,17 @@ class ParadisVoiceAgentRun extends Disposable {
 	/** 聞き取りの接続。ウェイクワードの待ち受けの間は切っておく（音を外へ送らない）。 */
 	readonly scribeStore = this._register(new MutableDisposable<DisposableStore>());
 	private scribeLive: ParadisScribeLive | undefined;
+	/** Gemini Live の接続（Gemini Live の作りのとき）。待ち受けの間は切っておく。 */
+	readonly liveStore = this._register(new MutableDisposable<DisposableStore>());
+	live: ParadisGeminiLive | undefined;
+	/** Gemini Live: 今の発話の書き起こし（断片をつないだもの）。返事が始まったら確定として渡す */
+	liveUser = '';
+	/** Gemini Live: 今の返事の書き起こし */
+	liveReply = '';
+	/** Gemini Live: 返事を作っている（声か書き起こしが届き始め、turnComplete がまだ） */
+	liveGenerating = false;
+	/** Gemini Live: 割り込みで止めた返事の残りを、turnComplete まで捨てる */
+	liveDropping = false;
 	/** これまでの接続で送った音の長さ（秒）。 */
 	listenedSeconds = 0;
 	wake: IParadisWakeState | undefined;
@@ -136,6 +152,12 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 	}
 
 	async start(options: IParadisVoiceAgentSessionStart): Promise<void> {
+		// 鍵の無い Gemini Live は始めない（窓で確かめてから呼ぶ）
+		if (options.live && !options.live.geminiKey) {
+			this.fire({ type: 'failed', where: 'live', code: 'invalidKey', detail: 'no key' });
+			this.fire({ type: 'state', state: 'stopped' });
+			return;
+		}
 		this.run.clear();
 		const run = new ParadisVoiceAgentRun(options, this.host);
 		this.run.value = run;
@@ -195,7 +217,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			}
 			run.add(this.interval(() => this.checkIdle(run), 1000));
 		} else {
-			this.connectScribe(run);
+			this.connectListener(run);
 		}
 		await run.io.start(options.rate);
 		if (this.run.value === run && options.pushToTalk) {
@@ -204,6 +226,124 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 	}
 
 	/** 聞き取りをつなぐ（起きたとき・ウェイクワードを使わないときは始めに）。 */
+	private connectListener(run: ParadisVoiceAgentRun): void {
+		if (run.options.live) {
+			this.connectLive(run, run.options.live);
+		} else {
+			this.connectScribe(run);
+		}
+	}
+
+	private connectLive(run: ParadisVoiceAgentRun, live: NonNullable<IParadisVoiceAgentSessionStart['live']>): void {
+		if (run.live) {
+			run.live.connect();
+			return;
+		}
+		const store = new DisposableStore();
+		const client = store.add(new ParadisGeminiLive(this.host.socketFactory, live.geminiKey, { model: live.model, system: live.system, functions: live.functions, language: run.options.language }, this.now));
+		run.live = client;
+		run.liveStore.value = store;
+		store.add(client.onDidReceiveEvent(event => {
+			if (this.run.value !== run || run.live !== client) {
+				return;
+			}
+			if (event.type === 'failed') {
+				this.fire({ type: 'failed', where: 'live', code: event.failure, detail: event.detail });
+				this.end(run);
+				return;
+			}
+			this.onLiveMessage(run, event.message);
+		}));
+		client.connect();
+	}
+
+	private onLiveMessage(run: ParadisVoiceAgentRun, message: ParadisVoiceAgentLiveMessage): void {
+		const now = this.now();
+		if (run.wake) {
+			run.wake.lastActivityAt = now;
+		}
+		switch (message.type) {
+			case 'usage':
+				this.fire({ type: 'liveUsage', usage: message.usage });
+				return;
+			case 'inputInterim':
+				this.apply(run, run.turns.partial(run.liveUser + message.text, now));
+				return;
+			case 'input':
+				run.liveUser += message.text;
+				this.apply(run, run.turns.partial(run.liveUser, now));
+				return;
+			case 'interrupted': {
+				const stop = run.turns.serverInterrupted(now);
+				if (stop) {
+					this.apply(run, [stop]);
+				}
+				return;
+			}
+			case 'audio': {
+				this.finishLiveUser(run, now);
+				run.liveGenerating = true;
+				if (run.liveDropping) {
+					return;
+				}
+				const pcm = decodeBase64(message.data).buffer;
+				run.turns.audioQueued(paradisPcmDurationMs(pcm, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE), paradisPcmRms(pcm), run.rate, now);
+				run.io.play(run.turns.gen, pcm);
+				run.queuedChunks++;
+				this.updateSpeaking(run);
+				return;
+			}
+			case 'output':
+				this.finishLiveUser(run, now);
+				run.liveGenerating = true;
+				if (!run.liveDropping) {
+					run.liveReply += message.text;
+					// 回り込みの判断に使う（鳴らした文字）。turnComplete まで「読み上げの文字がまだある」扱い
+					run.turns.speechText(message.text, now);
+				}
+				return;
+			case 'toolCall':
+				this.finishLiveUser(run, now);
+				// 窓が道具を行う間は考え中（待ち受けに戻さない・考え中は割り込みで止めない）
+				run.turns.setThinking(true);
+				this.fire({ type: 'liveToolCall', calls: message.calls });
+				return;
+			case 'toolCancel':
+				this.fire({ type: 'liveToolCancel', ids: message.ids });
+				return;
+			case 'turnComplete': {
+				this.finishLiveUser(run, now);
+				const reply = run.liveReply.trim();
+				if (reply) {
+					this.fire({ type: 'liveReply', text: reply, interrupted: run.liveDropping });
+				}
+				run.liveReply = '';
+				run.liveGenerating = false;
+				run.liveDropping = false;
+				run.turns.speechEnded();
+				this.updateSpeaking(run);
+				return;
+			}
+			case 'setupComplete':
+			case 'resumeHandle':
+			case 'goAway':
+			case 'activityStart':
+			case 'activityEnd':
+			case 'generationComplete':
+				return;
+		}
+	}
+
+	/** 返事が始まった（か返事の番が終わった）ので、ここまでの発話を確定として扱う。 */
+	private finishLiveUser(run: ParadisVoiceAgentRun, now: number): void {
+		const text = run.liveUser;
+		if (!text.trim()) {
+			return;
+		}
+		run.liveUser = '';
+		this.apply(run, run.turns.committed(text, now));
+	}
+
 	private connectScribe(run: ParadisVoiceAgentRun): void {
 		if (run.scribe) {
 			return;
@@ -244,6 +384,8 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			return;
 		}
 		run.wake.standby = true;
+		// 待ち受けの間は Gemini Live も切る（音を外へ送らない。続きの handle は次につなぐときに使う）
+		run.live?.close();
 		const scribe = run.scribe;
 		if (scribe) {
 			run.listenedSeconds += scribe.sentSeconds;
@@ -259,7 +401,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		}
 		run.wake.standby = false;
 		run.wake.lastActivityAt = this.now();
-		this.connectScribe(run);
+		this.connectListener(run);
 		this.fire({ type: 'state', state: 'listening' });
 	}
 
@@ -350,7 +492,8 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			return;
 		}
 		run.turns.setThinking(false);
-		if (!text.trim()) {
+		if (!text.trim() || run.options.live) {
+			// Gemini Live の作りでは、声は Gemini が出す
 			return;
 		}
 		const store = new DisposableStore();
@@ -423,12 +566,32 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		}
 	}
 
+	/** Gemini Live: 道具の結果を返す。 */
+	async liveToolResponse(responses: readonly IParadisVoiceAgentLiveToolResponse[]): Promise<void> {
+		const run = this.run.value;
+		if (run?.live) {
+			run.turns.setThinking(false);
+			run.live.sendToolResponse(responses);
+		}
+	}
+
+	/** Gemini Live: 文字で話しかける。待ち受けの間なら起こす。 */
+	async liveSendText(text: string): Promise<void> {
+		const run = this.run.value;
+		if (!run?.options.live || !text.trim()) {
+			return;
+		}
+		this.wakeUp(run);
+		run.live?.sendText(text);
+	}
+
 	async stop(): Promise<void> {
 		const run = this.run.value;
 		if (run === undefined) {
 			return;
 		}
 		run.scribe?.close();
+		run.live?.close();
 		await run.io.close();
 		if (this.run.value === run) {
 			this.end(run);
@@ -443,7 +606,11 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		if (run.wake && !this.onWakeAudio(run, run.wake, pcm)) {
 			return;
 		}
-		run.scribe?.sendAudio(pcm);
+		if (run.live) {
+			run.live.sendAudio(pcm);
+		} else {
+			run.scribe?.sendAudio(pcm);
+		}
 		const action = run.turns.micChunk(paradisPcmRms(pcm), paradisPcmDurationMs(pcm, PARADIS_VOICE_IO_MIC_SAMPLE_RATE), this.now());
 		if (action) {
 			this.apply(run, [action]);
@@ -496,6 +663,8 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			const rest = paradisVoiceAgentWakeRest(heard, wake.phrase);
 			if (rest !== undefined) {
 				this.apply(run, run.turns.committed(heard, this.now()));
+				// Gemini Live はつなぐ前の音を聞いていないので、聞き取った文（ウェイクワードを含む）を文字で渡す
+				run.live?.sendText(heard);
 			}
 			break;
 		}
@@ -522,6 +691,10 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 					this.fire({ type: 'echo', where: action.where });
 					break;
 				case 'stop':
+					// Gemini Live の返事の途中で止めたら、その返事の残りは turnComplete まで捨てる
+					if (run.live && run.liveGenerating) {
+						run.liveDropping = true;
+					}
 					this.fire({ type: 'stopped', reason: action.reason, abortReply: action.abortReply });
 					this.applyStop(run, action.nextGen);
 					break;
@@ -529,6 +702,11 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 					this.fire({ type: 'dropped', reason: action.reason, text: action.text });
 					break;
 				case 'turn':
+					if (run.options.live) {
+						// 返事は Gemini が作る。窓は記録と、確かめの答えにだけ使う
+						this.fire({ type: 'liveHeard', text: action.text });
+						break;
+					}
 					// 窓は必ず返事を作るか endReply を呼ぶ。その間は「考え中」（読み上げ中ではないので止めない）
 					run.turns.setThinking(true);
 					this.fire({ type: 'turn', text: action.text, supersedes: action.supersedes });
