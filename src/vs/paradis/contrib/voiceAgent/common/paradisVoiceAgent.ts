@@ -68,7 +68,8 @@ export interface IParadisVoiceAgentModel {
 
 /**
  * 会社ごとのモデル（並びの先頭が既定）。2026-12-19・20 に各社の料金ページと文書で見た ID とエフォートの値。
- * - Anthropic: effort は low・medium・high・xhigh・max（Claude Opus 5.5 / Sonnet 5.5 / Haiku 5.5）
+ * - Anthropic: effort は low・medium・high・xhigh・max（Claude Opus 5.6 / Sonnet 5.6 / Haiku 5.5）。Opus 5.6・Sonnet 5.6 は
+ *   2026-12-22 に確認（https://platform.claude.com/docs/en/about-claude/pricing 、.../build-with-claude/effort）
  * - Gemini: thinking_level はモデルごと（gemini-3.5-flash-lite は minimal〜high、gemini-3.8-flash は low〜high）
  * - OpenAI: reasoning.effort はモデルごとに none・minimal を受けないものがあるため、共通の low〜xhigh だけにする
  * 単価は同じ日の各社の料金ページ（短い文脈の値）。gemini-3.8-flash は 2026-12-31 までの値（2027-01-01 から $1.50 / $7.50）。
@@ -76,8 +77,8 @@ export interface IParadisVoiceAgentModel {
 export const PARADIS_VOICE_AGENT_MODELS: Readonly<Record<ParadisVoiceAgentLlmProvider, readonly IParadisVoiceAgentModel[]>> = Object.freeze({
 	anthropic: [
 		{ id: 'claude-haiku-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 },
-		{ id: 'claude-sonnet-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
-		{ id: 'claude-opus-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 4, outputUsdPerMTok: 20 },
+		{ id: 'claude-sonnet-5-6', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
+		{ id: 'claude-opus-5-6', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'low', inputUsdPerMTok: 4, outputUsdPerMTok: 20 },
 	],
 	gemini: [
 		{ id: 'gemini-3.5-flash-lite', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'minimal', inputUsdPerMTok: 0.3, outputUsdPerMTok: 2.5 },
@@ -100,10 +101,21 @@ export function paradisVoiceAgentLlmProvider(value: unknown): ParadisVoiceAgentL
 		: PARADIS_VOICE_AGENT_LLM_PROVIDER_DEFAULT;
 }
 
-/** 設定の値から、実際に使うモデルを決める。知らない ID（会社を変えた後の残りなど）は会社の既定にする。 */
+/** Claude の版付きの ID の系統（`claude-opus-5-5` → `opus`）。形が違えば undefined。 */
+function claudeFamily(id: string): string | undefined {
+	return /^claude-(?<family>[a-z]+)-\d/.exec(id)?.groups?.family;
+}
+
+/**
+ * 設定の値から、実際に使うモデルを決める。表から外した Claude の版（`claude-opus-5-5` など）を保存している人は、
+ * 同じ系統の今の版へ移す。それ以外の知らない ID（会社を変えた後の残りなど）は会社の既定にする。
+ */
 export function paradisVoiceAgentModel(provider: ParadisVoiceAgentLlmProvider, value: unknown): IParadisVoiceAgentModel {
 	const models = PARADIS_VOICE_AGENT_MODELS[provider];
-	return models.find(model => model.id === value) ?? models[0];
+	const family = typeof value === 'string' ? claudeFamily(value) : undefined;
+	return models.find(model => model.id === value)
+		?? (family !== undefined ? models.find(model => claudeFamily(model.id) === family) : undefined)
+		?? models[0];
 }
 
 /** 設定の値から、実際に使うエフォートを決める。そのモデルが受けない値は、モデルの既定にする。 */
