@@ -126,7 +126,7 @@ export class ParadisVoiceAgentWindowService extends Disposable implements IParad
 			const conversation = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentConversation, () => Date.now()));
 			this.windowConversation = conversation;
 			const voice = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentVoiceController, conversation));
-			const view = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentWindowView, auxiliaryWindow.container, conversation, voice));
+			const view = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentWindowView, auxiliaryWindow.container, conversation, voice, transparencyActive));
 			disposables.add(auxiliaryWindow.onUnload(() => this.onWindowClosed(disposables, auxiliaryWindow.createState())));
 			disposables.add(auxiliaryWindow.onWillLayout(() => view.layout()));
 

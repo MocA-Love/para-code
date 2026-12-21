@@ -193,6 +193,8 @@
 	flex: none;
 	display: flex;
 	align-items: center;
+	/* 狭い窓では文字の欄を次の行へ送り、はみ出さないようにする */
+	flex-wrap: wrap;
 	gap: var(--vscode-spacing-size80);
 	padding: var(--vscode-spacing-size100);
 	border-top: 1px solid var(--vscode-paradis-lineSubtle);
@@ -237,12 +239,6 @@
 	animation: paradis-status-pulse 1.6s ease-in-out infinite;
 }
 
-.paradis-voice-agent-mic.hidden,
-.paradis-voice-agent-enroll.hidden,
-.paradis-voice-agent-talk.hidden,
-.paradis-voice-agent-stop.hidden {
-	display: none;
-}
 
 /* 押して話す: 押している間 */
 .paradis-voice-agent-talk.active {
@@ -267,6 +263,47 @@
 }
 
 .paradis-voice-agent-bar > .paradis-field.paradis-voice-agent-input {
+	/* 狭い窓でも文字の欄が見えるだけの幅は残す */
+	flex: 1 1 160px;
+	min-width: 120px;
+}
+
+/* 状態は短い文字だけ。長い説明はツールチップに出す */
+.paradis-voice-agent-status {
+	max-width: 110px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* 声の登録の途中だけ出す帯 */
+.paradis-voice-agent-enroll-strip {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size100);
+	border-top: 1px solid var(--vscode-paradis-lineSubtle);
+	background-color: var(--vscode-paradis-raised);
+}
+
+.paradis-voice-agent-enroll-text {
 	flex: 1;
 	min-width: 0;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-text);
+	overflow-wrap: anywhere;
+}
+
+/* 透過が有効な間は OS のタイトルバーが無い（paradisVoiceAgentWindowService.ts）。エージェント一覧の窓と同じく、
+	見出しをつまんで窓を動かせるようにし、macOS が左上に描く信号の 3 つの分（titlebarpart.css と同じ 70px）を空ける。
+	押せる部品は no-drag に戻す（ParadisButton は <a> なので button では当たらない） */
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar {
+	-webkit-app-region: drag;
+	padding-left: 70px;
+}
+
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar .monaco-button,
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar .paradis-voice-agent-mode,
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar .paradis-voice-agent-cost {
+	-webkit-app-region: no-drag;
 }
