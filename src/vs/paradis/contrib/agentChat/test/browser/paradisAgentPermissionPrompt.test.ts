@@ -344,13 +344,14 @@ suite('Claude Code resume prompt on screen (Claude Code 2.1.306)', () => {
 		'  Enter to confirm · Esc to cancel',
 	].join('\n');
 
-	test('tells the three prompts shown right after reopening a conversation apart, and not other dialogs with the same footer', () => {
+	test('tells the three prompts shown right after reopening a conversation apart, does not name other dialogs with the same footer, and holds text back from those too', () => {
 		assert.deepStrictEqual({
 			kinds: [resumePrompt, narrow, sessionAge, newerModel, otherDialog, answered].map(paradisClaudeResumeScreenPrompt),
 			agent: [paradisScreenShowsAgentPrompt(sessionAge, 'claude'), paradisScreenShowsAgentPrompt(sessionAge, 'codex'), paradisScreenShowsAgentPrompt(newerModel, 'claude'), paradisScreenShowsAgentPrompt(otherDialog, 'claude')],
 		}, {
 			kinds: ['resume', 'resume', 'session-age', 'newer-model', undefined, undefined],
-			agent: [true, false, true, false],
+			// 知らない確認でも、出ている間の Enter は選択肢（ここでは「Yes, try it」）を選ぶので、文は送らない
+			agent: [true, false, true, true],
 		});
 	});
 
