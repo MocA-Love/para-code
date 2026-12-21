@@ -10,6 +10,9 @@
 // 返事を作れなかった理由の帯、会話の記録、話しかける欄（マイクのボタンで声の会話を始める・止める）。
 
 import * as dom from '../../../../base/browser/dom.js';
+import { IManagedHover } from '../../../../base/browser/ui/hover/hover.js';
+import { getDefaultHoverDelegate } from '../../../../base/browser/ui/hover/hoverDelegateFactory.js';
+import { IAction, toAction } from '../../../../base/common/actions.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
@@ -17,6 +20,8 @@ import { localize } from '../../../../nls.js';
 import { timeout } from '../../../../base/common/async.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
+import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { createParadisChip } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
@@ -119,8 +124,12 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 	private readonly micButton: ParadisButton;
 	private readonly talkButton: ParadisButton;
 	private readonly stopButton: ParadisButton;
-	private readonly enrollButton: ParadisButton;
-	private readonly enrollDoneButton: ParadisButton;
+	private readonly moreButton: ParadisButton;
+	private readonly enrollStrip: HTMLElement;
+	private readonly enrollText: HTMLElement;
+	private readonly statusHover: IManagedHover;
+	private readonly micHover: IManagedHover;
+	private readonly costHover: IManagedHover;
 	private readonly bannerStore = this._register(new DisposableStore());
 	/** 記録の中のボタン（描き直すたびに捨てる）。 */
 	private readonly logStore = this._register(new DisposableStore());
@@ -129,18 +138,29 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		container: HTMLElement,
 		private readonly conversation: ParadisVoiceAgentConversation,
 		private readonly voice: ParadisVoiceAgentVoiceController,
+		transparencyActive: boolean,
 		@ICommandService private readonly commandService: ICommandService,
 		@IHostService private readonly hostService: IHostService,
+		@IHoverService private readonly hoverService: IHoverService,
+		@IContextMenuService private readonly contextMenuService: IContextMenuService,
 	) {
 		super();
 		this.root = dom.append(container, $('.paradis-voice-agent-window'));
+		// 透過が有効な間は OS のタイトルバーが無い（エージェント一覧の窓と同じ）。見出しで窓を動かし、信号の 3 つの分を空ける
+		this.root.classList.toggle('paradis-voice-agent-transparent', transparencyActive);
 
 		const toolbar = dom.append(this.root, $('.paradis-voice-agent-toolbar'));
 		this.mode = dom.append(toolbar, $('span.paradis-voice-agent-mode'));
 		this.brain = dom.append(toolbar, $('span.paradis-voice-agent-brain'));
 		dom.append(toolbar, $('span.paradis-voice-agent-grow'));
 		this.cost = dom.append(toolbar, $('span.paradis-voice-agent-cost'));
+		this.costHover = this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('element'), this.cost, ''));
+		// 声の登録などの、ふだん使わない操作
+		this.moreButton = this._register(new ParadisButton(toolbar, { kind: 'icon', small: true, icon: Codicon.ellipsis, ariaLabel: localize('paradis.voiceAgent.window.more', "その他の操作") }));
+		this.hover(this.moreButton.element, localize('paradis.voiceAgent.window.more', "その他の操作"));
+		this._register(this.moreButton.onDidClick(() => this.showMoreMenu()));
 		const settings = this._register(new ParadisButton(toolbar, { kind: 'icon', small: true, icon: Codicon.gear, ariaLabel: localize('paradis.voiceAgent.window.settings', "音声エージェントの設定") }));
+		this.hover(settings.element, localize('paradis.voiceAgent.window.settings', "音声エージェントの設定"));
 		this._register(settings.onDidClick(() => void this.openSettings()));
 
 		this.banner = dom.append(this.root, $('.paradis-voice-agent-banner'));
@@ -148,15 +168,26 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this.log.setAttribute('role', 'log');
 		this.log.setAttribute('aria-live', 'polite');
 
+		// 声の登録の途中だけ出す帯（何秒集まったか、登録する・やめる）
+		this.enrollStrip = dom.append(this.root, $('.paradis-voice-agent-enroll-strip'));
+		this.enrollText = dom.append(this.enrollStrip, $('span.paradis-voice-agent-enroll-text'));
+		const enrollDone = this._register(new ParadisButton(this.enrollStrip, { kind: 'primary', small: true, label: localize('paradis.voiceAgent.window.enrollDone', "登録する") }));
+		this._register(enrollDone.onDidClick(() => void this.voice.finishEnroll()));
+		const enrollCancel = this._register(new ParadisButton(this.enrollStrip, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.enrollCancelShort', "やめる") }));
+		this._register(enrollCancel.onDidClick(() => void this.voice.cancelEnroll()));
+
 		const bar = dom.append(this.root, $('.paradis-voice-agent-bar'));
 		this.status = dom.append(bar, $('span.paradis-voice-agent-status'));
+		this.statusHover = this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('element'), this.status, ''));
 		this.micButton = this._register(new ParadisButton(bar, { kind: 'icon', small: true, icon: Codicon.mic, ariaLabel: localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）") }));
 		this.micButton.element.classList.add('paradis-voice-agent-mic');
-		this.micButton.element.classList.toggle('hidden', !this.voice.supported);
+		dom.setVisibility(this.voice.supported, this.micButton.element);
+		this.micHover = this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('element'), this.micButton.element, ''));
 		this._register(this.micButton.onDidClick(() => void this.voice.toggle()));
 		// 押して話す（設定「押している間だけ聞く」のときだけ出る）。押している間だけ聞く
 		this.talkButton = this._register(new ParadisButton(bar, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.talk', "押して話す") }));
 		this.talkButton.element.classList.add('paradis-voice-agent-talk');
+		this.hover(this.talkButton.element, localize('paradis.voiceAgent.window.talkHover', "押している間だけ聞きます（スペースキーを押していても同じ）"));
 		this._register(dom.addDisposableListener(this.talkButton.element, dom.EventType.POINTER_DOWN, (e: PointerEvent) => {
 			if (e.button === 0) {
 				this.talkButton.element.setPointerCapture(e.pointerId);
@@ -169,14 +200,8 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		// 読み上げを止める（話している間だけ出る。Esc でも止まる）
 		this.stopButton = this._register(new ParadisButton(bar, { kind: 'icon', small: true, icon: Codicon.debugStop, ariaLabel: localize('paradis.voiceAgent.window.stopSpeaking', "読み上げを止める (Esc)") }));
 		this.stopButton.element.classList.add('paradis-voice-agent-stop');
+		this.hover(this.stopButton.element, localize('paradis.voiceAgent.window.stopSpeaking', "読み上げを止める (Esc)"));
 		this._register(this.stopButton.onDidClick(() => void this.voice.stopSpeaking()));
-		// 声の登録（ウェイクワードを使う声の会話の間だけ出す）
-		this.enrollButton = this._register(new ParadisButton(bar, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.enroll', "声を登録") }));
-		this.enrollButton.element.classList.add('paradis-voice-agent-enroll');
-		this._register(this.enrollButton.onDidClick(() => void (this.voice.enrollSeconds === undefined ? this.voice.startEnroll() : this.voice.cancelEnroll())));
-		this.enrollDoneButton = this._register(new ParadisButton(bar, { kind: 'primary', small: true, label: localize('paradis.voiceAgent.window.enrollDone', "登録する") }));
-		this.enrollDoneButton.element.classList.add('paradis-voice-agent-enroll');
-		this._register(this.enrollDoneButton.onDidClick(() => void this.voice.finishEnroll()));
 		this.input = this._register(new ParadisInputField(bar, {
 			ariaLabel: localize('paradis.voiceAgent.window.inputAria', "音声エージェントに話しかける"),
 			placeholder: localize('paradis.voiceAgent.window.placeholderText', "文字で話しかける"),
@@ -184,6 +209,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		}));
 		this.input.element.classList.add('paradis-voice-agent-input');
 		this.sendButton = this._register(new ParadisButton(bar, { kind: 'primary', small: true, label: localize('paradis.voiceAgent.window.send', "送る") }));
+		this.hover(this.sendButton.element, localize('paradis.voiceAgent.window.sendHover', "文字で話しかける (Enter)"));
 		this._register(this.sendButton.onDidClick(() => this.submit()));
 		this._register(dom.addDisposableListener(this.input.inputElement, dom.EventType.KEY_DOWN, (e: KeyboardEvent) => {
 			if (e.key === 'Enter' && !e.isComposing) {
@@ -204,6 +230,30 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this._register(this.conversation.onDidChange(() => this.render()));
 		this._register(this.voice.onDidChange(() => this.render()));
 		this.render();
+	}
+
+	private hover(element: HTMLElement, text: string): void {
+		this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('element'), element, text));
+	}
+
+	/** 「…」のメニュー（声の登録・登録した声のこと）。 */
+	private showMoreMenu(): void {
+		const voiceOn = this.voice.state !== 'off' && this.voice.state !== 'starting';
+		const actions: IAction[] = [
+			toAction({
+				id: 'paradis.voiceAgent.enroll',
+				label: localize('paradis.voiceAgent.window.enrollMenu', "声を登録する…"),
+				tooltip: localize('paradis.voiceAgent.window.enrollMenuHint', "ウェイクワードを使う声の会話の間だけ使えます"),
+				enabled: voiceOn && this.voice.usesWakeWord && this.voice.enrollSeconds === undefined,
+				run: () => this.voice.startEnroll(),
+			}),
+			toAction({
+				id: 'paradis.voiceAgent.openSettingsMenu',
+				label: localize('paradis.voiceAgent.window.openSettingsMenu', "音声エージェントの設定を開く"),
+				run: () => this.openSettings(),
+			}),
+		];
+		this.contextMenuService.showContextMenu({ getAnchor: () => this.moreButton.element, getActions: () => actions });
 	}
 
 	focus(): void {
@@ -285,34 +335,31 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 				: localize('paradis.voiceAgent.window.declined', "やめました");
 	}
 
-	/** 下の帯の状態の文字。読み上げ中を最優先し、次に考え中、マイクの状態の順。 */
-	private statusText(thinking: boolean): string {
+	/** 下の帯の状態（短い文字と、ツールチップの説明）。読み上げ中を最優先し、次に考え中、マイクの状態の順。 */
+	private statusText(thinking: boolean): { readonly short: string; readonly detail: string } {
 		const state = this.voice.state;
+		const item = (short: string, detail: string) => ({ short, detail });
 		if (state === 'speaking') {
-			return localize('paradis.voiceAgent.window.speaking', "話しています");
+			return item(localize('paradis.voiceAgent.window.speaking', "話しています"), localize('paradis.voiceAgent.window.speakingDetail', "読み上げ中です。話し始めるか Esc で止まります。"));
 		}
 		if (this.conversation.state === 'confirming') {
-			return localize('paradis.voiceAgent.window.confirming', "許可を待っています");
+			return item(localize('paradis.voiceAgent.window.confirming', "許可を待っています"), localize('paradis.voiceAgent.window.confirmingDetail', "記録のカードの「許可」か「やめる」で決めてください。"));
 		}
 		if (thinking) {
-			return localize('paradis.voiceAgent.window.thinking', "考え中");
+			return item(localize('paradis.voiceAgent.window.thinking', "考え中"), localize('paradis.voiceAgent.window.thinkingDetail', "返事を作っています。"));
 		}
 		if (state === 'starting') {
-			return localize('paradis.voiceAgent.window.starting', "マイクを準備中");
-		}
-		const enrollSeconds = this.voice.enrollSeconds;
-		if (enrollSeconds !== undefined) {
-			return localize('paradis.voiceAgent.window.enrolling', "声を登録中（{0} / 6 秒）。ふだんの声で話してください", enrollSeconds.toFixed(1));
+			return item(localize('paradis.voiceAgent.window.starting', "準備中"), localize('paradis.voiceAgent.window.startingDetail', "マイクを準備しています。"));
 		}
 		if (state === 'standby') {
-			return localize('paradis.voiceAgent.window.standby', "ウェイクワードで起きます（音は手元で聞いています）");
+			return item(localize('paradis.voiceAgent.window.standbyShort', "待ち受け"), localize('paradis.voiceAgent.window.standby', "ウェイクワードで起きます（音は手元で聞いています）"));
 		}
 		if (state === 'listening') {
 			return this.voice.pushToTalk && !this.voice.talking
-				? localize('paradis.voiceAgent.window.holdToTalk', "押している間だけ聞きます")
-				: localize('paradis.voiceAgent.window.listening', "聞いています");
+				? item(localize('paradis.voiceAgent.window.holdToTalkShort', "押して話す"), localize('paradis.voiceAgent.window.holdToTalk', "押している間だけ聞きます"))
+				: item(localize('paradis.voiceAgent.window.listening', "聞いています"), localize('paradis.voiceAgent.window.listeningDetail', "話しかけてください。マイクのボタンで止まります。"));
 		}
-		return localize('paradis.voiceAgent.window.idle', "待機");
+		return item(localize('paradis.voiceAgent.window.idle', "待機"), localize('paradis.voiceAgent.window.idleDetail', "マイクのボタンで声の会話を始めます。下の欄から文字でも話しかけられます。"));
 	}
 
 	private render(): void {
@@ -326,9 +373,9 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		const usage = conversation.monthlyUsage;
 		const budget = conversation.monthlyBudget;
 		this.cost.textContent = localize('paradis.voiceAgent.window.cost', "この会話 {0}", usd(conversation.costUsd));
-		this.cost.title = budget > 0
+		this.costHover.update(budget > 0
 			? localize('paradis.voiceAgent.window.monthWithBudget', "今月 {0} / 上限 ${1}", usd(usage.usd), budget)
-			: localize('paradis.voiceAgent.window.month', "今月 {0}（上限なし）", usd(usage.usd));
+			: localize('paradis.voiceAgent.window.month', "今月 {0}（上限なし）", usd(usage.usd)));
 
 		this.bannerStore.clear();
 		dom.clearNode(this.banner);
@@ -390,17 +437,22 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		this.status.classList.toggle('thinking', thinking);
 		this.status.classList.toggle('listening', voiceState === 'listening' && !thinking);
 		this.status.classList.toggle('speaking', voiceState === 'speaking');
-		this.status.textContent = this.statusText(thinking);
+		const status = this.statusText(thinking);
+		this.status.textContent = status.short;
+		this.statusHover.update(status.detail);
 		const on = voiceState !== 'off';
 		const talkable = this.voice.pushToTalk && (voiceState === 'listening' || voiceState === 'speaking');
-		this.talkButton.element.classList.toggle('hidden', !talkable);
+		// 部品の CSS の display が勝つので、出し入れは要素の style で行う
+		dom.setVisibility(talkable, this.talkButton.element);
 		this.talkButton.element.classList.toggle('active', talkable && this.voice.talking);
 		this.talkButton.element.setAttribute('aria-pressed', String(this.voice.talking));
-		this.stopButton.element.classList.toggle('hidden', voiceState !== 'speaking');
-		const enrolling = this.voice.enrollSeconds !== undefined;
-		this.enrollButton.element.classList.toggle('hidden', !this.voice.usesWakeWord || voiceState === 'off' || voiceState === 'starting');
-		this.enrollButton.label = enrolling ? localize('paradis.voiceAgent.window.enrollCancel', "登録をやめる") : localize('paradis.voiceAgent.window.enroll', "声を登録");
-		this.enrollDoneButton.element.classList.toggle('hidden', !enrolling);
+		dom.setVisibility(voiceState === 'speaking', this.stopButton.element);
+		const enrollSeconds = this.voice.enrollSeconds;
+		dom.setVisibility(enrollSeconds !== undefined, this.enrollStrip);
+		this.enrollText.textContent = enrollSeconds !== undefined
+			? localize('paradis.voiceAgent.window.enrolling', "声を登録中（{0} / 6 秒）。ふだんの声で話してください", enrollSeconds.toFixed(1))
+			: '';
+		this.micHover.update(on ? localize('paradis.voiceAgent.window.micStop', "声の会話を止める") : localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）"));
 		this.micButton.element.classList.toggle('active', on);
 		this.micButton.element.setAttribute('aria-pressed', String(on));
 		this.micButton.element.setAttribute('aria-label', on ? localize('paradis.voiceAgent.window.micStop', "声の会話を止める") : localize('paradis.voiceAgent.window.micStart', "声で話す（マイクを使う）"));
