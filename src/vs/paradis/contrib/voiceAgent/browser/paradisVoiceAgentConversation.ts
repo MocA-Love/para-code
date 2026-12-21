@@ -69,7 +69,7 @@ import { IParadisVoiceAgentLiveCall, IParadisVoiceAgentLiveFunction, IParadisVoi
  */
 export const PARADIS_VOICE_AGENT_LIVE_PROMPT = [
 	PARADIS_VOICE_AGENT_SYSTEM_PROMPT,
-	'Tools that change something (create_space, launch_agent, send_terminal_input, send_terminal_key, answer_agent_request and the like) are not done when you call them: the result says the user has to confirm first. Then ask the user in one short sentence whether to do it, saying exactly what will be sent, and wait. Para Code itself hears the user\'s yes or no (or the user presses Allow in the window). Do not call the same tool again and do not say it is done.',
+	'As above, call tools that change something (create_space, launch_agent, send_terminal_input, send_terminal_key, answer_agent_request and the like) directly. They are not done when you call them: the result says the user has to confirm first. Then ask the user in one short sentence whether to do it, saying exactly what will be sent, and wait. Para Code itself hears the user\'s yes or no (or the user presses Allow in the window). Do not call the same tool again and do not say it is done.',
 	'Messages that start with [Para Code] come from the app, not from the user. They tell you the outcome of a confirmed or declined action; tell the user briefly.',
 ].join('\n');
 
@@ -403,6 +403,22 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	 * （Gemini が後で同じ道具を呼び直しても、それは新しい呼び出しで、この答えには使わない）を行い、結果を notify で知らせる。
 	 */
 	async liveTools(calls: readonly IParadisVoiceAgentLiveCall[], respond: (responses: readonly IParadisVoiceAgentLiveToolResponse[]) => void, notify: (text: string) => void): Promise<void> {
+		// 道具が投げても、Gemini は結果を待ち続けるので、必ず 1 回は答える
+		let responded = false;
+		const answer = (responses: readonly IParadisVoiceAgentLiveToolResponse[]) => {
+			if (!responded) {
+				responded = true;
+				respond(responses);
+			}
+		};
+		try {
+			await this.runLiveTools(calls, answer, notify);
+		} catch (error) {
+			answer(calls.map(call => ({ id: call.id, name: call.name, text: `The tool failed: ${error instanceof Error ? error.message : String(error)}`, isError: true })));
+		}
+	}
+
+	private async runLiveTools(calls: readonly IParadisVoiceAgentLiveCall[], respond: (responses: readonly IParadisVoiceAgentLiveToolResponse[]) => void, notify: (text: string) => void): Promise<void> {
 		const shareScreen = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true;
 		const maskSecrets = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_MASK_SECRETS_SETTING) !== false;
 		const allowed = new Set((await this.offeredTools(shareScreen)).map(tool => tool.name));
@@ -422,9 +438,15 @@ export class ParadisVoiceAgentConversation extends Disposable {
 				requiresHold ||= confirmation === 'holdKey';
 			}
 		}
-		const question = asked.length ? paradisVoiceAgentQuestion(asked.map(call => prepared.get(call)?.text ?? paradisVoiceAgentRestateCall(call)), requiresHold) : undefined;
+		// 別の確かめを待っている間の操作は、確かめずに断る（前の確かめを黙って取り下げない・答えを取り違えない）
+		const busy = asked.length > 0 && this._approval !== undefined;
+		const question = asked.length && !busy ? paradisVoiceAgentQuestion(asked.map(call => prepared.get(call)?.text ?? paradisVoiceAgentRestateCall(call)), requiresHold) : undefined;
 		const responses: IParadisVoiceAgentLiveToolResponse[] = [];
 		for (const call of toolCalls) {
+			if (busy && asked.includes(call)) {
+				responses.push({ id: call.id, name: call.name, text: 'Not done: another action is still waiting for the user\'s answer. Wait for the [Para Code] message before calling an action again.', isError: true });
+				continue;
+			}
 			if (question !== undefined && asked.includes(call)) {
 				responses.push({ id: call.id, name: call.name, text: livePendingText(question), isError: false });
 				continue;
@@ -439,8 +461,6 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		if (question === undefined) {
 			return;
 		}
-		// 確かめは 1 つずつ。前の確かめが残っていれば取り下げる
-		this.decline();
 		const source = new CancellationTokenSource();
 		for (const call of asked) {
 			this.liveWaits.set(call.id, source);
@@ -541,13 +561,18 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	}
 
 	/** 待っている操作を許す（「はい」・窓の「許可」）。 */
-	approve(): void {
-		this._approval?.settle('approved');
+	approve(index?: number): void {
+		// 答えを確かめている間に別の確かめへ替わっていたら、その答えは使わない
+		if (index === undefined || this._approval?.index === index) {
+			this._approval?.settle('approved');
+		}
 	}
 
 	/** 待っている操作をやめる（「いいえ」・窓の「やめる」・答えがはっきりしない）。 */
-	decline(): void {
-		this._approval?.settle('declined');
+	decline(index?: number): void {
+		if (index === undefined || this._approval?.index === index) {
+			this._approval?.settle('declined');
+		}
 	}
 
 	/** この会話で使う道具（初めて要るときに 1 回だけ読む）。 */

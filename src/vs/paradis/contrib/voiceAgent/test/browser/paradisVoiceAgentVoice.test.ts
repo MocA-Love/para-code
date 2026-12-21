@@ -65,7 +65,9 @@ class FakeSession implements IParadisVoiceAgentSession {
 	verdict: 'match' | 'mismatch' | 'unavailable' = 'unavailable';
 	async wake(): Promise<void> { this.calls.push(['wake']); }
 	async holdAwake(hold: boolean): Promise<void> { this.calls.push(['holdAwake', hold]); }
-	async verifyLastUtterance(): Promise<'match' | 'mismatch' | 'unavailable'> { return this.verdict; }
+	/** あれば、話者の確かめをこれが済むまで待たせる（確かめの間に別のことが起きる場合）。 */
+	verifyGate: Promise<void> | undefined;
+	async verifyLastUtterance(): Promise<'match' | 'mismatch' | 'unavailable'> { await this.verifyGate; return this.verdict; }
 	async startEnroll(): Promise<void> { this.calls.push(['startEnroll']); }
 	async finishEnroll(): Promise<'tooShort'> { return 'tooShort'; }
 	async cancelEnroll(): Promise<void> { this.calls.push(['cancelEnroll']); }
@@ -425,6 +427,52 @@ suite('Paradis voice agent: voice in the window', () => {
 			state: 'off',
 			problem: { kind: 'noKey', provider: 'gemini' },
 			calls: [],
+		});
+	});
+
+	test('Gemini Live: a yes still being checked is not used for a different question, and an action asked while another waits is refused', async () => {
+		const toolCalls: unknown[] = [];
+		const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+			listTools: async () => [{ name: 'launch_agent', description: '', inputSchema: { type: 'object' } }],
+			callTool: async (name: string, args: unknown) => { toolCalls.push([name, args]); return { text: 'launched', isError: false }; },
+		});
+		const { controller, conversation, session, settle } = create({ keys: ['gemini'], settings: { 'paradis.voiceAgent.listening': 'live' }, tools });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const asked = Event.toPromise(conversation.onDidRequestApproval);
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c1', name: 'launch_agent', args: { agent: 'codex' } }] });
+		await asked;
+		// もう 1 つの操作は、前の確かめが済むまで断る
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c2', name: 'launch_agent', args: { agent: 'claude' } }] });
+		await settle();
+		await settle();
+		let release: () => void = () => { };
+		session.verifyGate = new Promise<void>(resolve => release = resolve);
+		session.emitter.fire({ type: 'liveHeard', text: 'はい' });
+		await settle();
+		// 声を確かめている間に、窓で「やめる」を押し、Gemini が別の操作を呼んだ
+		conversation.decline();
+		await settle();
+		const asked3 = Event.toPromise(conversation.onDidRequestApproval);
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c3', name: 'launch_agent', args: { agent: 'gemini' } }] });
+		await asked3;
+		release();
+		await settle();
+		await settle();
+		const stillWaiting = conversation.approval !== undefined;
+		await controller.stop();
+		conversation.cancel();
+		await settle();
+		assert.deepStrictEqual({
+			refused: session.calls.filter(call => Array.isArray(call) && call[0] === 'liveToolResponse' && (call[1] as { id: string }[])[0].id === 'c2').map(call => (call as [string, { isError: boolean }[]])[1][0].isError),
+			stillWaiting,
+			toolCalls,
+			notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text),
+		}, {
+			refused: [true],
+			stillWaiting: true,
+			toolCalls: [],
+			notes: ['「はい」と聞こえましたが、確かめている間に聞いている内容が替わったので、この答えは使いませんでした。'],
 		});
 	});
 });

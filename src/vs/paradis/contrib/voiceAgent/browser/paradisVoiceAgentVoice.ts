@@ -436,7 +436,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				this._onDidChange.fire();
 				return;
 			case 'dropped':
-				conversation.addNote(dropNote(event.reason, event.text));
+				// Gemini Live では、渡さなかった発話も Gemini は聞いている（記録に残すと紛らわしいので出さない。確かめの答えには使わない）
+				if (!this.live) {
+					conversation.addNote(dropNote(event.reason, event.text));
+				}
 				return;
 			case 'turn':
 				this._interim = undefined;
@@ -499,6 +502,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 						this.keys.markInvalid(event.where === 'live' ? 'gemini' : 'elevenlabs');
 					}
 					conversation.setProblem({ kind: 'voiceService', where: event.where, failure: event.code });
+					if (event.where === 'live' && event.detail) {
+						// 閉じたときの理由（setup を断られた等）を記録に残す
+						conversation.addNote(localize('paradis.voiceAgent.voice.liveClosed', "Gemini Live の接続が閉じました（{0}）。", event.detail));
+					}
 				}
 				return;
 		}
@@ -510,6 +517,8 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	 */
 	private async answerApproval(text: string): Promise<void> {
 		const conversation = this.conversation;
+		// 声を確かめている間に、別の確かめへ替わることがある（Gemini Live が続けて道具を呼んだ等）。この答えは今の確かめにだけ使う
+		const index = conversation.approval?.index;
 		const answer = paradisVoiceAgentConfirmAnswer(text);
 		if (answer === 'yes' && conversation.approval?.requiresHold && !this._pushToTalk) {
 			// 人の段は、押して話すで（キーを押しながら）言った「はい」か、窓の「許可」だけで行う。押し続けて聞く設定では受けない
@@ -528,11 +537,15 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				conversation.addNote(localize('paradis.voiceAgent.voice.approvalUnverified', "登録した声か確かめられなかったので、許可しませんでした。窓の「許可」を押すか、少し長めに「はい、お願いします」と答えてください。"));
 				return;
 			}
+			if (conversation.approval?.index !== index) {
+				conversation.addNote(localize('paradis.voiceAgent.voice.approvalChanged', "「{0}」と聞こえましたが、確かめている間に聞いている内容が替わったので、この答えは使いませんでした。", text));
+				return;
+			}
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvedByVoice', "「{0}」と答えたので、許可しました。", text));
-			conversation.approve();
+			conversation.approve(index);
 			return;
 		}
-		conversation.decline();
+		conversation.decline(index);
 		if (answer === 'no') {
 			conversation.addNote(localize('paradis.voiceAgent.voice.declinedByVoice', "「{0}」と答えたので、やめました。", text));
 			return;

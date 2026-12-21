@@ -325,6 +325,14 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				return;
 			}
 			case 'setupComplete':
+				// つなぎ直した。前の接続の作りかけの返事は届かないので、読み上げの状態を戻す
+				run.liveUser = '';
+				run.liveReply = '';
+				run.liveGenerating = false;
+				run.liveDropping = false;
+				run.turns.speechEnded();
+				this.updateSpeaking(run);
+				return;
 			case 'resumeHandle':
 			case 'goAway':
 			case 'activityStart':

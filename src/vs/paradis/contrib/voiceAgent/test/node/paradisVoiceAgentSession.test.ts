@@ -531,8 +531,10 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 		const firstClosed = sockets[0].closed;
 		sockets[1].handlers.open();
 		sockets[1].receive({ setupComplete: {} });
-		// setup の後に何も送らず 120 秒たつと 1008 で閉じる。続きから接続し直す
+		// setup の後に何も送らず 120 秒たつと 1008 で閉じる。すぐにはつながず、次に送るときに続きからつなぐ
 		sockets[1].handlers.close(1008, 'idle');
+		const socketsAfterIdleClose = sockets.length;
+		await session.liveSendText('まだいる？');
 		sockets[2].handlers.open();
 		await flush();
 		assert.deepStrictEqual({
@@ -540,6 +542,7 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 			toolResponse: sockets[0].sent[1],
 			text: sockets[0].sent[2],
 			firstClosed,
+			socketsAfterIdleClose,
 			resumed: [(sockets[1].sent[0] as { setup: { sessionResumption: unknown } }).setup.sessionResumption, (sockets[2].sent[0] as { setup: { sessionResumption: unknown } }).setup.sessionResumption],
 			helperLines: helpers[0].lines,
 			events: events.filter(event => event.type !== 'usage' && event.type !== 'state'),
@@ -548,6 +551,7 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 			toolResponse: { toolResponse: { functionResponses: [{ id: 'c1', name: 'list_terminals', response: { output: '3 terminals' } }] } },
 			text: { realtimeInput: { text: '[Para Code] done' } },
 			firstClosed: true,
+			socketsAfterIdleClose: 2,
 			resumed: [{ handle: 'handle-1' }, { handle: 'handle-1' }],
 			helperLines: [{ type: 'play', gen: 0 }, { type: 'stop', gen: 1 }],
 			events: [
@@ -559,6 +563,28 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 				{ type: 'liveToolCancel', ids: ['c2'] },
 			],
 		});
+		await session.stop();
+	});
+
+	test('its own question coming back through the microphone is dropped, not taken as what the user said', async () => {
+		const { session, helpers, sockets, events, at } = create();
+		await session.start({ elevenLabsKey: '', voiceId: '', rate: 1, language: 'ja', pushToTalk: false, live: LIVE });
+		sockets[0].handlers.open();
+		helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+		await flush();
+		sockets[0].receive({ setupComplete: {} });
+		at(6000);
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(24_000, 0x40).toString('base64') } }] } } });
+		sockets[0].receive({ serverContent: { outputTranscription: { text: 'codex を起動するか？' } } });
+		sockets[0].receive({ serverContent: { turnComplete: true } });
+		at(6300);
+		sockets[0].receive({ serverContent: { inputTranscription: { text: 'codex を起動するか' } } });
+		at(6600);
+		sockets[0].receive({ serverContent: { outputTranscription: { text: 'うむ' } } });
+		await flush();
+		assert.deepStrictEqual(events.filter(event => event.type === 'liveHeard' || event.type === 'dropped'), [
+			{ type: 'dropped', reason: 'echo', text: 'codex を起動するか' },
+		]);
 		await session.stop();
 	});
 

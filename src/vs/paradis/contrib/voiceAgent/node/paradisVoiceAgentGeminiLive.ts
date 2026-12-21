@@ -98,7 +98,7 @@ export class ParadisGeminiLive extends Disposable {
 				}
 				const kind = paradisVoiceAgentLiveCloseFailure(code, reason, wasReady);
 				if (kind === 'reconnect' && this.mayReconnect()) {
-					this.connect();
+					// すぐにはつながない（待ち受け・押して話すで何も送らないと 120 秒で閉じるため）。次に送るときに続きからつなぐ
 					return;
 				}
 				this.fail(kind === 'reconnect' ? 'server' : kind, `${code} ${reason}`.trim());
