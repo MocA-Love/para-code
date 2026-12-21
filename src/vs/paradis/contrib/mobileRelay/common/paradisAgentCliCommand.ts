@@ -40,7 +40,8 @@ const codexOptionsWithValue = new Set(['-c', '--config', '--enable', '--disable'
 const codexNonInteractiveCommands = new Set(['exec', 'e', 'review', 'login', 'logout', 'mcp', 'plugin', 'mcp-server', 'app-server', 'remote-control', 'app', 'completion', 'update', 'doctor', 'sandbox', 'debug', 'apply', 'a', 'archive', 'delete', 'unarchive', 'cloud', 'exec-server', 'execpolicy', 'responses-api-proxy', 'stdio-to-uds', 'features', 'help', 'agents', 'queue', 'migrate-rollouts', 'migrate-nfs-db', 'tcp-tunnel', 'git-credential']);
 const claudeOptionsWithValue = new Set(['--add-dir', '--agent', '--agents', '--allowedTools', '--allowed-tools', '--append-system-prompt', '--betas', '--debug-file', '--disallowedTools', '--disallowed-tools', '--effort', '--fallback-model', '--file', '--input-format', '--json-schema', '--max-budget-usd', '--mcp-config', '--model', '-n', '--name', '--output-format', '--permission-mode', '--plugin-dir', '--plugin-url', '--remote-control', '-r', '--resume', '--session-id', '--setting-sources', '--settings']);
 // `logs`・`stop`・`kill`・`rm`・`respawn`・`purge` はバックグラウンドの会話を操作してすぐ終わる（会話を表示しない）。
-const claudeNonInteractiveCommands = new Set(['agents', 'auth', 'auto-mode', 'doctor', 'gateway', 'import', 'install', 'kill', 'logs', 'mcp', 'plugin', 'plugins', 'project', 'purge', 'respawn', 'rm', 'setup-token', 'stop', 'ultrareview', 'update', 'upgrade']);
+// `login`・`logout` は 2.1.345 から会話を開かず、`claude auth login`・`claude auth logout` を案内して終わる。
+const claudeNonInteractiveCommands = new Set(['agents', 'auth', 'auto-mode', 'doctor', 'gateway', 'import', 'install', 'kill', 'login', 'logout', 'logs', 'mcp', 'plugin', 'plugins', 'project', 'purge', 'respawn', 'rm', 'setup-token', 'stop', 'ultrareview', 'update', 'upgrade']);
 const claudeForkableResumeOptions = new Set(['-r', '--resume', '-c', '--continue']);
 const claudeResumeOptions = new Set([...claudeForkableResumeOptions, '--from-pr', '--teleport']);
 
