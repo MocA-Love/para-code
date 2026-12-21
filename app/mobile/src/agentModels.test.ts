@@ -28,8 +28,8 @@ describe('Claude のモデル候補', () => {
 	test('固定表は今の別名の指す先（fable は Fable 5.2）で、Haiku 5.5 も effort を持つ', () => {
 		expect(summary(agentModelOptions('claude'))).toEqual([
 			'fable|Fable 5.2|claude-fable-5-2|5',
-			'opus|Opus 5.5|claude-opus-5-5|5',
-			'sonnet|Sonnet 5.5|claude-sonnet-5-5|5',
+			'opus|Opus 5.6|claude-opus-5-6|5',
+			'sonnet|Sonnet 5.6|claude-sonnet-5-6|5',
 			'haiku|Haiku 5.5|claude-haiku-5-5|5',
 		]);
 		expect(agentModelOptions('codex')).toEqual([]);
@@ -56,11 +56,11 @@ describe('Claude のモデル候補', () => {
 		const pcOptions = claudeModelOptionsFromAgents(PC_AGENTS) ?? [];
 		const match = (model: string | undefined, options = agentModelOptions('claude')) => matchAgentModel('claude', model, options)?.label;
 		expect({
-			fixed: ['claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-fable-5-1', 'opus', 'claude-opus-5-5[1m]', undefined].map(model => match(model)),
+			fixed: ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-fable-5-1', 'opus', 'claude-opus-5-6[1m]', undefined].map(model => match(model)),
 			pc: ['claude-opus-5-5', 'claude-opus-5', 'claude-haiku-4-5-20251001', 'claude-fable-5-1'].map(model => match(model, pcOptions)),
 			names: ['claude-opus-5-5', 'claude-fable-5', 'claude-haiku-4-5-20251001', 'claude-mythos-5-1', 'gpt-5.5'].map(claudeModelDisplayName),
 		}).toEqual({
-			fixed: ['Opus 5.5', 'Fable 5.2', 'Haiku 5.5', undefined, undefined, undefined, 'Opus 5.5', 'Opus 5.5', undefined],
+			fixed: ['Opus 5.6', undefined, 'Fable 5.2', 'Haiku 5.5', undefined, undefined, undefined, 'Opus 5.6', 'Opus 5.6', undefined],
 			pc: ['Opus 5.5', 'Opus 5', 'Haiku 4.5', 'Fable 5.1'],
 			names: ['Opus 5.5', 'Fable 5', 'Haiku 4.5', 'Mythos 5.1', undefined],
 		});

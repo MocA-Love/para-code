@@ -114,7 +114,7 @@ suite('ParadisAgentModelCatalog', () => {
 		]);
 	});
 
-	test('選択肢には今のモデルだけを残す: Claude は別名、Codex は最も新しい世代で後継の無いもの', () => {
+	test('選択肢には今のモデルだけを残す: Claude は別名と Opus・Sonnet の 1 つ前の版、Codex は最も新しい世代で後継の無いもの', () => {
 		const model = (id: string, resolvedModel?: string, upgrade?: string) => ({ id, efforts: [], ...(resolvedModel !== undefined ? { resolvedModel } : {}), ...(upgrade !== undefined ? { upgrade } : {}) });
 		const ids = (agentId: string, models: ReturnType<typeof model>[]) => paradisSelectCurrentModels(agentId, models).map(candidate => candidate.id);
 		assert.deepStrictEqual({
@@ -123,6 +123,16 @@ suite('ParadisAgentModelCatalog', () => {
 				model('opus', 'claude-opus-5-5'), model('fable', 'claude-fable-5-1'), model('sonnet', 'claude-sonnet-5-5'), model('haiku', 'claude-haiku-5-5'),
 				model('claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001'), model('claude-sonnet-5', 'claude-sonnet-5'), model('claude-opus-5', 'claude-opus-5'),
 				model('claude-fable-5', 'claude-fable-5'), model('claude-opus-4-8', 'claude-opus-4-8'), model('claude-sonnet-4-6', 'claude-sonnet-4-6'),
+			]),
+			// Claude Code 2.1.354 の一覧（2026-12-22）。Opus と Sonnet だけ 1 つ前の版を残す
+			claude56: ids('claude', [
+				model('opus', 'claude-opus-5-6'), model('claude-opus-5-5', 'claude-opus-5-5'), model('fable', 'claude-fable-5-2'), model('sonnet', 'claude-sonnet-5-6'),
+				model('claude-sonnet-5-5', 'claude-sonnet-5-5'), model('haiku', 'claude-haiku-5-5'), model('claude-fable-5-1', 'claude-fable-5-1'),
+				model('claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001'), model('claude-sonnet-5', 'claude-sonnet-5'), model('claude-opus-5', 'claude-opus-5'),
+			]),
+			// 次の版が出たら、残す版も 1 つ進む（メジャーをまたいでも同じ）。CLI が返さない版は出さない
+			nextClaude: ids('claude', [
+				model('opus', 'claude-opus-6'), model('opus[1m]', 'claude-opus-6[1m]'), model('claude-opus-5-5', 'claude-opus-5-5'), model('claude-opus-5-6', 'claude-opus-5-6'), model('sonnet', 'claude-sonnet-5-7'),
 			]),
 			// 2.1.283 は Fable を版付きの id でしか出さなかった
 			oldClaude: ids('claude', [model('opus', 'claude-opus-5-5'), model('claude-fable-5-1', 'claude-fable-5-1'), model('claude-fable-5', 'claude-fable-5'), model('custom-model')]),
@@ -135,9 +145,11 @@ suite('ParadisAgentModelCatalog', () => {
 			]),
 			allOld: ids('codex', [model('gpt-5.5', undefined, 'gpt-6.1-sol')]),
 		}, {
-			claude: ['opus', 'fable', 'sonnet', 'haiku'],
+			claude: ['opus', 'fable', 'sonnet', 'haiku', 'claude-sonnet-5', 'claude-opus-5'],
+			claude56: ['opus', 'claude-opus-5-5', 'fable', 'sonnet', 'claude-sonnet-5-5', 'haiku'],
+			nextClaude: ['opus', 'opus[1m]', 'claude-opus-5-6', 'sonnet'],
 			oldClaude: ['opus', 'claude-fable-5-1', 'custom-model'],
-			mythos: ['opus', 'claude-mythos-5-1'],
+			mythos: ['opus', 'claude-mythos-5-1', 'claude-opus-4-8'],
 			codex: ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'custom'],
 			allOld: ['gpt-5.5'],
 		});
@@ -222,6 +234,7 @@ suite('ParadisAgentModelCatalog', () => {
 		}, {
 			current: { userDefined: false, codex: 'gpt-6-astra' },
 			past: [
+				{ userDefined: false, codex: 'gpt-6-astra' },
 				{ userDefined: false, codex: 'gpt-6-astra' },
 				{ userDefined: false, codex: 'gpt-6-astra' },
 				{ userDefined: false, codex: 'gpt-6-astra' },
@@ -361,6 +374,6 @@ suite('ParadisAgentModelCatalog', () => {
 	test('既定の定義を変えたら、変える前の値を過去の既定値（paradisAgentListPastDefaults.ts）の末尾に足す', () => {
 		// この指紋が変わったら、変える前の PARADIS_DEFAULT_AGENT_COMMANDS を JSON の形で
 		// PARADIS_PAST_DEFAULT_AGENT_COMMANDS へ足してから、ここの値を新しい指紋に書き換える
-		assert.strictEqual(stringHash(JSON.stringify(PARADIS_DEFAULT_AGENT_COMMANDS), 0), -955136696);
+		assert.strictEqual(stringHash(JSON.stringify(PARADIS_DEFAULT_AGENT_COMMANDS), 0), 1771407022);
 	});
 });
