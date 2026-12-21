@@ -7799,7 +7799,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				const server = str(event.payload?.mcp_server_name)?.trim();
 				this.setLiveState(event.token, {
 					phase: 'permission', source: 'hook', startedAt: event.at, updatedAt: event.at,
-					tool: server !== undefined && server.length > 0 ? `mcp__${server}` : 'mcp',
+					tool: server !== undefined && server.length > 0 ? `mcp__${server}` : event.payload?.notification_type !== undefined ? 'Bash' : 'mcp',
 					detail: truncateText(paradisElicitationSummary(event.payload), 500),
 				});
 				return;

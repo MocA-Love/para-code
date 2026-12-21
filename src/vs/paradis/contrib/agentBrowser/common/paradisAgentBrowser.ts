@@ -1253,10 +1253,37 @@ export function paradisAgentHookEntersWait(eventType: string, message: string | 
 }
 
 /**
+ * Claude Code のサンドボックスが止めたサイト・場所の許可の確認が出たことを知らせる Notification の本文（2.1.354 の実測。
+ * `notification_type` は `permission_prompt` だが、本文に「permission」を含まない）。止めたコマンドは失敗としてターンが続き、
+ * 確認はターンの後（Stop の後）に出る。PermissionRequest も、答えたことを知らせる hook も来ない（許可すると続きのターンの
+ * UserPromptSubmit が来るが、断ると何も来ない）ので、消えたことは画面で見る（agentChat/browser/paradisSandboxAskSettle.ts）。
+ */
+const CLAUDE_SANDBOX_ASK_MESSAGE = /^A sandboxed command needs (?:(?<network>network access)|access to a closed path)/;
+
+/** Notification がサンドボックスの許可の確認なら、何の許可か。違えば undefined。 */
+export function paradisClaudeSandboxAsk(message: string | undefined, notificationType: string | undefined): 'network' | 'path' | undefined {
+	const match = notificationType === 'permission_prompt' && message !== undefined ? CLAUDE_SANDBOX_ASK_MESSAGE.exec(message) : null;
+	return match === null ? undefined : match.groups?.network !== undefined ? 'network' : 'path';
+}
+
+/**
+ * auto mode の安全の確認が使えず、続け方を選ぶ確認が出たことを知らせる Notification の本文（2.1.354 の実測。
+ * `notification_type` は `agent_needs_input`）。選ぶまでエージェントは止まる。選んだ後は OSC 7501 が blocked から抜け、Esc なら
+ * Interrupt の hook も来るので、許可待ちに入れても残らない。
+ */
+const CLAUDE_AUTO_MODE_CHOICE_MESSAGE = /^Auto mode can't check actions in this session/;
+
+/**
  * MCP の入力の依頼（Claude Code の Elicitation hook）を、受信箱・通知に出す 1 行にする（例「MCP「github」が入力を求めています」）。
  * サーバー名が無ければ「MCP が入力を求めています」。payload の `message`（サーバーが示した文）は長さを絞って続ける。
  */
 export function paradisElicitationSummary(payload: Readonly<Record<string, unknown>> | undefined): string {
+	const sandboxAsk = paradisClaudeSandboxAsk(typeof payload?.message === 'string' ? payload.message : undefined, typeof payload?.notification_type === 'string' ? payload.notification_type : undefined);
+	if (sandboxAsk !== undefined) {
+		return sandboxAsk === 'network'
+			? localize('paradis.agentHook.sandboxAsk.network', "サンドボックスが止めたサイトへの接続の許可を待っています。ターミナルで答えてください")
+			: localize('paradis.agentHook.sandboxAsk.path', "サンドボックスが止めたファイルやフォルダへのアクセスの許可を待っています。ターミナルで答えてください");
+	}
 	const server = typeof payload?.mcp_server_name === 'string' ? payload.mcp_server_name.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
 	const message = typeof payload?.message === 'string' ? payload.message.trim().replace(/\s+/g, ' ').slice(0, 200) : '';
 	const head = server.length > 0
@@ -1307,6 +1334,9 @@ export function paradisNormalizeAgentHookEvent(eventType: string, message?: stri
 		// 種類の無い確認画面（設定の見直し・目標の提案など）も permission_prompt で届くので、本文の判定は続けて掛ける
 		// （答えても解く hook が来ない確認を、新しく許可待ちにしない）。
 		case 'Notification':
+			if (notificationType === 'agent_needs_input' && message !== undefined && CLAUDE_AUTO_MODE_CHOICE_MESSAGE.test(message)) {
+				return 'permission';
+			}
 			if (notificationType !== undefined && !PARADIS_CLAUDE_PERMISSION_NOTIFICATION_TYPES.has(notificationType)) {
 				return undefined;
 			}
