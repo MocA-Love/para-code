@@ -21,7 +21,8 @@ function target(platform: string, arch: string): string | undefined {
 
 export function getParadisSherpaPlatformFiles(platform: string, arch: string, nodeModulesRoot = 'node_modules'): string[] {
 	const name = target(platform, arch);
-	return name ? [path.posix.join(nodeModulesRoot, `sherpa-onnx-${name}`, '**')] : [];
+	// gulp.src throws "Invalid glob argument" on an empty list, so targets without a package (Linux, Windows) get a glob that matches nothing.
+	return [path.posix.join(nodeModulesRoot, `sherpa-onnx-${name ?? 'none'}`, '**')];
 }
 
 /** Drops the platform packages of other targets (and all of them off macOS). */
