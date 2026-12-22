@@ -851,6 +851,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 	/** `keepPosition` なら、見えている行の位置とグループの開閉も保つ（裏の取り直しで一覧を動かさない）。 */
 	private renderList(keepPosition = false): void {
 		const position = keepPosition ? this.captureListPosition() : undefined;
+		if (keepPosition) {
+			this.list.classList.add('laid-out');
+		}
 		// 一覧を作り直すと、フォーカスしていた行が DOM から外れる。同じ会話の行へ戻す（↑↓ で続けて動けるように）
 		const active = this.list.ownerDocument.activeElement;
 		const focusedRow = dom.isHTMLElement(active) && this.list.contains(active) ? active.closest<HTMLElement>('.paradis-session-resume-row') : null;
@@ -1495,7 +1498,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		if (this.listedAt === before) {
 			return session;
 		}
-		// 答えなかったマシン（切れている SSH 先など）の会話は一覧に出ないが、消えたとは限らない
+		// 答えなかったマシン（切れている SSH 先など）の会話と、上限の件数から押し出された会話は、一覧に無くても消えたとは限らない
 		return this.sessions.find(candidate => candidate.catalogId === session.catalogId) ?? (this.client.mayStillExist(session.catalogId) ? session : undefined);
 	}
 

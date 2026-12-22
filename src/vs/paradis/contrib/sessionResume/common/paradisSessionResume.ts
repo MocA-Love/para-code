@@ -15,6 +15,11 @@ import { PARADIS_CLAUDE_DEFAULT_PERMISSION_FLAG, PARADIS_CODEX_FULL_AUTO_FLAGS }
 
 export const PARADIS_SESSION_RESUME_CHANNEL = 'paradisSessionResume';
 
+/** 1 回の一覧に載せる会話の上限（1 台のマシンの分も、マシンをまとめた後も）。 */
+export const PARADIS_RESUME_MAX_SESSIONS = 600;
+/** 1 つのスペースから載せる Claude Code の会話の上限。 */
+export const PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE = 200;
+
 export type ParadisResumeAgent = ParadisAgentKind;
 /** What resumes an OpenCode session: `opencode`, or the absolute path of a remembered bridge-capable OpenCode-compatible CLI. */
 export type ParadisResumeCli = string;

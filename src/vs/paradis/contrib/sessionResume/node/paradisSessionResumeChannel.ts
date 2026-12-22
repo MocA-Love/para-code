@@ -60,15 +60,15 @@ import {
 	PARADIS_SESSION_RESUME_CHANNEL,
 	ParadisResumeAgent,
 	paradisAntigravityModelParts,
+	PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE,
+	PARADIS_RESUME_MAX_SESSIONS,
 } from '../common/paradisSessionResume.js';
 
 const nodeRequire = createRequire(import.meta.url);
-const MAX_SESSIONS = 600;
 const MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
 const MAX_PREVIEW_MESSAGES = 200;
 /** コピーする「最初の依頼」の上限。貼り付けた長文もそのまま写せるよう、一覧用より長くする。 */
 const MAX_DETAILS_PROMPT_CHARS = 256 * 1024;
-const MAX_CLAUDE_SESSIONS_PER_SPACE = 200;
 // 一覧行の「最新の会話」プレビュー用に transcript の末尾から読む量。
 // 最後のメッセージ行がこの長さを超えると採取できないが、その場合は preview(最初のプロンプト)へフォールバックする。
 export const LAST_MESSAGE_TAIL_BYTES = 16 * 1024;
@@ -672,7 +672,7 @@ export class ParadisSessionResumeService {
 		}
 		// 選んでいるホームの state DB は、リンクで後から入った会話を知らない（Codex の取り込みは初回だけ）ので、
 		// そのホームからは一覧に出てこない。同じ場所に同じファイル（ハードリンク）があれば、そのホームで再開させる。
-		const visible = await Promise.all(deduplicated.slice(0, MAX_SESSIONS).map(session => isPreferred(session) ? session : this.withLinkedPreferredCodexHome(session, preferredCodexHomes)));
+		const visible = await Promise.all(deduplicated.slice(0, PARADIS_RESUME_MAX_SESSIONS).map(session => isPreferred(session) ? session : this.withLinkedPreferredCodexHome(session, preferredCodexHomes)));
 		this.trimCatalog(new Set(visible.map(session => session.catalogId)));
 		void this.claudePlaces.save();
 		return await this.attachLatestMessages(visible);
@@ -1018,7 +1018,7 @@ export class ParadisSessionResumeService {
 		this.searchRevisions.set(clientId, revision);
 		const terms = rawQuery.trim().toLocaleLowerCase().slice(0, 200).split(/\s+/).filter(Boolean);
 		if (terms.length === 0) {
-			const result = requestedCatalogIds.slice(0, MAX_SESSIONS).filter(catalogId => this.catalog.has(catalogId)).map(catalogId => ({
+			const result = requestedCatalogIds.slice(0, PARADIS_RESUME_MAX_SESSIONS).filter(catalogId => this.catalog.has(catalogId)).map(catalogId => ({
 				catalogId, matchCount: 0, snippet: '', source: 'metadata' as const,
 			}));
 			if (this.searchRevisions.get(clientId) === revision) {
@@ -1028,7 +1028,7 @@ export class ParadisSessionResumeService {
 		}
 		const matches: IParadisResumeSearchResult[] = [];
 		// 全文走査は検索時だけ。各検索の並列数を抑えつつ、service全体でもreadを制限する。
-		const entries = [...new Set(requestedCatalogIds)].slice(0, MAX_SESSIONS)
+		const entries = [...new Set(requestedCatalogIds)].slice(0, PARADIS_RESUME_MAX_SESSIONS)
 			.map(catalogId => [catalogId, this.catalog.get(catalogId)] as const)
 			.filter((entry): entry is readonly [string, ICatalogEntry] => entry[1] !== undefined);
 		let cursor = 0;
@@ -1186,7 +1186,7 @@ export class ParadisSessionResumeService {
 		await Promise.all(Array.from({ length: Math.min(8, transcriptNames.length) }, () => statWorker()));
 		const candidates = discovered
 			.sort((a, b) => b.updatedAt - a.updatedAt)
-			.slice(0, MAX_CLAUDE_SESSIONS_PER_SPACE);
+			.slice(0, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE);
 		let cursor = 0;
 		const worker = async (): Promise<void> => {
 			while (cursor < candidates.length) {
@@ -1279,7 +1279,7 @@ export class ParadisSessionResumeService {
 		const brainRoot = paradisAntigravityBrainRoot(this.antigravityHome);
 		let conversations: readonly IParadisAntigravityConversationSummary[];
 		try {
-			conversations = paradisListAntigravityConversations(paradisAntigravitySummariesDatabasePath(this.antigravityHome), MAX_SESSIONS, includeArchived);
+			conversations = paradisListAntigravityConversations(paradisAntigravitySummariesDatabasePath(this.antigravityHome), PARADIS_RESUME_MAX_SESSIONS, includeArchived);
 			const [realHome, realBrain] = await Promise.all([fs.realpath(cliHome), fs.realpath(brainRoot)]);
 			if (!pathInside(realHome, realBrain)) {
 				return;
@@ -1447,7 +1447,7 @@ export class ParadisSessionResumeService {
 						...(resumeCodexHome !== undefined ? { codexHome: resumeCodexHome } : {}),
 						...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}),
 					}, transcriptPath, codexHome, target);
-					if (++accepted >= MAX_SESSIONS) {
+					if (++accepted >= PARADIS_RESUME_MAX_SESSIONS) {
 						break;
 					}
 				}
@@ -1510,7 +1510,7 @@ export class ParadisSessionResumeService {
 		};
 		await Promise.all(Array.from({ length: Math.min(8, paths.length) }, () => statWorker()));
 		candidates.sort((a, b) => b.updatedAt - a.updatedAt);
-		candidates.splice(MAX_SESSIONS);
+		candidates.splice(PARADIS_RESUME_MAX_SESSIONS);
 		let readCursor = 0;
 		const readWorker = async (): Promise<void> => {
 			while (readCursor < candidates.length) {

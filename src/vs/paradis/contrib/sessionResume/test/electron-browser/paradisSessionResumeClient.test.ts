@@ -16,7 +16,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { ISharedProcessService } from '../../../../../platform/ipc/electron-browser/services.js';
 import { IRemoteAgentConnection, IRemoteAgentService } from '../../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisCodexLaunchHomeService } from '../../../codexAccounts/browser/paradisCodexLaunchHomeService.js';
-import { IParadisResumeSession } from '../../common/paradisSessionResume.js';
+import { IParadisResumeSession, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, PARADIS_RESUME_MAX_SESSIONS } from '../../common/paradisSessionResume.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from '../../electron-browser/paradisSessionResumeClient.js';
 
 suite('ParadisSessionResumeClient', () => {
@@ -246,6 +246,28 @@ suite('ParadisSessionResumeClient', () => {
 			adopted: [['preview'], true, false],
 			mayStillExist: [false, true, true],
 		});
+	});
+
+	test('does not take a conversation pushed out of a full list as deleted, and can still link it', async () => {
+		const run = async (listed: readonly IParadisResumeSession[]) => {
+			const local = new RecordingChannel();
+			const client = createClient(local, null, '/selected-home');
+			local.result = [session('old')];
+			await client.list({ spaces: [localSpace('a')] });
+			local.result = listed;
+			await client.list({ spaces: [localSpace('a')] });
+			local.calls.length = 0;
+			await client.linkCodexSession('catalog-old').catch(() => undefined);
+			return { mayStillExist: client.mayStillExist('catalog-old'), linkAsked: local.calls.map(call => call.args) };
+		};
+		const many = (count: number, agent: IParadisResumeSession['agent']) => Array.from({ length: count }, (_, index) => ({ ...session(`new-${index}`), agent }));
+		const kept = { mayStillExist: true, linkAsked: [['catalog-old', '/selected-home']] };
+		const gone = { mayStillExist: false, linkAsked: [] };
+		assert.deepStrictEqual({
+			full: await run(many(PARADIS_RESUME_MAX_SESSIONS, 'codex')),
+			fullSpace: await run(many(PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, 'claude')),
+			notFull: await run([...many(PARADIS_RESUME_MAX_SESSIONS - PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, 'codex'), ...many(PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE - 1, 'claude')]),
+		}, { full: kept, fullSpace: kept, notFull: gone });
 	});
 
 	test('returns results from the machine that succeeded when the other machine fails to list', async () => {
