@@ -229,14 +229,65 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 			events: [
 				{ type: 'state', state: 'starting' },
 				{ type: 'state', state: 'listening', voiceProcessing: true },
-				{ type: 'turn', text: 'ターミナルはいくつある', supersedes: false },
+				{ type: 'turn', text: 'ターミナルはいくつある', supersedes: false, reply: 1 },
 				{ type: 'speaking', speaking: true },
+				{ type: 'firstAudio', afterSpeechEndMs: 1000 },
 				{ type: 'echo', where: 'partial' },
 				{ type: 'interim', text: '待ってブラウザのほう' },
 				{ type: 'stopped', reason: 'partial', abortReply: false },
 				{ type: 'speaking', speaking: false },
 				{ type: 'interimCleared' },
-				{ type: 'turn', text: '待ってブラウザのほうを見て', supersedes: false },
+				{ type: 'turn', text: '待ってブラウザのほうを見て', supersedes: false, reply: 2 },
+			],
+		});
+		await session.stop();
+	});
+
+	test('a reply read while it is made: parts go to one speech, talking over it stops the reply, and late parts of a stopped reply are not read', async () => {
+		const { session, helpers, sockets, events, at } = create();
+		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false });
+		const scribe = sockets[0];
+		scribe.receive({ message_type: 'session_started' });
+		helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+		await flush();
+		at(1000);
+		scribe.receive({ message_type: 'committed_transcript', text: 'ターミナルを見て' });
+		await session.speakPart(1, '見てみます。');
+		await session.speakPart(1, 'ターミナルは');
+		const speech = sockets[1];
+		speech.handlers.open();
+		at(1400);
+		speech.receive({ audio: Buffer.alloc(48_000, 0x40).toString('base64') });
+		// 返事の途中（考え中）に話し始めたので、返事ごと止める
+		at(1600);
+		scribe.receive({ message_type: 'partial_transcript', text: 'ちょっと待ってそれじゃない' });
+		// 止まったと知る前に窓が送った続きは読まない
+		await session.speakPart(1, '三つです。');
+		await session.speakEnd(1);
+		const socketsAfterStop = sockets.length;
+		// 次の返事: 道具を待つ間に読み上げの接続が閉じても、続きはつなぎ直して読む
+		at(3000);
+		scribe.receive({ message_type: 'committed_transcript', text: 'ブラウザのほう' });
+		await session.speakPart(2, '見ます。');
+		sockets[2].handlers.open();
+		sockets[2].handlers.close(1000, '');
+		await session.speakPart(2, '開いています。');
+		await session.speakEnd(2);
+		sockets[3].handlers.open();
+		assert.deepStrictEqual({
+			firstSpeech: speech.sent,
+			socketsAfterStop,
+			reopened: sockets[3].sent,
+			events: events.filter(event => event.type === 'turn' || event.type === 'stopped' || event.type === 'firstAudio'),
+		}, {
+			firstSpeech: [{ voices: ['voice-fake'] }, { inputs: [{ text: '見てみます。', voice_id: 'voice-fake' }] }, { flush: true }],
+			socketsAfterStop: 2,
+			reopened: [{ voices: ['voice-fake'] }, { inputs: [{ text: '開いています。', voice_id: 'voice-fake' }] }, { flush: true }, { close_socket: true }],
+			events: [
+				{ type: 'turn', text: 'ターミナルを見て', supersedes: false, reply: 1 },
+				{ type: 'firstAudio', afterSpeechEndMs: 400 },
+				{ type: 'stopped', reason: 'partial', abortReply: true },
+				{ type: 'turn', text: 'ブラウザのほう', supersedes: false, reply: 2 },
 			],
 		});
 		await session.stop();
@@ -494,6 +545,7 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 				{ type: 'interim', text: 'ターミナルはいくつある' },
 				{ type: 'interimCleared' },
 				{ type: 'liveHeard', text: 'ターミナルはいくつある' },
+				{ type: 'firstAudio', afterSpeechEndMs: 0 },
 				{ type: 'speaking', speaking: true },
 				{ type: 'liveUsage', usage: { audioIn: 100, textIn: 2000, audioOut: 80, textOut: 300 } },
 				{ type: 'liveReply', text: '三つです', interrupted: false },

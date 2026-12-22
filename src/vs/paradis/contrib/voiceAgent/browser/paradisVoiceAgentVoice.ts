@@ -84,6 +84,8 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	private _state: ParadisVoiceAgentVoiceState = 'off';
 	private _interim: string | undefined;
 	private turnSequence = 0;
+	/** 今作っている返事の番号（声の会話の turn の番号）。返事の途中に読む確かめも、この返事の読み上げに足す。 */
+	private activeReply: number | undefined;
 	private _usesWake = false;
 	private holdingAwake = false;
 	/** 声の登録で集めた声の長さ（秒）。登録していなければ undefined。 */
@@ -120,7 +122,12 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		// 操作の確かめは、声の会話の間なら読み上げる（答えは次の発話で受ける）。答えを待つ間は待ち受けに戻さない
 		this._register(this.conversation.onDidRequestApproval(question => {
 			if (this._state !== 'off' && this._state !== 'starting') {
-				void this.voice.session().speak(question);
+				// 返事を流しながら読んでいる途中なら、同じ読み上げに足す（先に読んでいるひと言を切らない）
+				if (this.activeReply !== undefined) {
+					void this.voice.session().speakPart(this.activeReply, question);
+				} else {
+					void this.voice.session().speak(question);
+				}
 				this.holdingAwake = true;
 				void this.voice.session().holdAwake(true);
 			}
@@ -448,7 +455,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 					void this.answerApproval(event.text);
 					return;
 				}
-				void this.answer(event.text);
+				void this.answer(event.text, event.reply);
+				return;
+			case 'firstAudio':
+				conversation.setFirstAudio(event.afterSpeechEndMs);
 				return;
 			case 'stopped':
 				// Gemini Live では作りかけの返事は Gemini の側で止まる（窓に作りかけの返事は無い）
@@ -562,13 +572,22 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	}
 
 	/** 確定した発話に返事を作り、読み上げる。作れなかったら理由は帯に出ている（conversation.problem）。 */
-	private async answer(text: string): Promise<void> {
+	private async answer(text: string, reply?: number): Promise<void> {
 		const sequence = ++this.turnSequence;
 		const session = this.voice.session();
 		const before = this.conversation.entries.length;
-		await this.conversation.send(text);
+		this.activeReply = reply;
+		// 流しながら受けられる会社なら、返事を文ごとに読み上げへ渡す
+		const { streamed } = await this.conversation.send(text, reply === undefined ? undefined : { say: part => void session.speakPart(reply, part) });
+		if (this.activeReply === reply) {
+			this.activeReply = undefined;
+		}
 		if (sequence !== this.turnSequence) {
 			// 次の発話が来て、この返事は捨てられた
+			return;
+		}
+		if (streamed && reply !== undefined) {
+			await session.speakEnd(reply);
 			return;
 		}
 		const entries = this.conversation.entries;

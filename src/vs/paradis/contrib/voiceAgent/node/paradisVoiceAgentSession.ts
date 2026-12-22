@@ -107,6 +107,11 @@ class ParadisVoiceAgentRun extends Disposable {
 	lastUsageAt = 0;
 	/** 押して話すで、今押している。 */
 	talking = false;
+	/** 今の返事の番号（turn ごとに増える）と、止めた返事の番号。 */
+	reply = 0;
+	closedReply = 0;
+	/** 返事の最初の音を待っている（話し終わりの時刻）。 */
+	firstAudioFrom: number | undefined;
 
 	constructor(readonly options: IParadisVoiceAgentSessionStart, host: IParadisVoiceAgentSessionHost) {
 		super();
@@ -286,6 +291,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				if (run.liveDropping) {
 					return;
 				}
+				this.noteFirstAudio(run, now);
 				const pcm = decodeBase64(message.data).buffer;
 				run.turns.audioQueued(paradisPcmDurationMs(pcm, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE), paradisPcmRms(pcm), run.rate, now);
 				run.io.play(run.turns.gen, pcm);
@@ -515,6 +521,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			const now = this.now();
 			switch (event.type) {
 				case 'audio':
+					this.noteFirstAudio(run, now);
 					run.turns.audioQueued(paradisPcmDurationMs(event.pcm, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE), paradisPcmRms(event.pcm), run.rate, now);
 					run.io.play(run.turns.gen, event.pcm);
 					run.queuedChunks++;
@@ -541,6 +548,75 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		speech.push(text);
 		speech.end();
 		this.updateSpeaking(run);
+	}
+
+	async speakPart(reply: number, text: string): Promise<void> {
+		const run = this.run.value;
+		if (run === undefined || run.options.live || reply !== run.reply || reply <= run.closedReply || !text) {
+			return;
+		}
+		// 道具を待つ間に読み上げの接続が閉じていたら（読み終えた・相手が切った）、つなぎ直す
+		const speech = run.speech ?? this.openSpeech(run);
+		run.turns.speechText(text, this.now());
+		speech.push(text);
+		this.updateSpeaking(run);
+	}
+
+	async speakEnd(reply: number): Promise<void> {
+		const run = this.run.value;
+		if (run === undefined || reply !== run.reply) {
+			return;
+		}
+		run.turns.setThinking(false);
+		run.speech?.end();
+		this.updateSpeaking(run);
+	}
+
+	/** 返事の読み上げの接続を開く（文字は speakPart で足し、speakEnd で締める）。 */
+	private openSpeech(run: ParadisVoiceAgentRun): ParadisElevenLabsSpeech {
+		const store = new DisposableStore();
+		const speech = store.add(new ParadisElevenLabsSpeech(this.host.socketFactory, run.options.elevenLabsKey, run.options.voiceId));
+		run.speechStore.value = store;
+		run.speech = speech;
+		store.add(speech.onDidReceiveEvent(event => {
+			if (run.speech !== speech) {
+				return;
+			}
+			const now = this.now();
+			switch (event.type) {
+				case 'audio':
+					this.noteFirstAudio(run, now);
+					run.turns.audioQueued(paradisPcmDurationMs(event.pcm, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE), paradisPcmRms(event.pcm), run.rate, now);
+					run.io.play(run.turns.gen, event.pcm);
+					run.queuedChunks++;
+					this.updateSpeaking(run);
+					return;
+				case 'chars':
+					run.speechChars += event.count;
+					this.reportUsage(run, true);
+					return;
+				case 'ended':
+				case 'failed':
+					// 返事の途中なら（考え中）、まだ読む文字が来るかもしれないので「読み上げの文字がある」は残さない
+					run.turns.speechEnded();
+					run.clearSpeech();
+					if (event.type === 'failed') {
+						this.fire({ type: 'failed', where: 'speech', code: event.failure, detail: event.detail });
+					}
+					this.updateSpeaking(run);
+					return;
+			}
+		}));
+		return speech;
+	}
+
+	/** 返事の最初の音なら、話し終わりからの時間を知らせる（1 つの返事で 1 回）。 */
+	private noteFirstAudio(run: ParadisVoiceAgentRun, now: number): void {
+		const from = run.firstAudioFrom;
+		if (from !== undefined) {
+			run.firstAudioFrom = undefined;
+			this.fire({ type: 'firstAudio', afterSpeechEndMs: Math.max(0, now - from) });
+		}
 	}
 
 	async endReply(): Promise<void> {
@@ -712,19 +788,32 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				case 'turn':
 					if (run.options.live) {
 						// 返事は Gemini が作る。窓は記録と、確かめの答えにだけ使う
+						run.firstAudioFrom = this.speechEndAt(run);
 						this.fire({ type: 'liveHeard', text: action.text });
 						break;
 					}
 					// 窓は必ず返事を作るか endReply を呼ぶ。その間は「考え中」（読み上げ中ではないので止めない）
 					run.turns.setThinking(true);
-					this.fire({ type: 'turn', text: action.text, supersedes: action.supersedes });
+					run.reply++;
+					run.firstAudioFrom = this.speechEndAt(run);
+					this.fire({ type: 'turn', text: action.text, supersedes: action.supersedes, reply: run.reply });
 					break;
 			}
 		}
 	}
 
+	/** 話し終わりの時刻（最後に大きい声が聞こえた時刻。古すぎれば今）。 */
+	private speechEndAt(run: ParadisVoiceAgentRun): number {
+		const now = this.now();
+		const voice = run.turns.lastVoiceAt;
+		return voice > 0 && now - voice < 10_000 ? Math.min(voice, now) : now;
+	}
+
 	private applyStop(run: ParadisVoiceAgentRun, nextGen: number): void {
 		run.clearSpeech();
+		// 止めた返事の続き（窓が止まったと知る前に送ってくる分）は読まない
+		run.closedReply = run.reply;
+		run.firstAudioFrom = undefined;
 		run.io.stopPlayback(nextGen);
 		run.queuedChunks = 0;
 		run.playedChunks = 0;

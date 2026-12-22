@@ -433,6 +433,10 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			if (entry.latencyMs !== undefined) {
 				meta.push(localize('paradis.voiceAgent.window.latency', "{0} 秒", (entry.latencyMs / 1000).toFixed(1)));
 			}
+			if (entry.firstAudioMs !== undefined) {
+				// 話し終わりから返事の最初の音まで（流しながら読むと短くなる。前と後を比べるため）
+				meta.push(localize('paradis.voiceAgent.window.firstAudio', "最初の音 {0} 秒", (entry.firstAudioMs / 1000).toFixed(1)));
+			}
 			if (entry.costUsd !== undefined) {
 				meta.push(usd(entry.costUsd));
 			}

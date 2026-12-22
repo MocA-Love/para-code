@@ -19,6 +19,7 @@ import { TestConfigurationService } from '../../../../../platform/configuration/
 import { AuthInfo, Credentials, IRequestService } from '../../../../../platform/request/common/request.js';
 import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
 import { IParadisAivisSettings, IParadisNotificationsSettingsService } from '../../../notifications/browser/paradisNotificationsSettings.js';
+import { ParadisStreamFetch } from '../../browser/paradisVoiceAgentStreamFetch.js';
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from '../../browser/paradisVoiceAgentToolsService.js';
@@ -71,6 +72,8 @@ class FakeSession implements IParadisVoiceAgentSession {
 	async startEnroll(): Promise<void> { this.calls.push(['startEnroll']); }
 	async finishEnroll(): Promise<'tooShort'> { return 'tooShort'; }
 	async cancelEnroll(): Promise<void> { this.calls.push(['cancelEnroll']); }
+	async speakPart(reply: number, text: string): Promise<void> { this.calls.push(['speakPart', reply, text]); }
+	async speakEnd(reply: number): Promise<void> { this.calls.push(['speakEnd', reply]); }
 	async liveToolResponse(responses: readonly IParadisVoiceAgentLiveToolResponse[]): Promise<void> { this.calls.push(['liveToolResponse', responses]); }
 	async liveSendText(text: string): Promise<void> { this.calls.push(['liveSendText', text]); }
 }
@@ -78,7 +81,7 @@ class FakeSession implements IParadisVoiceAgentSession {
 suite('Paradis voice agent: voice in the window', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } | { status: number; body: string }[]; readonly tools?: IParadisVoiceAgentToolsService; readonly wakeModels?: ParadisVoiceAgentWakeModelsState } = {}) {
+	function create(options: { readonly keys?: readonly ParadisVoiceAgentKeyProvider[]; readonly voiceId?: string; readonly settings?: Record<string, unknown>; readonly reply?: { status: number; body: string } | { status: number; body: string }[]; readonly tools?: IParadisVoiceAgentToolsService; readonly wakeModels?: ParadisVoiceAgentWakeModelsState; readonly streamFetch?: ParadisStreamFetch } = {}) {
 		const present = options.keys ?? ['elevenlabs', 'anthropic'];
 		const invalid: ParadisVoiceAgentKeyProvider[] = [];
 		const keys = upcastPartial<IParadisVoiceAgentKeysService>({
@@ -88,7 +91,7 @@ suite('Paradis voice agent: voice in the window', () => {
 		const configuration = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.playbackRate': 1.1, ...options.settings });
 		const storage = store.add(new InMemoryStorageService());
 		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys, options.tools ?? upcastPartial<IParadisVoiceAgentToolsService>({ listTools: async () => [], callTool: async () => ({ text: '', isError: true }) })));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), options.streamFetch, configuration, new ScriptedRequestService(options.reply ?? { status: 200, body: HAIKU_REPLY }), storage, keys, options.tools ?? upcastPartial<IParadisVoiceAgentToolsService>({ listTools: async () => [], callTool: async () => ({ text: '', isError: true }) })));
 		const session = new FakeSession();
 		store.add(session.emitter);
 		store.add(session.spoke);
@@ -114,7 +117,7 @@ suite('Paradis voice agent: voice in the window', () => {
 		session.emitter.fire({ type: 'state', state: 'listening', voiceProcessing: true });
 		session.emitter.fire({ type: 'interim', text: 'ターミナルは' });
 		const interim = controller.interim;
-		session.emitter.fire({ type: 'turn', text: 'ターミナルはいくつある', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: 'ターミナルはいくつある', supersedes: false, reply: 1 });
 		await settle();
 		await settle();
 		session.emitter.fire({ type: 'speaking', speaking: true });
@@ -185,13 +188,14 @@ suite('Paradis voice agent: voice in the window', () => {
 		await controller.start();
 		session.emitter.fire({ type: 'state', state: 'listening' });
 		const asked = Event.toPromise(conversation.onDidRequestApproval);
-		session.emitter.fire({ type: 'turn', text: 'codex を起動して', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: 'codex を起動して', supersedes: false, reply: 2 });
 		await asked;
 		const answered = Event.toPromise(Event.filter(session.spoke.event, text => text === 'ターミナルは三つです。'));
-		session.emitter.fire({ type: 'turn', text: 'はい、お願いします', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: 'はい、お願いします', supersedes: false, reply: 3 });
 		await answered;
-		assert.deepStrictEqual({ speaks: session.calls.filter(call => Array.isArray(call) && call[0] === 'speak'), toolCalls, notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text) }, {
-			speaks: [['speak', 'codex を起動します。よろしいですか？'], ['speak', 'ターミナルは三つです。']],
+		assert.deepStrictEqual({ speaks: session.calls.filter(call => Array.isArray(call) && (call[0] === 'speak' || call[0] === 'speakPart')), toolCalls, notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text) }, {
+			// 確かめは返事の途中なので、その返事の読み上げに足す
+			speaks: [['speakPart', 2, 'codex を起動します。よろしいですか？'], ['speak', 'ターミナルは三つです。']],
 			toolCalls: [['launch_agent', true]],
 			notes: ['「はい、お願いします」と答えたので、許可しました。'],
 		});
@@ -209,9 +213,9 @@ suite('Paradis voice agent: voice in the window', () => {
 		await controller.start();
 		session.emitter.fire({ type: 'state', state: 'listening' });
 		const asked = Event.toPromise(conversation.onDidRequestApproval);
-		session.emitter.fire({ type: 'turn', text: 'codex を起動して', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: 'codex を起動して', supersedes: false, reply: 4 });
 		await asked;
-		session.emitter.fire({ type: 'turn', text: 'はい', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: 'はい', supersedes: false, reply: 5 });
 		await settle();
 		await settle();
 		assert.deepStrictEqual({ pending: conversation.approval !== undefined, notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text) }, {
@@ -234,9 +238,9 @@ suite('Paradis voice agent: voice in the window', () => {
 		await controller.start();
 		session.emitter.fire({ type: 'state', state: 'listening' });
 		const asked = Event.toPromise(conversation.onDidRequestApproval);
-		session.emitter.fire({ type: 'turn', text: '許可して', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: '許可して', supersedes: false, reply: 6 });
 		const question = await asked;
-		session.emitter.fire({ type: 'turn', text: 'はい', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: 'はい', supersedes: false, reply: 7 });
 		await settle();
 		const pendingAfterVoice = conversation.approval?.requiresHold;
 		// 窓の「許可」なら通る
@@ -292,7 +296,7 @@ suite('Paradis voice agent: voice in the window', () => {
 	test('a turn the LLM cannot answer ends the reply so listening goes on, and the reason is in the banner', async () => {
 		const { controller, conversation, session, settle } = create({ keys: ['elevenlabs'] });
 		await controller.start();
-		session.emitter.fire({ type: 'turn', text: '状況を教えて', supersedes: false });
+		session.emitter.fire({ type: 'turn', text: '状況を教えて', supersedes: false, reply: 8 });
 		await settle();
 		await settle();
 		assert.deepStrictEqual({ calls: session.calls.slice(1), problem: conversation.problem }, {

@@ -45,6 +45,7 @@ import {
 	IParadisVoiceAgentToolResult,
 	IParadisVoiceAgentToolRound,
 	IParadisVoiceAgentTurn,
+	paradisVoiceAgentLlmCanStream,
 	paradisVoiceAgentLlmCostUsd,
 	paradisVoiceAgentLlmFailure,
 	paradisVoiceAgentLlmKeyHeaders,
@@ -62,6 +63,8 @@ import { PARADIS_VOICE_AGENT_WATCH_TOOLS } from '../common/paradisVoiceAgentWatc
 import { PARADIS_VOICE_AGENT_ASK_TOOLS } from '../common/paradisVoiceAgentAskTools.js';
 import { paradisVoiceAgentButtonQuestion, paradisVoiceAgentLiveButtonOnlyText, paradisVoiceAgentQuestion, paradisVoiceAgentRestateCall, paradisVoiceAgentToolConfirmation } from '../common/paradisVoiceAgentConfirm.js';
 import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentOfferedTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
+import { ParadisAnthropicStreamAccumulator, ParadisSseReader, ParadisVoiceAgentSpeechGate } from '../common/paradisVoiceAgentLlmStream.js';
+import { ParadisStreamFetch, paradisStreamPost } from './paradisVoiceAgentStreamFetch.js';
 import { IParadisVoiceAgentLiveCall, IParadisVoiceAgentLiveFunction, IParadisVoiceAgentLiveToolResponse, PARADIS_VOICE_AGENT_GEMINI_LIVE_MODEL } from '../common/paradisVoiceAgentGeminiLive.js';
 
 /**
@@ -107,7 +110,18 @@ export interface IParadisVoiceAgentEntry {
 	readonly failed?: boolean;
 	/** 操作の確かめ（role が approval）の答え。まだなら無い。 */
 	readonly decision?: ParadisVoiceAgentApprovalDecision;
+	/** 声の会話で、話し終わりから返事の最初の音までの時間（ミリ秒）。 */
+	readonly firstAudioMs?: number;
 }
+
+/** 返事を流しながら読み上げへ渡す口（声の会話の間だけ）。 */
+export interface IParadisVoiceAgentReplySpeech {
+	/** 読む文字を足す（読み上げは文ごとに始まる）。 */
+	say(text: string): void;
+}
+
+/** 流しながら受けるときの、断片の間の上限。 */
+const STREAM_IDLE_MS = 30_000;
 
 /** 返事を作れなかった理由（窓の帯に出す）。 */
 export type ParadisVoiceAgentProblem =
@@ -159,8 +173,13 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	/** 操作の確かめを出した（声の会話は、この文を読み上げる）。 */
 	readonly onDidRequestApproval: Event<string> = this._onDidRequestApproval.event;
 
+	/** 声の会話の「最初の音までの時間」で、まだ返事の記録が無いときに預かる値。 */
+	private pendingFirstAudioMs: number | undefined;
+
 	constructor(
 		private readonly now: () => number,
+		/** 返事を流しながら受ける fetch。無ければ流さずに受ける（テスト・声の無い環境） */
+		private readonly streamFetch: ParadisStreamFetch | undefined,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 		@IRequestService private readonly requestService: IRequestService,
 		@IStorageService private readonly storageService: IStorageService,
@@ -207,8 +226,17 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		return { provider, model: model.id, effort: paradisVoiceAgentEffort(model, this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_LLM_EFFORT_SETTING)) };
 	}
 
-	/** 利用者の発言を足して、返事を待つ。返事を待っている間の発言は、前の返事を捨ててから投げ直す。 */
-	async send(text: string): Promise<void> {
+	/**
+	 * 利用者の発言を足して、返事を待つ。返事を待っている間の発言は、前の返事を捨ててから投げ直す。
+	 * `speech` があり、その会社の返事を流しながら受けられるなら、返事を文ごとに読み上げへ渡す（渡したかは戻り値）。
+	 */
+	async send(text: string, speech?: IParadisVoiceAgentReplySpeech): Promise<{ readonly streamed: boolean }> {
+		const outcome = { streamed: false };
+		await this.sendInner(text, speech, outcome);
+		return outcome;
+	}
+
+	private async sendInner(text: string, speech: IParadisVoiceAgentReplySpeech | undefined, outcome: { streamed: boolean }): Promise<void> {
 		const trimmed = text.trim();
 		if (!trimmed) {
 			return;
@@ -253,12 +281,29 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		const allowed = new Set(tools.map(tool => tool.name));
 		const rounds: IParadisVoiceAgentToolRound[] = [];
 		let cost = 0;
+		// 声の会話で、流しながら受けられる会社なら、返事を文ごとに読み上げへ渡す（道具の前はひと言だけ）
+		const stream = speech && this.streamFetch && paradisVoiceAgentLlmCanStream(provider) ? this.streamFetch : undefined;
+		const gate = stream && speech ? new ParadisVoiceAgentSpeechGate(text => {
+			if (!cancelled()) {
+				outcome.streamed = true;
+				speech.say(text);
+			}
+		}) : undefined;
+		// 話し始めて止めたときに、聞こえた分だけを記録に残す
+		const keepSpoken = () => {
+			if (gate?.spoken.trim()) {
+				this._entries.push({ role: 'assistant', text: `${gate.spoken.trim()}…`, at: this.now(), model: model.id });
+				this._onDidChange.fire();
+			}
+		};
 		// 道具を呼ぶたびに、その結果を添えて同じ返事を続けさせる（上限の回数まで）
 		for (let round = 0; ; round++) {
-			const request = paradisVoiceAgentLlmRequest(provider, model, effort, recent, { tools, rounds });
-			const outcome = await this.post(provider, request, source);
+			const request = paradisVoiceAgentLlmRequest(provider, model, effort, recent, { tools, rounds, stream: stream !== undefined });
+			gate?.startRound();
+			const outcome = stream && gate ? await this.postStream(provider, request, source, stream, gate) : await this.post(provider, request, source);
 			if (cancelled()) {
 				this.addCost(cost);
+				keepSpoken();
 				source.dispose();
 				return;
 			}
@@ -350,9 +395,14 @@ export class ParadisVoiceAgentConversation extends Disposable {
 				rounds.push({ raw: reply.raw, results });
 				continue;
 			}
+			// 流しながら読んだときは、道具を呼ばずに終わった返事の溜めた分を読み、読んだ文字（道具の前のひと言も含む）を残す
+			gate?.release();
 			this.endPending(source);
 			this.addCost(cost);
-			this._entries.push({ role: 'assistant', text: reply.text, at: this.now(), costUsd: cost, latencyMs: this.now() - started, model: model.id });
+			const said = gate?.spoken.trim() || reply.text;
+			const firstAudioMs = this.pendingFirstAudioMs;
+			this.pendingFirstAudioMs = undefined;
+			this._entries.push({ role: 'assistant', text: said, at: this.now(), costUsd: cost, latencyMs: this.now() - started, model: model.id, ...(firstAudioMs !== undefined ? { firstAudioMs } : {}) });
 			this.finish(undefined);
 			return;
 		}
@@ -593,6 +643,50 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	private toolDeclarations(): Promise<readonly IParadisVoiceAgentToolDeclaration[]> {
 		this.declarations ??= this.tools.listTools();
 		return this.declarations;
+	}
+
+	/**
+	 * 要求を 1 つ送り、返事を流しながら受ける（Anthropic）。文字は gate へ渡し、道具の始まりで溜めた分を捨てる。
+	 * 受け終えたら、流さずに受けたときと同じ形の本文にして返す（道具を呼んだ回の返事をそのまま次へ戻すため）。
+	 */
+	private async postStream(provider: ParadisVoiceAgentLlmProvider, request: IParadisVoiceAgentLlmRequest, source: CancellationTokenSource, fetcher: ParadisStreamFetch, gate: ParadisVoiceAgentSpeechGate): Promise<{ readonly status: number | undefined; readonly body: string | undefined } | undefined> {
+		type Outcome = { readonly status: number | undefined; readonly body: string | undefined };
+		return this.keys.useKey<Outcome>(provider, async key => {
+			const reader = new ParadisSseReader();
+			const accumulator = new ParadisAnthropicStreamAccumulator({ text: delta => gate.text(delta), toolStart: () => gate.toolStart() });
+			const result = await paradisStreamPost(fetcher, request.url, { ...request.headers, ...paradisVoiceAgentLlmKeyHeaders(provider, key) }, request.body, source.token, STREAM_IDLE_MS, chunk => {
+				for (const event of reader.push(chunk)) {
+					accumulator.accept(event);
+				}
+			});
+			if (result.status === undefined) {
+				return { status: undefined, body: undefined };
+			}
+			if (result.status < 200 || result.status >= 300) {
+				return { status: result.status, body: result.errorBody };
+			}
+			const assembled = accumulator.result();
+			switch (assembled.kind) {
+				case 'message':
+					return { status: result.status, body: JSON.stringify(assembled.message) };
+				case 'error':
+					// 流れの途中の失敗（overloaded など）は、相手の都合として扱う
+					return { status: 529, body: assembled.body };
+				case 'incomplete':
+					return { status: undefined, body: undefined };
+			}
+		});
+	}
+
+	/** 声の会話で、話し終わりから返事の最初の音までの時間を記録する（返事がまだ記録に無ければ、記録するときに付ける）。 */
+	setFirstAudio(ms: number): void {
+		const last = this._entries[this._entries.length - 1];
+		if (last?.role === 'assistant' && last.firstAudioMs === undefined && this.pending === undefined) {
+			this._entries[this._entries.length - 1] = { ...last, firstAudioMs: ms };
+			this._onDidChange.fire();
+			return;
+		}
+		this.pendingFirstAudioMs = ms;
 	}
 
 	/** 要求を 1 つ送る。キーが無ければ undefined、届かなければ status が undefined。 */
