@@ -221,6 +221,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 			},
 			freshen: () => this.freshen(),
 			current: (session: IParadisResumeSession) => this.currentSession(session),
+			busy: () => this.resumingCatalogIds.size > 0,
 			showMessage: (message: string, severity: 'info' | 'error') => this.showInlineMessage(message, severity),
 			close: () => this.close(),
 		}));
@@ -878,6 +879,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 	/** `keepPosition` なら、見えている行の位置とグループの開閉も保つ（裏の取り直しで一覧を動かさない）。 */
 	private renderList(keepPosition = false): void {
 		const position = keepPosition ? this.captureListPosition() : undefined;
+		if (keepPosition) {
+			this.list.classList.add('laid-out');
+		}
 		// 一覧を作り直すと、フォーカスしていた行が DOM から外れる。同じ会話の行へ戻す（↑↓ で続けて動けるように）
 		const active = this.list.ownerDocument.activeElement;
 		const focusedRow = dom.isHTMLElement(active) && this.list.contains(active) ? active.closest<HTMLElement>('.paradis-session-resume-row') : null;
@@ -1195,7 +1199,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 					? localize('paradis.sessionResume.archivedCodexBadge', "アーカイブ済み（Codex 0.171 以降は読み取り専用で開きます）")
 					: localize('paradis.sessionResume.archivedBadge', "アーカイブ済み");
 			}
-			this.multiSelect.decorateRow(row, badge, session);
+			this.multiSelect.decorateRow(row, badge, meta, session);
 			this.listDisposables.add(dom.addDisposableListener(row, dom.EventType.CLICK, event => {
 				const picking = this.multiSelect.onRowClick(event, session);
 				this.selected = session;
@@ -1547,12 +1551,12 @@ export class ParadisSessionResumeDialog extends Disposable {
 
 	/** 会話を今の一覧で引き直す。もう無ければ undefined。 */
 	private currentSession(session: IParadisResumeSession): IParadisResumeSession | undefined {
-		// 答えなかったマシン（切れている SSH 先など）の会話は一覧に出ないが、消えたとは限らない
+		// 答えなかったマシン（切れている SSH 先など）の会話と、上限の件数から押し出された会話は、一覧に無くても消えたとは限らない
 		return this.sessions.find(candidate => candidate.catalogId === session.catalogId) ?? (this.client.mayStillExist(session.catalogId) ? session : undefined);
 	}
 
 	private async resume(picked: IParadisResumeSession, options: IParadisSessionResumeEditorOptions): Promise<void> {
-		if (this.resumingCatalogIds.has(picked.catalogId)) {
+		if (this.resumingCatalogIds.has(picked.catalogId) || this.multiSelect.running) {
 			return;
 		}
 		this.resumingCatalogIds.add(picked.catalogId);

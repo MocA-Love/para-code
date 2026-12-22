@@ -23,7 +23,6 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { KeyCode } from '../../../../base/common/keyCodes.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
-import Severity from '../../../../base/common/severity.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
@@ -31,6 +30,7 @@ import { IInstantiationService } from '../../../../platform/instantiation/common
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { paradisButtonClasses } from '../../../browser/paradisButton.js';
+import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisResumeAgentInWorkspace } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
@@ -58,6 +58,8 @@ export interface IParadisSessionResumeMultiSelectHost {
 	freshen(): Promise<boolean>;
 	/** 会話を今の一覧で引き直す。もう無ければ undefined。 */
 	current(session: IParadisResumeSession): IParadisResumeSession | undefined;
+	/** 1 件の再開が進んでいるか。その間はまとめて再開を始めない（同じ会話を 2 度起動しない）。 */
+	busy(): boolean;
 	showMessage(message: string, severity: 'info' | 'error'): void;
 	close(): void;
 }
@@ -95,9 +97,15 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		@IParadisWorkspaceSwitchService private readonly workspaceSwitchService: IParadisWorkspaceSwitchService,
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@IDialogService private readonly dialogService: IDialogService,
+		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
 		@INotificationService private readonly notificationService: INotificationService,
 	) {
 		super();
+	}
+
+	/** まとめて再開しているところか。その間、1 件の再開は始めない。 */
+	get running(): boolean {
+		return this.run !== undefined;
 	}
 
 	private get active(): boolean {
@@ -121,7 +129,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 	}
 
 	/** 行のアイコンの場所に、チェックボックスを重ねる。option の中にボタンは置けないので読み上げからは外し、行の aria-checked で伝える。 */
-	decorateRow(row: HTMLElement, badge: HTMLElement, session: IParadisResumeSession): void {
+	decorateRow(row: HTMLElement, badge: HTMLElement, meta: HTMLElement, session: IParadisResumeSession): void {
 		const slot = $('span.row-pick');
 		badge.replaceWith(slot);
 		slot.append(badge);
@@ -138,7 +146,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			}
 		}));
 		const error = $('span.batch-error');
-		row.querySelector('.row-meta')?.prepend(error);
+		meta.prepend(error);
 		this.rows.push({ session, row, slot, error });
 	}
 
@@ -393,7 +401,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 	/** 選んだ会話をまとめて再開する。`move` なら、全部が 1 つの別スペースの会話のとき、最後にそこへ移る。 */
 	private async resume(move: boolean, dangerouslyBypassPermissions: boolean): Promise<void> {
 		const sessions = this.picked();
-		if (this.run || sessions.length === 0) {
+		if (this.run || this.host.busy() || sessions.length === 0) {
 			return;
 		}
 		const run: IRun = this.run = { total: sessions.length, current: undefined, index: 0, stopping: false };
@@ -467,8 +475,8 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			return true;
 		}
 		const bypassable = sessions.filter(session => paradisResumeCanBypassPermissions(session.agent)).length;
-		const { confirmed } = await this.dialogService.confirm({
-			type: dangerouslyBypassPermissions ? Severity.Warning : Severity.Info,
+		const { confirmed } = await this.paradisDialogService.confirm({
+			destructive: dangerouslyBypassPermissions,
 			message: dangerouslyBypassPermissions
 				? localize('paradis.sessionResume.confirmDangerousMany', "権限の確認なしで {0} 件の会話を再開しますか？", bypassable)
 				: localize('paradis.sessionResume.confirmMany', "{0} 件の会話を再開しますか？", count),
@@ -485,15 +493,19 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 
 	private async finish(result: IParadisResumeBatchResult, sessions: readonly IParadisResumeSession[], origin: string | undefined, move: boolean): Promise<void> {
 		const closed = this._store.isDisposed;
+		if (closed) {
+			// 利用者は画面を閉じて別のことを始めている。結果だけを知らせ、フォーカスを奪わない
+			const message = this.outcomeMessage(result, sessions.length);
+			if (result.failed.length > 0) {
+				this.notificationService.error(message);
+			} else {
+				this.notificationService.info(message);
+			}
+			return;
+		}
 		if (result.failed.length > 0 || result.skipped.length > 0) {
 			const message = this.outcomeMessage(result, sessions.length);
-			if (closed) {
-				if (result.failed.length > 0) {
-					this.notificationService.error(message);
-				} else {
-					this.notificationService.info(message);
-				}
-			} else if (this.selection.size > 0) {
+			if (this.selection.size > 0) {
 				this.outcome = message;
 				this.sync();
 			} else {
@@ -501,18 +513,12 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			}
 			return;
 		}
-		if (!closed) {
-			this.host.close();
-		}
+		this.host.close();
 		const other = move ? paradisResumeBatchSingleOtherSpace(sessions, origin) : undefined;
 		const destination = other ?? origin;
 		const elsewhere = result.launched.map(({ session }) => session).filter(session => session.spaceStateKey !== destination);
 		if (elsewhere.length > 0) {
 			this.notificationService.info(localize('paradis.sessionResume.resumedElsewhere', "ほかのスペースで {0} 件を再開しました（{1}）。", elsewhere.length, this.breakdown(elsewhere)));
-		}
-		if (closed) {
-			// 利用者は画面を閉じて別のことを始めている。フォーカスを奪わない
-			return;
 		}
 		try {
 			await paradisRevealResumeBatch({ workspaceSwitchService: this.workspaceSwitchService, terminalService: this.terminalService }, result.launched, destination, other !== undefined);

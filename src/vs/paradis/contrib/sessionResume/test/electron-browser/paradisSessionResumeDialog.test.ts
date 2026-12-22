@@ -12,6 +12,8 @@ import { CancellationError } from '../../../../../base/common/errors.js';
 import { Emitter, Event as BaseEvent } from '../../../../../base/common/event.js';
 import { isMacintosh } from '../../../../../base/common/platform.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { mainWindow } from '../../../../../base/browser/window.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -25,6 +27,7 @@ import { TerminalLocation } from '../../../../../platform/terminal/common/termin
 import { ITerminalEditorService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { IRemoteAgentService } from '../../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisResumeAgentInWorkspace } from '../../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisSessionResumeDialogOptions, ParadisSessionResumeDialog, paradisOpenSessionResumeDialog } from '../../electron-browser/paradisSessionResumeDialog.js';
@@ -696,15 +699,18 @@ suite('ParadisSessionResumeDialog', () => {
 			list.style.cssText = 'height: 200px; flex: none; overflow: auto; position: relative;';
 			const row = () => fixture.root.querySelector<HTMLElement>('.paradis-session-resume-row[data-catalog-id="catalog-s30"]')!;
 			list.scrollTop = row().offsetTop;
-			const before = { row: row(), message: fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild, top: Math.round(row().getBoundingClientRect().top) };
+			const before = { row: row(), message: fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild };
 			await fixture.list.complete(sessions.map(session => ({ ...session })));
 			await fixture.settle();
 			const same = row() === before.row && fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild === before.message;
 			// 上に 3 件増えても、見ている行は同じ場所にある
 			fixture.client.listResult = async () => [...Array.from({ length: 3 }, (_, index) => ({ ...testSession(`n${index}`, `New ${index}`), updatedAt: 2_000 - index })), ...sessions];
+			// 見えていない行は後から配置されるので、描き終わった後の位置と比べる
+			await new Promise<void>(resolve => mainWindow.requestAnimationFrame(() => mainWindow.requestAnimationFrame(() => resolve())));
+			const top = Math.round(row().getBoundingClientRect().top);
 			fixture.root.querySelector<HTMLButtonElement>('.paradis-session-resume-refresh')!.click();
 			await fixture.settle();
-			assert.deepStrictEqual({ same, scrolled: list.scrollTop > 0, rows: fixture.titles().length, redrawn: row() !== before.row, top: Math.round(row().getBoundingClientRect().top) }, { same: true, scrolled: true, rows: 63, redrawn: true, top: before.top });
+			assert.deepStrictEqual({ same, scrolled: list.scrollTop > 0, rows: fixture.titles().length, redrawn: row() !== before.row, top: Math.round(row().getBoundingClientRect().top) }, { same: true, scrolled: true, rows: 63, redrawn: true, top });
 		} finally {
 			fixture.dispose();
 		}
@@ -1008,6 +1014,23 @@ suite('ParadisSessionResumeDialog multiple resume', () => {
 		});
 	});
 
+	test('does not start the picked sessions while a single resume is still going on', async () => {
+		const fixture = await open();
+		const gate = new DeferredPromise<void>();
+		try {
+			fixture.launch.before = () => gate.p;
+			fixture.query('.paradis-session-resume-actions:not(.batch) button.primary')!.click();
+			await fixture.settle();
+			fixture.check('a', 'b');
+			fixture.press('primary');
+			await fixture.settle();
+			const during = fixture.query('.batch-progress')?.textContent;
+			await gate.complete();
+			await fixture.settle();
+			assert.deepStrictEqual({ during, resumed: fixture.resumed.map(request => request.sessionId) }, { during: undefined, resumed: ['a'] });
+		} finally { fixture.close(); }
+	});
+
 	test('keeps the picked sessions across a filter and a refresh, and tells how many are out of sight', async () => {
 		const fixture = await open();
 		try {
@@ -1157,9 +1180,9 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 				focusInstance: async (instance: ITerminalInstance) => { moves.push(`focus:${resumed[instance.instanceId - 1].sessionId}`); },
 			} as unknown as ITerminalService,
 			{
-				confirm: async (confirmation: { message: string }) => { confirms.messages.push(confirmation.message); return { confirmed: confirms.answer }; },
 				prompt: async (prompt: { message: string }) => { confirms.messages.push(prompt.message); return { result: confirms.answer ? 'previous' : undefined }; },
 			} as unknown as IDialogService,
+			upcastPartial<IParadisDialogService>({ confirm: async confirmation => { confirms.messages.push(confirmation.message); return { confirmed: confirms.answer }; } }),
 			notifications as unknown as INotificationService,
 		);
 	}

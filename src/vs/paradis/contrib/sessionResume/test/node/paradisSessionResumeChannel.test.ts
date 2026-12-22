@@ -15,7 +15,7 @@ import { basename, join } from '../../../../../base/common/path.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
-import { IParadisResumeListRequest, IParadisResumeSpace, paradisAgentResumeCommandLine, paradisAntigravityModelParts, paradisResumeModelLabel } from '../../common/paradisSessionResume.js';
+import { IParadisResumeListRequest, IParadisResumeSpace, paradisAgentResumeCommandLine, paradisAntigravityModelParts, PARADIS_RESUME_MAX_SESSIONS, paradisResumeModelLabel } from '../../common/paradisSessionResume.js';
 import { ParadisSessionResumeChannel, ParadisSessionResumeService } from '../../node/paradisSessionResumeChannel.js';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -1647,6 +1647,33 @@ suite('ParadisSessionResume', () => {
 			sameFile: true,
 			after: [['codex-session', secondHome, undefined]],
 		});
+	});
+
+	test('links a conversation that newer ones pushed out of the full list', async () => {
+		const secondHome = join(root, 'codex-home-2');
+		await fs.mkdir(secondHome, { recursive: true });
+		const rollout = join(codexSessions, 'rollout-pushed-out.jsonl');
+		await writeLines(rollout, [codexMessage('user', 'Codex fixture prompt')]);
+		const service = new ParadisSessionResumeService({
+			antigravityHome: join(root, 'agy-home'),
+			openCodeDatabases: async () => [],
+			resolveAgentHomes: cwd => ({ claude: claudeHome, codex: codexHome, codexHomes: [codexHome, secondHome], matchCwd: cwd }),
+		}, new NullLogService());
+		createCodexDatabase('CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, rollout_path TEXT, updated_at INTEGER)', database => {
+			database.prepare('INSERT INTO threads VALUES (?, ?, ?, 1)').run('pushed-out', workspace, rollout);
+		});
+		const request = { ...createListRequest(), preferredCodexHome: secondHome };
+		const [picked] = await service.list(request);
+		const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
+		const database = new DatabaseSync(join(codexHome, 'state_1.sqlite'));
+		database.exec('BEGIN');
+		for (let index = 0; index < PARADIS_RESUME_MAX_SESSIONS; index++) {
+			database.prepare('INSERT INTO threads VALUES (?, ?, ?, 2)').run(`newer-${index}`, workspace, join(codexSessions, `rollout-newer-${index}.jsonl`));
+		}
+		database.exec('COMMIT');
+		database.close();
+		const after = await service.list(request);
+		assert.deepStrictEqual({ picked: picked.id, count: after.length, listed: after.some(session => session.id === 'pushed-out'), home: await service.linkCodexSession(picked.catalogId, secondHome) }, { picked: 'pushed-out', count: PARADIS_RESUME_MAX_SESSIONS, listed: false, home: secondHome });
 	});
 
 	test('refuses to link a conversation over a different file in the selected Codex home', async () => {

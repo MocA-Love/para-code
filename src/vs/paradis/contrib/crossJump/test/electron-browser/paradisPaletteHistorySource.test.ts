@@ -23,10 +23,10 @@ function session(catalogId: string, title: string): IParadisResumeSession {
 }
 
 /** 一覧の取得（client.list）と全文索引の検索を差し替えた、パレットの履歴の取り口。 */
-function createSource(list: () => Promise<readonly IParadisResumeSession[]>, indexSearch?: (query: string) => Promise<IParadisSessionIndexSearchResult | undefined>): ParadisPaletteHistorySource {
+function createSource(list: () => Promise<readonly IParadisResumeSession[]>, indexSearch?: (query: string) => Promise<IParadisSessionIndexSearchResult | undefined>, mayStillExist = false): ParadisPaletteHistorySource {
 	const indexController = { search: async (query: string) => indexSearch?.(query), dispose() { } };
 	const instantiationService = {
-		createInstance: (ctor: unknown) => ctor === ParadisSessionIndexController ? indexController : { list },
+		createInstance: (ctor: unknown) => ctor === ParadisSessionIndexController ? indexController : { list, adoptHosts() { }, mayStillExist: () => mayStillExist },
 	} as unknown as IInstantiationService;
 	return new ParadisPaletteHistorySource(
 		instantiationService,
@@ -64,6 +64,20 @@ suite('ParadisPaletteHistorySource', () => {
 		await timeout(0);
 		const next = store.add(createSource(async () => []));
 		assert.deepStrictEqual({ changes, nextState: next.state, nextSessions: next.current?.sessions.map(entry => entry.catalogId) }, { changes: 0, nextState: 'ready', nextSessions: ['a'] });
+	});
+
+	test('confirms a picked session with the list of now, and gives up only when it is known to be gone', async () => {
+		const confirm = async (list: () => Promise<readonly IParadisResumeSession[]>, mayStillExist: boolean) => {
+			paradisForgetPaletteHistory();
+			return (await store.add(createSource(list, undefined, mayStillExist)).confirm(session('a', 'as picked')))?.session.title;
+		};
+		assert.deepStrictEqual({
+			listed: await confirm(async () => [session('a', 'as it is now')], true),
+			// 上限の件数から押し出された・そのマシンだけが答えなかった
+			unknown: await confirm(async () => [session('b', 'other')], true),
+			gone: await confirm(async () => [session('b', 'other')], false),
+			failed: await confirm(async () => { throw new Error('unreachable host'); }, true),
+		}, { listed: 'as it is now', unknown: 'as picked', gone: undefined, failed: undefined });
 	});
 
 	test('body matches come from the full-text index only for the current query', async () => {

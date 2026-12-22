@@ -743,14 +743,13 @@ class ParadisCrossJumpSession extends Disposable {
 	 */
 	private async resumeHistory(picked: IParadisResumeSession): Promise<void> {
 		try {
-			const snapshot = await this.historySource.freshSnapshot();
-			const session = snapshot?.sessions.find(candidate => candidate.catalogId === picked.catalogId);
-			if (!snapshot || !session) {
+			const confirmed = await this.historySource.confirm(picked);
+			if (!confirmed) {
 				this.notificationService.error(localize('paradis.palette.historyGone', "この会話はセッション履歴に見つかりませんでした。"));
 				return;
 			}
 			const spaces = paradisCollectResumeSpaces(this.workspaceSwitchService, this.worktreeService);
-			const outcome = await paradisLaunchResumeSession({ instantiationService: this.instantiationService, workspaceSwitchService: this.workspaceSwitchService, dialogService: this.dialogService }, snapshot.client, session, spaces, paradisSessionResumeEditorActionOptions('primary'));
+			const outcome = await paradisLaunchResumeSession({ instantiationService: this.instantiationService, workspaceSwitchService: this.workspaceSwitchService, dialogService: this.dialogService }, confirmed.client, confirmed.session, spaces, paradisSessionResumeEditorActionOptions('primary'));
 			if (outcome === 'noSpace') {
 				this.notificationService.error(paradisResumeSpaceMissingMessage());
 			}
