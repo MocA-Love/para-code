@@ -10,7 +10,7 @@ import assert from 'assert';
 import { promises as fs } from 'fs';
 import { createRequire } from 'module';
 import { tmpdir } from 'os';
-import { DeferredPromise } from '../../../../../base/common/async.js';
+import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
 import { basename, join } from '../../../../../base/common/path.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -508,6 +508,21 @@ suite('ParadisSessionResume', () => {
 		assert.strictEqual(transcriptReads, 4); // updatedAt が変わったため head と tail を再読する
 		assert.deepStrictEqual(unchanged.map(session => session.latestMessage), [{ role: 'user', text: 'Cached prompt' }]);
 		assert.deepStrictEqual(refreshed.map(session => session.latestMessage), [{ role: 'assistant', text: 'Refreshed reply' }]);
+	});
+
+	test('keeps the order of conversations updated at the same time, whichever is read first', async () => {
+		const ids = ['a', 'b', 'c', 'd'];
+		const at = new Date(1_700_000_000_000);
+		for (const id of ids) {
+			const file = join(claudeProject, `${id}.jsonl`);
+			await writeLines(file, [claudeMessage('user', `Prompt ${id}`)]);
+			await fs.utimes(file, at, at);
+		}
+		const orderWhenSlow = async (slow: string) => {
+			const service = createService(undefined, async filePath => { await timeout(basename(filePath) === `${slow}.jsonl` ? 50 : 0); });
+			return (await listSessions(service)).map(session => session.id);
+		};
+		assert.deepStrictEqual([await orderWhenSlow('a'), await orderWhenSlow('d')], [ids, ids]);
 	});
 
 	test('reads a transcript again only when its file changed, and gives the same list', async () => {
