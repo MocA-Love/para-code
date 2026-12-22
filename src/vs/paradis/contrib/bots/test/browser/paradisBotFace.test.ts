@@ -89,4 +89,30 @@ suite('Paradis bot face', () => {
 			auto: { reduced: os, row: os ? still : moving },
 		});
 	});
+
+	test('動くのは HTML の層だけで、動かし方に割合を使わない（SVG の中の要素や割合の移動は、ウィンドウの層を描き直しのたびに組み直させる）', () => {
+		const container = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
+		const states: ParadisBotFaceState[] = ['idle', 'work', 'patrol', 'ask', 'need', 'halt', 'sleep', 'off', 'paused'];
+		const faces = states.map(state => renderParadisBotFace(container, { shape: 'circle', color: 'blue', state, props: 'all' }));
+		for (const transition of ['wake', 'done', 'shiver', 'hop']) {
+			const face = renderParadisBotFace(container, { shape: 'hex', color: 'blue', props: 'all' });
+			face.dataset.transition = transition;
+			face.style.setProperty('--paradis-bot-face-since', '0s');
+			faces.push(face);
+		}
+		const animations = faces.flatMap(face => face.getAnimations({ subtree: true }));
+		const offenders = animations.flatMap(animation => {
+			const effect = animation.effect as KeyframeEffect;
+			const name = (animation as CSSAnimation).animationName;
+			const inSvg = effect.target instanceof mainWindow.SVGElement;
+			const relative = effect.getKeyframes().some(keyframe => String(keyframe.transform ?? '').includes('%'));
+			return inSvg || relative ? [`${name}${inSvg ? ' svg' : ''}${relative ? ' %' : ''}`] : [];
+		});
+		// 親が位置を決めていなくても、絵は顔の枠に重なる
+		const face = faces[0].getBoundingClientRect();
+		const drawn = faces[0].getElementsByTagName('svg')[0].getBoundingClientRect();
+		container.remove();
+		const os = mainWindow.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		assert.deepStrictEqual({ offenders, moving: animations.length > 0, size: [face.width, face.height], offset: [drawn.width - face.width, drawn.height - face.height].map(Math.abs).every(difference => difference < 2) && Math.abs(drawn.left - face.left) < 2 && Math.abs(drawn.top - face.top) < 2 }, { offenders: [], moving: !os, size: [18, 18], offset: true });
+	});
 });
