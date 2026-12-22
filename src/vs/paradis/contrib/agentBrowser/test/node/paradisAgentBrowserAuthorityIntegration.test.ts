@@ -4999,12 +4999,16 @@ suite('ParadisAgentBrowser authority integration', () => {
 			const longCommand = await send('person', `ls${' '.repeat(90)}; rm -rf ~`, true);
 			targetIsAgent = true;
 			const toAgent = await send('agent', `please ${'x'.repeat(100)}`, true);
+			const leftInBox = await send('agent', 'half a message', false);
+			const recall = await Reflect.get(fixture.service, '_callCliClientWrite').call(fixture.service, client('person'), 'send_terminal_key', { terminal: 't_000000000001', key: 'up' }) as { ok: boolean; message?: string };
 			assert.deepStrictEqual({
 				shellCommand,
 				agentShell: agentShell?.includes('only a person may do'),
 				emptyCommand: emptyCommand?.startsWith('Outside terminals cannot press Enter on its own'),
 				longCommand: longCommand?.startsWith('The command is longer than 80 characters'),
 				toAgent,
+				leftInBox: leftInBox?.startsWith('Outside terminals send text to an agent together with Enter'),
+				recall: recall.message?.startsWith('Outside terminals can only send the keys escape, ctrl_c'),
 				windowCalls,
 			}, {
 				shellCommand: 'ok',
@@ -5012,6 +5016,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 				emptyCommand: true,
 				longCommand: true,
 				toAgent: 'ok',
+				leftInBox: true,
+				recall: true,
 				windowCalls: [
 					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
 					'sendInput:{"requireTouchId":true,"decidedTier":"human","kind":"person"}',
@@ -5022,6 +5028,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
 					'sendInput:{"requireTouchId":true,"decidedTier":"act","kind":"agent"}',
 					'sendKey:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
 				],
 			});
 		} finally {

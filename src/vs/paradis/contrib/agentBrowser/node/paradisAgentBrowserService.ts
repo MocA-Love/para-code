@@ -21,7 +21,7 @@ import type { Socket } from 'net';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { promises as fsPromises, writeFileSync } from 'fs';
 import { raceTimeout, SequencerByKey, timeout } from '../../../../base/common/async.js';
-import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
@@ -31,7 +31,7 @@ import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
 import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientHumanOnly, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
 import { IParadisBuiltinCaller, IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerNeedsHumanMessage, paradisBuiltinCallerWriteTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
-import { paradisAgentIdeBuiltinCommandRefusal, PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
+import { paradisAgentIdeBuiltinCommandRefusal, PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CLIENT_KEYS, ParadisAgentIdeKey, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { basename, isAbsolute, join } from '../../../../base/common/path.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
@@ -4377,7 +4377,21 @@ export class ParadisAgentBrowserService extends Disposable {
 				const params = rpc.params && typeof rpc.params === 'object' ? rpc.params as { name?: unknown; arguments?: unknown } : {};
 				const name = typeof params.name === 'string' ? params.name : '';
 				// 操作は、ペインの中のプロセスでないと確かめられた接続元からだけ受ける（確かめられないときは読むだけ）
-				const result = await this._callCliClientTool(client, name, params.arguments, insidePane === false);
+				// 外の端末が待つのをやめた（Ctrl+C などで接続が切れた）ら、窓の確認と Touch ID も取り消す
+				const abandoned = new CancellationTokenSource();
+				const onClose = () => {
+					if (!res.writableEnded) {
+						abandoned.cancel();
+					}
+				};
+				res.on('close', onClose);
+				let result: Awaited<ReturnType<typeof this._callCliClientTool>>;
+				try {
+					result = await this._callCliClientTool(client, name, params.arguments, insidePane === false, abandoned.token);
+				} finally {
+					res.off('close', onClose);
+					abandoned.dispose();
+				}
 				if (result.ok) {
 					await this._cliClients.touch(client.id);
 				}
@@ -4503,7 +4517,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 外の接続先の道具を 1 つ実行する。既定は断り、{@link PARADIS_CLI_CLIENT_TOOL_OPS} に載せた読むだけの道具だけを、
 	 * 許可した窓へ届ける（範囲は今はその窓のすべて）。
 	 */
-	private async _callCliClientTool(client: IParadisCliClientRecord, name: string, toolArguments: unknown, callerVerified: boolean): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
+	private async _callCliClientTool(client: IParadisCliClientRecord, name: string, toolArguments: unknown, callerVerified: boolean, abandoned: CancellationToken = CancellationToken.None): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
 		const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(name);
 		if (!entry) {
 			return { ok: false, reason: 'not-allowed', message: `Outside terminals cannot use ${name || 'that tool'} yet. Run it in a terminal inside Para Code.` };
@@ -4520,7 +4534,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		// ターミナルへ送る道具は、ペインのエージェントと同じ送り先の確かめを通す（引数は書く経路が読む）
 		if (entry.op === 'sendInput' || entry.op === 'sendKey') {
-			return this._callCliClientWrite(client, name, toolArguments);
+			return this._callCliClientWrite(client, name, toolArguments, abandoned);
 		}
 		// 引数は IDE の道具と同じ読み方で確かめる（窓へは読み終えた要求だけを送る）
 		const parsed = paradisParseAgentIdeCall(name, toolArguments);
@@ -4545,11 +4559,14 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (target === undefined) {
 			return { ok: false, reason: 'window-closed', message: `The Para Code window this terminal is allowed for ("${client.window.name}") is not open. Open it and run the command again.` };
 		}
+		// 時間切れと、外の端末が待つのをやめたときは、窓にも取り消しを届ける
+		const cancellation = new CancellationTokenSource(abandoned);
 		try {
 			const result = await raceTimeout(
 				// 窓の側でも、許可したワークスペースかを照らす（窓を見つけてから送るまでに、同じ窓が別のフォルダを開き直したとき）
-				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name, { kind: client.kind }]),
+				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name, { kind: client.kind }], cancellation.token),
 				entry.tier === 'read' ? 15_000 : 180_000,
+				() => cancellation.cancel(),
 			);
 			if (!result || result.ok !== true) {
 				return { ok: false, reason: 'window-failed', message: result?.error ?? 'Para Code did not answer in time. Run the command again.' };
@@ -4557,6 +4574,8 @@ export class ParadisAgentBrowserService extends Disposable {
 			return { ok: true, data: result.data };
 		} catch {
 			return { ok: false, reason: 'window-failed', message: 'Para Code could not reach the window. Run the command again in a few seconds.' };
+		} finally {
+			cancellation.dispose();
 		}
 	}
 
@@ -4565,10 +4584,15 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 履歴・貼った後の確かめ直し）は IDE の道具の提供元に任せる。送るたびに窓が Touch ID を求め（最初に書く要求に付ける）、
 	 * 素のシェルでのコマンド実行は、人の接続先が同じ要求でコマンド全文を送ったときだけ通す。書き込みは接続先ごとに 1 本ずつ流す。
 	 */
-	private async _callCliClientWrite(client: IParadisCliClientRecord, name: string, toolArguments: unknown): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
+	private async _callCliClientWrite(client: IParadisCliClientRecord, name: string, toolArguments: unknown, abandoned: CancellationToken = CancellationToken.None): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
 		const writer = paradisMcpBuiltinWriter();
 		if (!writer) {
 			return { ok: false, reason: 'unavailable', message: 'This Para Code build cannot send to terminals for outside terminals.' };
+		}
+		// 入力欄に見せていない文を作れるキー（上下・Tab・編集）は送らせない。Enter は本文と一緒に送る
+		const key = name === 'send_terminal_key' && toolArguments && typeof toolArguments === 'object' ? (toolArguments as { readonly key?: unknown }).key : undefined;
+		if (name === 'send_terminal_key' && !(typeof key === 'string' && PARADIS_AGENT_IDE_CLIENT_KEYS.has(key as ParadisAgentIdeKey))) {
+			return { ok: false, reason: 'key', message: `Outside terminals can only send the keys ${[...PARADIS_AGENT_IDE_CLIENT_KEYS].join(', ')}. To submit text, send it with send_terminal_input and press_enter in one call.` };
 		}
 		if (client.scope.spaces !== 'window' || !client.window) {
 			return { ok: false, reason: 'no-window', message: 'This terminal is not allowed for a Para Code window. Run para auth login again.' };
@@ -4591,7 +4615,7 @@ export class ParadisAgentBrowserService extends Disposable {
 					}
 					// 時間切れで諦めたら窓にも取り消しを届ける（諦めた後にダイアログや Touch ID が通っても、貼らせない）。
 					// 窓の待ち（ダイアログ 90 秒＋Touch ID 150 秒）より長く待つ
-					const cancellation = new CancellationTokenSource();
+					const cancellation = new CancellationTokenSource(abandoned);
 					try {
 						const answer = await raceTimeout(
 							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier, kind: client.kind }], cancellation.token),
@@ -4607,6 +4631,10 @@ export class ParadisAgentBrowserService extends Disposable {
 				},
 				hooks: this._paneHookState(),
 				confirm: async writeTarget => {
+					// エージェントへの文は Enter まで一度に送らせる（入力欄に文を残し、後の送信で見せていない文ごと送らせない）
+					if (writeTarget.agent && !writeTarget.pressesEnter) {
+						return 'Outside terminals send text to an agent together with Enter (press_enter), so that no text is left waiting in its input box.';
+					}
 					// 本文の無い Enter は、行に何があるかを見せられないので押させない（前もって置いた文や呼び戻した文を送らせない）
 					if (writeTarget.pressesEnter && writeTarget.text.trim().length === 0) {
 						return 'Outside terminals cannot press Enter on its own. Send the text with send_terminal_input and press_enter in one call.';

@@ -409,10 +409,17 @@ export function paradisAgentIdeClientTextRefusal(text: string): string | undefin
 
 /** 確認の文に出す名前（タイトル・スペース名・呼び元名）。中のプログラムが書けるので、書式文字と囲みの括弧を除き、短くする。 */
 export function paradisAgentIdeConfirmLabel(text: string): string {
-	const cleaned = text.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/[\u300c\u300d]/g, '').replace(/\s+/g, ' ').trim();
+	// 囲みの「」と、呼び元を添える（）は、区切りを偽れないよう除く
+	const cleaned = text.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/[\u300c\u300d\uff08\uff09]/g, '').replace(/\s+/g, ' ').trim();
 	const characters = Array.from(cleaned);
 	return characters.length > PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH ? `${characters.slice(0, PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH).join('')}...` : cleaned;
 }
+
+/**
+ * 外の接続先が送れるキー。前の入力を呼び戻すキー（上下）・補完（Tab）・行を編集するキーは、Touch ID に出ていない文を
+ * 入力欄に作れるので開かない。止める（Esc・Ctrl+C）だけ。Enter は本文と一緒に send_terminal_input で送る。
+ */
+export const PARADIS_AGENT_IDE_CLIENT_KEYS: ReadonlySet<ParadisAgentIdeKey> = new Set<ParadisAgentIdeKey>(['escape', 'ctrl_c']);
 
 /** 確認の文に出す名前の長さの上限（Touch ID の文は main で 200 字まで。本文 80 字と名前 3 つが収まる長さ）。 */
 export const PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH = 24;

@@ -24,9 +24,9 @@
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
 import { ParadisCliTouchIdMethod, ParadisCliTouchIdResult, PARADIS_CLI_TOUCH_ID_CHANNEL } from '../../cliExternal/common/paradisCliTouchId.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
-import { disposableTimeout, raceCancellation, raceTimeout, Sequencer } from '../../../../base/common/async.js';
-import { mainWindow } from '../../../../base/browser/window.js';
-import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { disposableTimeout, raceTimeout, Sequencer } from '../../../../base/common/async.js';
+import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { PromptInputState } from '../../../../platform/terminal/common/capabilities/commandDetection/promptInputModel.js';
 import { Event } from '../../../../base/common/event.js';
@@ -110,6 +110,7 @@ import {
 	PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX,
 	PARADIS_AGENT_IDE_BUILTIN_IDS,
+	PARADIS_AGENT_IDE_CLIENT_KEYS,
 	paradisAgentIdeConfirmLabel,
 	paradisAgentIdeClientTextRefusal,
 	PARADIS_AGENT_IDE_TOUCH_ID_REASON_MAX_LENGTH,
@@ -953,17 +954,28 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				if (textRefusal !== undefined) {
 					return fail(textRefusal);
 				}
-				paradisNotifyConfirmation(this.hostService, mainWindow);
-				const shown = await raceTimeout(raceCancellation(this.paradisDialogService.confirm({
+				if (context.cancellation?.isCancellationRequested) {
+					return fail(cancelled);
+				}
+				// 確認は今前面の窓に出る。その窓を知らせ、取り消し・期限で確認ごと閉じる（後から押しても送ったと思わせない）
+				paradisNotifyConfirmation(this.hostService, getActiveWindow());
+				const dialogCancellation = new CancellationTokenSource(context.cancellation);
+				const dialogTimer = disposableTimeout(() => dialogCancellation.cancel(), PARADIS_AGENT_IDE_CLIENT_DIALOG_TIMEOUT_MS);
+				const shown = await this.paradisDialogService.confirm({
 					// allow-any-unicode-next-line
 					message: localize('paradis.agentIde.clientSendDialog', "ターミナル「{1}」（スペース「{2}」）へ次の文を送ろうとしています（{0}）", caller, title, spaceName),
 					detail: text ?? '',
 					// allow-any-unicode-next-line
 					primaryButton: localize('paradis.agentIde.clientSendDialogButton', "Touch ID で確かめて送る"),
 					focusCancel: true,
-				}), context.cancellation ?? CancellationToken.None), PARADIS_AGENT_IDE_CLIENT_DIALOG_TIMEOUT_MS);
-				if (shown === undefined || !shown.confirmed) {
-					return fail(shown === undefined ? 'The user did not answer in time, so Para Code did not send anything.' : 'The user did not allow sending the text, so Para Code did not send anything.');
+					token: dialogCancellation.token,
+				}).finally(() => {
+					dialogTimer.dispose();
+				});
+				const timedOut = dialogCancellation.token.isCancellationRequested && context.cancellation?.isCancellationRequested !== true;
+				dialogCancellation.dispose();
+				if (!shown.confirmed) {
+					return fail(timedOut ? 'The user did not answer in time, so Para Code did not send anything.' : 'The user did not allow sending the text, so Para Code did not send anything.');
 				}
 				if (context.cancellation?.isCancellationRequested) {
 					return fail(cancelled);
@@ -1307,6 +1319,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		// 外の接続先は、本文の無い Enter を押せない（行に何があるかを見せられないため。前もって置いた文や呼び戻した文を送らせない）
 		if (key === 'enter' && typedText === undefined && this._isOutsideClient(callerToken)) {
 			return fail('Outside terminals cannot press Enter on its own. Send the text with send_terminal_input and press_enter in one call.');
+		}
+		// 外の接続先は、入力欄に見せていない文を作れるキー（上下・Tab・編集）を送れない
+		if (key !== 'enter' && this._isOutsideClient(callerToken) && !PARADIS_AGENT_IDE_CLIENT_KEYS.has(key)) {
+			return fail(`Outside terminals can only send the keys ${[...PARADIS_AGENT_IDE_CLIENT_KEYS].join(', ')} (keys that recall, complete or edit text could send text the user did not see).`);
 		}
 		const resolved = await this._resolveWritableAfterTouchId(callerToken, id, context, typedText, key);
 		if (!resolved.ok) {

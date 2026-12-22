@@ -153,6 +153,7 @@ suite('ParadisAgentIdeChannel', () => {
 		let goneWorktrees: IParadisWorktree[] = options.goneWorktrees ? [GONE_WORKTREE, UNSURE_WORKTREE] : [];
 		const removedFromList: string[] = [];
 		const dialogs: string[] = [];
+		const dialogTokens: ({ isCancellationRequested: boolean } | undefined)[] = [];
 		const touchIdReasons: string[] = [];
 		// create_space で作ったワークツリー（作成のフローの偽物が足す。確認なしの削除で消える）
 		let createdWorktrees: IParadisWorktree[] = options.existingCreatedWorktree ? [{ repositoryId: REPOSITORY.id, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI }] : [];
@@ -286,8 +287,9 @@ suite('ParadisAgentIdeChannel', () => {
 				removeSection: (_repositoryId: string, sectionId: string) => { spaceSections = spaceSections.filter(section => section.id !== sectionId); },
 			}),
 			upcastPartial<IParadisDialogService>({
-				confirm: async (confirmation: { message: string }) => {
+				confirm: async (confirmation: { message: string; token?: { isCancellationRequested: boolean } }) => {
 					dialogs.push(confirmation.message);
+					dialogTokens.push(confirmation.token);
 					return { confirmed: options.confirm ?? true };
 				},
 			}),
@@ -316,7 +318,7 @@ suite('ParadisAgentIdeChannel', () => {
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live, worktreeParents, touchIdReasons };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, dialogTokens, silentRemovals, live, worktreeParents, touchIdReasons };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -489,6 +491,12 @@ suite('ParadisAgentIdeChannel', () => {
 		const sent = await call({ op: 'sendInput', terminal: id(agent), text: body }, {});
 		const hidden = await call({ op: 'sendInput', terminal: id(agent), text: `${'y'.repeat(90)}\u202eexe` }, {});
 		const bareEnter = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, { requireTouchId: true });
+		const recall = await call({ op: 'sendKey', terminal: id(agent), key: 'up' }, {});
+		const longSent = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}` }, {});
+		const cancelled = new CancellationTokenSource();
+		cancelled.cancel();
+		const closedDialog = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}` }, 'workspace-1', 'delegate', 'Warp', {}], cancelled.token);
+		cancelled.dispose();
 		const builtinShell = await call({ op: 'createTerminal', space: REPOSITORY.id }, {}, 'builtin-voice', 'act');
 		const reason = env.touchIdReasons[0] ?? '';
 		assert.deepStrictEqual({
@@ -498,6 +506,9 @@ suite('ParadisAgentIdeChannel', () => {
 			noBrackets: !reason.includes('\u300c\u300c') && !reason.includes('\u202e'),
 			hidden: hidden.error?.startsWith('The text contains control or invisible formatting characters'),
 			bareEnter: bareEnter.error?.startsWith('Outside terminals cannot press Enter on its own'),
+			recall: recall.error?.startsWith('Outside terminals can only send the keys escape, ctrl_c'),
+			longSent: [longSent.ok, env.dialogTokens.length, env.dialogTokens[0] !== undefined],
+			closedDialog: closedDialog.error,
 			builtinShell: builtinShell.error,
 			touchIdReasons: env.touchIdReasons.length,
 			dialogs: env.dialogs.length,
@@ -508,9 +519,12 @@ suite('ParadisAgentIdeChannel', () => {
 			noBrackets: true,
 			hidden: true,
 			bareEnter: true,
+			recall: true,
+			longSent: [true, 1, true],
+			closedDialog: 'The request was cancelled by the outside terminal.',
 			builtinShell: 'The built-in caller cannot open shells.',
-			touchIdReasons: 1,
-			dialogs: 0,
+			touchIdReasons: 2,
+			dialogs: 1,
 		});
 	});
 
