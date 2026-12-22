@@ -91,6 +91,63 @@ suite('ParadisMobileWebrtcStreamer', () => {
 		assert.deepStrictEqual(sent.map(message => `${message.body.t}:${(message.body as { id?: string }).id}`), ['webrtc-error:old', 'webrtc-error:new']);
 	});
 
+	/** connectionState を手で動かせる偽のピアで offer を受け、確立の時間切れを短くしたもの。 */
+	async function createWithFakePeer(connectTimeoutMs: number) {
+		let closed = 0;
+		const peer = {
+			connectionState: 'new',
+			onicecandidate: null,
+			onconnectionstatechange: null as (() => void) | null,
+			addTrack: () => undefined,
+			setRemoteDescription: async () => { },
+			setLocalDescription: async () => { },
+			createAnswer: async () => ({ type: 'answer', sdp: 'answer' }),
+			close: () => { closed++; },
+		};
+		const { stream, stopped } = fakeStream('browser');
+		const sent: string[] = [];
+		const streamer = store.add(new ParadisMobileWebrtcStreamer(
+			frame => sent.push(JSON.parse(new TextDecoder().decode(frame.payload.buffer)).t),
+			new NullLogService(),
+			async () => stream,
+			() => peer as unknown as RTCPeerConnection,
+			connectTimeoutMs,
+		));
+		streamer.handleInbound({ ch: Channels.Browser, ws: undefined, seq: 0, payload: VSBuffer.fromString(JSON.stringify({ t: 'webrtc-offer', id: 'req', sdp: 'v=0', sid: 'sid' })), mobileId: 'm' });
+		await new Promise(resolve => setTimeout(resolve, 0));
+		return {
+			sent,
+			state: () => ({ stopped: stopped.length, closed }),
+			become: (connectionState: string) => {
+				peer.connectionState = connectionState;
+				peer.onconnectionstatechange?.();
+			},
+		};
+	}
+
+	test('一度もつながらない写しは、時間切れで取り込みを止める（画面が消えないままにしない）', async () => {
+		const mirror = await createWithFakePeer(40);
+		const before = mirror.state();
+		await new Promise(resolve => setTimeout(resolve, 120));
+
+		assert.deepStrictEqual({ sent: mirror.sent, before, after: mirror.state() }, {
+			sent: ['webrtc-answer'],
+			before: { stopped: 0, closed: 0 },
+			after: { stopped: 1, closed: 1 },
+		});
+	});
+
+	test('つながった写しは、確立の時間切れを過ぎても、途中で一度切れて戻っても続く', async () => {
+		const mirror = await createWithFakePeer(40);
+		mirror.become('connecting');
+		mirror.become('connected');
+		mirror.become('disconnected');
+		mirror.become('connected');
+		await new Promise(resolve => setTimeout(resolve, 120));
+
+		assert.deepStrictEqual(mirror.state(), { stopped: 0, closed: 0 });
+	});
+
 	test('画面全体（monitor）の映像が来たら写しに使わず、止めて断る', async () => {
 		const { sent, pending, offer } = create();
 		offer('m');

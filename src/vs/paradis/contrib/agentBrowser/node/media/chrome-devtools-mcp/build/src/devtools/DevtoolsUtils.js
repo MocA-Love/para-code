@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { Mutex } from '../Mutex.js';
+// PARA-PATCH (Para Code): see DEFAULT_FACTORY below.
+import { paraCodeReleaseSessionConsoleArguments } from '../../../paradis/paradisConsoleArguments.js';
 import { DevTools } from '../third_party/index.js';
 import { PuppeteerDevToolsConnection } from './DevToolsConnectionAdapter.js';
 import { McpHostBindingAdapter } from './McpHostBindingAdapter.js';
@@ -164,6 +166,9 @@ const DEFAULT_FACTORY = async (page) => {
         overrideAutoStartModels: new Set([DevTools.DebuggerModel]),
     });
     const session = await page.createCDPSession();
+    // PARA-PATCH (Para Code): this session gets its own references to every object the page logs; release the older ones here too,
+    // as in ConsoleCollector.addPage.
+    paraCodeReleaseSessionConsoleArguments(session);
     const connection = new PuppeteerDevToolsConnection(session);
     const targetManager = universe.context.get(DevTools.TargetManager);
     targetManager.observeModels(DevTools.DebuggerModel, SKIP_ALL_PAUSES);
