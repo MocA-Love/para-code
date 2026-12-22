@@ -55,6 +55,7 @@ import { PARADIS_BROWSER_FREEZE_HIDDEN_TABS_SETTING } from './contrib/browserFre
 import { paradisRegisterWindowHangReporter } from './contrib/sentry/electron-main/paradisWindowHangReporter.js';
 import { paradisRegisterSentryConsent } from './contrib/sentry/electron-main/paradisSentryConsentMain.js';
 import { paradisRegisterProcessDetails } from './contrib/processSnapshot/electron-main/paradisProcessDetailsMain.js';
+import { paradisRegisterHiddenWindowMotion } from './contrib/hiddenWindowMotion/electron-main/paradisHiddenWindowMotionMain.js';
 import { paradisRegisterMacPermissions } from './contrib/permissions/electron-main/paradisMacPermissionsMain.js';
 
 /** `app.ts` の `CodeApplication` が持っている main プロセスのサービス。 */
@@ -133,6 +134,8 @@ export function registerParadisMainProcessContributions(
 	disposables.add(paradisRegisterHeapSnapshot(mainProcessElectronServer));
 	// the macOS permissions the Permissions area shows; read only, never asks the OS (see paradis/contrib/permissions)
 	disposables.add(paradisRegisterMacPermissions(mainProcessElectronServer));
+	// rest the endless little animations of a window nobody can see, also while a phone keeps it unthrottled (see paradis/contrib/hiddenWindowMotion)
+	disposables.add(paradisRegisterHiddenWindowMotion());
 
 	// named browser profile session maintenance channel (see paradis/contrib/browserProfiles)
 	disposables.add(paradisRegisterBrowserProfiles(mainProcessElectronServer, accessor.get(IInstantiationService)));

@@ -1563,6 +1563,7 @@
 		"--paradis-space-accent-unfocused",
 		"--paradis-statusbar-bg",
 		"--paradis-tce-swatch",
+		"--paradis-terminal-tab-spin-phase",
 		"--paradis-titlebar-bg",
 		"--paradis-titlebar-item-padding",
 		"--paradis-transparency-opacity",

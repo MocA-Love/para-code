@@ -18,10 +18,12 @@
 // 操作する（フォーカスする・キーを打つ）まで残す。
 
 import './media/paradisTerminalTabStatus.css';
+import { onDidRegisterWindow } from '../../../../base/browser/dom.js';
 import { createStyleSheet } from '../../../../base/browser/domStylesheets.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { getCodiconFontCharacters } from '../../../../base/common/codiconsUtil.js';
-import { Emitter } from '../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -38,6 +40,7 @@ import { paradisAgentLogoGlyph } from '../../../common/paradisAgentLogoPaths.js'
 import { paradisInteractiveAgentCommand, paradisIsInteractiveAntigravityCommand } from '../../mobileRelay/common/paradisAgentCliCommand.js';
 import { IParadisTerminalTabIcon, paradisRegisterTerminalTabIconProvider } from '../../workspaceSwitch/browser/paradisTerminalTabIconRegistry.js';
 import { ParadisTerminalAttention, ParadisTerminalTabAgent, ParadisTerminalTabIconKind, paradisAttentionColor, paradisGuessAgentKindFromTitle, paradisNextAttentionOnBell, paradisNextAttentionOnStatus, paradisTerminalTabIconKind } from '../common/paradisTerminalTabStatus.js';
+import { ParadisOffscreenTabSpin } from './paradisOffscreenTabSpin.js';
 
 const DOT = '\u25CF';
 
@@ -133,6 +136,9 @@ export class ParadisTerminalTabStatusContribution extends Disposable implements 
 				workingGlyphRule(),
 			].join('\n');
 		}, logoStyles);
+		this._register(Event.runAndSubscribe(onDidRegisterWindow, ({ window, disposables }) => {
+			disposables.add(new ParadisOffscreenTabSpin(window));
+		}, { window: mainWindow, disposables: this._store }));
 		// どのエージェントが動いているかは、シェル統合が報告するコマンドラインで知る。
 		const executed = this._register(this.terminalService.createOnInstanceCapabilityEvent(TerminalCapability.CommandDetection, capability => capability.onCommandExecuted));
 		this._register(executed.event(({ instance, data }) => this.onCommandExecuted(instance, data.command)));
