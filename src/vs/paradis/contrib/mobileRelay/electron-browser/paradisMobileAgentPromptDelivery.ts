@@ -17,7 +17,7 @@ import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browse
 import { paradisStripTerminalControlCharacters } from '../../../common/paradisTerminalControlCharacters.js';
 import { paradisCanPasteMultiline } from '../../agentIde/browser/paradisAgentIdeTerminalInput.js';
 import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAgentStartupScreen.js';
-import { paradisScreenShowsAgentPrompt, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisScreenHoldsMessage, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { paradisInteractiveAgentCommand } from '../common/paradisAgentCliCommand.js';
 import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -158,7 +158,7 @@ function isInSpaceAgent(services: IParadisAgentPromptServices, instance: ITermin
  */
 export function paradisPromptDeliveryScreenShowsPrompt(screen: string, executingCommand: string | undefined): boolean {
 	const agent = executingCommand !== undefined ? paradisInteractiveAgentCommand(executingCommand)?.agent : undefined;
-	return paradisScreenShowsAgentPrompt(screen, agent) || paradisScreenShowsStartupConfirmation(screen);
+	return paradisScreenHoldsMessage(screen, agent) || paradisScreenShowsStartupConfirmation(screen);
 }
 
 /** 画面の末尾で探す行数（起動時の確認は最下部に出る）。 */
@@ -173,7 +173,13 @@ export function paradisScreenShowsStartupConfirmation(screen: string): boolean {
 	if (paradisAgentStartupScreenState(screen) === 'trust_dialog') {
 		return true;
 	}
-	const tail = screen.split('\n').slice(-STARTUP_CONFIRMATION_TAIL_LINES).join('').replace(/[\s\u2500-\u257f]/g, '').toLowerCase();
+	// 末尾の空行は数えない（開いたばかりのペインでは確認が画面の上に出て、その下は空行のまま残る）
+	const lines = screen.trimEnd().split('\n').slice(-STARTUP_CONFIRMATION_TAIL_LINES);
+	// 入力欄（罫線のすぐ下の `❯`）が出ていれば、文言は会話の本文に残ったもの。確認は入力欄の代わりに出る
+	if (lines.some((line, index) => index > 0 && /^\s*\u276f(?!\s*\d+[.)])/.test(line) && /^\s*\u2500{8,}\s*$/.test(lines[index - 1]))) {
+		return false;
+	}
+	const tail = lines.join('').replace(/[\s\u2500-\u257f]/g, '').toLowerCase();
 	return /doyoutrustthefilesinthisfolder\?|doyoutrustthecontentsofthisdirectory\?|trustthisfolder\?|pressentertocontinue/.test(tail);
 }
 

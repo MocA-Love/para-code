@@ -41,6 +41,49 @@ export function paradisClaudeModelValue(value: string): { readonly kind: 'alias'
 	return PARADIS_CLAUDE_SETTING_VALUE_PATTERN.test(trimmed) ? { kind: 'id', value: trimmed } : undefined;
 }
 
+/** 会話の途中で切り替えてよいモデル 1 つ。`cliVersion` は、一覧を取った CLI の `--version`（CLI から取った行だけ）。 */
+export interface IParadisSwitchableModel {
+	readonly id: string;
+	readonly resolvedModel?: string;
+	readonly cliVersion?: string;
+}
+
+/** `2.1.354 (Claude Code)` の数の部分。読めなければ undefined。 */
+function versionNumbers(version: string | undefined): readonly number[] | undefined {
+	const match = version !== undefined ? /^\s*v?(\d+(?:\.\d+)+)/.exec(version) : null;
+	return match?.[1]?.split('.').map(Number);
+}
+
+/** `a` が `b` より古い版か。どちらかが読めなければ false。 */
+function isOlderVersion(a: string | undefined, b: string | undefined): boolean {
+	const left = versionNumbers(a);
+	const right = versionNumbers(b);
+	if (left === undefined || right === undefined) {
+		return false;
+	}
+	for (let index = 0; index < Math.max(left.length, right.length); index++) {
+		const difference = (left[index] ?? 0) - (right[index] ?? 0);
+		if (difference !== 0) {
+			return difference < 0;
+		}
+	}
+	return false;
+}
+
+/**
+ * 一覧を取った CLI より古い版で動いている会話で、別名の代わりに送る正式な id。別名のままでよければ undefined。
+ *
+ * 一覧はディスクの CLI から取るが、別名を解くのは会話で動いている CLI。Claude Code は自分を更新しても、動いている会話は古い版の
+ * まま残るので、一覧の「Opus 5.6」（別名 `opus`）を選んでも、2.1.353 までの会話では Opus 5.5 になる。正式な id なら、その版が
+ * 知らない id でも切り替わる（2.1.348・2.1.353 で `claude-opus-5-6` を実測、2026-12-22）。
+ */
+export function paradisClaudeModelIdForOlderSession(alias: string, sessionVersion: string | undefined, models: readonly IParadisSwitchableModel[]): string | undefined {
+	const listed = models.find(model => model.id.toLowerCase() === alias.toLowerCase() && model.resolvedModel !== undefined && model.cliVersion !== undefined);
+	return listed?.resolvedModel !== undefined && PARADIS_CLAUDE_SETTING_VALUE_PATTERN.test(listed.resolvedModel) && isOlderVersion(sessionVersion, listed.cliVersion)
+		? listed.resolvedModel
+		: undefined;
+}
+
 /**
  * PC が持つモデルの一覧（`--model` に渡す id と、別名が指す正式な id）から、`value` に当たる id を探す（大文字小文字は問わない）。
  * 一覧に無ければ undefined（任意の文字列を打たないため、一覧に載っている id だけを切り替えの対象にする）。

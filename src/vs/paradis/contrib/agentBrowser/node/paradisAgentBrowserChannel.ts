@@ -171,6 +171,14 @@ export class ParadisAgentBrowserChannel implements IServerChannel<string> {
 				}
 				return this.service.settlePanePermissionOffScreen(this.rendererConnection, requireToken(args[0]), args[1]) as Promise<T>;
 			}
+			// Claude Code のサンドボックスの許可の確認が画面から消えた（断ったときは hook が来ない）
+			case 'settleSandboxAskOffScreen': {
+				const args = requireArgs(arg, 2);
+				if (typeof args[1] !== 'number' || !Number.isSafeInteger(args[1])) {
+					throw protocolError();
+				}
+				return this.service.settleSandboxAskOffScreen(this.rendererConnection, requireToken(args[0]), args[1]) as Promise<T>;
+			}
 			// 控えから流し直した許可要求・質問が、画面に今も出ていると確かめた（W2-20）
 			case 'confirmReplayedPrompt': {
 				const args = requireArgs(arg, 1);

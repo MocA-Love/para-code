@@ -13,6 +13,7 @@
 // キー列そのものは mobileRelay/common/paradisAgentQuestionKeys.ts が組み立てる。ここは「いつ・どう流すか」だけを持つ。
 
 import { StringSHA1 } from '../../../../base/common/hash.js';
+import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAgentStartupScreen.js';
 import { runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisCodexApprovalFormHeadingAt } from '../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import type { ParadisAgentKind } from './paradisAgentDescriptor.js';
@@ -408,6 +409,54 @@ export const PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES: Readonly<Record<ParadisC
  * 見出しと選択肢（`body`）がそろうときだけ当たるので、ほかの確認とは取り違えない。
  */
 const GENERIC_CONFIRM_FOOTER = /toconfirm\u00b7.{1,20}tocancel/;
+
+/**
+ * 最下部（末尾の 2 行。狭いペインでは折り返す）に、Claude Code の汎用の確認の操作説明が出ているか。
+ *
+ * 見出しと選択肢を知らない確認でも、出ている間の Enter は選択肢を選ぶ。フォルダの信頼の確認は 2.1.353 で見出しが変わり、
+ * 判定から外れて文と Enter が送られ、「No, exit」が選ばれて Claude Code が終わっていた。文言が次に変わっても送らない側へ倒す。
+ */
+function showsGenericConfirm(screen: string): boolean {
+	const footer = compact(screenLines(screen).slice(-2).join(''));
+	return GENERIC_CONFIRM_FOOTER.test(footer) || CLAUDE_AUTO_MODE_CHOICE_FOOTER.test(footer);
+}
+
+/**
+ * auto mode の安全の確認が使えないときの、続け方を選ぶ確認の操作説明（2.1.354 の実画面:
+ * `enter to stay in auto mode · shift+tab to leave for accept edits mode and stop · esc to cancel`）。
+ */
+const CLAUDE_AUTO_MODE_CHOICE_FOOTER = /tostayinautomode\u00b7.{1,60}tocancel/;
+
+/**
+ * サンドボックスが止めたサイト・場所の許可の確認（空白を除いた小文字）。止めたコマンドの下に出て、入力欄は使えるまま。
+ * - 2.1.353 から: `╭ Allow example.com in the sandbox?` と `╰ ctrl+x y always · ctrl+x o this session · ctrl+x d deny`
+ * - 2.1.352: `Blocked example.com · Not on the network sandbox's allowlist` と `ctrl+x y to always allow · ctrl+x o to allow for this session`
+ * - 2.1.348〜2.1.351: 番号の付いた確認（`Do you want to allow this connection?`）。{@link paradisScreenShowsPermissionPrompt} が当たる
+ * キーの名前は割り当てを変えられるので見ない。
+ */
+const CLAUDE_SANDBOX_ASK_MARKERS: readonly RegExp[] = [
+	/inthesandbox\?.{0,120}always\u00b7.{1,20}thissession\u00b7.{1,20}deny/,
+	/toalwaysallow\u00b7.{1,20}toallowforthissession/,
+];
+
+/** 画面に、サンドボックスの許可の確認（{@link CLAUDE_SANDBOX_ASK_MARKERS}）が出ているか。Claude Code のペインでだけ使うこと。 */
+export function paradisScreenShowsClaudeSandboxAsk(screen: string): boolean {
+	const text = compact(screen);
+	return CLAUDE_SANDBOX_ASK_MARKERS.some(marker => marker.test(text)) || paradisScreenShowsPermissionPrompt(screen);
+}
+
+/**
+ * 文と Enter を送ってはいけない画面か（送る前の判定）。利用者の回答を待つ画面（{@link paradisScreenShowsAgentPrompt}）に、
+ * フォルダを信頼するかの確認と中身の分からない確認を足したもの。許可待ちが終わったかなど、送る以外の判定には使わない。
+ */
+export function paradisScreenHoldsMessage(screen: string, agent?: ParadisAgentKind): boolean {
+	return paradisScreenShowsAgentPrompt(screen, agent) || paradisScreenShowsStartupOrGenericConfirm(screen, agent);
+}
+
+/** フォルダを信頼するかの確認か、Codex と分かっているとき以外は中身の分からない確認（{@link showsGenericConfirm}）が出ているか。 */
+export function paradisScreenShowsStartupOrGenericConfirm(screen: string, agent?: ParadisAgentKind): boolean {
+	return paradisAgentStartupScreenState(screen) === 'trust_dialog' || (agent !== 'codex' && showsGenericConfirm(screen));
+}
 
 const CLAUDE_RESUME_SCREEN_PROMPTS: readonly { readonly kind: ParadisClaudeResumeScreenPrompt; readonly footer: RegExp; readonly body: readonly RegExp[] }[] = [
 	{ kind: 'resume', footer: /toconfirm\u00b7.{1,20}to(?:resume|dismiss)/, body: [/resumethisconversation\?/] },

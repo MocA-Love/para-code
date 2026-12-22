@@ -513,6 +513,26 @@ suite('ParadisMobileDiffReviewRequests', () => {
 		], [true, true, true, false]);
 	});
 
+	test('does not hand a request to a pane whose Claude Code confirmation sits at the top of a tall pane, nor to one whose wording is unknown', () => {
+		const footer = ' enter to confirm \u00b7 esc to cancel';
+		const at = (lines: readonly string[], rows: number) => [...lines, ...new Array<string>(rows - lines.length).fill('')].join('\n');
+		// Claude Code 2.1.354 の実画面
+		const trust = ['', '\u2500'.repeat(100), ' Trust this folder?', '', ' /work/repo', '', ' Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions', '', ' \u276f No, exit', '   Yes, I trust this folder', '', footer];
+		const unknown = ['', ' Some future question', '', ' \u276f Leave', '   Stay', '', footer];
+		const ready = ['\u2500'.repeat(40), '\u276f ', '\u2500'.repeat(40), '  \u23f5\u23f5 auto mode on (shift+tab to cycle)'];
+		// 会話の本文に同じ文言があるだけなら断らない
+		const mentioned = [...unknown, '', ...ready];
+		const trustMentioned = [...trust, '', '\u23fa Trust this folder?', '', ...ready];
+		const shows = (lines: readonly string[]) => [34, 40, 50, 60].map(rows => paradisPromptDeliveryScreenShowsPrompt(at(lines, rows), 'claude'));
+		assert.deepStrictEqual({ trust: shows(trust), unknown: shows(unknown), ready: shows(ready), mentioned: shows(mentioned), trustMentioned: shows(trustMentioned) }, {
+			trust: [true, true, true, true],
+			unknown: [true, true, true, true],
+			ready: [false, false, false, false],
+			mentioned: [false, false, false, false],
+			trustMentioned: [false, false, false, false],
+		});
+	});
+
 	test('strips terminal control characters from the request, refuses a second send in flight, and does not mark notes edited meanwhile as sent', async () => {
 		const services = createServices();
 		const sent: IReply[] = [];
