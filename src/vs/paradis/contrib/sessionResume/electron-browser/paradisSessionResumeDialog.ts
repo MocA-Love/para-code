@@ -62,6 +62,9 @@ import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from './paradi
 import { IParadisSessionResumeEditorOptions, paradisSessionResumeEditorActionOptions } from './paradisSessionResumeOrchestration.js';
 import { paradisLastResumeList, paradisRememberResumeList } from './paradisSessionResumeLastList.js';
 import { paradisCollectResumeSpaces, paradisLaunchResumeSession, paradisResumeSpaceMissingMessage } from './paradisSessionResumeLaunch.js';
+import { paradisResumeSessionGoneMessage } from './paradisSessionResumeBatch.js';
+import { ParadisSessionResumeMultiSelect } from './paradisSessionResumeMultiSelect.js';
+import { ParadisSessionResumeOpenSessions } from './paradisSessionResumeOpenSessions.js';
 import { ParadisSessionResumeRefreshController } from './paradisSessionResumeRefreshController.js';
 import { ParadisSessionResumeRowMenu } from './paradisSessionResumeRowMenu.js';
 import { paradisSearchResumeSessions } from './paradisSessionResumeSearch.js';
@@ -136,6 +139,10 @@ export class ParadisSessionResumeDialog extends Disposable {
 	private listOptions: IParadisResumeListOptions;
 	private readonly indexController: ParadisSessionIndexController;
 	private readonly rowMenu: ParadisSessionResumeRowMenu;
+	/** 今の一覧が、アーカイブ済みも含めて取ったものか。 */
+	private listedArchived = false;
+	/** 複数選んでまとめて再開する部分。 */
+	private readonly multiSelect: ParadisSessionResumeMultiSelect;
 	private railSpaceTree!: HTMLElement;
 	private readonly spaceNavButtons = new Map<string, { button: HTMLButtonElement; count: HTMLElement }>();
 	/** ワークツリーを展開しているリポジトリの stateKey。updateSpaceNavOptions() は refresh() のたびに
@@ -203,6 +210,25 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.listOptions = paradisParseResumeListOptions(this.storageService.get(PARADIS_RESUME_LIST_OPTIONS_STORAGE_KEY, StorageScope.APPLICATION));
 		this.indexController = this._register(instantiationService.createInstance(ParadisSessionIndexController));
 		this.rowMenu = instantiationService.createInstance(ParadisSessionResumeRowMenu, this.client, (message: string, severity: 'info' | 'error') => this.showInlineMessage(message, severity));
+		this.multiSelect = this._register(instantiationService.createInstance(ParadisSessionResumeMultiSelect, {
+			client: this.client,
+			openSessions: this._register(instantiationService.createInstance(ParadisSessionResumeOpenSessions)),
+			spaces: () => this.spaces,
+			listed: () => this.sessionsOf(this.rowElements),
+			visible: () => this.sessionsOf(this.visibleRows()),
+			previewed: () => this.selected,
+			preview: (session: IParadisResumeSession) => {
+				const row = this.rowElements.find(candidate => candidate.dataset.catalogId === session.catalogId);
+				if (row) {
+					this.selectRow(row);
+				}
+			},
+			freshen: () => this.freshen(),
+			current: (session: IParadisResumeSession) => this.currentSession(session) ?? (this.isHiddenArchive(session) ? session : undefined),
+			busy: () => this.resumingCatalogIds.size > 0,
+			showMessage: (message: string, severity: 'info' | 'error') => this.showInlineMessage(message, severity),
+			close: () => this.close(),
+		}));
 		this._register(this.indexController.onDidChange(() => {
 			// ツールバーは作り直さず、状態の表示だけを書き換える（開いている select やフォーカスを奪わない）。
 			this.indexController.renderStatus(this.indexStatus);
@@ -265,6 +291,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 				if (this.searchInput.value.length > 0) {
 					this.searchInput.value = '';
 					this.onSearchInput();
+					return;
+				}
+				if (this.multiSelect.onEscape()) {
 					return;
 				}
 				this.close();
@@ -509,7 +538,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.renderListBar();
 		this.list = dom.append(listColumn, $('.paradis-session-resume-list'));
 		this.list.setAttribute('aria-label', localize('paradis.sessionResume.listLabel', "セッション"));
-		dom.append(listColumn, $('.paradis-session-resume-keyhint')).textContent = localize('paradis.sessionResume.keyHint', "↑↓ で選び、Enter で再開");
+		this.multiSelect.attachStrip(dom.append(listColumn, $('.paradis-session-resume-keyhint')));
 
 		// 右カラム: 詳細
 		this.detail = dom.append(content, $('.paradis-session-resume-detail'));
@@ -715,6 +744,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 			}
 			// 全文索引がオンなら、会話ログの増減に合わせて索引も更新しておく（バックグラウンド）。
 			this.indexController.requestUpdate();
+			this.listedArchived = includeArchived;
 			this.applySessions(sessions);
 		} catch (error) {
 			if (!this._store.isDisposed) {
@@ -751,6 +781,8 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.listedAt = Date.now();
 		const changed = JSON.stringify(sessions) !== JSON.stringify(this.sessions);
 		this.sessions = sessions;
+		// アーカイブの表示を消して外れただけの会話と、答えなかったマシンの会話は、選択から外さない
+		this.multiSelect.update(sessions, session => this.isHiddenArchive(session) || this.client.mayStillExist(session.catalogId));
 		const previous = this.selected;
 		const wanted = this.pendingSelection ?? previous;
 		this.selected = sessions.find(session => session.catalogId === wanted?.catalogId)
@@ -763,6 +795,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		if (changed) {
 			this.renderList(true);
 		}
+		this.multiSelect.sync();
 		if (!selected || selected.catalogId !== previous?.catalogId) {
 			this.previewMessages = undefined;
 			this.previewTruncated = false;
@@ -862,6 +895,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.rowElements.length = 0;
 		this.listItems.length = 0;
 		this.groupElements.length = 0;
+		this.multiSelect.resetRows();
 		dom.clearNode(this.list);
 		if (this.loading && this.sessions.length === 0) {
 			this.renderState(this.list, Codicon.loading, localize('paradis.sessionResume.loading', "セッション履歴を読み込んでいます…"), true);
@@ -921,6 +955,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 			this.list.removeAttribute('role');
 		}
 		this.updateRowTabStops();
+		this.multiSelect.sync();
 		if (focusedCatalogId !== undefined) {
 			// 裏の再読み込みで一覧が勝手にスクロールしないよう、位置は動かさない（↑↓ の移動先は moveSelection が見せる）
 			this.rowElements.find(row => row.dataset.catalogId === focusedCatalogId)?.focus({ preventScroll: true });
@@ -1064,7 +1099,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 		if (tooltip) {
 			titleEl.title = tooltip;
 		}
-		dom.append(summary, $('span.group-count')).textContent = String(sessions.length);
+		const groupCount = dom.append(summary, $('span.group-count'));
+		groupCount.textContent = String(sessions.length);
+		this.multiSelect.decorateGroup(groupCount, sessions);
 		// グループを開け閉めすると見えている行が変わるので、Tab の止まる行を選び直す
 		this.listDisposables.add(dom.addDisposableListener(details, 'toggle', () => this.updateRowTabStops()));
 		const rows = dom.append(details, $('.group-rows'));
@@ -1083,7 +1120,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 			row.setAttribute('aria-haspopup', 'menu');
 			row.setAttribute('aria-keyshortcuts', 'Shift+F10');
 			const top = dom.append(row, $('.row-top'));
-			this.renderAgentIcon(top, session.agent);
+			const badge = this.renderAgentIcon(top, session.agent);
 			this.appendHighlightedText(dom.append(top, $('span.row-title')), session.title);
 			dom.append(top, $('span.row-time')).textContent = fromNow(session.updatedAt, true);
 			// 行末の「…」。マウスを乗せた行と選択中の行にだけ出す（CSS）。行の中に置くので、
@@ -1106,6 +1143,9 @@ export class ParadisSessionResumeDialog extends Disposable {
 			}));
 			this.listDisposables.add(dom.addDisposableListener(row, dom.EventType.KEY_DOWN, event => {
 				const keyboardEvent = new StandardKeyboardEvent(event);
+				if (this.multiSelect.onRowKeyDown(keyboardEvent, session)) {
+					return;
+				}
 				if (keyboardEvent.keyCode === KeyCode.ContextMenu || (keyboardEvent.shiftKey && keyboardEvent.keyCode === KeyCode.F10)) {
 					keyboardEvent.preventDefault();
 					showMenu(more);
@@ -1164,13 +1204,17 @@ export class ParadisSessionResumeDialog extends Disposable {
 					? localize('paradis.sessionResume.archivedCodexBadge', "アーカイブ済み（Codex 0.171 以降は読み取り専用で開きます）")
 					: localize('paradis.sessionResume.archivedBadge', "アーカイブ済み");
 			}
-			this.listDisposables.add(dom.addDisposableListener(row, dom.EventType.CLICK, () => {
+			this.multiSelect.decorateRow(row, badge, meta, session);
+			this.listDisposables.add(dom.addDisposableListener(row, dom.EventType.CLICK, event => {
+				const picking = this.multiSelect.onRowClick(event, session);
 				this.selected = session;
 				this.previewMessages = undefined;
 				this.currentSearchMatchIndex = 0;
 				// 1カラムまで狭いときは一覧を隠して詳細を出す(CSS 側の @container で効く)。
 				// 広い幅では一覧と詳細が並ぶのでこのクラスは何もしない。
-				this.root.classList.add('detail-open');
+				if (!picking) {
+					this.root.classList.add('detail-open');
+				}
 				this.render();
 				void this.loadPreview(session);
 			}));
@@ -1212,6 +1256,11 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.rowElements.find(candidate => candidate.dataset.catalogId === catalogId)?.focus();
 	}
 
+	private sessionsOf(rows: readonly HTMLElement[]): readonly IParadisResumeSession[] {
+		const sessions = new Map(this.sessions.map(session => [session.catalogId, session]));
+		return rows.map(row => sessions.get(row.dataset.catalogId ?? '')).filter(session => session !== undefined);
+	}
+
 	/** 閉じたグループの中の行（見えていない行）を除いた行。 */
 	private visibleRows(): HTMLElement[] {
 		return this.rowElements.filter(row => row.closest('details')?.open !== false);
@@ -1245,6 +1294,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		const session = this.selected;
 		if (!session) {
 			this.renderState(this.detail, Codicon.history, localize('paradis.sessionResume.selectSession', "セッションを選択すると会話を確認できます。"));
+			this.multiSelect.attachActions(this.detail, undefined);
 			return;
 		}
 		const renderSequence = this.renderSequence;
@@ -1342,6 +1392,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		}
 
 		const actions = dom.append(this.detail, $('.paradis-session-resume-actions'));
+		this.multiSelect.attachActions(this.detail, actions);
 		const primaryLabel = session.currentSpace
 			? localize('paradis.sessionResume.resumeTerminal', "ターミナルで再開")
 			: localize('paradis.sessionResume.switchAndResume', "{0}へ移動して再開", session.spaceName);
@@ -1490,20 +1541,32 @@ export class ParadisSessionResumeDialog extends Disposable {
 	 * undefined。取り直せない・時間がかかりすぎるときは、持っている会話で続ける（無ければ CLI が知らせる）。
 	 */
 	private async confirmSession(session: IParadisResumeSession): Promise<IParadisResumeSession | undefined> {
+		return await this.freshen() ? this.currentSession(session) : session;
+	}
+
+	/** 一覧が前に取ったままか古ければ、取り直しを待つ。取り直せたら true。 */
+	private async freshen(): Promise<boolean> {
 		if (!this.loading && this.listedAt !== undefined && Date.now() - this.listedAt < FRESH_LIST_MS) {
-			return session;
+			return false;
 		}
 		const before = this.listedAt;
 		await raceTimeout(this.loading && this.refreshing ? this.refreshing : this.refreshController.requestImmediate(), CONFIRM_LIMIT_MS);
-		if (this.listedAt === before) {
-			return session;
-		}
+		return this.listedAt !== before;
+	}
+
+	/** 会話を今の一覧で引き直す。もう無ければ undefined。 */
+	private currentSession(session: IParadisResumeSession): IParadisResumeSession | undefined {
 		// 答えなかったマシン（切れている SSH 先など）の会話と、上限の件数から押し出された会話は、一覧に無くても消えたとは限らない
 		return this.sessions.find(candidate => candidate.catalogId === session.catalogId) ?? (this.client.mayStillExist(session.catalogId) ? session : undefined);
 	}
 
+	/** アーカイブ済みを含めずに取った一覧なので出ていないだけの会話か（消えたとは限らない）。 */
+	private isHiddenArchive(session: IParadisResumeSession): boolean {
+		return session.archived && !this.listedArchived;
+	}
+
 	private async resume(picked: IParadisResumeSession, options: IParadisSessionResumeEditorOptions): Promise<void> {
-		if (this.resumingCatalogIds.has(picked.catalogId)) {
+		if (this.resumingCatalogIds.has(picked.catalogId) || this.multiSelect.running) {
 			return;
 		}
 		this.resumingCatalogIds.add(picked.catalogId);
@@ -1514,7 +1577,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 				return;
 			}
 			if (!session) {
-				this.notificationService.error(localize('paradis.sessionResume.sessionGone', "この会話はセッション履歴に見つかりませんでした。"));
+				this.notificationService.error(paradisResumeSessionGoneMessage());
 				return;
 			}
 			if (!this.spaces.some(candidate => candidate.stateKey === session.spaceStateKey)) {
