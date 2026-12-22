@@ -278,10 +278,11 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 				if (signal?.aborted) {
 					return { ok: false, error: typed ? 'The request was cancelled because the voice window was closed. The text already typed is still on the terminal\'s input line.' : 'The request was cancelled because the voice window was closed.' };
 				}
-				if (request.op === 'sendInput') {
+				const result = await route.callWindow(request);
+				// 窓が貼ったと答えたときだけ「文字が行に残る」と数える（断られた貼り付けは残らない）
+				if (request.op === 'sendInput' && result && typeof result === 'object' && (result as { ok?: unknown }).ok === true) {
 					typed = true;
 				}
-				const result = await route.callWindow(request);
 				return result && typeof result === 'object' && typeof (result as { ok?: unknown }).ok === 'boolean'
 					? result as ParadisAgentIdeResult
 					: { ok: false, error: `Para Code returned an unexpected response for ${name}.` };
@@ -297,7 +298,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			return toolError(`${name} cannot be used here.`);
 		}
 		const request = parsed.request;
-		const refusal = await this._checkTarget(writeRoute, request.terminal, request.key === 'enter', name, undefined, { text: '' });
+		const refusal = await this._checkTarget(writeRoute, request.terminal, request.key === 'enter', name, undefined, { text: '', key: request.key });
 		if (refusal !== undefined) {
 			return toolError(refusal);
 		}
@@ -311,7 +312,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 	 * @param typedText 直前に貼った本文。画面の確認ではその部分を除いて探す（本文に確認の文言が入っていても止めない）
 	 * @param confirm 送ってよい相手なら、経路の確かめ（`route.confirm`）に回す。`text` はこの要求で貼る本文
 	 */
-	private async _checkTarget(route: IParadisAgentIdeWriteRoute, terminal: string, wantsEnter: boolean, toolName: string, typedText?: string, confirm?: { readonly text: string }): Promise<string | undefined> {
+	private async _checkTarget(route: IParadisAgentIdeWriteRoute, terminal: string, wantsEnter: boolean, toolName: string, typedText?: string, confirm?: { readonly text: string; readonly key?: string }): Promise<string | undefined> {
 		const target = await route.call({ op: 'resolveWriteTarget', terminal }, toolName);
 		if (!target.ok) {
 			return target.error;
@@ -321,7 +322,15 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			return refusal;
 		}
 		// 送ってよい相手と分かってから、呼び元の確かめ方を決める（段は送り先がエージェントかシェルかで変わる）
-		return route.confirm({ agent: target.internal?.agent === true, pressesEnter: wantsEnter, text: confirm.text });
+		return route.confirm({
+			agent: target.internal?.agent === true,
+			pressesEnter: wantsEnter,
+			text: confirm.text,
+			...(confirm.key !== undefined ? { key: confirm.key } : {}),
+			working: this._statusOf(target.internal, route.hooks) === 'working',
+			...(target.internal?.paneToken !== undefined && route.hooks.getPaneAgentStatus(target.internal.paneToken) !== undefined ? { statusChangedAt: route.hooks.getPaneAgentStatus(target.internal.paneToken)!.changedAt } : {}),
+			...(target.internal?.paneToken !== undefined ? { paneToken: target.internal.paneToken } : {}),
+		});
 	}
 
 	/** 送り先の状態から、送ってはいけない理由を返す（hook の状態は shared process のものを優先）。 */
@@ -400,7 +409,8 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			return toolError(before);
 		}
 		if (text.length > 0) {
-			const pasted = await route.call({ op: 'sendInput', terminal, text }, toolName);
+			// 続けて Enter を押すかを窓へ伝える（窓でも、エージェントへ文だけを残す貼り付けを断る）
+			const pasted = await route.call({ op: 'sendInput', terminal, text, ...(pressEnter ? { pressEnter: true } : {}) }, toolName);
 			if (!pasted.ok) {
 				return toolError(pasted.error);
 			}

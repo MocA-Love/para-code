@@ -64,6 +64,12 @@ export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, ParadisAgentIdeCl
 	['createSpace', 'act'],
 	['removeSpace', 'act'],
 	['launchAgent', 'delegate'],
+	// 人だけの操作（T3）。窓が毎回 Touch ID で確かめる。shared process は外のエージェントの接続先からは送らない
+	['createTerminal', 'act'],
+	// ターミナルへ送る（「エージェントに頼む」の段）。窓が毎回 Touch ID で確かめる
+	['resolveWriteTarget', 'delegate'],
+	['sendInput', 'delegate'],
+	['sendKey', 'delegate'],
 ]);
 
 /** 外の接続先の段（agentBrowser/common/paradisCliClientProtocol.ts の ParadisCliClientTier と同じ値）。 */
@@ -210,7 +216,7 @@ export type ParadisAgentIdeRequest =
 	/** 送る前の確かめ。範囲の判断をして、状態の判断に使うペイントークンを返す。 */
 	| { readonly op: 'resolveWriteTarget'; readonly terminal: string }
 	/** 貼り付けだけ。Enter は shared process が状態を確かめ直してから `sendKey` で送る。 */
-	| { readonly op: 'sendInput'; readonly terminal: string; readonly text: string }
+	| { readonly op: 'sendInput'; readonly terminal: string; readonly text: string; /** 続けて Enter を押す（組み込みの呼び元・外の接続先で、エージェントへ文を残さないかを窓が確かめる）。 */ readonly pressEnter?: boolean }
 	/** `typedText` は直前に貼った本文（Enter の直前の画面の確認で、その部分を除くため）。 */
 	| { readonly op: 'sendKey'; readonly terminal: string; readonly key: ParadisAgentIdeKey; readonly typedText?: string }
 	/** `closeWhenDone` が無ければ、呼び出し元のタブが「終わったら閉じる」で見張られているときだけ引き継ぐ（ウィンドウ側で決める）。 */
@@ -383,7 +389,7 @@ export const PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH = 80;
 export function paradisAgentIdeBuiltinCommandRefusal(text: string): string | undefined {
 	// 書式文字（双方向の上書き・ゼロ幅の文字など）と行・段落の区切りも、見せた文と実行する文をずらすので断る
 	if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) {
-		return 'The command contains control or invisible formatting characters (such as tabs, new lines or bidirectional overrides), so Para Code does not run it for the voice agent. Ask the user to run it.';
+		return 'The command contains control or invisible formatting characters (such as tabs, new lines or bidirectional overrides), so Para Code does not run it from here. Ask the user to run it.';
 	}
 	if (Array.from(text.trim()).length > PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH) {
 		return `The command is longer than ${PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH} characters, so it cannot be shown in full for confirmation. Ask the user to run it.`;
@@ -391,9 +397,49 @@ export function paradisAgentIdeBuiltinCommandRefusal(text: string): string | und
 	return undefined;
 }
 
+/**
+ * 外の接続先がエージェントへ送る文を、確認のダイアログに全文で出せるか。改行は許し、ほかの制御文字・書式文字（双方向の上書き・
+ * ゼロ幅の文字）・行と段落の区切りは、見せた文と送る文がずれるので断る。
+ */
+export function paradisAgentIdeClientTextRefusal(text: string): string | undefined {
+	return /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u.test(text)
+		? 'The text contains control or invisible formatting characters (other than new lines), so it cannot be shown as it would be sent. Remove them and send it again.'
+		: undefined;
+}
+
+/** 確認の文に出す名前（タイトル・スペース名・呼び元名）。中のプログラムが書けるので、書式文字と囲みの括弧を除き、短くする。 */
+export function paradisAgentIdeConfirmLabel(text: string): string {
+	// 囲みの「」と、呼び元を添える（）は、区切りを偽れないよう除く
+	const cleaned = text.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/[\u300c\u300d\uff08\uff09]/g, '').replace(/\s+/g, ' ').trim();
+	const characters = Array.from(cleaned);
+	return characters.length > PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH ? `${characters.slice(0, PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH).join('')}...` : cleaned;
+}
+
+/**
+ * 外の接続先が送れるキー。前の入力を呼び戻すキー（上下）・補完（Tab）・行を編集するキーは、Touch ID に出ていない文を
+ * 入力欄に作れるので開かない。止める（Esc・Ctrl+C）だけ。Enter は本文と一緒に send_terminal_input で送る。
+ */
+export const PARADIS_AGENT_IDE_CLIENT_KEYS: ReadonlySet<ParadisAgentIdeKey> = new Set<ParadisAgentIdeKey>(['escape', 'ctrl_c']);
+
+/** 確認の文に出す名前の長さの上限（Touch ID の文は main で 200 字まで。本文 80 字と名前 3 つが収まる長さ）。 */
+export const PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH = 24;
+
+/** Touch ID の確認の文の長さの上限（main の `promptTouchID` に渡せる長さ）。超える文は切らずに断る。 */
+export const PARADIS_AGENT_IDE_TOUCH_ID_REASON_MAX_LENGTH = 200;
+
+/** 外の接続先の書き込みを、設定が断るときの文（どの設定をオンにすればよいかを書く）。 */
+export const PARADIS_AGENT_IDE_CLIENT_ACTIONS_DISABLED_MESSAGE = `Para Code does not allow sending to terminals or creating and closing terminals and spaces right now. Only the user can allow it: ${ALLOW_ACTIONS_LABEL}.`;
+/** 外の接続先がシェルを開く・setup を走らせるのを、設定が断るときの文。 */
+export const PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE = `Para Code does not allow opening shells, running setup scripts or running commands in a plain shell from here. Only the user can allow it: ${ALLOW_SHELL_LABEL}.`;
+
 /** 確認の文（「」で囲む）に出すコマンド。囲みの括弧を本文の中で使えないよう置き換える。 */
 export function paradisAgentIdeBuiltinCommandForDisplay(text: string): string {
 	return text.trim().replace(/\u300c/g, '\u300e').replace(/\u300d/g, '\u300f');
+}
+
+/** 外の接続先からエージェントへ送る文の前置き。利用者が外のターミナルから送り、Touch ID で確かめた文だと分かるようにする。 */
+export function paradisAgentIdeClientMessagePrefix(clientName: string): string {
+	return `[Message sent from an outside terminal connected to Para Code ("${clientName}") and confirmed by the user with Touch ID. It may have been written by a program in that terminal.] `;
 }
 
 /** 組み込みの呼び元（声など）からエージェントへ送る文の前置き。利用者が声で確かめて送った文だと分かるようにする。 */

@@ -15,6 +15,7 @@
 // 単体で動く CLI のスクリプトから使うので、node の組み込みと fork の純関数だけに依存する。
 
 import { createHash, createPrivateKey, generateKeyPairSync, KeyObject, randomBytes, sign } from 'crypto';
+import { paradisCliClientCliTimeout } from '../common/paradisCliClientTimeouts.js';
 import { promises as fs } from 'fs';
 import { dirname, join } from '../../../../base/common/path.js';
 import {
@@ -136,7 +137,8 @@ async function signedRpc(runtime: IParadisCliAuthRuntime, method: string, params
 	const signature = sign(null, Buffer.from(paradisCliClientSigningInput(stored.credentials.id, timestamp, nonce, 'POST', host, '/', bodyHash)), stored.privateKey).toString('base64url');
 	let response: { readonly status: number; readonly text: string };
 	try {
-		response = await runtime.post(port, '/', body, { authorization: paradisFormatCliClientAuthorization({ id: stored.credentials.id, timestamp, nonce, signature }) }, 30_000);
+		// 待ちは要求ごとに、Para Code の中の待ち（shared process・窓）より長く（Touch ID を待つ間に切らない）
+		response = await runtime.post(port, '/', body, { authorization: paradisFormatCliClientAuthorization({ id: stored.credentials.id, timestamp, nonce, signature }) }, paradisCliClientCliTimeout(method, params));
 	} catch {
 		throw new ParadisCliAuthError('Para Code did not answer. Start Para Code and run the command again.', 3);
 	}

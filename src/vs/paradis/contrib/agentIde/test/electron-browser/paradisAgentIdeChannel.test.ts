@@ -33,6 +33,7 @@ import { ParadisAgentStatus } from '../../../agentBrowser/common/paradisAgentBro
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { IParadisAgentModelCatalogService } from '../../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
+import { ISharedProcessService } from '../../../../../platform/ipc/electron-browser/services.js';
 import { IParadisSpaceSectionsService } from '../../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../../workspaceSwitch/common/paradisWorkspaceSections.js';
 import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -41,6 +42,7 @@ import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
+	PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE,
 	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
 	PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
@@ -48,7 +50,7 @@ import {
 	ParadisAgentIdeResult,
 } from '../../common/paradisAgentIde.js';
 import { ParadisAgentIdeChannel, paradisAgentIdeTerminalId } from '../../electron-browser/paradisAgentIdeChannel.js';
-import { IParadisAgentSpaceInspection, ParadisAgentSpaceRemoval, paradisInspectAgentSpace, paradisRemoveAgentSpace } from '../../electron-browser/paradisAgentIdeRemoveSpace.js';
+import { IParadisAgentSpaceInspection, ParadisAgentSpaceRemoval, paradisCountAgentSpaceIgnoredSecrets, paradisFingerprintAgentSpace, paradisInspectAgentSpace, paradisRemoveAgentSpace } from '../../electron-browser/paradisAgentIdeRemoveSpace.js';
 import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 import { IParadisProcessSnapshotRestriction } from '../../../processSnapshot/common/paradisProcessSnapshot.js';
 import { IParadisProcessSnapshotService } from '../../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
@@ -98,13 +100,15 @@ interface IFakeTerminal {
 	shellIntegration: boolean;
 	/** The shell's command line as seen by shell integration (undefined: not at a prompt). */
 	promptLine?: string;
+	/** The terminal title (default `Terminal <n>`). Programs in the terminal can set it. */
+	title?: string;
 	disposed: boolean;
 }
 
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { drafts?: Record<string, string>; ignoredSecrets?: number | Error | (number | Error)[]; onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -114,7 +118,7 @@ suite('ParadisAgentIdeChannel', () => {
 			const instance = upcastPartial<ITerminalInstance>({
 				instanceId,
 				processId: 1000 + instanceId,
-				title: `Terminal ${instanceId}`,
+				get title() { return fake.title ?? `Terminal ${instanceId}`; },
 				get isDisposed() { return fake.disposed; },
 				capabilities: upcastPartial<ITerminalInstance['capabilities']>({
 					get: ((capability: TerminalCapability) => capability === TerminalCapability.CommandDetection && fake.shellIntegration ? { executingCommand: fake.executing, promptInputModel: fake.promptLine !== undefined ? { state: PromptInputState.Input, prefix: fake.promptLine, suffix: '' } : { state: PromptInputState.Unknown, prefix: '', suffix: '' } } : undefined) as ITerminalInstance['capabilities']['get'],
@@ -150,6 +154,7 @@ suite('ParadisAgentIdeChannel', () => {
 		let goneWorktrees: IParadisWorktree[] = options.goneWorktrees ? [GONE_WORKTREE, UNSURE_WORKTREE] : [];
 		const removedFromList: string[] = [];
 		const dialogs: string[] = [];
+		const dialogTokens: ({ isCancellationRequested: boolean } | undefined)[] = [];
 		const touchIdReasons: string[] = [];
 		// create_space で作ったワークツリー（作成のフローの偽物が足す。確認なしの削除で消える）
 		let createdWorktrees: IParadisWorktree[] = options.existingCreatedWorktree ? [{ repositoryId: REPOSITORY.id, name: 'child', branch: 'child', uri: NEW_WORKTREE_URI }] : [];
@@ -182,7 +187,7 @@ suite('ParadisAgentIdeChannel', () => {
 				getInstanceForToken: (token: string) => live().find(terminal => terminal.token === token)?.instanceId,
 			}),
 			upcastPartial<IWorkspaceContextService>({ getWorkspace: () => ({ id: 'workspace-1', folders: [] }) as never }),
-			upcastPartial<IMainProcessService>({ getChannel: () => ({ call: async (_method: string, reason: string) => { touchIdReasons.push(reason); return options.touchId ?? 'ok'; } }) as never }),
+			upcastPartial<IMainProcessService>({ getChannel: () => ({ call: async (_method: string, reason: string) => { touchIdReasons.push(reason); options.onTouchId?.(); return options.touchId ?? 'ok'; } }) as never }),
 			upcastPartial<ITerminalService>({
 				get instances() { return live().map(terminal => instances.get(terminal.instanceId)!); },
 				safeDisposeTerminal: async (instance: ITerminalInstance) => instance.dispose(),
@@ -220,12 +225,19 @@ suite('ParadisAgentIdeChannel', () => {
 			upcastPartial<IParadisAgentStatusStore>({
 				getInstanceStatus: (instanceId: number) => terminals.find(terminal => terminal.instanceId === instanceId)?.status,
 				isAgentInstance: () => false,
+				onDidChangeAgentStatuses: Event.None,
 			}),
 			upcastPartial<IParadisAgentModelCatalogService>({ getAgentTemplates: () => PARADIS_DEFAULT_AGENT_COMMANDS }),
 			configuration,
 			upcastPartial<ICommandService>({ executeCommand: async (...args: unknown[]) => { commands.push(args); return undefined; } }),
 			upcastPartial<IInstantiationService>({
 				invokeFunction: (async (fn: unknown, request: { stateKey?: string; repositoryId?: string; agentId?: string }, ...rest: unknown[]) => {
+					if (fn === paradisFingerprintAgentSpace) {
+						return options.fingerprints?.shift() ?? 'same';
+					}
+					if (fn === paradisCountAgentSpaceIgnoredSecrets) {
+						return Array.isArray(options.ignoredSecrets) ? options.ignoredSecrets.shift() ?? 0 : options.ignoredSecrets ?? 0;
+					}
 					if (fn === paradisInspectAgentSpace) {
 						options.onInspect?.({ add: (instanceId, space) => add(instanceId, space) });
 						return { changedFiles: 0, locked: false, teardownScript: false, ...options.inspection };
@@ -280,8 +292,9 @@ suite('ParadisAgentIdeChannel', () => {
 				removeSection: (_repositoryId: string, sectionId: string) => { spaceSections = spaceSections.filter(section => section.id !== sectionId); },
 			}),
 			upcastPartial<IParadisDialogService>({
-				confirm: async (confirmation: { message: string }) => {
+				confirm: async (confirmation: { message: string; token?: { isCancellationRequested: boolean } }) => {
 					dialogs.push(confirmation.message);
+					dialogTokens.push(confirmation.token);
 					return { confirmed: options.confirm ?? true };
 				},
 			}),
@@ -306,11 +319,12 @@ suite('ParadisAgentIdeChannel', () => {
 					return { capturedAt: '2026-12-13T00:00:00.000Z', paraCodeVersion: '1.0.0', os: 'darwin', totalMemory: 0, rows: [], notes: [] };
 				},
 			}),
+			upcastPartial<ISharedProcessService>({ getChannel: () => ({ call: async (_method: string, paneToken: string) => options.drafts?.[paneToken] ?? 'unknown' }) as never }),
 		));
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
 		const otherSpace = add(3, WORKTREE_KEY);
-		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, silentRemovals, live, worktreeParents, touchIdReasons };
+		return { channel, caller, sameSpace, otherSpace, add, commands, notifications, storage, added, closeWhenDone, snapshotRestrictions, removedFromList, dialogs, dialogTokens, silentRemovals, live, worktreeParents, touchIdReasons };
 	}
 
 	const id = (terminal: IFakeTerminal) => paradisAgentIdeTerminalId(terminal.token);
@@ -359,7 +373,6 @@ suite('ParadisAgentIdeChannel', () => {
 		const noRepository = await call({ op: 'createSpace' });
 		const created = await call({ op: 'createSpace', repository: REPOSITORY.id }, 'act', '[Warp](command:x)');
 		const readOther = await call({ op: 'readTerminal', terminal: id(env.otherSpace), scrollbackLines: 0 });
-		const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
 		const others = await call({ op: 'removeSpace', space: WORKTREE_KEY });
 		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY });
 		assert.deepStrictEqual({
@@ -370,7 +383,6 @@ suite('ParadisAgentIdeChannel', () => {
 			created: created.ok ? (created.data as { space: string }).space : created.error,
 			notifiedByName: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('「Warpcommand:x」')),
 			readOther: readOther.ok,
-			forced: [forced.ok, forced.error?.startsWith('Outside terminals cannot remove a space together')],
 			others: others.ok,
 			removed: removed.ok ? (removed.data as { removed: boolean }).removed : removed.error,
 		}, {
@@ -381,9 +393,229 @@ suite('ParadisAgentIdeChannel', () => {
 			created: NEW_WORKTREE_KEY,
 			notifiedByName: true,
 			readOther: true,
-			forced: [false, true],
 			others: false,
 			removed: true,
+		});
+	});
+
+	test('an outside terminal asks for Touch ID each time it opens a shell, runs setup, or removes its space with changes, and does nothing when it fails', async () => {
+		const run = async (touchId: 'ok' | 'failed', shellCommands: boolean, forceRemove = false) => {
+			const env = setup({ touchId, shellCommands, forceRemove, inspection: { changedFiles: 2 } });
+			const call = (request: object) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp', { kind: 'person' }]);
+			const shell = await call({ op: 'createTerminal', space: REPOSITORY.id });
+			const setupSpace = await call({ op: 'createSpace', repository: REPOSITORY.id, runSetup: true });
+			const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
+			return {
+				// the test services cannot open a terminal, so getting that far means the checks passed
+				shell: shell.ok || shell.error?.includes('createTerminal is not a function') ? 'reached the opening' : shell.error,
+				setup: setupSpace.ok ? 'ok' : setupSpace.error,
+				forced: forced.ok ? Object.keys(forced.data as object).filter(key => key === 'removed' || key === 'requested') : forced.error,
+				silent: env.silentRemovals.map(removal => removal.force),
+				touchIdReasons: env.touchIdReasons.length,
+			};
+		};
+		const shellOff = await run('ok', false);
+		assert.deepStrictEqual({
+			allowed: await run('ok', true),
+			allowedEvenWithForceSetting: (await run('ok', true, true)).touchIdReasons,
+			failed: await run('failed', true),
+			shellOff: [shellOff.shell, shellOff.setup, shellOff.touchIdReasons],
+		}, {
+			allowed: { shell: 'reached the opening', setup: 'ok', forced: ['removed'], silent: [true], touchIdReasons: 3 },
+			allowedEvenWithForceSetting: 3,
+			failed: {
+				shell: 'The user did not confirm with Touch ID, so Para Code did not open the terminal.',
+				setup: 'The user did not confirm with Touch ID, so Para Code did not create the space.',
+				forced: 'You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.',
+				silent: [],
+				touchIdReasons: 2,
+			},
+			shellOff: [PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE, PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE, 0],
+		});
+	});
+
+	test('an outside terminal sends to a terminal only after Touch ID that shows the terminal, the space and the text, shows long text in a dialog first, and runs a shell command only as the exact line', async () => {
+		const run = async (options: { touchId?: 'ok' | 'failed'; confirm?: boolean }) => {
+			const env = setup({ shellCommands: true, ...options });
+			const shell = env.add(4, REPOSITORY.id, undefined, null);
+			const agent = env.add(5, WORKTREE_KEY);
+			const call = (request: object, tier: string, writeOptions: object) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, 'Warp', writeOptions]);
+			const touchId = { requireTouchId: true, decidedTier: 'act' };
+			const actTier = await call({ op: 'sendInput', terminal: id(agent), text: 'go', pressEnter: true }, 'act', touchId);
+			const short = await call({ op: 'sendInput', terminal: id(agent), text: 'go', pressEnter: true }, 'delegate', touchId);
+			const long = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}`, pressEnter: true }, 'delegate', touchId);
+			const idleEscape = await call({ op: 'sendKey', terminal: id(agent), key: 'escape' }, 'delegate', touchId);
+			agent.status = 'working';
+			const key = await call({ op: 'sendKey', terminal: id(agent), key: 'escape' }, 'delegate', touchId);
+			agent.status = undefined;
+			const shellEnterAct = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, 'delegate', { decidedTier: 'act' });
+			const typed = await call({ op: 'sendInput', terminal: id(shell), text: 'ls' }, 'delegate', { requireTouchId: true, decidedTier: 'human', kind: 'person' });
+			// the shared process presses Enter only after the paste went through
+			shell.promptLine = typed.ok ? 'ls' : undefined;
+			const ran = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, 'delegate', { decidedTier: 'human' });
+			return {
+				actTier: actTier.error,
+				idleEscape: idleEscape.error,
+				results: [short.ok, long.ok, key.ok, typed.ok, ran.ok],
+				shellEnterAct: shellEnterAct.error?.startsWith('That terminal is a plain shell'),
+				agentSent: agent.sent.map(sent => sent.text.startsWith('[Message sent from an outside terminal connected to Para Code ("Warp")')),
+				shellSent: shell.sent.length,
+				dialogs: env.dialogs,
+				touchIdReasons: env.touchIdReasons,
+			};
+		};
+		const failed = await run({ touchId: 'failed' });
+		const declined = await run({ confirm: false });
+		assert.deepStrictEqual({
+			allowed: await run({}),
+			failed: [failed.results, failed.agentSent.length, failed.shellSent],
+			declined: [declined.results[1], declined.touchIdReasons.length],
+		}, {
+			allowed: {
+				actTier: 'Outside terminals cannot run sendInput yet.',
+				idleEscape: 'The agent is not working right now, so there is nothing to stop. Escape and Ctrl+C are only sent to stop a working agent.',
+				results: [true, true, true, true, true],
+				shellEnterAct: true,
+				// the third is the Escape key, which carries no mark
+				agentSent: [true, true, false],
+				shellSent: 2,
+				dialogs: ['ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ次の文を送ろうとしています（外のターミナル Warp）'],
+				touchIdReasons: [
+					'「go」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					'ダイアログで見た文を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					// the idle Escape is refused after Touch ID (the shared process refuses it before Touch ID)
+					'キー「escape」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					'キー「escape」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					'「ls」を、ターミナル「Terminal 4」で実行します（外のターミナル Warp）',
+				],
+			},
+			failed: [[false, false, false, false, false], 0, 0],
+			declined: [false, 4],
+		});
+	});
+
+	test('outside writes keep the text whole in the confirmation, refuse what cannot be shown, and the window asks Touch ID even when the shared process forgot to', async () => {
+		const env = setup({ shellCommands: true, inspection: { changedFiles: 2 } });
+		const agent = env.add(5, WORKTREE_KEY);
+		const shell = env.add(4, REPOSITORY.id, undefined, null);
+		agent.title = `${'\u300c'.repeat(3)}${'T'.repeat(120)}\u202e`;
+		const call = (request: object, writeOptions: object, id = '0123456789abcdef', tier = 'delegate') => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', [id, request, 'workspace-1', tier, 'W'.repeat(60), writeOptions]);
+		const body = `echo hi; ${'x'.repeat(60)}; rm -rf ~`;
+		const sent = await call({ op: 'sendInput', terminal: id(agent), text: body, pressEnter: true }, {});
+		const hidden = await call({ op: 'sendInput', terminal: id(agent), text: `${'y'.repeat(90)}\u202eexe`, pressEnter: true }, {});
+		const bareEnter = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, { requireTouchId: true });
+		const recall = await call({ op: 'sendKey', terminal: id(agent), key: 'up' }, {});
+		const longSent = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}`, pressEnter: true }, {});
+		const cancelled = new CancellationTokenSource();
+		cancelled.cancel();
+		const closedDialog = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}`, pressEnter: true }, 'workspace-1', 'delegate', 'Warp', {}], cancelled.token);
+		cancelled.dispose();
+		const builtinShell = await call({ op: 'createTerminal', space: REPOSITORY.id }, {}, 'builtin-voice', 'act');
+		const reason = env.touchIdReasons[0] ?? '';
+		assert.deepStrictEqual({
+			sent: sent.ok,
+			bodyWhole: reason.includes(body),
+			fits: reason.length <= 200,
+			noBrackets: !reason.includes('\u300c\u300c') && !reason.includes('\u202e'),
+			hidden: hidden.error?.startsWith('The text contains control or invisible formatting characters'),
+			bareEnter: bareEnter.error?.startsWith('Outside terminals cannot press Enter on its own'),
+			recall: recall.error?.startsWith('Outside terminals can only send the keys escape, ctrl_c'),
+			longSent: [longSent.ok, env.dialogTokens.length, env.dialogTokens[0] !== undefined],
+			closedDialog: closedDialog.error,
+			builtinShell: builtinShell.error,
+			touchIdReasons: env.touchIdReasons.length,
+			dialogs: env.dialogs.length,
+		}, {
+			sent: true,
+			bodyWhole: true,
+			fits: true,
+			noBrackets: true,
+			hidden: true,
+			bareEnter: true,
+			recall: true,
+			longSent: [true, 1, true],
+			closedDialog: 'The request was cancelled by the outside terminal.',
+			builtinShell: 'The built-in caller cannot open shells.',
+			touchIdReasons: 2,
+			dialogs: 1,
+		});
+	});
+
+	test('an outside terminal that fails Touch ID for removing a space with changes keeps the space, and a changed count is refused', async () => {
+		const env = setup({ touchId: 'failed', inspection: { changedFiles: 2 }, ignoredSecrets: 1 });
+		const call = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp', { kind: 'person' }]);
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id });
+		const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
+		assert.deepStrictEqual({ created: created.ok, forced: forced.error, silent: env.silentRemovals.length, touchIdReasons: env.touchIdReasons }, {
+			created: true,
+			forced: 'The user did not confirm with Touch ID, so Para Code did not remove the space.',
+			silent: 0,
+			touchIdReasons: ['コミットしていない変更 2 件と、git が無視しているファイル（.env で始まるもの少なくとも 1 件を含む）ごと、スペース「child」を削除します（外のターミナル Warp）'],
+		});
+	});
+
+	test('the window refuses human-only steps from terminals that are not a person before Touch ID, compares the changes before removing, and reserves a shell while Touch ID is up', async () => {
+		const asAgent = setup({ shellCommands: true, inspection: { changedFiles: 2 } });
+		const agentCall = (request: object, writeOptions: object = { kind: 'agent' }) => asAgent.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'delegate', 'Warp', writeOptions]);
+		const shell = asAgent.add(4, REPOSITORY.id, undefined, null);
+		const agentResults = [
+			await agentCall({ op: 'createTerminal', space: REPOSITORY.id }),
+			await agentCall({ op: 'createSpace', repository: REPOSITORY.id, runSetup: true }),
+			await agentCall({ op: 'sendInput', terminal: id(shell), text: 'ls' }, { kind: 'agent', requireTouchId: true, decidedTier: 'human' }),
+			await agentCall({ op: 'createTerminal', space: REPOSITORY.id }, {}),
+		].map(result => result.error?.startsWith('This runs commands or discards changes, which only a person may do'));
+
+		const removal = async (fingerprints: (string | Error)[], ignoredSecrets: number[] = [0, 0]) => {
+			const env = setup({ inspection: { changedFiles: 2 }, fingerprints, ignoredSecrets });
+			const call = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp', { kind: 'person' }]);
+			await call({ op: 'createSpace', repository: REPOSITORY.id });
+			const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
+			return [forced.ok ? 'removed' : forced.error, env.silentRemovals.length, env.touchIdReasons.length];
+		};
+
+		let reservedDuringTouchId = -1;
+		const reserving = setup({ shellCommands: true, touchId: 'failed', onTouchId: () => { reservedDuringTouchId = [...(Reflect.get(reserving.channel, '_clientLaunching') as Map<string, number>).values()].reduce((sum, count) => sum + count, 0); } });
+		await reserving.channel.call(undefined, 'runForClient', ['0123456789abcdef', { op: 'createTerminal', space: REPOSITORY.id }, 'workspace-1', 'act', 'Warp', { kind: 'person' }]);
+
+		assert.deepStrictEqual({
+			agentResults,
+			agentTouchId: asAgent.touchIdReasons.length,
+			same: await removal(['a', 'a']),
+			changed: await removal(['a', 'b']),
+			moreSecrets: await removal(['a', 'a'], [1, 2]),
+			tooLarge: await removal([new Error('The worktree has more than 2000 untracked files, too many to compare, so Para Code does not discard them.')]),
+			reserved: [reservedDuringTouchId, (Reflect.get(reserving.channel, '_clientLaunching') as Map<string, number>).size],
+		}, {
+			agentResults: [true, true, true, true],
+			agentTouchId: 0,
+			same: ['removed', 1, 1],
+			changed: ['The uncommitted changes (or HEAD) of the space changed while Para Code was asking for Touch ID, so it did not remove the space. Ask again.', 0, 1],
+			moreSecrets: ['More ignored files starting with .env appeared in the space while Para Code was asking for Touch ID, so it did not remove the space. Ask again.', 0, 1],
+			tooLarge: ['The worktree has more than 2000 untracked files, too many to compare, so Para Code does not discard them.', 0, 0],
+			reserved: [1, 0],
+		});
+	});
+
+	test('outside and built-in callers do not paste over a draft the user is typing, and stop a working agent only once per turn', async () => {
+		const env = setup({ drafts: { 'token-5': 'text' } });
+		const drafting = env.add(5, REPOSITORY.id);
+		const working = env.add(6, REPOSITORY.id, 'working');
+		const outside = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'delegate', 'Warp', { kind: 'person' }]);
+		const voice = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'act', 'Voice Agent', { humanPressed: true }]);
+		const outsideDraft = await outside({ op: 'sendInput', terminal: id(drafting), text: 'go', pressEnter: true });
+		const voiceDraft = await voice({ op: 'sendInput', terminal: id(drafting), text: 'go', pressEnter: true });
+		const first = await voice({ op: 'sendKey', terminal: id(working), key: 'escape' });
+		const second = await outside({ op: 'sendKey', terminal: id(working), key: 'ctrl_c' });
+		assert.deepStrictEqual({
+			draft: [outsideDraft.error, voiceDraft.error, drafting.sent.length],
+			interrupts: [first.ok, second.error, working.sent.length],
+		}, {
+			draft: [
+				'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.',
+				'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.',
+				0,
+			],
+			interrupts: [true, 'Para Code already asked this agent to stop during this turn. Wait until it stops; it is not sent again.', 1],
 		});
 	});
 
@@ -648,8 +880,8 @@ suite('ParadisAgentIdeChannel', () => {
 		const otherLine = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
 		shell.promptLine = 'ls';
 		const ran = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
-		const toAgent = await call({ op: 'sendInput', terminal: id(agent), text: '!rm -rf build' }, { humanPressed: false, decidedTier: 'act' });
-		const external = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: 'go' }, 'workspace-1', 'delegate', 'Warp']);
+		const toAgent = await call({ op: 'sendInput', terminal: id(agent), text: '!rm -rf build', pressEnter: true }, { humanPressed: false, decidedTier: 'act' });
+		const external = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: 'go', pressEnter: true }, 'workspace-1', 'delegate', 'Warp']);
 		const messages = env.notifications.map(notification => String(notification.message));
 		assert.deepStrictEqual({
 			outside: [outside.ok, elsewhere.sent.length],
@@ -667,7 +899,7 @@ suite('ParadisAgentIdeChannel', () => {
 		}, {
 			outside: [false, 0],
 			actTier: true,
-			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します', '音声エージェント（声で確かめた）がターミナル「Terminal 4」で「echo \u300fx\u300e」を実行します'], 0],
+			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['「ls」を、ターミナル「Terminal 4」で実行します（音声エージェント（声で確かめた））', '「echo \u300fx\u300e」を、ターミナル「Terminal 4」で実行します（音声エージェント（声で確かめた））', '「go」を、ターミナル「Terminal 5」（スペース「para-code」）へ送ります（外のターミナル Warp）'], 0],
 			long: [true, true],
 			quoted: false,
 			noText: true,

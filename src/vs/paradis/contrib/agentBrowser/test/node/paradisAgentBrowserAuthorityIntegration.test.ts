@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { ParadisAgentIdeToolProvider } from '../../../agentIde/node/paradisAgentIdeToolProvider.js';
 import { SequencerByKey } from '../../../../../base/common/async.js';
 import { generateKeyPairSync, sign } from 'crypto';
 import { spawn } from 'child_process';
@@ -4612,11 +4613,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 			rename: async () => undefined,
 		});
 		const keys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>();
-		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' | 'delegate' = 'read') => {
+		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' | 'delegate' = 'read', kind: 'person' | 'agent' = 'person') => {
 			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 			keys.set(id, privateKey);
 			await ledger.add({
-				id, name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+				id, name: 'Warp', kind, remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
 				scope: { tier, spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
 				...(window ? { window } : {}),
 			});
@@ -4626,6 +4627,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await register('2123456789abcdef', { id: 'ws-gone', name: 'old' });
 		await register('3123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'act');
 		await register('4123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate');
+		await register('5123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate', 'agent');
 		Reflect.set(fixture.service, '_cliClients', ledger);
 		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
 		Reflect.set(fixture.service, '_cliExternalEnabled', () => true);
@@ -4669,7 +4671,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const tools = await send('0123456789abcdef', 'tools/list');
 		const catalog = await send('0123456789abcdef', PARADIS_CLI_CATALOG_METHOD);
 		const spaces = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces', arguments: {} });
-		const action = await send('0123456789abcdef', 'tools/call', { name: 'send_terminal_input', arguments: { terminal: 't', text: 'x' } });
+		const action = await send('0123456789abcdef', 'tools/call', { name: 'evaluate_script', arguments: { function: '() => 1' } });
 		const noWindow = await send('1123456789abcdef', 'tools/call', { name: 'list_spaces' });
 		const closed = await send('2123456789abcdef', 'tools/call', { name: 'list_terminals' });
 		const readerCreates = await send('0123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
@@ -4680,6 +4682,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const actorCreatesAgent = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', agent: 'claude' } });
 		const delegateTools = await send('4123456789abcdef', 'tools/list');
 		const delegateLaunches = await send('4123456789abcdef', 'tools/call', { name: 'launch_agent', arguments: { agent: 'claude', space: 's1' } });
+		const agentTools = await send('5123456789abcdef', 'tools/list');
+		const agentShell = await send('5123456789abcdef', 'tools/call', { name: 'create_terminal', arguments: { space: 's1' } });
+		const agentSetup = await send('5123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', run_setup: true } });
+		const agentForce = await send('5123456789abcdef', 'tools/call', { name: 'remove_space', arguments: { space: 's1', force: true } });
+		const personShell = await send('3123456789abcdef', 'tools/call', { name: 'create_terminal', arguments: { space: 's1' } });
 		insidePane = undefined;
 		const actorUnverified = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
 		const readerUnverified = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces' });
@@ -4689,7 +4696,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			catalog: catalog.result?.commands?.map(command => `${command.group}:${command.tool}`),
 			spaces: JSON.parse(spaces.result?.content?.[0]?.text ?? '{}'),
 			windowCalls,
-			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use send_terminal_input')],
+			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use evaluate_script')],
 			noWindow: [noWindow.result?.isError, noWindow.result?.content?.[0]?.text.includes('para auth login again')],
 			closed: [closed.result?.isError, closed.result?.content?.[0]?.text.includes('("old") is not open')],
 			readerCreates: readerCreates.result?.content?.[0]?.text.startsWith('This terminal was allowed only to read'),
@@ -4702,31 +4709,38 @@ suite('ParadisAgentBrowser authority integration', () => {
 			delegateLaunches: delegateLaunches.result?.isError === true ? delegateLaunches.result.content?.[0]?.text : 'ok',
 			actorUnverified: actorUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
 			readerUnverified: readerUnverified.result?.isError === true ? 'refused' : 'ok',
+			agentTools: agentTools.result?.tools?.map(tool => tool.name).includes('create_terminal'),
+			agentHumanOnly: [agentShell, agentSetup, agentForce].map(result => result.result?.content?.[0]?.text.includes('only a person may do')),
+			personShell: personShell.result?.isError === true ? personShell.result.content?.[0]?.text : 'ok',
 			screenUnverified: screenUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
 		}, {
 			tools: ['list_spaces', 'list_terminals', 'read_terminal'],
 			catalog: ['ide:list_spaces', 'terminal:list_terminals', 'terminal:read_terminal'],
 			spaces: { spaces: [{ space: 's1', name: 'mobile' }] },
 			windowCalls: [
-				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
-				'window:2:runForClient:["3123456789abcdef",{"op":"createSpace","repository":"r1","branch":"feature/x","runSetup":false},"ws-b","act","Warp"]',
-				'window:2:runForClient:["4123456789abcdef",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-b","delegate","Warp"]',
-				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
+				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["3123456789abcdef",{"op":"createSpace","repository":"r1","branch":"feature/x","runSetup":false},"ws-b","act","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["4123456789abcdef",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-b","delegate","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["3123456789abcdef",{"op":"createTerminal","space":"s1"},"ws-b","act","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp",{"kind":"person"}]',
 			],
 			action: [true, true],
 			noWindow: [true, true],
 			closed: [true, true],
 			readerCreates: true,
-			actorTools: ['list_spaces', 'list_terminals', 'read_terminal', 'create_space', 'remove_space'],
+			actorTools: ['list_spaces', 'list_terminals', 'read_terminal', 'create_terminal', 'create_space', 'remove_space'],
 			actorCreates: 'ok',
 			actorBadArgs: true,
 			actorLaunches: true,
 			actorCreatesAgent: true,
-			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'launch_agent', 'create_space', 'remove_space'],
+			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'send_terminal_input', 'send_terminal_key', 'launch_agent', 'create_terminal', 'create_space', 'remove_space'],
 			delegateLaunches: 'ok',
 			actorUnverified: true,
 			readerUnverified: 'ok',
 			screenUnverified: true,
+			agentTools: false,
+			agentHumanOnly: [true, true, true],
+			personShell: 'ok',
 		});
 		fixture.service.dispose();
 	});
@@ -4819,7 +4833,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			callTool: async () => undefined,
 			callBuiltinWrite: async (_name: string, _args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
 				await route.callWindow({ op: 'resolveWriteTarget' });
-				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text });
+				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text, working: false });
 				if (refusal !== undefined) {
 					return { isError: true, content: [{ type: 'text', text: refusal }] };
 				}
@@ -4937,6 +4951,165 @@ suite('ParadisAgentBrowser authority integration', () => {
 		} finally {
 			registration.dispose();
 			fixture.service.dispose();
+		}
+	});
+	test('an outside terminal sends through the registered writer: every send asks for Touch ID, and only a person runs a full shell command in one call', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push(`${(args[1] as { op: string }).op}:${JSON.stringify(args[5])}`);
+					return { ok: true, data: { sent: true } };
+				},
+			}),
+		});
+		let targetIsAgent = false;
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				const { text, press_enter } = args as { text: string; press_enter: boolean };
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				const refusal = await route.confirm({ agent: targetIsAgent, pressesEnter: press_enter, text, working: false });
+				if (refusal !== undefined) {
+					return { isError: true, content: [{ type: 'text', text: refusal }] };
+				}
+				await route.callWindow({ op: 'sendInput' });
+				if (press_enter) {
+					await route.callWindow({ op: 'sendKey' });
+				}
+				return { content: [{ type: 'text', text: '{"sent":true}' }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const client = (kind: 'person' | 'agent') => ({ id: '0123456789abcdef', name: 'Warp', kind, scope: { tier: 'delegate', spaces: 'window' }, window: { id: 'ws-1', name: 'one' } });
+			const send = async (kind: 'person' | 'agent', text: string, pressEnter: boolean) => {
+				const result = await Reflect.get(fixture.service, '_callCliClientWrite').call(fixture.service, client(kind), 'send_terminal_input', { terminal: 't_000000000001', text, press_enter: pressEnter }) as { ok: boolean; message?: string };
+				return result.ok ? 'ok' : result.message;
+			};
+			const shellCommand = await send('person', 'ls', true);
+			const agentShell = await send('agent', 'ls', true);
+			const emptyCommand = await send('person', '', true);
+			const longCommand = await send('person', `ls${' '.repeat(90)}; rm -rf ~`, true);
+			targetIsAgent = true;
+			const toAgent = await send('agent', `please ${'x'.repeat(100)}`, true);
+			const leftInBox = await send('agent', 'half a message', false);
+			const recall = await Reflect.get(fixture.service, '_callCliClientWrite').call(fixture.service, client('person'), 'send_terminal_key', { terminal: 't_000000000001', key: 'up' }) as { ok: boolean; message?: string };
+			assert.deepStrictEqual({
+				shellCommand,
+				agentShell: agentShell?.includes('only a person may do'),
+				emptyCommand: emptyCommand?.startsWith('Outside terminals cannot press Enter on its own'),
+				longCommand: longCommand?.startsWith('The command is longer than 80 characters'),
+				toAgent,
+				leftInBox: leftInBox?.startsWith('Text is sent to an agent together with Enter (press_enter=true) from outside terminals'),
+				recall: recall.message?.startsWith('Outside terminals can only send the keys escape, ctrl_c'),
+				windowCalls,
+			}, {
+				shellCommand: 'ok',
+				agentShell: true,
+				emptyCommand: true,
+				longCommand: true,
+				toAgent: 'ok',
+				leftInBox: true,
+				recall: true,
+				windowCalls: [
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
+					'sendInput:{"requireTouchId":true,"decidedTier":"human","kind":"person"}',
+					'sendKey:{"requireTouchId":false,"decidedTier":"human","kind":"person"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'sendInput:{"requireTouchId":true,"decidedTier":"act","kind":"agent"}',
+					'sendKey:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+				],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
+	});
+	test('a built-in or outside caller sends an agent only whole messages, Escape and Ctrl+C while it works, and nothing over a draft the user is typing', () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_interruptsSent', new Map<string, number>());
+		Reflect.set(fixture.service, '_draftStateOfPane', () => 'unknown');
+		const refusal = (target: object, who = 'the voice agent') => Reflect.get(fixture.service, '_agentWriteRefusal').call(fixture.service, { agent: true, pressesEnter: false, text: '', working: false, ...target }, who) as string | undefined;
+		const result = {
+			shell: refusal({ agent: false, key: 'up' }),
+			recall: refusal({ key: 'up' })?.includes('use answer_agent_request'),
+			recallOutside: refusal({ key: 'up' }, 'outside terminals')?.includes('can only be answered in Para Code'),
+			bareEnter: refusal({ key: 'enter' })?.startsWith('Only escape and ctrl_c'),
+			idleEscape: refusal({ key: 'escape' })?.startsWith('The agent is not working right now'),
+			workingCtrlC: refusal({ key: 'ctrl_c', working: true }),
+			leftInBox: refusal({ text: 'half' })?.startsWith('Text is sent to an agent together with Enter'),
+			whole: refusal({ text: 'go', pressesEnter: true, paneToken: 'no-mod-pane' }),
+		};
+		fixture.service.dispose();
+		assert.deepStrictEqual(result, {
+			shell: undefined,
+			recall: true,
+			recallOutside: true,
+			bareEnter: true,
+			idleEscape: true,
+			workingCtrlC: undefined,
+			leftInBox: true,
+			whole: undefined,
+		});
+	});
+	test('end to end, an outside terminal and the voice agent are refused before anything is pasted when the user has a draft in the agent input', async () => {
+		const fixture = createFixture();
+		const service = fixture.service;
+		Reflect.set(service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(service, '_builtinClosed', new Set<string>());
+		Reflect.set(service, '_builtinCallsInFlight', 0);
+		Reflect.set(service, '_interruptsSent', new Map<string, number>());
+		Reflect.set(service, '_elevateWithTouchId', () => false);
+		Reflect.set(service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(service, '_hookReportedTokens', new Set(['pane-1']));
+		Reflect.set(service, '_unconfirmedReleaseTokens', new Set<string>());
+		Reflect.set(service, '_unconfirmableTokens', new Set<string>());
+		Reflect.set(service, '_draftStateOfPane', (paneToken: string) => paneToken === 'pane-1' ? 'text' : 'unknown');
+		const windowOps: string[] = [];
+		Reflect.set(service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					const request = args[1] as { op: string; terminal?: string };
+					windowOps.push(request.op);
+					return request.op === 'resolveWriteTarget'
+						? { ok: true, data: { terminal: request.terminal }, internal: { paneToken: 'pane-1', status: 'idle', agent: true, screen: '> ' } }
+						: { ok: true, data: {} };
+				},
+			}),
+		});
+		const provider = new ParadisAgentIdeToolProvider({ actionsEnabled: () => true, actionScope: () => 'window', readOtherSpaces: () => true, shellCommands: () => false }, undefined);
+		const registration = paradisRegisterMcpToolProvider(provider);
+		try {
+			const args = { terminal: 't_000000000001', text: 'go', press_enter: true };
+			const voice = await Reflect.get(service, '_callBuiltinTool').call(service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: args, humanPressed: true }) as { isError?: boolean; content: { text: string }[] };
+			const outside = await Reflect.get(service, '_callCliClientWrite').call(service, { id: '0123456789abcdef', name: 'Warp', kind: 'person', scope: { tier: 'delegate', spaces: 'window' }, window: { id: 'ws-1', name: 'one' } }, 'send_terminal_input', args) as { ok: boolean; message?: string };
+			const draftMessage = 'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.';
+			assert.deepStrictEqual({ voice: voice.content[0].text, outside: outside.message, windowOps }, {
+				voice: draftMessage,
+				outside: draftMessage,
+				windowOps: ['resolveWriteTarget', 'resolveWriteTarget'],
+			});
+		} finally {
+			registration.dispose();
+			service.dispose();
 		}
 	});
 });

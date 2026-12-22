@@ -25,7 +25,22 @@ export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: str
 	['create_space', { op: 'createSpace', group: 'ide', tier: 'act' }],
 	['remove_space', { op: 'removeSpace', group: 'ide', tier: 'act' }],
 	['launch_agent', { op: 'launchAgent', group: 'ide', tier: 'delegate' }],
+	// 人だけの操作（T3）。窓が毎回 Touch ID で確かめ、外のエージェントの接続先には開かない（paradisCliClientHumanOnly）
+	['create_terminal', { op: 'createTerminal', group: 'terminal', tier: 'act' }],
+	// ターミナルへ送る。「エージェントに頼む」の段だけ。窓が毎回 Touch ID で確かめ、素のシェルでのコマンド実行は人の接続先だけ
+	['send_terminal_input', { op: 'sendInput', group: 'terminal', tier: 'delegate' }],
+	['send_terminal_key', { op: 'sendKey', group: 'terminal', tier: 'delegate' }],
 ]);
+
+/**
+ * 人だけの操作（T3）を含む要求か。外のエージェント（`kind: 'agent'`）の接続先からは、Touch ID を出さずに断る
+ * （覚えの無い確認を利用者に出さないため）。シェルを開く・setup を走らせる・変更ごと消す。
+ */
+export function paradisCliClientHumanOnly(request: { readonly op: string; readonly runSetup?: boolean; readonly force?: boolean }): boolean {
+	return request.op === 'createTerminal'
+		|| (request.op === 'createSpace' && request.runSetup === true)
+		|| (request.op === 'removeSpace' && request.force === true);
+}
 
 const TIER_RANK: Readonly<Record<ParadisCliClientTier, number>> = { read: 0, act: 1, delegate: 2 };
 
@@ -39,17 +54,27 @@ export function paradisCliClientTools(client: IParadisCliClientRecord): readonly
 	return PARADIS_AGENT_IDE_TOOLS
 		.filter(tool => {
 			const entry = PARADIS_CLI_CLIENT_TOOL_OPS.get(tool.name);
+			// シェルを開くのは人だけの操作。外のエージェントには見せない
+			if (tool.name === 'create_terminal' && client.kind !== 'person') {
+				return false;
+			}
 			return entry !== undefined && paradisCliClientTierAllows(client.scope.tier, entry.tier);
 		})
-		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.${clientNote(tool.name, client.scope.tier)})` }));
+		.map(tool => ({ ...tool, description: `${tool.description} (From an outside terminal: covers every space of the window this terminal was allowed for.${clientNote(tool.name, client.scope.tier, client.kind === 'person')})` }));
 }
 
-function clientNote(name: string, tier: ParadisCliClientTier): string {
+function clientNote(name: string, tier: ParadisCliClientTier, person: boolean): string {
 	switch (name) {
 		case 'create_space':
-			return ` Pass repository. Setup scripts are not available.${tier === 'delegate' ? '' : ' Starting an agent (agent, prompt) needs a terminal allowed to delegate to agents.'}`;
+			return ` Pass repository. ${person ? 'Running setup scripts (run_setup) asks the user for Touch ID each time.' : 'Setup scripts are not available.'}${tier === 'delegate' ? '' : ' Starting an agent (agent, prompt) needs a terminal allowed to delegate to agents.'}`;
 		case 'remove_space':
-			return ' force is not available.';
+			return person ? ' Removing a space with uncommitted changes (force) asks the user for Touch ID each time.' : ' force is not available.';
+		case 'create_terminal':
+			return ' Pass space. Opening a shell asks the user for Touch ID each time.';
+		case 'send_terminal_input':
+			return ` Every send asks the user for Touch ID, showing the terminal and the text. ${person ? 'Running a command in a plain shell needs the whole command (at most 80 characters, no control characters) with press_enter in one call.' : 'Pressing Enter in a plain shell is not available.'}`;
+		case 'send_terminal_key':
+			return ' Every key asks the user for Touch ID. Enter in a plain shell is not available (send the command with send_terminal_input and press_enter).';
 		case 'launch_agent':
 			return ' Pass space. The agent runs with the user\'s default permission mode.';
 		default:

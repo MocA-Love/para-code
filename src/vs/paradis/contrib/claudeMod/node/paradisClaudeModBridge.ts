@@ -29,7 +29,7 @@
 import { randomUUID } from 'crypto';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { paradisSanitizeAgentHookPayload } from '../../agentBrowser/node/paradisAgentHookBus.js';
-import { paradisIsDisplayOnlyModRow } from '../common/paradisClaudeMod.js';
+import { ParadisClaudeDraftState, paradisClaudeDraftState, paradisIsDisplayOnlyModRow } from '../common/paradisClaudeMod.js';
 import { IParadisClaudeContextBreakdown, paradisParseClaudeContextBreakdown } from '../common/paradisClaudeContextBreakdown.js';
 
 /** 1 回の長いポーリングを受け口が持つ時間。mod 側には時間切れの指定が無いので、こちらで返す。 */
@@ -1199,6 +1199,16 @@ export class ParadisClaudeModBridge {
 	draftOf(token: string, sessionId: string | undefined): IParadisClaudeModDraft | undefined {
 		const state = sessionId !== undefined ? this.sessions.get(this.sessionKey(token, sessionId)) : undefined;
 		return state?.draft !== undefined && this.isAlive(token, sessionId) ? state.draft : undefined;
+	}
+
+	/**
+	 * そのペインで mod が今生きている会話の入力欄の状態（{@link paradisClaudeDraftState}。会話の ID が分からない呼び出し元向け）。
+	 * 生きている会話が無い・入力欄を知らせていなければ `unknown`。生きている会話が 2 つ以上あれば、どれか分からないので `unknown`。
+	 */
+	draftStateOfPane(token: string): ParadisClaudeDraftState {
+		const prefix = `${token}\0`;
+		const alive = [...this.sessions.entries()].filter(([key]) => key.startsWith(prefix)).filter(([key]) => this.isAlive(token, key.slice(prefix.length)));
+		return alive.length === 1 ? paradisClaudeDraftState(alive[0][1].draft) : 'unknown';
 	}
 
 	/**

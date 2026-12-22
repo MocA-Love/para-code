@@ -81,6 +81,14 @@ export interface IParadisMcpBuiltinWriteTarget {
 	readonly pressesEnter: boolean;
 	/** この要求で貼る本文（無ければ空。送るのがキーだけのとき）。 */
 	readonly text: string;
+	/** send_terminal_key で送るキー（send_terminal_input では無い）。 */
+	readonly key?: string;
+	/** 送り先のエージェントが作業中か（hook の状態を優先）。 */
+	readonly working: boolean;
+	/** hook が知らせた送り先の状態が変わった時刻（作業中が新しく始まったかを見る。知らせが無ければ無い）。 */
+	readonly statusChangedAt?: number;
+	/** 送り先のペインのトークン（入力欄の書きかけを mod に聞くため。分からなければ無い）。 */
+	readonly paneToken?: string;
 }
 
 /** 組み込みの呼び元（声など）がターミナルへ書く経路（paradisBuiltinCaller.ts）。 */
