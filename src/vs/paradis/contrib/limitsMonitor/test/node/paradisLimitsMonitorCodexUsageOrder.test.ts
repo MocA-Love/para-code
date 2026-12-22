@@ -25,7 +25,7 @@ class ParadisFakeCodexUsageService extends ParadisLimitsMonitorService {
 	readonly calls: string[] = [];
 	clock = 1_000_000;
 	/** RPC の中で codex がトークンを更新したことにする（auth.json を書き換える）。 */
-	onRpc: (() => void) | undefined;
+	onRpc: (() => void | Promise<void>) | undefined;
 	rpcAnswer: ParadisFakeRpcAnswer = { email: 'rpc@example.com', planType: 'plus', windows: { fiveHour: { usedPercent: 10 }, sevenDay: { usedPercent: 20 } } };
 	whamAnswer: IWhamUsageResponse | Error = {
 		plan_type: 'pro',
@@ -35,7 +35,7 @@ class ParadisFakeCodexUsageService extends ParadisLimitsMonitorService {
 
 	protected override async fetchCodexAccountViaRpc(homePath: string): Promise<{ email?: string; planType?: string; windows: { fiveHour?: IParadisLimitsWindow; sevenDay?: IParadisLimitsWindow } }> {
 		this.calls.push(`rpc:${homePath}`);
-		this.onRpc?.();
+		await this.onRpc?.();
 		if (this.rpcAnswer instanceof Error) {
 			throw this.rpcAnswer;
 		}
@@ -176,15 +176,28 @@ suite('ParadisLimitsMonitor Codex usage order', () => {
 		});
 	});
 
-	// ホームが複数あっても、app-server は1つずつ、前のものが終わってから 2 秒あけて起こす。
+	// ホームが複数あっても、app-server は1つずつ、前のものが終わってから 2 秒あけて起こす。どのホームが先かは、
+	// auth.json を読み終えた順で変わるので決めない。
 	test('starts app-servers for several homes one at a time with a stagger', async () => {
 		const secondHome = join(root, '.codex-2');
 		mkdirSync(secondHome);
 		writeFileSync(join(secondHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'second-token', account_id: 'acct-2' } }));
 		const service = new ParadisFakeCodexUsageService(new NullLogService(), undefined, undefined, () => root);
+		// もう一方のホームが待ちに入るまで終わらせず、同時に走れば start が続くようにする
+		service.onRpc = async () => {
+			await new Promise(resolve => setTimeout(resolve, 50));
+			service.calls.push('end');
+		};
 		await Promise.all([service.fetch(codexHome), service.fetch(secondHome)]);
 		service.dispose();
-		assert.deepStrictEqual(service.calls.filter(call => !call.startsWith('wham:')), [`rpc:${codexHome}`, 'stagger', `rpc:${secondHome}`]);
+		const calls = service.calls.filter(call => !call.startsWith('wham:'));
+		assert.deepStrictEqual({
+			order: calls.map(call => call.startsWith('rpc:') ? 'start' : call),
+			homes: calls.filter(call => call.startsWith('rpc:')).sort(),
+		}, {
+			order: ['start', 'end', 'stagger', 'start', 'end'],
+			homes: [`rpc:${codexHome}`, `rpc:${secondHome}`].sort(),
+		});
 	});
 
 	// app-server の失敗は、wham/usage で出せたなら報告しない。両方だめなときだけ、ホームごとに1回報告する。
