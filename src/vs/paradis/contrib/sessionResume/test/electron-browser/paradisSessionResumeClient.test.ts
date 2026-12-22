@@ -16,7 +16,7 @@ import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { ISharedProcessService } from '../../../../../platform/ipc/electron-browser/services.js';
 import { IRemoteAgentConnection, IRemoteAgentService } from '../../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisCodexLaunchHomeService } from '../../../codexAccounts/browser/paradisCodexLaunchHomeService.js';
-import { IParadisResumeSession } from '../../common/paradisSessionResume.js';
+import { IParadisResumeSession, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, PARADIS_RESUME_MAX_SESSIONS } from '../../common/paradisSessionResume.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from '../../electron-browser/paradisSessionResumeClient.js';
 
 suite('ParadisSessionResumeClient', () => {
@@ -215,6 +215,59 @@ suite('ParadisSessionResumeClient', () => {
 
 		await client.preview('catalog-one');
 		assert.strictEqual(local.calls.at(-1)?.command, 'preview');
+	});
+
+	test('takes over a list from another client, and keeps only the conversations of a machine that did not answer', async () => {
+		const local = new RecordingChannel();
+		const remote = new RecordingChannel();
+		// 実物の getChannel と同じく、呼ぶたびに別のオブジェクトを返す
+		const wrap = (channel: RecordingChannel): IChannel => ({ call: (command, arg) => channel.call(command, arg), listen: () => channel.listen() });
+		const connection = { remoteAuthority: 'ssh-remote+host', getChannel: () => wrap(remote) } as unknown as IRemoteAgentConnection;
+		const createWrappedClient = () => new ParadisSessionResumeClient(
+			{ getChannel: () => wrap(local) } as unknown as ISharedProcessService, createRemoteAgentService(connection), new NullLogService(),
+			{ getLaunchHome: () => undefined } as unknown as IParadisCodexLaunchHomeService);
+		const spaces = [localSpace('a'), remoteSpace('b', 'ssh-remote+host')];
+		const first = createWrappedClient();
+		local.result = [session('local-one')];
+		remote.result = [session('remote-one')];
+		const sessions = await first.list({ spaces });
+
+		const second = createWrappedClient();
+		second.adoptHosts(first, sessions);
+		remote.calls.length = 0;
+		await second.preview('catalog-remote-one');
+		const adopted = [remote.calls.map(call => call.command), second.isLocal('catalog-local-one'), second.isLocal('catalog-remote-one')];
+
+		local.result = [session('local-two')];
+		remote.queueDeferredCall().error(new Error('remote unreachable'));
+		await second.list({ spaces });
+
+		assert.deepStrictEqual({ adopted, mayStillExist: ['catalog-local-one', 'catalog-local-two', 'catalog-remote-one'].map(catalogId => second.mayStillExist(catalogId)) }, {
+			adopted: [['preview'], true, false],
+			mayStillExist: [false, true, true],
+		});
+	});
+
+	test('does not take a conversation pushed out of a full list as deleted, and can still link it', async () => {
+		const run = async (listed: readonly IParadisResumeSession[]) => {
+			const local = new RecordingChannel();
+			const client = createClient(local, null, '/selected-home');
+			local.result = [session('old')];
+			await client.list({ spaces: [localSpace('a')] });
+			local.result = listed;
+			await client.list({ spaces: [localSpace('a')] });
+			local.calls.length = 0;
+			await client.linkCodexSession('catalog-old').catch(() => undefined);
+			return { mayStillExist: client.mayStillExist('catalog-old'), linkAsked: local.calls.map(call => call.args) };
+		};
+		const many = (count: number, agent: IParadisResumeSession['agent']) => Array.from({ length: count }, (_, index) => ({ ...session(`new-${index}`), agent }));
+		const kept = { mayStillExist: true, linkAsked: [['catalog-old', '/selected-home']] };
+		const gone = { mayStillExist: false, linkAsked: [] };
+		assert.deepStrictEqual({
+			full: await run(many(PARADIS_RESUME_MAX_SESSIONS, 'codex')),
+			fullSpace: await run(many(PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, 'claude')),
+			notFull: await run([...many(PARADIS_RESUME_MAX_SESSIONS - PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, 'codex'), ...many(PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE - 1, 'claude')]),
+		}, { full: kept, fullSpace: kept, notFull: gone });
 	});
 
 	test('returns results from the machine that succeeded when the other machine fails to list', async () => {

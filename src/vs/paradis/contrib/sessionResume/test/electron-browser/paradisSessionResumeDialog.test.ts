@@ -11,6 +11,7 @@ import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
 import { Emitter, Event as BaseEvent } from '../../../../../base/common/event.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { mainWindow } from '../../../../../base/browser/window.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -31,7 +32,8 @@ import { ParadisSessionResumeRowMenu } from '../../electron-browser/paradisSessi
 import { ParadisSessionIndexController } from '../../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisSessionIndexSearchResult } from '../../../agentActivity/common/paradisSessionIndex.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
-import { IParadisResumeListRequestWithUri } from '../../electron-browser/paradisSessionResumeClient.js';
+import { IParadisResumeListRequestWithUri, ParadisSessionResumeClient } from '../../electron-browser/paradisSessionResumeClient.js';
+import { paradisForgetResumeList, paradisRememberResumeList } from '../../electron-browser/paradisSessionResumeLastList.js';
 import { IParadisResumePreview, IParadisResumeSearchResult, IParadisResumeSession } from '../../common/paradisSessionResume.js';
 import { paradisSessionResumeEditorActionOptions, paradisResumeSessionFromEditor } from '../../electron-browser/paradisSessionResumeOrchestration.js';
 
@@ -40,6 +42,10 @@ const AUTOMATIC_REFRESH_WAIT_MS = 800;
 
 suite('ParadisSessionResumeDialog', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	// 最後に取れた一覧は窓の中で使い回すので、テストの間で持ち越さない
+	setup(() => paradisForgetResumeList());
+	teardown(() => paradisForgetResumeList());
 
 	const target = {
 		rootUri: URI.file('/repo-worktrees/feature'),
@@ -517,6 +523,7 @@ suite('ParadisSessionResumeDialog', () => {
 	test('preserves selection, query, and filter across an invalidation refresh', async () => {
 		const client = new TestResumeClient();
 		client.listResult = async () => [testSession('one', 'First session'), testSession('two', 'Second session', 'codex')];
+		client.searchResult = async () => [{ catalogId: 'catalog-two', matchCount: 1, snippet: '', source: 'metadata' }];
 		const fixture = createRefreshFixture(client);
 		try {
 			await fixture.load();
@@ -628,6 +635,136 @@ suite('ParadisSessionResumeDialog', () => {
 		}
 	});
 
+	/** 前に取れた一覧がある状態で、`list` がまだ答えないうちに開く。 */
+	function openWithLastList(last: readonly IParadisResumeSession[]) {
+		const client = new TestResumeClient();
+		const list = new DeferredPromise<readonly IParadisResumeSession[]>();
+		client.listResult = () => list.p;
+		const stubs = createDialogStubs(client);
+		stubs.workspace.activeStateKey = 'workspace';
+		stubs.workspace.repositories = [{ id: 'workspace', name: 'Workspace', uri: URI.file('/workspace') }, { id: 'other', name: 'Other', uri: URI.file('/other') }];
+		paradisRememberResumeList(client as unknown as ParadisSessionResumeClient, last);
+		document.body.appendChild(stubs.root);
+		const dialog = stubs.createDialog();
+		const titles = () => [...stubs.root.querySelectorAll('.paradis-session-resume-row .row-title')].map(row => row.textContent);
+		const settle = async () => {
+			await timeout(1);
+			await flushMicrotasks();
+		};
+		return {
+			...stubs, client, list, dialog, titles, settle,
+			selectedTitle: () => stubs.root.querySelector('.paradis-session-resume-row.selected .row-title')?.textContent,
+			dispose: () => { stubs.root.remove(); stubs.dispose(); },
+		};
+	}
+
+	test('shows the last list at once with the spaces of now, then swaps in the new list without moving the selection', async () => {
+		const fixture = openWithLastList([
+			// 取った後に「Other」から「Workspace」へ切り替え、「gone」のスペースは無くなった
+			{ ...testSession('one', 'First session'), currentSpace: false },
+			{ ...testSession('two', 'Second session'), spaceStateKey: 'other', spaceName: 'Old name', currentSpace: true },
+			{ ...testSession('three', 'Third session'), spaceStateKey: 'gone' },
+		]);
+		try {
+			const groups = () => [...fixture.root.querySelectorAll('.paradis-session-resume-group > summary')].map(summary => summary.getAttribute('aria-label'));
+			const opened = { titles: fixture.titles(), groups: groups(), refreshing: fixture.root.querySelector('.paradis-session-resume-refresh')?.classList.contains('loading') };
+			fixture.root.querySelectorAll<HTMLElement>('.paradis-session-resume-row')[1].click();
+			await fixture.list.complete([
+				{ ...testSession('new', 'New session'), updatedAt: 9 },
+				testSession('one', 'First session'),
+				{ ...testSession('two', 'Second session'), spaceStateKey: 'other', spaceName: 'Other', currentSpace: false },
+			]);
+			await fixture.settle();
+			assert.deepStrictEqual({ opened, titles: fixture.titles(), selected: fixture.selectedTitle(), requests: fixture.client.listRequests.length }, {
+				opened: { titles: ['First session', 'Second session'], groups: ['現在のスペース（1 件）', '他のスペース: Other（1 件）'], refreshing: true },
+				titles: ['New session', 'First session', 'Second session'],
+				selected: 'Second session',
+				requests: 1,
+			});
+		} finally {
+			fixture.dispose();
+		}
+	});
+
+	test('leaves the rows and the conversation alone when the refreshed list is the same, and keeps the scroll position when it is not', async () => {
+		const sessions = Array.from({ length: 60 }, (_, index) => ({ ...testSession(`s${index}`, `Session ${index}`), updatedAt: 1_000 - index }));
+		const fixture = openWithLastList(sessions);
+		try {
+			await fixture.settle();
+			const list = fixture.root.querySelector<HTMLElement>('.paradis-session-resume-list')!;
+			list.style.cssText = 'height: 200px; flex: none; overflow: auto; position: relative;';
+			const row = () => fixture.root.querySelector<HTMLElement>('.paradis-session-resume-row[data-catalog-id="catalog-s30"]')!;
+			list.scrollTop = row().offsetTop;
+			const before = { row: row(), message: fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild };
+			await fixture.list.complete(sessions.map(session => ({ ...session })));
+			await fixture.settle();
+			const same = row() === before.row && fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild === before.message;
+			// 上に 3 件増えても、見ている行は同じ場所にある
+			fixture.client.listResult = async () => [...Array.from({ length: 3 }, (_, index) => ({ ...testSession(`n${index}`, `New ${index}`), updatedAt: 2_000 - index })), ...sessions];
+			// 見えていない行は後から配置されるので、描き終わった後の位置と比べる
+			await new Promise<void>(resolve => mainWindow.requestAnimationFrame(() => mainWindow.requestAnimationFrame(() => resolve())));
+			const top = Math.round(row().getBoundingClientRect().top);
+			fixture.root.querySelector<HTMLButtonElement>('.paradis-session-resume-refresh')!.click();
+			await fixture.settle();
+			assert.deepStrictEqual({ same, scrolled: list.scrollTop > 0, rows: fixture.titles().length, redrawn: row() !== before.row, top: Math.round(row().getBoundingClientRect().top) }, { same: true, scrolled: true, rows: 63, redrawn: true, top });
+		} finally {
+			fixture.dispose();
+		}
+	});
+
+	test('checks that a session of the last list still exists before resuming it, and resumes it as it is now', async () => {
+		const run = async (list: () => Promise<readonly IParadisResumeSession[]>, unanswered = false) => {
+			paradisForgetResumeList();
+			const fixture = openWithLastList([{ ...testSession('one', 'First session', 'codex'), codexHome: '/old-home' }]);
+			fixture.client.unanswered = unanswered;
+			try {
+				await fixture.settle();
+				fixture.root.querySelector<HTMLButtonElement>('.paradis-session-resume-actions button.primary')!.click();
+				await fixture.settle();
+				const early = fixture.resumed.length;
+				await fixture.list.settleWith(list());
+				await fixture.settle();
+				return { early, resumed: fixture.resumed.map(request => [request.sessionId, request.codexHome]), errors: fixture.notifications.errors };
+			} finally {
+				fixture.dispose();
+			}
+		};
+		assert.deepStrictEqual({
+			changed: await run(async () => [{ ...testSession('one', 'First session', 'codex'), codexHome: '/new-home' }]),
+			gone: await run(async () => [testSession('two', 'Second session')]),
+			// 会話のあるマシンだけが答えなかった
+			unanswered: await run(async () => [testSession('two', 'Second session')], true),
+			// 取り直せなかったら、持っている会話で続ける（一覧の失敗だけを知らせる）
+			failed: await run(async () => { throw new Error('list failed'); }),
+		}, {
+			changed: { early: 0, resumed: [['one', '/new-home']], errors: 0 },
+			gone: { early: 0, resumed: [], errors: 1 },
+			unanswered: { early: 0, resumed: [['one', '/old-home']], errors: 0 },
+			failed: { early: 0, resumed: [['one', '/old-home']], errors: 1 },
+		});
+	});
+
+	test('does not complain about a conversation of the last list that cannot be read, and reads it again after the refresh', async () => {
+		const fixture = openWithLastList([testSession('one', 'First session')]);
+		let reads = 0;
+		fixture.client.previewResult = async () => {
+			if (++reads === 1) {
+				throw new Error('Session is no longer available.');
+			}
+			return { messages: [{ role: 'user', text: 'Read again' }], truncated: false };
+		};
+		try {
+			fixture.root.querySelector<HTMLElement>('.paradis-session-resume-row')!.click();
+			await fixture.settle();
+			const errorsBefore = fixture.notifications.errors;
+			await fixture.list.complete([testSession('one', 'First session')]);
+			await fixture.settle();
+			assert.deepStrictEqual({ errorsBefore, errors: fixture.notifications.errors, shown: fixture.root.querySelector('.message-text')?.textContent }, { errorsBefore: 0, errors: 0, shown: 'Read again' });
+		} finally {
+			fixture.dispose();
+		}
+	});
+
 	test('maps each dialog button to its resume mode and permission behavior', () => {
 		assert.deepStrictEqual([
 			paradisSessionResumeEditorActionOptions('background'),
@@ -704,6 +841,15 @@ class TestResumeClient {
 	searchResult: () => Promise<readonly IParadisResumeSearchResult[]> = async () => [];
 	readonly searchRequests: (readonly string[])[] = [];
 
+	/** 一覧で答えなかったマシンの会話。 */
+	unanswered = false;
+
+	adoptHosts(): void { }
+
+	mayStillExist(): boolean {
+		return this.unanswered;
+	}
+
 	async list(request: IParadisResumeListRequestWithUri): Promise<readonly IParadisResumeSession[]> {
 		this.listRequests.push(request);
 		return this.listResult();
@@ -726,6 +872,10 @@ interface IDialogStubs {
 	readonly root: HTMLElement;
 	readonly notifications: TestNotifications;
 	readonly instantiationService: IInstantiationService;
+	/** 登録してあるスペース。テストから書き換える。 */
+	readonly workspace: { activeStateKey: string | undefined; repositories: { id: string; name: string; uri: URI }[] };
+	/** 再開を頼まれた会話（`paradisResumeAgentInWorkspace` への要求）。 */
+	readonly resumed: { readonly sessionId: string; readonly codexHome?: string }[];
 	/** `paradisOpenSessionResumeDialog` 経由も含め、実際に作られたダイアログ。 */
 	readonly dialogs: ParadisSessionResumeDialog[];
 	createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog;
@@ -740,6 +890,8 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 	const notifications = new TestNotifications();
 	const root = document.createElement('div');
 	const dialogs: ParadisSessionResumeDialog[] = [];
+	const resumed: { sessionId: string; codexHome?: string }[] = [];
+	const workspace: IDialogStubs['workspace'] = { activeStateKey: undefined, repositories: [] };
 	const markdownRendererService: IMarkdownRendererService = {
 		_serviceBrand: undefined,
 		render(markdown) {
@@ -766,6 +918,7 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 			: ctor === ParadisSessionIndexController ? indexController
 				: ctor === ParadisSessionResumeRowMenu ? rowMenu
 					: client,
+		invokeFunction: async (_run: unknown, request: { sessionId: string; codexHome?: string }) => { resumed.push(request); },
 	} as unknown as IInstantiationService;
 
 	function createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog {
@@ -774,8 +927,8 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 			{ activeContainer: root } as unknown as ILayoutService,
 			instantiationService,
 			{
-				activeStateKey: undefined,
-				repositories: [],
+				get activeStateKey() { return workspace.activeStateKey; },
+				get repositories() { return workspace.repositories; },
 				onDidSwitchScope: scopeEmitter.event,
 				onDidChangeRepositories: repositoryEmitter.event,
 			} as unknown as IParadisWorkspaceSwitchService,
@@ -800,6 +953,8 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 		root,
 		notifications,
 		instantiationService,
+		workspace,
+		resumed,
 		dialogs,
 		createDialog,
 		fire(event: WorkspaceEvent): void {
