@@ -110,7 +110,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			scope: ConfigurationScope.APPLICATION,
 			restricted: true,
 			// allow-any-unicode-next-line
-			markdownDescription: localize('paradis.agentIde.forceRemoveOwnSpaces', "エージェントが自分で作ったスペース（ワークツリー）を、未コミットの変更や未追跡のファイルが残っていても、確認なしで削除できるようにします（`remove_space` の `force`）。オフの間は、変更の残ったスペースの削除は確認のダイアログを出します。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n変更の無いスペースは、この設定に関係なく、作ったエージェントが確認なしで削除できます（あなたが開いているスペース、あなたのターミナルがあるスペースを除く）。"),
+			markdownDescription: localize('paradis.agentIde.forceRemoveOwnSpaces', "エージェントが自分で作ったスペース（ワークツリー）を、未コミットの変更や未追跡のファイルが残っていても、確認なしで削除できるようにします（`remove_space` の `force`）。オフの間は、変更の残ったスペースの削除は確認のダイアログを出します。変更ごと消すときは、git が無視しているファイル（`.env`・`node_modules` など）も一緒に消えます。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n変更の無いスペースは、この設定に関係なく、作ったエージェントが確認なしで削除できます（あなたが開いているスペース、あなたのターミナルがあるスペースを除く）。"),
 		},
 	}
 });

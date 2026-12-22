@@ -847,7 +847,7 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.agentIdeForceRemoveOwnSpaces', "自分で作ったスペースを、変更が残っていても確認なしで削除できるようにする"),
 		// allow-any-unicode-next-line
-		description: localize('paradis.settings.agentIdeForceRemoveOwnSpacesDesc', "エージェントが自分で作ったワークツリーを消すとき、未コミットの変更や未追跡のファイルがあっても確認を出さずに消します。オフの間は確認のダイアログが出ます。変更の無いスペースは、この設定に関係なく確認なしで消せます（あなたが開いているもの、あなたのターミナルがあるものを除く）。"),
+		description: localize('paradis.settings.agentIdeForceRemoveOwnSpacesDesc', "エージェントが自分で作ったワークツリーを消すとき、未コミットの変更や未追跡のファイルがあっても確認を出さずに消します。git が無視しているファイル（.env・node_modules など）も一緒に消えます。オフの間は確認のダイアログが出ます。変更の無いスペースは、この設定に関係なく確認なしで消せます（あなたが開いているもの、あなたのターミナルがあるものを除く）。"),
 		keywords: 'agent remove delete space worktree force uncommitted',
 	},
 	{
