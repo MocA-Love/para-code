@@ -60,6 +60,29 @@ function asRecord(value: unknown): Json | undefined {
 	return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : undefined;
 }
 
+/**
+ * 文字からトークン数を見積もる（途中で止めて、会社の数が取れないとき）。日本語などは 1 文字 1 トークン、英数字は
+ * 4 文字で 1 トークンとして、少なめにならないよう切り上げる。
+ */
+export function paradisEstimateTokens(text: string): number {
+	let ascii = 0;
+	let other = 0;
+	for (const char of text) {
+		if (char.charCodeAt(0) < 0x80) {
+			ascii++;
+		} else {
+			other++;
+		}
+	}
+	return other + Math.ceil(ascii / 4);
+}
+
+/** 途中までのトークン数（止めた返事の費用に使う）。 */
+export interface IParadisLlmUsage {
+	readonly inputTokens: number;
+	readonly outputTokens: number;
+}
+
 /** 流れてきた文字と道具の始まりを知らせる口。 */
 export interface IParadisLlmStreamListener {
 	text(delta: string): void;
@@ -73,6 +96,9 @@ export class ParadisAnthropicStreamAccumulator {
 	private readonly inputJson = new Map<number, string>();
 	private error: string | undefined;
 	private stopped = false;
+	/** 受けた出力の文字（文字・考えた跡・道具の入力。会社の数が来ていないときの見積もりに使う） */
+	private outputText = '';
+	private outputCounted = false;
 
 	constructor(private readonly listener: IParadisLlmStreamListener) { }
 
@@ -119,6 +145,7 @@ export class ParadisAnthropicStreamAccumulator {
 				switch (delta.type) {
 					case 'text_delta':
 						if (block.type === 'text' && typeof delta.text === 'string') {
+							this.outputText += delta.text;
 							block.text = `${typeof block.text === 'string' ? block.text : ''}${delta.text}`;
 							this.listener.text(delta.text);
 						}
@@ -130,11 +157,13 @@ export class ParadisAnthropicStreamAccumulator {
 						return;
 					case 'input_json_delta':
 						if (typeof delta.partial_json === 'string') {
+							this.outputText += delta.partial_json;
 							this.inputJson.set(index, (this.inputJson.get(index) ?? '') + delta.partial_json);
 						}
 						return;
 					case 'thinking_delta':
 						if (block.type === 'thinking' && typeof delta.thinking === 'string') {
+							this.outputText += delta.thinking;
 							block.thinking = `${typeof block.thinking === 'string' ? block.thinking : ''}${delta.thinking}`;
 						}
 						return;
@@ -172,6 +201,7 @@ export class ParadisAnthropicStreamAccumulator {
 						}
 					}
 					if (usage) {
+						this.outputCounted ||= typeof usage.output_tokens === 'number';
 						// 数は返事全体の合計（足さずに置き換える）
 						const current = asRecord(this.message.usage) ?? {};
 						for (const [key, value] of Object.entries(usage)) {
@@ -188,6 +218,19 @@ export class ParadisAnthropicStreamAccumulator {
 				this.stopped = true;
 				return;
 		}
+	}
+
+	/**
+	 * ここまでのトークン数。入力は最初の message_start の数（キャッシュを含む）。出力は message_delta の数が来ていれば
+	 * それを、来ていなければ受けた文字からの見積もりを使う。
+	 */
+	usageSoFar(): IParadisLlmUsage {
+		const usage = asRecord(this.message?.usage) ?? {};
+		const count = (key: string) => typeof usage[key] === 'number' && (usage[key] as number) > 0 ? usage[key] as number : 0;
+		return {
+			inputTokens: count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens'),
+			outputTokens: this.outputCounted ? count('output_tokens') : Math.max(count('output_tokens'), paradisEstimateTokens(this.outputText)),
+		};
 	}
 
 	result(): ParadisAnthropicStreamResult {

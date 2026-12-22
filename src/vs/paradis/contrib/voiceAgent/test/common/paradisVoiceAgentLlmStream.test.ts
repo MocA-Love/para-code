@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { ParadisAnthropicStreamAccumulator, ParadisSseReader, ParadisVoiceAgentSpeechGate } from '../../common/paradisVoiceAgentLlmStream.js';
+import { ParadisAnthropicStreamAccumulator, paradisEstimateTokens, ParadisSseReader, ParadisVoiceAgentSpeechGate } from '../../common/paradisVoiceAgentLlmStream.js';
 import { paradisVoiceAgentLlmReply } from '../../common/paradisVoiceAgentLlm.js';
 
 /** Messages API のストリーミングの見本（考えた跡・文字・道具の呼び出し）。 */
@@ -126,6 +126,33 @@ suite('Paradis voice agent: streaming replies', () => {
 			spoken: '見てみます。三つです。',
 			longBefore: [],
 			long: ['このご質問については、全体の流れを先に説明してから、細かいところを順番に見ていきます。まず、ビルドの設定を確かめたところ、テストの段で時間がかかっているようでした。', '続き'],
+		});
+	});
+
+	test('counts the tokens so far: input from message_start, output from message_delta or an estimate from what arrived', () => {
+		const start = { type: 'message_start', message: { content: [], usage: { input_tokens: 800, cache_creation_input_tokens: 100, cache_read_input_tokens: 50, output_tokens: 1 } } };
+		const text = [
+			{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+			{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '三つです。ok fine' } },
+		];
+		const midway = new ParadisAnthropicStreamAccumulator({ text: () => { }, toolStart: () => { } });
+		const counted = new ParadisAnthropicStreamAccumulator({ text: () => { }, toolStart: () => { } });
+		for (const event of new ParadisSseReader().push(sse([start, ...text]))) {
+			midway.accept(event);
+		}
+		for (const event of new ParadisSseReader().push(sse([start, ...text, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 12 } }]))) {
+			counted.accept(event);
+		}
+		assert.deepStrictEqual({
+			estimate: [paradisEstimateTokens('三つです。'), paradisEstimateTokens('ok fine'), paradisEstimateTokens('')],
+			midway: midway.usageSoFar(),
+			counted: counted.usageSoFar(),
+			nothing: new ParadisAnthropicStreamAccumulator({ text: () => { }, toolStart: () => { } }).usageSoFar(),
+		}, {
+			estimate: [5, 2, 0],
+			midway: { inputTokens: 950, outputTokens: 7 },
+			counted: { inputTokens: 950, outputTokens: 12 },
+			nothing: { inputTokens: 0, outputTokens: 0 },
 		});
 	});
 });

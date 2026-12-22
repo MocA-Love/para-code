@@ -20,7 +20,9 @@ import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKe
 import { IParadisVoiceAgentToolsService } from '../../browser/paradisVoiceAgentToolsService.js';
 import { ParadisStreamFetch } from '../../browser/paradisVoiceAgentStreamFetch.js';
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
-import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
+import { ParadisVoiceAgentKeyProvider, paradisVoiceAgentModel } from '../../common/paradisVoiceAgent.js';
+import { paradisVoiceAgentLlmCostUsd } from '../../common/paradisVoiceAgentLlm.js';
+import { paradisEstimateTokens } from '../../common/paradisVoiceAgentLlmStream.js';
 
 /** 決めた応答を順に返し（最後の応答は繰り返す）、届いた要求のヘッダーの名前と本文を覚える。 */
 class ScriptedRequestService implements IRequestService {
@@ -334,6 +336,61 @@ suite('ParadisVoiceAgentConversation', () => {
 		assert.deepStrictEqual({ problems, invalid }, {
 			problems: [{ kind: 'failure', provider: 'anthropic', failure: 'invalidKey' }, { kind: 'failure', provider: 'anthropic', failure: 'server' }],
 			invalid: ['anthropic'],
+		});
+	});
+
+	test('a reply stopped by talking over it is still charged: what the stream counted so far, or an estimate of what was sent', async () => {
+		const storage = store.add(new InMemoryStorageService());
+		// 流しながら受ける: message_start と最初の文字を送ったところで止める
+		let streamed: (() => void) | undefined;
+		const hanging: ParadisStreamFetch = async (_url, init) => new Response(new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode(sse([
+					{ type: 'message_start', message: { content: [], usage: { input_tokens: 2000, output_tokens: 1 } } },
+					{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+					{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '見てみます。' } },
+				])));
+				streamed?.();
+				init.signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')));
+			},
+		}), { status: 200 });
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, hanging, new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), new ScriptedRequestService({ status: 500, body: '' }), storage, keys(['anthropic']), fakeTools({})));
+		const said = new Promise<void>(resolve => streamed = resolve);
+		const sending = conversation.send('ターミナルを見て', { say: () => { } });
+		await said;
+		await new Promise(resolve => setTimeout(resolve, 10));
+		conversation.cancel();
+		await sending;
+		const streamedCost = conversation.costUsd;
+		// 流さずに受ける会社: 届く前に止めたら、送った分を入力として見積もる
+		let sentBody = '';
+		const waiting = upcastPartial<IRequestService>({
+			request: (options: IRequestOptions, token: CancellationToken) => {
+				sentBody = String(options.data);
+				return new Promise<IRequestContext>((_resolve, reject) => {
+					const listener = token.onCancellationRequested(() => {
+						listener.dispose();
+						reject(new Error('Canceled'));
+					});
+				});
+			},
+		});
+		const configured = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.llm.provider': 'gemini' });
+		const gemini = store.add(new ParadisVoiceAgentConversation(() => 0, undefined, configured, waiting, storage, keys(['gemini']), fakeTools({})));
+		const asking = gemini.send('a');
+		await new Promise(resolve => setTimeout(resolve, 10));
+		gemini.cancel();
+		await asking;
+		const flashLite = paradisVoiceAgentModel('gemini', undefined);
+		assert.deepStrictEqual({
+			streamedCost: Number(streamedCost.toFixed(7)),
+			kept: conversation.entries.map(entry => [entry.role, entry.text]),
+			bufferedCost: Number(gemini.costUsd.toFixed(9)),
+		}, {
+			// 入力 2000 と、出力の見積もり（「見てみます。」の 6 文字）
+			streamedCost: Number(paradisVoiceAgentLlmCostUsd(paradisVoiceAgentModel('anthropic', undefined), 2000, 6).toFixed(7)),
+			kept: [['user', 'ターミナルを見て'], ['assistant', '見てみます。…']],
+			bufferedCost: Number(paradisVoiceAgentLlmCostUsd(flashLite, paradisEstimateTokens(sentBody), 0).toFixed(9)),
 		});
 	});
 });
