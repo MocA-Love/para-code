@@ -33,6 +33,7 @@ import { ParadisAgentStatus } from '../../../agentBrowser/common/paradisAgentBro
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { IParadisAgentModelCatalogService } from '../../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
+import { ISharedProcessService } from '../../../../../platform/ipc/electron-browser/services.js';
 import { IParadisSpaceSectionsService } from '../../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../../workspaceSwitch/common/paradisWorkspaceSections.js';
 import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceRepository, IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -107,7 +108,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { ignoredSecrets?: number | Error | (number | Error)[]; onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { drafts?: Record<string, string>; ignoredSecrets?: number | Error | (number | Error)[]; onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -224,6 +225,7 @@ suite('ParadisAgentIdeChannel', () => {
 			upcastPartial<IParadisAgentStatusStore>({
 				getInstanceStatus: (instanceId: number) => terminals.find(terminal => terminal.instanceId === instanceId)?.status,
 				isAgentInstance: () => false,
+				onDidChangeAgentStatuses: Event.None,
 			}),
 			upcastPartial<IParadisAgentModelCatalogService>({ getAgentTemplates: () => PARADIS_DEFAULT_AGENT_COMMANDS }),
 			configuration,
@@ -317,6 +319,7 @@ suite('ParadisAgentIdeChannel', () => {
 					return { capturedAt: '2026-12-13T00:00:00.000Z', paraCodeVersion: '1.0.0', os: 'darwin', totalMemory: 0, rows: [], notes: [] };
 				},
 			}),
+			upcastPartial<ISharedProcessService>({ getChannel: () => ({ call: async (_method: string, paneToken: string) => options.drafts?.[paneToken] ?? 'unknown' }) as never }),
 		));
 		const caller = add(1, REPOSITORY.id);
 		const sameSpace = add(2, REPOSITORY.id);
@@ -590,6 +593,29 @@ suite('ParadisAgentIdeChannel', () => {
 			moreSecrets: ['More ignored files starting with .env appeared in the space while Para Code was asking for Touch ID, so it did not remove the space. Ask again.', 0, 1],
 			tooLarge: ['The worktree has more than 2000 untracked files, too many to compare, so Para Code does not discard them.', 0, 0],
 			reserved: [1, 0],
+		});
+	});
+
+	test('outside and built-in callers do not paste over a draft the user is typing, and stop a working agent only once per turn', async () => {
+		const env = setup({ drafts: { 'token-5': 'text' } });
+		const drafting = env.add(5, REPOSITORY.id);
+		const working = env.add(6, REPOSITORY.id, 'working');
+		const outside = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'delegate', 'Warp', { kind: 'person' }]);
+		const voice = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['builtin-voice', request, 'workspace-1', 'act', 'Voice Agent', { humanPressed: true }]);
+		const outsideDraft = await outside({ op: 'sendInput', terminal: id(drafting), text: 'go', pressEnter: true });
+		const voiceDraft = await voice({ op: 'sendInput', terminal: id(drafting), text: 'go', pressEnter: true });
+		const first = await voice({ op: 'sendKey', terminal: id(working), key: 'escape' });
+		const second = await outside({ op: 'sendKey', terminal: id(working), key: 'ctrl_c' });
+		assert.deepStrictEqual({
+			draft: [outsideDraft.error, voiceDraft.error, drafting.sent.length],
+			interrupts: [first.ok, second.error, working.sent.length],
+		}, {
+			draft: [
+				'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.',
+				'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.',
+				0,
+			],
+			interrupts: [true, 'Para Code already asked this agent to stop during this turn. Wait until it stops; it is not sent again.', 1],
 		});
 	});
 

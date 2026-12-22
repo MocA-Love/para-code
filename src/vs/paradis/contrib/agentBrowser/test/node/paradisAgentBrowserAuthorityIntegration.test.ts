@@ -6,6 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { ParadisAgentIdeToolProvider } from '../../../agentIde/node/paradisAgentIdeToolProvider.js';
 import { SequencerByKey } from '../../../../../base/common/async.js';
 import { generateKeyPairSync, sign } from 'crypto';
 import { spawn } from 'child_process';
@@ -5038,6 +5039,8 @@ suite('ParadisAgentBrowser authority integration', () => {
 	});
 	test('a built-in or outside caller sends an agent only whole messages, Escape and Ctrl+C while it works, and nothing over a draft the user is typing', () => {
 		const fixture = createFixture();
+		Reflect.set(fixture.service, '_interruptsSent', new Map<string, number>());
+		Reflect.set(fixture.service, '_draftStateOfPane', () => 'unknown');
 		const refusal = (target: object, who = 'the voice agent') => Reflect.get(fixture.service, '_agentWriteRefusal').call(fixture.service, { agent: true, pressesEnter: false, text: '', working: false, ...target }, who) as string | undefined;
 		const result = {
 			shell: refusal({ agent: false, key: 'up' }),
@@ -5060,5 +5063,53 @@ suite('ParadisAgentBrowser authority integration', () => {
 			leftInBox: true,
 			whole: undefined,
 		});
+	});
+	test('end to end, an outside terminal and the voice agent are refused before anything is pasted when the user has a draft in the agent input', async () => {
+		const fixture = createFixture();
+		const service = fixture.service;
+		Reflect.set(service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(service, '_builtinClosed', new Set<string>());
+		Reflect.set(service, '_builtinCallsInFlight', 0);
+		Reflect.set(service, '_interruptsSent', new Map<string, number>());
+		Reflect.set(service, '_elevateWithTouchId', () => false);
+		Reflect.set(service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(service, '_hookReportedTokens', new Set(['pane-1']));
+		Reflect.set(service, '_unconfirmedReleaseTokens', new Set<string>());
+		Reflect.set(service, '_unconfirmableTokens', new Set<string>());
+		Reflect.set(service, '_draftStateOfPane', (paneToken: string) => paneToken === 'pane-1' ? 'text' : 'unknown');
+		const windowOps: string[] = [];
+		Reflect.set(service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					const request = args[1] as { op: string; terminal?: string };
+					windowOps.push(request.op);
+					return request.op === 'resolveWriteTarget'
+						? { ok: true, data: { terminal: request.terminal }, internal: { paneToken: 'pane-1', status: 'idle', agent: true, screen: '> ' } }
+						: { ok: true, data: {} };
+				},
+			}),
+		});
+		const provider = new ParadisAgentIdeToolProvider({ actionsEnabled: () => true, actionScope: () => 'window', readOtherSpaces: () => true, shellCommands: () => false }, undefined);
+		const registration = paradisRegisterMcpToolProvider(provider);
+		try {
+			const args = { terminal: 't_000000000001', text: 'go', press_enter: true };
+			const voice = await Reflect.get(service, '_callBuiltinTool').call(service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: args, humanPressed: true }) as { isError?: boolean; content: { text: string }[] };
+			const outside = await Reflect.get(service, '_callCliClientWrite').call(service, { id: '0123456789abcdef', name: 'Warp', kind: 'person', scope: { tier: 'delegate', spaces: 'window' }, window: { id: 'ws-1', name: 'one' } }, 'send_terminal_input', args) as { ok: boolean; message?: string };
+			const draftMessage = 'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.';
+			assert.deepStrictEqual({ voice: voice.content[0].text, outside: outside.message, windowOps }, {
+				voice: draftMessage,
+				outside: draftMessage,
+				windowOps: ['resolveWriteTarget', 'resolveWriteTarget'],
+			});
+		} finally {
+			registration.dispose();
+			service.dispose();
+		}
 	});
 });

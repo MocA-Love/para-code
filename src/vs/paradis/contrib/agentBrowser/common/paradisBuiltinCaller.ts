@@ -34,6 +34,11 @@ export const enum ParadisBuiltinCallerMethod {
 	 * 新しい会話を始める（声の窓を開いた）。`cancel` の後は、これを呼ぶまでその窓からの `callTool` を断る。引数は呼び元の ID。
 	 */
 	Open = 'open',
+	/**
+	 * そのペインの Claude Code の入力欄の状態（mod が知らせるもの。`unknown`・`empty`・`text`・`cut`）。引数はペインのトークン。
+	 * 窓が、外の接続先・組み込みの呼び元の文を貼る直前に確かめ直す（Touch ID を待つ間に利用者が打ち始めたら貼らない）。
+	 */
+	DraftState = 'draftState',
 }
 
 /** 段（外の CLI の設計の T1〜T3 と、取り返せない操作）。 */

@@ -328,6 +328,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			text: confirm.text,
 			...(confirm.key !== undefined ? { key: confirm.key } : {}),
 			working: this._statusOf(target.internal, route.hooks) === 'working',
+			...(target.internal?.paneToken !== undefined && route.hooks.getPaneAgentStatus(target.internal.paneToken) !== undefined ? { statusChangedAt: route.hooks.getPaneAgentStatus(target.internal.paneToken)!.changedAt } : {}),
 			...(target.internal?.paneToken !== undefined ? { paneToken: target.internal.paneToken } : {}),
 		});
 	}

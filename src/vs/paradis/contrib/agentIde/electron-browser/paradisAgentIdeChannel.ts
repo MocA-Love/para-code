@@ -127,6 +127,8 @@ import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../commo
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
 import { ParadisAgentIdeStaleSpaces } from '../browser/paradisAgentIdeStaleSpaces.js';
 import { PARADIS_CLI_CLIENT_WINDOW_DIALOG_MS, PARADIS_CLI_CLIENT_WINDOW_TOUCH_ID_MS } from '../../agentBrowser/common/paradisCliClientTimeouts.js';
+import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
+import { PARADIS_BUILTIN_CALLER_CHANNEL, ParadisBuiltinCallerMethod } from '../../agentBrowser/common/paradisBuiltinCaller.js';
 import { IParadisDialogService, paradisNotifyConfirmation } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
@@ -254,6 +256,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	private readonly _idCache = new Map<string, string>();
 	/** 外の接続先ごとの、起動中のエージェントの数（上限を同時の要求で越えさせない）。 */
 	private readonly _clientLaunching = new Map<string, number>();
+	/** 組み込みの呼び元・外の接続先が中断（Esc・Ctrl+C）を送ったエージェントのターミナル。作業中が終わるまで次の中断を断る。 */
+	private readonly _interruptedInstances = new Set<number>();
 	/** 外の接続先ごとの、作成中のスペースの数。 */
 	private readonly _clientCreating = new Map<string, number>();
 	/** 外の接続先の名前（呼び出し元の印 → 名前。通知と確認の文に使う）。 */
@@ -304,6 +308,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
 		@IParadisCloseWhenDoneService private readonly closeWhenDoneService: IParadisCloseWhenDoneService,
 		@IParadisProcessSnapshotService private readonly processSnapshotService: IParadisProcessSnapshotService,
+		@ISharedProcessService private readonly sharedProcessService: ISharedProcessService,
 	) {
 		super();
 		this._sections = new ParadisAgentIdeSections(workspaceSwitchService, worktreeService, sectionsService, spaceSectionsService, paradisDialogService, hostService, logService);
@@ -318,6 +323,14 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				this._register(disposableTimeout(() => this._pruneLedger(), LEDGER_PRUNE_DELAY_MS));
 			}
 		});
+		// 中断を送った相手の作業中が終わったら、次の作業中にはまた 1 回だけ中断を送れる
+		this._register(this.agentStatusStore.onDidChangeAgentStatuses(() => {
+			for (const instanceId of [...this._interruptedInstances]) {
+				if (paradisAgentIdeStatusLabel(this.agentStatusStore.getInstanceStatus(instanceId)) !== 'working') {
+					this._interruptedInstances.delete(instanceId);
+				}
+			}
+		}));
 		this._register(this.terminalService.onDidDisposeInstance(instance => {
 			// ウィンドウを閉じる・再読み込みするときの破棄では消さない（ターミナルは常駐して戻ってくる）
 			if (this.lifecycleService.willShutdown) {
@@ -746,6 +759,16 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	/** 通知で「エージェント「…」」でなく名前で書く呼び元か（組み込みの呼び元と外の接続先）。 */
 	private _namedCaller(callerToken: string): boolean {
 		return callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX);
+	}
+
+	/** そのペインの Claude Code の入力欄に、利用者の書きかけがあると mod が知らせているか（分からなければ false）。 */
+	private async _paneHasDraft(paneToken: string): Promise<boolean> {
+		try {
+			const state = await raceTimeout(this.sharedProcessService.getChannel(PARADIS_BUILTIN_CALLER_CHANNEL).call<string>(ParadisBuiltinCallerMethod.DraftState, paneToken), 2_000);
+			return state === 'text' || state === 'cut';
+		} catch {
+			return false;
+		}
 	}
 
 	/** 外の接続先（`para auth login` の端末）か。組み込みの呼び元は含めない（読む範囲が設定に従う）。 */
@@ -1296,6 +1319,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (agent && (builtin || outside) && !pressEnter) {
 			return fail('Text is sent to an agent together with Enter (press_enter=true), so that no text is left waiting in its input box.');
 		}
+		// 貼る直前に、利用者の書きかけをもう一度確かめる（Touch ID を待つ間に打ち始めたかもしれない）
+		if (agent && (builtin || outside) && await this._paneHasDraft(target.token)) {
+			return fail('The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.');
+		}
 		// 組み込みの呼び元と外の接続先の文には、設定に関係なく必ず印を付ける（先頭の `!` がエージェントのシェル実行にならないように。
 		// 印の文も、どこから届いたか分かるものにする）
 		const marked = agent && (builtin || outside || paradisAgentIdeMarkAgentInput(this.configurationService.getValue(PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING)));
@@ -1358,6 +1385,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				return fail(`Only escape and ctrl_c can be sent to an agent. To send a message, use send_terminal_input with press_enter=true. ${callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) ? 'To answer a permission or a question, use answer_agent_request.' : 'Permissions and questions can only be answered in Para Code.'}`);
 			} else if (status !== 'working') {
 				return fail('The agent is not working right now, so there is nothing to stop. Escape and Ctrl+C are only sent to stop a working agent.');
+			} else if (this._interruptedInstances.has(target.instance.instanceId)) {
+				// 1 回の作業中に中断は 1 回だけ（待ちに戻った相手への 2 回目の Esc は前の発言を選ぶ画面を開き、Ctrl+C は終了させる）
+				return fail('Para Code already asked this agent to stop during this turn. Wait until it stops; it is not sent again.');
+			} else {
+				this._interruptedInstances.add(target.instance.instanceId);
 			}
 		}
 		if (key === 'enter') {

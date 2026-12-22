@@ -78,6 +78,7 @@ import { ParadisAgentHooksReconciler, paradisClaudeManagedHookEvents, paradisPro
 import { ParadisAgentCliAutoInstall, paradisAgentCliFiles } from './paradisAgentCliInstall.js';
 import { ParadisAgentHooksAutoInstall } from './paradisAgentHooksAutoInstall.js';
 import { paradisClaudeModBridge } from '../../claudeMod/node/paradisClaudeModBridge.js';
+import type { ParadisClaudeDraftState } from '../../claudeMod/common/paradisClaudeMod.js';
 import { PARADIS_CLAUDE_MOD_APPROVAL_WAIT_SETTING, PARADIS_CLAUDE_MOD_HTTP_PREFIX, paradisClaudeModApprovalWaitMs } from '../../claudeMod/common/paradisClaudeMod.js';
 import { ParadisRemoteAgentTunnels } from './paradisRemoteAgentTunnel.js';
 import { ParadisLocalVoicePlayer } from './paradisLocalVoicePlayer.js';
@@ -972,6 +973,10 @@ export class ParadisAgentBrowserService extends Disposable {
 	private readonly _builtinClosed = new Set<string>();
 	/** 組み込みの呼び元の要求の取り消し（キーは窓の ctx と呼び元の ID）。取り消すと捨て、次の要求は新しいものを使う。 */
 	private readonly _builtinAborts = new Map<string, AbortController>();
+	/** ペインの Claude Code の入力欄の状態（mod が知らせるもの）。テストで差し替えられるよう口にしてある。 */
+	private readonly _draftStateOfPane: (paneToken: string) => ParadisClaudeDraftState = paneToken => paradisClaudeModBridge.draftStateOfPane(paneToken);
+	/** 組み込みの呼び元・外の接続先が中断（Esc・Ctrl+C）を送ったペインと時刻（{@link _agentWriteRefusal}）。 */
+	private readonly _interruptsSent = new Map<string, number>();
 	/** 組み込みの呼び元の書き込み（呼び元ごとに 1 本ずつ）。 */
 	private readonly _builtinWrites = new SequencerByKey<string>();
 	/** 組み込みの呼び元ごとの、順番を待っている書き込みの数。 */
@@ -4610,6 +4615,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		const result = await this._builtinWrites.queue(`client\u0000${client.id}`, async () => {
 			let touchIdPending = false;
 			let decidedTier: 'act' | 'human' = 'act';
+			let targetPane: string | undefined;
 			return writer.callBuiltinWrite(name, toolArguments, {
 				callWindow: async windowRequest => {
 					const op = (windowRequest as { readonly op?: unknown }).op;
@@ -4627,7 +4633,9 @@ export class ParadisAgentBrowserService extends Disposable {
 							requireTouchId ? PARADIS_CLI_CLIENT_SHARED_WRITE_MS : 30_000,
 							() => cancellation.cancel(),
 						);
-						return answer ?? { ok: false, error: 'Para Code did not answer in time. Run the command again.' };
+						const settled = answer ?? { ok: false, error: 'Para Code did not answer in time. Run the command again.' };
+						this._noteInterrupt(windowRequest, settled, targetPane);
+						return settled;
 					} catch {
 						return { ok: false, error: 'Para Code could not reach the window. Run the command again in a few seconds.' };
 					} finally {
@@ -4636,6 +4644,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				},
 				hooks: this._paneHookState(),
 				confirm: async writeTarget => {
+					targetPane = writeTarget.paneToken;
 					const agentRefusal = this._agentWriteRefusal(writeTarget, 'outside terminals');
 					if (agentRefusal !== undefined) {
 						return agentRefusal;
@@ -4690,6 +4699,9 @@ export class ParadisAgentBrowserService extends Disposable {
 				this._builtinClosed.add(paradisBuiltinCallKey(ctx, callerId));
 			}
 			return undefined;
+		}
+		if (command === ParadisBuiltinCallerMethod.DraftState) {
+			return typeof arg === 'string' ? this._draftStateOfPane(arg) : 'unknown';
 		}
 		if (command === ParadisBuiltinCallerMethod.Open) {
 			if (typeof arg === 'string') {
@@ -4768,6 +4780,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			return await this._builtinWrites.queue(caller.id, () => signal.aborted ? Promise.resolve(builtinError('The request was cancelled because the voice window was closed.')) : this._withBuiltinSlot(ctx, async window => {
 				let touchIdPending = false;
 				let decidedTier: 'act' | 'human' = 'act';
+				let targetPane: string | undefined;
 				return writer.callBuiltinWrite(name, args, {
 					callWindow: async windowRequest => {
 						const op = (windowRequest as { readonly op?: unknown }).op;
@@ -4777,11 +4790,14 @@ export class ParadisAgentBrowserService extends Disposable {
 							touchIdPending = false;
 						}
 						// Touch ID を待つ要求は、窓の待ちの上限（150 秒）より長く待つ
-						return this._callBuiltinWindow(ctx, window, caller, windowRequest, decidedTier, { humanPressed, requireTouchId, decidedTier }, requireTouchId ? 180_000 : 30_000, signal);
+						const answer = await this._callBuiltinWindow(ctx, window, caller, windowRequest, decidedTier, { humanPressed, requireTouchId, decidedTier }, requireTouchId ? 180_000 : 30_000, signal);
+						this._noteInterrupt(windowRequest, answer, targetPane);
+						return answer;
 					},
 					hooks: this._paneHookState(),
 					confirm: async target => {
 						// エージェントへは、文を Enter まで一度に送るか、作業中の相手を止める（Esc・Ctrl+C）だけ。答えは answer_agent_request で
+						targetPane = target.paneToken;
 						const agentRefusal = this._agentWriteRefusal(target, 'the voice agent');
 						if (agentRefusal !== undefined) {
 							return agentRefusal;
@@ -4911,18 +4927,36 @@ export class ParadisAgentBrowserService extends Disposable {
 			if (!target.working) {
 				return 'The agent is not working right now, so there is nothing to stop. Escape and Ctrl+C are only sent to stop a working agent.';
 			}
+			// 1 回の作業中に中断は 1 回だけ。送った後に作業中が新しく始まった（状態が変わった時刻が後）ときだけ、また送れる
+			const sentAt = target.paneToken !== undefined ? this._interruptsSent.get(target.paneToken) : undefined;
+			if (sentAt !== undefined && (target.statusChangedAt === undefined || target.statusChangedAt <= sentAt)) {
+				return 'Para Code already asked this agent to stop during this turn. Wait until it stops; it is not sent again.';
+			}
 			return undefined;
 		}
 		if (!target.pressesEnter) {
 			return `Text is sent to an agent together with Enter (press_enter=true) from ${who}, so that no text is left waiting in its input box.`;
 		}
 		if (target.paneToken !== undefined) {
-			const draft = paradisClaudeModBridge.draftStateOfPane(target.paneToken);
+			const draft = this._draftStateOfPane(target.paneToken);
 			if (draft === 'text' || draft === 'cut') {
 				return 'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.';
 			}
 		}
 		return undefined;
+	}
+
+	/** 窓が中断（Esc・Ctrl+C）を送ったら、そのペインに送った時刻を残す（1 回の作業中に 1 回だけにするため）。 */
+	private _noteInterrupt(windowRequest: object, answer: { readonly ok?: boolean }, paneToken: string | undefined): void {
+		const request = windowRequest as { readonly op?: unknown; readonly key?: unknown };
+		if (paneToken !== undefined && answer.ok === true && request.op === 'sendKey' && (request.key === 'escape' || request.key === 'ctrl_c')) {
+			this._interruptsSent.delete(paneToken);
+			this._interruptsSent.set(paneToken, Date.now());
+			// 閉じたペインの記録を溜めない（古いものから捨てる）
+			if (this._interruptsSent.size > 500) {
+				this._interruptsSent.delete(this._interruptsSent.keys().next().value!);
+			}
+		}
 	}
 
 	/** 送り先の状態の確かめに使う、hook の状態（MCP の呼び出しと同じもの）。 */
