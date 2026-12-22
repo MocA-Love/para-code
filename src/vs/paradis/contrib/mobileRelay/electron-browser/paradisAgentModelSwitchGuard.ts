@@ -6,10 +6,12 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { IntervalTimer } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { paradisSendAgentMessageToTui } from '../common/paradisAgentMessageSender.js';
+import { paradisClaudeLastSpokenLine, paradisClaudeModelSwitchTarget, paradisClaudeModelSwitchTargetMatches, paradisClaudeScreenShowsInputBox } from '../common/paradisClaudeModelSwitchDialog.js';
 import { stripTerminalControls } from '../common/paradisAgentTerminalHints.js';
 
 // モバイル注入後にダイアログ描画を待つ猶予。Claude TUIは Enter 送信後にダイアログを
@@ -29,6 +31,13 @@ const MODEL_SWITCH_COMMAND = /^\/(?:model|effort)\s+\S/;
 // ダイアログのタイトル文言（Claude Code 2.1.207）。model 切替は "Switch model?"、
 // effort 切替は "Change effort level?"。ANSI を除去した後に照合する。
 const CONFIRM_TITLE = /switch model\?|change effort level\?/i;
+// effort 切替の確認だけ。画面を写せていない（2.1.353・2.1.354 の `/effort high` では出ず、2.1.348・2.1.354 の本体に文言が
+// 見つからない。2026-12-22）ので、題名だけで決める。
+const EFFORT_CONFIRM_TITLE = /change effort level\?/i;
+// 画面を読めるとき、model 切替の確認を見に行く間隔。「確認でも入力欄でもない画面」は、描きかけと取り違えないよう続けて
+// 見たときだけ別の画面とみなす。
+const SCREEN_POLL_MS = 250;
+const OTHER_SCREEN_CONFIRMATIONS = 2;
 // 確認が描かれてから Enter を送るまでの待ち。Claude Code 2.1.326 の選択肢の一覧は、最初の描画から 150ms 未満に
 // 押し始めたキーを打ち間違いとして捨てる（バイナリの判定式。実機の 2 回の切り替えでは捨てられなかった）。
 // 2026-11-26 に 2.1.326 と 2.1.332 で測り直した（代役の API、各 5 回）: 「Switch model?」は描画から 0・50・100・150・200ms の
@@ -62,6 +71,7 @@ export interface IParadisModelSwitchGuardTiming {
 	readonly settleMs?: number;
 	readonly enterGapMs?: number;
 	readonly recheckMs?: number;
+	readonly pollMs?: number;
 }
 
 /**
@@ -72,7 +82,11 @@ export interface IParadisModelSwitchGuardTiming {
  * 時限ウォッチの中でしか発火しないことで担保する）。
  *
  * Enter は確認が描かれてから少し待って送る（{@link CONFIRM_SETTLE_MS}・{@link CONFIRM_ENTER_GAP_MS}）。画面を読めるときは、
- * 送った後に確認の題名が消えたかで成功を決め、残っていれば 1 回だけ送り直す（1 回のウォッチで Enter は最大 2 回）。
+ * 送った後に確認が消えたかで成功を決め、残っていれば 1 回だけ送り直す（1 回のウォッチで Enter は最大 2 回）。
+ *
+ * 画面を読めるときの `/model` は、Enter の直前に画面の最下部が「Switch model?」で、カーソルが「Yes」にあり、切り替え先が頼んだ
+ * モデルのときだけ送る（paradisClaudeModelSwitchDialog.ts）。PC の利用者が自分で開いた別の確認に答えないため。ウォッチの途中で
+ * 利用者の新しい発言か、別の確認・一覧が画面に出たら、そこで終える。
  */
 export class ParadisAgentModelSwitchGuard extends Disposable {
 	// ターミナルinstanceId → 進行中ウォッチのdisposable群（onData購読 + 期限タイマー）。
@@ -94,7 +108,7 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 		if (!MODEL_SWITCH_COMMAND.test(data.trimStart())) {
 			return;
 		}
-		this.arm(instance, undefined, readScreen);
+		this.arm(instance, data, undefined, readScreen).submitted();
 	}
 
 	/**
@@ -105,11 +119,15 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 		if (!MODEL_SWITCH_COMMAND.test(command.trimStart())) {
 			throw new Error('Unsupported Claude setting command');
 		}
+		// 会話が替わっていたら、新しい会話の入力欄の書きかけを消さない
+		if (!(await validate())) {
+			throw new Error('Claude setting session changed before submission');
+		}
 		// 前回の失敗（Enter取りこぼし等）で入力欄に残ったコマンド文字列を先に掃除する。
 		// 掃除しないと今回の貼り付けが同じ行へ追記され `/model … /model …` と連結される。
 		await instance.sendText(CLEAR_INPUT_LINE, false);
 		let watch: { readonly cancel: () => void; readonly submitted: () => void } = { cancel: () => { }, submitted: () => { } };
-		const confirmation = new Promise<void>((resolve, reject) => { watch = this.arm(instance, { resolve, reject, validate }, readScreen); });
+		const confirmation = new Promise<void>((resolve, reject) => { watch = this.arm(instance, command, { resolve, reject, validate }, readScreen); });
 		const cancel = () => watch.cancel();
 		// 貼り付け中にウォッチが破棄された場合の reject を unhandled rejection にしない
 		// （結果自体は下の await confirmation で受け取る）。
@@ -134,7 +152,7 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 		await confirmation;
 	}
 
-	private arm(instance: IParadisModelSwitchTerminal, completion?: { resolve: () => void; reject: (error: Error) => void; validate?: () => Promise<boolean> }, readScreen?: () => string): { readonly cancel: () => void; readonly submitted: () => void } {
+	private arm(instance: IParadisModelSwitchTerminal, command: string, completion?: { resolve: () => void; reject: (error: Error) => void; validate?: () => Promise<boolean> }, readScreen?: () => string): { readonly cancel: () => void; readonly submitted: () => void } {
 		const id = instance.instanceId;
 		const store = new DisposableStore();
 		const disposeOwnWatch = () => {
@@ -144,6 +162,11 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 		};
 		let buffer = '';
 		let confirming = false;
+		let submitted = false;
+		// `/model <値>` の値。`/effort` なら undefined
+		const model = /^\s*\/model\s+(?<value>\S+)/.exec(command)?.groups?.value;
+		const strictScreen = model !== undefined ? readScreen : undefined;
+		const spokenBefore = readScreen !== undefined ? paradisClaudeLastSpokenLine(readScreen()) : undefined;
 		// 最後に Enter を送った時刻（コマンドの送信の Enter。execute が送った後に更新する）
 		let lastEnterAt = Date.now();
 		const sleep = (ms: number) => new Promise<void>(resolve => {
@@ -155,13 +178,28 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 			if (!(await stillOwn())) {
 				throw new Error('Claude setting session changed before confirmation');
 			}
+			if (strictScreen !== undefined && !dialogShown()) {
+				return false;
+			}
 			lastEnterAt = Date.now();
 			await instance.sendText('\r', false);
+			return true;
 		};
-		const titleShown = () => readScreen !== undefined && CONFIRM_TITLE.test(readScreen());
+		/** 頼んだモデルへの「Switch model?」が、画面の最下部で「Yes」を選んだまま出ているか。 */
+		const dialogShown = () => {
+			const target = strictScreen !== undefined ? paradisClaudeModelSwitchTarget(strictScreen()) : undefined;
+			return target !== undefined && model !== undefined && paradisClaudeModelSwitchTargetMatches(target, model);
+		};
+		const titleShown = () => strictScreen !== undefined ? dialogShown() : readScreen !== undefined && CONFIRM_TITLE.test(readScreen());
 		const confirm = async (seenAt: number) => {
 			await sleep(Math.max(seenAt + (this.timing.settleMs ?? CONFIRM_SETTLE_MS), lastEnterAt + (this.timing.enterGapMs ?? CONFIRM_ENTER_GAP_MS)) - Date.now());
-			await sendEnter();
+			if (!(await sendEnter())) {
+				// 待つ間に確認が消えた。入力欄に戻っていれば利用者が PC で答えた。別の画面なら、打たずに失敗にする
+				if (strictScreen !== undefined && !paradisClaudeScreenShowsInputBox(strictScreen())) {
+					throw new Error('Claude setting confirmation was replaced by another screen');
+				}
+				return;
+			}
 			if (readScreen === undefined) {
 				return;
 			}
@@ -191,16 +229,7 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 		};
 		store.add(toDisposable(() => settle(new Error('Claude setting confirmation was cancelled'))));
 
-		store.add(instance.onData(chunk => {
-			if (confirming) {
-				return;
-			}
-			// 生データのまま連結してから strip する（エスケープ列がチャンク境界で
-			// 分断されても除去漏れしないように）。
-			buffer = (buffer + chunk).slice(-SCAN_BUFFER_LIMIT);
-			if (!CONFIRM_TITLE.test(stripTerminalControls(buffer))) {
-				return;
-			}
+		const startConfirm = () => {
 			confirming = true;
 			// フォーカス既定は "Yes" 側なので Enter で確定できる。
 			confirm(Date.now()).then(() => {
@@ -212,7 +241,50 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 				this.logService.warn('[paradisMobileRelay] model switch auto-confirm failed', err);
 				disposeOwnWatch();
 			});
+		};
+
+		store.add(instance.onData(chunk => {
+			// 画面を読めるときの model 切替は、流れた文字ではなく画面で見る（下の checkScreen）
+			if (confirming || strictScreen !== undefined) {
+				return;
+			}
+			// 生データのまま連結してから strip する（エスケープ列がチャンク境界で
+			// 分断されても除去漏れしないように）。
+			buffer = (buffer + chunk).slice(-SCAN_BUFFER_LIMIT);
+			if (!(readScreen !== undefined ? EFFORT_CONFIRM_TITLE : CONFIRM_TITLE).test(stripTerminalControls(buffer))) {
+				return;
+			}
+			startConfirm();
 		}));
+
+		if (readScreen !== undefined) {
+			let otherScreens = 0;
+			const checkScreen = () => {
+				const screen = readScreen();
+				if (!submitted || confirming || screen.trim().length === 0) {
+					return;
+				}
+				if (dialogShown()) {
+					startConfirm();
+					return;
+				}
+				if (!paradisClaudeScreenShowsInputBox(screen)) {
+					if (++otherScreens >= OTHER_SCREEN_CONFIRMATIONS) {
+						settle(new Error('Another screen is open in Claude Code'));
+						disposeOwnWatch();
+					}
+					return;
+				}
+				otherScreens = 0;
+				// 会話の最後の発言が、打つ前のものでも打ったコマンドでもなければ、利用者が続きを話している
+				const spoken = paradisClaudeLastSpokenLine(screen);
+				if (spoken !== undefined && spoken !== spokenBefore && !command.trim().startsWith(spoken)) {
+					settle();
+					disposeOwnWatch();
+				}
+			};
+			store.add(new IntervalTimer()).cancelAndSet(checkScreen, this.timing.pollMs ?? SCREEN_POLL_MS);
+		}
 
 		if (completion !== undefined) {
 			// 猶予内にダイアログが現れなければ確認不要の切替として成功で決着させる。
@@ -232,6 +304,6 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 		// 同一端末で連続切替した場合は前回ウォッチを破棄して張り直す（DisposableMap.set は
 		// 上書き時に旧値を dispose する）。
 		this.watches.set(id, store);
-		return { cancel: disposeOwnWatch, submitted: () => { lastEnterAt = Date.now(); } };
+		return { cancel: disposeOwnWatch, submitted: () => { submitted = true; lastEnterAt = Date.now(); } };
 	}
 }

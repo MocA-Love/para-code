@@ -108,6 +108,7 @@ suite('Paradis agent status contribution wiring', () => {
 			{ windowId: 1 } as never,
 			{ record: async () => undefined } as never,
 			{ startupKind: 1 } as never,
+			{ sink: undefined } as never,
 		));
 		const statusContribution = store.add(new ParadisAgentStatusPoller(
 			sharedProcessService,

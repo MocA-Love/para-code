@@ -108,7 +108,7 @@ export interface IParadisCcusageProjectData {
 	readonly name: string;
 	readonly rawName: string;
 	/** 日別コスト(YYYY-MM-DD → USD)。期間フィルターはクライアント側で行う。 */
-	readonly dailyCosts: { readonly date: string; readonly cost: number }[];
+	readonly dailyCosts: { readonly date: string; readonly cost: number; readonly unpriced?: boolean }[];
 }
 
 export interface IParadisCcusageDashboardData {
@@ -495,7 +495,7 @@ function normalizeProjects(projects: ParadisCcusageProjects): IParadisCcusagePro
 	for (const [rawName, rows] of Object.entries(projects ?? {})) {
 		const dailyCosts = (Array.isArray(rows) ? rows : [])
 			.filter(row => typeof row?.date === 'string')
-			.map(row => ({ date: row.date!, cost: row.totalCost ?? 0 }));
+			.map(row => ({ date: row.date!, cost: row.totalCost ?? 0, ...(paradisCcusageHasUnpriced(row.modelBreakdowns) ? { unpriced: true } : {}) }));
 		result.push({ name: paradisCcusageProjectDisplayName(rawName), rawName, dailyCosts });
 	}
 	return result;

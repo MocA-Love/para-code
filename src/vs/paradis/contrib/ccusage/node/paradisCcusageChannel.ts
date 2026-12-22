@@ -346,9 +346,12 @@ export class ParadisCcusageService implements IParadisCcusageService {
 		return Math.max(this.getExecTimeoutMs(), BACKGROUND_MIN_EXEC_TIMEOUT_MS);
 	}
 
-	/** exec に渡す環境変数(process.env にログインシェル解決分をマージしたもの)。 */
-	private getExecEnv(): Promise<NodeJS.ProcessEnv> {
-		return this.cachedShellEnv.getEnv();
+	/**
+	 * exec に渡す環境変数(process.env にログインシェル解決分をマージしたもの)。ccusage 20.1.0 から既定でオンになった
+	 * 利用の計測は、利用者が自分で入れた版を使うときも送らせない(ccusage の telemetry.rs は、空・0・false 以外を「切る」と読む)。
+	 */
+	private async getExecEnv(): Promise<NodeJS.ProcessEnv> {
+		return { ...await this.cachedShellEnv.getEnv(), CCUSAGE_TELEMETRY_DISABLED: '1' };
 	}
 
 	/** 設定 `paradis.ccusage.archiveDirs` の根（文字列だけ）と、それを比べるための文字列。読まないときは undefined。 */

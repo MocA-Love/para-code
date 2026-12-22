@@ -379,6 +379,49 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 		await session.stop();
 	});
 
+	test('reads a notification after the reply and its speech are done, counts it as read when talked over, and gives back what it could not read', async () => {
+		const { session, helpers, sockets, at } = create();
+		at(5000);
+		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false });
+		sockets[0].receive({ message_type: 'session_started' });
+		helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+		await flush();
+		await session.speak('返事です。');
+		sockets[1].handlers.open();
+		sockets[1].receive({ audio: Buffer.alloc(4800, 0x40).toString('base64') });
+		// 読み上げ中に届いた通知は、読み終わるまで待つ
+		const first = session.announce('ビルドが終わりました。');
+		const socketsWhileSpeaking = sockets.length;
+		at(6000);
+		sockets[1].receive({ is_final: true });
+		await flush();
+		sockets[2].handlers.open();
+		sockets[2].receive({ audio: Buffer.alloc(4800, 0x40).toString('base64') });
+		sockets[2].receive({ is_final: true });
+		const firstSpoken = await first;
+		// 返事を作っている間の通知は、返事を終えるまで待つ。読み始めてすぐ止めたら、鳴っていないので元の読み上げへ戻す
+		sockets[0].receive({ message_type: 'committed_transcript', text: 'テストは通った？' });
+		at(8000);
+		const second = session.announce('承認を待っています。');
+		const socketsWhileThinking = sockets.length;
+		await session.endReply();
+		const socketsAfterReply = sockets.length;
+		await session.stopSpeaking();
+		const secondSpoken = await second;
+		// 終えたら、読めなかった通知は false
+		at(9000);
+		const third = session.announce('質問しています。');
+		await session.stop();
+		assert.deepStrictEqual({ socketsWhileSpeaking, firstSpoken, socketsWhileThinking, socketsAfterReply, secondSpoken, thirdSpoken: await third }, {
+			socketsWhileSpeaking: 2,
+			firstSpoken: true,
+			socketsWhileThinking: 3,
+			socketsAfterReply: 4,
+			secondSpoken: false,
+			thirdSpoken: false,
+		});
+	});
+
 	test('enrolls a voice from the speech heard while enrolling, and refuses too little', async () => {
 		const helpers: FakeHelper[] = [];
 		const { factory } = fakeSockets();
@@ -433,6 +476,7 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 			helper: { helperPath: async () => '/x/ParadisSpeech', spawn: (_file, args) => { const helper = new FakeHelper(args); helpers.push(helper); return helper; } },
 			socketFactory: factory,
 			now: () => clock,
+			liveAnnounceTimeoutMs: 30,
 			...(createWakeListener ? { createWakeListener } : {}),
 		}));
 		const events: IParadisVoiceAgentSessionEvent[] = [];
@@ -614,6 +658,85 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 		assert.deepStrictEqual({ socketsWhileStandby, sent: sockets[0].sent.slice(1) }, {
 			socketsWhileStandby: 0,
 			sent: [{ realtimeInput: { text: 'ビルドは終わった？' } }],
+		});
+		await session.stop();
+	});
+
+	async function readyLive() {
+		const created = create();
+		await created.session.start({ elevenLabsKey: '', voiceId: '', rate: 1, language: 'ja', pushToTalk: false, live: LIVE });
+		created.sockets[0].handlers.open();
+		created.helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+		await flush();
+		created.sockets[0].receive({ setupComplete: {} });
+		return created;
+	}
+	const VOICE_100MS = () => Buffer.alloc(4800, 0x40).toString('base64');
+
+	test('a notification is handed to Gemini after the reply is done, and counts as read only when Gemini starts speaking', async () => {
+		const { session, sockets, at } = await readyLive();
+		// 返事の途中に届いた通知は、返事が済むまで渡さない
+		at(6000);
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		const announced = session.announce('[Para Code] api が終わりました');
+		await flush();
+		const sentDuringReply = sockets[0].sent.length;
+		at(9000);
+		sockets[0].receive({ serverContent: { turnComplete: true } });
+		await flush();
+		const sentAfterReply = sockets[0].sent.slice(1);
+		let settled = false;
+		void announced.then(() => settled = true);
+		await flush();
+		const settledBeforeVoice = settled;
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		assert.deepStrictEqual({ sentDuringReply, sentAfterReply, settledBeforeVoice, spoken: await announced }, {
+			sentDuringReply: 1,
+			sentAfterReply: [{ realtimeInput: { text: '[Para Code] api が終わりました' } }],
+			settledBeforeVoice: false,
+			spoken: true,
+		});
+		await session.stop();
+	});
+
+	test('a notification Gemini does not speak in time is not read, and the late reply to it is not played', async () => {
+		const { session, helpers, sockets, at } = await readyLive();
+		at(6000);
+		const announced = session.announce('[Para Code] api が終わりました');
+		// 決めた時間を過ぎても鳴らない
+		at(6050);
+		await new Promise(resolve => setTimeout(resolve, 60));
+		const spoken = await announced;
+		// 遅れて来た返事は鳴らさない
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		sockets[0].receive({ serverContent: { turnComplete: true } });
+		// 利用者が話した後の返事は鳴らす
+		sockets[0].receive({ serverContent: { inputTranscription: { text: 'ビルドは？' } } });
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		await flush();
+		assert.deepStrictEqual({ spoken, played: helpers[0].lines.filter(line => line.type === 'play').length }, { spoken: false, played: 1 });
+		await session.stop();
+	});
+
+	test('a notification is not handed over while the connection is down or being set up again, nor kept when the connection is replaced', async () => {
+		const { session, sockets, at } = await readyLive();
+		at(6000);
+		// 前の接続へ渡した通知は、つなぎ直したら読めなかったことにする
+		const beforeReconnect = session.announce('[Para Code] 一つ目');
+		await flush();
+		sockets[0].receive({ goAway: { timeLeft: '1s' } });
+		const whileReconnecting = await session.announce('[Para Code] 二つ目');
+		sockets[1].handlers.open();
+		sockets[1].receive({ setupComplete: {} });
+		const first = await beforeReconnect;
+		// 120 秒何も送らずに閉じた（次に送るときにつなぐ）間も渡さない
+		sockets[1].handlers.close(1008, 'idle');
+		const whileClosed = await session.announce('[Para Code] 三つ目');
+		assert.deepStrictEqual({ first, whileReconnecting, whileClosed, sentAfterReconnect: sockets[1].sent.slice(1) }, {
+			first: false,
+			whileReconnecting: false,
+			whileClosed: false,
+			sentAfterReconnect: [],
 		});
 		await session.stop();
 	});
