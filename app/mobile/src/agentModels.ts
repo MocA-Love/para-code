@@ -21,26 +21,34 @@ export interface AgentModelOption {
 
 const CLAUDE_EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-/** Claude Code 2.1.354 で別名が指す先（2026-12-22）。 */
+/**
+ * 正式IDは Claude Code 2.1.354 で別名が指す先（2026-12-22）。別名を解くのは PC の Claude Code で、古い版では 1 つ前の版を
+ * 指すことがあるので、名前に版は書かない（会話で動いている版が分かる行だけ {@link agentModelOptions} が版つきにする）。
+ */
 const CLAUDE_MODELS: readonly AgentModelOption[] = [
-	{ id: 'fable', label: 'Fable 5.2', aliases: ['claude-fable-5-2'], efforts: CLAUDE_EFFORTS },
-	{ id: 'opus', label: 'Opus 5.6', aliases: ['claude-opus-5-6'], efforts: CLAUDE_EFFORTS },
-	{ id: 'sonnet', label: 'Sonnet 5.6', aliases: ['claude-sonnet-5-6'], efforts: CLAUDE_EFFORTS },
-	{ id: 'haiku', label: 'Haiku 5.5', aliases: ['claude-haiku-5-5'], efforts: CLAUDE_EFFORTS },
+	{ id: 'fable', label: 'Fable', aliases: ['claude-fable-5-2'], efforts: CLAUDE_EFFORTS },
+	{ id: 'opus', label: 'Opus', aliases: ['claude-opus-5-6'], efforts: CLAUDE_EFFORTS },
+	{ id: 'sonnet', label: 'Sonnet', aliases: ['claude-sonnet-5-6'], efforts: CLAUDE_EFFORTS },
+	{ id: 'haiku', label: 'Haiku', aliases: ['claude-haiku-5-5'], efforts: CLAUDE_EFFORTS },
 ];
 
 /**
  * agent種別（'claude' | 'codex'）に応じたモデル一覧。未知のagentは空配列。
  * `claudeCatalog` はPCから届いたClaudeの候補（{@link claudeModelOptionsFromAgents}）。空なら固定表を使う。
- * 固定表に無い版で会話が動いているとき（`runningModel`）は、その版だけを末尾に足す。足さないと使用中のモデルが
- * 分からず、エフォートも変えられない。
+ * 固定表を使うとき、会話で動いている版（`runningModel`）の行は版つきの名前にする。固定表に無い版なら、その版だけを
+ * 末尾に足す。足さないと使用中のモデルが分からず、エフォートも変えられない。
  */
 export function agentModelOptions(agent: string | undefined, claudeCatalog?: readonly AgentModelOption[], runningModel?: string): readonly AgentModelOption[] {
 	if (agent === 'claude') {
 		if (claudeCatalog !== undefined && claudeCatalog.length > 0) {
 			return claudeCatalog;
 		}
-		const running = runningModel !== undefined && matchAgentModel(agent, runningModel, CLAUDE_MODELS) === undefined ? runningClaudeModelOption(runningModel) : undefined;
+		const matched = matchAgentModel(agent, runningModel, CLAUDE_MODELS);
+		if (matched !== undefined) {
+			const label = runningModel !== undefined ? claudeModelDisplayName(normalizeModelId(runningModel)) : undefined;
+			return label !== undefined ? CLAUDE_MODELS.map(option => option === matched ? { ...option, label } : option) : CLAUDE_MODELS;
+		}
+		const running = runningModel !== undefined ? runningClaudeModelOption(runningModel) : undefined;
 		return running !== undefined ? [...CLAUDE_MODELS, running] : CLAUDE_MODELS;
 	}
 	return [];
