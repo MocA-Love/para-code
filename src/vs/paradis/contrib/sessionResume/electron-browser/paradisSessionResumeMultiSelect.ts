@@ -478,14 +478,14 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		const { confirmed } = await this.paradisDialogService.confirm({
 			destructive: dangerouslyBypassPermissions,
 			message: dangerouslyBypassPermissions
-				? localize('paradis.sessionResume.confirmDangerousMany', "権限の確認なしで {0} 件の会話を再開しますか？", bypassable)
+				? localize('paradis.sessionResume.confirmDangerousMany', "権限の確認なしで {0} 件を再開しますか？", bypassable)
 				: localize('paradis.sessionResume.confirmMany', "{0} 件の会話を再開しますか？", count),
 			detail: [
 				dangerouslyBypassPermissions
 					? this.dangerousDescription(count, bypassable)
 					: localize('paradis.sessionResume.confirmManyDetail', "会話ごとにエージェントを 1 つ起動するので、Mac が重くなることがあります。1 件ずつ順に起動し、途中で止められます。"),
 				this.breakdown(sessions),
-			].join('\n\n'),
+			].join('\n'),
 			primaryButton: localize('paradis.sessionResume.resumeMany', "{0} 件を再開", count),
 		});
 		return confirmed;

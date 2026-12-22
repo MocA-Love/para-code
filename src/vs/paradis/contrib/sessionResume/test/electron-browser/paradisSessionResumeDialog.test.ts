@@ -965,8 +965,8 @@ suite('ParadisSessionResumeDialog multiple resume', () => {
 			} finally { fixture.close(); }
 		};
 		assert.deepStrictEqual({ yes: await run(true), no: await run(false) }, {
-			yes: { resumed: [['a', true], ['b', true], ['f', false]], confirms: ['権限の確認なしで 2 件の会話を再開しますか？'], picked: [] },
-			no: { resumed: [], confirms: ['権限の確認なしで 2 件の会話を再開しますか？'], picked: ['a', 'b', 'f'] },
+			yes: { resumed: [['a', true], ['b', true], ['f', false]], confirms: ['権限の確認なしで 2 件を再開しますか？'], picked: [] },
+			no: { resumed: [], confirms: ['権限の確認なしで 2 件を再開しますか？'], picked: ['a', 'b', 'f'] },
 		});
 	});
 
