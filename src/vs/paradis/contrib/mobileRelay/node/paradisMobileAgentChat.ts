@@ -6387,7 +6387,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.pendingActions.set(key, { mobileId, token, epoch: msg.epoch, terminalId: msg.id, windowId: owner.windowId, windowSession: owner.windowSession, requirePrompt: true, claudeSetting: true, timer });
 		this.requestAction(mobileId, owner.windowId, owner.windowSession, owner.rendererGeneration, encoder.encode(JSON.stringify({
 			t: 'action/claudeSetting', id: msg.id, token, requestId: msg.requestId, epoch: msg.epoch,
-			setting: msg.setting, value: msg.value, windowId: owner.windowId,
+			setting: msg.setting, value: msg.value, windowId: owner.windowId, ...(tailer.cliVersion !== undefined ? { cliVersion: tailer.cliVersion } : {}),
 		})));
 	}
 
@@ -7799,7 +7799,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				const server = str(event.payload?.mcp_server_name)?.trim();
 				this.setLiveState(event.token, {
 					phase: 'permission', source: 'hook', startedAt: event.at, updatedAt: event.at,
-					tool: server !== undefined && server.length > 0 ? `mcp__${server}` : 'mcp',
+					tool: server !== undefined && server.length > 0 ? `mcp__${server}` : event.payload?.notification_type !== undefined ? 'Bash' : 'mcp',
 					detail: truncateText(paradisElicitationSummary(event.payload), 500),
 				});
 				return;

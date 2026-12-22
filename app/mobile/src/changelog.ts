@@ -44,6 +44,11 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 		date: '2026-12-22',
 		items: [
 			{
+				icon: 'hardware-chip-outline',
+				title: 'Claude Code のモデルの一覧を Opus 5.6・Sonnet 5.6 に合わせ、1 つ前の版も選べるようにしました',
+				body: 'Opus 5.5 と Sonnet 5.5 にも切り替えられます。1 つ前の版を選ぶには、PC の Para Code の更新と、その版を選べる Claude Code が要ります。',
+			},
+			{
 				icon: 'cash-outline',
 				title: '単価の分からないモデルのコストを、$0.00 ではなく「単価不明」と出すようにしました',
 				body: '出たばかりのモデルなどで単価がまだ分からないとき、合計は「$12.34 以上」と出し、入っていない分があることが分かるようにしました。',

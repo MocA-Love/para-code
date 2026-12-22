@@ -32,7 +32,7 @@ import { IInstantiationService, ServicesAccessor } from '../../../../platform/in
 import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
-import { paradisClaudeResumeScreenPrompt, paradisScreenShowsAgentPrompt, paradisVisibleTerminalText, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisClaudeResumeScreenPrompt, paradisScreenHoldsMessage, paradisVisibleTerminalText, PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, type ParadisClaudeResumeScreenPrompt } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import { IParadisAgentPaneSession } from '../../agentBrowser/common/paradisAgentBrowser.js';
@@ -396,7 +396,7 @@ function canDeliverPrompt(instance: ITerminalInstance, prompt: string, agent: 'c
 	return !instance.isDisposed
 		&& paradisTerminalRunsAgent(instance)
 		&& (!prompt.includes('\n') || paradisCanPasteMultiline(instance))
-		&& !paradisScreenShowsAgentPrompt(paradisVisibleTerminalText(instance), agent);
+		&& !paradisScreenHoldsMessage(paradisVisibleTerminalText(instance), agent);
 }
 
 async function resumeFromMobile(

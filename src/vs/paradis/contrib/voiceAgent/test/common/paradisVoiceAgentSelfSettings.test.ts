@@ -23,7 +23,7 @@ suite('paradisVoiceAgentSelfSettings', () => {
 
 	test('restates changes that cost more and applies the rest at once', () => {
 		assert.deepStrictEqual({
-			sonnet: plan({ kind: 'model', value: 'claude-sonnet-5-5' }),
+			sonnet: plan({ kind: 'model', value: 'claude-sonnet-5-6' }),
 			sameModel: plan({ kind: 'model', value: 'claude-haiku-5-5' }),
 			// 別の会社のモデルの名前は会社ごと替える
 			flashLite: plan({ kind: 'model', value: 'gemini-3.5-flash-lite' }),
@@ -31,7 +31,7 @@ suite('paradisVoiceAgentSelfSettings', () => {
 			unknownModel: plan({ kind: 'model', value: 'gpt-4' }),
 			live: plan({ kind: 'listening', value: 'live' }),
 		}, {
-			sonnet: ['restate', 'costUp', 20, 'llm.model=claude-sonnet-5-5 llm.effort=undefined'],
+			sonnet: ['restate', 'costUp', 20, 'llm.model=claude-sonnet-5-6 llm.effort=undefined'],
 			sameModel: ['none', 'same', null, ''],
 			flashLite: ['restate', 'costUp', 4.7, 'llm.provider=gemini llm.model=gemini-3.5-flash-lite llm.effort=undefined'],
 			luna: ['none', 'same', null, 'llm.provider=openai llm.model=gpt-6-luna llm.effort=undefined'],
