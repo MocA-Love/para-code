@@ -21,10 +21,18 @@ export interface IParadisSseEvent {
 
 export class ParadisSseReader {
 	private buffer = '';
+	private pendingCr = '';
 
 	/** 文字の断片を足し、区切りまで届いた分を返す。 */
 	push(chunk: string): IParadisSseEvent[] {
-		this.buffer = (this.buffer + chunk).replace(/\r\n?/g, '\n');
+		// 断片の終わりの \r は、次の断片が \n で始まる（\r\n が割れた）かもしれないので、次の断片が来るまで残す
+		let text = this.pendingCr + chunk;
+		this.pendingCr = '';
+		if (text.endsWith('\r')) {
+			this.pendingCr = '\r';
+			text = text.slice(0, -1);
+		}
+		this.buffer = (this.buffer + text).replace(/\r\n?/g, '\n');
 		const events: IParadisSseEvent[] = [];
 		let index: number;
 		while ((index = this.buffer.indexOf('\n\n')) >= 0) {
@@ -48,7 +56,7 @@ export class ParadisSseReader {
 }
 
 /** 組み立てた結果。`message` は、ストリーミングでない応答の本文と同じ形。 */
-export type ParadisAnthropicStreamResult =
+export type ParadisLlmStreamResult =
 	| { readonly kind: 'message'; readonly message: object }
 	| { readonly kind: 'error'; readonly body: string }
 	/** 終わりの知らせ（message_stop）が来ないまま切れた */
@@ -89,7 +97,16 @@ export interface IParadisLlmStreamListener {
 	toolStart(): void;
 }
 
-export class ParadisAnthropicStreamAccumulator {
+/** 会社ごとの組み立て直し。 */
+export interface IParadisLlmStreamAccumulator {
+	accept(event: IParadisSseEvent): void;
+	/** 組み立てた本文（流さずに受けたときと同じ形）。 */
+	result(): ParadisLlmStreamResult;
+	/** ここまでのトークン数（止めた返事の費用に使う）。 */
+	usageSoFar(): IParadisLlmUsage;
+}
+
+export class ParadisAnthropicStreamAccumulator implements IParadisLlmStreamAccumulator {
 	private message: Json | undefined;
 	private content: Json[] = [];
 	/** 道具の入力の JSON の断片（ブロックの番号ごと） */
@@ -233,7 +250,7 @@ export class ParadisAnthropicStreamAccumulator {
 		};
 	}
 
-	result(): ParadisAnthropicStreamResult {
+	result(): ParadisLlmStreamResult {
 		if (this.error !== undefined) {
 			return { kind: 'error', body: this.error };
 		}
@@ -241,6 +258,168 @@ export class ParadisAnthropicStreamAccumulator {
 			return { kind: 'incomplete' };
 		}
 		return { kind: 'message', message: { ...this.message, content: this.content } };
+	}
+}
+
+function parse(event: IParadisSseEvent): Json | undefined {
+	try {
+		return asRecord(JSON.parse(event.data));
+	} catch {
+		return undefined;
+	}
+}
+
+function count(record: Json | undefined, key: string): number {
+	const value = record?.[key];
+	return typeof value === 'number' && value > 0 ? value : 0;
+}
+
+/**
+ * Gemini（streamGenerateContent?alt=sse）。1 件ずつが GenerateContentResponse の断片で、parts を順に足す
+ * （thoughtSignature を持つ部品もそのまま残す。道具を呼んだ回の返事は、そのまま次の要求へ戻すため）。
+ * 使用量は、来た中で最後の usageMetadata（返事全体の数）を使う。
+ */
+export class ParadisGeminiStreamAccumulator implements IParadisLlmStreamAccumulator {
+	private readonly parts: Json[] = [];
+	private usage: Json | undefined;
+	private finishReason: unknown;
+	private promptFeedback: unknown;
+	private error: string | undefined;
+	private received = false;
+	private outputText = '';
+
+	/** `requestBody` は、数が来ないまま止めたときの入力の見積もりに使う。 */
+	constructor(private readonly listener: IParadisLlmStreamListener, private readonly requestBody: string) { }
+
+	accept(event: IParadisSseEvent): void {
+		const data = parse(event);
+		if (!data) {
+			return;
+		}
+		if (data.error !== undefined) {
+			this.error = event.data;
+			return;
+		}
+		this.received = true;
+		const usage = asRecord(data.usageMetadata);
+		if (usage) {
+			this.usage = usage;
+		}
+		if (data.promptFeedback !== undefined) {
+			this.promptFeedback = data.promptFeedback;
+		}
+		const candidate = asRecord(Array.isArray(data.candidates) ? data.candidates[0] : undefined);
+		if (candidate?.finishReason !== undefined) {
+			this.finishReason = candidate.finishReason;
+		}
+		const parts = asRecord(candidate?.content)?.parts;
+		for (const item of Array.isArray(parts) ? parts : []) {
+			const part = asRecord(item);
+			if (!part) {
+				continue;
+			}
+			// 文字の無い部品は、署名を持つときだけ残す
+			if (typeof part.text === 'string' && !part.text && part.thoughtSignature === undefined && part.functionCall === undefined) {
+				continue;
+			}
+			this.parts.push({ ...part });
+			if (part.functionCall !== undefined) {
+				this.listener.toolStart();
+			} else if (typeof part.text === 'string' && part.thought !== true) {
+				this.outputText += part.text;
+				this.listener.text(part.text);
+			}
+		}
+	}
+
+	result(): ParadisLlmStreamResult {
+		if (this.error !== undefined) {
+			return { kind: 'error', body: this.error };
+		}
+		if (!this.received) {
+			return { kind: 'incomplete' };
+		}
+		return {
+			kind: 'message', message: {
+				candidates: [{ content: { role: 'model', parts: this.parts }, ...(this.finishReason !== undefined ? { finishReason: this.finishReason } : {}) }],
+				...(this.usage ? { usageMetadata: this.usage } : {}),
+				...(this.promptFeedback !== undefined ? { promptFeedback: this.promptFeedback } : {}),
+			},
+		};
+	}
+
+	usageSoFar(): IParadisLlmUsage {
+		const output = count(this.usage, 'candidatesTokenCount') + count(this.usage, 'thoughtsTokenCount');
+		return {
+			inputTokens: count(this.usage, 'promptTokenCount') || paradisEstimateTokens(this.requestBody),
+			outputTokens: Math.max(output, paradisEstimateTokens(this.outputText)),
+		};
+	}
+}
+
+/**
+ * OpenAI（Responses API の stream: true）。文字は response.output_text.delta、道具の始まりは
+ * response.output_item.added（function_call）で知らせる。終わりの response.completed に返事全体が入っているので、
+ * それをそのまま本文にする。
+ */
+export class ParadisOpenAiStreamAccumulator implements IParadisLlmStreamAccumulator {
+	private response: Json | undefined;
+	private error: string | undefined;
+	private outputText = '';
+	private outputJson = '';
+
+	constructor(private readonly listener: IParadisLlmStreamListener, private readonly requestBody: string) { }
+
+	accept(event: IParadisSseEvent): void {
+		const data = parse(event);
+		if (!data) {
+			return;
+		}
+		switch (data.type) {
+			case 'response.output_text.delta':
+				if (typeof data.delta === 'string') {
+					this.outputText += data.delta;
+					this.listener.text(data.delta);
+				}
+				return;
+			case 'response.function_call_arguments.delta':
+				if (typeof data.delta === 'string') {
+					this.outputJson += data.delta;
+				}
+				return;
+			case 'response.output_item.added':
+				if (asRecord(data.item)?.type === 'function_call') {
+					this.listener.toolStart();
+				}
+				return;
+			case 'response.completed':
+			case 'response.incomplete': {
+				const response = asRecord(data.response);
+				if (response) {
+					this.response = response;
+				}
+				return;
+			}
+			case 'response.failed':
+			case 'error':
+				this.error = event.data;
+				return;
+		}
+	}
+
+	result(): ParadisLlmStreamResult {
+		if (this.error !== undefined) {
+			return { kind: 'error', body: this.error };
+		}
+		return this.response ? { kind: 'message', message: this.response } : { kind: 'incomplete' };
+	}
+
+	usageSoFar(): IParadisLlmUsage {
+		const usage = asRecord(this.response?.usage);
+		return {
+			inputTokens: count(usage, 'input_tokens') || paradisEstimateTokens(this.requestBody),
+			outputTokens: Math.max(count(usage, 'output_tokens'), paradisEstimateTokens(this.outputText + this.outputJson)),
+		};
 	}
 }
 
