@@ -94,7 +94,7 @@ suite('ParadisVoiceAgentConversation', () => {
 		});
 	});
 
-	test('says why it could not answer: no key, a refused key, the budget, Gemini Live', async () => {
+	test('says why it could not answer: no key, a refused key, the budget, Gemini Live without the voice running', async () => {
 		const invalid: ParadisVoiceAgentKeyProvider[] = [];
 		const noKey = create({}, { status: 200, body: HAIKU_REPLY }, keys([]));
 		await noKey.conversation.send('a');
@@ -114,7 +114,7 @@ suite('ParadisVoiceAgentConversation', () => {
 				{ kind: 'noKey', provider: 'anthropic' },
 				{ kind: 'failure', provider: 'gemini', failure: 'invalidKey' },
 				{ kind: 'overBudget', budget: 5 },
-				{ kind: 'liveNotYet' },
+				{ kind: 'liveNeedsVoice' },
 			],
 			requests: [0, 1, 0, 0],
 			invalid: ['gemini'],
