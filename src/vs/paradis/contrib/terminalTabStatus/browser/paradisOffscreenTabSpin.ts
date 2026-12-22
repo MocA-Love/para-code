@@ -75,6 +75,7 @@ export class ParadisOffscreenTabSpin extends Disposable {
 		if (event.pseudoElement !== '::before' || !label.classList.contains(WORKING_CLASS)) {
 			return;
 		}
+		this.sweep();
 		const tracked = this.labels.get(label);
 		if (tracked?.resuming) {
 			tracked.resuming = false;
@@ -103,14 +104,11 @@ export class ParadisOffscreenTabSpin extends Disposable {
 	}
 
 	private onVisibility(entries: readonly IntersectionObserverEntry[]): void {
+		this.sweep();
 		for (const entry of entries) {
 			const label = entry.target as HTMLElement;
 			const tracked = this.labels.get(label);
 			if (!tracked) {
-				continue;
-			}
-			if (!label.isConnected || !label.classList.contains(WORKING_CLASS)) {
-				this.forget(label);
 				continue;
 			}
 			const stopped = label.dataset[SPIN_ATTRIBUTE] !== undefined;
@@ -120,6 +118,18 @@ export class ParadisOffscreenTabSpin extends Disposable {
 				tracked.resuming = true;
 				label.style.setProperty(PHASE_PROPERTY, `${paradisTabSpinDelay(this.now(), tracked.startedAt, tracked.period)}ms`);
 				delete label.dataset[SPIN_ATTRIBUTE];
+			}
+		}
+	}
+
+	/**
+	 * 閉じたタブと、作業が終わったタブを外す。並びの外で止めている間は、見え方が変わらず動きも無いので、どちらの知らせも
+	 * 来ない。ほかのタブの知らせのついでに掃く。
+	 */
+	private sweep(): void {
+		for (const label of [...this.labels.keys()]) {
+			if (!label.isConnected || !label.classList.contains(WORKING_CLASS)) {
+				this.forget(label);
 			}
 		}
 	}

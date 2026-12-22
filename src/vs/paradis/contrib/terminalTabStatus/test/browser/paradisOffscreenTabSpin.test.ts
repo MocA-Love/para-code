@@ -17,6 +17,21 @@ suite('Paradis offscreen tab spin', () => {
 
 	const rect = (left: number, width: number) => new DOMRect(left, 0, width, width > 0 ? 24 : 0);
 
+	/** 知らせを手で送る IntersectionObserver と、回転の代わりの CSS。 */
+	function setup() {
+		const observed = new Set<Element>();
+		let notify: ((entries: IntersectionObserverEntry[]) => void) | undefined;
+		class FakeObserver {
+			constructor(callback: IntersectionObserverCallback) { notify = entries => callback(entries, this as unknown as IntersectionObserver); }
+			observe(target: Element) { observed.add(target); }
+			unobserve(target: Element) { observed.delete(target); }
+			disconnect() { observed.clear(); }
+		}
+		const style = mainWindow.document.head.appendChild(mainWindow.document.createElement('style'));
+		style.textContent = '.paradis-spin-test::before { content: ""; animation: paradis-spin-test 1.5s infinite; } @keyframes paradis-spin-test { 100% { transform: rotate(360deg); } }';
+		return { observed, FakeObserver, style, notify: (entries: IntersectionObserverEntry[]) => notify!(entries) };
+	}
+
 	test('アイコンはラベルの左端の 16px が見えているかで決める', () => {
 		const label = rect(100, 80);
 		assert.deepStrictEqual([
@@ -38,22 +53,13 @@ suite('Paradis offscreen tab spin', () => {
 	});
 
 	test('並びの外へ出たら止め、戻ったら同じ角度から回し、作業が終わったら見張りをやめる', () => {
-		const observed = new Set<Element>();
-		let notify: ((entries: IntersectionObserverEntry[]) => void) | undefined;
-		class FakeObserver {
-			constructor(callback: IntersectionObserverCallback) { notify = entries => callback(entries, this as unknown as IntersectionObserver); }
-			observe(target: Element) { observed.add(target); }
-			unobserve(target: Element) { observed.delete(target); }
-			disconnect() { observed.clear(); }
-		}
-		const style = mainWindow.document.head.appendChild(mainWindow.document.createElement('style'));
-		style.textContent = '.paradis-spin-test::before { content: ""; animation: paradis-spin-test 1.5s infinite; } @keyframes paradis-spin-test { 100% { transform: rotate(360deg); } }';
+		const { observed, FakeObserver, notify, style } = setup();
 		const label = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
 		label.className = 'paradis-spin-test paradis-terminal-tab-working';
 		let now = 1000;
 		store.add(new ParadisOffscreenTabSpin(mainWindow, FakeObserver, () => now));
 		const start = () => label.dispatchEvent(new AnimationEvent('animationstart', { bubbles: true, pseudoElement: '::before', elapsedTime: 0 }));
-		const see = (visible: boolean) => notify!([{ target: label, boundingClientRect: rect(0, 80), intersectionRect: visible ? rect(0, 80) : rect(0, 0) } as unknown as IntersectionObserverEntry]);
+		const see = (visible: boolean) => notify([{ target: label, boundingClientRect: rect(0, 80), intersectionRect: visible ? rect(0, 80) : rect(0, 0) } as unknown as IntersectionObserverEntry]);
 		const read = () => ({ watched: observed.has(label), stopped: label.dataset.paradisTabSpin !== undefined, phase: label.style.getPropertyValue('--paradis-terminal-tab-spin-phase') });
 
 		const steps = [];
@@ -86,5 +92,40 @@ suite('Paradis offscreen tab spin', () => {
 			{ watched: true, stopped: false, phase: '' },
 			{ watched: false, stopped: false, phase: '' },
 		]);
+	});
+
+	test('並びの外で止めたまま閉じたタブと作業が終わったタブを、ほかのタブの知らせで外す', () => {
+		const { observed, FakeObserver, notify, style } = setup();
+		const labels = ['closed', 'finished', 'other', 'next'].map(id => {
+			const label = mainWindow.document.body.appendChild(mainWindow.document.createElement('div'));
+			label.id = id;
+			label.className = 'paradis-spin-test paradis-terminal-tab-working';
+			return label;
+		});
+		const [closed, finished, other, next] = labels;
+		store.add(new ParadisOffscreenTabSpin(mainWindow, FakeObserver, () => 1000));
+		const start = (label: HTMLElement) => label.dispatchEvent(new AnimationEvent('animationstart', { bubbles: true, pseudoElement: '::before', elapsedTime: 0 }));
+		const hide = (label: HTMLElement) => notify([{ target: label, boundingClientRect: rect(0, 80), intersectionRect: rect(0, 0) } as unknown as IntersectionObserverEntry]);
+		const watched = () => [...observed].map(label => label.id);
+
+		const steps = [];
+		for (const label of [closed, finished, other]) {
+			start(label);
+			hide(label);
+		}
+		steps.push(watched());
+		closed.remove();
+		hide(other);
+		steps.push(watched());
+		finished.classList.remove('paradis-terminal-tab-working');
+		start(next);
+		steps.push(watched());
+		const finishedStopped = finished.dataset.paradisTabSpin !== undefined;
+		labels.forEach(label => label.remove());
+		style.remove();
+		assert.deepStrictEqual({ steps, finishedStopped }, {
+			steps: [['closed', 'finished', 'other'], ['finished', 'other'], ['other', 'next']],
+			finishedStopped: false,
+		});
 	});
 });
