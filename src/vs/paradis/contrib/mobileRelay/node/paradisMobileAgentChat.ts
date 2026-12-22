@@ -49,7 +49,9 @@ import { IParadisAgentActivityState, IParadisAgentAdvisorUpdate, ParadisAgentAct
 import { IParadisMobilePaneOwner, ParadisMobilePaneOwnership, ParadisMobilePaneRegistry, paradisMergeLivePaneMetadata } from './paradisMobilePaneRegistry.js';
 import { ParadisAgentSessionStore } from './paradisAgentSessionStore.js';
 import { ParadisRemoteTranscriptMirrorStore, paradisIsRemoteAgentTranscriptMirrorPath, paradisRemoteTranscriptCatchUpEnd, paradisRemoteTranscriptCopyState, paradisRemoteTranscriptMirrorRoots } from './paradisRemoteTranscriptMirror.js';
-import { type IParadisClaudeSubagentMeta, type IParadisRecoveredAgentActivity, paradisParseClaudeAdvisorsEntries, paradisParseClaudePersistedActivityEntries, paradisParseCodexPersistedActivityEntries } from './paradisPersistedAgentActivity.js';
+import { type IParadisClaudeSubagentMeta, type IParadisRecoveredAgentActivity, paradisParseCodexPersistedActivityEntries } from './paradisPersistedAgentActivity.js';
+import { type IParadisOpenTranscript, paradisActivityAgeOf, paradisCompactClaudeChildEntry, paradisCompactClaudeRootEntry, ParadisPersistedActivityResults, paradisReadClaudeActivity } from './paradisPersistedActivityResults.js';
+import { ParadisCoalescedRuns } from './paradisCoalescedRuns.js';
 import { ParadisTranscriptEntryWindows } from './paradisTranscriptEntryWindow.js';
 import { type IParadisAgentLiveAppendPatch, PARADIS_AGENT_LIVE_APPEND_ENCODING, PARADIS_AGENT_LIVE_APPEND_V2_ENCODING, paradisAgentLiveForEncoding, paradisAgentLivePayloadForEncoding, paradisAgentLiveTextWindow, paradisLegacyAgentLive } from '../common/paradisMobileAgentLivePatch.js';
 import { PARADIS_JSON_GZIP_RESPONSE_ENCODING } from '../common/paradisMobileGzipJson.js';
@@ -57,7 +59,7 @@ import { paradisEncodeAgentOutboundPayload } from './paradisAgentChatGzip.js';
 import { paradisMobileLinkMetrics } from '../common/paradisMobileLinkMetricsRecorder.js';
 import { fireParadisAgentTranscriptEntries } from '../../agentBrowser/node/paradisAgentTranscriptEntryBus.js';
 import { IParadisHookProcessInfo, ParadisDefaultHookProcessInspector, paradisHookAgentKindFromCommandLine, paradisIsTerminalMultiplexerCommand } from '../../agentBrowser/node/paradisAgentHookOwnership.js';
-import { PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE, paradisClaudeWorkflowRunLastWrite, paradisDiscoverClaudeSubagentFiles, paradisFindClaudeSubagentTranscript, paradisParseClaudeSubagentTranscriptPath } from './paradisClaudeSubagentFiles.js';
+import { type IParadisClaudeSubagentFile, PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE, paradisClaudeWorkflowRunLastWrite, paradisDiscoverClaudeSubagentFiles, paradisFindClaudeSubagentTranscript, paradisParseClaudeSubagentTranscriptPath } from './paradisClaudeSubagentFiles.js';
 import { IParadisAgentQuestionKeyCheck, paradisAgentApprovalKeySequence, paradisAgentQuestionKeyPlan, paradisQuestionChecksMaxWaitMs } from '../common/paradisAgentQuestionKeys.js';
 import { PARADIS_AGENT_QUESTION_NOTES_LIMIT, PARADIS_AGENT_QUESTION_RESPONSE_LIMIT, paradisAgentQuestionClarifyDeny, paradisBuildModQuestionAnswer } from '../common/paradisAgentQuestionModAnswer.js';
 import { IParadisAntigravityQuestionScreen, PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan } from '../common/paradisAntigravityAnswerKeys.js';
@@ -458,8 +460,13 @@ const TOOL_IMAGE_MAX_IN_FLIGHT = 4;
 const PERSISTED_ACTIVITY_HEAD_BYTES = 256 * 1024;
 const PERSISTED_ACTIVITY_MAX_AGENTS = 100;
 const PERSISTED_ACTIVITY_META_MAX_BYTES = 64 * 1024;
-/** 復元用の会話ログの窓を覚えておく量（全ファイルの合計。解いた行は元の大きさとおおむね同じだけ使う）。 */
-const PERSISTED_TRANSCRIPT_CACHE_BYTES = 24 * 1024 * 1024;
+/** 復元用に、書かれ続けている会話ログの行を覚えておく量（全ファイルの合計。Claude Code は親の会話と子の記録で別々に持つ）。 */
+const PERSISTED_CLAUDE_CACHE_CHARS = 8 * 1024 * 1024;
+const PERSISTED_CODEX_CACHE_BYTES = 8 * 1024 * 1024;
+/** 覚えておく子の素性メタの数。 */
+const PERSISTED_ACTIVITY_META_CACHE = 1_500;
+/** hook が続いている間も、一覧の復元をこれより後回しにしない。 */
+const PERSISTED_ACTIVITY_MAX_WAIT_MS = 1_000;
 /**
  * live ティッカー（モバイルの「応答を生成中（NN分NN秒）」）を強制失効させるまでの無更新時間。
  * 完了シグナル（Claude の Stop hook / Codex の turn/completed）は単一障害点で、1つでも
@@ -772,39 +779,37 @@ async function isAllowedOpenTranscriptPath(handle: fs.FileHandle, transcriptPath
 	} catch { return false; }
 }
 
-/**
- * 復元用に読んだ会話ログの窓（ファイルごとに読んだ位置と解いた行を覚え、hook のたびに増えた分だけ読む）。
- * 覚える量の上限は全ファイルで {@link PERSISTED_TRANSCRIPT_CACHE_BYTES}。
- */
-const persistedTranscriptWindows = new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_TRANSCRIPT_CACHE_BYTES);
-
-/** 復元用に先頭メタ情報と末尾状態を上限付きで読んで解いた行。途中行は採用しない。 */
-async function readPersistedTranscriptEntries(transcriptPath: string): Promise<readonly Record<string, unknown>[]> {
-	if (!await isAllowedTranscriptPath(transcriptPath)) { return []; }
-	let handle: fs.FileHandle | undefined;
-	try {
-		// 開く前に確かめる（名前付きパイプ等を開くと、書き手が来るまで読み取りのスレッドを塞ぐ）
-		const stat = await fs.stat(transcriptPath);
-		if (!stat.isFile() || stat.size <= 0) { return []; }
-		handle = await fs.open(transcriptPath, 'r');
-		if (!await isAllowedOpenTranscriptPath(handle, transcriptPath)) { return []; }
-		const opened = handle;
-		return await persistedTranscriptWindows.read(transcriptPath, {
-			stat: () => opened.stat(),
-			read: (buffer, offset, length, position) => opened.read(buffer, offset, length, position),
-		});
-	} catch {
-		persistedTranscriptWindows.forget(transcriptPath);
-		return [];
-	} finally {
-		if (handle !== undefined) { await handle.close().catch(() => undefined); }
+/** 復元用に会話ログを開く。許可した場所の、今もそのパスにある通常ファイルだけ（それ以外は undefined）。 */
+async function openPersistedTranscript(transcriptPath: string): Promise<IParadisOpenTranscript | undefined> {
+	if (!await isAllowedTranscriptPath(transcriptPath)) { return undefined; }
+	// 開く前に確かめる（名前付きパイプ等を開くと、書き手が来るまで読み取りのスレッドを塞ぐ）
+	const stat = await fs.stat(transcriptPath);
+	if (!stat.isFile() || stat.size <= 0) { return undefined; }
+	const handle = await fs.open(transcriptPath, 'r');
+	if (!await isAllowedOpenTranscriptPath(handle, transcriptPath)) {
+		await handle.close().catch(() => undefined);
+		return undefined;
 	}
+	return {
+		stat: () => handle.stat(),
+		read: (buffer, offset, length, position) => handle.read(buffer, offset, length, position),
+		close: () => handle.close(),
+	};
 }
 
-interface IClaudePersistedSubagentFile {
-	readonly id: string;
-	readonly path: string;
-	readonly mtime: number;
+/** SSH の写しの作り直しの番号（写しでなければ undefined）。 */
+const transcriptCopyGeneration = (transcriptPath: string) => paradisRemoteTranscriptCopyState(transcriptPath)?.generation;
+
+/**
+ * 復元用に読んだ会話ログの結果（ファイルごとに結果を覚え、変わったファイルだけ増えた分を読む）。解いた行を覚えるのは
+ * 書かれ続けているファイルの続きを読むためで、上限は全ファイルで {@link PERSISTED_CLAUDE_CACHE_CHARS} と
+ * {@link PERSISTED_CODEX_CACHE_BYTES}。
+ */
+const persistedClaudeRootActivity = new ParadisPersistedActivityResults(new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_CLAUDE_CACHE_CHARS, paradisCompactClaudeRootEntry), openPersistedTranscript, transcriptCopyGeneration);
+const persistedClaudeChildActivity = new ParadisPersistedActivityResults(new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_CLAUDE_CACHE_CHARS, paradisCompactClaudeChildEntry), openPersistedTranscript, transcriptCopyGeneration);
+const persistedCodexActivity = new ParadisPersistedActivityResults(new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_CODEX_CACHE_BYTES), openPersistedTranscript, transcriptCopyGeneration);
+
+interface IClaudePersistedSubagentFile extends IParadisClaudeSubagentFile {
 	readonly meta?: IParadisClaudeSubagentMeta;
 }
 
@@ -813,7 +818,26 @@ interface IClaudePersistedSubagentFile {
  * 種別・依頼内容・階層はここにしか無く、これが無いと一覧が「SubAgent」だらけになる。
  */
 async function readClaudeSubagentMeta(transcriptPath: string): Promise<IParadisClaudeSubagentMeta | undefined> {
-	const raw = await fs.readFile(transcriptPath.replace(/\.jsonl$/i, '.meta.json'), 'utf8').catch(() => undefined);
+	const metaPath = transcriptPath.replace(/\.jsonl$/i, '.meta.json');
+	const stat = await fs.stat(metaPath).catch(() => undefined);
+	if (stat === undefined) { return undefined; }
+	const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+	const known = claudeSubagentMetas.get(metaPath);
+	if (known?.stamp === stamp) { return known.meta; }
+	const meta = await parseClaudeSubagentMeta(metaPath);
+	claudeSubagentMetas.delete(metaPath);
+	if (meta !== undefined) { // 読めなかったのは一時的かもしれないので覚えない
+		claudeSubagentMetas.set(metaPath, { stamp, meta });
+		evictOldest(claudeSubagentMetas, PERSISTED_ACTIVITY_META_CACHE);
+	}
+	return meta;
+}
+
+/** 素性メタのパス → 読んだときの印と中身。 */
+const claudeSubagentMetas = new Map<string, { readonly stamp: string; readonly meta: IParadisClaudeSubagentMeta }>();
+
+async function parseClaudeSubagentMeta(metaPath: string): Promise<IParadisClaudeSubagentMeta | undefined> {
+	const raw = await fs.readFile(metaPath, 'utf8').catch(() => undefined);
 	if (raw === undefined || raw.length > PERSISTED_ACTIVITY_META_MAX_BYTES) { return undefined; }
 	try {
 		const parsed = rec(JSON.parse(raw));
@@ -4425,7 +4449,12 @@ export class ParadisMobileAgentChat extends Disposable {
 	private readonly teamReads = new WeakMap<TranscriptTailer, { readonly epoch: string; readonly configs: Map<string, IParadisTeamConfigReadState>; readonly members: Map<string, IParadisTeamMemberReadState> }>();
 	/** 送信中の 'tool-image': `mobileId\0requestId` → token。1件あたり数MBのため同時数を抑える。 */
 	private readonly toolImageRequests = new Map<string, string>();
-	private readonly persistedActivityTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	/** 永続ログからの活動の復元。会話ごとに同時に 1 本で、読んでいる間に頼まれた分は終わった後に 1 回走らせる。 */
+	private readonly persistedActivityRuns = this._register(new ParadisCoalescedRuns(
+		token => this.doReconcilePersistedAgentActivity(token),
+		error => this.logService.trace('[paradisAgentChat] persisted activity recovery failed', String(error)),
+		PERSISTED_ACTIVITY_MAX_WAIT_MS,
+	));
 	/** Stateがpane snapshotより先着したattachを、対応表の同期完了まで短時間だけ保留する。 */
 	private readonly pendingAttaches = new Map<string, { readonly mobileId: string; readonly msg: IAgentAttachRequest; readonly timer: ReturnType<typeof setTimeout>; attempt: number }>();
 	private readonly attachGenerations = new Map<string, number>();
@@ -4543,8 +4572,6 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.interactionClaims.clear();
 			this.activityDetailRequests.clear();
 			this.toolImageRequests.clear();
-			for (const timer of this.persistedActivityTimers.values()) { clearTimeout(timer); }
-			this.persistedActivityTimers.clear();
 			for (const entry of this.workflowRefreshTimers.values()) { clearTimeout(entry.timer); }
 			this.workflowRefreshTimers.clear();
 			for (const entry of this.teamRefreshTimers.values()) { clearTimeout(entry.timer); }
@@ -9823,12 +9850,14 @@ export class ParadisMobileAgentChat extends Disposable {
 				continue;
 			}
 			const { agents, workflows } = tailer.backgroundTasksToProbe();
+			// 場所の分からない子が何件あっても、置き場を数えるのは会話ごとに 1 回
+			let files: Promise<readonly IParadisClaudeSubagentFile[]> | undefined;
 			for (const [taskId, agentId] of agents) {
 				if (budget-- <= 0) {
 					return;
 				}
 				const path = this.claudeSubagentTranscriptPaths.get(`${token}\0${agentId}`)
-					?? await paradisFindClaudeSubagentTranscript(tailer.transcriptPath, agentId, isAllowedTranscriptPath);
+					?? (await (files ??= paradisDiscoverClaudeSubagentFiles(tailer.transcriptPath, isAllowedTranscriptPath))).find(file => file.id === agentId.replace(/^agent-/, ''))?.path;
 				const mtime = path === undefined ? undefined : await fs.stat(path).then(stat => stat.mtimeMs, () => undefined);
 				if (mtime !== undefined && this.tailers.get(token) === tailer) {
 					tailer.noteBackgroundTasksAlive([taskId], mtime);
@@ -9953,17 +9982,15 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	private schedulePersistedAgentActivityReconcile(token: string, delay = 350): void {
-		const previous = this.persistedActivityTimers.get(token);
-		if (previous !== undefined) { clearTimeout(previous); }
-		const timer = setTimeout(() => {
-			this.persistedActivityTimers.delete(token);
-			this.reconcilePersistedAgentActivity(token).catch(error => this.logService.trace('[paradisAgentChat] persisted activity recovery failed', String(error)));
-		}, delay);
-		this.persistedActivityTimers.set(token, timer);
+		this.persistedActivityRuns.schedule(token, delay);
+	}
+
+	private reconcilePersistedAgentActivity(token: string): Promise<void> {
+		return this.persistedActivityRuns.run(token);
 	}
 
 	/** 現在の親セッションが所有する永続JSONだけから、欠落したSubAgent活動を補完する。 */
-	private async reconcilePersistedAgentActivity(token: string): Promise<void> {
+	private async doReconcilePersistedAgentActivity(token: string): Promise<void> {
 		const session = this.paneSessions.get(token);
 		const tailer = this.tailers.get(token);
 		if (session === undefined || tailer === undefined || !this.isLiveToken(token)) { return; }
@@ -10000,21 +10027,19 @@ export class ParadisMobileAgentChat extends Disposable {
 				}
 			};
 			const rootStat = await fs.stat(session.transcriptPath).catch(() => undefined);
-			const rootLines = await readPersistedTranscriptEntries(session.transcriptPath);
 			if (rootStat !== undefined) {
-				const parsed = paradisParseClaudePersistedActivityEntries(undefined, rootLines, rootStat.mtimeMs, now);
+				const { activity: parsed, advisors: found } = await paradisReadClaudeActivity(persistedClaudeRootActivity, session.transcriptPath, rootStat, undefined, undefined, now);
 				for (const agent of parsed.spawned) { rememberSpawned(agent); }
 				rememberNotifications(parsed.notifications);
 				rememberResumes(parsed.resumeToolUseIds);
-				advisors.push(...paradisParseClaudeAdvisorsEntries(undefined, rootLines, now));
+				advisors.push(...found);
 			}
 			const files = await discoverClaudePersistedSubagentFiles(session.transcriptPath);
 			// 名前付きの起動は、親の会話が名前で呼び、ファイルは別の ID を持つ。名前 → ファイル ID で1つに束ねる
 			const fileIdsByName = new Map<string, string>();
 			for (const file of files) {
-				const fileLines = await readPersistedTranscriptEntries(file.path);
-				const parsed = paradisParseClaudePersistedActivityEntries(file.id, fileLines, file.mtime, now, file.meta);
-				advisors.push(...paradisParseClaudeAdvisorsEntries(file.id, fileLines, now));
+				const { activity: parsed, advisors: found } = await paradisReadClaudeActivity(persistedClaudeChildActivity, file.path, { dev: file.dev, ino: file.ino, size: file.size, mtimeMs: file.mtime }, file.id, file.meta, now);
+				advisors.push(...found);
 				// ファイル ID から名前を取るのは meta の写らない SSH の写しだけ（手元の古い版の `acompact-` 等を名前と誤読しない）
 				const fileName = file.meta?.name ?? (paradisIsRemoteAgentTranscriptMirrorPath(file.path) ? paradisClaudeNamedAgentFromFileId(file.id) : undefined);
 				if (parsed.owner !== undefined) { owners.set(file.id, fileName !== undefined ? { ...parsed.owner, name: fileName, label: fileName } : parsed.owner); }
@@ -10074,7 +10099,11 @@ export class ParadisMobileAgentChat extends Disposable {
 			const homes = this.agentHomesForToken(token);
 			const files = homes === undefined ? [] : await discoverCodexPersistedSubagentFiles(session.sessionId, homes);
 			for (const file of files) {
-				const parsed = paradisParseCodexPersistedActivityEntries(file.id, file.source, await readPersistedTranscriptEntries(file.path), file.mtime, now);
+				// 時刻は記録のファイルではなく state DB のもの。結果は時刻で変わるので、鍵に入れて今の時刻で解く
+				const stat = await fs.stat(file.path).catch(() => undefined);
+				const age = paradisActivityAgeOf(file.mtime, now);
+				const parsed = stat === undefined ? paradisParseCodexPersistedActivityEntries(file.id, file.source, [], file.mtime, now)
+					: await persistedCodexActivity.read(file.path, stat, JSON.stringify([file.id, file.source, file.mtime, age]), now, entries => paradisParseCodexPersistedActivityEntries(file.id, file.source, entries, file.mtime, now));
 				if (parsed === undefined) { continue; }
 				if (parsed.parentId === session.sessionId) {
 					const { parentId: _, ...rootChild } = parsed;
@@ -11969,11 +11998,7 @@ export class ParadisMobileAgentChat extends Disposable {
 
 	/** tailer を破棄し、そのペインのアクティビティを「何もしていない」へ戻す（stale な赤/実行中表示の防止）。 */
 	private disposeTailer(token: string): void {
-		const recoveryTimer = this.persistedActivityTimers.get(token);
-		if (recoveryTimer !== undefined) {
-			clearTimeout(recoveryTimer);
-			this.persistedActivityTimers.delete(token);
-		}
+		this.persistedActivityRuns.cancel(token);
 		const workflowTimer = this.workflowRefreshTimers.get(token);
 		if (workflowTimer !== undefined) {
 			clearTimeout(workflowTimer.timer);

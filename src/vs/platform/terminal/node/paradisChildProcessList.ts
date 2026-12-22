@@ -5,6 +5,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import { ProcessItem } from '../../../base/common/processes.js';
 import { listProcesses } from '../../../base/node/ps.js';
@@ -18,21 +19,77 @@ import { listProcesses } from '../../../base/node/ps.js';
  * redraws all the time, so this runs for every busy terminal and the pty host spends several times
  * its own CPU in those processes. The monitor only reads the direct children of the shell and the
  * command line of a single child, so on Linux we read those from /proc without starting anything.
- * macOS and Windows keep upstream's `listProcesses`, as does Linux when /proc cannot answer.
+ *
+ * On macOS upstream starts two shells, `which ps` and `ps -ax`, which reads the command line of every
+ * process on the machine. We ask `pgrep` for the direct children instead, and `ps` for the command
+ * line only when there is a single child (the monitor counts the children otherwise).
+ *
+ * Windows keeps upstream's `listProcesses`, as do Linux when /proc cannot answer and macOS when
+ * `pgrep` or `ps` fails.
  */
 
 /** Reads a /proc file as text. Injectable for tests. */
 export type ParadisProcReader = (path: string) => Promise<string>;
 
+/** Runs a command without a shell. `code` is undefined when it did not start, timed out or was killed. */
+export type ParadisCommandRunner = (file: string, args: readonly string[]) => Promise<{ readonly code: number | undefined; readonly stdout: string }>;
+
+const COMMAND_TIMEOUT_MS = 10_000;
+
+function runCommand(file: string, args: readonly string[]): ReturnType<ParadisCommandRunner> {
+	return new Promise(resolve => {
+		execFile(file, [...args], { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+			resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : undefined, stdout });
+		});
+	});
+}
+
 /** The pty host's view of a pid's children (direct children only; the monitor reads nothing deeper). */
-export async function paradisListChildProcesses(rootPid: number, readProc: ParadisProcReader = path => fs.readFile(path, 'utf8'), platform: NodeJS.Platform = process.platform): Promise<ProcessItem> {
+export async function paradisListChildProcesses(rootPid: number, readProc: ParadisProcReader = path => fs.readFile(path, 'utf8'), platform: NodeJS.Platform = process.platform, run: ParadisCommandRunner = runCommand): Promise<ProcessItem> {
 	if (platform === 'linux') {
 		const item = await paradisLinuxProcessWithChildren(rootPid, readProc);
 		if (item !== undefined) {
 			return item;
 		}
 	}
+	if (platform === 'darwin') {
+		const item = await paradisDarwinProcessWithChildren(rootPid, run);
+		if (item !== undefined) {
+			return item;
+		}
+	}
 	return listProcesses(rootPid);
+}
+
+/**
+ * The root and its direct children on macOS. Undefined when the commands cannot answer: the caller
+ * falls back to `listProcesses`. A root that is gone has no children. The command line is filled in
+ * only for a single child, and the root's is left empty.
+ */
+async function paradisDarwinProcessWithChildren(rootPid: number, run: ParadisCommandRunner): Promise<ProcessItem | undefined> {
+	// -a: without it pgrep leaves out its own ancestors, such as a Para Code started from this very terminal
+	const found = await run('/usr/bin/pgrep', ['-a', '-P', String(rootPid)]);
+	// 1 means that nothing matched
+	if (found.code !== 0 && found.code !== 1) {
+		return undefined;
+	}
+	const pids = found.stdout.split('\n').map(line => Number(line.trim())).filter(pid => Number.isSafeInteger(pid) && pid > 0).sort((a, b) => a - b);
+	const root: ProcessItem = { name: '', cmd: '', pid: rootPid, ppid: 0, load: 0, mem: 0 };
+	if (pids.length === 0) {
+		return root;
+	}
+	let cmd = '';
+	if (pids.length === 1) {
+		const line = await run('/bin/ps', ['-o', 'command=', '-p', String(pids[0])]);
+		if (line.code === 1) {
+			return root; // the child ended in between
+		}
+		if (line.code !== 0) {
+			return undefined;
+		}
+		cmd = line.stdout.trim();
+	}
+	return { ...root, children: pids.map(pid => ({ name: cmd, cmd, pid, ppid: rootPid, load: 0, mem: 0 })) };
 }
 
 /** Splits `/proc/<pid>/stat`: the command name may hold spaces and parentheses, so cut at the last `)`. */
