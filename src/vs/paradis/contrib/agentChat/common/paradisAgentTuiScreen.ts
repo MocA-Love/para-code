@@ -417,7 +417,32 @@ const GENERIC_CONFIRM_FOOTER = /toconfirm\u00b7.{1,20}tocancel/;
  * 判定から外れて文と Enter が送られ、「No, exit」が選ばれて Claude Code が終わっていた。文言が次に変わっても送らない側へ倒す。
  */
 function showsGenericConfirm(screen: string): boolean {
-	return GENERIC_CONFIRM_FOOTER.test(compact(screenLines(screen).slice(-2).join('')));
+	const footer = compact(screenLines(screen).slice(-2).join(''));
+	return GENERIC_CONFIRM_FOOTER.test(footer) || CLAUDE_AUTO_MODE_CHOICE_FOOTER.test(footer);
+}
+
+/**
+ * auto mode の安全の確認が使えないときの、続け方を選ぶ確認の操作説明（2.1.354 の実画面:
+ * `enter to stay in auto mode · shift+tab to leave for accept edits mode and stop · esc to cancel`）。
+ */
+const CLAUDE_AUTO_MODE_CHOICE_FOOTER = /tostayinautomode\u00b7.{1,60}tocancel/;
+
+/**
+ * サンドボックスが止めたサイト・場所の許可の確認（空白を除いた小文字）。止めたコマンドの下に出て、入力欄は使えるまま。
+ * - 2.1.353 から: `╭ Allow example.com in the sandbox?` と `╰ ctrl+x y always · ctrl+x o this session · ctrl+x d deny`
+ * - 2.1.352: `Blocked example.com · Not on the network sandbox's allowlist` と `ctrl+x y to always allow · ctrl+x o to allow for this session`
+ * - 2.1.348〜2.1.351: 番号の付いた確認（`Do you want to allow this connection?`）。{@link paradisScreenShowsPermissionPrompt} が当たる
+ * キーの名前は割り当てを変えられるので見ない。
+ */
+const CLAUDE_SANDBOX_ASK_MARKERS: readonly RegExp[] = [
+	/inthesandbox\?.{0,120}always\u00b7.{1,20}thissession\u00b7.{1,20}deny/,
+	/toalwaysallow\u00b7.{1,20}toallowforthissession/,
+];
+
+/** 画面に、サンドボックスの許可の確認（{@link CLAUDE_SANDBOX_ASK_MARKERS}）が出ているか。Claude Code のペインでだけ使うこと。 */
+export function paradisScreenShowsClaudeSandboxAsk(screen: string): boolean {
+	const text = compact(screen);
+	return CLAUDE_SANDBOX_ASK_MARKERS.some(marker => marker.test(text)) || paradisScreenShowsPermissionPrompt(screen);
 }
 
 /**

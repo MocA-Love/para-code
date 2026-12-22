@@ -48,7 +48,7 @@ import { IParadisDeleteProfileResult, IParadisListProfilesResult, IParadisManage
 import { IParadisListViewportsResult, IParadisSetViewportResult, IParadisViewportState, PARADIS_BROWSER_VIEWPORT_MCP_CHANNEL, ParadisViewportMcpMethod } from '../../browserViewport/common/paradisBrowserViewport.js';
 import { paradisFormatSetViewportResult, paradisFormatViewportList, paradisViewportForAgent } from '../../browserViewport/common/paradisBrowserViewportTools.js';
 import { IParadisAgentPageRequestResult, IParadisCloseAgentTabResult, IParadisReattachAgentTabResult, PARADIS_AGENT_TAB_RESTORE_CHANNEL, ParadisAgentTabRestoreMethod, IParadisListAgentTabsResult, IParadisOpenAgentTabResult, IParadisSelectAgentTabResult, PARADIS_AGENT_BROWSER_TABS_CHANNEL, PARADIS_AGENT_PAGE_REQUEST_TIMEOUT_MS, PARADIS_AGENT_TAB_LIMIT, PARADIS_MAX_WAITING_CHILDREN, PARADIS_MAX_WAITING_CHILDREN_PER_TAB, PARADIS_OPENED_TAB_BURST_LIMIT, PARADIS_OPENED_TAB_BURST_RETRIES, PARADIS_OPENED_TAB_BURST_WINDOW_MS, PARADIS_OPENED_TAB_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT_ERROR_MARK, ParadisAgentPageRequestFailure, ParadisOpenedTabBurstGuard, ParadisOpenedTabGrantResult, ParadisAgentTabFailure, ParadisAgentTabMethod } from '../common/paradisAgentBrowserTabs.js';
-import { IParadisExactViewEmulationResult, IParadisAbortBindResult, IParadisAgentPaneSession, IParadisAgentPaneStatus, IParadisAgentStatusSnapshot, IParadisBindingTicketRequest, IParadisCdpInputDispatchResult, IParadisCdpScreenshotOptions, IParadisCommitBindResult, IParadisExactBrowserViewDescriptor, IParadisGatewayEndpoint, IParadisAgentTabGrant, IParadisGrantAgentTabRequest, IParadisMcpConfigStatus, IParadisMcpFixRequest, IParadisMcpSetupRequest, IParadisMcpSetupResult, IParadisPaneBinding, IParadisPrepareBindRequest, IParadisPrepareBindResult, IParadisPreviewFileResult, IParadisSharedPageInfo, ParadisPreviewFileFailure, PARADIS_AGENT_BROWSER_CHANNEL, PARADIS_AGENT_PANE_ROOTS_METHOD, PARADIS_AGENT_PREVIEW_CHANNEL, PARADIS_CDP_TARGET_CHANNEL, PARADIS_MCP_DEFAULT_PORT, PARADIS_MCP_PORT_FILE_NAME, ParadisAgentStatus, paradisAgentHookEntersWait, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent, paradisPaneFingerprint, paradisParseCdpInputDispatchResult, paradisExactViewKey, paradisParseExactBrowserViewDescriptor, PARADIS_BROWSER_REPORT_STATE_SETTING, PARADIS_BROWSER_SETTLE_AFTER_ACTION_SETTING, PARADIS_BROWSER_SITE_NOTES_SETTING, PARADIS_BROWSER_SITE_RECIPES_SETTING } from '../common/paradisAgentBrowser.js';
+import { IParadisExactViewEmulationResult, IParadisAbortBindResult, IParadisAgentPaneSession, IParadisAgentPaneStatus, IParadisAgentStatusSnapshot, IParadisBindingTicketRequest, IParadisCdpInputDispatchResult, IParadisCdpScreenshotOptions, IParadisCommitBindResult, IParadisExactBrowserViewDescriptor, IParadisGatewayEndpoint, IParadisAgentTabGrant, IParadisGrantAgentTabRequest, IParadisMcpConfigStatus, IParadisMcpFixRequest, IParadisMcpSetupRequest, IParadisMcpSetupResult, IParadisPaneBinding, IParadisPrepareBindRequest, IParadisPrepareBindResult, IParadisPreviewFileResult, IParadisSharedPageInfo, ParadisPreviewFileFailure, PARADIS_AGENT_BROWSER_CHANNEL, PARADIS_AGENT_PANE_ROOTS_METHOD, PARADIS_AGENT_PREVIEW_CHANNEL, PARADIS_CDP_TARGET_CHANNEL, PARADIS_MCP_DEFAULT_PORT, PARADIS_MCP_PORT_FILE_NAME, ParadisAgentStatus, paradisAgentHookEntersWait, paradisClaudeSandboxAsk, paradisIsAgentHookReleaseEvent, paradisNormalizeAgentHookEvent, paradisPaneFingerprint, paradisParseCdpInputDispatchResult, paradisExactViewKey, paradisParseExactBrowserViewDescriptor, PARADIS_BROWSER_REPORT_STATE_SETTING, PARADIS_BROWSER_SETTLE_AFTER_ACTION_SETTING, PARADIS_BROWSER_SITE_NOTES_SETTING, PARADIS_BROWSER_SITE_RECIPES_SETTING } from '../common/paradisAgentBrowser.js';
 import { PARADIS_AGENT_HOOK_MAX_BODY_BYTES, PARADIS_AGENT_HOOK_REMOTE_HOST_PARAM, PARADIS_AGENT_HOOKS_ENABLED_SETTING, PARADIS_CODEX_HOOK_EVENTS, paradisAgentHookRemoteHostId, paradisAgentHooksEnabled, paradisIsAgentHookRemoteHostId } from '../common/paradisAgentHooks.js';
 import { PARADIS_ANTIGRAVITY_PERMISSION_TOOL, PARADIS_ANTIGRAVITY_QUESTION_TOOL, paradisAntigravityHookEvent, paradisIsAntigravityHookPayload, paradisWithAntigravityHookAliases } from '../common/paradisAntigravityHooks.js';
 import { PARADIS_ANTIGRAVITY_APPROVAL_HTTP_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_PREFIX, PARADIS_ANTIGRAVITY_APPROVAL_WAIT_SETTING, paradisAntigravityApprovalSkippedByLaunch, paradisAntigravityApprovalWaitMs, paradisAntigravityAsksPermission } from '../common/paradisAntigravityApproval.js';
@@ -877,7 +877,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * いない依頼の数。数が 0 になった決着（ElicitationResult）でここへ戻す。ターンの外でも依頼は来るので、決着を一律に working にすると待機のペインが
 	 * 作業中のまま残り、review にすると完了の通知がもう一度鳴る（Orca #33517 と同じく待つ前へ戻す）。
 	 */
-	private readonly _elicitationWaits = new Map<string, { readonly before: IParadisPaneStatusEntry | undefined; count: number }>();
+	private readonly _elicitationWaits = new Map<string, { readonly before: IParadisPaneStatusEntry | undefined; count: number; readonly sandbox?: true }>();
 	/**
 	 * 完了ではなく、止まって利用者の次の指示を待っているために状態を消した（idle にした）token
 	 * （許可の拒否。`_settlePaneAwaitingUser`）。次に状態が付くまでスナップショットで知らせ、画面側が
@@ -6026,7 +6026,10 @@ export class ParadisAgentBrowserService extends Disposable {
 			const declaredAgentKind = stringField('agent_kind');
 			if (declaredAgentKind !== undefined && declaredAgentKind !== 'opencode') { this._sendIngressRejected(res); return; }
 			const agentKind = declaredAgentKind === 'opencode' ? 'opencode' : paradisIsAntigravityHookPayload(hookPayload) ? 'antigravity' : undefined;
-			const eventType = agentKind === 'antigravity' ? paradisAntigravityHookEvent(rawEventType, hookPayload) : rawEventType;
+			// サンドボックスの許可の確認の知らせは、MCP の入力の依頼と同じ「ターミナルで答える待ち」として扱う（答える選択肢を持たず、
+			// 決着で待つ前の状態へ戻す）。決着の hook は無いので、画面から消えたのを見たウィンドウが知らせる（settleSandboxAskOffScreen）
+			const sandboxAsk = rawEventType === 'Notification' && agentKind === undefined && paradisClaudeSandboxAsk(stringField('message'), stringField('notification_type')) !== undefined;
+			const eventType = agentKind === 'antigravity' ? paradisAntigravityHookEvent(rawEventType, hookPayload) : sandboxAsk ? 'Elicitation' : rawEventType;
 			const remoteHostId = agentKind === 'opencode' ? paradisAgentHookRemoteHostId(this._paneShells.get(token)?.remoteAuthority) : suppliedRemoteHostId;
 			// ブリッジ対応の OpenCode 互換 CLI は、自分のコマンド名（再開に使う）と表示名を名乗る。`cli` は名乗りの古い形
 			const declaredCli = stringField('cli_command') ?? stringField('cli');
@@ -6396,10 +6399,11 @@ export class ParadisAgentBrowserService extends Disposable {
 				// 待ちを戻す先にしない
 				const wait = this._elicitationWaits.get(token);
 				if (wait !== undefined) {
-					wait.count++;
+					// サンドボックスの確認は続けて出ても 1 つの待ち（画面から全部消えたときにまとめて決着する）
+					wait.count += sandboxAsk && wait.sandbox === true ? 0 : 1;
 				} else {
 					const before = this._paneStatuses.get(token);
-					this._elicitationWaits.set(token, { before: before?.status !== 'permission' && before?.status !== 'question' ? before : undefined, count: 1 });
+					this._elicitationWaits.set(token, { before: before?.status !== 'permission' && before?.status !== 'question' ? before : undefined, count: 1, ...(sandboxAsk ? { sandbox: true as const } : {}) });
 				}
 			} else if (eventType === 'ElicitationResult') {
 				// 覚えが無い（ターンの区切りの後に届いた・Para Code の再起動をまたいだ）決着と、まだ他の依頼が残っている
@@ -6661,6 +6665,29 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		this._unconfirmedReleaseTokens.add(token);
 		this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+		return true;
+	}
+
+	/**
+	 * ウィンドウ側が、サンドボックスの許可の確認が画面から消えたのを見た（{@link paradisClaudeSandboxAsk}）。断ったときは hook が
+	 * 何も来ないので、ここで待つ前の状態（たいてい完了）へ戻す。`since` はウィンドウが見ていた許可待ちの changedAt。
+	 */
+	async settleSandboxAskOffScreen(connection: object, token: string, since: number): Promise<boolean> {
+		const wait = this._elicitationWaits.get(token);
+		const entry = this._paneStatuses.get(token);
+		if (!this._isEligibleToken(connection, token) || wait?.sandbox !== true || wait.count > 1 || entry?.status !== 'permission' || entry.changedAt !== since) {
+			return false;
+		}
+		this._elicitationWaits.delete(token);
+		const { before } = wait;
+		if (before === undefined) {
+			this._paneStatuses.delete(token);
+		} else {
+			this._paneStatuses.set(token, { ...before, changedAt: Date.now(), ...(before.status === 'review' ? { quiet: true } : {}) });
+		}
+		// 画面だけで解いたので、確かめた hook が来るまで IDE 操作ツールの Enter を断る
+		this._unconfirmedReleaseTokens.add(token);
+		fireParadisAgentHookEvent({ token, event: 'ElicitationResult', sessionId: undefined, transcriptPath: undefined, cwd: entry.cwd, at: Date.now() });
 		return true;
 	}
 

@@ -1421,6 +1421,61 @@ suite('ParadisAgentBrowser authority integration', () => {
 		]);
 	});
 
+	// Claude Code 2.1.354 の実測: サンドボックスが止めたサイト・場所の許可の確認は、Stop の後に Notification だけで知らせる。
+	// 許可すると続きのターンの UserPromptSubmit が来るが、断ると何も来ないので、画面で消えたのを見たウィンドウが戻す。
+	test('a sandbox prompt after the turn shows the Claude Code pane as waiting until it is allowed or leaves the screen', async () => {
+		const { fixture, connection, send, status } = await codexPaneFixture();
+		const claude = (event: string, extra: Readonly<Record<string, unknown>> = {}) =>
+			send('claude-switch', 201, event, { session_id: 'claude-sandbox', transcript_path: '/Users/example/.claude/projects/work/claude-sandbox.jsonl', cwd: '/Users/example/work', ...extra });
+		const pane = async () => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === 'claude-switch');
+		const observed: string[] = [];
+		const observe = async (label: string) => observed.push(`${label}: ${await status('claude-switch')}${(await pane())?.quiet === true ? ' (quiet)' : ''}`);
+		const network = { message: 'A sandboxed command needs network access', notification_type: 'permission_prompt' };
+		const path = { message: 'A sandboxed command needs access to a closed path', notification_type: 'permission_prompt' };
+		const settle = async (since?: number) => String(await fixture.service.settleSandboxAskOffScreen(connection, 'claude-switch', since ?? (await pane())?.changedAt ?? 0));
+		await claude('UserPromptSubmit', { prompt: 'fetch the page' });
+		await claude('Stop');
+		await observe('turn ends');
+		observed.push(`nothing to settle: ${await settle()}`);
+		await claude('Notification', network);
+		await observe('asks for a site');
+		observed.push(`an older wait: ${await settle(1)}`);
+		observed.push(`denied: ${await settle()}`);
+		await observe('denied');
+		await claude('Notification', path);
+		await claude('Notification', network);
+		await observe('asks twice');
+		observed.push(`both left the screen: ${await settle()}`);
+		await observe('both left the screen');
+		await claude('Notification', network);
+		await claude('UserPromptSubmit', { prompt: 'The network filter now allows "example.com".' });
+		await observe('allowed');
+		// MCP の入力の依頼は、画面では解かない（決着の hook が来る）
+		await claude('Elicitation', { mcp_server_name: 'github', message: 'Sign in' });
+		observed.push(`an MCP elicitation: ${await settle()}`);
+		await claude('ElicitationResult', { mcp_server_name: 'github', action: 'accept' });
+		// auto mode の安全の確認が使えないときの選択（ターンの途中に出て、選ぶまで止まる）
+		await claude('Notification', { message: 'Auto mode can\'t check actions in this session and needs your choice', notification_type: 'agent_needs_input' });
+		await observe('auto mode asks how to go on');
+		await claude('Interrupt', { reason: 'stop' });
+		await observe('stopped with Esc');
+		assert.deepStrictEqual(observed, [
+			'turn ends: review',
+			'nothing to settle: false',
+			'asks for a site: permission',
+			'an older wait: false',
+			'denied: true',
+			'denied: review (quiet)',
+			'asks twice: permission',
+			'both left the screen: true',
+			'both left the screen: review (quiet)',
+			'allowed: working',
+			'an MCP elicitation: false',
+			'auto mode asks how to go on: permission',
+			'stopped with Esc: idle',
+		]);
+	});
+
 	// 作業中の Esc、許可・質問の Esc と「No」で Claude Code（2.1.335+）が送るのは Interrupt だけ（2.1.346 で実測）。待機へ
 	// 戻し、止まって次の指示を待つペインに数える（タブに完了の緑を付けない）。完了の後に届いた中断は完了の印を消さない
 	test('an Interrupt hook after work, a permission or a question returns the pane to idle as stopped for the user, and leaves a completed pane alone', async () => {

@@ -23,6 +23,7 @@ import { IParadisAgentStatusSnapshotService } from '../../agentBrowser/electron-
 import { PARADIS_MOBILE_RELAY_CHANNEL } from '../../mobileRelay/common/paradisMobileRelay.js';
 import { IParadisAgentChatSource } from '../common/paradisAgentChat.js';
 import { ParadisAgentChatSession } from '../browser/paradisAgentChatSession.js';
+import { ParadisSandboxAskSettle } from '../browser/paradisSandboxAskSettle.js';
 import { IParadisApprovalSettlePane, IParadisApprovalSettleTargets, ParadisApprovalScreenSettle, paradisNotifyApprovalSettlement } from '../browser/paradisApprovalScreenSettle.js';
 import { paradisVisibleTerminalText } from '../browser/paradisAgentTuiInput.js';
 
@@ -31,6 +32,7 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 	static readonly ID = 'paradis.approvalScreenSettle';
 
 	private readonly settle = new ParadisApprovalScreenSettle();
+	private readonly sandboxAsks = new ParadisSandboxAskSettle();
 	private readonly source: IParadisAgentChatSource;
 	/** 許可待ちのペインの会話の写し（表に出ている承認を読むため。許可待ちでなくなったら捨てる）。 */
 	private readonly sessions = this._register(new DisposableMap<string, ParadisAgentChatSession>());
@@ -57,6 +59,7 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 	}
 
 	private async check(snapshot: IParadisAgentStatusSnapshot): Promise<void> {
+		await this.checkSandboxAsks(snapshot);
 		// Codex だけ（Claude Code は答えた直後に OSC 7501 が許可の確認から抜けるので、shared process がそれで解く。
 		// paradisAgentBrowserService の _noteClaudeHookPaneProgramStatus）
 		const codex = new Set((snapshot.paneSessions ?? []).filter(session => session.agent === 'codex').map(session => session.token));
@@ -102,6 +105,23 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 		};
 		for (const settlement of this.settle.update(panes)) {
 			await paradisNotifyApprovalSettlement(settlement, targets);
+		}
+	}
+
+	/** Claude Code のサンドボックスの許可の確認が画面から消えたら、待つ前の状態へ戻す（断ったときは hook が来ない）。 */
+	private async checkSandboxAsks(snapshot: IParadisAgentStatusSnapshot): Promise<void> {
+		const claude = new Set((snapshot.paneSessions ?? []).filter(session => session.agent === 'claude').map(session => session.token));
+		const waiting = snapshot.paneStatuses.filter(pane => pane.status === 'permission' && claude.has(pane.token));
+		const instances = waiting.length > 0 ? paradisCollectAllTerminalInstances(this.terminalService, this.terminalGroupService) : [];
+		const panes = waiting.flatMap(pane => {
+			const instanceId = this.paneTokenService.getInstanceForToken(pane.token);
+			const instance = instanceId !== undefined ? instances.find(candidate => candidate.instanceId === instanceId) : undefined;
+			// 別のスペースへ退避中で画面を読めないペインは、消えたと数えない
+			return instance !== undefined ? [{ token: pane.token, since: pane.changedAt, screen: instance.isDisposed || instance.xterm === undefined ? undefined : paradisVisibleTerminalText(instance) }] : [];
+		});
+		for (const { token, since } of this.sandboxAsks.update(panes)) {
+			await this.sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL).call<boolean>('settleSandboxAskOffScreen', [token, since])
+				.catch(error => this.logService.warn('[paradisApprovalScreenSettle] could not settle the sandbox prompt answered in the terminal', error));
 		}
 	}
 }
