@@ -37,6 +37,7 @@ import { IWorkspaceFolderCreationData } from '../../platform/workspaces/common/w
 import { IIntegrityService } from '../services/integrity/common/integrity.js';
 import { isWindows, isMacintosh } from '../../base/common/platform.js';
 import { IProductService } from '../../platform/product/common/productService.js';
+import { PARADIS_SHOW_UPSTREAM_MACOS_EOL_WARNING } from '../../platform/update/common/paradisUpdatePlatform.js'; // PARA-PATCH: see the macOS 13 and 14 warning
 import { INotificationService, NeverShowAgainScope, NotificationPriority, Severity } from '../../platform/notification/common/notification.js';
 import { IKeybindingService } from '../../platform/keybinding/common/keybinding.js';
 import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
@@ -777,7 +778,7 @@ export class NativeWindow extends BaseWindow {
 		}
 
 		// macOS 13 and 14 warning
-		if (isMacintosh) {
+		if (isMacintosh && PARADIS_SHOW_UPSTREAM_MACOS_EOL_WARNING) { // PARA-PATCH: Para Code keeps updating macOS 13/14, see paradisUpdatePlatform.ts
 			const majorVersion = this.nativeEnvironmentService.os.release.split('.')[0];
 			const eolReleases = new Map<string, string>([
 				['22', 'macOS Ventura'],
