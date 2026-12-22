@@ -2,7 +2,7 @@
 
 import type { RateLimitAccount, RateLimitProviderSnapshot, RateLimitsResult, UsageDashboardResult } from '../store.js';
 import { aggregateAccounts, isWindowExpired, summarizeCost, widgetAccount, type UsageEntry } from '../features/usage/usageAggregate.js';
-import { pickRateLimitAccount, todayCost } from '../usageFormat.js';
+import { pickRateLimitAccount, todayCost, todayUnpriced } from '../usageFormat.js';
 import type { WidgetLimit, WidgetUsage } from './snapshot.js';
 
 /**
@@ -19,7 +19,8 @@ export function buildWidgetUsage(limits: RateLimitsResult | undefined, dashboard
 		...providerLimits(limits?.codex, 'Codex', 'codex5h', 'codexWeek', now),
 	];
 	const fetchedAt = Math.min(limits?.fetchedAt ?? now, dashboard?.fetchedAt ?? now);
-	if (dashboard === undefined) {
+	// 単価の分からないモデルだけを使った日は $0.00 と出さず、金額を載せない
+	if (dashboard === undefined || (todayUnpriced(dashboard, now) && !(todayCost(dashboard, now) > 0))) {
 		return { limits: list, fetchedAt };
 	}
 	return {
@@ -87,7 +88,7 @@ export function buildWidgetUsageAll(entries: readonly UsageEntry[], now: number)
 	const fetchedAt = Math.min(...(online.length > 0 ? online : all));
 	const partial = entries.some(entry => !entry.online);
 	const base = { limits: list, fetchedAt, ...(partial ? { partial: true } : {}) };
-	if (cost.today === undefined) {
+	if (cost.today === undefined || (cost.todayUnpriced && !(cost.today > 0))) {
 		return base;
 	}
 	return {

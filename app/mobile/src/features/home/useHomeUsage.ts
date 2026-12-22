@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import { useNow } from '../../time.js';
 import { accountNumbers, type AccountNumbers } from '../settings/usageSummary.js';
-import { aggregateAccounts, hasAnyLimits, homeAccounts, todayCostTotal, type AggregatedAccount } from '../usage/usageAggregate.js';
+import { aggregateAccounts, hasAnyLimits, homeAccounts, todayCostTotal, todayCostUnpriced, type AggregatedAccount } from '../usage/usageAggregate.js';
 import { USAGE_HOME_MAX_AGE_MS, useUsageAutoRefresh, useUsageOverview } from '../usage/usageStore.js';
 
 /** ホームの使用量（全 PC の合計）。 */
@@ -17,6 +17,8 @@ export interface HomeUsage {
 	readonly anyLimits: boolean;
 	/** 今日のコスト（今日取れた PC の合計）。どこからも取れていなければ undefined。 */
 	readonly cost: number | undefined;
+	/** 今日のコストに、単価の分からない分（`cost` に入っていない分）がある。 */
+	readonly costUnpriced: boolean;
 	/** 出どころ（PC・SSH の接続先）が2つ以上（アカウントに見えている PC のチップを添える）。 */
 	readonly multiple: boolean;
 	/** メールを番号で出すときの番号（並べ替える前の、束ねた全アカウントの順。使用量の画面と同じ番号になる）。 */
@@ -50,6 +52,7 @@ export function useHomeUsage(): HomeUsage {
 			antigravity: homeAccounts(antigravity, now),
 			anyLimits: hasAnyLimits(entries),
 			cost: todayCostTotal(entries, now),
+			costUnpriced: todayCostUnpriced(entries, now),
 			multiple: entries.length > 1,
 			numbers: accountNumbers([...claude, ...codex, ...antigravity].map(item => item.account)),
 		};

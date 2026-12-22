@@ -542,6 +542,17 @@ export function formatUsd(value: number): string {
 	return `$${value.toFixed(2)}`;
 }
 
+/**
+ * 単価の分からない分を含むかもしれない金額。金額がまったく出せなければ「単価不明」、分かった分だけなら「$12.34 以上」。
+ * PC の `paradisFormatPricedUsd` と同じ書き方。
+ */
+export function formatPricedUsd(value: number, unpriced: boolean | undefined): string {
+	if (unpriced !== true) {
+		return formatUsd(value);
+	}
+	return value > 0 ? `${formatUsd(value)} 以上` : '単価不明';
+}
+
 /** 使用率（%）。上限が取れていない（0以下）ときは undefined。 */
 export function ratioPercent(used: number, limit: number): number | undefined {
 	if (!(limit > 0) || !Number.isFinite(used)) {

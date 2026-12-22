@@ -5,7 +5,8 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisCcusageAgentForModel, paradisCcusageUnpricedModels } from '../../common/paradisCcusage.js';
+import { paradisCcusageAgentForModel, paradisCcusageHasUnpriced, paradisCcusageUnpricedModels } from '../../common/paradisCcusage.js';
+import { paradisFormatPricedUsd } from '../../common/paradisCcusageFormat.js';
 
 suite('ParadisCcusage', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -41,6 +42,22 @@ suite('ParadisCcusage', () => {
 			total('claude-mythos-5-2', 0, 2000),
 			total('gpt-6', Number.NaN, 0, 500),
 			total('claude-haiku-5', 0, 0),
-		]), ['claude-mythos-5-2', 'gpt-6']);
+			// 単価の分かる日と混ざって金額が 0 でなくても、ccusage の印があれば数える
+			{ ...total('claude-opus-5-6', 3, 1000), missingPricing: true },
+		]), ['claude-mythos-5-2', 'gpt-6', 'claude-opus-5-6']);
+	});
+
+	test('writes an unknown price instead of $0.00, and a partly known one as a lower bound', () => {
+		assert.deepStrictEqual({
+			amounts: [paradisFormatPricedUsd(0, true), paradisFormatPricedUsd(6, true), paradisFormatPricedUsd(0, false), paradisFormatPricedUsd(1234.5, false)],
+			flagged: paradisCcusageHasUnpriced([{ modelName: 'a', cost: 6, inputTokens: 1 }, { modelName: 'b', cost: 0, missingPricing: true }]),
+			priced: paradisCcusageHasUnpriced([{ modelName: 'a', cost: 6, inputTokens: 1 }, { modelName: 'b' }]),
+			none: paradisCcusageHasUnpriced(undefined),
+		}, {
+			amounts: ['単価不明', '$6.00 以上', '$0.00', '$1,235'],
+			flagged: true,
+			priced: false,
+			none: false,
+		});
 	});
 });

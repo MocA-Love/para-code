@@ -74,7 +74,8 @@ describe('コスト', () => {
 			{ model: 'claude-mythos-5-2', agent: 'claude', cost: 0, tokens: 20 },
 			{ model: 'gpt-6', agent: 'codex', cost: Number.NaN, tokens: 10 },
 			{ model: 'claude-haiku-5', agent: 'claude', cost: 0, tokens: 0 },
-		])).toBe('Mythos 5.2・GPT-6 は使用量の集計がまだ価格に対応していないため、金額に含まれていません');
+			{ model: 'claude-opus-5-6', agent: 'claude', cost: 3, tokens: 10, unpriced: true },
+		])).toBe('Mythos 5.2・GPT-6・Opus 5.6 は使用量の集計がまだ価格に対応していないため、金額に含まれていません');
 		expect(unpricedModelNote([{ model: 'claude-opus-5', agent: 'claude', cost: 5, tokens: 30 }])).toBeUndefined();
 	});
 
