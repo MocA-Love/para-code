@@ -12,6 +12,8 @@ import { overrideDevToolsGlobals, UniverseManager, } from './devtools/DevtoolsUt
 import { HeapSnapshotManager } from './HeapSnapshotManager.js';
 import { McpPage } from './McpPage.js';
 import { NetworkCollector, ConsoleCollector, } from './PageCollector.js';
+// PARA-PATCH (Para Code): see waitForTextOnPage below.
+import { paraCodeWithAccessibilityTree } from '../../paradis/paradisAccessibilityRelease.js';
 import { ServiceWorkerConsoleCollector } from './ServiceWorkerCollector.js';
 import { Locator, PredefinedNetworkConditions, } from './third_party/index.js';
 import { listPages } from './tools/pages.js';
@@ -630,7 +632,8 @@ export class McpContext {
         // running for up to the locator timeout and held the next click behind the CDP gateway's
         // input barrier. See NOTES.md "vendored chrome-devtools-mcp への変更".
         const controller = new AbortController();
-        return locator.wait({ signal: controller.signal }).finally(() => controller.abort());
+        // PARA-PATCH (Para Code): the aria/ locators read the accessibility tree; stop tracking it afterwards, as in TextSnapshot.create.
+        return paraCodeWithAccessibilityTree(page, () => locator.wait({ signal: controller.signal }).finally(() => controller.abort()), { lateQueries: true });
     }
     /**
      * We need to ignore favicon request as they make our test flaky

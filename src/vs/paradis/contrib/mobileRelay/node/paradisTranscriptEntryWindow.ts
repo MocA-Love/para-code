@@ -20,7 +20,12 @@ interface ILine {
 	/** 行末の改行のバイト位置。 */
 	readonly newline: number;
 	readonly entry: Record<string, unknown> | undefined;
+	/** 覚えている量（予算の勘定用）。 */
+	readonly cost: number;
 }
+
+/** 解いた行を、覚えておく形に変える（要らない本文を落とす）。返す `cost` は覚えている量。 */
+export type ParadisTranscriptEntryConvert = (entry: Record<string, unknown>) => { readonly entry: Record<string, unknown>; readonly cost: number };
 
 interface IWindowState {
 	readonly dev: number;
@@ -59,6 +64,7 @@ export class ParadisTranscriptEntryWindows {
 		private readonly headBytes: number,
 		private readonly tailBytes: number,
 		private readonly budgetBytes: number,
+		private readonly convert?: ParadisTranscriptEntryConvert,
 	) { }
 
 	/** `path` を開いた `file`（呼び出し側が許可を確かめたもの）から、窓の中の解いた行を返す。 */
@@ -87,7 +93,7 @@ export class ParadisTranscriptEntryWindows {
 					state.midLine = false;
 				} else if (newline > lineStart) {
 					state.lines.push(this.line(body, lineStart, newline, start));
-					state.bytes += newline - lineStart;
+					state.bytes += state.lines[state.lines.length - 1].cost;
 				}
 				lineStart = newline + 1;
 			}
@@ -111,7 +117,9 @@ export class ParadisTranscriptEntryWindows {
 	}
 
 	private line(body: Buffer, from: number, to: number, offset: number): ILine {
-		return { start: offset + from, newline: offset + to, entry: paradisParseTranscriptEntry(body.toString('utf8', from, to)) };
+		const entry = paradisParseTranscriptEntry(body.toString('utf8', from, to));
+		const converted = entry !== undefined ? this.convert?.(entry) : undefined;
+		return { start: offset + from, newline: offset + to, entry: converted?.entry ?? entry, cost: converted?.cost ?? to - from };
 	}
 
 	/** 前に読んだのと同じファイルか（先頭の指紋が同じで、読んだ位置の直前が改行のまま）。 */
@@ -175,7 +183,7 @@ export class ParadisTranscriptEntryWindows {
 		const kept = state.lines.filter(line => line.start > tailStart);
 		if (kept.length !== state.lines.length) {
 			state.lines = kept;
-			state.bytes = kept.reduce((sum, line) => sum + line.newline - line.start, 0);
+			state.bytes = kept.reduce((sum, line) => sum + line.cost, 0);
 		}
 		state.head.forEach(push);
 		state.lines.forEach(push);
@@ -186,7 +194,7 @@ export class ParadisTranscriptEntryWindows {
 	private remember(path: string, state: IWindowState): void {
 		// 同じファイルを並んで読んだ分を数え直さない
 		this.forget(path);
-		state.cost = state.bytes + (state.head?.reduce((sum, line) => sum + line.newline - line.start, 0) ?? 0);
+		state.cost = state.bytes + (state.head?.reduce((sum, line) => sum + line.cost, 0) ?? 0);
 		if (state.cost > this.budgetBytes) {
 			return;
 		}
