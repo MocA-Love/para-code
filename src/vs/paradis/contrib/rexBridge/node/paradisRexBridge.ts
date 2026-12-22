@@ -33,7 +33,7 @@ import { paradisSendAgentMessageToTui } from '../../mobileRelay/common/paradisAg
 import { PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE, paradisAnswerAgentInteraction, paradisApprovalOptionsFromScreen } from '../../mobileRelay/common/paradisAgentInteractionAnswer.js';
 import { PARADIS_APPROVAL_OPTIONS_WAIT_MS } from '../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import { PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAntigravitySendBlock } from '../../agentChat/common/paradisAgentChatActionSupport.js';
-import { PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt } from '../../agentChat/common/paradisAgentTuiScreen.js';
+import { PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, paradisClaudeResumeScreenPrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsStartupOrGenericConfirm } from '../../agentChat/common/paradisAgentTuiScreen.js';
 import { ParadisRexScreenText } from './paradisRexScreenText.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { type IParadisRexAgentHost, ParadisRexAgentPanes } from './paradisRexAgentPanes.js';
@@ -490,6 +490,11 @@ export class ParadisRexBridge extends Disposable {
 			// 子エージェントの計画の承認が出ている間に貼り付けた文と Enter は捨てられる
 			if (target.kind === 'claude' && paradisScreenShowsClaudeYesNoPlanPrompt(currentScreen.text)) {
 				result('rejected', PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE);
+				return;
+			}
+			// フォルダの信頼の確認など、Enter が選択肢を選ぶ確認が出ている間は打たない（既定の「No, exit」で Claude Code が終わる）
+			if ((target.kind === 'claude' || target.kind === 'codex') && paradisScreenShowsStartupOrGenericConfirm(currentScreen.text, target.kind)) {
+				result('rejected', 'confirm-on-pc', 'Mac のターミナルに確認の画面が出ています。Mac で答えてから送ってください');
 				return;
 			}
 			// Antigravity CLI は、入力欄で待っていると Rex の状態（OSC 7501）で確かめられるときだけ打つ

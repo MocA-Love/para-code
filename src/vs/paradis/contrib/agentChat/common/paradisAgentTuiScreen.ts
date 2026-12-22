@@ -13,6 +13,7 @@
 // キー列そのものは mobileRelay/common/paradisAgentQuestionKeys.ts が組み立てる。ここは「いつ・どう流すか」だけを持つ。
 
 import { StringSHA1 } from '../../../../base/common/hash.js';
+import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAgentStartupScreen.js';
 import { runInParadisSpan } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisCodexApprovalFormHeadingAt } from '../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import type { ParadisAgentKind } from './paradisAgentDescriptor.js';
@@ -408,6 +409,29 @@ export const PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES: Readonly<Record<ParadisC
  * 見出しと選択肢（`body`）がそろうときだけ当たるので、ほかの確認とは取り違えない。
  */
 const GENERIC_CONFIRM_FOOTER = /toconfirm\u00b7.{1,20}tocancel/;
+
+/**
+ * 最下部（末尾の 2 行。狭いペインでは折り返す）に、Claude Code の汎用の確認の操作説明が出ているか。
+ *
+ * 見出しと選択肢を知らない確認でも、出ている間の Enter は選択肢を選ぶ。フォルダの信頼の確認は 2.1.353 で見出しが変わり、
+ * 判定から外れて文と Enter が送られ、「No, exit」が選ばれて Claude Code が終わっていた。文言が次に変わっても送らない側へ倒す。
+ */
+function showsGenericConfirm(screen: string): boolean {
+	return GENERIC_CONFIRM_FOOTER.test(compact(screenLines(screen).slice(-2).join('')));
+}
+
+/**
+ * 文と Enter を送ってはいけない画面か（送る前の判定）。利用者の回答を待つ画面（{@link paradisScreenShowsAgentPrompt}）に、
+ * フォルダを信頼するかの確認と中身の分からない確認を足したもの。許可待ちが終わったかなど、送る以外の判定には使わない。
+ */
+export function paradisScreenHoldsMessage(screen: string, agent?: ParadisAgentKind): boolean {
+	return paradisScreenShowsAgentPrompt(screen, agent) || paradisScreenShowsStartupOrGenericConfirm(screen, agent);
+}
+
+/** フォルダを信頼するかの確認か、Codex と分かっているとき以外は中身の分からない確認（{@link showsGenericConfirm}）が出ているか。 */
+export function paradisScreenShowsStartupOrGenericConfirm(screen: string, agent?: ParadisAgentKind): boolean {
+	return paradisAgentStartupScreenState(screen) === 'trust_dialog' || (agent !== 'codex' && showsGenericConfirm(screen));
+}
 
 const CLAUDE_RESUME_SCREEN_PROMPTS: readonly { readonly kind: ParadisClaudeResumeScreenPrompt; readonly footer: RegExp; readonly body: readonly RegExp[] }[] = [
 	{ kind: 'resume', footer: /toconfirm\u00b7.{1,20}to(?:resume|dismiss)/, body: [/resumethisconversation\?/] },
