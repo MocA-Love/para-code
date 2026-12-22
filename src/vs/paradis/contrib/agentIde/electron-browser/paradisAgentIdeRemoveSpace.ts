@@ -12,7 +12,6 @@
 // 確認なしで消してよいかの判断（作った人・画面に出ていないか・利用者のターミナルが無いか）は呼び出し側
 // （paradisAgentIdeChannel.ts）が行い、ここでは作業ツリーの状態（未コミットの変更・ロック）を読むことと、消すことだけをする。
 
-import { StringSHA1 } from '../../../../base/common/hash.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
@@ -26,6 +25,7 @@ import { IParadisRemoveWorktreeRequest, IParadisRemoveWorktreeResult, IParadisWo
 import { paradisWorktreeRemovalGuard } from '../../workspaceSwitch/common/paradisWorktreeRemoval.js';
 import { paradisWorktreeGitWriteHostResolver } from '../../workspaceSwitch/electron-browser/paradisWorktreeGitChannelClient.js';
 import { paradisNotifyKeptBranch, paradisRecordKeptBranch } from '../../workspaceSwitch/electron-browser/paradisWorktreeBranchCleanup.js';
+import { ParadisAgentSpaceGit, ParadisAgentSpaceStat, paradisAgentSpaceFingerprint, paradisAgentSpaceIgnoredSecrets } from '../common/paradisAgentSpaceFingerprint.js';
 import { paradisReadWorkspaceLifecycleConfig } from '../../workspaceSwitch/electron-browser/paradisWorkspaceLifecycleService.js';
 
 /** 作業ツリーの今の状態。 */
@@ -47,54 +47,45 @@ export type ParadisAgentSpaceRemoval =
 	| { readonly kind: 'ask'; readonly reason: string }
 	| { readonly kind: 'failed'; readonly error: string };
 
-/** 中身の指紋で比べる未追跡のファイルの数の上限（超えると比べきれないので消さずに断る）。 */
-const PARADIS_AGENT_SPACE_FINGERPRINT_MAX_UNTRACKED = 2000;
-
-/**
- * 変更ごと消す前に、捨てる中身の指紋を作る（確かめている間に、同じ件数のまま中身が入れ替わったら消さないため）。
- * HEAD・変更されたファイルのパスと状態・未追跡のファイルの大きさと更新時刻・`git diff HEAD` の内容から作る。
- * 比べきれない（出力が大きすぎる・未追跡のファイルが多すぎる・読めない）ときは Error を返し、呼び出し側は消さずに断る。
- */
-export async function paradisFingerprintAgentSpace(accessor: ServicesAccessor, repository: IParadisWorkspaceRepository, worktreeUri: URI): Promise<string | Error> {
+/** 作業ツリーで git を動かす口と、ファイルの大きさを読む口（指紋・無視されたファイルの数え方は common の純関数）。 */
+function paradisAgentSpaceReaders(accessor: ServicesAccessor, repository: IParadisWorkspaceRepository, worktreeUri: URI): { readonly git: ParadisAgentSpaceGit; readonly stat: ParadisAgentSpaceStat } | Error {
 	const fileService = accessor.get(IFileService);
 	const host = paradisWorktreeGitWriteHostResolver(accessor)(repository.uri);
 	if (!host) {
 		return new Error(`The repository "${repository.name}" is not on a machine this Para Code window is connected to.`);
 	}
 	const worktreePath = host.path(worktreeUri);
-	const run = async (args: string[]): Promise<string | Error> => {
-		try {
-			const result = await host.channel.call<IParadisWorktreeGitCommandResult>('runGit', [worktreePath, args]);
-			// 出力が上限を超えると git は止められて 0 以外で終わる（切れた出力では比べない）
-			return result.code === 0 ? result.stdout : new Error(result.stderr.trim() || `git exited with ${result.code}`);
-		} catch (error) {
-			return error instanceof Error ? error : new Error(String(error));
-		}
+	return {
+		git: async args => {
+			try {
+				const result = await host.channel.call<IParadisWorktreeGitCommandResult>('runGit', [worktreePath, args]);
+				// 出力が上限を超えると git は止められて 0 以外で終わる（切れた出力では比べない）
+				return result.code === 0 ? result.stdout : new Error(result.stderr.trim() || `git exited with ${result.code}`);
+			} catch (error) {
+				return error instanceof Error ? error : new Error(String(error));
+			}
+		},
+		stat: async path => {
+			try {
+				const info = await fileService.stat(URI.joinPath(worktreeUri, path));
+				return { size: info.size, mtime: info.mtime };
+			} catch {
+				return undefined;
+			}
+		},
 	};
-	const head = await run(['rev-parse', 'HEAD']);
-	const status = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
-	const diff = await run(['diff', 'HEAD', '--binary', '--no-ext-diff', '--no-color']);
-	for (const part of [head, status, diff]) {
-		if (part instanceof Error) {
-			return new Error(`Para Code could not compare the changes of the worktree (${part.message}), so it does not discard them.`);
-		}
-	}
-	const entries = (status as string).split('\0').filter(entry => entry.length > 0);
-	const untracked = entries.filter(entry => entry.startsWith('?? ')).map(entry => entry.slice(3));
-	if (untracked.length > PARADIS_AGENT_SPACE_FINGERPRINT_MAX_UNTRACKED) {
-		return new Error(`The worktree has more than ${PARADIS_AGENT_SPACE_FINGERPRINT_MAX_UNTRACKED} untracked files, too many to compare, so Para Code does not discard them.`);
-	}
-	const sha = new StringSHA1();
-	sha.update(`${head}\0${status}\0${diff}\0`);
-	for (const path of untracked) {
-		try {
-			const stat = await fileService.stat(URI.joinPath(worktreeUri, path));
-			sha.update(`${path}\0${stat.size}\0${stat.mtime}\0`);
-		} catch {
-			sha.update(`${path}\0missing\0`);
-		}
-	}
-	return sha.digest();
+}
+
+/** 変更ごと消す前の、捨てる中身の指紋（{@link paradisAgentSpaceFingerprint}）。 */
+export async function paradisFingerprintAgentSpace(accessor: ServicesAccessor, repository: IParadisWorkspaceRepository, worktreeUri: URI): Promise<string | Error> {
+	const readers = paradisAgentSpaceReaders(accessor, repository, worktreeUri);
+	return readers instanceof Error ? readers : paradisAgentSpaceFingerprint(readers.git, readers.stat);
+}
+
+/** 変更ごと消すと一緒に消える、git が無視している `.env` で始まるファイルの数（{@link paradisAgentSpaceIgnoredSecrets}）。 */
+export async function paradisCountAgentSpaceIgnoredSecrets(accessor: ServicesAccessor, repository: IParadisWorkspaceRepository, worktreeUri: URI): Promise<number | Error> {
+	const readers = paradisAgentSpaceReaders(accessor, repository, worktreeUri);
+	return readers instanceof Error ? readers : paradisAgentSpaceIgnoredSecrets(readers.git);
 }
 
 /** 作業ツリーの状態を読む。リポジトリのあるマシンへ届かないときは Error。 */

@@ -4565,7 +4565,9 @@ export class ParadisAgentBrowserService extends Disposable {
 			const result = await raceTimeout(
 				// 窓の側でも、許可したワークスペースかを照らす（窓を見つけてから送るまでに、同じ窓が別のフォルダを開き直したとき）
 				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name, { kind: client.kind }], cancellation.token),
-				entry.tier === 'read' ? 15_000 : 180_000,
+				// 変更ごとの削除は、Touch ID（150 秒まで）の後に消すのに時間がかかる。消えたのに失敗と伝えないよう長く待つ
+				// （窓は Touch ID の後に取り消しを見て、消し始めた後は取り消さない）
+				entry.tier === 'read' ? 15_000 : parsed.request.op === 'removeSpace' && parsed.request.force === true ? 600_000 : 180_000,
 				() => cancellation.cancel(),
 			);
 			if (!result || result.ok !== true) {

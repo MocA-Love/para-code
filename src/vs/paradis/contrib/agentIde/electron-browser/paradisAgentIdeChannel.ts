@@ -134,7 +134,7 @@ import { PARADIS_AGENT_TRUST_DIALOG_MESSAGE, paradisAgentStartupScreenState } fr
 import { IParadisCloseWhenDoneService } from '../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 import { IParadisProcessSnapshotRestriction, paradisProcessSnapshotToMarkdown } from '../../processSnapshot/common/paradisProcessSnapshot.js';
 import { IParadisProcessSnapshotService } from '../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
-import { paradisFingerprintAgentSpace, paradisInspectAgentSpace, paradisRemoveAgentSpace } from './paradisAgentIdeRemoveSpace.js';
+import { paradisCountAgentSpaceIgnoredSecrets, paradisFingerprintAgentSpace, paradisInspectAgentSpace, paradisRemoveAgentSpace } from './paradisAgentIdeRemoveSpace.js';
 
 /** ワークツリーのスペースのキーの頭（`paradisWorktreeStateKey`）。 */
 const WORKTREE_KEY_PREFIX = 'worktree:';
@@ -1988,8 +1988,17 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			if (before instanceof Error) {
 				return fail(before.message);
 			}
-			// allow-any-unicode-next-line
-			const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdForceRemove', "コミットしていない変更 {2} 件ごと、スペース「{1}」を削除します（{0}）", this._confirmCaller(callerToken, context), paradisAgentIdeConfirmLabel(worktree.name), decision.discards), 'remove the space');
+			// git が無視しているファイル（.env・node_modules など）も一緒に消える。秘密を入れがちな .env で始まるものの数を添える
+			// （中身は読まない）。数えられなければ、消えることだけを書く
+			const secrets = await this.instantiationService.invokeFunction(paradisCountAgentSpaceIgnoredSecrets, repository, worktree.uri);
+			const caller = this._confirmCaller(callerToken, context);
+			const spaceLabel = paradisAgentIdeConfirmLabel(worktree.name);
+			const reason = typeof secrets === 'number' && secrets > 0
+				// allow-any-unicode-next-line
+				? localize('paradis.agentIde.touchIdForceRemoveWithSecrets', "コミットしていない変更 {2} 件と、git が無視しているファイル（.env で始まるもの {3} 件を含む）ごと、スペース「{1}」を削除します（{0}）", caller, spaceLabel, decision.discards, secrets)
+				// allow-any-unicode-next-line
+				: localize('paradis.agentIde.touchIdForceRemove', "コミットしていない変更 {2} 件と、git が無視しているファイルごと、スペース「{1}」を削除します（{0}）", caller, spaceLabel, decision.discards);
+			const refused = await this._confirmClientDelegation(reason, 'remove the space');
 			if (refused !== undefined) {
 				return fail(refused);
 			}
@@ -2005,6 +2014,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				}
 				if (after !== before) {
 					return fail('The uncommitted changes (or HEAD) of the space changed while Para Code was asking for Touch ID, so it did not remove the space. Ask again.');
+				}
+				// 取り消しは消し始める前まで（ここから先は、取り消されても結果が出るまで進める）
+				if (context.cancellation?.isCancellationRequested) {
+					return fail(CLIENT_CANCELLED);
 				}
 			}
 		}

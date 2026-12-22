@@ -49,7 +49,7 @@ import {
 	ParadisAgentIdeResult,
 } from '../../common/paradisAgentIde.js';
 import { ParadisAgentIdeChannel, paradisAgentIdeTerminalId } from '../../electron-browser/paradisAgentIdeChannel.js';
-import { IParadisAgentSpaceInspection, ParadisAgentSpaceRemoval, paradisFingerprintAgentSpace, paradisInspectAgentSpace, paradisRemoveAgentSpace } from '../../electron-browser/paradisAgentIdeRemoveSpace.js';
+import { IParadisAgentSpaceInspection, ParadisAgentSpaceRemoval, paradisCountAgentSpaceIgnoredSecrets, paradisFingerprintAgentSpace, paradisInspectAgentSpace, paradisRemoveAgentSpace } from '../../electron-browser/paradisAgentIdeRemoveSpace.js';
 import { IParadisCloseWhenDoneService } from '../../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 import { IParadisProcessSnapshotRestriction } from '../../../processSnapshot/common/paradisProcessSnapshot.js';
 import { IParadisProcessSnapshotService } from '../../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
@@ -107,7 +107,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { ignoredSecrets?: number | Error; onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -232,6 +232,9 @@ suite('ParadisAgentIdeChannel', () => {
 				invokeFunction: (async (fn: unknown, request: { stateKey?: string; repositoryId?: string; agentId?: string }, ...rest: unknown[]) => {
 					if (fn === paradisFingerprintAgentSpace) {
 						return options.fingerprints?.shift() ?? 'same';
+					}
+					if (fn === paradisCountAgentSpaceIgnoredSecrets) {
+						return options.ignoredSecrets ?? 0;
 					}
 					if (fn === paradisInspectAgentSpace) {
 						options.onInspect?.({ add: (instanceId, space) => add(instanceId, space) });
@@ -529,7 +532,7 @@ suite('ParadisAgentIdeChannel', () => {
 	});
 
 	test('an outside terminal that fails Touch ID for removing a space with changes keeps the space, and a changed count is refused', async () => {
-		const env = setup({ touchId: 'failed', inspection: { changedFiles: 2 } });
+		const env = setup({ touchId: 'failed', inspection: { changedFiles: 2 }, ignoredSecrets: 1 });
 		const call = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp', { kind: 'person' }]);
 		const created = await call({ op: 'createSpace', repository: REPOSITORY.id });
 		const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
@@ -537,7 +540,7 @@ suite('ParadisAgentIdeChannel', () => {
 			created: true,
 			forced: 'The user did not confirm with Touch ID, so Para Code did not remove the space.',
 			silent: 0,
-			touchIdReasons: ['コミットしていない変更 2 件ごと、スペース「child」を削除します（外のターミナル Warp）'],
+			touchIdReasons: ['コミットしていない変更 2 件と、git が無視しているファイル（.env で始まるもの 1 件を含む）ごと、スペース「child」を削除します（外のターミナル Warp）'],
 		});
 	});
 
