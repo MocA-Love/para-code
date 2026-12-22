@@ -6,6 +6,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { IntervalTimer } from '../../../../base/common/async.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -282,8 +283,7 @@ export class ParadisAgentModelSwitchGuard extends Disposable {
 					disposeOwnWatch();
 				}
 			};
-			const poll = setInterval(checkScreen, this.timing.pollMs ?? SCREEN_POLL_MS);
-			store.add(toDisposable(() => clearInterval(poll)));
+			store.add(new IntervalTimer()).cancelAndSet(checkScreen, this.timing.pollMs ?? SCREEN_POLL_MS);
 		}
 
 		if (completion !== undefined) {
