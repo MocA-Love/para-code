@@ -522,12 +522,14 @@ suite('ParadisMobileDiffReviewRequests', () => {
 		const ready = ['\u2500'.repeat(40), '\u276f ', '\u2500'.repeat(40), '  \u23f5\u23f5 auto mode on (shift+tab to cycle)'];
 		// 会話の本文に同じ文言があるだけなら断らない
 		const mentioned = [...unknown, '', ...ready];
+		const trustMentioned = [...trust, '', '\u23fa Trust this folder?', '', ...ready];
 		const shows = (lines: readonly string[]) => [34, 40, 50, 60].map(rows => paradisPromptDeliveryScreenShowsPrompt(at(lines, rows), 'claude'));
-		assert.deepStrictEqual({ trust: shows(trust), unknown: shows(unknown), ready: shows(ready), mentioned: shows(mentioned) }, {
+		assert.deepStrictEqual({ trust: shows(trust), unknown: shows(unknown), ready: shows(ready), mentioned: shows(mentioned), trustMentioned: shows(trustMentioned) }, {
 			trust: [true, true, true, true],
 			unknown: [true, true, true, true],
 			ready: [false, false, false, false],
 			mentioned: [false, false, false, false],
+			trustMentioned: [false, false, false, false],
 		});
 	});
 

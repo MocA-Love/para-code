@@ -174,7 +174,12 @@ export function paradisScreenShowsStartupConfirmation(screen: string): boolean {
 		return true;
 	}
 	// 末尾の空行は数えない（開いたばかりのペインでは確認が画面の上に出て、その下は空行のまま残る）
-	const tail = screen.trimEnd().split('\n').slice(-STARTUP_CONFIRMATION_TAIL_LINES).join('').replace(/[\s\u2500-\u257f]/g, '').toLowerCase();
+	const lines = screen.trimEnd().split('\n').slice(-STARTUP_CONFIRMATION_TAIL_LINES);
+	// 入力欄（罫線のすぐ下の `❯`）が出ていれば、文言は会話の本文に残ったもの。確認は入力欄の代わりに出る
+	if (lines.some((line, index) => index > 0 && /^\s*\u276f(?!\s*\d+[.)])/.test(line) && /^\s*\u2500{8,}\s*$/.test(lines[index - 1]))) {
+		return false;
+	}
+	const tail = lines.join('').replace(/[\s\u2500-\u257f]/g, '').toLowerCase();
 	return /doyoutrustthefilesinthisfolder\?|doyoutrustthecontentsofthisdirectory\?|trustthisfolder\?|pressentertocontinue/.test(tail);
 }
 
