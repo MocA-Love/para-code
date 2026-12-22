@@ -37,7 +37,9 @@ import { IRemoteAgentService } from '../../../../workbench/services/remote/commo
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisCollectLivePaneInstances } from '../../agentBrowser/browser/paradisLivePaneInstances.js';
+import { ParadisPrStatusRefresher } from '../../workspaceSwitch/browser/paradisPrStatusRefresher.js';
 import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
+import { paradisGithubTargetsFingerprint } from '../../workspaceSwitch/browser/paradisWorkspacesPollingLifecycle.js';
 import { IParadisTerminalIdentityService } from '../browser/paradisTerminalIdentityService.js';
 import { IParadisSpaceNotesService } from '../../workspaceSwitch/common/paradisSpaceNotes.js';
 import { paradisResolveHostPath } from '../../../common/paradisHostPath.js';
@@ -1176,7 +1178,17 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 	// PC版 Workspaces ビューと同じ間隔。gh の GitHub API 呼び出しを伴うため、
 	// モバイルが1台もオンラインでない間はポーリングを止める。
 	private static readonly PR_STATUS_POLL_INTERVAL_MS = 300_000;
-	private readonly prStatusCache = new Map<string, IParadisPrStatus>();
+	/** ワークスペースid → PR の状態。 */
+	private prStatusCache: ReadonlyMap<string, IParadisPrStatus> = new Map();
+	/** PR を問い合わせるスペースの fsPath → ワークスペースid（stateスナップショットの workspaces[].id と同じキー体系）。 */
+	private prStatusWsIds: ReadonlyMap<string, string> = new Map();
+	private readonly prStatusRefresher = this._register(new ParadisPrStatusRefresher(
+		// 全件を渡すが、gh が走るのは期限切れ・ブランチが変わったものだけ（ウィンドウの一覧と git チャネルで使い回す）
+		(uris, activeUris) => this.getPrStatuses(uris, activeUris),
+		statuses => this.applyPrStatuses(statuses),
+	));
+	/** 最後に PR を尋ねたときの対象の指紋（paradisGithubTargetsFingerprint）。 */
+	private prStatusTargetsAsked: string | undefined;
 	/**
 	 * スマホが最後に名指ししたスペース（scm・ファイル・ターミナルの要求の ws）。スマホで開いているスペースとして、
 	 * PC で開いているスペースと同じく PR を5分ごとに取り直させる（ほかは15分）。
@@ -1186,11 +1198,29 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 	private prStatusesInFlight = false;
 	private readonly prStatusScheduler = this._register(new RunOnceScheduler(() => { this.refreshPrStatuses().catch(() => { /* refreshPrStatuses内で処理済み */ }); }, ParadisMobileWorkspaceProvider.PR_STATUS_POLL_INTERVAL_MS));
 
-	/** リポジトリ/worktree 構成が変わった直後の前倒し取得（オンライン時のみ）。 */
+	/** 全件の取得の間に対象が変わった。終わったらすぐ取り直す。 */
+	private prStatusRefreshPending = false;
+
+	/**
+	 * PR を尋ねる対象（スペース・ブランチ・PC とスマホで開いているスペース）が変わっていたら、すぐ取り直す（オンライン時のみ）。
+	 * 一覧の通知は中身が変わらなくても来るので、最後に尋ねたときと同じなら何もしない（5分ごとの取り直しは続く）。
+	 */
 	private kickPrStatusRefresh(): void {
-		if (this.mobileOnline) {
-			this.prStatusScheduler.schedule(0);
+		if (!this.mobileOnline) {
+			return;
 		}
+		const targets = this.prStatusTargets();
+		if (targets.fingerprint === this.prStatusTargetsAsked) {
+			return;
+		}
+		if (this.prStatusesInFlight) {
+			// 続いている全件の取得を待たずに、開いているスペースの分だけ先に取る
+			this.prStatusRefreshPending = true;
+			this.prStatusWsIds = targets.wsIds;
+			this.prStatusRefresher.refreshActive(targets.activeUris).catch(err => this.logService.trace('[paradisMobileRelay] refreshPrStatuses failed', String(err)));
+			return;
+		}
+		this.prStatusScheduler.schedule(0);
 	}
 
 	/** contribution が relay の接続状態（オンラインのモバイル台数 > 0）を反映する。 */
@@ -1222,64 +1252,19 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 			this.prStatusScheduler.schedule();
 			return;
 		}
-		// fsPath → ワークスペースid（stateスナップショットの workspaces[].id と同じキー体系）。
-		// キーは呼び出し先 (paradis.workspaceSwitch.getPrStatuses コマンド) が結果を返す際の
-		// キーと揃える必要があり、そちらは常に resource.fsPath (URI.revive 後、呼び出し元
-		// =このウィンドウの OS でのパス表記) を使う。SSH 接続先のリポジトリでも scheme を
-		// vscode-remote のまま渡す — git を動かすマシンの解決はコマンド側 (paradisWorktreeGitHostResolver)
-		// に任せる。
-		const pathToWsId = new Map<string, string>();
-		const uris: URI[] = [];
-		const activeWs = new Set([this.workspaceSwitchService.activeStateKey, this.mobileOpenedWs]);
-		const activeUris: URI[] = [];
-		for (const repo of this.workspaceSwitchService.repositories) {
-			if (!this.isReachableWorkspaceUri(repo.uri)) {
-				continue;
-			}
-			pathToWsId.set(repo.uri.fsPath, repo.id);
-			uris.push(repo.uri);
-			if (activeWs.has(repo.id)) {
-				activeUris.push(repo.uri);
-			}
-			for (const worktree of this.worktreeService.getWorktrees(repo.id)) {
-				if (!worktree.missing && this.isReachableWorkspaceUri(worktree.uri)) {
-					pathToWsId.set(worktree.uri.fsPath, paradisWorktreeStateKey(worktree.uri));
-					uris.push(worktree.uri);
-					if (activeWs.has(paradisWorktreeStateKey(worktree.uri))) {
-						activeUris.push(worktree.uri);
-					}
-				}
-			}
-		}
-		if (uris.length === 0) {
+		const targets = this.prStatusTargets();
+		this.prStatusTargetsAsked = targets.fingerprint;
+		this.prStatusWsIds = targets.wsIds;
+		if (targets.uris.length === 0) {
 			this.prStatusScheduler.schedule();
 			return;
 		}
 		this.prStatusesInFlight = true;
+		this.prStatusRefreshPending = false;
 		try {
-			// 全件を渡すが、gh が走るのは期限切れ・ブランチが変わったものだけ（ウィンドウの一覧と git チャネルで使い回す）
-			const result = await this.getPrStatuses(uris, activeUris);
-			if (result) {
-				const next = new Map<string, IParadisPrStatus>();
-				for (const [path, status] of Object.entries(result)) {
-					const wsId = pathToWsId.get(path);
-					if (wsId !== undefined) {
-						next.set(wsId, status);
-					}
-				}
-				const changed = next.size !== this.prStatusCache.size
-					|| [...next].some(([wsId, status]) => {
-						const prev = this.prStatusCache.get(wsId);
-						return !prev || prev.number !== status.number || prev.state !== status.state || prev.url !== status.url;
-					});
-				if (changed) {
-					this.prStatusCache.clear();
-					for (const [wsId, status] of next) {
-						this.prStatusCache.set(wsId, status);
-					}
-					this.pushStateSoon();
-				}
-			}
+			await this.prStatusRefresher.refresh(targets.uris, targets.activeUris);
+			// 状態が同じでも、消えたスペースや付け直された id を反映する
+			this.applyPrStatuses(this.prStatusRefresher.current);
 		} catch (err) {
 			// gh 未認証・コマンド未登録等は PR ピルを出さないだけで安全に縮退する
 			this.logService.trace('[paradisMobileRelay] refreshPrStatuses failed', String(err));
@@ -1288,8 +1273,61 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 			// 取得中にモバイルが全切断された場合はここで止める（setMobileOnlineのcancelは
 			// スケジューラにしか効かないため、実行中だった1回分の再スケジュールを防ぐ）
 			if (this.mobileOnline) {
-				this.prStatusScheduler.schedule();
+				this.prStatusScheduler.schedule(this.prStatusRefreshPending ? 0 : undefined);
 			}
+		}
+	}
+
+	/** PR を尋ねるスペースと、そのうち開いているもの（PC・スマホ）。 */
+	private prStatusTargets(): { readonly uris: URI[]; readonly activeUris: URI[]; readonly wsIds: ReadonlyMap<string, string>; readonly fingerprint: string } {
+		// キーは呼び出し先 (paradis.workspaceSwitch.getPrStatuses コマンド) が結果を返す際の
+		// キーと揃える必要があり、そちらは常に resource.fsPath (URI.revive 後、呼び出し元
+		// =このウィンドウの OS でのパス表記) を使う。SSH 接続先のリポジトリでも scheme を
+		// vscode-remote のまま渡す — git を動かすマシンの解決はコマンド側 (paradisWorktreeGitHostResolver)
+		// に任せる。
+		const wsIds = new Map<string, string>();
+		const uris: URI[] = [];
+		const branches: { readonly uri: string; readonly branch: string | undefined }[] = [];
+		const activeWs = new Set([this.workspaceSwitchService.activeStateKey, this.mobileOpenedWs]);
+		const activeUris: URI[] = [];
+		const add = (uri: URI, wsId: string, branch: string | undefined) => {
+			wsIds.set(uri.fsPath, wsId);
+			uris.push(uri);
+			branches.push({ uri: uri.toString(), branch });
+			if (activeWs.has(wsId)) {
+				activeUris.push(uri);
+			}
+		};
+		for (const repo of this.workspaceSwitchService.repositories) {
+			if (!this.isReachableWorkspaceUri(repo.uri)) {
+				continue;
+			}
+			add(repo.uri, repo.id, this.worktreeService.getRepositoryBranch(repo.id));
+			for (const worktree of this.worktreeService.getWorktrees(repo.id)) {
+				if (!worktree.missing && this.isReachableWorkspaceUri(worktree.uri)) {
+					add(worktree.uri, paradisWorktreeStateKey(worktree.uri), worktree.branch);
+				}
+			}
+		}
+		return { uris, activeUris, wsIds, fingerprint: paradisGithubTargetsFingerprint(branches, activeUris.map(uri => uri.toString()).sort().join('\n')) };
+	}
+
+	private applyPrStatuses(statuses: ReadonlyMap<string, IParadisPrStatus>): void {
+		const next = new Map<string, IParadisPrStatus>();
+		for (const [path, status] of statuses) {
+			const wsId = this.prStatusWsIds.get(path);
+			if (wsId !== undefined) {
+				next.set(wsId, status);
+			}
+		}
+		const changed = next.size !== this.prStatusCache.size
+			|| [...next].some(([wsId, status]) => {
+				const prev = this.prStatusCache.get(wsId);
+				return !prev || prev.number !== status.number || prev.state !== status.state || prev.url !== status.url;
+			});
+		if (changed) {
+			this.prStatusCache = next;
+			this.pushStateSoon();
 		}
 	}
 

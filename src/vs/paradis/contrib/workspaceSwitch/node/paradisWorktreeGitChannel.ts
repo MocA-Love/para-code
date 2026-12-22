@@ -35,6 +35,7 @@ import { paradisCodexConfigHomes } from '../../agentBrowser/node/paradisAgentHom
 import { reportParadisShellEnvDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { IParadisGithubCallResource, paradisGithubCallSiteFromArgs, paradisGithubResourceFromArgs, paradisIsGithubNoPullRequestMessage, paradisIsGithubRateLimitMessage, paradisRecordGithubCall, paradisRedactHomePath } from '../../githubMetrics/common/paradisGithubMetrics.js';
 import { paradisGithubRateLimitPause, ParadisGithubRateLimitPause } from '../../githubMetrics/common/paradisGithubRateLimitPause.js';
+import { ParadisGithubLookupQueue } from './paradisGithubLookupQueue.js';
 import { PARADIS_GITHUB_ACTIVE_SPACE_MAX_AGE_MS, PARADIS_GITHUB_CLOSED_ISSUE_MAX_AGE_MS, paradisCoerceGithubStatusMaxAge, ParadisGithubLookupCache } from '../common/paradisGithubLookupCache.js';
 import { IParadisAddWorktreeRequest, IParadisDiffStat, IParadisGitBranches, paradisSanitizeBranchName, ParadisDiffStatFailure, IParadisPrStatus, IParadisRemoveWorktreeRequest, IParadisRemoveWorktreeResult, IParadisForceDeleteBranchesRequest, IParadisForceDeleteBranchesResult, IParadisRunLifecycleScriptRequest, IParadisWorktreeGitCommandResult, IParadisWorktreeLockInfo, IParadisWorktreeLockQuery, paradisFindWorktreeLock, paradisParseGhPrStatus, paradisParseWorktreeListPorcelain, paradisWorktreeListOverlaps, PARADIS_WORKTREE_GIT_CHANNEL } from '../common/paradisWorktreeCreate.js';
 import { IParadisGithubReferenceInfo, IParadisIssueStatus, IParadisIssueStatusesResult, PARADIS_GITHUB_REFERENCE_QUERY, ParadisGithubReferenceLookup, paradisClassifyGithubReferenceFailure, paradisGithubReferenceKey, paradisParseGhIssueStatus, paradisParseGithubReferenceResponse, paradisParseGithubReferenceUrl, paradisParseGithubRemoteRepository, paradisParseIssueUrl } from '../../../common/paradisIssueDetection.js';
@@ -115,6 +116,15 @@ const PARADIS_ISSUE_STATUS_LOOKUPS_PER_CALL = 8;
  * 題名の変更は次に貼ったときに拾えれば足りる。
  */
 const PARADIS_GITHUB_REFERENCE_MAX_AGE_MS = 60_000;
+
+/** gh の 1 回の時間切れ（既定）。過ぎたら SIGKILL で止める。 */
+const PARADIS_GH_TIMEOUT_MS = 15_000;
+
+/**
+ * 見ていないスペースの PR を同時に問い合わせる数。64 本の `gh pr view` の測定（2026-12-23、2 回）で、一度に全部だと呼ぶ側が
+ * 1.4〜2.4 秒止まり、8 本なら 0.1 秒以内で全体は 4.5〜6.4 秒だった。12 本にすると、止まる時間が 0.2〜0.4 秒に延びた。
+ */
+const PARADIS_GH_BACKGROUND_CONCURRENCY = 8;
 
 /** PR の状態を使い回すキー（作業ツリーのパスと今のブランチ）。 */
 function paradisPrStatusCacheKey(worktreePath: string, branch: string): string {
@@ -254,6 +264,8 @@ export class ParadisWorktreeGitService {
 	private readonly cachedShellEnv: ParadisCachedShellEnv;
 	/** worktree のパスと今のブランチ → PR の状態（PR が無いことも undefined として持つ）。 */
 	private readonly prStatusCache: ParadisGithubLookupCache<IParadisPrStatus | undefined>;
+	/** 見ていないスペースの PR の問い合わせの列。枠は時間切れの少し後に必ず空ける。 */
+	private readonly prStatusQueue = new ParadisGithubLookupQueue(PARADIS_GH_BACKGROUND_CONCURRENCY, PARADIS_GH_TIMEOUT_MS + 5_000);
 	/** `owner/repo#number`（小文字）→ Issue の状態。 */
 	private readonly issueStatusCache: ParadisGithubLookupCache<IParadisIssueStatus | undefined>;
 	/** 実行名前空間と `owner/repo#number`（小文字）→ 指示に貼った Issue・PR。一覧のチップ用の上の 2 つとは別に持つ（形も寿命も違う）。 */
@@ -699,7 +711,7 @@ export class ParadisWorktreeGitService {
 		return new Promise<string>((resolve, reject) => {
 			// gh はネットワーク I/O のためタイムアウト必須。無いとプロキシ環境等でハングしたとき
 			// 呼び出し側 (Workspaces ビュー) の in-flight ガードが永久に解除されなくなる
-			this.execFile(invocation.file, invocation.args, { cwd: invocation.cwd, encoding: 'utf8', timeout: options?.timeout ?? 15_000, killSignal: 'SIGKILL', windowsHide: true, env: invocation.env, ...(options?.maxBuffer !== undefined ? { maxBuffer: options.maxBuffer } : {}) }, (err, stdout, stderr) => {
+			this.execFile(invocation.file, invocation.args, { cwd: invocation.cwd, encoding: 'utf8', timeout: options?.timeout ?? PARADIS_GH_TIMEOUT_MS, killSignal: 'SIGKILL', windowsHide: true, env: invocation.env, ...(options?.maxBuffer !== undefined ? { maxBuffer: options.maxBuffer } : {}) }, (err, stdout, stderr) => {
 				if (err) {
 					// 「gh が入っていない」の現れ方は実行経路で違う。ローカルは spawn の ENOENT、
 					// WSL へ振り分けた場合は（起動するのが必ず存在する wsl.exe なので）挟んだ
@@ -786,7 +798,19 @@ export class ParadisWorktreeGitService {
 			// 枠を使い切っている間は gh を呼ばず、最後に取れた状態を出し続ける（チップを消さない）
 			return this.prStatusCache.getLast(key)?.value;
 		}
-		return this.prStatusCache.dedupe(key, async () => {
+		// 5分ごとに取り直すスペース（PC・スマホで開いている、または利用者の操作で尋ねた）は、列に入れずにすぐ問い合わせる
+		const urgent = maxAgeMs <= PARADIS_GITHUB_ACTIVE_SPACE_MAX_AGE_MS;
+		if (urgent) {
+			this.prStatusQueue.promote(key);
+		}
+		return this.prStatusCache.dedupe(key, () => this.prStatusQueue.run(key, urgent, async () => {
+			// 列で待っている間に、枠を使い切った・gh が無いと分かったら呼ばない
+			if (this.isGithubPaused(worktreePath, 'graphql')) {
+				return this.prStatusCache.getLast(key)?.value;
+			}
+			if (this.isGhUnavailable(worktreePath)) {
+				return undefined;
+			}
 			try {
 				const stdout = await this.execGh(['pr', 'view', '--json', 'number,title,url,state,isDraft,headRefName'], worktreePath);
 				const status = paradisParseGhPrStatus(stdout, branch);
@@ -803,7 +827,7 @@ export class ParadisWorktreeGitService {
 				this.logService.trace(`[ParadisWorktreeGit] gh pr view failed for ${worktreePath}: ${message}`);
 				return paradisIsGithubRateLimitMessage(message) ? this.prStatusCache.getLast(key)?.value : undefined;
 			}
-		});
+		}));
 	}
 
 	/**
