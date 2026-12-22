@@ -19,7 +19,7 @@ import { useTerminalDrafts } from '../session/terminalDrafts.js';
 import { TerminalInputBar } from '../session/terminalInputBar.js';
 import { liveInputEnabled, useTerminalLiveInputChoices } from '../session/terminalLiveInputChoice.js';
 import { rexCanSend, type RexPaneState } from './rex.js';
-import { rexFitsToPhone, rexFitYieldCopy, rexFitYieldOf } from './rexFit.js';
+import { rexFitNoticeCopy, rexFitNoticeOf, rexFitsToPhone } from './rexFit.js';
 import { forgetRexFit, requestRexFit, resyncRexPane, retakeRexFit, sendRexInput, subscribeRexPane, useRexStore } from './rexStore.js';
 import { rexPaneKey, type RexInput, type RexInputResult, type RexPaneRef } from './rexStream.js';
 
@@ -30,7 +30,8 @@ import { rexPaneKey, type RexInput, type RexInputResult, type RexPaneRef } from 
  * そのまま使い、違うところだけを変える:
  *  - 既定では寸法を申告しない（Mac 側のペインの大きさを変えない）。表示は追従モード（Mac 側の桁数に合わせて文字を縮める）。
  *    PC の設定「スマホの大きさに合わせる」がオンなら、文字サイズの設定のまま入る桁・行を PC へ頼み、ペインをこの端末の
- *    大きさにする（`rexFit.ts`）。Mac の Rex などに取られたら縮めて表示に戻し、上に「Mac 側で操作中」を出す
+ *    大きさにする（`rexFit.ts`）。Mac の Rex などに取られたら縮めて表示に戻し、上に「Mac 側で操作中」を出す。
+ *    合わせられなかったときも、上に理由と「スマホに合わせる」を出す
  *  - 「端末の幅」のキーを出さない。画像の添付も出さない（置き先のスペースが無い）
  *  - 入力は積み置かない。切断中は送らず、入力欄の文字は残し、つながっても自動では送らない
  *  - 切断・つなぎ直しの間は最後の画面を薄くして残し、上に案内を重ねる（表示は外さない）
@@ -60,7 +61,7 @@ export function RexTerminal({ paneRef, state, fitAllowed, draftKey, keyboardVisi
 
 	// スマホの大きさに合わせる（譲った・合わせられないときは縮めて表示する）
 	const fitStatus = useRexStore(s => s.fits[rexPaneKey(paneRef)]);
-	const fitYield = rexFitYieldOf(fitStatus);
+	const fitNotice = rexFitNoticeOf(fitStatus);
 	const fitsToPhone = rexFitsToPhone({ pcSupportsFit: fitAllowed, listFit: fitAllowed, paneState: state, status: fitStatus });
 	const fontSize = useAppStore(s => s.terminalPrefs.fontSize);
 	// 合わせてよくなくなった（設定がオフ・見るだけ）ら、PC に元の大きさへ戻してもらう
@@ -163,12 +164,12 @@ export function RexTerminal({ paneRef, state, fitAllowed, draftKey, keyboardVisi
 
 	return (
 		<View style={styles.root}>
-			{fitYield !== undefined && fitAllowed ? (
+			{fitNotice !== undefined && fitAllowed ? (
 				<View style={styles.yieldBar} accessibilityRole="summary">
 					<Icon icon={Monitor} size={iconSize.sm} color={colors.textMuted} />
 					<View style={styles.yieldText}>
-						<Text style={styles.yieldTitle} numberOfLines={1}>{rexFitYieldCopy(fitYield).title}</Text>
-						<Text style={styles.yieldBody} numberOfLines={2}>{rexFitYieldCopy(fitYield).body}</Text>
+						<Text style={styles.yieldTitle} numberOfLines={1}>{rexFitNoticeCopy(fitNotice).title}</Text>
+						<Text style={styles.yieldBody} numberOfLines={2}>{rexFitNoticeCopy(fitNotice).body}</Text>
 					</View>
 					<Button size="sm" variant="secondary" label="スマホに合わせる" disabled={!canSend} onPress={() => { haptic('move'); retakeRexFit(paneRef); }} />
 				</View>

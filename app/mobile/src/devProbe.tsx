@@ -60,7 +60,7 @@ export function DevProbe() {
 			terminalDemo: installTerminalDemo,
 			// ファイルの一覧・メモ・差分の見本（`demo()` の後に呼ぶ。fs / scm の要求を見本に差し替える）。
 			filesDemo: installFilesDemo,
-			// Rex のペインの画面の状態（`demo()` の後。'live' | 'view' | 'down' | 'retry' | 'closed' | 'off' | 'deny' | 'noserver' | 'oldrex' | 'oldpc'。rexDemo.ts）。
+			// Rex のペインの画面の状態（`demo()` の後。'live' | 'view' | 'down' | 'retry' | 'closed' | 'off' | 'deny' | 'noserver' | 'oldrex' | 'oldpc' | 'fit' | 'fitmac' | 'fitfailed'。rexDemo.ts）。
 			rexDemo,
 			setWidth: setDevWidthOverride,
 			shortcut: (id: string) => dispatchShortcut(id, router),

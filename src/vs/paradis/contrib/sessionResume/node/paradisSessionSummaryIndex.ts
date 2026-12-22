@@ -11,6 +11,13 @@ import type { Stats } from 'fs';
 /** 覚える記録の数の上限（1 件は題・最初の依頼・モデルだけで、多くて 2KB ほど）。 */
 const MAX_ENTRIES = 5_000;
 
+export type ParadisSessionFileStat = Pick<Stats, 'dev' | 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'>;
+
+/** ファイルの印。これが同じなら、中身は前に読んだときのまま。 */
+export function paradisSessionFileStamp(stat: ParadisSessionFileStat): string {
+	return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
 /**
  * 記録のファイルから読み取った要約（題・最初の依頼・モデルなど）の索引。ファイルの印（場所・dev・ino・大きさ・更新時刻）が
  * 前に読んだときのままなら、開かずに前の要約を返す。
@@ -23,8 +30,8 @@ export class ParadisSessionSummaryIndex<T> {
 	constructor(private readonly maxEntries = MAX_ENTRIES) { }
 
 	/** `read` が失敗したら覚えずに投げる（次に読み直す）。 */
-	async get(path: string, stat: Pick<Stats, 'dev' | 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'>, read: () => Promise<T>): Promise<T> {
-		const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+	async get(path: string, stat: ParadisSessionFileStat, read: () => Promise<T>): Promise<T> {
+		const stamp = paradisSessionFileStamp(stat);
 		const known = this.entries.get(path);
 		if (known?.stamp === stamp) {
 			// 使った順に並べ直す（上限を超えたら、長く使っていないものから消す）

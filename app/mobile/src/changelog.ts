@@ -40,6 +40,18 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.47',
+		date: '2026-12-23',
+		items: [
+			{
+				icon: 'phone-portrait-outline',
+				title: 'Rex のターミナルをスマホの大きさにできなかったとき、理由と「スマホに合わせる」を出すようにしました',
+				body: '今までは何も出ないまま、小さい文字で表示していました。Mac の返事が無いときは、もう一度頼み直します。',
+				tone: 'green',
+			},
+		],
+	},
+	{
 		version: '0.12.46',
 		date: '2026-12-22',
 		items: [

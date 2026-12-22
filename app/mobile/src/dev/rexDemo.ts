@@ -2,9 +2,9 @@
 
 import { useAppStore } from '../appState.js';
 import type { RexState } from '../features/rex/rex.js';
-import { receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexRefresher, setRexTransport } from '../features/rex/rexStore.js';
+import { receiveRexFit, receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexFitter, setRexRefresher, setRexTransport } from '../features/rex/rexStore.js';
 import type { RexPaneRef } from '../features/rex/rexStream.js';
-import { REX_CAPABILITY, startRexWire } from '../features/rex/rexWire.js';
+import { REX_CAPABILITY, REX_FIT_CAPABILITY, startRexWire } from '../features/rex/rexWire.js';
 
 /**
  * 開発ビルド専用: PC とつながっていないシミュレータで、Rex 連携の一覧とペインの画面を見る見本。
@@ -12,11 +12,13 @@ import { REX_CAPABILITY, startRexWire } from '../features/rex/rexWire.js';
  * `demo()`（`demoData.ts`）の中で呼ばれる。ペインの画面の状態は `globalThis.__paraDev.rexDemo(mode)` で切り替える:
  *  - `live`（既定）・`view`（見るだけ）・`down`（切断）・`retry`（つなぎ直し中）・`closed`（開いているペインを閉じる）
  *  - `off`（連携がオフ）・`deny`（この端末は未許可）・`noserver`（Rex が動いていない）・`oldrex`（Rex が古い）・`oldpc`（PC が古い）
+ *  - `fit`（スマホの大きさに合わせる）・`fitmac`（合わせた後に Mac へ譲った）・`fitfailed`（合わせられなかった）。
+ *    `fitmac`・`fitfailed` の「スマホに合わせる」を押すと `fit` と同じ表示になる
  *
  * 一覧の名前はすべて見本（Rex の実データは写さない）。`__DEV__` でなければ何もしない。
  */
 
-export type RexDemoMode = 'live' | 'view' | 'down' | 'retry' | 'closed' | 'off' | 'deny' | 'noserver' | 'oldrex' | 'oldpc';
+export type RexDemoMode = 'live' | 'view' | 'down' | 'retry' | 'closed' | 'off' | 'deny' | 'noserver' | 'oldrex' | 'oldpc' | 'fit' | 'fitmac' | 'fitfailed';
 
 const ESC = '\x1b[';
 
@@ -98,6 +100,18 @@ function screenOf(paneId: string): string {
 }
 
 let mode: RexDemoMode = 'live';
+/** 合わせている大きさ（`fit` のとき）。無ければ Mac の大きさ（64×24）で描く。 */
+let fitted: { readonly cols: number; readonly rows: number } | undefined;
+/** 画面が最後に頼んだ大きさ。 */
+let wantedFit: { readonly cols: number; readonly rows: number } | undefined;
+
+function isFitMode(value: RexDemoMode): boolean {
+	return value === 'fit' || value === 'fitmac' || value === 'fitfailed';
+}
+
+function sendDemoScreen(ref: RexPaneRef, epoch: number): void {
+	receiveRexFrame(ref, { kind: 'snapshot', epoch, seq: 0, data: screenOf(ref.paneId), cols: fitted?.cols ?? 64, rows: fitted?.rows ?? 24 });
+}
 const attached = new Map<string, { ref: RexPaneRef; epoch: number; seq: number }>();
 
 function keyOf(ref: RexPaneRef): string {
@@ -111,6 +125,7 @@ function stateFor(next: RexDemoMode): RexState {
 		case 'deny': return { ...DEMO_STATE, access: 'none' };
 		case 'noserver': return { ...DEMO_STATE, server: 'not-found', hosts: [] };
 		case 'oldrex': return { ...DEMO_STATE, server: 'too-old', version: '0.9.2' };
+		case 'fit': case 'fitmac': case 'fitfailed': return { ...DEMO_STATE, fit: true };
 		default: return DEMO_STATE;
 	}
 }
@@ -120,8 +135,8 @@ function setCapability(on: boolean): void {
 	if (workspace === undefined) {
 		return;
 	}
-	const capabilities = (workspace.capabilities ?? []).filter(item => item !== REX_CAPABILITY);
-	useAppStore.setState({ workspace: { ...workspace, capabilities: on ? [...capabilities, REX_CAPABILITY] : capabilities } });
+	const capabilities = (workspace.capabilities ?? []).filter(item => item !== REX_CAPABILITY && item !== REX_FIT_CAPABILITY);
+	useAppStore.setState({ workspace: { ...workspace, capabilities: on ? [...capabilities, REX_CAPABILITY, REX_FIT_CAPABILITY] : capabilities } });
 }
 
 /** 見本の Rex を入れる（`demo()` から呼ぶ）。 */
@@ -142,14 +157,14 @@ export function installRexDemo(): void {
 			}
 			attached.set(keyOf(ref), { ref, epoch, seq: 0 });
 			if (mode !== 'retry') {
-				setTimeout(() => receiveRexFrame(ref, { kind: 'snapshot', epoch, seq: 0, data: screenOf(ref.paneId), cols: 64, rows: 24 }), 150);
+				setTimeout(() => sendDemoScreen(ref, epoch), 150);
 			}
 			return true;
 		},
 		detach: ref => { attached.delete(keyOf(ref)); },
 		input: async (ref, input) => {
 			const entry = attached.get(keyOf(ref));
-			if (entry === undefined || mode !== 'live') {
+			if (entry === undefined || (mode !== 'live' && !isFitMode(mode))) {
 				return 'failed';
 			}
 			// 入力をそのまま映す（Enter で改行）。見本なので実行はしない
@@ -162,6 +177,20 @@ export function installRexDemo(): void {
 			}
 			return 'sent';
 		},
+	});
+	setRexFitter((ref, grid, takeover, forget) => {
+		if (forget === true || (grid === undefined && !takeover)) {
+			wantedFit = undefined;
+			receiveRexFit(ref, undefined);
+			return;
+		}
+		wantedFit = grid ?? wantedFit;
+		if (wantedFit !== undefined && (mode === 'fit' || takeover)) {
+			mode = 'fit';
+			fitted = wantedFit;
+			receiveRexFit(ref, { holder: 'self', ...fitted });
+			resyncRexPanesOf(pcId);
+		}
 	});
 	setRexRefresher(() => rexDemo('live'));
 	rexDemo('live');
@@ -185,8 +214,15 @@ export function rexDemo(next: RexDemoMode): string {
 		return next;
 	}
 	receiveRexState(pcId, stateFor(next));
-	if (next === 'live' || next === 'view' || next === 'down' || next === 'retry') {
+	fitted = next === 'fit' ? wantedFit : undefined;
+	for (const { ref } of attached.values()) {
+		receiveRexFit(ref, next === 'fit' && fitted !== undefined ? { holder: 'self', ...fitted }
+			: next === 'fitmac' ? { holder: 'mac' }
+				: next === 'fitfailed' ? { holder: 'none', reason: 'failed' }
+					: undefined);
+	}
+	if (next === 'live' || next === 'view' || next === 'down' || next === 'retry' || isFitMode(next)) {
 		resyncRexPanesOf(pcId);
 	}
-	return next;
+	return fitted !== undefined ? `${next} ${fitted.cols}x${fitted.rows}` : next;
 }

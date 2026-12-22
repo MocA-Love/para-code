@@ -1869,7 +1869,7 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.rexFitToPhone', "スマホの大きさに合わせる"),
 		// allow-any-unicode-next-line
-		description: localize('paradis.settings.rexFitToPhoneDesc', "モバイルでペインを開いている間、ペインの桁数と行数をモバイルの画面に合わせます。閉じたら元の大きさに戻します。合わせている間は Mac の Rex も同じ大きさになり、Mac の Rex が取り戻したときは Mac に譲ります。入力を許可した端末だけが合わせます。"),
+		description: localize('paradis.settings.rexFitToPhoneDesc', "モバイルでペインを開いている間、ペインの桁数と行数をモバイルの画面に合わせます。閉じたら元の大きさに戻します。合わせている間は Mac の Rex も同じ大きさになり、Mac で Rex を使い始めたら Mac に譲り、モバイルで入力するかアプリを開き直すと、またモバイルの大きさになります。入力を許可した端末だけが合わせます。モバイルのアプリは 0.12.45 以降が必要です。"),
 		keywords: 'rex resize fit phone size columns rows mobile iphone ipad',
 	},
 	// --- リモート (SSH) ---
