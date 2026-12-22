@@ -491,7 +491,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		const { confirmed } = await this.paradisDialogService.confirm({
 			destructive: dangerouslyBypassPermissions,
 			message: dangerouslyBypassPermissions
-				? localize('paradis.sessionResume.confirmDangerousMany', "権限の確認なしで {0} 件を再開しますか？", bypassable)
+				? localize('paradis.sessionResume.confirmDangerousMany', "権限の確認なしで {0} 件を再開しますか？", count)
 				: localize('paradis.sessionResume.confirmMany', "{0} 件の会話を再開しますか？", count),
 			detail: [
 				dangerouslyBypassPermissions

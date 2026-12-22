@@ -846,10 +846,10 @@ suite('ParadisSessionResumeDialog multiple resume', () => {
 	teardown(() => paradisForgetResumeList());
 
 	/** 今のスペース `here` に 3 件、別のスペース `there` に 2 件・`far` に 1 件。 */
-	async function open(change?: (session: IParadisResumeSession) => IParadisResumeSession) {
+	async function open(change?: (session: IParadisResumeSession) => IParadisResumeSession, extra = 0) {
 		const client = new TestResumeClient();
 		const at = (id: string, space: string, updatedAt: number, agent?: 'codex' | 'opencode') => ({ ...testSession(id, `Title ${id}`, agent), spaceStateKey: space, spaceName: space, currentSpace: space === 'here', updatedAt });
-		let sessions: readonly IParadisResumeSession[] = [at('a', 'here', 9), at('b', 'here', 8, 'codex'), at('c', 'here', 7), at('d', 'there', 6), at('e', 'there', 5), at('f', 'far', 4, 'opencode')].map(session => change?.(session) ?? session);
+		let sessions: readonly IParadisResumeSession[] = [at('a', 'here', 9), at('b', 'here', 8, 'codex'), at('c', 'here', 7), at('d', 'there', 6), at('e', 'there', 5), at('f', 'far', 4, 'opencode'), ...Array.from({ length: extra }, (_, index) => at(`x${index}`, 'here', 3))].map(session => change?.(session) ?? session);
 		client.listResult = async () => sessions;
 		const stubs = createDialogStubs(client);
 		stubs.workspace.activeStateKey = 'here';
@@ -966,9 +966,25 @@ suite('ParadisSessionResumeDialog multiple resume', () => {
 			} finally { fixture.close(); }
 		};
 		assert.deepStrictEqual({ yes: await run(true), no: await run(false) }, {
-			yes: { resumed: [['a', true], ['b', true], ['f', false]], confirms: ['権限の確認なしで 2 件を再開しますか？'], picked: [] },
-			no: { resumed: [], confirms: ['権限の確認なしで 2 件を再開しますか？'], picked: ['a', 'b', 'f'] },
+			yes: { resumed: [['a', true], ['b', true], ['f', false]], confirms: ['権限の確認なしで 3 件を再開しますか？'], picked: [] },
+			no: { resumed: [], confirms: ['権限の確認なしで 3 件を再開しますか？'], picked: ['a', 'b', 'f'] },
 		});
+	});
+
+	test('asks once from 11 sessions on, and starts nothing when it is cancelled', async () => {
+		const run = async (count: number, answer: boolean) => {
+			const fixture = await open(undefined, 8);
+			try {
+				fixture.confirms.answer = answer;
+				fixture.check('a', 'b', 'c', ...Array.from({ length: count - 3 }, (_, index) => `x${index}`));
+				fixture.press('primary');
+				await fixture.settle();
+				return [fixture.confirms.messages, fixture.resumed.length];
+			} finally { fixture.close(); }
+		};
+		assert.deepStrictEqual([await run(10, true), await run(11, true), await run(11, false)], [
+			[[], 10], [['11 件の会話を再開しますか？'], 11], [['11 件の会話を再開しますか？'], 0],
+		]);
 	});
 
 	test('goes on after a failure and keeps only the failed session picked with its reason', async () => {
