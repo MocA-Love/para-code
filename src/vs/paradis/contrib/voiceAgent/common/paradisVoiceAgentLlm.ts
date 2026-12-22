@@ -58,13 +58,13 @@ export interface IParadisVoiceAgentLlmRequestOptions {
 	readonly system?: string;
 	readonly tools?: readonly IParadisVoiceAgentToolDeclaration[];
 	readonly rounds?: readonly IParadisVoiceAgentToolRound[];
-	/** 返事を流しながら受ける（今は Anthropic だけ。ほかの会社では無視する） */
+	/** 返事を流しながら受ける（SSE） */
 	readonly stream?: boolean;
 }
 
 /** その会社の返事を流しながら受けて読めるか。 */
-export function paradisVoiceAgentLlmCanStream(provider: ParadisVoiceAgentLlmProvider): boolean {
-	return provider === 'anthropic';
+export function paradisVoiceAgentLlmCanStream(_provider: ParadisVoiceAgentLlmProvider): boolean {
+	return true;
 }
 
 /** 返事 1 つ分の出力の上限（声で読むので短くてよい）。 */
@@ -124,7 +124,9 @@ export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvid
 				contents.push({ role: 'user', parts: round.results.map(result => ({ functionResponse: { id: result.id, name: result.name, response: result.isError ? { error: result.text } : { output: result.text } } })) });
 			}
 			return {
-				url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent`,
+				url: options.stream
+					? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:streamGenerateContent?alt=sse`
+					: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent`,
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					systemInstruction: { parts: [{ text: system }] },
@@ -152,6 +154,7 @@ export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvid
 					...(tools.length ? { tools: tools.map(tool => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.inputSchema })) } : {}),
 					reasoning: { effort },
 					max_output_tokens: MAX_OUTPUT_TOKENS,
+					...(options.stream ? { stream: true } : {}),
 				}),
 			};
 		}

@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { ParadisAnthropicStreamAccumulator, paradisEstimateTokens, ParadisSseReader, ParadisVoiceAgentSpeechGate } from '../../common/paradisVoiceAgentLlmStream.js';
+import { ParadisAnthropicStreamAccumulator, paradisEstimateTokens, ParadisGeminiStreamAccumulator, ParadisOpenAiStreamAccumulator, ParadisSseReader, ParadisVoiceAgentSpeechGate } from '../../common/paradisVoiceAgentLlmStream.js';
 import { paradisVoiceAgentLlmReply } from '../../common/paradisVoiceAgentLlm.js';
 
 /** Messages API のストリーミングの見本（考えた跡・文字・道具の呼び出し）。 */
@@ -153,6 +153,45 @@ suite('Paradis voice agent: streaming replies', () => {
 			midway: { inputTokens: 950, outputTokens: 7 },
 			counted: { inputTokens: 950, outputTokens: 12 },
 			nothing: { inputTokens: 0, outputTokens: 0 },
+		});
+	});
+
+	test('a \\r\\n split between two chunks, even one character at a time, does not cut an event in two', () => {
+		const text = 'data: {"a":1}\r\n\r\ndata: {"b":"\u3042"}\r\n\r\n: comment\r\n\r\nevent: x\r\ndata: 2\r\n\r\n';
+		const reader = new ParadisSseReader();
+		const events = [];
+		for (const char of text) {
+			events.push(...reader.push(char));
+		}
+		assert.deepStrictEqual(events, [
+			{ event: undefined, data: '{"a":1}' },
+			{ event: undefined, data: '{"b":"\u3042"}' },
+			{ event: 'x', data: '2' },
+		]);
+	});
+
+	test('Gemini and OpenAI: counts the tokens so far from their usage, or estimates input from the request and output from the text', () => {
+		const noop = { text: () => { }, toolStart: () => { } };
+		const gemini = new ParadisGeminiStreamAccumulator(noop, 'abcdefgh');
+		gemini.accept({ event: undefined, data: JSON.stringify({ candidates: [{ content: { parts: [{ text: '三つ' }] } }] }) });
+		const geminiCounted = new ParadisGeminiStreamAccumulator(noop, '');
+		geminiCounted.accept({ event: undefined, data: JSON.stringify({ candidates: [{ content: { parts: [{ text: '三つ' }] } }], usageMetadata: { promptTokenCount: 500, candidatesTokenCount: 9, thoughtsTokenCount: 3 } }) });
+		const openAi = new ParadisOpenAiStreamAccumulator(noop, 'abcdefgh');
+		openAi.accept({ event: 'response.output_text.delta', data: JSON.stringify({ type: 'response.output_text.delta', delta: '三つ' }) });
+		const failed = new ParadisOpenAiStreamAccumulator(noop, '');
+		failed.accept({ event: 'response.failed', data: '{"type":"response.failed"}' });
+		assert.deepStrictEqual({
+			gemini: gemini.usageSoFar(),
+			geminiCounted: geminiCounted.usageSoFar(),
+			openAi: openAi.usageSoFar(),
+			openAiResult: openAi.result(),
+			failed: failed.result(),
+		}, {
+			gemini: { inputTokens: 2, outputTokens: 2 },
+			geminiCounted: { inputTokens: 500, outputTokens: 12 },
+			openAi: { inputTokens: 2, outputTokens: 2 },
+			openAiResult: { kind: 'incomplete' },
+			failed: { kind: 'error', body: '{"type":"response.failed"}' },
 		});
 	});
 });

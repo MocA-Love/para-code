@@ -310,16 +310,74 @@ suite('ParadisVoiceAgentConversation', () => {
 		});
 	});
 
-	test('without a voice conversation, or for a company it cannot stream, it does not stream', async () => {
+	test('without a voice conversation it does not stream', async () => {
 		const sent: { url: string; headers: Record<string, string>; body: unknown }[] = [];
 		const storage = store.add(new InMemoryStorageService());
-		const requests = new ScriptedRequestService({ status: 200, body: HAIKU_REPLY });
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch([''], sent), new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), requests, storage, keys(['anthropic', 'gemini']), fakeTools({})));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch([''], sent), new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), new ScriptedRequestService({ status: 200, body: HAIKU_REPLY }), storage, keys(['anthropic']), fakeTools({})));
 		const typed = await conversation.send('a');
-		const configured = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.llm.provider': 'gemini' });
-		const gemini = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch([''], sent), configured, new ScriptedRequestService({ status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'はい' }] } }] }) }), storage, keys(['gemini']), fakeTools({})));
-		const voiced = await gemini.send('b', { say: () => { } });
-		assert.deepStrictEqual({ typed, voiced, fetched: sent.length }, { typed: { streamed: false }, voiced: { streamed: false }, fetched: 0 });
+		assert.deepStrictEqual({ typed, fetched: sent.length }, { typed: { streamed: false }, fetched: 0 });
+	});
+
+	test('streams Gemini and OpenAI replies too, with their own URL and flag and their own events, and sends tool rounds back unchanged', async () => {
+		const results: unknown[] = [];
+		// Gemini: streamGenerateContent?alt=sse。署名つきの部品も、そのまま次へ戻す
+		const geminiTool = [
+			{ candidates: [{ content: { role: 'model', parts: [{ text: '見てみます。' }] } }] },
+			{ candidates: [{ content: { role: 'model', parts: [{ text: 'ターミナルは' }] } }] },
+			{ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'list_terminals', args: {} }, thoughtSignature: 'sig-g' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 20 } },
+		].map(chunk => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join('');
+		const geminiAnswer = [
+			{ candidates: [{ content: { role: 'model', parts: [{ text: '三つです。' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 5 } },
+		].map(chunk => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join('');
+		// OpenAI: Responses API の stream: true。終わりの response.completed に返事全体が入る
+		const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'list_terminals', arguments: '{}' };
+		const openAiTool = sse([
+			{ type: 'response.output_text.delta', delta: '見てみます。' },
+			{ type: 'response.output_text.delta', delta: 'ターミナルは' },
+			{ type: 'response.output_item.added', item: { type: 'function_call', name: 'list_terminals' } },
+			{ type: 'response.completed', response: { output: [{ type: 'message', content: [{ type: 'output_text', text: '見てみます。ターミナルは' }] }, call], usage: { input_tokens: 900, output_tokens: 20 } } },
+		]);
+		const openAiAnswer = sse([
+			{ type: 'response.output_text.delta', delta: '三つです。' },
+			{ type: 'response.completed', response: { output: [{ type: 'message', content: [{ type: 'output_text', text: '三つです。' }] }], usage: { input_tokens: 1000, output_tokens: 5 } } },
+		]);
+		for (const [provider, replies] of [['gemini', [geminiTool, geminiAnswer]], ['openai', [openAiTool, openAiAnswer]]] as const) {
+			const sent: { url: string; headers: Record<string, string>; body: unknown }[] = [];
+			const storage = store.add(new InMemoryStorageService());
+			const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch(replies, sent), new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.llm.provider': provider }), new ScriptedRequestService({ status: 500, body: '' }), storage, keys([provider]), fakeTools({ list_terminals: '{"terminals":3}' })));
+			const said: string[] = [];
+			const outcome = await conversation.send('ターミナルを見て', { say: text => said.push(text) });
+			const second = sent[1].body as { contents?: { role: string; parts: unknown[] }[]; input?: unknown[]; stream?: boolean };
+			results.push({
+				provider,
+				outcome,
+				said,
+				url: sent[0].url,
+				stream: (sent[0].body as { stream?: boolean }).stream ?? null,
+				back: provider === 'gemini' ? second.contents?.[1] : second.input?.slice(1, 4),
+				entries: conversation.entries.map(entry => [entry.role, entry.text]),
+			});
+		}
+		assert.deepStrictEqual(results, [
+			{
+				provider: 'gemini',
+				outcome: { streamed: true },
+				said: ['見てみます。', '三つです。'],
+				url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse',
+				stream: null,
+				back: { role: 'model', parts: [{ text: '見てみます。' }, { text: 'ターミナルは' }, { functionCall: { name: 'list_terminals', args: {} }, thoughtSignature: 'sig-g' }] },
+				entries: [['user', 'ターミナルを見て'], ['tool', 'list_terminals'], ['assistant', '見てみます。三つです。']],
+			},
+			{
+				provider: 'openai',
+				outcome: { streamed: true },
+				said: ['見てみます。', '三つです。'],
+				url: 'https://api.openai.com/v1/responses',
+				stream: true,
+				back: [{ type: 'message', content: [{ type: 'output_text', text: '見てみます。ターミナルは' }] }, call, { type: 'function_call_output', call_id: 'call_1', output: '{"terminals":3}' }],
+				entries: [['user', 'ターミナルを見て'], ['tool', 'list_terminals'], ['assistant', '見てみます。三つです。']],
+			},
+		]);
 	});
 
 	test('while streaming, a refused key and a stream that fails in the middle are reported like a buffered reply', async () => {
