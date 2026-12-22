@@ -15,7 +15,7 @@ import { paradisResolveHostPath } from '../../../common/paradisHostPath.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { PARADIS_AGENT_BROWSER_CHANNEL } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { IParadisCodexLaunchHomeService } from '../../codexAccounts/browser/paradisCodexLaunchHomeService.js';
-import { IParadisResumeListRequest, IParadisResumeOpenCodeDatabase, IParadisResumePreview, IParadisResumeSearchResult, IParadisResumeSession, IParadisResumeSessionDetails, IParadisResumeSpace, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, PARADIS_RESUME_MAX_SESSIONS, PARADIS_SESSION_RESUME_CHANNEL } from '../common/paradisSessionResume.js';
+import { IParadisResumeListRequest, IParadisResumeOpenCodeDatabase, IParadisResumePreview, IParadisResumeSearchResult, IParadisResumeSession, IParadisResumeSessionDetails, IParadisResumeSpace, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, PARADIS_RESUME_MAX_SESSIONS, PARADIS_SESSION_RESUME_CHANNEL, paradisCompareResumeSessions } from '../common/paradisSessionResume.js';
 
 
 /** list() に渡す空間。transcript を探すマシンを URI の scheme/authority から決めるため、cwd 文字列ではなく URI を持つ。 */
@@ -165,7 +165,7 @@ export class ParadisSessionResumeClient {
 		if (attempts.length > 0 && rejections.length === attempts.length) {
 			throw rejections[0];
 		}
-		return sessions.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, PARADIS_RESUME_MAX_SESSIONS);
+		return sessions.sort(paradisCompareResumeSessions).slice(0, PARADIS_RESUME_MAX_SESSIONS);
 	}
 
 	private async callList(channel: IChannel, spaces: readonly IParadisResumeSpace[], includeArchived: boolean | undefined, openCodeDatabases?: readonly IParadisResumeOpenCodeDatabase[], preferredCodexHome?: string): Promise<readonly IParadisResumeSession[]> {

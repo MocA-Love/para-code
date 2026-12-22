@@ -15,6 +15,7 @@ import { createRequire } from 'module';
 import type { DatabaseSync } from 'node:sqlite';
 import { Limiter } from '../../../../base/common/async.js';
 import { basename, dirname, isAbsolute, join, relative, resolve } from '../../../../base/common/path.js';
+import { compare } from '../../../../base/common/strings.js';
 import { Event } from '../../../../base/common/event.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { isWindows } from '../../../../base/common/platform.js';
@@ -60,6 +61,7 @@ import {
 	PARADIS_SESSION_RESUME_CHANNEL,
 	ParadisResumeAgent,
 	paradisAntigravityModelParts,
+	paradisCompareResumeSessions,
 	PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE,
 	PARADIS_RESUME_MAX_SESSIONS,
 } from '../common/paradisSessionResume.js';
@@ -660,7 +662,7 @@ export class ParadisSessionResumeService {
 		const isPreferred = (session: IParadisResumeSession) => session.codexHome !== undefined && preferredCodexHomes.has(session.codexHome);
 		const keptSessions = new Map<string, number>();
 		const deduplicated: IParadisResumeSession[] = [];
-		for (const session of sessions.sort((a, b) => b.updatedAt - a.updatedAt)) {
+		for (const session of sessions.sort(paradisCompareResumeSessions)) {
 			const key = `${session.agent}\0${session.id}`;
 			const keptIndex = keptSessions.get(key);
 			if (keptIndex === undefined) {
@@ -1185,7 +1187,7 @@ export class ParadisSessionResumeService {
 		};
 		await Promise.all(Array.from({ length: Math.min(8, transcriptNames.length) }, () => statWorker()));
 		const candidates = discovered
-			.sort((a, b) => b.updatedAt - a.updatedAt)
+			.sort((a, b) => b.updatedAt - a.updatedAt || compare(a.id, b.id))
 			.slice(0, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE);
 		let cursor = 0;
 		const worker = async (): Promise<void> => {
@@ -1509,7 +1511,7 @@ export class ParadisSessionResumeService {
 			}
 		};
 		await Promise.all(Array.from({ length: Math.min(8, paths.length) }, () => statWorker()));
-		candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+		candidates.sort((a, b) => b.updatedAt - a.updatedAt || compare(a.path, b.path));
 		candidates.splice(PARADIS_RESUME_MAX_SESSIONS);
 		let readCursor = 0;
 		const readWorker = async (): Promise<void> => {
