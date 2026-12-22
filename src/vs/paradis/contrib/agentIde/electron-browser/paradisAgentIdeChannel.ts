@@ -126,6 +126,7 @@ import {
 import { IParadisAgentChoiceMenu, paradisAgentChoiceMenuMessage } from '../common/paradisAgentChoiceMenu.js';
 import { ParadisAgentIdeSections, ParadisAgentIdeSectionScope } from '../browser/paradisAgentIdeSections.js';
 import { ParadisAgentIdeStaleSpaces } from '../browser/paradisAgentIdeStaleSpaces.js';
+import { PARADIS_CLI_CLIENT_WINDOW_DIALOG_MS, PARADIS_CLI_CLIENT_WINDOW_TOUCH_ID_MS } from '../../agentBrowser/common/paradisCliClientTimeouts.js';
 import { IParadisDialogService, paradisNotifyConfirmation } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisSpaceSectionsService } from '../../workspaceSwitch/common/paradisSpaceSections.js';
 import { IParadisWorkspaceSectionsService } from '../../workspaceSwitch/common/paradisWorkspaceSections.js';
@@ -227,10 +228,10 @@ const CLIENT_CANCELLED = 'The request was cancelled by the outside terminal.';
 const BUILTIN_CANCELLED = 'The request was cancelled because the voice window was closed.';
 
 /** 外の接続先の長い文を見せるダイアログの答えを待つ上限（Touch ID と合わせて、shared process の待ちより短く）。 */
-const PARADIS_AGENT_IDE_CLIENT_DIALOG_TIMEOUT_MS = 90_000;
+const PARADIS_AGENT_IDE_CLIENT_DIALOG_TIMEOUT_MS = PARADIS_CLI_CLIENT_WINDOW_DIALOG_MS;
 
 /** Touch ID の答えを待つ上限（shared process が窓を待つ 180 秒より短く）。 */
-const PARADIS_AGENT_IDE_TOUCH_ID_TIMEOUT_MS = 150_000;
+const PARADIS_AGENT_IDE_TOUCH_ID_TIMEOUT_MS = PARADIS_CLI_CLIENT_WINDOW_TOUCH_ID_MS;
 
 const CALLER_UNKNOWN = 'Para Code cannot find your own terminal in this window yet (it may still be restoring). Retry in a few seconds.';
 const OUT_OF_SCOPE = 'That terminal is in a different space from yours. Agents can only send input to terminals in their own space and to terminals and spaces they created themselves (the user can widen this to the whole window in Para Code settings).';
@@ -2012,7 +2013,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			const spaceLabel = paradisAgentIdeConfirmLabel(worktree.name);
 			const reason = typeof secrets === 'number' && secrets > 0
 				// allow-any-unicode-next-line
-				? localize('paradis.agentIde.touchIdForceRemoveWithSecrets', "コミットしていない変更 {2} 件と、git が無視しているファイル（.env で始まるもの {3} 件を含む）ごと、スペース「{1}」を削除します（{0}）", caller, spaceLabel, decision.discards, secrets)
+				? localize('paradis.agentIde.touchIdForceRemoveWithSecrets', "コミットしていない変更 {2} 件と、git が無視しているファイル（.env で始まるもの少なくとも {3} 件を含む）ごと、スペース「{1}」を削除します（{0}）", caller, spaceLabel, decision.discards, secrets)
 				// allow-any-unicode-next-line
 				: localize('paradis.agentIde.touchIdForceRemove', "コミットしていない変更 {2} 件と、git が無視しているファイルごと、スペース「{1}」を削除します（{0}）", caller, spaceLabel, decision.discards);
 			const refused = await this._confirmClientDelegation(reason, 'remove the space');
@@ -2031,6 +2032,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 				}
 				if (after !== before) {
 					return fail('The uncommitted changes (or HEAD) of the space changed while Para Code was asking for Touch ID, so it did not remove the space. Ask again.');
+				}
+				// 見せた .env の数より増えていたら、見せていないものまで消すので止める
+				const secretsAfter = await this.instantiationService.invokeFunction(paradisCountAgentSpaceIgnoredSecrets, repository, worktree.uri);
+				if (typeof secrets === 'number' && (typeof secretsAfter !== 'number' || secretsAfter > secrets)) {
+					return fail('More ignored files starting with .env appeared in the space while Para Code was asking for Touch ID, so it did not remove the space. Ask again.');
 				}
 				// 取り消しは消し始める前まで（ここから先は、取り消されても結果が出るまで進める）
 				if (context.cancellation?.isCancellationRequested) {

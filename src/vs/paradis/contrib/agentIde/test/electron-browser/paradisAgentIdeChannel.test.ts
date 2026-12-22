@@ -107,7 +107,7 @@ interface IFakeTerminal {
 suite('ParadisAgentIdeChannel', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function setup(options: { ignoredSecrets?: number | Error; onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
+	function setup(options: { ignoredSecrets?: number | Error | (number | Error)[]; onTouchId?: () => void; fingerprints?: (string | Error)[]; touchId?: 'ok' | 'failed' | 'unavailable'; actionsEnabled?: boolean; scope?: 'space' | 'window'; readOtherSpaces?: boolean; shellCommands?: boolean; forceRemove?: boolean; markAgentInput?: boolean; storage?: InMemoryStorageService; otherRepository?: boolean; closeWhenDoneCallers?: readonly string[]; goneWorktrees?: boolean; confirm?: boolean; activeStateKey?: string; existingCreatedWorktree?: boolean; listedThroughSymlink?: boolean | 'otherRepository'; inspection?: Partial<IParadisAgentSpaceInspection>; onInspect?: (env: { add: (instanceId: number, space: string) => unknown }) => void; removal?: ParadisAgentSpaceRemoval } = {}) {
 		const terminals: IFakeTerminal[] = [];
 		const instances = new Map<number, ITerminalInstance>();
 		const onDidDisposeInstance = store.add(new Emitter<ITerminalInstance>());
@@ -234,7 +234,7 @@ suite('ParadisAgentIdeChannel', () => {
 						return options.fingerprints?.shift() ?? 'same';
 					}
 					if (fn === paradisCountAgentSpaceIgnoredSecrets) {
-						return options.ignoredSecrets ?? 0;
+						return Array.isArray(options.ignoredSecrets) ? options.ignoredSecrets.shift() ?? 0 : options.ignoredSecrets ?? 0;
 					}
 					if (fn === paradisInspectAgentSpace) {
 						options.onInspect?.({ add: (instanceId, space) => add(instanceId, space) });
@@ -547,7 +547,7 @@ suite('ParadisAgentIdeChannel', () => {
 			created: true,
 			forced: 'The user did not confirm with Touch ID, so Para Code did not remove the space.',
 			silent: 0,
-			touchIdReasons: ['コミットしていない変更 2 件と、git が無視しているファイル（.env で始まるもの 1 件を含む）ごと、スペース「child」を削除します（外のターミナル Warp）'],
+			touchIdReasons: ['コミットしていない変更 2 件と、git が無視しているファイル（.env で始まるもの少なくとも 1 件を含む）ごと、スペース「child」を削除します（外のターミナル Warp）'],
 		});
 	});
 
@@ -562,8 +562,8 @@ suite('ParadisAgentIdeChannel', () => {
 			await agentCall({ op: 'createTerminal', space: REPOSITORY.id }, {}),
 		].map(result => result.error?.startsWith('This runs commands or discards changes, which only a person may do'));
 
-		const removal = async (fingerprints: (string | Error)[]) => {
-			const env = setup({ inspection: { changedFiles: 2 }, fingerprints });
+		const removal = async (fingerprints: (string | Error)[], ignoredSecrets: number[] = [0, 0]) => {
+			const env = setup({ inspection: { changedFiles: 2 }, fingerprints, ignoredSecrets });
 			const call = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp', { kind: 'person' }]);
 			await call({ op: 'createSpace', repository: REPOSITORY.id });
 			const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
@@ -579,6 +579,7 @@ suite('ParadisAgentIdeChannel', () => {
 			agentTouchId: asAgent.touchIdReasons.length,
 			same: await removal(['a', 'a']),
 			changed: await removal(['a', 'b']),
+			moreSecrets: await removal(['a', 'a'], [1, 2]),
 			tooLarge: await removal([new Error('The worktree has more than 2000 untracked files, too many to compare, so Para Code does not discard them.')]),
 			reserved: [reservedDuringTouchId, (Reflect.get(reserving.channel, '_clientLaunching') as Map<string, number>).size],
 		}, {
@@ -586,6 +587,7 @@ suite('ParadisAgentIdeChannel', () => {
 			agentTouchId: 0,
 			same: ['removed', 1, 1],
 			changed: ['The uncommitted changes (or HEAD) of the space changed while Para Code was asking for Touch ID, so it did not remove the space. Ask again.', 0, 1],
+			moreSecrets: ['More ignored files starting with .env appeared in the space while Para Code was asking for Touch ID, so it did not remove the space. Ask again.', 0, 1],
 			tooLarge: ['The worktree has more than 2000 untracked files, too many to compare, so Para Code does not discard them.', 0, 0],
 			reserved: [1, 0],
 		});

@@ -38,7 +38,32 @@ export function paradisConfigureMcpHttpServer(server: http.Server): void {
 	server.headersTimeout = 10_000;
 	server.requestTimeout = PARADIS_MCP_REQUEST_TIMEOUT_MS;
 	server.keepAliveTimeout = PARADIS_MCP_KEEP_ALIVE_TIMEOUT_MS;
-	server.timeout = 300_000;
+	server.timeout = PARADIS_MCP_SOCKET_IDLE_TIMEOUT_MS;
+}
+
+/** サーバーの接続の無通信の上限（{@link paradisConfigureMcpHttpServer}）。 */
+export const PARADIS_MCP_SOCKET_IDLE_TIMEOUT_MS = 300_000;
+
+/**
+ * 答えを返すまで長く黙る要求（外の接続先の Touch ID・変更ごとの削除）の間だけ、接続の無通信の上限を `idleMs` に延ばす。
+ * 答えを返し終えた・接続が切れたら、サーバーの上限に戻す（接続を使い回す次の要求には効かせない）。
+ */
+export function paradisHoldSocketForLongAnswer(req: http.IncomingMessage, res: http.ServerResponse, idleMs: number, serverIdleMs = PARADIS_MCP_SOCKET_IDLE_TIMEOUT_MS): void {
+	const socket = req.socket;
+	// 接続を持たない要求（テストの代わりの要求など）には何もしない
+	if (idleMs <= serverIdleMs || typeof socket?.setTimeout !== 'function') {
+		return;
+	}
+	socket.setTimeout(idleMs);
+	const restore = () => {
+		res.off('finish', restore);
+		res.off('close', restore);
+		if (!socket.destroyed) {
+			socket.setTimeout(serverIdleMs);
+		}
+	};
+	res.once('finish', restore);
+	res.once('close', restore);
 }
 
 /**

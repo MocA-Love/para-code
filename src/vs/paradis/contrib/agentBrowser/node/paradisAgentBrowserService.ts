@@ -29,6 +29,7 @@ import { IParadisCliClientAuthorization, IParadisCliClientRecord, IParadisCliCli
 import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.js';
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
+import { PARADIS_CLI_CLIENT_SHARED_WRITE_MS, paradisCliClientCliTimeout, paradisCliClientSharedTimeout } from '../common/paradisCliClientTimeouts.js';
 import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientHumanOnly, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
 import { IParadisBuiltinCaller, IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerNeedsHumanMessage, paradisBuiltinCallerWriteTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
 import { paradisAgentIdeBuiltinCommandRefusal, PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CLIENT_KEYS, ParadisAgentIdeKey, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
@@ -81,7 +82,7 @@ import { PARADIS_CLAUDE_MOD_APPROVAL_WAIT_SETTING, PARADIS_CLAUDE_MOD_HTTP_PREFI
 import { ParadisRemoteAgentTunnels } from './paradisRemoteAgentTunnel.js';
 import { ParadisLocalVoicePlayer } from './paradisLocalVoicePlayer.js';
 import { paradisReceiveRemoteVoice, paradisSendVoiceIngressUnavailable, paradisSendVoiceTicketRejected } from './paradisRemoteVoiceIngress.js';
-import { paradisArmRequestBodyTimeout, paradisConfigureMcpHttpServer } from './paradisHttpRequestTimeouts.js';
+import { paradisArmRequestBodyTimeout, paradisConfigureMcpHttpServer, paradisHoldSocketForLongAnswer } from './paradisHttpRequestTimeouts.js';
 import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../common/paradisAgentGateway.js';
 import { PARADIS_UNSYNCED_PANE_WAIT_LIMIT_MS, paradisWaitForUnsyncedPane } from './paradisUnsyncedPaneWait.js';
 import { ParadisReturnTunnelLedger } from './paradisReturnTunnelLedger.js';
@@ -4377,6 +4378,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				const params = rpc.params && typeof rpc.params === 'object' ? rpc.params as { name?: unknown; arguments?: unknown } : {};
 				const name = typeof params.name === 'string' ? params.name : '';
 				// 操作は、ペインの中のプロセスでないと確かめられた接続元からだけ受ける（確かめられないときは読むだけ）
+				// Touch ID や削除を待つ間は長く黙るので、その要求の間だけ接続の無通信の上限を CLI の待ちより長くする
+				paradisHoldSocketForLongAnswer(req, res, paradisCliClientCliTimeout(rpc.method, rpc.params) + 10_000);
 				// 外の端末が待つのをやめた（Ctrl+C などで接続が切れた）ら、窓の確認と Touch ID も取り消す
 				const abandoned = new CancellationTokenSource();
 				const onClose = () => {
@@ -4567,7 +4570,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name, { kind: client.kind }], cancellation.token),
 				// 変更ごとの削除は、Touch ID（150 秒まで）の後に消すのに時間がかかる。消えたのに失敗と伝えないよう長く待つ
 				// （窓は Touch ID の後に取り消しを見て、消し始めた後は取り消さない）
-				entry.tier === 'read' ? 15_000 : parsed.request.op === 'removeSpace' && parsed.request.force === true ? 600_000 : 180_000,
+				paradisCliClientSharedTimeout('tools/call', { name, arguments: toolArguments }),
 				() => cancellation.cancel(),
 			);
 			if (!result || result.ok !== true) {
@@ -4621,7 +4624,7 @@ export class ParadisAgentBrowserService extends Disposable {
 					try {
 						const answer = await raceTimeout(
 							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier, kind: client.kind }], cancellation.token),
-							requireTouchId ? 270_000 : 30_000,
+							requireTouchId ? PARADIS_CLI_CLIENT_SHARED_WRITE_MS : 30_000,
 							() => cancellation.cancel(),
 						);
 						return answer ?? { ok: false, error: 'Para Code did not answer in time. Run the command again.' };
