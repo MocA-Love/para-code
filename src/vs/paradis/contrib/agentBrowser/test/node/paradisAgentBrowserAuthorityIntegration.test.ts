@@ -4612,11 +4612,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 			rename: async () => undefined,
 		});
 		const keys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>();
-		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' | 'delegate' = 'read') => {
+		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' | 'delegate' = 'read', kind: 'person' | 'agent' = 'person') => {
 			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 			keys.set(id, privateKey);
 			await ledger.add({
-				id, name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+				id, name: 'Warp', kind, remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
 				scope: { tier, spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
 				...(window ? { window } : {}),
 			});
@@ -4626,6 +4626,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await register('2123456789abcdef', { id: 'ws-gone', name: 'old' });
 		await register('3123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'act');
 		await register('4123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate');
+		await register('5123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate', 'agent');
 		Reflect.set(fixture.service, '_cliClients', ledger);
 		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
 		Reflect.set(fixture.service, '_cliExternalEnabled', () => true);
@@ -4680,6 +4681,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const actorCreatesAgent = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', agent: 'claude' } });
 		const delegateTools = await send('4123456789abcdef', 'tools/list');
 		const delegateLaunches = await send('4123456789abcdef', 'tools/call', { name: 'launch_agent', arguments: { agent: 'claude', space: 's1' } });
+		const agentTools = await send('5123456789abcdef', 'tools/list');
+		const agentShell = await send('5123456789abcdef', 'tools/call', { name: 'create_terminal', arguments: { space: 's1' } });
+		const agentSetup = await send('5123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', run_setup: true } });
+		const agentForce = await send('5123456789abcdef', 'tools/call', { name: 'remove_space', arguments: { space: 's1', force: true } });
+		const personShell = await send('3123456789abcdef', 'tools/call', { name: 'create_terminal', arguments: { space: 's1' } });
 		insidePane = undefined;
 		const actorUnverified = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
 		const readerUnverified = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces' });
@@ -4702,6 +4708,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 			delegateLaunches: delegateLaunches.result?.isError === true ? delegateLaunches.result.content?.[0]?.text : 'ok',
 			actorUnverified: actorUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
 			readerUnverified: readerUnverified.result?.isError === true ? 'refused' : 'ok',
+			agentTools: agentTools.result?.tools?.map(tool => tool.name).includes('create_terminal'),
+			agentHumanOnly: [agentShell, agentSetup, agentForce].map(result => result.result?.content?.[0]?.text.includes('only a person may do')),
+			personShell: personShell.result?.isError === true ? personShell.result.content?.[0]?.text : 'ok',
 			screenUnverified: screenUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
 		}, {
 			tools: ['list_spaces', 'list_terminals', 'read_terminal'],
@@ -4711,22 +4720,26 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
 				'window:2:runForClient:["3123456789abcdef",{"op":"createSpace","repository":"r1","branch":"feature/x","runSetup":false},"ws-b","act","Warp"]',
 				'window:2:runForClient:["4123456789abcdef",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-b","delegate","Warp"]',
+				'window:2:runForClient:["3123456789abcdef",{"op":"createTerminal","space":"s1"},"ws-b","act","Warp"]',
 				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp"]',
 			],
 			action: [true, true],
 			noWindow: [true, true],
 			closed: [true, true],
 			readerCreates: true,
-			actorTools: ['list_spaces', 'list_terminals', 'read_terminal', 'create_space', 'remove_space'],
+			actorTools: ['list_spaces', 'list_terminals', 'read_terminal', 'create_terminal', 'create_space', 'remove_space'],
 			actorCreates: 'ok',
 			actorBadArgs: true,
 			actorLaunches: true,
 			actorCreatesAgent: true,
-			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'launch_agent', 'create_space', 'remove_space'],
+			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'launch_agent', 'create_terminal', 'create_space', 'remove_space'],
 			delegateLaunches: 'ok',
 			actorUnverified: true,
 			readerUnverified: 'ok',
 			screenUnverified: true,
+			agentTools: false,
+			agentHumanOnly: [true, true, true],
+			personShell: 'ok',
 		});
 		fixture.service.dispose();
 	});

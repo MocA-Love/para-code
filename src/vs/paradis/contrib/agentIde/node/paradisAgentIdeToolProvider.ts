@@ -278,10 +278,11 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 				if (signal?.aborted) {
 					return { ok: false, error: typed ? 'The request was cancelled because the voice window was closed. The text already typed is still on the terminal\'s input line.' : 'The request was cancelled because the voice window was closed.' };
 				}
-				if (request.op === 'sendInput') {
+				const result = await route.callWindow(request);
+				// 窓が貼ったと答えたときだけ「文字が行に残る」と数える（断られた貼り付けは残らない）
+				if (request.op === 'sendInput' && result && typeof result === 'object' && (result as { ok?: unknown }).ok === true) {
 					typed = true;
 				}
-				const result = await route.callWindow(request);
 				return result && typeof result === 'object' && typeof (result as { ok?: unknown }).ok === 'boolean'
 					? result as ParadisAgentIdeResult
 					: { ok: false, error: `Para Code returned an unexpected response for ${name}.` };

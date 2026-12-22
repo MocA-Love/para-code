@@ -211,6 +211,8 @@ interface IParadisAgentIdeCallContext {
 	readonly cancellation?: CancellationToken;
 }
 
+/** 外の接続先の要求が取り消された（ターミナルで中断した）ときの答え。 */
+const CLIENT_CANCELLED = 'The request was cancelled by the outside terminal.';
 /** 組み込みの呼び元が要求を取り消した（声の窓を閉じた）ときの答え。 */
 const BUILTIN_CANCELLED = 'The request was cancelled because the voice window was closed.';
 
@@ -407,7 +409,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			case 'sendInput': return this._sendInput(callerToken, request.terminal, request.text, context);
 			case 'sendKey': return this._sendKey(callerToken, request.terminal, request.key, request.typedText, context);
 			case 'launchAgent': return this._launchAgent(callerToken, request, context);
-			case 'createTerminal': return this._createTerminal(callerToken, request.space);
+			case 'createTerminal': return this._createTerminal(callerToken, request.space, context);
 			case 'createSpace': return this._createSpace(callerToken, request, context);
 			case 'closeTerminal': return this._closeTerminal(callerToken, request.terminal);
 			case 'removeSpace': return this._removeSpace(callerToken, request, context);
@@ -1366,7 +1368,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		};
 	}
 
-	private async _createTerminal(callerToken: string, space: string | undefined): Promise<ParadisAgentIdeResult> {
+	private async _createTerminal(callerToken: string, space: string | undefined, context: IParadisAgentIdeCallContext): Promise<ParadisAgentIdeResult> {
 		// シェルを開いても、コマンドを実行する許可が無ければ使い道が無い（開くだけで断る）
 		if (!this._setting(PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING)) {
 			return fail(PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE);
@@ -1375,9 +1377,28 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (limit !== undefined) {
 			return fail(limit);
 		}
-		const target = this._resolveTargetSpace(callerToken, space);
+		let target = this._resolveTargetSpace(callerToken, space);
 		if (!target.ok) {
 			return target;
+		}
+		// 外の接続先がシェルを開くのは人だけの操作。開くたびに Touch ID で確かめ、待った後の状態で確かめ直す
+		if (this._isOutsideClient(callerToken)) {
+			// allow-any-unicode-next-line
+			const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdCreateTerminal', "{0} がスペース「{1}」でシェルのターミナルを開きます", this._describeCaller(callerToken, context), target.value.name), 'open the terminal');
+			if (refused !== undefined) {
+				return fail(refused);
+			}
+			if (context.cancellation?.isCancellationRequested) {
+				return fail(CLIENT_CANCELLED);
+			}
+			const again = this._checkCanCreate(callerToken, this._terminals());
+			if (again !== undefined) {
+				return fail(again);
+			}
+			target = this._resolveTargetSpace(callerToken, space);
+			if (!target.ok) {
+				return target;
+			}
 		}
 		const instance = await paradisOpenEditorTerminalInSpace({ terminalService: this.terminalService, terminalEditorService: this.terminalEditorService, terminalScopeService: this.terminalScopeService }, target.value.uri, target.value.space, true);
 		const token = this.paneTokenService.getTokenForInstance(instance.instanceId);
@@ -1386,8 +1407,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			this._instanceIds.set(instance.instanceId, id);
 			this._recordCreatedTerminal(callerToken, id, true);
 		}
-		// allow-any-unicode-next-line
-		this._notifyCreated(localize('paradis.agentIde.notify.terminal', "エージェント「{0}」がターミナルを開きました（{1}）。", this._describeCaller(callerToken), target.value.name));
+		this._notifyCreated(this._isOutsideClient(callerToken)
+			// allow-any-unicode-next-line
+			? localize('paradis.agentIde.notify.terminalByClient', "{0}がシェルのターミナルを開きました（{1}）。", this._describeCaller(callerToken, context), target.value.name)
+			// allow-any-unicode-next-line
+			: localize('paradis.agentIde.notify.terminal', "エージェント「{0}」がターミナルを開きました（{1}）。", this._describeCaller(callerToken), target.value.name));
 		return { ok: true, data: { terminal: id ?? null, space: target.value.space } };
 	}
 
@@ -1404,18 +1428,31 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 					? 'This caller is not allowed to start agents. Create the space without agent and prompt.'
 					: 'This terminal was not allowed to start agents. Create the space without --agent and --prompt, or log in again and allow "act and delegate to agents".');
 			}
-			if (request.agent !== undefined && this._needsTouchId(callerToken, context)) {
-				// allow-any-unicode-next-line
-				const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdCreateWithAgent', "{0} がスペースを作り、{1} を起動します", this._describeCaller(callerToken, context), request.agent));
+			// setup スクリプトは人だけの操作（コマンドがあなたの権限で走る）。組み込みの呼び元にはまだ開かない
+			if (request.runSetup === true && callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
+				return fail('The built-in caller cannot run setup scripts.');
+			}
+			if (request.runSetup === true && !this._setting(PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING)) {
+				return fail(PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE);
+			}
+			// エージェントの起動と setup は、1 回の Touch ID にまとめて中身を見せる
+			const runsSetup = request.runSetup === true;
+			if ((request.agent !== undefined || runsSetup) && this._needsTouchId(callerToken, context)) {
+				const reason = request.agent !== undefined && runsSetup
+					// allow-any-unicode-next-line
+					? localize('paradis.agentIde.touchIdCreateWithAgentAndSetup', "{0} がスペースを作って setup スクリプトを実行し、{1} を起動します", this._describeCaller(callerToken, context), request.agent)
+					: request.agent !== undefined
+						// allow-any-unicode-next-line
+						? localize('paradis.agentIde.touchIdCreateWithAgent', "{0} がスペースを作り、{1} を起動します", this._describeCaller(callerToken, context), request.agent)
+						// allow-any-unicode-next-line
+						: localize('paradis.agentIde.touchIdCreateWithSetup', "{0} がスペースを作り、setup スクリプトを実行します", this._describeCaller(callerToken, context));
+				const refused = await this._confirmClientDelegation(reason, request.agent !== undefined ? 'start the agent' : 'create the space');
 				if (refused !== undefined) {
 					return fail(refused);
 				}
 				if (context.cancellation?.isCancellationRequested) {
-					return fail(BUILTIN_CANCELLED);
+					return fail(callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) ? BUILTIN_CANCELLED : CLIENT_CANCELLED);
 				}
-			}
-			if (request.runSetup === true) {
-				return fail('Outside terminals cannot run setup scripts.');
 			}
 			if (request.repository === undefined) {
 				return fail('Pass "repository" (a space key of kind "repository" from list_spaces).');
@@ -1727,8 +1764,8 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (stale && callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
 			return fail('Outside terminals cannot remove missing spaces yet. Remove it in Para Code.');
 		}
-		if (callerToken.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX) && request.force === true) {
-			return fail('Outside terminals cannot remove a space together with its uncommitted changes. Commit or discard them first, or remove it in Para Code.');
+		if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) && request.force === true) {
+			return fail('The built-in caller cannot remove a space together with its uncommitted changes.');
 		}
 		if (stale) {
 			const caller = this._caller(callerToken);
@@ -1757,7 +1794,20 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX)) {
 			return this._askUserToRemove(callerToken, canonical, worktree, 'a built-in caller asked for it', '', context);
 		}
-		const decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, request.force === true);
+		let decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, request.force === true);
+		// 外の接続先は、変更ごと消すのを設定ではなく Touch ID で確かめる（変更の数を見せる）。確かめた後に判定をやり直す
+		if (decision.kind === 'ask' && decision.discards !== undefined && this._isOutsideClient(callerToken)) {
+			// allow-any-unicode-next-line
+			const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdForceRemove', "{0} がスペース「{1}」を、コミットしていない変更 {2} 件ごと削除します", this._describeCaller(callerToken, context), worktree.name, decision.discards), 'remove the space');
+			if (refused !== undefined) {
+				return fail(refused);
+			}
+			if (context.cancellation?.isCancellationRequested) {
+				return fail(CLIENT_CANCELLED);
+			}
+			// 確かめている間に変更の数が変わったら、見せた数と違うので消さない（判定の中で比べる）
+			decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, true, decision.discards);
+		}
 		switch (decision.kind) {
 			case 'refuse': return fail(decision.error);
 			case 'ask': return this._askUserToRemove(callerToken, canonical, worktree, decision.reason);
@@ -1827,7 +1877,11 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	 * ターミナルが無く、ロックも teardown も無いスペースだけ。未コミットの変更があれば force が要り、force で確認を省くのは
 	 * 設定がオンのときだけ。
 	 */
-	private async _removalDecision(callerToken: string, ledger: ICallerLedger, space: string, repository: IParadisWorkspaceRepository, worktree: IParadisWorktree, force: boolean): Promise<{ readonly kind: 'remove'; readonly force: boolean } | { readonly kind: 'ask'; readonly reason: string } | { readonly kind: 'refuse'; readonly error: string }> {
+	/**
+	 * @param confirmedDiscards 外の接続先が Touch ID で確かめた、捨てる変更の数。今の数と同じときだけ変更ごと消す
+	 * @returns `ask` の `discards` は、変更ごと消すかを確かめれば消せるときの変更の数（外の接続先は Touch ID で確かめる）
+	 */
+	private async _removalDecision(callerToken: string, ledger: ICallerLedger, space: string, repository: IParadisWorkspaceRepository, worktree: IParadisWorktree, force: boolean, confirmedDiscards?: number): Promise<{ readonly kind: 'remove'; readonly force: boolean } | { readonly kind: 'ask'; readonly reason: string; readonly discards?: number } | { readonly kind: 'refuse'; readonly error: string }> {
 		const info = ledger.spaceInfo.get(space);
 		if (!info) {
 			return { kind: 'ask', reason: 'it was created by an older Para Code, which did not record its branch' };
@@ -1856,9 +1910,15 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!force) {
 			return { kind: 'refuse', error: `The worktree has ${inspection.changedFiles} uncommitted change(s) or untracked file(s), so Para Code did not remove it. Commit what should be kept (or read it first), or pass force=true to discard them.` };
 		}
-		return this._setting(PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING)
+		if (confirmedDiscards !== undefined) {
+			return confirmedDiscards === inspection.changedFiles
+				? { kind: 'remove', force: true }
+				: { kind: 'refuse', error: `The number of uncommitted changes changed (${confirmedDiscards} -> ${inspection.changedFiles}) while Para Code was asking for Touch ID, so it did not remove the space. Ask again.` };
+		}
+		// 外の接続先は、設定で確認を省けない（毎回 Touch ID で確かめる）
+		return this._setting(PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING) && !this._isOutsideClient(callerToken)
 			? { kind: 'remove', force: true }
-			: { kind: 'ask', reason: `it has ${inspection.changedFiles} uncommitted change(s) or untracked file(s) and the user did not allow agents to discard changes without asking (setting ${PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING})` };
+			: { kind: 'ask', reason: `it has ${inspection.changedFiles} uncommitted change(s) or untracked file(s) and the user did not allow agents to discard changes without asking (setting ${PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING})`, discards: inspection.changedFiles };
 	}
 
 	/**

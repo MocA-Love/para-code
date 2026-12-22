@@ -64,6 +64,8 @@ export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, ParadisAgentIdeCl
 	['createSpace', 'act'],
 	['removeSpace', 'act'],
 	['launchAgent', 'delegate'],
+	// 人だけの操作（T3）。窓が毎回 Touch ID で確かめる。shared process は外のエージェントの接続先からは送らない
+	['createTerminal', 'act'],
 ]);
 
 /** 外の接続先の段（agentBrowser/common/paradisCliClientProtocol.ts の ParadisCliClientTier と同じ値）。 */

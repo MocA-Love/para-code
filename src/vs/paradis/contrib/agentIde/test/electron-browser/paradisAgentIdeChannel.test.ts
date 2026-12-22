@@ -41,6 +41,7 @@ import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
+	PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE,
 	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
 	PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
@@ -359,7 +360,6 @@ suite('ParadisAgentIdeChannel', () => {
 		const noRepository = await call({ op: 'createSpace' });
 		const created = await call({ op: 'createSpace', repository: REPOSITORY.id }, 'act', '[Warp](command:x)');
 		const readOther = await call({ op: 'readTerminal', terminal: id(env.otherSpace), scrollbackLines: 0 });
-		const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
 		const others = await call({ op: 'removeSpace', space: WORKTREE_KEY });
 		const removed = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY });
 		assert.deepStrictEqual({
@@ -370,7 +370,6 @@ suite('ParadisAgentIdeChannel', () => {
 			created: created.ok ? (created.data as { space: string }).space : created.error,
 			notifiedByName: env.notifications.some(notification => typeof notification.message === 'string' && notification.message.includes('「Warpcommand:x」')),
 			readOther: readOther.ok,
-			forced: [forced.ok, forced.error?.startsWith('Outside terminals cannot remove a space together')],
 			others: others.ok,
 			removed: removed.ok ? (removed.data as { removed: boolean }).removed : removed.error,
 		}, {
@@ -381,9 +380,44 @@ suite('ParadisAgentIdeChannel', () => {
 			created: NEW_WORKTREE_KEY,
 			notifiedByName: true,
 			readOther: true,
-			forced: [false, true],
 			others: false,
 			removed: true,
+		});
+	});
+
+	test('an outside terminal asks for Touch ID each time it opens a shell, runs setup, or removes its space with changes, and does nothing when it fails', async () => {
+		const run = async (touchId: 'ok' | 'failed', shellCommands: boolean, forceRemove = false) => {
+			const env = setup({ touchId, shellCommands, forceRemove, inspection: { changedFiles: 2 } });
+			const call = (request: object) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp']);
+			const shell = await call({ op: 'createTerminal', space: REPOSITORY.id });
+			const setupSpace = await call({ op: 'createSpace', repository: REPOSITORY.id, runSetup: true });
+			const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
+			return {
+				// the test services cannot open a terminal, so getting that far means the checks passed
+				shell: shell.ok || shell.error?.includes('createTerminal is not a function') ? 'reached the opening' : shell.error,
+				setup: setupSpace.ok ? 'ok' : setupSpace.error,
+				forced: forced.ok ? Object.keys(forced.data as object).filter(key => key === 'removed' || key === 'requested') : forced.error,
+				silent: env.silentRemovals.map(removal => removal.force),
+				touchIdReasons: env.touchIdReasons.length,
+			};
+		};
+		const shellOff = await run('ok', false);
+		assert.deepStrictEqual({
+			allowed: await run('ok', true),
+			allowedEvenWithForceSetting: (await run('ok', true, true)).touchIdReasons,
+			failed: await run('failed', true),
+			shellOff: [shellOff.shell, shellOff.setup, shellOff.touchIdReasons],
+		}, {
+			allowed: { shell: 'reached the opening', setup: 'ok', forced: ['removed'], silent: [true], touchIdReasons: 3 },
+			allowedEvenWithForceSetting: 3,
+			failed: {
+				shell: 'The user did not confirm with Touch ID, so Para Code did not open the terminal.',
+				setup: 'The user did not confirm with Touch ID, so Para Code did not create the space.',
+				forced: 'You can only ask to remove spaces that you created with create_space, or spaces listed in missing_spaces of list_spaces.',
+				silent: [],
+				touchIdReasons: 2,
+			},
+			shellOff: [PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE, PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE, 0],
 		});
 	});
 

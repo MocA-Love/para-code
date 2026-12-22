@@ -29,7 +29,7 @@ import { IParadisCliClientAuthorization, IParadisCliClientRecord, IParadisCliCli
 import { ParadisCliPairing, paradisCliPairingRandom } from './paradisCliPairing.js';
 import { paradisReadCliPeerAncestry } from './paradisCliPeerAncestry.js';
 import { paradisCliClientBodySha256, ParadisCliClients, ParadisCliClientVerification } from './paradisCliClients.js';
-import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
+import { PARADIS_BUILTIN_CALLER_TOOLS, PARADIS_CLI_CLIENT_TOOL_OPS, paradisBuiltinCallerTools, paradisCliClientHumanOnly, paradisCliClientTierAllows, paradisCliClientTools } from './paradisCliClientTools.js';
 import { IParadisBuiltinCaller, IParadisBuiltinCallRequest, PARADIS_BUILTIN_CALLER_CHANNEL, PARADIS_BUILTIN_CALLERS, ParadisBuiltinCallerMethod, ParadisBuiltinCallerTier, paradisBuiltinCallerConfirmation, paradisBuiltinCallerNeedsHumanMessage, paradisBuiltinCallerWriteTier, paradisBuiltinCallerTierAllows } from '../common/paradisBuiltinCaller.js';
 import { paradisAgentIdeBuiltinCommandRefusal, PARADIS_AGENT_IDE_BUILTIN_ID_PREFIX, PARADIS_AGENT_IDE_CHANNEL, PARADIS_AGENT_IDE_CLIENT_METHOD, PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING, paradisParseAgentIdeCall } from '../../agentIde/common/paradisAgentIde.js';
 import { isWindows } from '../../../../base/common/platform.js';
@@ -4526,6 +4526,10 @@ export class ParadisAgentBrowserService extends Disposable {
 		// create_space でエージェントを起こすのは「エージェントに頼む」の段だけ
 		if (parsed.request.op === 'createSpace' && (parsed.request.agent !== undefined || parsed.request.prompt !== undefined) && !paradisCliClientTierAllows(client.scope.tier, 'delegate')) {
 			return { ok: false, reason: 'tier', message: 'This terminal was not allowed to start agents, so create_space cannot take agent or prompt. Log in again and allow delegating to agents.' };
+		}
+		// 人だけの操作（シェルを開く・setup・変更ごとの削除）は、人の接続先だけ。外のエージェントには Touch ID を出さずに断る
+		if (paradisCliClientHumanOnly(parsed.request) && client.kind !== 'person') {
+			return { ok: false, reason: 'human-only', message: `${name} with these arguments runs commands or discards changes, which only a person may do. This terminal was connected as an agent, so Para Code does not ask the user for it.` };
 		}
 		if (client.scope.spaces !== 'window') {
 			return { ok: false, reason: 'scope', message: 'This terminal was allowed for chosen spaces, which Para Code cannot apply yet. Run para auth login again.' };
