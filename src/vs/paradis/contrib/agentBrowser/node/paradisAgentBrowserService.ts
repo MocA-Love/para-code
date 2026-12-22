@@ -110,7 +110,7 @@ import { IParadisDevtoolsPathCaller, paradisDevtoolsCaptureOverwriteRefusal, par
 // PARA-PATCH: 他のparadis contribがこのMCPサーバーへ自前のツールを足すための拡張点（モバイル端末操作など）
 import { PARADIS_AGENT_CLI_ENABLED_SETTING, PARADIS_CURSOR_LABEL_INSTRUCTION, PARADIS_SHARED_PAGE_ACTION_INSTRUCTION, paradisAgentCliEnabled } from '../common/paradisAgentCliSkill.js';
 import { IParadisAgentInstructionPart, IParadisAgentInstructionSection, IParadisCliCatalog, PARADIS_CLI_CATALOG_METHOD, ParadisCliConversations, ParadisCliGroup, paradisBuildCliCatalog, paradisCliCallMetaOf, paradisMcpInstructionsText } from '../common/paradisCliCatalog.js';
-import { IParadisMcpCursorIdentity, IParadisMcpOwningWindowRequest, IParadisMcpPaneAgentStatus, IParadisMcpPaneTab, IParadisMcpToolCallContext, IParadisMcpToolProvider, ParadisMcpCallerKind, ParadisMcpOwningWindowResult, paradisActiveMcpConfinedPanes, paradisMcpBuiltinWriter, paradisMcpCallRefusalFor, paradisRegisteredMcpToolProviders } from '../common/paradisMcpToolProvider.js';
+import { IParadisMcpCursorIdentity, IParadisMcpOwningWindowRequest, IParadisMcpPaneAgentStatus, IParadisMcpBuiltinWriteTarget, IParadisMcpPaneTab, IParadisMcpToolCallContext, IParadisMcpToolProvider, ParadisMcpCallerKind, ParadisMcpOwningWindowResult, paradisActiveMcpConfinedPanes, paradisMcpBuiltinWriter, paradisMcpCallRefusalFor, paradisRegisteredMcpToolProviders } from '../common/paradisMcpToolProvider.js';
 import { paradisWithReadOnlyToolAnnotation } from '../common/paradisMcpReadOnlyTools.js';
 import { PARADIS_SCREENSHOT_FETCH_PATH, ParadisScreenshotHandoff, paradisAppendScreenshotFetchHint, paradisReadScreenshotFile, paradisScreenshotContentType, paradisScreenshotIdFromUrl, paradisScreenshotPathsFromToolResult } from './paradisScreenshotHandoff.js';
 import { PARADIS_PAGE_OPS_TOOL_NAME_SET, ParadisBrowserPageOps, paradisPageOpsOwnerKey } from './paradisBrowserPageOps.js';
@@ -4633,9 +4633,9 @@ export class ParadisAgentBrowserService extends Disposable {
 				},
 				hooks: this._paneHookState(),
 				confirm: async writeTarget => {
-					// エージェントへの文は Enter まで一度に送らせる（入力欄に文を残し、後の送信で見せていない文ごと送らせない）
-					if (writeTarget.agent && !writeTarget.pressesEnter) {
-						return 'Outside terminals send text to an agent together with Enter (press_enter), so that no text is left waiting in its input box.';
+					const agentRefusal = this._agentWriteRefusal(writeTarget, 'outside terminals');
+					if (agentRefusal !== undefined) {
+						return agentRefusal;
 					}
 					// 本文の無い Enter は、行に何があるかを見せられないので押させない（前もって置いた文や呼び戻した文を送らせない）
 					if (writeTarget.pressesEnter && writeTarget.text.trim().length === 0) {
@@ -4778,6 +4778,11 @@ export class ParadisAgentBrowserService extends Disposable {
 					},
 					hooks: this._paneHookState(),
 					confirm: async target => {
+						// エージェントへは、文を Enter まで一度に送るか、作業中の相手を止める（Esc・Ctrl+C）だけ。答えは answer_agent_request で
+						const agentRefusal = this._agentWriteRefusal(target, 'the voice agent');
+						if (agentRefusal !== undefined) {
+							return agentRefusal;
+						}
 						const tier = paradisBuiltinCallerWriteTier(name, target);
 						if (!paradisBuiltinCallerTierAllows(caller.maxTier, tier)) {
 							return `The ${caller.label} is not allowed to use ${name} this way.`;
@@ -4883,6 +4888,38 @@ export class ParadisAgentBrowserService extends Disposable {
 				this._builtinAborts.delete(key);
 			}
 		}
+	}
+
+	/**
+	 * 組み込みの呼び元・外の接続先からエージェントへ書くときの決まり（呼び元の LLM が読むので、代わりに何を使うかを書く）。
+	 * - 文は Enter まで一度に送る（入力欄に文を残し、後の送信で見せていない文ごと送らせない）
+	 * - キーは、作業中の相手を止める Esc と Ctrl+C だけ（待っている相手には、Esc 2 回が前の発言を選ぶ画面を開き、Ctrl+C が
+	 *   書きかけを消して 2 回で終了させる）。本文の無い Enter は送らない
+	 * - 利用者が入力欄に書きかけていると分かる（Claude Code の mod が知らせる）ときは送らない
+	 */
+	private _agentWriteRefusal(target: IParadisMcpBuiltinWriteTarget, who: string): string | undefined {
+		if (!target.agent) {
+			return undefined;
+		}
+		if (target.key !== undefined) {
+			if (!PARADIS_AGENT_IDE_CLIENT_KEYS.has(target.key as ParadisAgentIdeKey)) {
+				return `Only escape and ctrl_c can be sent to an agent from ${who}. To send a message, use send_terminal_input with press_enter=true. ${who === 'the voice agent' ? 'To answer a permission or a question, use answer_agent_request.' : 'Permissions and questions can only be answered in Para Code.'}`;
+			}
+			if (!target.working) {
+				return 'The agent is not working right now, so there is nothing to stop. Escape and Ctrl+C are only sent to stop a working agent.';
+			}
+			return undefined;
+		}
+		if (!target.pressesEnter) {
+			return `Text is sent to an agent together with Enter (press_enter=true) from ${who}, so that no text is left waiting in its input box.`;
+		}
+		if (target.paneToken !== undefined) {
+			const draft = paradisClaudeModBridge.draftStateOfPane(target.paneToken);
+			if (draft === 'text' || draft === 'cut') {
+				return 'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.';
+			}
+		}
+		return undefined;
 	}
 
 	/** 送り先の状態の確かめに使う、hook の状態（MCP の呼び出しと同じもの）。 */

@@ -438,10 +438,13 @@ suite('ParadisAgentIdeChannel', () => {
 			const agent = env.add(5, WORKTREE_KEY);
 			const call = (request: object, tier: string, writeOptions: object) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, 'Warp', writeOptions]);
 			const touchId = { requireTouchId: true, decidedTier: 'act' };
-			const actTier = await call({ op: 'sendInput', terminal: id(agent), text: 'go' }, 'act', touchId);
-			const short = await call({ op: 'sendInput', terminal: id(agent), text: 'go' }, 'delegate', touchId);
-			const long = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}` }, 'delegate', touchId);
+			const actTier = await call({ op: 'sendInput', terminal: id(agent), text: 'go', pressEnter: true }, 'act', touchId);
+			const short = await call({ op: 'sendInput', terminal: id(agent), text: 'go', pressEnter: true }, 'delegate', touchId);
+			const long = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}`, pressEnter: true }, 'delegate', touchId);
+			const idleEscape = await call({ op: 'sendKey', terminal: id(agent), key: 'escape' }, 'delegate', touchId);
+			agent.status = 'working';
 			const key = await call({ op: 'sendKey', terminal: id(agent), key: 'escape' }, 'delegate', touchId);
+			agent.status = undefined;
 			const shellEnterAct = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, 'delegate', { decidedTier: 'act' });
 			const typed = await call({ op: 'sendInput', terminal: id(shell), text: 'ls' }, 'delegate', { requireTouchId: true, decidedTier: 'human', kind: 'person' });
 			// the shared process presses Enter only after the paste went through
@@ -449,6 +452,7 @@ suite('ParadisAgentIdeChannel', () => {
 			const ran = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, 'delegate', { decidedTier: 'human' });
 			return {
 				actTier: actTier.error,
+				idleEscape: idleEscape.error,
 				results: [short.ok, long.ok, key.ok, typed.ok, ran.ok],
 				shellEnterAct: shellEnterAct.error?.startsWith('That terminal is a plain shell'),
 				agentSent: agent.sent.map(sent => sent.text.startsWith('[Message sent from an outside terminal connected to Para Code ("Warp")')),
@@ -466,6 +470,7 @@ suite('ParadisAgentIdeChannel', () => {
 		}, {
 			allowed: {
 				actTier: 'Outside terminals cannot run sendInput yet.',
+				idleEscape: 'The agent is not working right now, so there is nothing to stop. Escape and Ctrl+C are only sent to stop a working agent.',
 				results: [true, true, true, true, true],
 				shellEnterAct: true,
 				// the third is the Escape key, which carries no mark
@@ -475,12 +480,14 @@ suite('ParadisAgentIdeChannel', () => {
 				touchIdReasons: [
 					'「go」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
 					'ダイアログで見た文を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					// the idle Escape is refused after Touch ID (the shared process refuses it before Touch ID)
+					'キー「escape」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
 					'キー「escape」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
 					'「ls」を、ターミナル「Terminal 4」で実行します（外のターミナル Warp）',
 				],
 			},
 			failed: [[false, false, false, false, false], 0, 0],
-			declined: [false, 3],
+			declined: [false, 4],
 		});
 	});
 
@@ -491,14 +498,14 @@ suite('ParadisAgentIdeChannel', () => {
 		agent.title = `${'\u300c'.repeat(3)}${'T'.repeat(120)}\u202e`;
 		const call = (request: object, writeOptions: object, id = '0123456789abcdef', tier = 'delegate') => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', [id, request, 'workspace-1', tier, 'W'.repeat(60), writeOptions]);
 		const body = `echo hi; ${'x'.repeat(60)}; rm -rf ~`;
-		const sent = await call({ op: 'sendInput', terminal: id(agent), text: body }, {});
-		const hidden = await call({ op: 'sendInput', terminal: id(agent), text: `${'y'.repeat(90)}\u202eexe` }, {});
+		const sent = await call({ op: 'sendInput', terminal: id(agent), text: body, pressEnter: true }, {});
+		const hidden = await call({ op: 'sendInput', terminal: id(agent), text: `${'y'.repeat(90)}\u202eexe`, pressEnter: true }, {});
 		const bareEnter = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, { requireTouchId: true });
 		const recall = await call({ op: 'sendKey', terminal: id(agent), key: 'up' }, {});
-		const longSent = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}` }, {});
+		const longSent = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}`, pressEnter: true }, {});
 		const cancelled = new CancellationTokenSource();
 		cancelled.cancel();
-		const closedDialog = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}` }, 'workspace-1', 'delegate', 'Warp', {}], cancelled.token);
+		const closedDialog = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}`, pressEnter: true }, 'workspace-1', 'delegate', 'Warp', {}], cancelled.token);
 		cancelled.dispose();
 		const builtinShell = await call({ op: 'createTerminal', space: REPOSITORY.id }, {}, 'builtin-voice', 'act');
 		const reason = env.touchIdReasons[0] ?? '';
@@ -845,8 +852,8 @@ suite('ParadisAgentIdeChannel', () => {
 		const otherLine = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
 		shell.promptLine = 'ls';
 		const ran = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, human);
-		const toAgent = await call({ op: 'sendInput', terminal: id(agent), text: '!rm -rf build' }, { humanPressed: false, decidedTier: 'act' });
-		const external = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: 'go' }, 'workspace-1', 'delegate', 'Warp']);
+		const toAgent = await call({ op: 'sendInput', terminal: id(agent), text: '!rm -rf build', pressEnter: true }, { humanPressed: false, decidedTier: 'act' });
+		const external = await env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', { op: 'sendInput', terminal: id(agent), text: 'go', pressEnter: true }, 'workspace-1', 'delegate', 'Warp']);
 		const messages = env.notifications.map(notification => String(notification.message));
 		assert.deepStrictEqual({
 			outside: [outside.ok, elsewhere.sent.length],

@@ -216,7 +216,7 @@ export type ParadisAgentIdeRequest =
 	/** 送る前の確かめ。範囲の判断をして、状態の判断に使うペイントークンを返す。 */
 	| { readonly op: 'resolveWriteTarget'; readonly terminal: string }
 	/** 貼り付けだけ。Enter は shared process が状態を確かめ直してから `sendKey` で送る。 */
-	| { readonly op: 'sendInput'; readonly terminal: string; readonly text: string }
+	| { readonly op: 'sendInput'; readonly terminal: string; readonly text: string; /** 続けて Enter を押す（組み込みの呼び元・外の接続先で、エージェントへ文を残さないかを窓が確かめる）。 */ readonly pressEnter?: boolean }
 	/** `typedText` は直前に貼った本文（Enter の直前の画面の確認で、その部分を除くため）。 */
 	| { readonly op: 'sendKey'; readonly terminal: string; readonly key: ParadisAgentIdeKey; readonly typedText?: string }
 	/** `closeWhenDone` が無ければ、呼び出し元のタブが「終わったら閉じる」で見張られているときだけ引き継ぐ（ウィンドウ側で決める）。 */

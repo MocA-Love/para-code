@@ -427,7 +427,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 					? { ok: true, data: { terminal: target.value.id }, internal: { paneToken: target.value.token, status: this._status(target.value), agent: this._runsAgent(target.value), screen: this._screen(target.value.instance, 0), ...(target.value.instance.remoteAuthority ? { remote: true } : {}) } }
 					: target;
 			}
-			case 'sendInput': return this._sendInput(callerToken, request.terminal, request.text, context);
+			case 'sendInput': return this._sendInput(callerToken, request.terminal, request.text, context, request.pressEnter === true);
 			case 'sendKey': return this._sendKey(callerToken, request.terminal, request.key, request.typedText, context);
 			case 'launchAgent': return this._launchAgent(callerToken, request, context);
 			case 'createTerminal': return this._createTerminal(callerToken, request.space, context);
@@ -1263,7 +1263,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 	// --- 送信 ----------------------------------------------------------------------------------
 
 	/** 貼り付けだけ行う。Enter は shared process が状態を確かめ直してから `sendKey` で送る。 */
-	private async _sendInput(callerToken: string, id: string, text: string, context: IParadisAgentIdeCallContext = {}): Promise<ParadisAgentIdeResult> {
+	private async _sendInput(callerToken: string, id: string, text: string, context: IParadisAgentIdeCallContext = {}, pressEnter = false): Promise<ParadisAgentIdeResult> {
 		// 組み込みの呼び元の Touch ID は、ほかの確かめより先に済ませ、指を待った後の状態で確かめ直す
 		const resolved = await this._resolveWritableAfterTouchId(callerToken, id, context, text);
 		if (!resolved.ok) {
@@ -1291,6 +1291,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const agent = this._runsAgent(target);
 		const builtin = callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX);
 		const outside = this._isOutsideClient(callerToken);
+		// 組み込みの呼び元と外の接続先は、エージェントへ文だけを残せない（後の送信で、見せていない文ごと送らせない）
+		if (agent && (builtin || outside) && !pressEnter) {
+			return fail('Text is sent to an agent together with Enter (press_enter=true), so that no text is left waiting in its input box.');
+		}
 		// 組み込みの呼び元と外の接続先の文には、設定に関係なく必ず印を付ける（先頭の `!` がエージェントのシェル実行にならないように。
 		// 印の文も、どこから届いたか分かるものにする）
 		const marked = agent && (builtin || outside || paradisAgentIdeMarkAgentInput(this.configurationService.getValue(PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING)));
@@ -1341,6 +1345,19 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const status = this._status(target);
 		if (paradisAgentIdeNeedsHuman(status)) {
 			return fail(NEEDS_HUMAN);
+		}
+		// 組み込みの呼び元と外の接続先からエージェントへは、作業中の相手を止める Esc・Ctrl+C と、貼った文の Enter だけ。
+		// 作業中かは、Touch ID の後・送る直前のこの状態で確かめる
+		if (this._runsAgent(target) && (callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) || this._isOutsideClient(callerToken))) {
+			if (key === 'enter') {
+				if (typedText === undefined) {
+					return fail('Enter is not sent to an agent on its own. Send the message with send_terminal_input and press_enter=true.');
+				}
+			} else if (!PARADIS_AGENT_IDE_CLIENT_KEYS.has(key)) {
+				return fail(`Only escape and ctrl_c can be sent to an agent. To send a message, use send_terminal_input with press_enter=true. ${callerToken.startsWith(PARADIS_AGENT_IDE_BUILTIN_CALLER_PREFIX) ? 'To answer a permission or a question, use answer_agent_request.' : 'Permissions and questions can only be answered in Para Code.'}`);
+			} else if (status !== 'working') {
+				return fail('The agent is not working right now, so there is nothing to stop. Escape and Ctrl+C are only sent to stop a working agent.');
+			}
 		}
 		if (key === 'enter') {
 			// 画面の確認はシェルかエージェントかによらず掛ける。読めないときは確かめられないので送らない。

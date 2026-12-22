@@ -4832,7 +4832,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			callTool: async () => undefined,
 			callBuiltinWrite: async (_name: string, _args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
 				await route.callWindow({ op: 'resolveWriteTarget' });
-				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text });
+				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text, working: false });
 				if (refusal !== undefined) {
 					return { isError: true, content: [{ type: 'text', text: refusal }] };
 				}
@@ -4976,7 +4976,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			callBuiltinWrite: async (_name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
 				const { text, press_enter } = args as { text: string; press_enter: boolean };
 				await route.callWindow({ op: 'resolveWriteTarget' });
-				const refusal = await route.confirm({ agent: targetIsAgent, pressesEnter: press_enter, text });
+				const refusal = await route.confirm({ agent: targetIsAgent, pressesEnter: press_enter, text, working: false });
 				if (refusal !== undefined) {
 					return { isError: true, content: [{ type: 'text', text: refusal }] };
 				}
@@ -5007,7 +5007,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 				emptyCommand: emptyCommand?.startsWith('Outside terminals cannot press Enter on its own'),
 				longCommand: longCommand?.startsWith('The command is longer than 80 characters'),
 				toAgent,
-				leftInBox: leftInBox?.startsWith('Outside terminals send text to an agent together with Enter'),
+				leftInBox: leftInBox?.startsWith('Text is sent to an agent together with Enter (press_enter=true) from outside terminals'),
 				recall: recall.message?.startsWith('Outside terminals can only send the keys escape, ctrl_c'),
 				windowCalls,
 			}, {
@@ -5035,5 +5035,30 @@ suite('ParadisAgentBrowser authority integration', () => {
 			registration.dispose();
 			fixture.service.dispose();
 		}
+	});
+	test('a built-in or outside caller sends an agent only whole messages, Escape and Ctrl+C while it works, and nothing over a draft the user is typing', () => {
+		const fixture = createFixture();
+		const refusal = (target: object, who = 'the voice agent') => Reflect.get(fixture.service, '_agentWriteRefusal').call(fixture.service, { agent: true, pressesEnter: false, text: '', working: false, ...target }, who) as string | undefined;
+		const result = {
+			shell: refusal({ agent: false, key: 'up' }),
+			recall: refusal({ key: 'up' })?.includes('use answer_agent_request'),
+			recallOutside: refusal({ key: 'up' }, 'outside terminals')?.includes('can only be answered in Para Code'),
+			bareEnter: refusal({ key: 'enter' })?.startsWith('Only escape and ctrl_c'),
+			idleEscape: refusal({ key: 'escape' })?.startsWith('The agent is not working right now'),
+			workingCtrlC: refusal({ key: 'ctrl_c', working: true }),
+			leftInBox: refusal({ text: 'half' })?.startsWith('Text is sent to an agent together with Enter'),
+			whole: refusal({ text: 'go', pressesEnter: true, paneToken: 'no-mod-pane' }),
+		};
+		fixture.service.dispose();
+		assert.deepStrictEqual(result, {
+			shell: undefined,
+			recall: true,
+			recallOutside: true,
+			bareEnter: true,
+			idleEscape: true,
+			workingCtrlC: undefined,
+			leftInBox: true,
+			whole: undefined,
+		});
 	});
 });
