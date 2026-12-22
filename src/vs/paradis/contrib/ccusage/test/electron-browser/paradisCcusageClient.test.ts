@@ -519,7 +519,7 @@ suite('ParadisCcusageClient', () => {
 			today: [{ period: today, totalCost: 6, modelBreakdowns }],
 			blocks: { id: 'b', startTime: '2026-12-21T01:00:00.000Z', endTime: '2026-12-21T06:00:00.000Z', costUSD: 6, models: ['claude-opus-5-6', 'claude-opus-5-5'] },
 			session: [{ sessionId: 's1', projectPath: '-tmp-demo', totalCost: 6, totalTokens: 2_200_000, modelsUsed: ['claude-opus-5-6', 'claude-opus-5-5'], modelBreakdowns }],
-			projects: {},
+			projects: { '-tmp-demo': [{ date: today, totalCost: 6, modelBreakdowns }] },
 		};
 		const channel = { call: async <T>(_command: string, [request]: [{ kind: string }]): Promise<T> => ({ value: values[request.kind], fetchedAt: now.getTime(), stale: false }) as T };
 		const client = new ParadisCcusageClient(
@@ -532,11 +532,13 @@ suite('ParadisCcusageClient', () => {
 			slices: dashboard.days[0].models.map(slice => [slice.model, slice.cost, slice.missingPricing]),
 			block: dashboard.block?.unpriced,
 			sessions: dashboard.sessions.map(session => [session.totalCost, session.unpriced]),
+			projects: dashboard.projects.map(project => project.dailyCosts.map(day => [day.cost, day.unpriced])),
 			today: await client.fetchToday(),
 		}, {
 			slices: [['claude-opus-5-5', 6, undefined], ['claude-opus-5-6', 0, true]],
 			block: true,
 			sessions: [[6, true]],
+			projects: [[[6, true]]],
 			today: { cost: 6, unpriced: true },
 		});
 	});

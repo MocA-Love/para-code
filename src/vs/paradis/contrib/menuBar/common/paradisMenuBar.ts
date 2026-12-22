@@ -174,6 +174,8 @@ export interface IParadisMenuBarCost {
 	readonly label?: string;
 	readonly remote: boolean;
 	readonly usd: number;
+	/** 単価の分からないモデルを使っていて、`usd` に入っていない分がある。 */
+	readonly unpriced?: boolean;
 	readonly fetchedAt: number;
 }
 
@@ -309,7 +311,7 @@ function sanitizeCost(value: unknown): IParadisMenuBarCost | undefined {
 		return undefined;
 	}
 	const label = text(input.label);
-	return { sourceKey, ...(label ? { label } : {}), remote: input.remote === true, usd, fetchedAt };
+	return { sourceKey, ...(label ? { label } : {}), remote: input.remote === true, usd, ...(input.unpriced === true ? { unpriced: true } : {}), fetchedAt };
 }
 
 function sanitizeInbox(value: unknown): IParadisMenuBarInbox {

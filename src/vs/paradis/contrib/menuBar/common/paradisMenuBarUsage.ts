@@ -14,6 +14,7 @@
 // 行かず、前に受け取った値を古さを添えて出す。
 
 import { localize } from '../../../../nls.js';
+import { paradisFormatPricedUsd } from '../../ccusage/common/paradisCcusageFormat.js';
 import type { IParadisLimitsAccount, IParadisLimitsWindow } from '../../limitsMonitor/common/paradisLimitsMonitor.js';
 import { IParadisMenuBarAccount, IParadisMenuBarCost, IParadisMenuBarSettings, IParadisMenuBarUsageSource, IParadisMenuBarWindowUsage, ParadisMenuBarProvider } from './paradisMenuBar.js';
 
@@ -330,7 +331,9 @@ export function paradisMenuBarStaleMinutes(accounts: readonly IParadisMenuBarMer
 
 export interface IParadisMenuBarTodayCost {
 	readonly totalUsd: number;
-	readonly parts: readonly { readonly label: string; readonly usd: number }[];
+	readonly parts: readonly { readonly label: string; readonly usd: number; readonly unpriced?: boolean }[];
+	/** 単価の分からない分があり、`totalUsd` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 function sameLocalDay(a: number, b: number): boolean {
@@ -347,10 +350,15 @@ export function paradisMenuBarTodayCost(costs: readonly IParadisMenuBarCost[], i
 	}
 	return {
 		totalUsd: today.reduce((sum, cost) => sum + cost.usd, 0),
-		parts: today.map(cost => ({ label: cost.remote ? (cost.label ?? cost.sourceKey) : localize('paradis.menuBar.thisMachine', "この PC"), usd: cost.usd })),
+		parts: today.map(cost => ({ label: cost.remote ? (cost.label ?? cost.sourceKey) : localize('paradis.menuBar.thisMachine', "この PC"), usd: cost.usd, ...(cost.unpriced ? { unpriced: true } : {}) })),
+		...(today.some(cost => cost.unpriced) ? { unpriced: true } : {}),
 	};
 }
 
-export function paradisMenuBarFormatUsd(usd: number): string {
+/** 金額。単価の分からない分があるときは、AI コストの画面と同じ「単価不明」「$12.34 以上」で書く。 */
+export function paradisMenuBarFormatUsd(usd: number, unpriced = false): string {
+	if (unpriced) {
+		return paradisFormatPricedUsd(usd, true);
+	}
 	return `$${usd.toFixed(2)}`;
 }

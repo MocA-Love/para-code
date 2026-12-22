@@ -56,7 +56,7 @@ export function ModelPill({ agent, model, effort, modelControl, onClaudeSetting,
 		}
 	}, [codexUpdatePending, modelControl?.errorMessage, modelControl?.status, open]);
 
-	const claudeCatalog = useClaudeModelOptions(agent);
+	const claudeCatalog = useClaudeModelOptions(agent, undefined, model);
 	const codexModels = modelControl?.models ?? [];
 	const agentAccent = agent === 'claude' ? colors.claude : colors.accent;
 	const agentAccentWash = agent === 'claude' ? tint(colors.claude, alpha.wash) : colors.accentWash;
