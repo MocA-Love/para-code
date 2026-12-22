@@ -62,6 +62,14 @@ export function rexFitNoticeCopy(notice: RexFitYield | 'failed'): { readonly tit
 	}
 }
 
+/**
+ * 頼むときに `takeover`（譲った相手から取り直す）を付けるか。利用者が「スマホに合わせる」を選んだときと、アプリが裏から前面に
+ * 戻ったとき。戻っただけなら、別の端末に譲っている分は取り直さない。
+ */
+export function rexFitTakesOver(input: { readonly chosen: boolean; readonly returned: boolean; readonly status: RexFitStatus | undefined }): boolean {
+	return input.chosen || (input.returned && rexFitYieldOf(input.status) !== 'device');
+}
+
 /** 寸法を PC へ頼むまで待つ時間（回転・iPad の列幅の変化が続く間は 1 回にまとめる）。 */
 export const REX_FIT_SEND_DELAY_MS = 300;
 
