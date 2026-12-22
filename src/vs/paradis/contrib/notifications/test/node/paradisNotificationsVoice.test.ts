@@ -273,6 +273,25 @@ suite('ParadisNotificationsService voice handoff', () => {
 		]);
 	});
 
+	test('a PC-only voice (read again after the voice agent could not) is synthesized but not streamed to the mobile', async () => {
+		const outcomes: unknown[] = [];
+		for (const pcOnly of [false, true]) {
+			const fetchStub = stubFetch();
+			const ingest = new FakeIngest();
+			const { service } = createService(ingest);
+			const mobile: string[] = [];
+			const subscription = service.onDidCreateMobileVoiceClip(event => mobile.push(event.kind));
+			const probe = service.setMobileVoiceListenerProbe(() => 1);
+			service.notifyAudio({ ...request('読み直し'), ...(pcOnly ? { pcOnly: true } : {}) });
+			await timeout(30);
+			outcomes.push({ pcOnly, fetched: fetchStub.callCount, mobile: mobile.filter(kind => kind === 'stream-start').length });
+			probe.dispose();
+			subscription.dispose();
+			sinon.restore();
+		}
+		assert.deepStrictEqual(outcomes, [{ pcOnly: false, fetched: 1, mobile: 1 }, { pcOnly: true, fetched: 1, mobile: 0 }]);
+	});
+
 	test('does not synthesize a do-not-disturb voice when the mobile left while it waited in the queue (Q310 A)', async () => {
 		const fetchStub = stubFetch();
 		const ingest = new FakeIngest();

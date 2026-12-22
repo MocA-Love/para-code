@@ -19,6 +19,7 @@ import type { IParadisElevenLabsVoice } from '../../notifications/common/paradis
 import {
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
+	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	PARADIS_VOICE_AGENT_VOICE_SETTING,
 	PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING,
 	PARADIS_VOICE_AGENT_WAKE_SETTING,
@@ -34,6 +35,7 @@ import { ParadisVoiceAgentDropReason } from '../common/paradisVoiceAgentTurnTaki
 import { IParadisVoiceAgentSpeakerCheck, paradisVoiceAgentConfirmAnswer } from '../common/paradisVoiceAgentConfirm.js';
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
+import { IParadisSpeechAnnouncement, IParadisSpeechRouteService } from '../../notifications/browser/paradisSpeechRoute.js';
 import { paradisVoiceAgentLiveCostUsd } from '../common/paradisVoiceAgentGeminiLive.js';
 
 export const IParadisVoiceAgentVoiceService = createDecorator<IParadisVoiceAgentVoiceService>('paradisVoiceAgentVoiceService');
@@ -81,6 +83,8 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	readonly onDidChange: Event<void> = this._onDidChange.event;
 
 	private readonly sessionEvents = this._register(new MutableDisposable<DisposableStore>());
+	/** 通知の読み上げの受け口（聞いている・話している間だけつなぐ。待ち受け・準備中・止めている間は外す）。 */
+	private readonly speechSink = this._register(new MutableDisposable());
 	private _state: ParadisVoiceAgentVoiceState = 'off';
 	private _interim: string | undefined;
 	private turnSequence = 0;
@@ -110,6 +114,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		@IParadisNotificationsSettingsService private readonly notificationsSettings: IParadisNotificationsSettingsService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 		@IParadisVoiceAgentWakeService private readonly wakeService: IParadisVoiceAgentWakeService,
+		@IParadisSpeechRouteService private readonly speechRoute: IParadisSpeechRouteService,
 	) {
 		super();
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
@@ -580,7 +585,35 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		}
 	}
 
+	/** 声の会話の間に届いた通知を、この会話で読む。読めなかったら false（通知は元の読み上げで鳴る）。 */
+	private async announce(announcement: IParadisSpeechAnnouncement): Promise<boolean> {
+		const conversation = this.conversation;
+		if (this._state !== 'listening' && this._state !== 'speaking') {
+			return false;
+		}
+		if (paradisVoiceAgentOverBudget({ ...conversation.monthlyUsage, usd: conversation.monthlyUsage.usd + this.unchargedUsd }, conversation.monthlyBudget)) {
+			return false;
+		}
+		let text = announcement.text;
+		if (this.live) {
+			// Gemini Live では文が Google へ渡る。画面の文字を外部へ送らない設定なら、Para Code が作った文だけにする
+			text = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true ? announcement.text : announcement.plainText;
+		}
+		const spoken = await this.voice.session().announce(this.live ? `[Para Code] A notification for the user (not something the user said). Tell the user briefly in their language: ${text}` : text);
+		if (spoken) {
+			conversation.addNote(localize('paradis.voiceAgent.voice.announced', "知らせを読みました: {0}", text));
+		}
+		return spoken;
+	}
+
 	private setState(state: ParadisVoiceAgentVoiceState): void {
+		if (state === 'listening' || state === 'speaking') {
+			if (!this.speechSink.value) {
+				this.speechSink.value = this.speechRoute.setSink({ announce: announcement => this.announce(announcement) });
+			}
+		} else {
+			this.speechSink.clear();
+		}
 		if (state === 'off') {
 			this._talking = false;
 			this.conversation.setLiveSink(undefined);

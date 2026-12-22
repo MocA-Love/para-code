@@ -70,6 +70,11 @@ export class ParadisGeminiLive extends Disposable {
 		return this.socket !== undefined;
 	}
 
+	/** setup が済んでいて、すぐに送れる（つなぎ直しの途中・切れている間は false）。 */
+	get isReady(): boolean {
+		return this.ready && this.socket !== undefined && !this.failed;
+	}
+
 	connect(): void {
 		if (this.socket !== undefined || this.failed) {
 			return;

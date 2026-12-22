@@ -548,13 +548,16 @@ export class ParadisNotificationsService extends Disposable implements IParadisL
 		}
 		// 合成を受け取りながらモバイルへも流す（voice.stream.v1。受け取れない端末には終わってから 1 本で送る）
 		// 合成の再試行をまたいでも、1 件につきモバイルへの流れは 1 本（ParadisMobileVoiceTaskGate）
-		const synthesizeDirect = synthesizeStream;
-		const mobileGainKey = gainKey;
-		const mobileGate = new ParadisMobileVoiceTaskGate(() => this.beginMobileVoiceStream(mobileGainKey));
-		synthesizeStream = async () => {
-			const synthesis = await synthesizeDirect();
-			return { ...synthesis, body: paradisTeeBody(synthesis.body, () => mobileGate.openSink()) };
-		};
+		// pcOnly（モバイルへは先に送ってある）なら流さない
+		if (request.pcOnly !== true) {
+			const synthesizeDirect = synthesizeStream;
+			const mobileGainKey = gainKey;
+			const mobileGate = new ParadisMobileVoiceTaskGate(() => this.beginMobileVoiceStream(mobileGainKey));
+			synthesizeStream = async () => {
+				const synthesis = await synthesizeDirect();
+				return { ...synthesis, body: paradisTeeBody(synthesis.body, () => mobileGate.openSink()) };
+			};
+		}
 		// 感情タグ（[...]）入りの発話は、音量の覚え直しに使わない
 		const tagged = /\[[^\]]+\]/.test(text);
 		// まだ誰も鳴らしていない着信音
