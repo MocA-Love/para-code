@@ -30,7 +30,8 @@ import { paradisOpenCodeCliRegistry, paradisVerifyOpenCodeCliOnThisHost } from '
 import { paradisIsOpenCodeResumeCli, paradisNormalizeOpenCodeCliLabel } from '../../../../platform/terminal/common/paradisOpenCodeCompatibleCli.js';
 import { IParadisOpenCodeDatabase, IParadisOpenCodeSession, listOpenCodeSessions, paradisOpenCodeDatabasePaths, paradisWithOpenCodeDatabase, readOpenCodeMessages, readOpenCodeMessagesIn } from './paradisOpenCodeHistory.js';
 import { ParadisSessionSearchTextCache } from './paradisSessionSearchTextCache.js';
-import { ParadisSessionSummaryIndex } from './paradisSessionSummaryIndex.js';
+import { IParadisClaudeSummaryPlaces, IParadisLinePlace, ParadisClaudeSummaryPlaces } from './paradisClaudeSummaryPlaces.js';
+import { paradisSessionFileStamp, ParadisSessionSummaryIndex } from './paradisSessionSummaryIndex.js';
 import { IParadisAgentLaunchRecordRequest, ParadisAgentLaunchLedger } from './paradisAgentLaunchLedger.js';
 import { IParadisAntigravityConversationSummary, paradisAntigravityBrainRoot, paradisAntigravityCliHome, paradisAntigravitySummariesDatabasePath, paradisAntigravityTranscriptPath, paradisListAntigravityConversations } from './paradisAntigravityHistory.js';
 import {
@@ -284,21 +285,21 @@ async function readFileHead(filePath: string, allowedRoot: string, expected: IFi
  * 先頭 headLimit バイトと、それに収まらなかった場合の末尾 tailLimit バイトを読む（重なる分は末尾から除く）。
  * 末尾の先頭行は境界で切れているので捨てる。
  */
-async function readFileHeadAndTail(filePath: string, allowedRoot: string, expected: IFileIdentity, headLimit: number, tailLimit: number, beforeOpen?: (filePath: string) => Promise<void>): Promise<{ head: string; tail: string }> {
+async function readFileHeadAndTail(filePath: string, allowedRoot: string, expected: IFileIdentity, headLimit: number, tailLimit: number, beforeOpen?: (filePath: string) => Promise<void>): Promise<{ head: string; tail: string; /** `tail` が終わる場所（バイト）。 */ tailEnd: number }> {
 	const { handle, stat } = await openVerifiedFile(filePath, allowedRoot, expected, beforeOpen);
 	try {
 		const head = Buffer.alloc(Math.min(stat.size, headLimit));
 		const { bytesRead } = await handle.read(head, 0, head.length, 0);
 		const headText = head.subarray(0, bytesRead).toString('utf8');
 		if (stat.size <= headLimit) {
-			return { head: headText, tail: '' };
+			return { head: headText, tail: '', tailEnd: stat.size };
 		}
 		const tailLength = Math.min(stat.size - headLimit, tailLimit);
 		const tail = Buffer.alloc(tailLength);
 		const tailRead = await handle.read(tail, 0, tail.length, stat.size - tailLength);
 		const tailLines = tail.subarray(0, tailRead.bytesRead).toString('utf8').split('\n');
 		tailLines.shift();
-		return { head: headText, tail: tailLines.join('\n') };
+		return { head: headText, tail: tailLines.join('\n'), tailEnd: stat.size - tailLength + tailRead.bytesRead };
 	} finally {
 		await handle.close();
 	}
@@ -418,6 +419,17 @@ function firstPromptSummary(lines: readonly string[], agent: ParadisResumeAgent)
 	return undefined;
 }
 
+/** 記録の行が利用者の依頼なら、その文と時刻。 */
+function claudePrompt(line: string): { readonly text: string; readonly timestamp?: number } | undefined {
+	const message = parseLine(line, 'claude');
+	return message?.role === 'user' && message.text ? { text: message.text, timestamp: message.timestamp } : undefined;
+}
+
+function claudeSummary(id: string, title: string | undefined, firstPrompt: string | undefined, createdAt: number | undefined, model: string | undefined, codeMode: boolean): IClaudeTranscriptSummary {
+	const display = title ?? firstPrompt ?? id;
+	return { title: clipped(display, 160), preview: clipped(firstPrompt ?? display, 260), createdAt, empty: firstPrompt === undefined, model, codeMode };
+}
+
 function normalizePath(value: string): string {
 	const normalized = resolve(value).replace(/\\/g, '/').replace(/\/$/, '');
 	return isWindows ? normalized.toLowerCase() : normalized;
@@ -456,6 +468,8 @@ export class ParadisSessionResumeService {
 	private readonly antigravitySummaries = new ParadisSessionSummaryIndex<IAntigravityTranscriptSummary>();
 	/** ユーザーの会話でない記録（サブエージェントなど）は null。 */
 	private readonly codexRolloutSummaries = new ParadisSessionSummaryIndex<ICodexRolloutSummary | null>();
+	/** Claude の記録の、題と最初の依頼の場所の控え（アプリを起動し直しても残る）。 */
+	private readonly claudePlaces: ParadisClaudeSummaryPlaces;
 	private readonly searchTextReadLimiter = new Limiter<string>(MAX_CONCURRENT_SEARCH_TEXT_READS);
 	private readonly activeListRequests = new Map<string, Promise<readonly IParadisResumeSession[]>>();
 	private readonly searchRevisions = new Map<string, number>();
@@ -482,6 +496,8 @@ export class ParadisSessionResumeService {
 			readonly antigravityHome?: string;
 			/** Code Mode の再開用の設定ファイルを置くフォルダ（既定はこのマシンの `~/.para-code`。テストは仮のフォルダを渡す）。 */
 			readonly paraCodeDirectory?: string;
+			/** Claude の記録の場所の控えを置くファイル（渡さなければ控えない）。 */
+			readonly claudePlacesFile?: string;
 		} | undefined,
 		@ILogService private readonly logService: ILogService,
 	) {
@@ -494,6 +510,7 @@ export class ParadisSessionResumeService {
 		this.antigravityHome = dependencies?.antigravityHome ?? homedir();
 		this.paraCodeDirectory = dependencies?.paraCodeDirectory ?? join(homedir(), '.para-code');
 		this.launchLedger = new ParadisAgentLaunchLedger(this.paraCodeDirectory, this.logService);
+		this.claudePlaces = new ParadisClaudeSummaryPlaces(dependencies?.claudePlacesFile, this.logService);
 		this.searchTextCache = new ParadisSessionSearchTextCache(dependencies?.searchCacheMaxBytes ?? DEFAULT_SEARCH_TEXT_CACHE_BYTES);
 	}
 
@@ -657,6 +674,7 @@ export class ParadisSessionResumeService {
 		// そのホームからは一覧に出てこない。同じ場所に同じファイル（ハードリンク）があれば、そのホームで再開させる。
 		const visible = await Promise.all(deduplicated.slice(0, MAX_SESSIONS).map(session => isPreferred(session) ? session : this.withLinkedPreferredCodexHome(session, preferredCodexHomes)));
 		this.trimCatalog(new Set(visible.map(session => session.catalogId)));
+		void this.claudePlaces.save();
 		return await this.attachLatestMessages(visible);
 	}
 
@@ -1190,26 +1208,59 @@ export class ParadisSessionResumeService {
 		await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, () => worker()));
 	}
 
-	private async readClaudeSummary(id: string, transcriptPath: string, claudeHome: string, identity: IFileIdentity): Promise<IClaudeTranscriptSummary> {
-		const data = await readFileHeadAndTail(transcriptPath, claudeHome, identity, SUMMARY_HEAD_BYTES, SUMMARY_TAIL_BYTES, this.beforeSummaryRead);
+	private async readClaudeSummary(id: string, transcriptPath: string, claudeHome: string, stat: Stats): Promise<IClaudeTranscriptSummary> {
+		const stamp = paradisSessionFileStamp(stat);
+		const places = await this.claudePlaces.get(transcriptPath, stamp);
+		const known = places && await this.readClaudeSummaryAt(id, transcriptPath, claudeHome, stat, places);
+		if (known) {
+			return known;
+		}
+		const data = await readFileHeadAndTail(transcriptPath, claudeHome, stat, SUMMARY_HEAD_BYTES, SUMMARY_TAIL_BYTES, this.beforeSummaryRead);
 		const headLines = data.head.split('\n');
 		const lines = data.tail.length > 0 ? [...headLines, ...data.tail.split('\n')] : headLines;
 		const title = paradisClaudeTranscriptTitle(lines);
-		let firstPrompt: string | undefined;
-		let createdAt: number | undefined;
-		for (const line of headLines) {
-			const message = parseLine(line, 'claude');
-			if (message?.role === 'user' && message.text) {
-				firstPrompt = message.text;
-				createdAt = message.timestamp;
-				break;
+		const promptIndex = headLines.findIndex(line => claudePrompt(line) !== undefined);
+		const prompt = promptIndex === -1 ? undefined : claudePrompt(headLines[promptIndex]);
+		const model = paradisClaudeTranscriptLastModel(lines);
+		const codeMode = paradisClaudeTranscriptCodeMode(lines);
+		const titleIndex = title === undefined ? -1 : lines.findLastIndex(line => paradisClaudeTranscriptTitle([line]) === title);
+		const linePlace = (index: number): IParadisLinePlace | undefined => {
+			if (index === -1) {
+				return undefined;
 			}
-		}
-		const display = title ?? firstPrompt ?? id;
-		return {
-			title: clipped(display, 160), preview: clipped(firstPrompt ?? display, 260), createdAt, empty: firstPrompt === undefined,
-			model: paradisClaudeTranscriptLastModel(lines), codeMode: paradisClaudeTranscriptCodeMode(lines),
+			const length = Buffer.byteLength(lines[index]);
+			// 先頭から読んだ行は前から、末尾から読んだ行は後ろから数える
+			return index < headLines.length
+				? { offset: lines.slice(0, index).reduce((offset, line) => offset + Buffer.byteLength(line) + 1, 0), length }
+				: { offset: lines.slice(index + 1).reduce((offset, line) => offset - Buffer.byteLength(line) - 1, data.tailEnd) - length, length };
 		};
+		await this.claudePlaces.set(transcriptPath, stamp, { prompt: linePlace(promptIndex), title: linePlace(titleIndex), createdAt: prompt?.timestamp, model, codeMode });
+		return claudeSummary(id, title, prompt?.text, prompt?.timestamp, model, codeMode);
+	}
+
+	/** 控えてある場所の行だけを読んで要約を作る。その場所に思ったとおりの行が無ければ undefined（呼び出し側が全体を読み直す）。 */
+	private async readClaudeSummaryAt(id: string, transcriptPath: string, claudeHome: string, stat: Stats, places: IParadisClaudeSummaryPlaces): Promise<IClaudeTranscriptSummary | undefined> {
+		const { handle } = await openVerifiedFile(transcriptPath, claudeHome, stat, this.beforeSummaryRead);
+		try {
+			const readLine = async (place: IParadisLinePlace | undefined): Promise<string | undefined> => {
+				if (!place || place.offset + place.length > stat.size) {
+					return undefined;
+				}
+				const buffer = Buffer.alloc(place.length);
+				const { bytesRead } = await handle.read(buffer, 0, buffer.length, place.offset);
+				return buffer.subarray(0, bytesRead).toString('utf8');
+			};
+			const promptLine = await readLine(places.prompt);
+			const titleLine = await readLine(places.title);
+			const prompt = promptLine !== undefined ? claudePrompt(promptLine) : undefined;
+			const title = titleLine !== undefined ? paradisClaudeTranscriptTitle([titleLine]) : undefined;
+			if ((places.prompt && !prompt) || (places.title && title === undefined)) {
+				return undefined;
+			}
+			return claudeSummary(id, title, prompt?.text, places.createdAt, places.model, places.codeMode);
+		} finally {
+			await handle.close();
+		}
 	}
 
 	/**
@@ -1540,8 +1591,13 @@ export class ParadisSessionResumeChannel<TContext = string> implements IServerCh
 	}
 }
 
+/** 控えを置くファイル。読み取る記録と同じマシンの、起動の控え（{@link ParadisAgentLaunchLedger}）と同じフォルダ。 */
+function claudePlacesFile(): string {
+	return join(homedir(), '.para-code', 'session-history-places.json');
+}
+
 export function registerParadisSessionResume(server: IPCServer<string>, logService: ILogService): IDisposable {
-	const service = new ParadisSessionResumeService(undefined, logService);
+	const service = new ParadisSessionResumeService({ claudePlacesFile: claudePlacesFile() }, logService);
 	server.registerChannel(PARADIS_SESSION_RESUME_CHANNEL, new ParadisSessionResumeChannel(service));
 	return { dispose() { } };
 }
@@ -1553,7 +1609,7 @@ export function registerParadisSessionResume(server: IPCServer<string>, logServi
  * マシンで動き、接続先のホームには一切到達できないため、同じチャネルを接続先にも生やす。
  */
 export function registerParadisSessionResumeForServer<TContext>(server: IPCServer<TContext>, logService: ILogService): IDisposable {
-	const service = new ParadisSessionResumeService(undefined, logService);
+	const service = new ParadisSessionResumeService({ claudePlacesFile: claudePlacesFile() }, logService);
 	server.registerChannel(PARADIS_SESSION_RESUME_CHANNEL, new ParadisSessionResumeChannel<TContext>(service));
 	// service は取り置きの Map しか持たず（開いた handle は都度 close される）、解放すべき資源が無い。
 	return { dispose() { } };

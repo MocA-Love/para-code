@@ -16,6 +16,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { IParadisResumeListRequest, IParadisResumeSpace, paradisAgentResumeCommandLine, paradisAntigravityModelParts, paradisResumeModelLabel } from '../../common/paradisSessionResume.js';
+import { ParadisClaudeSummaryPlaces } from '../../node/paradisClaudeSummaryPlaces.js';
 import { ParadisSessionResumeChannel, ParadisSessionResumeService } from '../../node/paradisSessionResumeChannel.js';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -532,6 +533,55 @@ suite('ParadisSessionResume', () => {
 			reads: [['first.jsonl', 'second.jsonl'], [], ['second.jsonl']],
 			same: true,
 			titles: ['First prompt', 'Renamed'],
+		});
+	});
+
+	test('after a restart, reads only the lines it noted, without writing any conversation text, and rebuilds broken or outdated notes', async () => {
+		const file = join(root, 'places', 'notes.json');
+		const restart = async (before?: () => Promise<void>) => {
+			await before?.();
+			const read: number[] = [];
+			const service = new ParadisSessionResumeService({
+				antigravityHome: join(root, 'agy-home'), openCodeDatabases: async () => [], claudePlacesFile: file,
+				resolveAgentHomes: cwd => ({ claude: claudeHome, codex: codexHome, matchCwd: cwd }),
+			}, new NullLogService());
+			const claudePlaces = (service as unknown as { claudePlaces: ParadisClaudeSummaryPlaces }).claudePlaces;
+			const set = claudePlaces.set.bind(claudePlaces);
+			claudePlaces.set = async (...args) => { read.push(1); return set(...args); };
+			const sessions = await service.list(createListRequest());
+			await claudePlaces.save();
+			return { sessions: sessions.map(session => [session.id, session.title, session.preview, session.createdAt, session.model, session.codeMode, session.empty]).sort(), fullReads: read.length };
+		};
+		const assistant = JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'Reply' }] } });
+		const filler = Array.from({ length: 30 }, () => JSON.stringify({ type: 'progress', data: '詰め物'.repeat(4_000) }));
+		// 名前が先頭の 512KB にも入らない長い会話・題の無い会話・依頼の無い会話
+		await writeLines(join(claudeProject, 'long.jsonl'), [JSON.stringify({ type: 'repl-mode', replMode: true }), claudeMessage('user', '秘密の依頼 secret prompt'), ...filler, assistant, JSON.stringify({ type: 'custom-title', customTitle: '付けた名前 secret title' }), assistant]);
+		await writeLines(join(claudeProject, 'untitled.jsonl'), [claudeMessage('user', 'secret only prompt'), assistant]);
+		await writeLines(join(claudeProject, 'empty.jsonl'), [JSON.stringify({ type: 'progress' })]);
+
+		const first = await restart();
+		const saved = await fs.readFile(file, 'utf8');
+		const second = await restart();
+		const broken = await restart(() => fs.writeFile(file, '{"version":1,"entries":[['));
+		const misplaced = await restart(async () => fs.writeFile(file, (await fs.readFile(file, 'utf8')).replace(/"offset":\d+/g, '"offset":3')));
+		const updated = await restart(() => fs.appendFile(join(claudeProject, 'untitled.jsonl'), `${JSON.stringify({ type: 'custom-title', customTitle: 'Renamed' })}\n`));
+
+		assert.deepStrictEqual({
+			fullReads: [first, second, broken, misplaced, updated].map(result => result.fullReads),
+			same: [second, broken, misplaced].map(result => JSON.stringify(result.sessions) === JSON.stringify(first.sessions)),
+			titles: first.sessions.map(session => session[1]),
+			updatedTitles: updated.sessions.map(session => session[1]),
+			leaked: ['secret', '秘密', '付けた', workspace, 'long', 'untitled'].filter(text => saved.includes(text)),
+			mode: process.platform === 'win32' ? 0o600 : (await fs.stat(file)).mode & 0o777,
+			leftovers: await fs.readdir(join(root, 'places')),
+		}, {
+			fullReads: [3, 0, 3, 2, 1],
+			same: [true, true, true],
+			titles: ['empty', '付けた名前 secret title', 'secret only prompt'],
+			updatedTitles: ['empty', '付けた名前 secret title', 'Renamed'],
+			leaked: [],
+			mode: 0o600,
+			leftovers: ['notes.json'],
 		});
 	});
 
