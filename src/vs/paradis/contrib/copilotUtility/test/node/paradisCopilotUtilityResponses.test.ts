@@ -6,12 +6,11 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
-import type { CCAModel } from '@vscode/copilot-api';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import type { ICopilotApiService } from '../../../../../platform/agentHost/node/shared/copilotApiService.js';
-import { paradisBuildUtilityResponsesBody, paradisCompleteWithResponses, paradisReadUtilityResponsesText, paradisSelectUtilityModel } from '../../node/paradisCopilotUtilityResponses.js';
+import { type ParadisCopilotModel, paradisBuildUtilityResponsesBody, paradisCompleteWithResponses, paradisReadUtilityResponsesText, paradisSelectUtilityModel } from '../../node/paradisCopilotUtilityResponses.js';
 
-function model(id: string, family: string, options: { endpoints?: string[]; premium?: boolean; state?: string } = {}): CCAModel {
+function model(id: string, family: string, options: { endpoints?: string[]; premium?: boolean; state?: string } = {}): ParadisCopilotModel {
 	return {
 		id,
 		name: id,
@@ -19,14 +18,14 @@ function model(id: string, family: string, options: { endpoints?: string[]; prem
 		supported_endpoints: options.endpoints ?? ['/chat/completions', '/responses'],
 		billing: { is_premium: options.premium ?? false },
 		policy: { state: options.state ?? 'enabled' },
-	} as unknown as CCAModel;
+	} as unknown as ParadisCopilotModel;
 }
 
 suite('Paradis Copilot utility over /responses', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('selects a small non-premium model that supports /responses', () => {
-		const pick = (models: CCAModel[]) => paradisSelectUtilityModel(models)?.id;
+		const pick = (models: ParadisCopilotModel[]) => paradisSelectUtilityModel(models)?.id;
 		assert.deepStrictEqual({
 			preferred: pick([model('big', 'gpt-5'), model('mini5', 'gpt-5-mini'), model('mini4o', 'gpt-4o-mini')]),
 			noResponses: pick([model('mini4o', 'gpt-4o-mini', { endpoints: ['/chat/completions'] }), model('mini5', 'gpt-5-mini')]),
@@ -63,13 +62,13 @@ suite('Paradis Copilot utility over /responses', () => {
 	});
 
 	test('throws so the caller falls back when no model, a failed request or no text', async () => {
-		const service = (models: CCAModel[], response: Response): Pick<ICopilotApiService, 'models' | 'responses'> => ({
+		const service = (models: ParadisCopilotModel[], response: Response): Pick<ICopilotApiService, 'models' | 'responses'> => ({
 			models: async () => models,
 			responses: async () => response,
 		});
 		const signal = new AbortController().signal;
 		const messages = [{ role: 'user' as const, content: 'task' }];
-		const outcome = async (models: CCAModel[], response: Response) => {
+		const outcome = async (models: ParadisCopilotModel[], response: Response) => {
 			try {
 				return await paradisCompleteWithResponses(service(models, response), 'token', messages, undefined, signal);
 			} catch {

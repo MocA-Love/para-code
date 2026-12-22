@@ -12,9 +12,11 @@
 // （CAPI の /responses、同じ Copilot の認証経路）で、短い文章を 1 つ作らせる。
 // どこで失敗しても呼び出し側は自前のフォールバック（ブランチ名など）に落ちる前提で、ここは throw する。
 
-import type { CCAModel } from '@vscode/copilot-api';
 import type { ICopilotApiService } from '../../../../platform/agentHost/node/shared/copilotApiService.js';
 import type { IParadisCopilotUtilityMessage } from '../common/paradisCopilotUtility.js';
+
+/** A model of the CAPI models list, as `ICopilotApiService.models()` returns it. */
+export type ParadisCopilotModel = Awaited<ReturnType<ICopilotApiService['models']>>[number];
 
 /**
  * 優先するモデルの family（前ほど優先）。1.149 までの upstream が utility に使っていた gpt-4o-mini を先頭に、
@@ -24,11 +26,11 @@ const PREFERRED_FAMILIES: readonly string[] = ['gpt-4o-mini', 'gpt-4.1-mini', 'g
 
 const RESPONSES_ENDPOINT = '/responses';
 
-function supportsResponses(model: CCAModel): boolean {
+function supportsResponses(model: ParadisCopilotModel): boolean {
 	return Array.isArray(model.supported_endpoints) && model.supported_endpoints.some(endpoint => endpoint === RESPONSES_ENDPOINT || endpoint === `/v1${RESPONSES_ENDPOINT}`);
 }
 
-function isUsable(model: CCAModel): boolean {
+function isUsable(model: ParadisCopilotModel): boolean {
 	// policy.state が 'disabled' のモデルは利用者の組織が止めている。premium は利用者の premium の枠を使うので選ばない。
 	return supportsResponses(model)
 		&& model.capabilities?.type !== 'embeddings'
@@ -39,7 +41,7 @@ function isUsable(model: CCAModel): boolean {
 /**
  * `/responses` に対応した小さいモデルを選ぶ。見つからなければ undefined（呼び出し側はフォールバックに落ちる）。
  */
-export function paradisSelectUtilityModel(models: readonly CCAModel[]): CCAModel | undefined {
+export function paradisSelectUtilityModel(models: readonly ParadisCopilotModel[]): ParadisCopilotModel | undefined {
 	const usable = models.filter(isUsable);
 	for (const family of PREFERRED_FAMILIES) {
 		const match = usable.find(model => model.capabilities?.family === family);
@@ -53,7 +55,7 @@ export function paradisSelectUtilityModel(models: readonly CCAModel[]): CCAModel
 /**
  * `/responses` に送る本文を作る。temperature は推論モデル（gpt-5 系・o 系）が受け付けないので、gpt-4 系にだけ付ける。
  */
-export function paradisBuildUtilityResponsesBody(model: CCAModel, messages: readonly IParadisCopilotUtilityMessage[], temperature: number | undefined): string {
+export function paradisBuildUtilityResponsesBody(model: ParadisCopilotModel, messages: readonly IParadisCopilotUtilityMessage[], temperature: number | undefined): string {
 	const family = model.capabilities?.family ?? model.id;
 	return JSON.stringify({
 		model: model.id,
