@@ -30,6 +30,7 @@ import { paradisOpenCodeCliRegistry, paradisVerifyOpenCodeCliOnThisHost } from '
 import { paradisIsOpenCodeResumeCli, paradisNormalizeOpenCodeCliLabel } from '../../../../platform/terminal/common/paradisOpenCodeCompatibleCli.js';
 import { IParadisOpenCodeDatabase, IParadisOpenCodeSession, listOpenCodeSessions, paradisOpenCodeDatabasePaths, paradisWithOpenCodeDatabase, readOpenCodeMessages, readOpenCodeMessagesIn } from './paradisOpenCodeHistory.js';
 import { ParadisSessionSearchTextCache } from './paradisSessionSearchTextCache.js';
+import { ParadisSessionSummaryIndex } from './paradisSessionSummaryIndex.js';
 import { IParadisAgentLaunchRecordRequest, ParadisAgentLaunchLedger } from './paradisAgentLaunchLedger.js';
 import { IParadisAntigravityConversationSummary, paradisAntigravityBrainRoot, paradisAntigravityCliHome, paradisAntigravitySummariesDatabasePath, paradisAntigravityTranscriptPath, paradisListAntigravityConversations } from './paradisAntigravityHistory.js';
 import {
@@ -62,8 +63,6 @@ import {
 
 const nodeRequire = createRequire(import.meta.url);
 const MAX_SESSIONS = 600;
-/** Codex の state DB の会話を 1 回に読む行数。 */
-const CODEX_THREAD_PAGE = 200;
 const MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
 const MAX_PREVIEW_MESSAGES = 200;
 /** コピーする「最初の依頼」の上限。貼り付けた長文もそのまま写せるよう、一覧用より長くする。 */
@@ -91,6 +90,38 @@ const MAX_CATALOG_ENTRIES = 2400;
 const MAX_LATEST_MESSAGE_CACHE_ENTRIES = MAX_CATALOG_ENTRIES;
 const DEFAULT_SEARCH_TEXT_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_CONCURRENT_SEARCH_TEXT_READS = 4;
+
+/** 記録の最初の依頼（一覧に出す長さに切り詰めたもの）。 */
+interface IFirstPromptSummary {
+	readonly title: string;
+	readonly preview: string;
+	readonly at?: number;
+}
+
+interface IClaudeTranscriptSummary {
+	readonly title: string;
+	readonly preview: string;
+	readonly createdAt?: number;
+	readonly empty: boolean;
+	readonly model?: string;
+	readonly codeMode: boolean;
+}
+
+interface IAntigravityTranscriptSummary {
+	readonly firstPrompt?: IFirstPromptSummary;
+	readonly model?: string;
+}
+
+interface ICodexRolloutSummary {
+	readonly id: string;
+	readonly cwd: string;
+	readonly firstPrompt?: IFirstPromptSummary;
+	readonly model?: string;
+	readonly effort?: string;
+}
+
+/** スペースの場所（正規化したもの）から、そのスペースを引く表。 */
+type SpaceAliases = ReadonlyMap<string, IParadisResumeSpace<string>>;
 
 interface ICatalogEntry {
 	readonly session: IParadisResumeSession;
@@ -376,6 +407,17 @@ function codexRolloutModel(lines: readonly string[]): { readonly model?: string;
 	return {};
 }
 
+/** 記録の行から、最初の依頼を選ぶ。 */
+function firstPromptSummary(lines: readonly string[], agent: ParadisResumeAgent): IFirstPromptSummary | undefined {
+	for (const line of lines) {
+		const message = parseLine(line, agent);
+		if (message?.role === 'user') {
+			return { title: clipped(message.text, 160), preview: clipped(message.text, 260), at: message.timestamp };
+		}
+	}
+	return undefined;
+}
+
 function normalizePath(value: string): string {
 	const normalized = resolve(value).replace(/\\/g, '/').replace(/\/$/, '');
 	return isWindows ? normalized.toLowerCase() : normalized;
@@ -409,6 +451,11 @@ export class ParadisSessionResumeService {
 		readonly message: IParadisResumeLatestMessage | null;
 		readonly promise?: Promise<IParadisResumeLatestMessage | null>;
 	}>();
+	// 記録から読み取った要約。ファイルが変わっていなければ、一覧を取り直しても読み直さない
+	private readonly claudeSummaries = new ParadisSessionSummaryIndex<IClaudeTranscriptSummary>();
+	private readonly antigravitySummaries = new ParadisSessionSummaryIndex<IAntigravityTranscriptSummary>();
+	/** ユーザーの会話でない記録（サブエージェントなど）は null。 */
+	private readonly codexRolloutSummaries = new ParadisSessionSummaryIndex<ICodexRolloutSummary | null>();
 	private readonly searchTextReadLimiter = new Limiter<string>(MAX_CONCURRENT_SEARCH_TEXT_READS);
 	private readonly activeListRequests = new Map<string, Promise<readonly IParadisResumeSession[]>>();
 	private readonly searchRevisions = new Map<string, number>();
@@ -562,7 +609,8 @@ export class ParadisSessionResumeService {
 				});
 			} catch { /* A missing or unsupported database must not hide the other agents' history. */ }
 		}
-		await this.collectAntigravity(request.spaces, sessions, request.includeArchived);
+		const spaceAliases = await this.createSpaceAliases(request.spaces);
+		await this.collectAntigravity(request.spaces, spaceAliases, sessions, request.includeArchived);
 		const homesSeen = new Set<string>();
 		/** 新しく開くターミナルが使うホーム（選んでいるアカウントのもの。選んでいなければ既定のホーム）。 */
 		const preferredCodexHomes = new Set<string>();
@@ -581,9 +629,9 @@ export class ParadisSessionResumeService {
 				// いると、そのアカウントのホームには無いことがある）。既定のホームの会話も含め、再開の要求へ
 				// 渡せるよう会話に添える。
 				const resumeCodexHome = codexHome;
-				const indexed = await this.collectCodex(request.spaces, codexHome, sessions, request.includeArchived, resumeCodexHome);
+				const indexed = await this.collectCodex(spaceAliases, codexHome, sessions, request.includeArchived, resumeCodexHome);
 				if (!indexed) {
-					await this.collectCodexRollouts(request.spaces, codexHome, sessions, resumeCodexHome);
+					await this.collectCodexRollouts(spaceAliases, codexHome, sessions, resumeCodexHome);
 				}
 			}
 		}
@@ -1099,7 +1147,7 @@ export class ParadisSessionResumeService {
 			return;
 		}
 		const transcriptNames = names.filter(name => name.endsWith('.jsonl'));
-		const discovered: { id: string; transcriptPath: string; updatedAt: number; identity: IFileIdentity }[] = [];
+		const discovered: { id: string; transcriptPath: string; updatedAt: number; stat: Stats }[] = [];
 		let statCursor = 0;
 		const statWorker = async (): Promise<void> => {
 			while (statCursor < transcriptNames.length) {
@@ -1112,7 +1160,7 @@ export class ParadisSessionResumeService {
 				try {
 					const stat = await fs.lstat(transcriptPath);
 					if (stat.isFile()) {
-						discovered.push({ id, transcriptPath, updatedAt: stat.mtimeMs, identity: { dev: stat.dev, ino: stat.ino } });
+						discovered.push({ id, transcriptPath, updatedAt: stat.mtimeMs, stat });
 					}
 				} catch { /* ファイルが走査中に消えた場合は無視する */ }
 			}
@@ -1126,28 +1174,13 @@ export class ParadisSessionResumeService {
 			while (cursor < candidates.length) {
 				const candidate = candidates[cursor++];
 				try {
-					const data = await readFileHeadAndTail(candidate.transcriptPath, claudeHome, candidate.identity, SUMMARY_HEAD_BYTES, SUMMARY_TAIL_BYTES, this.beforeSummaryRead);
-					const headLines = data.head.split('\n');
-					const lines = data.tail.length > 0 ? [...headLines, ...data.tail.split('\n')] : headLines;
-					const title = paradisClaudeTranscriptTitle(lines);
-					const model = paradisClaudeTranscriptLastModel(lines);
-					const codeMode = paradisClaudeTranscriptCodeMode(lines);
-					let firstPrompt: string | undefined;
-					let createdAt: number | undefined;
-					for (const line of headLines) {
-						const message = parseLine(line, 'claude');
-						if (message?.role === 'user' && !firstPrompt) {
-							firstPrompt = message.text;
-							createdAt = message.timestamp;
-						}
-					}
-					const display = title ?? firstPrompt ?? candidate.id;
+					const summary = await this.claudeSummaries.get(candidate.transcriptPath, candidate.stat, () => this.readClaudeSummary(candidate.id, candidate.transcriptPath, claudeHome, candidate.stat));
 					this.addSession({
-						id: candidate.id, agent: 'claude', title: clipped(display, 160), preview: clipped(firstPrompt ?? display, 260),
+						id: candidate.id, agent: 'claude', title: summary.title, preview: summary.preview,
 						cwd: space.cwd, spaceStateKey: space.stateKey, spaceName: space.name, currentSpace: space.current,
-						createdAt, updatedAt: candidate.updatedAt, archived: false, empty: firstPrompt === undefined,
-						...(model !== undefined ? { model } : {}),
-						...(codeMode ? { codeMode: true as const } : {}),
+						createdAt: summary.createdAt, updatedAt: candidate.updatedAt, archived: false, empty: summary.empty,
+						...(summary.model !== undefined ? { model: summary.model } : {}),
+						...(summary.codeMode ? { codeMode: true as const } : {}),
 					}, candidate.transcriptPath, claudeHome, target);
 				} catch (error) {
 					this.logService.debug('[ParadisSessionResume] unable to read Claude session', error);
@@ -1155,6 +1188,28 @@ export class ParadisSessionResumeService {
 			}
 		};
 		await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, () => worker()));
+	}
+
+	private async readClaudeSummary(id: string, transcriptPath: string, claudeHome: string, identity: IFileIdentity): Promise<IClaudeTranscriptSummary> {
+		const data = await readFileHeadAndTail(transcriptPath, claudeHome, identity, SUMMARY_HEAD_BYTES, SUMMARY_TAIL_BYTES, this.beforeSummaryRead);
+		const headLines = data.head.split('\n');
+		const lines = data.tail.length > 0 ? [...headLines, ...data.tail.split('\n')] : headLines;
+		const title = paradisClaudeTranscriptTitle(lines);
+		let firstPrompt: string | undefined;
+		let createdAt: number | undefined;
+		for (const line of headLines) {
+			const message = parseLine(line, 'claude');
+			if (message?.role === 'user' && message.text) {
+				firstPrompt = message.text;
+				createdAt = message.timestamp;
+				break;
+			}
+		}
+		const display = title ?? firstPrompt ?? id;
+		return {
+			title: clipped(display, 160), preview: clipped(firstPrompt ?? display, 260), createdAt, empty: firstPrompt === undefined,
+			model: paradisClaudeTranscriptLastModel(lines), codeMode: paradisClaudeTranscriptCodeMode(lines),
+		};
 	}
 
 	/**
@@ -1165,7 +1220,7 @@ export class ParadisSessionResumeService {
 	 * 同じく記録の本文で探す（その区切りは日本語の語の途中に一致しないため、同じ語で探しても結果がそろわない）。
 	 * SSH の接続先では、REH の側の同じサービスが接続先のホームを読む。
 	 */
-	private async collectAntigravity(spaces: readonly IParadisResumeSpace<string>[], target: IParadisResumeSession[], includeArchived: boolean): Promise<void> {
+	private async collectAntigravity(spaces: readonly IParadisResumeSpace<string>[], spaceAliases: SpaceAliases, target: IParadisResumeSession[], includeArchived: boolean): Promise<void> {
 		if (spaces.length === 0) {
 			return;
 		}
@@ -1183,7 +1238,6 @@ export class ParadisSessionResumeService {
 			this.logService.debug('[ParadisSessionResume] unable to read the Antigravity CLI conversation list', error);
 			return;
 		}
-		const spaceAliases = await this.createSpaceAliases(spaces);
 		const candidates = conversations.flatMap(conversation => {
 			const space = conversation.workspaces.map(workspace => this.matchSpace(spaceAliases, workspace)).find(match => match !== undefined);
 			return space !== undefined ? [{ conversation, space }] : [];
@@ -1198,15 +1252,12 @@ export class ParadisSessionResumeService {
 					if (!stat?.isFile()) {
 						continue;
 					}
-					const data = await readFileHeadAndTail(transcriptPath, brainRoot, { dev: stat.dev, ino: stat.ino }, SUMMARY_HEAD_BYTES, SUMMARY_TAIL_BYTES, this.beforeSummaryRead);
-					const headLines = data.head.split('\n');
-					const firstPrompt = headLines.map(line => parseLine(line, 'antigravity')).find(message => message?.role === 'user');
-					const display = conversation.title || conversation.preview || firstPrompt?.text || conversation.id;
-					const model = antigravityTranscriptLastModel(data.tail.length > 0 ? [...headLines, ...data.tail.split('\n')] : headLines);
+					const { firstPrompt, model } = await this.antigravitySummaries.get(transcriptPath, stat, () => this.readAntigravitySummary(transcriptPath, brainRoot, stat));
+					const display = conversation.title || conversation.preview;
 					this.addSession({
-						id: conversation.id, agent: 'antigravity', title: clipped(display, 160), preview: clipped(firstPrompt?.text || conversation.preview || display, 260),
+						id: conversation.id, agent: 'antigravity', title: display ? clipped(display, 160) : firstPrompt?.title || conversation.id, preview: firstPrompt?.preview || clipped(conversation.preview || display || conversation.id, 260),
 						cwd: space.cwd, spaceStateKey: space.stateKey, spaceName: space.name, currentSpace: space.current,
-						createdAt: firstPrompt?.timestamp, updatedAt: conversation.updatedAt ?? stat.mtimeMs, archived: conversation.archived, empty: firstPrompt === undefined,
+						createdAt: firstPrompt?.at, updatedAt: conversation.updatedAt ?? stat.mtimeMs, archived: conversation.archived, empty: firstPrompt === undefined,
 						...(model !== undefined ? paradisAntigravityModelParts(model) : {}),
 					}, transcriptPath, brainRoot, target);
 				} catch (error) {
@@ -1217,27 +1268,49 @@ export class ParadisSessionResumeService {
 		await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, () => worker()));
 	}
 
-	private async createSpaceAliases(spaces: readonly IParadisResumeSpace<string>[]): Promise<readonly { root: string; space: IParadisResumeSpace<string> }[]> {
-		const aliases: { root: string; space: IParadisResumeSpace<string> }[] = [];
-		for (const space of spaces) {
-			const homes = this.resolveAgentHomes(space.cwd);
-			const realCwd = await fs.realpath(space.cwd).catch(() => space.cwd);
-			for (const root of new Set([space.cwd, homes.matchCwd, realCwd])) {
-				aliases.push({ root: normalizePath(root), space });
+	private async readAntigravitySummary(transcriptPath: string, brainRoot: string, identity: IFileIdentity): Promise<IAntigravityTranscriptSummary> {
+		const data = await readFileHeadAndTail(transcriptPath, brainRoot, identity, SUMMARY_HEAD_BYTES, SUMMARY_TAIL_BYTES, this.beforeSummaryRead);
+		const headLines = data.head.split('\n');
+		return {
+			firstPrompt: firstPromptSummary(headLines, 'antigravity'),
+			model: antigravityTranscriptLastModel(data.tail.length > 0 ? [...headLines, ...data.tail.split('\n')] : headLines),
+		};
+	}
+
+	/** スペースの場所の表。同じ場所が 2 度出てきたら、先のスペースを採る。 */
+	private async createSpaceAliases(spaces: readonly IParadisResumeSpace<string>[]): Promise<SpaceAliases> {
+		const aliases = new Map<string, IParadisResumeSpace<string>>();
+		const realCwds = await Promise.all(spaces.map(space => fs.realpath(space.cwd).catch(() => space.cwd)));
+		spaces.forEach((space, index) => {
+			for (const root of [space.cwd, this.resolveAgentHomes(space.cwd).matchCwd, realCwds[index]]) {
+				const key = normalizePath(root);
+				if (!aliases.has(key)) {
+					aliases.set(key, space);
+				}
 			}
+		});
+		return aliases;
+	}
+
+	/** `cwd` を含むスペースのうち、いちばん近い（深い）もの。フォルダを上へたどって表を引く（スペースの数だけ比べない）。 */
+	private matchSpace(aliases: SpaceAliases, cwd: string): IParadisResumeSpace<string> | undefined {
+		let folder = normalizePath(cwd);
+		while (true) {
+			const space = aliases.get(folder);
+			if (space !== undefined) {
+				return space;
+			}
+			const parent = folder.lastIndexOf('/');
+			if (parent === -1) {
+				return undefined;
+			}
+			folder = folder.slice(0, parent);
 		}
-		return aliases.sort((a, b) => b.root.length - a.root.length);
 	}
 
-	private matchSpace(aliases: readonly { root: string; space: IParadisResumeSpace<string> }[], cwd: string): IParadisResumeSpace<string> | undefined {
-		const normalizedCwd = normalizePath(cwd);
-		return aliases.find(alias => pathInside(alias.root, normalizedCwd))?.space;
-	}
-
-	private async collectCodex(spaces: readonly IParadisResumeSpace<string>[], codexHome: string, target: IParadisResumeSession[], includeArchived: boolean, resumeCodexHome?: string): Promise<boolean> {
+	private async collectCodex(spaceAliases: SpaceAliases, codexHome: string, target: IParadisResumeSession[], includeArchived: boolean, resumeCodexHome?: string): Promise<boolean> {
 		let database: DatabaseSync | undefined;
 		try {
-			const spaceAliases = await this.createSpaceAliases(spaces);
 			const names = await fs.readdir(codexHome);
 			const databaseName = names.filter(name => /^state_\d+\.sqlite$/.test(name)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
 			if (!databaseName) {
@@ -1257,17 +1330,16 @@ export class ParadisSessionResumeService {
 				? 'COALESCE(updated_at_ms, updated_at * 1000) AS updated_at_value'
 				: columns.has('updated_at_ms') ? 'updated_at_ms AS updated_at_value'
 					: columns.has('updated_at') ? 'updated_at * 1000 AS updated_at_value' : '0 AS updated_at_value';
+			const sourceExpression = columns.has('source') ? 'source' : `'' AS source`;
 			const select = [
-				'id', 'cwd', 'rollout_path',
+				'rollout_path',
 				columns.has('title') ? 'title' : `'' AS title`,
 				columns.has('name') ? 'name' : 'NULL AS name',
 				columns.has('first_user_message') ? 'first_user_message' : `'' AS first_user_message`,
 				columns.has('preview') ? 'preview' : `'' AS preview`,
 				createdAtExpression,
-				updatedAtExpression,
 				columns.has('archived') ? 'archived' : '0 AS archived',
 				columns.has('git_branch') ? 'git_branch' : 'NULL AS git_branch',
-				columns.has('source') ? 'source' : `'' AS source`,
 				columns.has('model') ? 'model' : 'NULL AS model',
 				columns.has('reasoning_effort') ? 'reasoning_effort' : 'NULL AS reasoning_effort',
 			].join(', ');
@@ -1278,53 +1350,53 @@ export class ParadisSessionResumeService {
 				...(columns.has('attached_thread_parent_id') ? ['attached_thread_parent_id IS NULL'] : []),
 			];
 			const archivedClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-			// 新しい順に 1 ページずつ読み、表示する上限に届いたら止める（全行を一度に JS へ読まない）。
-			// ページの間に Codex が会話を更新すると並びがずれて同じ会話が 2 回並ぶ・飛ぶので、読む間は 1 つの読み取りの
-			// トランザクションで同じ時点を見る（念のため id でも重ねない）
-			const statement = database.prepare(`SELECT ${select} FROM threads ${archivedClause} ORDER BY updated_at_value DESC, id DESC LIMIT ? OFFSET ?`);
+			// 並べるのは、絞り込みに要る短い列だけにする。題や最初の発言は長いことがあり、全行の分を並べると会話の多い DB で
+			// 何秒もかかる（同期で、その間このプロセスは止まる）。長い列は、一覧に出す行の分だけ ID で読む。
+			// 2 つの間に Codex が会話を更新しても食い違わないよう、読む間は 1 つの読み取りのトランザクションで同じ時点を見る
+			const order = database.prepare(`SELECT id, cwd, ${sourceExpression}, ${updatedAtExpression} FROM threads ${archivedClause} ORDER BY updated_at_value DESC, id DESC`);
+			const details = database.prepare(`SELECT ${select} FROM threads WHERE id = ?`);
+			const spaceByCwd = new Map<string, IParadisResumeSpace<string> | undefined>();
 			const seenIds = new Set<string>();
 			let accepted = 0;
 			database.exec('BEGIN');
 			try {
-				for (let offset = 0; accepted < MAX_SESSIONS; offset += CODEX_THREAD_PAGE) {
-					const rows = statement.all(CODEX_THREAD_PAGE, offset) as unknown[];
-					for (const value of rows) {
-						const row = record(value);
-						const id = string(row?.id);
-						if (id !== undefined) {
-							if (seenIds.has(id)) {
-								continue;
-							}
-							seenIds.add(id);
-						}
-						const cwd = string(row?.cwd);
-						const rollout = string(row?.rollout_path);
-						const space = cwd ? this.matchSpace(spaceAliases, cwd) : undefined;
-						if (!id || !cwd || !rollout || !space || !isCodexRootSource(string(row?.source))) {
-							continue;
-						}
-						const homes = this.resolveAgentHomes(space.cwd);
-						const transcriptPath = paradisLocalAgentPath(homes, rollout);
-						// 古い Codex は差し込んだ文（`<environment_context>` 等）を title・最初の発言として state DB に残している
-						const userText = (value: unknown) => { const text = string(value); return text !== undefined && !paradisIsCodexInjectedText(text) ? text : undefined; };
-						const title = string(row?.name) ?? userText(row?.title) ?? userText(row?.first_user_message) ?? userText(row?.preview) ?? id;
-						const preview = userText(row?.preview) ?? userText(row?.first_user_message) ?? title;
-						const model = string(row?.model);
-						const effort = model !== undefined ? string(row?.reasoning_effort) : undefined;
-						this.addSession({
-							id, agent: 'codex', title: clipped(title, 160), preview: clipped(preview, 260), cwd: space.cwd,
-							spaceStateKey: space.stateKey, spaceName: space.name, currentSpace: space.current,
-							createdAt: number(row?.created_at_value), updatedAt: number(row?.updated_at_value) || Date.now(),
-							archived: number(row?.archived) === 1, empty: !string(row?.name) && !string(row?.title) && !string(row?.first_user_message) && !string(row?.preview), gitBranch: string(row?.git_branch),
-							...(resumeCodexHome !== undefined ? { codexHome: resumeCodexHome } : {}),
-							...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}),
-						}, transcriptPath, codexHome, target);
-						accepted++;
-						if (accepted >= MAX_SESSIONS) {
-							break;
-						}
+				for (const value of order.all()) {
+					const thread = record(value);
+					const id = string(thread?.id);
+					const cwd = string(thread?.cwd);
+					if (!id || !cwd || seenIds.has(id)) {
+						continue;
 					}
-					if (rows.length < CODEX_THREAD_PAGE) {
+					seenIds.add(id);
+					if (!spaceByCwd.has(cwd)) {
+						spaceByCwd.set(cwd, this.matchSpace(spaceAliases, cwd));
+					}
+					const space = spaceByCwd.get(cwd);
+					if (!space || !isCodexRootSource(string(thread?.source))) {
+						continue;
+					}
+					const row = record(details.get(id));
+					const rollout = string(row?.rollout_path);
+					if (!rollout) {
+						continue;
+					}
+					const homes = this.resolveAgentHomes(space.cwd);
+					const transcriptPath = paradisLocalAgentPath(homes, rollout);
+					// 古い Codex は差し込んだ文（`<environment_context>` 等）を title・最初の発言として state DB に残している
+					const userText = (value: unknown) => { const text = string(value); return text !== undefined && !paradisIsCodexInjectedText(text) ? text : undefined; };
+					const title = string(row?.name) ?? userText(row?.title) ?? userText(row?.first_user_message) ?? userText(row?.preview) ?? id;
+					const preview = userText(row?.preview) ?? userText(row?.first_user_message) ?? title;
+					const model = string(row?.model);
+					const effort = model !== undefined ? string(row?.reasoning_effort) : undefined;
+					this.addSession({
+						id, agent: 'codex', title: clipped(title, 160), preview: clipped(preview, 260), cwd: space.cwd,
+						spaceStateKey: space.stateKey, spaceName: space.name, currentSpace: space.current,
+						createdAt: number(row?.created_at_value), updatedAt: number(thread?.updated_at_value) || Date.now(),
+						archived: number(row?.archived) === 1, empty: !string(row?.name) && !string(row?.title) && !string(row?.first_user_message) && !string(row?.preview), gitBranch: string(row?.git_branch),
+						...(resumeCodexHome !== undefined ? { codexHome: resumeCodexHome } : {}),
+						...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}),
+					}, transcriptPath, codexHome, target);
+					if (++accepted >= MAX_SESSIONS) {
 						break;
 					}
 				}
@@ -1344,7 +1416,7 @@ export class ParadisSessionResumeService {
 		}
 	}
 
-	private async collectCodexRollouts(spaces: readonly IParadisResumeSpace<string>[], codexHome: string, target: IParadisResumeSession[], resumeCodexHome?: string): Promise<void> {
+	private async collectCodexRollouts(spaceAliases: SpaceAliases, codexHome: string, target: IParadisResumeSession[], resumeCodexHome?: string): Promise<void> {
 		const sessionsRoot = join(codexHome, 'sessions');
 		try {
 			const [realHome, realSessionsRoot] = await Promise.all([fs.realpath(codexHome), fs.realpath(sessionsRoot)]);
@@ -1372,7 +1444,7 @@ export class ParadisSessionResumeService {
 			}
 		};
 		await collect(sessionsRoot, 0);
-		const candidates: { path: string; updatedAt: number; identity: IFileIdentity }[] = [];
+		const candidates: { path: string; updatedAt: number; stat: Stats }[] = [];
 		let statCursor = 0;
 		const statWorker = async (): Promise<void> => {
 			while (statCursor < paths.length) {
@@ -1380,7 +1452,7 @@ export class ParadisSessionResumeService {
 				try {
 					const stat = await fs.lstat(path);
 					if (stat.isFile()) {
-						candidates.push({ path, updatedAt: stat.mtimeMs, identity: { dev: stat.dev, ino: stat.ino } });
+						candidates.push({ path, updatedAt: stat.mtimeMs, stat });
 					}
 				} catch { /* 走査中に消えたrolloutは無視する */ }
 			}
@@ -1388,27 +1460,23 @@ export class ParadisSessionResumeService {
 		await Promise.all(Array.from({ length: Math.min(8, paths.length) }, () => statWorker()));
 		candidates.sort((a, b) => b.updatedAt - a.updatedAt);
 		candidates.splice(MAX_SESSIONS);
-		const spaceAliases = await this.createSpaceAliases(spaces);
 		let readCursor = 0;
 		const readWorker = async (): Promise<void> => {
 			while (readCursor < candidates.length) {
 				const candidate = candidates[readCursor++];
 				try {
-					const data = await readFileHead(candidate.path, codexHome, candidate.identity, SUMMARY_HEAD_BYTES, this.beforeSummaryRead);
-					const lines = data.split('\n');
-					const meta = parseCodexSessionMeta(lines[0] ?? '');
-					const space = meta ? this.matchSpace(spaceAliases, meta.cwd) : undefined;
-					if (!meta || !space || !PARADIS_RESUME_SESSION_ID_PATTERN.test(meta.id)) {
+					const summary = await this.codexRolloutSummaries.get(candidate.path, candidate.stat, () => this.readCodexRolloutSummary(candidate.path, codexHome, candidate.stat));
+					const space = summary ? this.matchSpace(spaceAliases, summary.cwd) : undefined;
+					if (!summary || !space || !PARADIS_RESUME_SESSION_ID_PATTERN.test(summary.id)) {
 						continue;
 					}
-					const firstPrompt = lines.map(line => parseLine(line, 'codex')).find(message => message?.role === 'user');
-					const display = firstPrompt?.text ?? meta.id;
+					const { firstPrompt, model, effort } = summary;
 					this.addSession({
-						id: meta.id, agent: 'codex', title: clipped(display, 160), preview: clipped(display, 260), cwd: space.cwd,
+						id: summary.id, agent: 'codex', title: firstPrompt?.title ?? summary.id, preview: firstPrompt?.preview ?? summary.id, cwd: space.cwd,
 						spaceStateKey: space.stateKey, spaceName: space.name, currentSpace: space.current,
-						createdAt: firstPrompt?.timestamp, updatedAt: candidate.updatedAt, archived: false, empty: firstPrompt === undefined,
+						createdAt: firstPrompt?.at, updatedAt: candidate.updatedAt, archived: false, empty: firstPrompt === undefined,
 						...(resumeCodexHome !== undefined ? { codexHome: resumeCodexHome } : {}),
-						...codexRolloutModel(lines),
+						...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}),
 					}, candidate.path, codexHome, target);
 				} catch (error) {
 					this.logService.debug('[ParadisSessionResume] unable to read Codex rollout', error);
@@ -1416,6 +1484,12 @@ export class ParadisSessionResumeService {
 			}
 		};
 		await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, () => readWorker()));
+	}
+
+	private async readCodexRolloutSummary(path: string, codexHome: string, identity: IFileIdentity): Promise<ICodexRolloutSummary | null> {
+		const lines = (await readFileHead(path, codexHome, identity, SUMMARY_HEAD_BYTES, this.beforeSummaryRead)).split('\n');
+		const meta = parseCodexSessionMeta(lines[0] ?? '');
+		return meta ? { ...meta, firstPrompt: firstPromptSummary(lines, 'codex'), ...codexRolloutModel(lines) } : null;
 	}
 }
 

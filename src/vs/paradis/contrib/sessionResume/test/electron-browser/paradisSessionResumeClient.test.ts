@@ -217,6 +217,37 @@ suite('ParadisSessionResumeClient', () => {
 		assert.strictEqual(local.calls.at(-1)?.command, 'preview');
 	});
 
+	test('takes over a list from another client, and keeps only the conversations of a machine that did not answer', async () => {
+		const local = new RecordingChannel();
+		const remote = new RecordingChannel();
+		// 実物の getChannel と同じく、呼ぶたびに別のオブジェクトを返す
+		const wrap = (channel: RecordingChannel): IChannel => ({ call: (command, arg) => channel.call(command, arg), listen: () => channel.listen() });
+		const connection = { remoteAuthority: 'ssh-remote+host', getChannel: () => wrap(remote) } as unknown as IRemoteAgentConnection;
+		const createWrappedClient = () => new ParadisSessionResumeClient(
+			{ getChannel: () => wrap(local) } as unknown as ISharedProcessService, createRemoteAgentService(connection), new NullLogService(),
+			{ getLaunchHome: () => undefined } as unknown as IParadisCodexLaunchHomeService);
+		const spaces = [localSpace('a'), remoteSpace('b', 'ssh-remote+host')];
+		const first = createWrappedClient();
+		local.result = [session('local-one')];
+		remote.result = [session('remote-one')];
+		const sessions = await first.list({ spaces });
+
+		const second = createWrappedClient();
+		second.adoptHosts(first, sessions);
+		remote.calls.length = 0;
+		await second.preview('catalog-remote-one');
+		const adopted = [remote.calls.map(call => call.command), second.isLocal('catalog-local-one'), second.isLocal('catalog-remote-one')];
+
+		local.result = [session('local-two')];
+		remote.queueDeferredCall().error(new Error('remote unreachable'));
+		await second.list({ spaces });
+
+		assert.deepStrictEqual({ adopted, mayStillExist: ['catalog-local-one', 'catalog-local-two', 'catalog-remote-one'].map(catalogId => second.mayStillExist(catalogId)) }, {
+			adopted: [['preview'], true, false],
+			mayStillExist: [false, true, true],
+		});
+	});
+
 	test('returns results from the machine that succeeded when the other machine fails to list', async () => {
 		const local = new RecordingChannel();
 		const remote = new RecordingChannel();

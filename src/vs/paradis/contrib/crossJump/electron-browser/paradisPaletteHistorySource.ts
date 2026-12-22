@@ -22,6 +22,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { ParadisSessionIndexController } from '../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisResumeSession } from '../../sessionResume/common/paradisSessionResume.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from '../../sessionResume/electron-browser/paradisSessionResumeClient.js';
+import { paradisRememberResumeList } from '../../sessionResume/electron-browser/paradisSessionResumeLastList.js';
 import { paradisCollectResumeSpaces } from '../../sessionResume/electron-browser/paradisSessionResumeLaunch.js';
 import { paradisSearchResumeSessions } from '../../sessionResume/electron-browser/paradisSessionResumeSearch.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -182,6 +183,8 @@ export class ParadisPaletteHistorySource extends Disposable {
 			const client = this.instantiationService.createInstance(ParadisSessionResumeClient);
 			const sessions = await client.list({ spaces });
 			cached = { client, spaces, sessions, at: Date.now() };
+			// 続けて履歴の画面を開いたときに、この一覧をすぐ出せるようにする
+			paradisRememberResumeList(client, sessions);
 			return cached;
 		} catch (error) {
 			// 取れなくてもパレットはほかの種類で使える。履歴の行が出ないだけにする

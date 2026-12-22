@@ -60,6 +60,24 @@ export class ParadisSessionResumeClient {
 		@IParadisCodexLaunchHomeService private readonly codexLaunchHomeService: IParadisCodexLaunchHomeService,
 	) { }
 
+	/** ほかの client が取った一覧の会話を、同じマシンへ問い合わせられるようにする（自分の {@link list} が済むまで使う）。 */
+	adoptHosts(source: ParadisSessionResumeClient, sessions: readonly IParadisResumeSession[]): void {
+		for (const { catalogId } of sessions) {
+			const channel = source.catalogHost.get(catalogId);
+			if (channel !== undefined) {
+				this.catalogHost.set(catalogId, channel);
+			}
+			if (source.localCatalogIds.has(catalogId)) {
+				this.localCatalogIds.add(catalogId);
+			}
+		}
+	}
+
+	/** 最後に {@link list} が答えたマシンに無かった会話なら false。答えなかったマシンの会話は、確かめられないので true。 */
+	mayStillExist(catalogId: string): boolean {
+		return this.catalogHost.has(catalogId);
+	}
+
 	// `remoteAuthority` という名前で持つのは、そのまま `paradisResolveHostPath` の接続情報として
 	// 渡せるようにするため（接続先の同定とパスの綴りを別々に書き下さない）。
 	private hosts(): { local: IChannel; remote?: { channel: IChannel; remoteAuthority: string } } {
@@ -114,8 +132,9 @@ export class ParadisSessionResumeClient {
 			if (result.status === 'fulfilled') {
 				// このマシン由来の古い記録を消してから、今回の結果で置き換える。失敗したマシンの
 				// 記録には触れない（stale のままでも、"preview/search が丸ごと失効する"よりまし）。
-				for (const [catalogId, existingChannel] of this.catalogHost) {
-					if (existingChannel === channel) {
+				// getChannel は呼ぶたびに別のオブジェクトを返すので、channel どうしは比べない。
+				for (const catalogId of [...this.catalogHost.keys()]) {
+					if (this.localCatalogIds.has(catalogId) === attempts[index].local) {
 						this.catalogHost.delete(catalogId);
 						this.localCatalogIds.delete(catalogId);
 					}
