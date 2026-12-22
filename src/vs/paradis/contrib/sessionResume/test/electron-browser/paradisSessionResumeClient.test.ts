@@ -315,6 +315,18 @@ suite('ParadisSessionResumeClient', () => {
 		assert.deepStrictEqual(partial, [match]);
 	});
 
+	test('cuts conversations updated at the same time in the same order, whatever order they arrive in', async () => {
+		const local = new RecordingChannel();
+		const client = createClient(local);
+		const sessions = [...Array.from({ length: PARADIS_RESUME_MAX_SESSIONS }, (_, index) => session(`s${index}`)), { ...session('s0'), agent: 'codex' as const, catalogId: 'catalog-codex' }];
+		const list = async (result: readonly IParadisResumeSession[]) => {
+			local.result = result;
+			return (await client.list({ spaces: [localSpace('a')] })).map(candidate => candidate.catalogId);
+		};
+		const expected = Array.from({ length: PARADIS_RESUME_MAX_SESSIONS }, (_, index) => `catalog-s${index}`).sort();
+		assert.deepStrictEqual([await list(sessions), await list([...sessions].reverse())], [expected, expected]);
+	});
+
 	test('merges local and remote results in updatedAt-descending order', async () => {
 		const local = new RecordingChannel();
 		const remote = new RecordingChannel();

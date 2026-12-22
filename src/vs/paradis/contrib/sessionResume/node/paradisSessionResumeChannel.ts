@@ -61,6 +61,7 @@ import {
 	PARADIS_SESSION_RESUME_CHANNEL,
 	ParadisResumeAgent,
 	paradisAntigravityModelParts,
+	paradisCompareResumeSessions,
 	PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE,
 	PARADIS_RESUME_MAX_SESSIONS,
 } from '../common/paradisSessionResume.js';
@@ -661,8 +662,7 @@ export class ParadisSessionResumeService {
 		const isPreferred = (session: IParadisResumeSession) => session.codexHome !== undefined && preferredCodexHomes.has(session.codexHome);
 		const keptSessions = new Map<string, number>();
 		const deduplicated: IParadisResumeSession[] = [];
-		// 同じ時刻の会話は ID の順。集まる順は読み終えた順なので、決めておかないと開くたびに並びが入れ替わる
-		for (const session of sessions.sort((a, b) => b.updatedAt - a.updatedAt || compare(a.id, b.id))) {
+		for (const session of sessions.sort(paradisCompareResumeSessions)) {
 			const key = `${session.agent}\0${session.id}`;
 			const keptIndex = keptSessions.get(key);
 			if (keptIndex === undefined) {
