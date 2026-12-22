@@ -4670,7 +4670,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		const tools = await send('0123456789abcdef', 'tools/list');
 		const catalog = await send('0123456789abcdef', PARADIS_CLI_CATALOG_METHOD);
 		const spaces = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces', arguments: {} });
-		const action = await send('0123456789abcdef', 'tools/call', { name: 'send_terminal_input', arguments: { terminal: 't', text: 'x' } });
+		const action = await send('0123456789abcdef', 'tools/call', { name: 'evaluate_script', arguments: { function: '() => 1' } });
 		const noWindow = await send('1123456789abcdef', 'tools/call', { name: 'list_spaces' });
 		const closed = await send('2123456789abcdef', 'tools/call', { name: 'list_terminals' });
 		const readerCreates = await send('0123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
@@ -4695,7 +4695,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			catalog: catalog.result?.commands?.map(command => `${command.group}:${command.tool}`),
 			spaces: JSON.parse(spaces.result?.content?.[0]?.text ?? '{}'),
 			windowCalls,
-			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use send_terminal_input')],
+			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use evaluate_script')],
 			noWindow: [noWindow.result?.isError, noWindow.result?.content?.[0]?.text.includes('para auth login again')],
 			closed: [closed.result?.isError, closed.result?.content?.[0]?.text.includes('("old") is not open')],
 			readerCreates: readerCreates.result?.content?.[0]?.text.startsWith('This terminal was allowed only to read'),
@@ -4732,7 +4732,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			actorBadArgs: true,
 			actorLaunches: true,
 			actorCreatesAgent: true,
-			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'launch_agent', 'create_terminal', 'create_space', 'remove_space'],
+			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'send_terminal_input', 'send_terminal_key', 'launch_agent', 'create_terminal', 'create_space', 'remove_space'],
 			delegateLaunches: 'ok',
 			actorUnverified: true,
 			readerUnverified: 'ok',
@@ -4946,6 +4946,83 @@ suite('ParadisAgentBrowser authority integration', () => {
 				closed: true,
 				after: 'sent',
 				windowCalls: ['first', 'after'],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
+	});
+	test('an outside terminal sends through the registered writer: every send asks for Touch ID, and only a person runs a full shell command in one call', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push(`${(args[1] as { op: string }).op}:${JSON.stringify(args[5])}`);
+					return { ok: true, data: { sent: true } };
+				},
+			}),
+		});
+		let targetIsAgent = false;
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				const { text, press_enter } = args as { text: string; press_enter: boolean };
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				const refusal = await route.confirm({ agent: targetIsAgent, pressesEnter: press_enter, text });
+				if (refusal !== undefined) {
+					return { isError: true, content: [{ type: 'text', text: refusal }] };
+				}
+				await route.callWindow({ op: 'sendInput' });
+				if (press_enter) {
+					await route.callWindow({ op: 'sendKey' });
+				}
+				return { content: [{ type: 'text', text: '{"sent":true}' }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const client = (kind: 'person' | 'agent') => ({ id: '0123456789abcdef', name: 'Warp', kind, scope: { tier: 'delegate', spaces: 'window' }, window: { id: 'ws-1', name: 'one' } });
+			const send = async (kind: 'person' | 'agent', text: string, pressEnter: boolean) => {
+				const result = await Reflect.get(fixture.service, '_callCliClientWrite').call(fixture.service, client(kind), 'send_terminal_input', { terminal: 't_000000000001', text, press_enter: pressEnter }) as { ok: boolean; message?: string };
+				return result.ok ? 'ok' : result.message;
+			};
+			const shellCommand = await send('person', 'ls', true);
+			const agentShell = await send('agent', 'ls', true);
+			const emptyCommand = await send('person', '', true);
+			const longCommand = await send('person', `ls${' '.repeat(90)}; rm -rf ~`, true);
+			targetIsAgent = true;
+			const toAgent = await send('agent', `please ${'x'.repeat(100)}`, true);
+			assert.deepStrictEqual({
+				shellCommand,
+				agentShell: agentShell?.includes('only a person may do'),
+				emptyCommand: emptyCommand?.startsWith('To run a command in a plain shell'),
+				longCommand: longCommand?.startsWith('The command is longer than 80 characters'),
+				toAgent,
+				windowCalls,
+			}, {
+				shellCommand: 'ok',
+				agentShell: true,
+				emptyCommand: true,
+				longCommand: true,
+				toAgent: 'ok',
+				windowCalls: [
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:{"requireTouchId":true,"decidedTier":"human"}',
+					'sendKey:{"requireTouchId":false,"decidedTier":"human"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:{"requireTouchId":true,"decidedTier":"act"}',
+					'sendKey:{"requireTouchId":false,"decidedTier":"act"}',
+				],
 			});
 		} finally {
 			registration.dispose();

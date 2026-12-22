@@ -421,6 +421,59 @@ suite('ParadisAgentIdeChannel', () => {
 		});
 	});
 
+	test('an outside terminal sends to a terminal only after Touch ID that shows the terminal, the space and the text, shows long text in a dialog first, and runs a shell command only as the exact line', async () => {
+		const run = async (options: { touchId?: 'ok' | 'failed'; confirm?: boolean }) => {
+			const env = setup({ shellCommands: true, ...options });
+			const shell = env.add(4, REPOSITORY.id, undefined, null);
+			const agent = env.add(5, WORKTREE_KEY);
+			const call = (request: object, tier: string, writeOptions: object) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, 'Warp', writeOptions]);
+			const touchId = { requireTouchId: true, decidedTier: 'act' };
+			const actTier = await call({ op: 'sendInput', terminal: id(agent), text: 'go' }, 'act', touchId);
+			const short = await call({ op: 'sendInput', terminal: id(agent), text: 'go' }, 'delegate', touchId);
+			const long = await call({ op: 'sendInput', terminal: id(agent), text: `please ${'x'.repeat(100)}` }, 'delegate', touchId);
+			const key = await call({ op: 'sendKey', terminal: id(agent), key: 'escape' }, 'delegate', touchId);
+			const shellEnterAct = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, 'delegate', { decidedTier: 'act' });
+			const typed = await call({ op: 'sendInput', terminal: id(shell), text: 'ls' }, 'delegate', { requireTouchId: true, decidedTier: 'human' });
+			// the shared process presses Enter only after the paste went through
+			shell.promptLine = typed.ok ? 'ls' : undefined;
+			const ran = await call({ op: 'sendKey', terminal: id(shell), key: 'enter', typedText: 'ls' }, 'delegate', { decidedTier: 'human' });
+			return {
+				actTier: actTier.error,
+				results: [short.ok, long.ok, key.ok, typed.ok, ran.ok],
+				shellEnterAct: shellEnterAct.error?.startsWith('That terminal is a plain shell'),
+				agentSent: agent.sent.map(sent => sent.text.startsWith('[Message sent from an outside terminal connected to Para Code ("Warp")')),
+				shellSent: shell.sent.length,
+				dialogs: env.dialogs,
+				touchIdReasons: env.touchIdReasons,
+			};
+		};
+		const failed = await run({ touchId: 'failed' });
+		const declined = await run({ confirm: false });
+		assert.deepStrictEqual({
+			allowed: await run({}),
+			failed: [failed.results, failed.agentSent.length, failed.shellSent],
+			declined: [declined.results[1], declined.touchIdReasons.length],
+		}, {
+			allowed: {
+				actTier: 'Outside terminals cannot run sendInput yet.',
+				results: [true, true, true, true, true],
+				shellEnterAct: true,
+				// the third is the Escape key, which carries no mark
+				agentSent: [true, true, false],
+				shellSent: 2,
+				dialogs: ['Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ次の文を送ろうとしています'],
+				touchIdReasons: [
+					'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ「go」を送ります',
+					'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ、ダイアログで見た文を送ります',
+					'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へキー「escape」を送ります',
+					'Warp（外のターミナル）がターミナル「Terminal 4」で「ls」を実行します',
+				],
+			},
+			failed: [[false, false, false, false, false], 0, 0],
+			declined: [false, 3],
+		});
+	});
+
 	test('an outside terminal allowed to delegate launches an agent in a named space of its window and creates a space with an agent, while an act terminal cannot', async () => {
 		const env = setup();
 		const call = (request: object, tier: string) => env.channel.call<{ ok: boolean; data?: unknown; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', tier, 'Warp']);
@@ -701,7 +754,7 @@ suite('ParadisAgentIdeChannel', () => {
 		}, {
 			outside: [false, 0],
 			actTier: true,
-			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します', '音声エージェント（声で確かめた）がターミナル「Terminal 4」で「echo \u300fx\u300e」を実行します'], 0],
+			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します', '音声エージェント（声で確かめた）がターミナル「Terminal 4」で「echo \u300fx\u300e」を実行します', 'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code」）へ「go」を送ります'], 0],
 			long: [true, true],
 			quoted: false,
 			noText: true,

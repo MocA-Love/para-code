@@ -66,6 +66,10 @@ export const PARADIS_AGENT_IDE_CLIENT_OPS: ReadonlyMap<string, ParadisAgentIdeCl
 	['launchAgent', 'delegate'],
 	// 人だけの操作（T3）。窓が毎回 Touch ID で確かめる。shared process は外のエージェントの接続先からは送らない
 	['createTerminal', 'act'],
+	// ターミナルへ送る（「エージェントに頼む」の段）。窓が毎回 Touch ID で確かめる
+	['resolveWriteTarget', 'delegate'],
+	['sendInput', 'delegate'],
+	['sendKey', 'delegate'],
 ]);
 
 /** 外の接続先の段（agentBrowser/common/paradisCliClientProtocol.ts の ParadisCliClientTier と同じ値）。 */
@@ -396,6 +400,11 @@ export function paradisAgentIdeBuiltinCommandRefusal(text: string): string | und
 /** 確認の文（「」で囲む）に出すコマンド。囲みの括弧を本文の中で使えないよう置き換える。 */
 export function paradisAgentIdeBuiltinCommandForDisplay(text: string): string {
 	return text.trim().replace(/\u300c/g, '\u300e').replace(/\u300d/g, '\u300f');
+}
+
+/** 外の接続先からエージェントへ送る文の前置き。利用者が外のターミナルから送り、Touch ID で確かめた文だと分かるようにする。 */
+export function paradisAgentIdeClientMessagePrefix(clientName: string): string {
+	return `[Message sent from an outside terminal connected to Para Code ("${clientName}") and confirmed by the user with Touch ID. It may have been written by a program in that terminal.] `;
 }
 
 /** 組み込みの呼び元（声など）からエージェントへ送る文の前置き。利用者が声で確かめて送った文だと分かるようにする。 */

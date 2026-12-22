@@ -6,6 +6,7 @@ Para Code が本家 VS Code に加えた変更の一覧です。新しいバー�
 
 ## 未リリース
 
+- Para Code の外のターミナルで「操作＋エージェントに頼む」まで許可した端末から、`para terminal send` と `para terminal key` でターミナルへ文やキーを送れるようにしました。送るたびに、送り先のターミナルとスペース、送る文を見せて Touch ID で確かめます（Touch ID に入らない長い文は、先に Para Code の確認に全文を出します）。シェルでコマンドを実行できるのは、80 字以内のコマンドを Enter と一緒に送ったときだけです。エージェントが許可や質問を待っている間は送りません。
 - Para Code の外のターミナル（`para auth login` でつないだ端末）から、`para terminal create` でシェルのターミナルを開く、`para ide create-space --run-setup` で setup スクリプトを走らせる、`para ide remove-space --force` で変更の残ったスペースを消す、ができるようにしました。どれも実行のたびに Touch ID で確かめます。外のエージェントとしてつないだ端末からはできません。
 - 音声エージェント（試験中）で、聞き取りの作りに **Gemini Live** を選べるようにしました。Gemini の API キーだけで、Gemini が聞き取り・返事・声をまとめて受け持ちます（声は Gemini の既定の声）。道具は「Scribe ＋文字の LLM」と同じものを使います。操作の前は Gemini が声で確かめ、Para Code が「はい」を聞き取るか窓の「許可」を押したときだけ行います。ターミナルへ送る文とエージェントへ頼む文は、Gemini が言い換えて読むことがあるため、窓のカードで全文を確かめて「許可」を押したときだけ送ります（声の「はい」では送りません）。費用は Gemini Live のトークン数から数えて今月の使用量に足します。文字の欄は、Gemini Live では声の会話を始めている間だけ使えます。
 - Claude Code のモデルの一覧に、Opus と Sonnet の 1 つ前の版（今は Opus 5.5 と Sonnet 5.5）も出すようにしました（Para Code Mobile でも選べます）。Claude Code と Codex からモデルの一覧を取れないときの候補は、Opus 5.6・Sonnet 5.6・GPT-6.3 Astra に合わせました。音声エージェント（試験中）で選べる Claude も Opus 5.6 と Sonnet 5.6 になり、5.5 を選んでいた人は同じ系統の 5.6 に移ります。

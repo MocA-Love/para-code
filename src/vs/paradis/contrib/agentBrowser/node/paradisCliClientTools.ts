@@ -27,6 +27,9 @@ export const PARADIS_CLI_CLIENT_TOOL_OPS: ReadonlyMap<string, { readonly op: str
 	['launch_agent', { op: 'launchAgent', group: 'ide', tier: 'delegate' }],
 	// 人だけの操作（T3）。窓が毎回 Touch ID で確かめ、外のエージェントの接続先には開かない（paradisCliClientHumanOnly）
 	['create_terminal', { op: 'createTerminal', group: 'terminal', tier: 'act' }],
+	// ターミナルへ送る。「エージェントに頼む」の段だけ。窓が毎回 Touch ID で確かめ、素のシェルでのコマンド実行は人の接続先だけ
+	['send_terminal_input', { op: 'sendInput', group: 'terminal', tier: 'delegate' }],
+	['send_terminal_key', { op: 'sendKey', group: 'terminal', tier: 'delegate' }],
 ]);
 
 /**
@@ -68,6 +71,10 @@ function clientNote(name: string, tier: ParadisCliClientTier, person: boolean): 
 			return person ? ' Removing a space with uncommitted changes (force) asks the user for Touch ID each time.' : ' force is not available.';
 		case 'create_terminal':
 			return ' Pass space. Opening a shell asks the user for Touch ID each time.';
+		case 'send_terminal_input':
+			return ` Every send asks the user for Touch ID, showing the terminal and the text. ${person ? 'Running a command in a plain shell needs the whole command (at most 80 characters, no control characters) with press_enter in one call.' : 'Pressing Enter in a plain shell is not available.'}`;
+		case 'send_terminal_key':
+			return ' Every key asks the user for Touch ID. Enter in a plain shell is not available (send the command with send_terminal_input and press_enter).';
 		case 'launch_agent':
 			return ' Pass space. The agent runs with the user\'s default permission mode.';
 		default:

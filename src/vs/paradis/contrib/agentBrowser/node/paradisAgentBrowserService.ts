@@ -4518,6 +4518,10 @@ export class ParadisAgentBrowserService extends Disposable {
 		if (entry.tier !== 'read' && !this._cliExternalEnabled()) {
 			return { ok: false, reason: 'disabled', message: 'Para Code does not accept outside terminals right now.' };
 		}
+		// ターミナルへ送る道具は、ペインのエージェントと同じ送り先の確かめを通す（引数は書く経路が読む）
+		if (entry.op === 'sendInput' || entry.op === 'sendKey') {
+			return this._callCliClientWrite(client, name, toolArguments);
+		}
 		// 引数は IDE の道具と同じ読み方で確かめる（窓へは読み終えた要求だけを送る）
 		const parsed = paradisParseAgentIdeCall(name, toolArguments);
 		if (parsed.kind !== 'window' || parsed.request.op !== entry.op) {
@@ -4553,6 +4557,79 @@ export class ParadisAgentBrowserService extends Disposable {
 			return { ok: true, data: result.data };
 		} catch {
 			return { ok: false, reason: 'window-failed', message: 'Para Code could not reach the window. Run the command again in a few seconds.' };
+		}
+	}
+
+	/**
+	 * 外の接続先の send_terminal_input・send_terminal_key。送り先の確かめ（信頼の確認・選択画面・許可待ち・画面の確認・hook の
+	 * 履歴・貼った後の確かめ直し）は IDE の道具の提供元に任せる。送るたびに窓が Touch ID を求め（最初に書く要求に付ける）、
+	 * 素のシェルでのコマンド実行は、人の接続先が同じ要求でコマンド全文を送ったときだけ通す。書き込みは接続先ごとに 1 本ずつ流す。
+	 */
+	private async _callCliClientWrite(client: IParadisCliClientRecord, name: string, toolArguments: unknown): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly reason: string; readonly message: string }> {
+		const writer = paradisMcpBuiltinWriter();
+		if (!writer) {
+			return { ok: false, reason: 'unavailable', message: 'This Para Code build cannot send to terminals for outside terminals.' };
+		}
+		if (client.scope.spaces !== 'window' || !client.window) {
+			return { ok: false, reason: 'no-window', message: 'This terminal is not allowed for a Para Code window. Run para auth login again.' };
+		}
+		const clientWindow = client.window;
+		const target = await this._cliClientWindowCtx(clientWindow.id);
+		if (target === undefined) {
+			return { ok: false, reason: 'window-closed', message: `The Para Code window this terminal is allowed for ("${clientWindow.name}") is not open. Open it and run the command again.` };
+		}
+		const result = await this._builtinWrites.queue(`client\u0000${client.id}`, async () => {
+			let touchIdPending = false;
+			let decidedTier: 'act' | 'human' = 'act';
+			return writer.callBuiltinWrite(name, toolArguments, {
+				callWindow: async windowRequest => {
+					const op = (windowRequest as { readonly op?: unknown }).op;
+					const writes = op === 'sendInput' || op === 'sendKey';
+					const requireTouchId = writes && touchIdPending;
+					if (writes) {
+						touchIdPending = false;
+					}
+					try {
+						const answer = await raceTimeout(
+							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier }]),
+							requireTouchId ? 180_000 : 30_000,
+						);
+						return answer ?? { ok: false, error: 'Para Code did not answer in time. Run the command again.' };
+					} catch {
+						return { ok: false, error: 'Para Code could not reach the window. Run the command again in a few seconds.' };
+					}
+				},
+				hooks: this._paneHookState(),
+				confirm: async writeTarget => {
+					const shellCommand = !writeTarget.agent && writeTarget.pressesEnter;
+					if (shellCommand) {
+						// 素のシェルでのコマンド実行は人だけ。前もって置いた行を実行させないよう、同じ要求でコマンド全文を送らせる
+						if (client.kind !== 'person') {
+							return 'Pressing Enter in a plain shell runs a command, which only a person may do. This terminal was connected as an agent, so Para Code does not ask the user for it.';
+						}
+						if (writeTarget.text.trim().length === 0) {
+							return 'To run a command in a plain shell, send the whole command with send_terminal_input and press_enter in one call.';
+						}
+						const commandRefusal = paradisAgentIdeBuiltinCommandRefusal(writeTarget.text);
+						if (commandRefusal !== undefined) {
+							return commandRefusal;
+						}
+					}
+					decidedTier = shellCommand ? 'human' : 'act';
+					// 外の接続先からの書き込みは、相手が何でも毎回 Touch ID で確かめる
+					touchIdPending = true;
+					return undefined;
+				},
+			});
+		}) as { readonly isError?: boolean; readonly content?: readonly { readonly text?: string }[] } | undefined;
+		const text = result?.content?.[0]?.text ?? '';
+		if (result?.isError === true) {
+			return { ok: false, reason: 'refused', message: text || 'Para Code did not send it.' };
+		}
+		try {
+			return { ok: true, data: JSON.parse(text) };
+		} catch {
+			return { ok: true, data: text };
 		}
 	}
 
