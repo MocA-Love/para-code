@@ -33,7 +33,8 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IParadisAgentModelCatalogService } from '../../agentModelCatalog/common/paradisAgentModelCatalog.js';
-import { IParadisCcusageSessionRow, PARADIS_CCUSAGE_CHANNEL } from '../../ccusage/common/paradisCcusage.js';
+import { IParadisCcusageSessionRow, PARADIS_CCUSAGE_CHANNEL, paradisCcusageHasUnpriced } from '../../ccusage/common/paradisCcusage.js';
+import { paradisFormatPricedUsd } from '../../ccusage/common/paradisCcusageFormat.js';
 import { FETCH_WINDOW_DAYS, PARADIS_CCUSAGE_SETTING_EXECUTABLE_PATH, paradisCcusageDateArg } from '../../ccusage/electron-browser/paradisCcusageClient.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, paradisWorktreeStateKey } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisAgentCommandTemplate } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
@@ -120,6 +121,8 @@ interface IFormValues {
 interface IRunUsage {
 	readonly tokens?: number;
 	readonly cost?: number;
+	/** 単価の分からないモデルの分が `cost` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 function formatClock(date: Date): string {
@@ -676,7 +679,7 @@ export class ParadisScheduledRunsDialog extends Disposable {
 			}
 			const usage = run.sessionId ? this.usage?.get(run.sessionId) : undefined;
 			dom.append(row, $('td.psr-num')).textContent = usage?.tokens !== undefined ? usage.tokens.toLocaleString() : '—';
-			dom.append(row, $('td.psr-num')).textContent = usage?.cost !== undefined ? `$${usage.cost.toFixed(2)}` : '—';
+			dom.append(row, $('td.psr-num')).textContent = usage?.cost !== undefined ? (usage.unpriced ? paradisFormatPricedUsd(usage.cost, true) : `$${usage.cost.toFixed(2)}`) : '—';
 			const actions = dom.append(row, $('td.psr-actions'));
 			if (paradisIsActiveRunStatus(run.status)) {
 				const stop = this.button(actions, localize('paradis.scheduledRuns.stop', "停止"), 'secondary', Codicon.debugStop, true);
@@ -836,7 +839,7 @@ export class ParadisScheduledRunsDialog extends Disposable {
 			const usage = new Map<string, IRunUsage>();
 			for (const row of rows) {
 				if (row.sessionId) {
-					usage.set(row.sessionId, { tokens: row.totalTokens, cost: row.totalCost });
+					usage.set(row.sessionId, { tokens: row.totalTokens, cost: row.totalCost, unpriced: paradisCcusageHasUnpriced(row.modelBreakdowns) });
 				}
 			}
 			this.usage = usage;

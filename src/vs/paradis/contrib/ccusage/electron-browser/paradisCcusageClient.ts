@@ -32,7 +32,9 @@ import {
 	ParadisCcusageProjects,
 	ParadisCcusageWarmTarget,
 	ParadisCcusageWarmTargetKind,
-	paradisCcusageAgentForModel
+	paradisCcusageAgentForModel,
+	paradisCcusageHasUnpriced,
+	paradisCcusageUnpricedModels,
 } from '../common/paradisCcusage.js';
 
 export const PARADIS_CCUSAGE_SETTING_EXECUTABLE_PATH = 'paradis.ccusage.executablePath';
@@ -58,6 +60,8 @@ export interface IParadisCcusageModelSlice {
 	readonly outputTokens: number;
 	readonly cacheCreationTokens: number;
 	readonly cacheReadTokens: number;
+	/** ccusage がこのモデルの単価を知らない（金額に入っていない分がある）。 */
+	readonly missingPricing?: boolean;
 }
 
 export interface IParadisCcusageDayData {
@@ -70,6 +74,8 @@ export interface IParadisCcusageBlockData {
 	readonly startTime: number;
 	readonly endTime: number;
 	readonly costUSD: number;
+	/** 単価の分からないモデルを使っていて、金額に入っていない分がある。 */
+	readonly unpriced?: boolean;
 	readonly remainingMinutes: number | undefined;
 	readonly projectedCost: number | undefined;
 	readonly projectedTokens: number | undefined;
@@ -88,6 +94,14 @@ export interface IParadisCcusageSessionData {
 	readonly models: string[];
 	readonly totalTokens: number;
 	readonly totalCost: number;
+	/** 単価の分からないモデルを使っていて、金額に入っていない分がある。 */
+	readonly unpriced?: boolean;
+}
+
+/** 今日の費用。`unpriced` は、単価の分からないモデルの分が `cost` に入っていないとき true。 */
+export interface IParadisCcusageTodayCost {
+	readonly cost: number;
+	readonly unpriced: boolean;
 }
 
 export interface IParadisCcusageProjectData {
@@ -299,6 +313,11 @@ export class ParadisCcusageClient {
 	 * `today` を知らない接続先（この版より古い REH）では、前と同じ90日分の daily から今日の行を拾う。
 	 */
 	async fetchTodayCost(): Promise<number | undefined> {
+		return (await this.fetchToday())?.cost;
+	}
+
+	/** {@link fetchTodayCost} に、単価の分からない分があるかを添えたもの。 */
+	async fetchToday(): Promise<IParadisCcusageTodayCost | undefined> {
 		let report: IParadisCcusageReportResult<IParadisCcusageDailyRow[]>;
 		try {
 			report = await this.fetchReport('today', this.execOptions(1));
@@ -319,7 +338,7 @@ export class ParadisCcusageClient {
 		}
 		const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 		const todayRow = rows.find(row => row.period === today);
-		return todayRow ? (todayRow.totalCost ?? 0) : 0;
+		return { cost: todayRow?.totalCost ?? 0, unpriced: paradisCcusageHasUnpriced(todayRow?.modelBreakdowns) };
 	}
 
 	/**
@@ -360,9 +379,10 @@ export class ParadisCcusageClient {
 		}
 
 		const stale = fulfilled.some(result => result.stale);
+		const days = normalizeDaily(daily.value.value);
 		return {
-			days: normalizeDaily(daily.value.value),
-			block: block.status === 'fulfilled' ? normalizeBlock(block.value.value) : undefined,
+			days,
+			block: block.status === 'fulfilled' ? normalizeBlock(block.value.value, days) : undefined,
 			sessions: sessions.status === 'fulfilled' ? normalizeSessions(sessions.value.value) : [],
 			projects: projects.status === 'fulfilled' ? normalizeProjects(projects.value.value) : [],
 			failedReports,
@@ -414,6 +434,7 @@ function normalizeDaily(rows: IParadisCcusageDailyRow[]): IParadisCcusageDayData
 				outputTokens: breakdown.outputTokens ?? 0,
 				cacheCreationTokens: breakdown.cacheCreationTokens ?? 0,
 				cacheReadTokens: breakdown.cacheReadTokens ?? 0,
+				...(breakdown.missingPricing === true ? { missingPricing: true } : {}),
 			});
 		}
 		days.push({ date: row.period, models });
@@ -422,7 +443,8 @@ function normalizeDaily(rows: IParadisCcusageDailyRow[]): IParadisCcusageDayData
 	return days;
 }
 
-function normalizeBlock(block: IParadisCcusageBlock | undefined): IParadisCcusageBlockData | undefined {
+/** ブロックのレポートには単価不明の印が無いので、同じ時期の日別の集計で単価の分からなかったモデルを使っているかで決める。 */
+function normalizeBlock(block: IParadisCcusageBlock | undefined, days: readonly IParadisCcusageDayData[]): IParadisCcusageBlockData | undefined {
 	if (!block) {
 		return undefined;
 	}
@@ -431,10 +453,12 @@ function normalizeBlock(block: IParadisCcusageBlock | undefined): IParadisCcusag
 	if (isNaN(startTime) || isNaN(endTime)) {
 		return undefined;
 	}
+	const unpricedModels = new Set(days.slice(-2).flatMap(day => paradisCcusageUnpricedModels(day.models)));
 	return {
 		startTime,
 		endTime,
 		costUSD: block.costUSD ?? 0,
+		...((block.models ?? []).some(model => unpricedModels.has(model)) ? { unpriced: true } : {}),
 		remainingMinutes: block.projection?.remainingMinutes,
 		projectedCost: block.projection?.totalCost,
 		projectedTokens: block.projection?.totalTokens,
@@ -459,6 +483,7 @@ function normalizeSessions(rows: IParadisCcusageSessionRow[]): IParadisCcusageSe
 			models: row.modelsUsed ?? [],
 			totalTokens: row.totalTokens ?? 0,
 			totalCost: row.totalCost ?? (row.modelBreakdowns ?? []).reduce((sum, b) => sum + (b.cost ?? 0), 0),
+			...(paradisCcusageHasUnpriced(row.modelBreakdowns) ? { unpriced: true } : {}),
 		});
 	}
 	sessions.sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));

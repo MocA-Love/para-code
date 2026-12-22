@@ -6,7 +6,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-// 聞き取り（Scribe v3 Live）と読み上げ（ElevenLabs v4 Turbo）の WebSocket。鍵はヘッダーで渡すので、ブラウザの
+// 聞き取り（Scribe v3 Live）・読み上げ（ElevenLabs v4 Turbo）・Gemini Live の WebSocket。鍵はヘッダーで渡すので、ブラウザの
 // WebSocket ではなく utility process の `ws` を使う。テストでは IParadisVoiceSocketFactory を差し替える。
 
 import type * as wsTypes from 'ws';
@@ -24,12 +24,17 @@ export interface IParadisVoiceSocket {
 	close(): void;
 }
 
-export type IParadisVoiceSocketFactory = (url: string, headers: Readonly<Record<string, string>>, handlers: IParadisVoiceSocketHandlers) => IParadisVoiceSocket;
+export interface IParadisVoiceSocketOptions {
+	/** バイナリのフレームも UTF-8 の文字として渡す（Gemini Live は JSON をバイナリのフレームで送ってくる）。 */
+	readonly binaryAsText?: boolean;
+}
+
+export type IParadisVoiceSocketFactory = (url: string, headers: Readonly<Record<string, string>>, handlers: IParadisVoiceSocketHandlers, options?: IParadisVoiceSocketOptions) => IParadisVoiceSocket;
 
 let wsModule: Promise<typeof wsTypes> | undefined;
 
 /** 実際に使う factory。`ws` の読み込みは初めて使うときに 1 回だけ行う。 */
-export const paradisVoiceSocketFactory: IParadisVoiceSocketFactory = (url, headers, handlers) => {
+export const paradisVoiceSocketFactory: IParadisVoiceSocketFactory = (url, headers, handlers, options) => {
 	let socket: wsTypes.WebSocket | undefined;
 	let closed = false;
 	let closeReported = false;
@@ -51,6 +56,8 @@ export const paradisVoiceSocketFactory: IParadisVoiceSocketFactory = (url, heade
 		created.on('message', (data, isBinary) => {
 			if (!isBinary) {
 				handlers.message(String(data));
+			} else if (options?.binaryAsText) {
+				handlers.message(Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : Buffer.from(data).toString('utf8'));
 			}
 		});
 		created.on('close', (code, reason) => reportClose(code, reason.toString()));

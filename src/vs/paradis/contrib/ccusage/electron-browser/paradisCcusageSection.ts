@@ -47,8 +47,8 @@ import { ParadisClaudeContextClient } from '../../claudeMod/electron-browser/par
 import { ColorScheme } from '../../../../platform/theme/common/theme.js';
 import { IThemeService } from '../../../../platform/theme/common/themeService.js';
 import { IParadisUsageSection } from '../../usageDashboard/electron-browser/paradisUsageSection.js';
-import { ParadisCcusageAgent, paradisCcusageAgentForModel, paradisCcusageUnpricedModels } from '../common/paradisCcusage.js';
-import { PARADIS_CCUSAGE_OTHER_COLOR, PARADIS_CCUSAGE_SERIES_DARK, PARADIS_CCUSAGE_SERIES_LIGHT, paradisFormatTokens, paradisFormatUsd } from '../common/paradisCcusageFormat.js';
+import { ParadisCcusageAgent, paradisCcusageAgentForModel, paradisCcusageIsUnpriced, paradisCcusageUnpricedModels } from '../common/paradisCcusage.js';
+import { PARADIS_CCUSAGE_OTHER_COLOR, PARADIS_CCUSAGE_SERIES_DARK, PARADIS_CCUSAGE_SERIES_LIGHT, paradisFormatPricedUsd, paradisFormatTokens, paradisFormatUsd } from '../common/paradisCcusageFormat.js';
 import { IParadisContextViewOptions, paradisRenderContextBreakdown, paradisRenderContextPeriodCard } from './paradisCcusageContextView.js';
 import { FETCH_WINDOW_DAYS, IParadisCcusageDashboardData, IParadisCcusageDayData, IParadisCcusageModelSlice, PARADIS_CCUSAGE_DESKTOP_DASHBOARD_REPORTS, ParadisCcusageClient } from './paradisCcusageClient.js';
 
@@ -116,6 +116,7 @@ interface IModelTotal {
 	outputTokens: number;
 	cacheCreationTokens: number;
 	cacheReadTokens: number;
+	missingPricing?: boolean;
 }
 
 /**
@@ -749,6 +750,8 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 				total.outputTokens += slice.outputTokens;
 				total.cacheCreationTokens += slice.cacheCreationTokens;
 				total.cacheReadTokens += slice.cacheReadTokens;
+				// 日ごとに見る（単価の分かる日と分からない日が混ざると、合計では金額が 0 にならない）
+				total.missingPricing ||= paradisCcusageIsUnpriced(slice);
 			}
 		}
 		return [...byModel.values()].sort((a, b) => b.cost - a.cost);
@@ -774,6 +777,12 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 		return this.metric === 'tokens' ? paradisFormatTokens(value) : paradisFormatUsd(value);
 	}
 
+	/** 渡したモデルの合計。金額のときは、単価の分からない分があることが分かるように書く。 */
+	private formatTotal(slices: readonly IModelTotal[]): string {
+		const value = slices.reduce((sum, slice) => sum + this.sliceValue(slice), 0);
+		return this.metric === 'tokens' ? paradisFormatTokens(value) : paradisFormatPricedUsd(value, slices.some(paradisCcusageIsUnpriced));
+	}
+
 	/**
 	 * 表示順(選択中メトリックの降順)。系列色は buildModelColorMap が常にコスト降順で
 	 * 割り当てるため、メトリックを切り替えてもモデルの色が入れ替わらない。
@@ -794,12 +803,13 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 		const cacheDenominator = inputTokens + cacheCreation + cacheRead;
 		const cacheRate = cacheDenominator > 0 ? (cacheRead / cacheDenominator) * 100 : 0;
 
-		const agentCosts = new Map<ParadisCcusageAgent, number>();
+		const agentCosts = new Map<ParadisCcusageAgent, { cost: number; unpriced: boolean }>();
 		for (const total of totals) {
-			agentCosts.set(total.agent, (agentCosts.get(total.agent) ?? 0) + total.cost);
+			const entry = agentCosts.get(total.agent);
+			agentCosts.set(total.agent, { cost: (entry?.cost ?? 0) + total.cost, unpriced: entry?.unpriced === true || paradisCcusageIsUnpriced(total) });
 		}
 		const agentSplit = this.agentFilter === 'all' && agentCosts.size > 1
-			? [...agentCosts.entries()].sort((a, b) => b[1] - a[1]).map(([agent, cost]) => `${agentDisplayName(agent)} ${paradisFormatUsd(cost)}`).join(' · ')
+			? [...agentCosts.entries()].sort((a, b) => b[1].cost - a[1].cost).map(([agent, { cost, unpriced }]) => `${agentDisplayName(agent)} ${paradisFormatPricedUsd(cost, unpriced)}`).join(' · ')
 			: undefined;
 
 		const costNoun = localize('paradis.ccusage.kpi.cost', "コスト");
@@ -850,7 +860,7 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 			burnValue.textContent = paradisFormatTokens(block.tokensPerMinute * 60);
 			dom.append(burnValue, $('span.unit')).textContent = ' tok/h';
 			if (block.costPerHour !== undefined) {
-				dom.append(burnTile, $('.paradis-ccusage-stat-sub')).textContent = `≈ ${paradisFormatUsd(block.costPerHour)} / h`;
+				dom.append(burnTile, $('.paradis-ccusage-stat-sub')).textContent = `≈ ${paradisFormatPricedUsd(block.costPerHour, block.unpriced === true)} / h`;
 			}
 		} else {
 			burnValue.textContent = '—';
@@ -868,7 +878,7 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 	private appendCostValue(tile: HTMLElement, totalCost: number, hero: boolean, totals: IModelTotal[]): void {
 		const unpricedNames = this.unpricedModelNames(totals);
 		const parent = unpricedNames !== undefined ? dom.append(tile, $('.paradis-ccusage-stat-value-row')) : tile;
-		dom.append(parent, $(hero ? '.paradis-ccusage-stat-value.hero' : '.paradis-ccusage-stat-value')).textContent = paradisFormatUsd(totalCost);
+		dom.append(parent, $(hero ? '.paradis-ccusage-stat-value.hero' : '.paradis-ccusage-stat-value')).textContent = totalCost > 0 ? paradisFormatUsd(totalCost) : paradisFormatPricedUsd(totalCost, unpricedNames !== undefined);
 		if (unpricedNames === undefined) {
 			return;
 		}
@@ -910,9 +920,9 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 			: localize('paradis.ccusage.block.remaining', "残り{0}", formatDuration(remainingMinutes));
 		dom.append(scale, $('span')).textContent = formatClock(end);
 
-		appendBlockStat(card, localize('paradis.ccusage.block.cost', "ブロックのコスト"), paradisFormatUsd(block.costUSD));
+		appendBlockStat(card, localize('paradis.ccusage.block.cost', "ブロックのコスト"), paradisFormatPricedUsd(block.costUSD, block.unpriced === true));
 		if (block.projectedCost !== undefined) {
-			appendBlockStat(card, localize('paradis.ccusage.block.projectedCost', "予測コスト"), paradisFormatUsd(block.projectedCost));
+			appendBlockStat(card, localize('paradis.ccusage.block.projectedCost', "予測コスト"), paradisFormatPricedUsd(block.projectedCost, block.unpriced === true));
 		}
 		if (block.projectedTokens !== undefined) {
 			appendBlockStat(card, localize('paradis.ccusage.block.projectedTokens', "予測トークン数"), paradisFormatTokens(block.projectedTokens));
@@ -983,7 +993,9 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 				}
 			}
 			const total = bucket.models.reduce((sum, slice) => sum + this.sliceValue(slice), 0);
-			return { axisLabel: bucket.axisLabel, tooltipLabel: bucket.tooltipLabel, perModel, other, total };
+			// 金額の無いモデルは棒に出ないので、吹き出しに「単価不明」の行を足す
+			const unpriced = this.metric === 'cost' ? paradisCcusageUnpricedModels(bucket.models).filter(model => !((perModel.get(model) ?? 0) > 0)) : [];
+			return { axisLabel: bucket.axisLabel, tooltipLabel: bucket.tooltipLabel, perModel, other, total, unpriced };
 		});
 
 		const maxTotal = Math.max(0.01, ...barCosts.map(d => d.total));
@@ -1013,7 +1025,10 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 			if (bar.other > 0) {
 				rows.push({ color: OTHER_COLOR, name: localize('paradis.ccusage.other', "その他"), value: this.formatMetricValue(bar.other) });
 			}
-			rows.push({ name: localize('paradis.ccusage.total', "合計"), value: this.formatMetricValue(bar.total), isTotal: true });
+			for (const model of bar.unpriced) {
+				rows.push({ color: colorMap.get(model), name: prettyModelName(model), value: paradisFormatPricedUsd(0, true) });
+			}
+			rows.push({ name: localize('paradis.ccusage.total', "合計"), value: bar.unpriced.length > 0 ? paradisFormatPricedUsd(bar.total, true) : this.formatMetricValue(bar.total), isTotal: true });
 			return rows;
 		};
 		const keyboard = this.bodyDisposables.add(attachParadisChartKeyboard({
@@ -1227,8 +1242,7 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 		dom.append(card, $('h3')).textContent = this.metric === 'tokens'
 			? localize('paradis.ccusage.models.titleTokens', "モデル別トークン数")
 			: localize('paradis.ccusage.models.title', "モデル別コスト");
-		const totalValue = totals.reduce((sum, t) => sum + this.sliceValue(t), 0);
-		dom.append(card, $('.desc')).textContent = localize('paradis.ccusage.models.desc', "合計 {0}", this.formatMetricValue(totalValue));
+		dom.append(card, $('.desc')).textContent = localize('paradis.ccusage.models.desc', "合計 {0}", this.formatTotal(totals));
 
 		// 色はコスト降順の固定割り当て、表示順は選択中メトリックの降順(メトリック切替で色が動かないように)
 		const colorMap = this.buildModelColorMap(totals);
@@ -1244,10 +1258,10 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 			if (this.agentFilter === 'all') {
 				const head = dom.append(card, $('.paradis-ccusage-agent-head'));
 				dom.append(head, $('span')).textContent = agentDisplayName(agent);
-				dom.append(head, $('span.total')).textContent = this.formatMetricValue(agentTotals.reduce((sum, t) => sum + this.sliceValue(t), 0));
+				dom.append(head, $('span.total')).textContent = this.formatTotal(agentTotals);
 			}
 			for (const total of agentTotals) {
-				appendHBarRow(card, prettyModelName(total.model), total.model, this.sliceValue(total), maxValue, colorMap.get(total.model) ?? OTHER_COLOR, this.formatMetricValue(this.sliceValue(total)));
+				appendHBarRow(card, prettyModelName(total.model), total.model, this.sliceValue(total), maxValue, colorMap.get(total.model) ?? OTHER_COLOR, this.formatTotal([total]));
 			}
 		}
 	}
@@ -1389,7 +1403,7 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 				this.bodyDisposables.add(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), dot, prettyModelName(model)));
 			}
 			dom.append(row, $('td.num')).textContent = paradisFormatTokens(session.totalTokens);
-			dom.append(row, $('td.num')).textContent = paradisFormatUsd(session.totalCost);
+			dom.append(row, $('td.num')).textContent = paradisFormatPricedUsd(session.totalCost, session.unpriced === true);
 			dom.append(row, $('td')).textContent = session.lastActivity !== undefined ? fromNow(session.lastActivity, true) : '—';
 			const sessionId = session.sessionId;
 			if (sessionId !== undefined) {
@@ -1676,6 +1690,7 @@ function computeBuckets(days: IParadisCcusageDayData[], granularity: ParadisCcus
 				outputTokens: existing.outputTokens + slice.outputTokens,
 				cacheCreationTokens: existing.cacheCreationTokens + slice.cacheCreationTokens,
 				cacheReadTokens: existing.cacheReadTokens + slice.cacheReadTokens,
+				...(paradisCcusageIsUnpriced(existing) || paradisCcusageIsUnpriced(slice) ? { missingPricing: true } : {}),
 			} : { ...slice });
 		}
 	}

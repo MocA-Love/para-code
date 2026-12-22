@@ -19,6 +19,7 @@ import type { IParadisElevenLabsVoice } from '../../notifications/common/paradis
 import {
 	PARADIS_VOICE_AGENT_PLAYBACK_RATE_SETTING,
 	PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING,
+	PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING,
 	PARADIS_VOICE_AGENT_VOICE_SETTING,
 	PARADIS_VOICE_AGENT_WAKE_PHRASE_SETTING,
 	PARADIS_VOICE_AGENT_WAKE_SETTING,
@@ -35,6 +36,7 @@ import { IParadisVoiceAgentSpeakerCheck, paradisVoiceAgentConfirmAnswer } from '
 import { ParadisVoiceAgentConversation } from './paradisVoiceAgentConversation.js';
 import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 import { IParadisSpeechAnnouncement, IParadisSpeechRouteService } from '../../notifications/browser/paradisSpeechRoute.js';
+import { paradisVoiceAgentLiveCostUsd } from '../common/paradisVoiceAgentGeminiLive.js';
 
 export const IParadisVoiceAgentVoiceService = createDecorator<IParadisVoiceAgentVoiceService>('paradisVoiceAgentVoiceService');
 
@@ -98,6 +100,12 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	/** 今回の声の会話で、すでに費用に足した分と、まだ足していない分。足すのは発話の区切りと終わりだけ（毎秒書くと記録が描き直され続ける）。 */
 	private chargedUsd = 0;
 	private unchargedUsd = 0;
+	/** 今回の声の会話の聞き取りと読み上げ（Scribe・ElevenLabs）の費用。 */
+	private voiceUsd = 0;
+	/** 今回の声の会話の Gemini Live の費用（usageMetadata を足し上げたもの）。 */
+	private liveUsd = 0;
+	/** 今回の声の会話が Gemini Live か（始めたときの設定）。 */
+	private live = false;
 
 	constructor(
 		private readonly conversation: ParadisVoiceAgentConversation,
@@ -204,13 +212,13 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			return;
 		}
 		const conversation = this.conversation;
-		if (conversation.listening === 'live') {
-			conversation.setProblem({ kind: 'liveNotYet' });
-			return;
-		}
 		const budget = conversation.monthlyBudget;
 		if (paradisVoiceAgentOverBudget(conversation.monthlyUsage, budget)) {
 			conversation.setProblem({ kind: 'overBudget', budget });
+			return;
+		}
+		if (conversation.listening === 'live') {
+			await this.startLive();
 			return;
 		}
 		const voiceId = paradisVoiceAgentVoiceId(this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_VOICE_SETTING), this.notificationsSettings.getAivisSettings().elevenLabsVoiceId);
@@ -222,10 +230,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		const store = new DisposableStore();
 		this.sessionEvents.value = store;
 		store.add(session.onDidChange(event => this.onSessionEvent(event)));
-		this.chargedUsd = 0;
-		this.unchargedUsd = 0;
-		this._pushToTalk = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING) === true;
-		this._talking = false;
+		this.resetRun(false);
 		this.setState('starting');
 		conversation.setProblem(undefined);
 		const wake = await this.wakeOptions();
@@ -239,6 +244,64 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 			this.setState('off');
 			conversation.setProblem({ kind: 'noVoiceKey' });
 		}
+	}
+
+	/** Gemini Live の作りで始める（声は Gemini が出すので、ElevenLabs の鍵と声は使わない）。 */
+	private async startLive(): Promise<void> {
+		const conversation = this.conversation;
+		const session = this.voice.session();
+		const store = new DisposableStore();
+		this.sessionEvents.value = store;
+		store.add(session.onDidChange(event => this.onSessionEvent(event)));
+		this.resetRun(true);
+		this.setState('starting');
+		conversation.setProblem(undefined);
+		const wake = await this.wakeOptions();
+		this._usesWake = wake !== undefined;
+		const setup = await conversation.liveSetup();
+		const started = await this.keys.useKey('gemini', async key => {
+			await session.start({
+				elevenLabsKey: '', voiceId: '', rate: this.rate(),
+				language: paradisVoiceAgentListeningLanguage(this.configurationService.getValue<unknown>(SPEECH_LANGUAGE_SETTING)),
+				pushToTalk: this._pushToTalk,
+				live: { geminiKey: key, model: setup.model, system: setup.system, functions: setup.functions },
+				...(wake ? { wake } : {}),
+			});
+			return true;
+		});
+		if (!started) {
+			this.sessionEvents.clear();
+			this.setState('off');
+			conversation.setProblem({ kind: 'noKey', provider: 'gemini' });
+			return;
+		}
+		// 声の会話の間は、文字の欄の発言も Gemini へ渡す
+		if (this._state !== 'off') {
+			conversation.setLiveSink(text => void this.voice.session().liveSendText(text));
+		}
+	}
+
+	/** まだ足していない費用を出し直し、今月の上限を超えたら止める。 */
+	private updateUncharged(): void {
+		const conversation = this.conversation;
+		this.unchargedUsd = Math.max(0, this.voiceUsd + this.liveUsd - this.chargedUsd);
+		const budget = conversation.monthlyBudget;
+		const usage = conversation.monthlyUsage;
+		if (paradisVoiceAgentOverBudget({ ...usage, usd: usage.usd + this.unchargedUsd }, budget)) {
+			conversation.setProblem({ kind: 'overBudget', budget });
+			void this.stop();
+		}
+	}
+
+	/** 声の会話 1 回分の数え直し。 */
+	private resetRun(live: boolean): void {
+		this.chargedUsd = 0;
+		this.unchargedUsd = 0;
+		this.voiceUsd = 0;
+		this.liveUsd = 0;
+		this.live = live;
+		this._pushToTalk = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_PUSH_TO_TALK_SETTING) === true;
+		this._talking = false;
 	}
 
 	async stop(): Promise<void> {
@@ -378,7 +441,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				this._onDidChange.fire();
 				return;
 			case 'dropped':
-				conversation.addNote(dropNote(event.reason, event.text));
+				// Gemini Live では、渡さなかった発話も Gemini は聞いている（記録に残すと紛らわしいので出さない。確かめの答えには使わない）
+				if (!this.live) {
+					conversation.addNote(dropNote(event.reason, event.text));
+				}
 				return;
 			case 'turn':
 				this._interim = undefined;
@@ -390,7 +456,8 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				void this.answer(event.text);
 				return;
 			case 'stopped':
-				if (event.abortReply) {
+				// Gemini Live では作りかけの返事は Gemini の側で止まる（窓に作りかけの返事は無い）
+				if (event.abortReply && !this.live) {
 					// 読み上げを止めたので、作りかけの返事も捨てた。確定した発話を黙って捨てないよう、記録に残す
 					this.turnSequence++;
 					conversation.cancel();
@@ -403,16 +470,33 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 					this.setState(event.speaking ? 'speaking' : 'listening');
 				}
 				return;
-			case 'usage': {
-				this.unchargedUsd = Math.max(0, paradisVoiceAgentVoiceCostUsd(event.listenSeconds, event.speechChars) - this.chargedUsd);
-				const budget = conversation.monthlyBudget;
-				const usage = conversation.monthlyUsage;
-				if (paradisVoiceAgentOverBudget({ ...usage, usd: usage.usd + this.unchargedUsd }, budget)) {
-					conversation.setProblem({ kind: 'overBudget', budget });
-					void this.stop();
+			case 'usage':
+				this.voiceUsd = paradisVoiceAgentVoiceCostUsd(event.listenSeconds, event.speechChars);
+				this.updateUncharged();
+				return;
+			case 'liveUsage':
+				this.liveUsd += paradisVoiceAgentLiveCostUsd(event.usage);
+				this.updateUncharged();
+				return;
+			case 'liveHeard':
+				this._interim = undefined;
+				this.chargeUsage();
+				conversation.addLiveUser(event.text);
+				if (conversation.approval) {
+					void this.answerApproval(event.text);
 				}
 				return;
+			case 'liveReply':
+				conversation.addLiveReply(event.text, event.interrupted);
+				return;
+			case 'liveToolCall': {
+				const session = this.voice.session();
+				void conversation.liveTools(event.calls, responses => void session.liveToolResponse(responses), text => void session.liveSendText(text));
+				return;
 			}
+			case 'liveToolCancel':
+				conversation.liveCancel(event.ids);
+				return;
 			case 'failed':
 				if (event.where === 'mic') {
 					conversation.setProblem({ kind: 'voice', code: event.code });
@@ -420,9 +504,13 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 					conversation.setProblem(event.code === 'engineMissing' ? { kind: 'wakeEngine' } : { kind: 'wakeModels' });
 				} else {
 					if (event.code === 'invalidKey') {
-						this.keys.markInvalid('elevenlabs');
+						this.keys.markInvalid(event.where === 'live' ? 'gemini' : 'elevenlabs');
 					}
 					conversation.setProblem({ kind: 'voiceService', where: event.where, failure: event.code });
+					if (event.where === 'live' && event.detail) {
+						// 閉じたときの理由（setup を断られた等）を記録に残す
+						conversation.addNote(localize('paradis.voiceAgent.voice.liveClosed', "Gemini Live の接続が閉じました（{0}）。", event.detail));
+					}
 				}
 				return;
 		}
@@ -434,7 +522,13 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 	 */
 	private async answerApproval(text: string): Promise<void> {
 		const conversation = this.conversation;
+		// 声を確かめている間に、別の確かめへ替わることがある（Gemini Live が続けて道具を呼んだ等）。この答えは今の確かめにだけ使う
+		const index = conversation.approval?.index;
 		const answer = paradisVoiceAgentConfirmAnswer(text);
+		if (answer === 'yes' && conversation.approval?.requiresButton) {
+			conversation.addNote(localize('paradis.voiceAgent.voice.approvalNeedsButton', "送る文は声では許可しません。窓のカードで全文を確かめて「許可」を押してください。"));
+			return;
+		}
 		if (answer === 'yes' && conversation.approval?.requiresHold && !this._pushToTalk) {
 			// 人の段は、押して話すで（キーを押しながら）言った「はい」か、窓の「許可」だけで行う。押し続けて聞く設定では受けない
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvalNeedsHold', "この許可は声だけでは決めません。窓の「許可」を押してください（設定で「押している間だけ聞く」をオンにすると、押しながら「はい」とも言えます）。"));
@@ -452,17 +546,24 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 				conversation.addNote(localize('paradis.voiceAgent.voice.approvalUnverified', "登録した声か確かめられなかったので、許可しませんでした。窓の「許可」を押すか、少し長めに「はい、お願いします」と答えてください。"));
 				return;
 			}
+			if (conversation.approval?.index !== index) {
+				conversation.addNote(localize('paradis.voiceAgent.voice.approvalChanged', "「{0}」と聞こえましたが、確かめている間に聞いている内容が替わったので、この答えは使いませんでした。", text));
+				return;
+			}
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvedByVoice', "「{0}」と答えたので、許可しました。", text));
-			conversation.approve();
+			conversation.approve(index);
 			return;
 		}
-		conversation.decline();
+		conversation.decline(index);
 		if (answer === 'no') {
 			conversation.addNote(localize('paradis.voiceAgent.voice.declinedByVoice', "「{0}」と答えたので、やめました。", text));
 			return;
 		}
 		conversation.addNote(localize('paradis.voiceAgent.voice.declinedUnclear', "答えがはっきりしなかったので、操作はやめて、新しい話として聞きました。"));
-		void this.answer(text);
+		if (!this.live) {
+			// Gemini Live では、その発話は Gemini がもう聞いて返事を作っている
+			void this.answer(text);
+		}
 	}
 
 	/** 確定した発話に返事を作り、読み上げる。作れなかったら理由は帯に出ている（conversation.problem）。 */
@@ -493,9 +594,14 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		if (paradisVoiceAgentOverBudget({ ...conversation.monthlyUsage, usd: conversation.monthlyUsage.usd + this.unchargedUsd }, conversation.monthlyBudget)) {
 			return false;
 		}
-		const spoken = await this.voice.session().announce(announcement.text);
+		let text = announcement.text;
+		if (this.live) {
+			// Gemini Live では文が Google へ渡る。画面の文字を外部へ送らない設定なら、Para Code が作った文だけにする
+			text = this.configurationService.getValue<unknown>(PARADIS_VOICE_AGENT_SHARE_SCREEN_SETTING) === true ? announcement.text : announcement.plainText;
+		}
+		const spoken = await this.voice.session().announce(this.live ? `[Para Code] A notification for the user (not something the user said). Tell the user briefly in their language: ${text}` : text);
 		if (spoken) {
-			conversation.addNote(localize('paradis.voiceAgent.voice.announced', "知らせを読みました: {0}", announcement.text));
+			conversation.addNote(localize('paradis.voiceAgent.voice.announced', "知らせを読みました: {0}", text));
 		}
 		return spoken;
 	}
@@ -510,6 +616,7 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		}
 		if (state === 'off') {
 			this._talking = false;
+			this.conversation.setLiveSink(undefined);
 		}
 		if (this._state !== state) {
 			this._state = state;

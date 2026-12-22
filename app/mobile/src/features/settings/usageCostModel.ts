@@ -2,7 +2,7 @@
 
 import type { UsageAgent, UsageBlockData, UsageDashboardResult, UsageSessionData } from '../../store.js';
 import { chartOther, chartSeries } from '../../theme.js';
-import { localDateKey } from '../../usageFormat.js';
+import { dayUnpriced, isUnpricedSlice, localDateKey } from '../../usageFormat.js';
 import type { AgentFilter, ModelCost } from './usageDetailModel.js';
 
 /**
@@ -62,8 +62,10 @@ export interface CostTotals {
 	readonly totalTokens: number;
 	/** キャッシュ読み取り率（%）。入力側のトークンが無ければ undefined。 */
 	readonly cacheReadRate: number | undefined;
-	/** エージェントごとのコスト（多い順。コストのあるものだけ）。 */
-	readonly agentCosts: readonly { readonly agent: UsageAgent; readonly cost: number }[];
+	/** エージェントごとのコスト（多い順。コストのあるものと、単価の分からないもの）。 */
+	readonly agentCosts: readonly { readonly agent: UsageAgent; readonly cost: number; readonly unpriced?: boolean }[];
+	/** 単価の分からない分があり、`cost` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 /**
@@ -78,6 +80,7 @@ export function costTotals(data: UsageDashboardResult, windowDays: number, agent
 	let cacheCreationTokens = 0;
 	let cacheReadTokens = 0;
 	const byAgent = new Map<UsageAgent, number>();
+	const unpricedAgents = new Set<UsageAgent>();
 	for (const day of data.days) {
 		if (day.date < cutoff) {
 			continue;
@@ -93,6 +96,9 @@ export function costTotals(data: UsageDashboardResult, windowDays: number, agent
 			cacheCreationTokens += slice.cacheCreationTokens;
 			cacheReadTokens += slice.cacheReadTokens;
 			byAgent.set(slice.agent, (byAgent.get(slice.agent) ?? 0) + sliceCost);
+			if (isUnpricedSlice(slice)) {
+				unpricedAgents.add(slice.agent);
+			}
 		}
 	}
 	const cacheDenominator = inputTokens + cacheCreationTokens + cacheReadTokens;
@@ -105,9 +111,10 @@ export function costTotals(data: UsageDashboardResult, windowDays: number, agent
 		totalTokens: inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens,
 		cacheReadRate: cacheDenominator > 0 ? (cacheReadTokens / cacheDenominator) * 100 : undefined,
 		agentCosts: [...byAgent.entries()]
-			.filter(([, value]) => value > 0)
+			.filter(([key, value]) => value > 0 || unpricedAgents.has(key))
 			.sort((a, b) => b[1] - a[1])
-			.map(([key, value]) => ({ agent: key, cost: value })),
+			.map(([key, value]) => ({ agent: key, cost: value, ...(unpricedAgents.has(key) ? { unpriced: true } : {}) })),
+		...(unpricedAgents.size > 0 ? { unpriced: true } : {}),
 	};
 }
 
@@ -215,6 +222,8 @@ export interface DailyStack {
 	readonly segments: readonly DailyStackSegment[];
 	/** その日にいちばん使ったモデル（金額のあるものが無ければ undefined）。 */
 	readonly topModel: { readonly model: string; readonly cost: number } | undefined;
+	/** 単価の分からない分があり、`total` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 /** 直近 windowDays 日の日別のモデル別の積み上げ（古い日が先頭、記録の無い日は 0）。 */
@@ -263,7 +272,7 @@ export function dailyStacks(data: UsageDashboardResult, windowDays: number, agen
 		if (other > 0) {
 			segments.push({ key: '\u0000other', color: chartOther, cost: other });
 		}
-		out.push({ date, total, segments, topModel });
+		out.push({ date, total, segments, topModel, ...(dayUnpriced(day, agent) ? { unpriced: true } : {}) });
 	}
 	return out;
 }

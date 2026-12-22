@@ -25,6 +25,7 @@ import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
 import { createParadisChip } from '../../../browser/paradisBadges.js';
 import { ParadisButton } from '../../../browser/paradisButton.js';
+import { PARADIS_VOICE_AGENT_GEMINI_LIVE_MODEL } from '../common/paradisVoiceAgentGeminiLive.js';
 import { ParadisInputField } from '../../../browser/paradisInputField.js';
 import { ParadisVoiceAgentConversation, ParadisVoiceAgentProblem } from './paradisVoiceAgentConversation.js';
 import { ParadisVoiceAgentVoiceController } from './paradisVoiceAgentVoice.js';
@@ -81,8 +82,8 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 			return { text: localize('paradis.voiceAgent.window.unreadable', "LLM の返事を読めませんでした。もう一度話しかけてください。"), danger: false, openSettings: false };
 		case 'overBudget':
 			return { text: localize('paradis.voiceAgent.window.overBudget', "今月の上限 ${0} を超えたので、返事を止めています。", problem.budget), danger: true, openSettings: true };
-		case 'liveNotYet':
-			return { text: localize('paradis.voiceAgent.window.liveNotYetVoice', "Gemini Live の作りはまだ使えません。今は設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: true };
+		case 'liveNeedsVoice':
+			return { text: localize('paradis.voiceAgent.window.liveNeedsVoice', "Gemini Live の作りでは、マイクのボタンで声の会話を始めると、文字でも話しかけられます。文字だけで話すときは、設定で「Scribe ＋文字の LLM」を選んでください。"), danger: false, openSettings: false };
 		case 'noVoiceKey':
 			return { text: localize('paradis.voiceAgent.window.noVoiceKey', "ElevenLabs の API キーがありません。声の聞き取りと読み上げに使います。設定の「音声エージェント」で入れてください。"), danger: false, openSettings: true };
 		case 'wakeEngine':
@@ -100,7 +101,7 @@ function describeProblem(problem: ParadisVoiceAgentProblem): { readonly text: st
 				case 'exited': return { text: localize('paradis.voiceAgent.window.voiceEngine', "マイクと読み上げが止まりました。もう一度マイクのボタンを押してください。"), danger: true, openSettings: false };
 			}
 		case 'voiceService': {
-			const what = problem.where === 'listen' ? localize('paradis.voiceAgent.window.listenWhat', "聞き取り（ElevenLabs Scribe）") : localize('paradis.voiceAgent.window.speechWhat', "読み上げ（ElevenLabs）");
+			const what = problem.where === 'live' ? 'Gemini Live' : problem.where === 'listen' ? localize('paradis.voiceAgent.window.listenWhat', "聞き取り（ElevenLabs Scribe）") : localize('paradis.voiceAgent.window.speechWhat', "読み上げ（ElevenLabs）");
 			switch (problem.failure) {
 				case 'invalidKey': return { text: localize('paradis.voiceAgent.window.voiceInvalidKey', "{0} の API キーが通りません（認証に失敗）。", what), danger: true, openSettings: true };
 				case 'limited': return { text: localize('paradis.voiceAgent.window.voiceLimited', "{0} の回数か残高の上限に当たりました。", what), danger: true, openSettings: false };
@@ -289,6 +290,10 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		// 操作の確かめを待っている間は、文字の「はい」「いいえ」も答えとして受ける
 		if (this.conversation.approval) {
 			const answer = paradisVoiceAgentConfirmAnswer(text);
+			if (answer === 'yes' && this.conversation.approval.requiresButton) {
+				this.conversation.addNote(localize('paradis.voiceAgent.window.approvalNeedsButton', "送る文は文字の「はい」では許可しません。カードで全文を確かめて「許可」を押してください。"));
+				return;
+			}
 			if (answer === 'yes') {
 				this.conversation.approve();
 				return;
@@ -323,9 +328,16 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			this.logStore.add(allow.onDidClick(() => this.conversation.approve()));
 			const decline = this.logStore.add(new ParadisButton(buttons, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.decline', "やめる") }));
 			this.logStore.add(decline.onDidClick(() => this.conversation.decline()));
-			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = this.conversation.approval?.requiresHold
-				? localize('paradis.voiceAgent.window.approveHoldHint', "エージェントへの答えは、窓の「許可」か、押して話すで「はい」と言ったときだけ送ります。2 分で取り下げます。")
-				: localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
+			const approval = this.conversation.approval;
+			let hint: string;
+			if (approval?.requiresButton) {
+				hint = localize('paradis.voiceAgent.window.approveButtonHint', "送る文はこのカードの全文で確かめてください。「許可」を押したときだけ送ります。2 分で取り下げます。");
+			} else if (approval?.requiresHold) {
+				hint = localize('paradis.voiceAgent.window.approveHoldHint', "エージェントへの答えは、窓の「許可」か、押して話すで「はい」と言ったときだけ送ります。2 分で取り下げます。");
+			} else {
+				hint = localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
+			}
+			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = hint;
 			return;
 		}
 		dom.append(card, $('.paradis-voice-agent-approval-result')).textContent = decision === 'approved'
@@ -368,7 +380,7 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		dom.clearNode(this.mode);
 		createParadisChip(this.mode, listening === 'live' ? 'Gemini Live' : localize('paradis.voiceAgent.window.scribe', "Scribe ＋文字の LLM"));
 		const brain = conversation.brain;
-		this.brain.textContent = listening === 'live' ? '' : `${brain.model} · ${brain.effort}`;
+		this.brain.textContent = listening === 'live' ? PARADIS_VOICE_AGENT_GEMINI_LIVE_MODEL : `${brain.model} · ${brain.effort}`;
 
 		const usage = conversation.monthlyUsage;
 		const budget = conversation.monthlyBudget;
