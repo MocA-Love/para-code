@@ -13,6 +13,7 @@ import { PassThrough } from 'stream';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
+import { timeout } from '../../../../../base/common/async.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { isWindows } from '../../../../../base/common/platform.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
@@ -936,6 +937,66 @@ suite('ParadisWorktreeGitService', () => {
 				callsBeforeReopen: ['1', '2', '2'],
 				reopened: 'open',
 			});
+		});
+
+		test('limits the lookups for the spaces nobody is looking at, and never makes the current one wait', async () => {
+			const OTHER = 870_000;
+			const waiting: { readonly cwd: string; readonly finish: (error?: string) => void }[] = [];
+			const execFile = ((command: string, args: readonly string[], options: cp.ExecFileOptions, callback: (error: cp.ExecFileException | null, stdout: string, stderr: string) => void) => {
+				if (command === 'git') {
+					queueMicrotask(() => callback(null, 'feature\n', ''));
+				} else {
+					waiting.push({ cwd: String(options.cwd), finish: error => error !== undefined ? callback(Object.assign(new Error('exit 1'), { code: 1 }), '', error) : callback(null, PR_JSON, '') });
+				}
+				return {} as cp.ChildProcess;
+			}) as typeof cp.execFile;
+			const service = new ParadisWorktreeGitService(new NullLogService(), undefined, undefined, execFile, async () => ({}), false, undefined, undefined, new ParadisGithubRateLimitPause(() => 0), () => 0);
+			const others = Array.from({ length: 20 }, (_, index) => service.getPrStatus(`/repo-${index}`, OTHER));
+			await timeout(0);
+			const atOnce = waiting.length;
+			// 新しく開いたスペースと、列の最後で待っていたのを開いたスペース
+			const opened = [service.getPrStatus('/opened'), service.getPrStatus('/repo-19')];
+			await timeout(0);
+			const urgent = waiting.slice(atOnce).map(call => call.cwd);
+			waiting[0].finish();
+			await timeout(0);
+			const next = waiting.slice(atOnce + urgent.length).map(call => call.cwd);
+			// 枠を使い切ったと分かったら、列に残った分は gh を呼ばない
+			waiting[1].finish(RATE_LIMITED);
+			await timeout(0);
+			const total = waiting.length;
+			for (const call of waiting.slice(2)) {
+				call.finish();
+			}
+
+			assert.deepStrictEqual({ atOnce, urgent, next, total, opened: (await Promise.all(opened)).map(value => value?.number), known: (await Promise.all(others)).filter(value => value !== undefined).length }, {
+				atOnce: 8, urgent: ['/opened', '/repo-19'], next: ['/repo-8'], total: 11, opened: [12, 12], known: 9,
+			});
+		});
+
+		(isWindows ? test.skip : test)('kills a gh that hangs, together with its hold on the output, and moves on', async () => {
+			const bin = await fs.mkdtemp(join(tmpdir(), 'paradis-fake-gh-'));
+			try {
+				// 子（sleep）が出力のパイプを握ったまま固まる gh
+				await fs.writeFile(join(bin, 'gh'), '#!/bin/sh\nsleep 5 &\nwait\n', { mode: 0o755 });
+				const timeouts = new Set<number | undefined>();
+				let started = 0;
+				const execFile = ((command: string, args: readonly string[], options: cp.ExecFileOptions, callback: (error: cp.ExecFileException | null, stdout: string, stderr: string) => void) => {
+					if (command === 'git') {
+						queueMicrotask(() => callback(null, 'feature\n', ''));
+						return {} as cp.ChildProcess;
+					}
+					timeouts.add(options.timeout);
+					started++;
+					return cp.execFile(join(bin, command), args, { ...options, cwd: bin, encoding: 'utf8', timeout: 200 }, callback);
+				}) as typeof cp.execFile;
+				const service = new ParadisWorktreeGitService(new NullLogService(), undefined, undefined, execFile, async () => ({}), false, undefined, undefined, new ParadisGithubRateLimitPause(() => 0), () => 0);
+				const at = Date.now();
+				const statuses = await Promise.all(Array.from({ length: 12 }, (_, index) => service.getPrStatus(`/repo-${index}`, 870_000)));
+				assert.deepStrictEqual({ statuses: statuses.filter(value => value !== undefined), started, timeouts: [...timeouts], beforeTheSleepEnds: Date.now() - at < 4_000 }, { statuses: [], started: 12, timeouts: [15_000], beforeTheSleepEnds: true });
+			} finally {
+				await fs.rm(bin, { recursive: true, force: true });
+			}
 		});
 
 		test('refetches the PR of a worktree right after it was merged from the phone, and reuses what the PR screen read', async () => {

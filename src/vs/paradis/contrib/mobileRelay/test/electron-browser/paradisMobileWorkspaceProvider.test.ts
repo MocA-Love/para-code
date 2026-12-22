@@ -5,10 +5,11 @@
 // allow-any-unicode-comment-file (Para Code: this file contains Japanese PARA-CODE comments)
 
 import * as assert from 'assert';
-import { RunOnceScheduler, timeout } from '../../../../../base/common/async.js';
+import { DeferredPromise, RunOnceScheduler, timeout } from '../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { DisposableMap } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { ParadisPrStatusRefresher } from '../../../workspaceSwitch/browser/paradisPrStatusRefresher.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/virtualScheduling/runWithFakedTimers.js';
 import { TerminalCapability } from '../../../../../platform/terminal/common/capabilities/capabilities.js';
@@ -809,25 +810,30 @@ suite('ParadisMobileWorkspaceProvider', () => {
 	suite('refreshPrStatuses', () => {
 		interface IRefreshPrStatusesFixture {
 			refreshPrStatuses(): Promise<void>;
+			kickPrStatusRefresh(): void;
+			noteMobileOpenedWs(ws: string): void;
 		}
 
 		function createFixture(options: {
 			repositories: readonly IParadisWorkspaceRepository[];
 			worktrees?: ReadonlyMap<string, readonly IParadisWorktree[]>;
-			getPrStatuses: (uris: readonly URI[]) => Promise<Record<string, IParadisPrStatus> | undefined>;
+			getPrStatuses: (uris: readonly URI[], activeUris: readonly URI[]) => Promise<Record<string, IParadisPrStatus> | undefined>;
 			isReachableWorkspaceUri?: (uri: URI) => boolean;
 		}) {
 			// フルコンストラクタは大量の DI 依存を要求するため、プロトタイプだけを流用して
 			// refreshPrStatuses が実際に触るフィールドだけを与える（handleTerminalScroll の
 			// テストと同じ手法）。
+			const scheduled: (number | undefined)[] = [];
+			const branches = new Map<string, string>();
 			const provider = Object.create(ParadisMobileWorkspaceProvider.prototype) as unknown as IRefreshPrStatusesFixture & {
 				mobileOnline: boolean;
 				prStatusesInFlight: boolean;
-				prStatusCache: Map<string, IParadisPrStatus>;
-				prStatusScheduler: { schedule(): void };
+				prStatusCache: ReadonlyMap<string, IParadisPrStatus>;
+				prStatusRefresher: ParadisPrStatusRefresher;
+				applyPrStatuses(statuses: ReadonlyMap<string, IParadisPrStatus>): void;
+				prStatusScheduler: { schedule(delay?: number): void };
 				workspaceSwitchService: { repositories: readonly IParadisWorkspaceRepository[] };
-				worktreeService: { getWorktrees(repositoryId: string): readonly IParadisWorktree[] };
-				getPrStatuses: (uris: readonly URI[]) => Promise<Record<string, IParadisPrStatus> | undefined>;
+				worktreeService: { getWorktrees(repositoryId: string): readonly IParadisWorktree[]; getRepositoryBranch(repositoryId: string): string | undefined };
 				isReachableWorkspaceUri: (uri: URI) => boolean;
 				logService: NullLogService;
 				pushStateSoon(): void;
@@ -835,14 +841,14 @@ suite('ParadisMobileWorkspaceProvider', () => {
 			provider.mobileOnline = true;
 			provider.prStatusesInFlight = false;
 			provider.prStatusCache = new Map();
-			provider.prStatusScheduler = { schedule: () => { } };
+			provider.prStatusRefresher = store.add(new ParadisPrStatusRefresher(options.getPrStatuses, statuses => provider.applyPrStatuses(statuses)));
+			provider.prStatusScheduler = { schedule: delay => { scheduled.push(delay); } };
 			provider.workspaceSwitchService = { repositories: options.repositories };
-			provider.worktreeService = { getWorktrees: (id: string) => options.worktrees?.get(id) ?? [] };
-			provider.getPrStatuses = options.getPrStatuses;
+			provider.worktreeService = { getWorktrees: (id: string) => options.worktrees?.get(id) ?? [], getRepositoryBranch: id => branches.get(id) };
 			provider.isReachableWorkspaceUri = options.isReachableWorkspaceUri ?? (() => true);
 			provider.logService = new NullLogService();
 			provider.pushStateSoon = () => { };
-			return provider;
+			return Object.assign(provider, { scheduled, branches });
 		}
 
 		test('passes a URI array (not fsPath strings) to getPrStatuses, for reachable repositories/worktrees only', async () => {
@@ -881,6 +887,50 @@ suite('ParadisMobileWorkspaceProvider', () => {
 				['one', { number: 1, title: 'Repo PR', url: 'https://example.com/1', state: 'open' }],
 				[`worktree:${worktree.uri.toString()}`, { number: 2, title: 'Worktree PR', url: 'https://example.com/2', state: 'draft' }],
 			]);
+		});
+
+		test('ignores notifications that change neither the spaces, their branches nor the opened space', async () => {
+			const repo: IParadisWorkspaceRepository = { id: 'one', name: 'One', uri: URI.file('/repositories/one') };
+			const other: IParadisWorkspaceRepository = { id: 'two', name: 'Two', uri: URI.file('/repositories/two') };
+			const fixture = createFixture({ repositories: [repo, other], getPrStatuses: async () => ({}) });
+			const kicks = (action: () => void) => {
+				fixture.scheduled.length = 0;
+				action();
+				return [...fixture.scheduled];
+			};
+
+			await fixture.refreshPrStatuses();
+			const afterPoll = [...fixture.scheduled];
+			const unchanged = kicks(() => fixture.kickPrStatusRefresh());
+			fixture.branches.set('two', 'feature');
+			const branchChanged = kicks(() => fixture.kickPrStatusRefresh());
+			await fixture.refreshPrStatuses();
+			const opened = kicks(() => fixture.noteMobileOpenedWs('two'));
+			await fixture.refreshPrStatuses();
+			const openedAgain = kicks(() => { fixture.noteMobileOpenedWs('two'); fixture.kickPrStatusRefresh(); });
+			fixture.workspaceSwitchService = { repositories: [repo] };
+			const removed = kicks(() => fixture.kickPrStatusRefresh());
+
+			// 5分ごとの取り直し（既定の間隔 = undefined）は、尋ねるたびに予約し直す
+			assert.deepStrictEqual({ afterPoll, unchanged, branchChanged, opened, openedAgain, removed }, { afterPoll: [undefined], unchanged: [], branchChanged: [0], opened: [0], openedAgain: [], removed: [0] });
+		});
+
+		test('asks about the space just opened on the phone without waiting for the running refresh', async () => {
+			const repo: IParadisWorkspaceRepository = { id: 'one', name: 'One', uri: URI.file('/repositories/one') };
+			const other: IParadisWorkspaceRepository = { id: 'two', name: 'Two', uri: URI.file('/repositories/two') };
+			const status: IParadisPrStatus = { number: 2, title: 'Two', url: 'https://example.com/2', state: 'open' };
+			const slow = new DeferredPromise<Record<string, IParadisPrStatus> | undefined>();
+			const fixture = createFixture({ repositories: [repo, other], getPrStatuses: (_uris, active) => active.length > 0 ? Promise.resolve({ [other.uri.fsPath]: status }) : slow.p });
+
+			const running = fixture.refreshPrStatuses();
+			fixture.noteMobileOpenedWs('two');
+			await timeout(0);
+			const whileRunning = [...fixture.prStatusCache];
+			await slow.complete({});
+			await running;
+
+			// 先に頼んだ全件の古い結果（two に PR なし）で上書きせず、終わったらすぐ全件を取り直す
+			assert.deepStrictEqual({ whileRunning, after: [...fixture.prStatusCache], scheduled: fixture.scheduled }, { whileRunning: [['two', status]], after: [['two', status]], scheduled: [0] });
 		});
 	});
 

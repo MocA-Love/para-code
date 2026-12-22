@@ -2978,6 +2978,51 @@ suite('ParadisMobileAgentChat', () => {
 		});
 	});
 
+	test('lists the Codex subagents of an old conversation behind more than 1,000 newer ones, up to 100', async () => {
+		const threadId = (group: number, index: number) => `01a10509-000${group}-7000-8000-${String(index).padStart(12, '0')}`;
+		await withDirectoryWalkFixture(async ({ workspace, codexHome }) => {
+			const now = Date.now();
+			const root = threadId(0, 1);
+			const transcript = join(codexHome, 'sessions', '2026', '10', '04', `rollout-2026-10-04T12-50-44-${root}.jsonl`);
+			await mkdir(join(codexHome, 'sessions', '2026', '10', '04'), { recursive: true });
+			await writeFile(transcript, `${JSON.stringify({ timestamp: '2026-10-04T03:50:44.000Z', type: 'session_meta', payload: { id: root, cwd: workspace, source: 'cli' } })}\n`);
+			createEmptyCodexStateDatabase(codexHome);
+			const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
+			const database = new DatabaseSync(join(codexHome, 'state_1.sqlite'));
+			try {
+				database.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; BEGIN');
+				const insert = database.prepare('INSERT INTO threads (id, rollout_path, source, cwd, archived, updated_at_ms) VALUES (?, ?, ?, ?, 0, ?)');
+				const add = (id: string, parent: string, updatedAt: number) => insert.run(id, join(codexHome, 'sessions', `${id}.jsonl`), JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } }), workspace, updatedAt);
+				for (let index = 1; index <= 1_000; index++) {
+					add(threadId(1, index), threadId(0, 2), now - index);
+				}
+				for (let index = 1; index <= 101; index++) {
+					add(threadId(2, index), root, now - 86_400_000 - index);
+				}
+				database.exec('COMMIT');
+			} finally {
+				database.close();
+			}
+			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+			const access = chat as unknown as {
+				readonly paneSessions: Map<string, { readonly transcriptPath: string }>;
+				reconcilePersistedAgentActivity(token: string): Promise<void>;
+				activityTracker(token: string): { snapshot(): { readonly agents: readonly { readonly id: string }[] } | undefined };
+			};
+			try {
+				assert.strictEqual(chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token: 'pane-old', cwd: workspace }]), true);
+				fireParadisAgentHookEvent({ token: 'pane-old', event: 'SessionStart', sessionId: root, transcriptPath: transcript, cwd: workspace, payload: { source: 'resume' }, at: now });
+				for (let attempt = 0; attempt < 200 && access.paneSessions.get('pane-old')?.transcriptPath !== transcript; attempt++) {
+					await new Promise(resolve => setTimeout(resolve, 10));
+				}
+				await access.reconcilePersistedAgentActivity('pane-old');
+				assert.deepStrictEqual(access.activityTracker('pane-old').snapshot()?.agents.map(agent => agent.id).sort(), Array.from({ length: 100 }, (_, index) => threadId(2, index + 1)));
+			} finally {
+				chat.dispose();
+			}
+		});
+	});
+
 	suite('Claude Code /fork and background sessions', () => {
 		const ORIGINAL = '11111111-1111-4111-8111-111111111111';
 		const FORK = '22222222-2222-4222-8222-222222222222';

@@ -61,6 +61,7 @@ import { ParadisCollapsedRepositoryStateController } from './paradisCollapsedRep
 import { ParadisWorkspacesNav } from './paradisWorkspacesNav.js';
 import { IParadisWorkspacesBand, paradisWorkspacesBands } from './paradisWorkspacesBands.js';
 import { ParadisSpaceNotesPanel } from './paradisSpaceNotesPanel.js';
+import { ParadisPrStatusRefresher } from './paradisPrStatusRefresher.js';
 import { paradisGithubTargetsFingerprint, ParadisWorkspacesPollingController } from './paradisWorkspacesPollingLifecycle.js';
 import { IParadisDiffStatsTarget, ParadisWorkspacesDiffStatsTracker } from './paradisWorkspacesDiffStatsTracker.js';
 import { IParadisWorkspacesWindowActivity } from './paradisWorkspacesWindowActivity.js';
@@ -1627,7 +1628,8 @@ export class ParadisWorkspacesView extends ViewPane {
 	/** worktree の uri.fsPath → 未コミット差分統計。取り直した対象の分だけ上書きする (refreshDiffStats 参照) */
 	private readonly _diffStats = new Map<string, IParadisDiffStat>();
 	/** worktree の uri.fsPath → 現在ブランチに紐づく PR 状態。ポーリングでのみ更新する (refreshPrStatuses 参照) */
-	private readonly _prStatuses = new Map<string, IParadisPrStatus>();
+	private _prStatuses: ReadonlyMap<string, IParadisPrStatus> = new Map();
+	private readonly _prStatusRefresher: ParadisPrStatusRefresher;
 	/**
 	 * Issue URL → 解決済みの番号・タイトル・状態。ポーリングでのみ更新する (refreshIssueStatuses 参照)。
 	 * PR/差分と違い worktree のパスではなく URL をキーにする (同じ Issue を複数のスペースが
@@ -1735,6 +1737,13 @@ export class ParadisWorkspacesView extends ViewPane {
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 
+		this._prStatusRefresher = this._register(new ParadisPrStatusRefresher(
+			(targets, active) => this.commandService.executeCommand<Record<string, IParadisPrStatus>>(GET_PR_STATUSES_COMMAND_ID, targets, active),
+			statuses => {
+				this._prStatuses = statuses;
+				this._updateTreeScheduler.schedule();
+			},
+		));
 		this._pollingController = this._register(new ParadisWorkspacesPollingController(
 			{
 				isBodyVisible: () => this.isBodyVisible(),
@@ -1759,6 +1768,11 @@ export class ParadisWorkspacesView extends ViewPane {
 			if (fingerprint !== this._githubTargetsFingerprint) {
 				this._githubTargetsFingerprint = fingerprint;
 				this._onDidChangeGithubTargets.fire();
+				// 前の全件の取得が続いていても、切り替えた先の PR は待たせない
+				const active = this.activePollTarget();
+				if (this._prStatusRefresher.isRefreshing && active !== undefined) {
+					this._prStatusRefresher.refreshActive([active]).catch(error => this.logService.trace('[ParadisWorkspaces] pull request lookup failed', String(error)));
+				}
 			}
 		};
 		this._register(this.workspaceSwitchService.onDidChangeRepositories(checkGithubTargets));
@@ -2290,14 +2304,7 @@ export class ParadisWorkspacesView extends ViewPane {
 		// スペースの切り替えや worktree の変化でも全件を渡すが、gh が走るのは期限切れ・ブランチが変わったものだけ
 		// （今いるスペースは5分、ほかは15分。切り替えた先は5分より古ければその場で取り直す）
 		const active = this.activePollTarget();
-		const result = await this.commandService.executeCommand<Record<string, IParadisPrStatus>>(GET_PR_STATUSES_COMMAND_ID, targets, active !== undefined ? [active] : []);
-		if (result) {
-			this._prStatuses.clear();
-			for (const [path, status] of Object.entries(result)) {
-				this._prStatuses.set(path, status);
-			}
-			this.updateTree();
-		}
+		await this._prStatusRefresher.refresh(targets, active !== undefined ? [active] : []);
 	}
 
 	/**

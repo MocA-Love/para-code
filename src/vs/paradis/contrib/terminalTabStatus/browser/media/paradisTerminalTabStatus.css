@@ -34,7 +34,12 @@
 	/* 回転の中心を ::before の箱の中心に揃える（左右の余白が同じなのでグリフの中心と一致する） */
 	transform-origin: center center;
 	/* upstream の codicon の回転と同じ速さ・同じ間引き（CPU を抑える） */
-	animation: codicon-spin 1.5s steps(30) infinite;
+	animation: codicon-spin 1.5s steps(30) var(--paradis-terminal-tab-spin-phase, 0s) infinite;
+}
+
+/* タブの並びの外へ出ている間は止める（paradisOffscreenTabSpin.ts）。見えたら、止めなかったときと同じ角度から回る。 */
+.monaco-workbench.file-icons-enabled .monaco-icon-label.terminal-tab.paradis-terminal-tab-working[data-paradis-tab-spin][class*='codicon-']::before {
+	animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
