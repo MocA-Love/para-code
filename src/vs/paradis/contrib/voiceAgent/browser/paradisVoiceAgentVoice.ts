@@ -520,6 +520,10 @@ export class ParadisVoiceAgentVoiceController extends Disposable {
 		// 声を確かめている間に、別の確かめへ替わることがある（Gemini Live が続けて道具を呼んだ等）。この答えは今の確かめにだけ使う
 		const index = conversation.approval?.index;
 		const answer = paradisVoiceAgentConfirmAnswer(text);
+		if (answer === 'yes' && conversation.approval?.requiresButton) {
+			conversation.addNote(localize('paradis.voiceAgent.voice.approvalNeedsButton', "送る文は声では許可しません。窓のカードで全文を確かめて「許可」を押してください。"));
+			return;
+		}
 		if (answer === 'yes' && conversation.approval?.requiresHold && !this._pushToTalk) {
 			// 人の段は、押して話すで（キーを押しながら）言った「はい」か、窓の「許可」だけで行う。押し続けて聞く設定では受けない
 			conversation.addNote(localize('paradis.voiceAgent.voice.approvalNeedsHold', "この許可は声だけでは決めません。窓の「許可」を押してください（設定で「押している間だけ聞く」をオンにすると、押しながら「はい」とも言えます）。"));

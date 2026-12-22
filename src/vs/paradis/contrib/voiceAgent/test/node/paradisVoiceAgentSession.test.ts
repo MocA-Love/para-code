@@ -476,7 +476,7 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 					model: 'models/gemini-live-1',
 					generationConfig: { responseModalities: ['AUDIO'], speechConfig: { languageCode: 'ja-JP' } },
 					systemInstruction: { parts: [{ text: 'be brief' }] },
-					tools: [{ functionDeclarations: [{ name: 'list_terminals', description: 'list', parametersJsonSchema: { type: 'object' }, behavior: 'BLOCKING' }] }],
+					tools: [{ functionDeclarations: [{ name: 'list_terminals', description: 'list', parameters: { type: 'object' }, behavior: 'BLOCKING' }] }],
 					realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 500 }, activityHandling: 'START_OF_ACTIVITY_INTERRUPTS' },
 					inputAudioTranscription: { languageCodes: ['ja-JP'] },
 					outputAudioTranscription: {},

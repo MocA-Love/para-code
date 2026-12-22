@@ -95,6 +95,28 @@ export function paradisVoiceAgentRestateCall(call: IParadisVoiceAgentToolCall): 
 	}
 }
 
+/**
+ * Gemini Live で、声の「はい」では行わない呼び出しの、窓のカードに出す全文（ターミナルへ送る文・エージェントへ頼む文）。
+ * Gemini は読み上げで言い換えることがあり、利用者が実際に送る文を聞かずに許すことになるため、窓の「許可」だけで行う。
+ * 該当しなければ undefined。
+ */
+export function paradisVoiceAgentLiveButtonOnlyText(call: IParadisVoiceAgentToolCall): string | undefined {
+	switch (call.name) {
+		case 'send_terminal_input':
+			return text(call.arguments, 'text') ?? '';
+		case 'launch_agent':
+		case 'create_space':
+			return text(call.arguments, 'prompt');
+		default:
+			return undefined;
+	}
+}
+
+/** 窓の「許可」だけで行う確かめの文（カードに全文を出す）。 */
+export function paradisVoiceAgentButtonQuestion(lines: readonly string[]): string {
+	return localize('paradis.voiceAgent.confirm.questionButton', "{0}。送る文をこのカードで確かめて、よければ「許可」を押してください（声の「はい」では送りません）。", lines.join('。'));
+}
+
 /** 読み上げるキーの名前。 */
 const KEY_NAMES: Readonly<Record<string, string>> = {
 	enter: 'Enter',

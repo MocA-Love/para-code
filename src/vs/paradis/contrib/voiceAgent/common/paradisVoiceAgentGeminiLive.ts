@@ -61,6 +61,82 @@ export interface IParadisVoiceAgentLiveSetupOptions {
 	readonly resumeHandle?: string;
 }
 
+/** Gemini の `parameters`（OpenAPI の Schema の一部）が受け取る項目。ほかの項目（`$schema`・`additionalProperties` など）は落とす。 */
+const SCHEMA_KEYS = new Set(['type', 'format', 'description', 'nullable', 'enum', 'properties', 'required', 'items', 'minItems', 'maxItems', 'minimum', 'maximum', 'minLength', 'maxLength', 'pattern', 'anyOf', 'title', 'default', 'minProperties', 'maxProperties']);
+
+/**
+ * MCP の inputSchema（JSON Schema）を、Gemini の `parameters` で受け取れる形にする。試作（gemini-live-1）で通したのは
+ * `parameters` だけなので、こちらに合わせる。
+ * - 知らない項目は落とす
+ * - `type: ['string', 'null']` は `type: 'string'` と `nullable: true` にする
+ * - `const` は `enum` の 1 つにする、`oneOf` は `anyOf` にする
+ * - `required` は `properties` にある名前だけ残す
+ */
+export function paradisVoiceAgentLiveSchema(schema: unknown): object {
+	const source = asObject(schema);
+	if (!source) {
+		return { type: 'object' };
+	}
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (key === 'const') {
+			out.enum = [value];
+		} else if (key === 'oneOf') {
+			out.anyOf = value;
+		} else if (SCHEMA_KEYS.has(key)) {
+			out[key] = value;
+		}
+	}
+	if (Array.isArray(out.type)) {
+		const types = out.type.filter(type => type !== 'null');
+		if (types.length !== out.type.length) {
+			out.nullable = true;
+		}
+		if (types.length === 1) {
+			out.type = types[0];
+		} else {
+			delete out.type;
+		}
+	}
+	const properties = asObject(out.properties);
+	if (properties) {
+		const converted: Record<string, unknown> = {};
+		for (const [name, value] of Object.entries(properties)) {
+			converted[name] = paradisVoiceAgentLiveSchema(value);
+		}
+		out.properties = converted;
+	} else {
+		delete out.properties;
+	}
+	if (Array.isArray(out.required)) {
+		const names = properties ? Object.keys(properties) : [];
+		const required = out.required.filter((name): name is string => typeof name === 'string' && names.includes(name));
+		if (required.length) {
+			out.required = required;
+		} else {
+			delete out.required;
+		}
+	} else {
+		delete out.required;
+	}
+	if (out.items !== undefined) {
+		out.items = paradisVoiceAgentLiveSchema(out.items);
+	}
+	if (Array.isArray(out.anyOf)) {
+		out.anyOf = out.anyOf.map(item => paradisVoiceAgentLiveSchema(item));
+	}
+	if (Array.isArray(out.enum)) {
+		// Gemini の enum は文字だけ
+		const values = out.enum.filter((value): value is string => typeof value === 'string');
+		if (values.length) {
+			out.enum = values;
+		} else {
+			delete out.enum;
+		}
+	}
+	return out;
+}
+
 /** 接続して最初に送る setup。 */
 export function paradisVoiceAgentLiveSetup(options: IParadisVoiceAgentLiveSetupOptions): object {
 	const languageCode = paradisVoiceAgentLiveLanguage(options.language);
@@ -69,7 +145,7 @@ export function paradisVoiceAgentLiveSetup(options: IParadisVoiceAgentLiveSetupO
 			model: `models/${options.model}`,
 			generationConfig: { responseModalities: ['AUDIO'], speechConfig: languageCode ? { languageCode } : {} },
 			systemInstruction: { parts: [{ text: options.system }] },
-			...(options.functions.length ? { tools: [{ functionDeclarations: options.functions.map(fn => ({ name: fn.name, description: fn.description, parametersJsonSchema: fn.parameters, behavior: 'BLOCKING' })) }] } : {}),
+			...(options.functions.length ? { tools: [{ functionDeclarations: options.functions.map(fn => ({ name: fn.name, description: fn.description, parameters: paradisVoiceAgentLiveSchema(fn.parameters), behavior: 'BLOCKING' })) }] } : {}),
 			realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: SILENCE_MS }, activityHandling: 'START_OF_ACTIVITY_INTERRUPTS' },
 			inputAudioTranscription: languageCode ? { languageCodes: [languageCode] } : {},
 			outputAudioTranscription: {},

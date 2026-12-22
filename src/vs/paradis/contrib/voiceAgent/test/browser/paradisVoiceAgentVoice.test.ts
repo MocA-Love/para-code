@@ -475,4 +475,40 @@ suite('Paradis voice agent: voice in the window', () => {
 			notes: ['「はい」と聞こえましたが、確かめている間に聞いている内容が替わったので、この答えは使いませんでした。'],
 		});
 	});
+
+	test('Gemini Live: text for a terminal or a task for an agent is sent only with the window button, with the whole text on the card', async () => {
+		const toolCalls: unknown[] = [];
+		const tools = upcastPartial<IParadisVoiceAgentToolsService>({
+			listTools: async () => [{ name: 'send_terminal_input', description: '', inputSchema: { type: 'object' } }],
+			callTool: async (name: string, args: unknown, humanPressed?: boolean) => { toolCalls.push([name, args, humanPressed]); return { text: 'sent', isError: false }; },
+		});
+		const { controller, conversation, session, settle } = create({ keys: ['gemini'], settings: { 'paradis.voiceAgent.listening': 'live' }, tools });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const asked = Event.toPromise(conversation.onDidRequestApproval);
+		const body = 'テストを全部流して、落ちたものだけ直してください。ほかのファイルは触らないこと';
+		session.emitter.fire({ type: 'liveToolCall', calls: [{ id: 'c1', name: 'send_terminal_input', args: { terminal_id: 't1', text: body, press_enter: true } }] });
+		const question = await asked;
+		session.emitter.fire({ type: 'liveHeard', text: 'はい' });
+		await settle();
+		await settle();
+		const afterVoice = { toolCalls: [...toolCalls], waiting: conversation.approval?.requiresButton };
+		conversation.approve();
+		await settle();
+		await settle();
+		await controller.stop();
+		assert.deepStrictEqual({
+			question,
+			pending: (session.calls.find(call => Array.isArray(call) && call[0] === 'liveToolResponse') as [string, { text: string }[]])[1][0].text.startsWith('Not done yet: Para Code shows the exact text in its window'),
+			afterVoice,
+			toolCalls,
+			notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text),
+		}, {
+			question: `ターミナルに「${body}」と入れて Enter を押します。送る文をこのカードで確かめて、よければ「許可」を押してください（声の「はい」では送りません）。`,
+			pending: true,
+			afterVoice: { toolCalls: [], waiting: true },
+			toolCalls: [['send_terminal_input', { terminal_id: 't1', text: body, press_enter: true }, true]],
+			notes: ['送る文は声では許可しません。窓のカードで全文を確かめて「許可」を押してください。'],
+		});
+	});
 });

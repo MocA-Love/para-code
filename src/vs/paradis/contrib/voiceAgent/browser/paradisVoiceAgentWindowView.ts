@@ -290,6 +290,10 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 		// 操作の確かめを待っている間は、文字の「はい」「いいえ」も答えとして受ける
 		if (this.conversation.approval) {
 			const answer = paradisVoiceAgentConfirmAnswer(text);
+			if (answer === 'yes' && this.conversation.approval.requiresButton) {
+				this.conversation.addNote(localize('paradis.voiceAgent.window.approvalNeedsButton', "送る文は文字の「はい」では許可しません。カードで全文を確かめて「許可」を押してください。"));
+				return;
+			}
 			if (answer === 'yes') {
 				this.conversation.approve();
 				return;
@@ -324,9 +328,16 @@ export class ParadisVoiceAgentWindowView extends Disposable {
 			this.logStore.add(allow.onDidClick(() => this.conversation.approve()));
 			const decline = this.logStore.add(new ParadisButton(buttons, { kind: 'secondary', small: true, label: localize('paradis.voiceAgent.window.decline', "やめる") }));
 			this.logStore.add(decline.onDidClick(() => this.conversation.decline()));
-			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = this.conversation.approval?.requiresHold
-				? localize('paradis.voiceAgent.window.approveHoldHint', "エージェントへの答えは、窓の「許可」か、押して話すで「はい」と言ったときだけ送ります。2 分で取り下げます。")
-				: localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
+			const approval = this.conversation.approval;
+			let hint: string;
+			if (approval?.requiresButton) {
+				hint = localize('paradis.voiceAgent.window.approveButtonHint', "送る文はこのカードの全文で確かめてください。「許可」を押したときだけ送ります。2 分で取り下げます。");
+			} else if (approval?.requiresHold) {
+				hint = localize('paradis.voiceAgent.window.approveHoldHint', "エージェントへの答えは、窓の「許可」か、押して話すで「はい」と言ったときだけ送ります。2 分で取り下げます。");
+			} else {
+				hint = localize('paradis.voiceAgent.window.approveHint', "声で「はい」「いいえ」と答えても決まります。2 分で取り下げます。");
+			}
+			dom.append(card, $('.paradis-voice-agent-approval-hint')).textContent = hint;
 			return;
 		}
 		dom.append(card, $('.paradis-voice-agent-approval-result')).textContent = decision === 'approved'

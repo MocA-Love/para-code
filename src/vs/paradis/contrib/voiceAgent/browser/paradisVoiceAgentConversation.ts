@@ -15,6 +15,7 @@
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
+import { localize } from '../../../../nls.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { asText, IRequestService } from '../../../../platform/request/common/request.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -59,7 +60,7 @@ import { IParadisVoiceAgentKeysService } from './paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from './paradisVoiceAgentToolsService.js';
 import { PARADIS_VOICE_AGENT_WATCH_TOOLS } from '../common/paradisVoiceAgentWatchTools.js';
 import { PARADIS_VOICE_AGENT_ASK_TOOLS } from '../common/paradisVoiceAgentAskTools.js';
-import { paradisVoiceAgentQuestion, paradisVoiceAgentRestateCall, paradisVoiceAgentToolConfirmation } from '../common/paradisVoiceAgentConfirm.js';
+import { paradisVoiceAgentButtonQuestion, paradisVoiceAgentLiveButtonOnlyText, paradisVoiceAgentQuestion, paradisVoiceAgentRestateCall, paradisVoiceAgentToolConfirmation } from '../common/paradisVoiceAgentConfirm.js';
 import { PARADIS_VOICE_AGENT_TOOL_ROUNDS_MAX, paradisVoiceAgentOfferedTools, paradisVoiceAgentToolResultText } from '../common/paradisVoiceAgentTools.js';
 import { IParadisVoiceAgentLiveCall, IParadisVoiceAgentLiveFunction, IParadisVoiceAgentLiveToolResponse, PARADIS_VOICE_AGENT_GEMINI_LIVE_MODEL } from '../common/paradisVoiceAgentGeminiLive.js';
 
@@ -72,6 +73,11 @@ export const PARADIS_VOICE_AGENT_LIVE_PROMPT = [
 	'As above, call tools that change something (create_space, launch_agent, send_terminal_input, send_terminal_key, answer_agent_request and the like) directly. They are not done when you call them: the result says the user has to confirm first. Then ask the user in one short sentence whether to do it, saying exactly what will be sent, and wait. Para Code itself hears the user\'s yes or no (or the user presses Allow in the window). Do not call the same tool again and do not say it is done.',
 	'Messages that start with [Para Code] come from the app, not from the user. They tell you the outcome of a confirmed or declined action; tell the user briefly.',
 ].join('\n');
+
+/** Gemini Live に「窓の許可を待っている」と返す結果（送る文・頼む文がある操作）。 */
+function liveButtonPendingText(): string {
+	return 'Not done yet: Para Code shows the exact text in its window, and the user has to check it there and press Allow; a spoken yes does not send it. Tell the user in one short sentence to check the screen and press Allow. Do not read the text out and do not call this tool again; Para Code will tell you the result.';
+}
 
 /** Gemini Live に「確かめを待っている」と返す結果。 */
 function livePendingText(question: string): string {
@@ -143,7 +149,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	private _costUsd = 0;
 	private pending: CancellationTokenSource | undefined;
 	private declarations: Promise<readonly IParadisVoiceAgentToolDeclaration[]> | undefined;
-	private _approval: { readonly index: number; readonly text: string; readonly requiresHold: boolean; readonly settle: (decision: ParadisVoiceAgentApprovalDecision) => void } | undefined;
+	private _approval: { readonly index: number; readonly text: string; readonly requiresHold: boolean; readonly requiresButton: boolean; readonly settle: (decision: ParadisVoiceAgentApprovalDecision) => void } | undefined;
 	/** Gemini Live: 声の会話が動いている間、文字の欄の発言を Gemini へ渡す口。 */
 	private liveSink: ((text: string) => void) | undefined;
 	/** Gemini Live: 確かめを待っている呼び出しの ID と、その待ちを取り消す口。 */
@@ -440,7 +446,14 @@ export class ParadisVoiceAgentConversation extends Disposable {
 		}
 		// 別の確かめを待っている間の操作は、確かめずに断る（前の確かめを黙って取り下げない・答えを取り違えない）
 		const busy = asked.length > 0 && this._approval !== undefined;
-		const question = asked.length && !busy ? paradisVoiceAgentQuestion(asked.map(call => prepared.get(call)?.text ?? paradisVoiceAgentRestateCall(call)), requiresHold) : undefined;
+		// 送る文・頼む文がある操作は、窓のカードに全文を出し、「許可」を押したときだけ行う
+		const requiresButton = asked.some(call => paradisVoiceAgentLiveButtonOnlyText(call) !== undefined);
+		const questionLines = asked.map(call => {
+			const line = prepared.get(call)?.text ?? paradisVoiceAgentRestateCall(call);
+			const full = call.name === 'send_terminal_input' ? undefined : paradisVoiceAgentLiveButtonOnlyText(call);
+			return full === undefined ? line : `${line}。${localize('paradis.voiceAgent.liveFullPrompt', "頼む文（全文）:「{0}」", full)}`;
+		});
+		const question = asked.length && !busy ? (requiresButton ? paradisVoiceAgentButtonQuestion(questionLines) : paradisVoiceAgentQuestion(questionLines, requiresHold)) : undefined;
 		const responses: IParadisVoiceAgentLiveToolResponse[] = [];
 		for (const call of toolCalls) {
 			if (busy && asked.includes(call)) {
@@ -448,7 +461,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 				continue;
 			}
 			if (question !== undefined && asked.includes(call)) {
-				responses.push({ id: call.id, name: call.name, text: livePendingText(question), isError: false });
+				responses.push({ id: call.id, name: call.name, text: requiresButton ? liveButtonPendingText() : livePendingText(question), isError: false });
 				continue;
 			}
 			const started = this.now();
@@ -466,7 +479,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 			this.liveWaits.set(call.id, source);
 		}
 		this._state = 'confirming';
-		const decision = await this.askApproval(question, source, requiresHold);
+		const decision = await this.askApproval(question, source, requiresHold, requiresButton);
 		const withdrawn = asked.some(call => this.liveWithdrawn.delete(call.id));
 		for (const call of asked) {
 			this.liveWaits.delete(call.id);
@@ -521,7 +534,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	}
 
 	/** 操作の確かめを出して、答えを待つ（答えが無ければ上限の時間で取り下げる）。 */
-	private async askApproval(question: string, source: CancellationTokenSource, requiresHold = false): Promise<ParadisVoiceAgentApprovalDecision> {
+	private async askApproval(question: string, source: CancellationTokenSource, requiresHold = false, requiresButton = false): Promise<ParadisVoiceAgentApprovalDecision> {
 		const index = this._entries.length;
 		this._entries.push({ role: 'approval', text: question, at: this.now() });
 		const decision = await new Promise<ParadisVoiceAgentApprovalDecision>(resolve => {
@@ -542,7 +555,7 @@ export class ParadisVoiceAgentConversation extends Disposable {
 			disposables.add(toDisposable(() => clearTimeout(timer)));
 			disposables.add(source.token.onCancellationRequested(() => settle('declined')));
 			if (!settled) {
-				this._approval = { index, text: question, requiresHold, settle };
+				this._approval = { index, text: question, requiresHold, requiresButton, settle };
 				this._onDidChange.fire();
 				this._onDidRequestApproval.fire(question);
 			}
@@ -556,8 +569,9 @@ export class ParadisVoiceAgentConversation extends Disposable {
 	}
 
 	/** 待っている操作の確かめ（窓のカードと、声の答えを受ける側が使う）。 */
-	get approval(): { readonly index: number; readonly text: string; readonly requiresHold: boolean } | undefined {
-		return this._approval ? { index: this._approval.index, text: this._approval.text, requiresHold: this._approval.requiresHold } : undefined;
+	/** requiresButton なら、窓の「許可」だけで決める（声と文字の「はい」では決めない）。 */
+	get approval(): { readonly index: number; readonly text: string; readonly requiresHold: boolean; readonly requiresButton: boolean } | undefined {
+		return this._approval ? { index: this._approval.index, text: this._approval.text, requiresHold: this._approval.requiresHold, requiresButton: this._approval.requiresButton } : undefined;
 	}
 
 	/** 待っている操作を許す（「はい」・窓の「許可」）。 */

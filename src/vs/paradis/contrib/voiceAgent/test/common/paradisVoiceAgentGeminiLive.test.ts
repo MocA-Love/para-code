@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisVoiceAgentLiveCloseFailure, paradisVoiceAgentLiveCostUsd, paradisVoiceAgentLiveParse } from '../../common/paradisVoiceAgentGeminiLive.js';
+import { paradisVoiceAgentLiveCloseFailure, paradisVoiceAgentLiveCostUsd, paradisVoiceAgentLiveParse, paradisVoiceAgentLiveSchema } from '../../common/paradisVoiceAgentGeminiLive.js';
 
 suite('Paradis voice agent: Gemini Live messages', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -55,6 +55,32 @@ suite('Paradis voice agent: Gemini Live messages', () => {
 		}, {
 			usd: 20.25,
 			closes: ['invalidKey', 'limited', 'reconnect', 'network', 'server'],
+		});
+	});
+
+	test('turns a JSON Schema into the parameters Gemini accepts, dropping what it does not know', () => {
+		assert.deepStrictEqual(paradisVoiceAgentLiveSchema({
+			$schema: 'http://json-schema.org/draft-07/schema#',
+			type: 'object',
+			additionalProperties: false,
+			properties: {
+				terminal_id: { type: 'string', description: 'id', minLength: 1 },
+				press_enter: { type: ['boolean', 'null'], default: false },
+				agent: { const: 'codex' },
+				keys: { type: 'array', items: { type: 'string', enum: ['enter', 1, 'tab'], examples: ['enter'] } },
+				target: { oneOf: [{ type: 'string' }, { type: 'number', exclusiveMinimum: 0 }] },
+			},
+			required: ['terminal_id', 'missing'],
+		}), {
+			type: 'object',
+			properties: {
+				terminal_id: { type: 'string', description: 'id', minLength: 1 },
+				press_enter: { type: 'boolean', nullable: true, default: false },
+				agent: { enum: ['codex'] },
+				keys: { type: 'array', items: { type: 'string', enum: ['enter', 'tab'] } },
+				target: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+			},
+			required: ['terminal_id'],
 		});
 	});
 });

@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisVoiceAgentConfirmAnswer, paradisVoiceAgentNeedsRestate, paradisVoiceAgentRestate, paradisVoiceAgentToolConfirmation } from '../../common/paradisVoiceAgentConfirm.js';
+import { paradisVoiceAgentConfirmAnswer, paradisVoiceAgentLiveButtonOnlyText, paradisVoiceAgentNeedsRestate, paradisVoiceAgentRestate, paradisVoiceAgentToolConfirmation } from '../../common/paradisVoiceAgentConfirm.js';
 
 suite('Paradis voice agent: confirming actions', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -50,5 +50,17 @@ suite('Paradis voice agent: confirming actions', () => {
 	test('hears yes and no, and nothing else', () => {
 		assert.deepStrictEqual(['はい', 'はい、お願いします', 'OK', 'うん、やって', 'いいえ', 'やっぱりやめて', 'キャンセル', 'ちょっと待って', 'その前にブラウザを見せて', ''].map(paradisVoiceAgentConfirmAnswer),
 			['yes', 'yes', 'yes', 'yes', 'no', 'no', 'no', 'no', undefined, undefined]);
+	});
+
+	test('in Gemini Live, text for a terminal and a task for an agent need the window button', () => {
+		const call = (name: string, args: object) => paradisVoiceAgentLiveButtonOnlyText({ id: '1', name, arguments: args });
+		assert.deepStrictEqual([
+			call('send_terminal_input', { text: 'npm test' }),
+			call('send_terminal_input', {}),
+			call('launch_agent', { agent: 'codex', prompt: '直して' }),
+			call('launch_agent', { agent: 'codex' }),
+			call('create_space', { prompt: '作って' }),
+			call('send_terminal_key', { key: 'enter' }),
+		], ['npm test', '', '直して', undefined, '作って', undefined]);
 	});
 });
