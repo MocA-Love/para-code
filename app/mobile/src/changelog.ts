@@ -46,7 +46,7 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 			{
 				icon: 'hardware-chip-outline',
 				title: 'Claude Code のモデルの一覧を Opus 5.6・Sonnet 5.6 に合わせ、1 つ前の版も選べるようにしました',
-				body: 'Opus 5.5 と Sonnet 5.5 にも切り替えられます。1 つ前の版を選ぶには、PC の Para Code の更新と、その版を選べる Claude Code が要ります。',
+				body: 'Opus 5.5 と Sonnet 5.5 にも切り替えられます。1 つ前の版は、PC の Para Code を更新していて、PC の Claude Code の一覧にその版があるときだけ出ます。一覧が届かないときの候補は、版を書かず「Opus」「Sonnet」のように出します。',
 			},
 			{
 				icon: 'cash-outline',
