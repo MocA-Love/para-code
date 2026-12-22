@@ -5,6 +5,7 @@
 
 import * as assert from 'assert';
 import { nativeImage } from 'electron';
+import * as sinon from 'sinon';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import type { BrowserViewAutomationKeyFailureReason, IBrowserViewAutomationKeyFailureDetail } from '../../../../../platform/browserView/common/paraBrowserViewAutomationInput.js';
@@ -21,6 +22,7 @@ import {
 import { ParadisCdpTargetService, paradisPaneStorageSessionId } from '../../electron-main/paradisCdpTargetService.js';
 import { ParadisCursorOverlayController } from '../../electron-main/paradisCursorOverlayController.js';
 import { paradisConsumeAgentContextMenuSuppression } from '../../../../../platform/browserView/common/paradisAgentContextMenu.js';
+import { paradisEffectiveBackgroundThrottling } from '../../../../../platform/browserView/electron-main/paradisAgentHold.js';
 
 interface ITestViewState {
 	url?: string;
@@ -704,6 +706,29 @@ suite('ParadisCdpTargetService exact BrowserView authority', () => {
 		assert.deepStrictEqual(current.throttlingValues, [false, true]);
 		current.state.throwThrottling = true;
 		assert.strictEqual(await service.setExactViewBackgroundThrottling(exact, false), false);
+	});
+
+	test('a tab the agent holds stays unthrottled without any tool call, also after a reload, until it is let go', async () => {
+		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+		try {
+			const current = createTestView();
+			const service = new ParadisCdpTargetService(createRegistry({ 'view-1': current.view }).service, () => 'lease-1');
+			const exact = (await service.resolveExactViewDescriptor(1, 'view-1'))!;
+			// upstream は dom-ready のたびに、この値で抑制を掛け直す
+			const afterReload = () => paradisEffectiveBackgroundThrottling(current.view.webContents, true);
+
+			await service.setExactViewBackgroundThrottling(exact, false);
+			clock.tick(2 * 60 * 60_000);
+			const held = { applied: [...current.throttlingValues], afterReload: afterReload() };
+			await service.setExactViewBackgroundThrottling(exact, true);
+
+			assert.deepStrictEqual({ held, released: { applied: current.throttlingValues, afterReload: afterReload() } }, {
+				held: { applied: [false], afterReload: false },
+				released: { applied: [false, true], afterReload: true },
+			});
+		} finally {
+			clock.restore();
+		}
 	});
 
 	test('scales agent input to a page that is drawn shrunk by Device Emulation, and leaves an unemulated page alone', async () => {
