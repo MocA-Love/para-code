@@ -29,6 +29,7 @@ import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
+import { IEditorGroupsService } from '../../../../workbench/services/editor/common/editorGroupsService.js';
 import { paradisButtonClasses } from '../../../browser/paradisButton.js';
 import { IParadisDialogService } from '../../confirmDialog/browser/paradisDialogService.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
@@ -36,7 +37,7 @@ import { IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/par
 import { paradisResumeAgentInWorkspace } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisResumeSession, paradisResumeCanBypassPermissions } from '../common/paradisSessionResume.js';
 import { ParadisSessionResumeSelection, paradisResumeSelectionKey } from '../common/paradisSessionResumeSelection.js';
-import { IParadisResumeBatchResult, PARADIS_RESUME_BATCH_CONFIRM_COUNT, paradisResumeBatchSingleOtherSpace, paradisRevealResumeBatch, paradisRunResumeBatch } from './paradisSessionResumeBatch.js';
+import { IParadisResumeBatchResult, PARADIS_RESUME_BATCH_CONFIRM_COUNT, paradisPlaceResumeTabAfter, paradisResumeBatchSingleOtherSpace, paradisRevealResumeBatch, paradisRunResumeBatch } from './paradisSessionResumeBatch.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from './paradisSessionResumeClient.js';
 import { ParadisResumeCodexAccount, paradisAskResumeCodexAccount, paradisResolveResumeCodexHome } from './paradisSessionResumeLaunch.js';
 
@@ -95,6 +96,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		private readonly host: IParadisSessionResumeMultiSelectHost,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@IParadisWorkspaceSwitchService private readonly workspaceSwitchService: IParadisWorkspaceSwitchService,
+		@IEditorGroupsService private readonly editorGroupsService: IEditorGroupsService,
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@IDialogService private readonly dialogService: IDialogService,
 		@IParadisDialogService private readonly paradisDialogService: IParadisDialogService,
@@ -424,11 +426,22 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 				}
 				account = answer;
 			}
+			let previousInstanceId: number | undefined;
 			result = await paradisRunResumeBatch(sessions, dangerouslyBypassPermissions, {
 				current: session => this.host.current(session),
 				spaces: () => this.host.spaces(),
 				codexHome: session => paradisResolveResumeCodexHome(this.host.client, session, account),
-				launch: async request => (await this.instantiationService.invokeFunction(paradisResumeAgentInWorkspace, request)).instanceId,
+				launch: async request => {
+					const { instanceId } = await this.instantiationService.invokeFunction(paradisResumeAgentInWorkspace, request);
+					// ほかのスペースのターミナルは今のタブの列に残らないので、並べるのは今のスペースの分だけ
+					if (request.stateKey === this.workspaceSwitchService.activeStateKey) {
+						if (previousInstanceId !== undefined) {
+							paradisPlaceResumeTabAfter(this.editorGroupsService.groups, previousInstanceId, instanceId);
+						}
+						previousInstanceId = instanceId;
+					}
+					return instanceId;
+				},
 				onStart: (session, index) => {
 					run.current = session;
 					run.index = index;

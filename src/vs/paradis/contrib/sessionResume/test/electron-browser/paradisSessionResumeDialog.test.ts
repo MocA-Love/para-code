@@ -27,6 +27,7 @@ import { TerminalLocation } from '../../../../../platform/terminal/common/termin
 import { ITerminalEditorService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { IRemoteAgentService } from '../../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IEditorGroupsService } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisResumeAgentInWorkspace } from '../../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
@@ -1175,6 +1176,7 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 				pendingSwitchTargetKey: undefined,
 				switchToStateKey: async (stateKey: string) => { moves.push(`switch:${stateKey}`); workspace.activeStateKey = stateKey; },
 			} as unknown as IParadisWorkspaceSwitchService,
+			upcastPartial<IEditorGroupsService>({ groups: [] }),
 			{
 				getInstanceFromId: (instanceId: number) => ({ instanceId, isDisposed: false }),
 				focusInstance: async (instance: ITerminalInstance) => { moves.push(`focus:${resumed[instance.instanceId - 1].sessionId}`); },

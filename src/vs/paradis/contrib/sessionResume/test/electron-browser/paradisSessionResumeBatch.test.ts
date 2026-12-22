@@ -18,12 +18,15 @@ import { TestInstantiationService } from '../../../../../platform/instantiation/
 import { ILogService, NullLogService } from '../../../../../platform/log/common/log.js';
 import { PosixShellType } from '../../../../../platform/terminal/common/terminal.js';
 import { ITerminalEditorService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
+import { TerminalEditorInput } from '../../../../../workbench/contrib/terminal/browser/terminalEditorInput.js';
+import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
+import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IRemoteAgentService } from '../../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisResumeAgentInWorkspace } from '../../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisResumeSession } from '../../common/paradisSessionResume.js';
-import { IParadisResumeBatchHost, paradisRevealResumeBatch, paradisRunResumeBatch } from '../../electron-browser/paradisSessionResumeBatch.js';
+import { IParadisResumeBatchHost, paradisPlaceResumeTabAfter, paradisRevealResumeBatch, paradisRunResumeBatch } from '../../electron-browser/paradisSessionResumeBatch.js';
 
 suite('paradisRunResumeBatch', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -107,6 +110,24 @@ suite('paradisRunResumeBatch', () => {
 			launched: ['b'],
 			failed: [['gone', 'この会話はセッション履歴に見つかりませんでした。'], ['a', 'このセッションのスペースは現在利用できません。']],
 		});
+	});
+
+	test('puts the tabs in the order of the list although a background tab opens right after the active one', () => {
+		const tab = (instanceId: number): TerminalEditorInput => Object.create(TerminalEditorInput.prototype, { terminalInstance: { value: upcastPartial<ITerminalInstance>({ instanceId }) } });
+		const order = (active: number, others: number[]) => {
+			const editors: EditorInput[] = [tab(active), ...others.map(tab)];
+			const group = upcastPartial<IEditorGroup>({
+				editors,
+				// 本家の `doMoveEditorInsideGroup` と同じく、抜いてから入れる
+				moveEditor: (editor, _target, options) => { editors.splice(editors.indexOf(editor), 1); editors.splice(options!.index!, 0, editor); return true; },
+			});
+			for (const id of [1, 2, 3]) {
+				if (id !== active) { editors.splice(1, 0, tab(id)); }
+				if (id > 1) { paradisPlaceResumeTabAfter([group], id - 1, id); }
+			}
+			return editors.map(editor => (editor as TerminalEditorInput).terminalInstance?.instanceId);
+		};
+		assert.deepStrictEqual({ withTabs: order(8, [9]), empty: order(1, []) }, { withTabs: [8, 1, 2, 3, 9], empty: [1, 2, 3] });
 	});
 
 	// 着けなかったのに前に出すと、ターミナルが今のスペースのタブとして紛れ込む

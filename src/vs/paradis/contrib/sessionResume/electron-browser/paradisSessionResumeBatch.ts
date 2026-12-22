@@ -15,6 +15,8 @@
 import { toErrorMessage } from '../../../../base/common/errorMessage.js';
 import { localize } from '../../../../nls.js';
 import { ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
+import { TerminalEditorInput } from '../../../../workbench/contrib/terminal/browser/terminalEditorInput.js';
+import { IEditorGroup } from '../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IParadisWorkspaceSwitchService, paradisIsSettledOnSpace } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { IParadisResumeAgentInWorkspaceRequest } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisResumeSession, paradisResumeCanBypassPermissions } from '../common/paradisSessionResume.js';
@@ -102,6 +104,24 @@ async function launchOne(picked: IParadisResumeSession, dangerouslyBypassPermiss
 		});
 	} finally {
 		launching.delete(key);
+	}
+}
+
+/**
+ * 裏のタブは今のタブのすぐ右に入るので、続けて開くと一覧と逆の並びになる。開いたばかりのターミナルのタブを、
+ * 1 つ前に開いたもののすぐ右へ動かす。同じグループに両方が無いとき（別のスペースへ移した後など）は何もしない。
+ */
+export function paradisPlaceResumeTabAfter(groups: readonly Pick<IEditorGroup, 'editors' | 'moveEditor'>[], previousInstanceId: number, instanceId: number): void {
+	const indexOf = (group: Pick<IEditorGroup, 'editors'>, id: number) => group.editors.findIndex(editor => editor instanceof TerminalEditorInput && editor.terminalInstance?.instanceId === id);
+	for (const group of groups) {
+		const from = indexOf(group, instanceId);
+		const previous = indexOf(group, previousInstanceId);
+		if (from !== -1 && previous !== -1 && from < previous) {
+			// 自分が左から抜けた分だけ、前のタブの位置も 1 つ左へずれる
+			group.moveEditor(group.editors[from], group as IEditorGroup, { index: previous });
+		} else if (from !== -1 && previous !== -1 && from !== previous + 1) {
+			group.moveEditor(group.editors[from], group as IEditorGroup, { index: previous + 1 });
+		}
 	}
 }
 
