@@ -82,11 +82,14 @@ suite('paradisClaudeSubagentFiles', () => {
 			const subagents = join(base, 'session-1', 'subagents');
 			await mkdir(subagents, { recursive: true });
 			const names = Array.from({ length: 1_300 }, (_, index) => `agent-c${index}`);
-			await Promise.all(names.map(async name => {
-				await writeFile(join(subagents, `${name}.jsonl`), '{}\n');
-				await writeFile(join(subagents, `${name}.meta.json`), '{}');
-				await utimes(join(subagents, `${name}.jsonl`), 1_000 + Number(name.slice('agent-c'.length)), 1_000 + Number(name.slice('agent-c'.length)));
-			}));
+			// 開いておけるファイルの数の上限に当たらないよう、少しずつ作る
+			for (let start = 0; start < names.length; start += 32) {
+				await Promise.all(names.slice(start, start + 32).map(async (name, index) => {
+					await writeFile(join(subagents, `${name}.jsonl`), '{}\n');
+					await writeFile(join(subagents, `${name}.meta.json`), '{}');
+					await utimes(join(subagents, `${name}.jsonl`), 1_000 + start + index, 1_000 + start + index);
+				}));
+			}
 			let asked = 0;
 			const files = await paradisDiscoverClaudeSubagentFiles(root, async () => { asked++; return true; });
 			const refused = await paradisDiscoverClaudeSubagentFiles(root, async () => false);

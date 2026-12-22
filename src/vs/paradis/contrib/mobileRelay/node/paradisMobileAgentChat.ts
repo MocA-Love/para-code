@@ -826,13 +826,15 @@ async function readClaudeSubagentMeta(transcriptPath: string): Promise<IParadisC
 	if (known?.stamp === stamp) { return known.meta; }
 	const meta = await parseClaudeSubagentMeta(metaPath);
 	claudeSubagentMetas.delete(metaPath);
-	claudeSubagentMetas.set(metaPath, { stamp, meta });
-	evictOldest(claudeSubagentMetas, PERSISTED_ACTIVITY_META_CACHE);
+	if (meta !== undefined) { // 読めなかったのは一時的かもしれないので覚えない
+		claudeSubagentMetas.set(metaPath, { stamp, meta });
+		evictOldest(claudeSubagentMetas, PERSISTED_ACTIVITY_META_CACHE);
+	}
 	return meta;
 }
 
 /** 素性メタのパス → 読んだときの印と中身。 */
-const claudeSubagentMetas = new Map<string, { readonly stamp: string; readonly meta: IParadisClaudeSubagentMeta | undefined }>();
+const claudeSubagentMetas = new Map<string, { readonly stamp: string; readonly meta: IParadisClaudeSubagentMeta }>();
 
 async function parseClaudeSubagentMeta(metaPath: string): Promise<IParadisClaudeSubagentMeta | undefined> {
 	const raw = await fs.readFile(metaPath, 'utf8').catch(() => undefined);

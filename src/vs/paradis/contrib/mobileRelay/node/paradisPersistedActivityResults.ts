@@ -61,7 +61,7 @@ function shortenedResult(value: unknown, isRoot: boolean): unknown {
 		if (isRoot) {
 			return AGENT_RESULT_PATTERN.test(value) ? value : '';
 		}
-		return value.length <= PARSED_TEXT_LIMIT || AGENT_RESULT_PATTERN.test(value) || value.includes('<system-reminder>') || value !== value.trimStart() ? value : `${value.slice(0, PARSED_TEXT_LIMIT)}…`;
+		return value.trimEnd().length <= PARSED_TEXT_LIMIT || AGENT_RESULT_PATTERN.test(value) || value.includes('<system-reminder>') || value !== value.trimStart() ? value : `${value.slice(0, PARSED_TEXT_LIMIT)}…`;
 	}
 	return Array.isArray(value) ? value.map(item => typeof item === 'string' ? shortenedResult(item, isRoot) : shortenedBlock(item, isRoot)) : value;
 }

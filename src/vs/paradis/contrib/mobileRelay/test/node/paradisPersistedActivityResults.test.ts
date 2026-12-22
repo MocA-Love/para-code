@@ -201,6 +201,16 @@ suite('ParadisPersistedActivityResults', () => {
 		assert.deepStrictEqual([before.activity.owner?.status, after.activity.owner?.status, file.bytesRead], ['completed', 'running', appended.length + 64 + 1 + Buffer.byteLength(appended) - appended.length]);
 	});
 
+	test('keeps the first request of a child the same when it is a long tool output that ends in spaces', async () => {
+		const details = [];
+		for (const output of ['x' + ' '.repeat(1_002), 'x'.repeat(999) + ' '.repeat(50) + 'y', 'x'.repeat(3_000)]) {
+			const file = new FakeTranscript();
+			file.append(line(user(START, [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: output }, { type: 'text', text: 'z' }])), START);
+			details.push([(await file.read(START + 1, 'child')).activity.owner?.detail, readFromScratch(file.content, 'child', undefined, START, START + 1).activity.owner?.detail]);
+		}
+		assert.deepStrictEqual(details.map(([actual, expected]) => expected !== undefined && actual === expected), [true, true, true]);
+	});
+
 	test('picks up rows appended while the transcript is being read', async () => {
 		const file = new FakeTranscript();
 		file.append(line(user(START, '調べて')), START);

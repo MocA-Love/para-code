@@ -57,6 +57,24 @@ suite('ParadisCoalescedRuns', () => {
 		assert.deepStrictEqual(log, ['start a', 'start b', 'start a', 'end b', 'end a']);
 	});
 
+	test('stays one at a time when a request arrives just as the previous run ends', async () => {
+		let active = 0;
+		let most = 0;
+		let runs = 0;
+		const coalesced = store.add(new ParadisCoalescedRuns(async () => {
+			runs++;
+			most = Math.max(most, ++active);
+			await timeout(1);
+			active--;
+		}, unexpected, 1_000));
+		const first = coalesced.run('a');
+		const second = coalesced.run('a');
+		// 予約した分が始まるより先に、終わりを待っていた側がまた頼む
+		await Promise.all([first.then(() => coalesced.run('a')), second, first.finally(() => coalesced.run('a'))]);
+		await coalesced.run('a');
+		assert.deepStrictEqual({ most, active, ranAgain: runs >= 2 }, { most: 1, active: 0, ranAgain: true });
+	});
+
 	test('does not run what was cancelled or asked after dispose', async () => {
 		const runs: string[] = [];
 		const coalesced = new ParadisCoalescedRuns(async key => { runs.push(key); }, unexpected, 10);

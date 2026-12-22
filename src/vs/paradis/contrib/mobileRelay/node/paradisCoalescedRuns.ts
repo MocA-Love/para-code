@@ -61,7 +61,8 @@ export class ParadisCoalescedRuns extends Disposable {
 		}
 		return entry.next ??= entry.running.catch(() => undefined).then(() => {
 			entry.next = undefined;
-			return this._store.isDisposed ? undefined : this.start(key, this.entry(key));
+			// 終わった直後に別の呼び出しが先に始めていることがあるので、始める前にもう一度見る
+			return this.run(key);
 		});
 	}
 
