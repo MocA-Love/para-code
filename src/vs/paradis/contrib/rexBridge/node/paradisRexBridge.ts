@@ -25,7 +25,7 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
-import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexFitAllowed, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
+import { type IParadisRexListedBlock, type IParadisRexPaneLive, type IParadisRexServerStatus, type IParadisRexView, PARADIS_REX_TERMINAL_CREATOR, paradisRexFitAllowed, paradisRexIsReconnect, paradisRexAccessFor, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexWithDeviceAccess, paradisRexStatusFromRecord } from '../common/paradisRexModel.js';
 import { type IParadisRexHost, type IParadisRexPaneAgent, type IParadisRexSession, type ParadisRexAccess, type ParadisRexClientMessage, type ParadisRexClosedReason, type ParadisRexServerMessage, type ParadisRexStatus, PARADIS_REX_AGENT_WINDOW_ID, PARADIS_REX_LOCAL_HOST_ID, paradisParseRexPaneKey } from '../common/paradisRexProtocol.js';
 import { paradisRexReadProcess } from '../common/paradisRexAgent.js';
 import { paradisDecodeMobileAgentAction } from '../../mobileRelay/common/paradisMobileAgentAction.js';
@@ -37,7 +37,7 @@ import { PARADIS_CLAUDE_RESUME_SCREEN_PROMPT_NAMES, paradisClaudeResumeScreenPro
 import { ParadisRexScreenText } from './paradisRexScreenText.js';
 import { ParadisRexCallError, ParadisRexConnectError, ParadisRexControl, paradisRexSocketPath, PARADIS_REX_MIN_VERSION_LABEL } from './paradisRexConnection.js';
 import { type IParadisRexAgentHost, ParadisRexAgentPanes } from './paradisRexAgentPanes.js';
-import { ParadisRexPaneFit } from './paradisRexPaneFit.js';
+import { IParadisRexPaneSizes, ParadisRexPaneFit } from './paradisRexPaneFit.js';
 import { ParadisRexPaneStream } from './paradisRexPaneStream.js';
 
 export type { IParadisRexServerStatus } from '../common/paradisRexModel.js';
@@ -121,10 +121,14 @@ export class ParadisRexBridge extends Disposable {
 	/**
 	 * 端末が最後に頼んだ大きさ（`<mobileId>\n<pane>`）。Mac に譲った後、端末で操作したら取り直すのに使う。画面を閉じるまで残し、
 	 * つながりが切れても残す（アプリは譲った後、つなぎ直しても自分からは頼まない）。`away` は、アプリが裏へ行ってから取り直していない印。
-	 * `epoch` は最後に開いた世代、`dropped` はその後につながりが切れた印（つなぎ直しと、新しく開いたのを見分ける）。
+	 * `dropped` は、開いた後につながりが切れた印。
 	 * `reconnected` は、つなぎ直してから利用者が操作していない印（ほかの持ち主から取らない）。
 	 */
-	private readonly fitWants = new Map<string, { cols: number; rows: number; away: boolean; resumedAt: number; epoch: number; dropped: boolean; reconnected: boolean }>();
+	private readonly fitWants = new Map<string, { cols: number; rows: number; away: boolean; resumedAt: number; dropped: boolean; reconnected: boolean }>();
+	/** ペインごとの寸法の控え（画面を閉じても、ペインが閉じるまで残す）。 */
+	private readonly fitSizes = new Map<string, IParadisRexPaneSizes>();
+	/** 端末ごとの、最後に進んだ世代と、つながりが切れたときに開いていたペインの数。 */
+	private readonly openEpochs = new Map<string, { last: number; atDrop: number; openAtDrop: number }>();
 	/** 切れた端末ごとに、元の大きさへ戻すまでの時計。 */
 	private readonly fitGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly opening = new Map<string, Promise<ParadisRexPaneStream | undefined>>();
@@ -222,6 +226,7 @@ export class ParadisRexBridge extends Disposable {
 			case 'rex-close':
 				this.openRequests.delete(`${mobileId}\n${message.pane}`);
 				this.noteClosedWithoutFit(mobileId, message.pane);
+				this.noteFitClose(mobileId);
 				this.fitWants.delete(`${mobileId}\n${message.pane}`);
 				this.closeFor(mobileId, message.pane);
 				return;
@@ -267,6 +272,14 @@ export class ParadisRexBridge extends Disposable {
 			if (key.startsWith(`${mobileId}\n`)) {
 				want.dropped = true;
 			}
+		}
+		const opens = this.openEpochs.get(mobileId);
+		const openCount = [...this.openRequests.keys()].filter(key => key.startsWith(`${mobileId}\n`)).length;
+		if (!paired) {
+			this.openEpochs.delete(mobileId);
+		} else if (opens !== undefined && openCount > 0) {
+			opens.atDrop = opens.last;
+			opens.openAtDrop = openCount;
 		}
 		clearTimeout(this.fitGraceTimers.get(mobileId));
 		this.fitGraceTimers.delete(mobileId);
@@ -335,7 +348,7 @@ export class ParadisRexBridge extends Disposable {
 		}
 		want.away = false;
 		const fit = this.fits.get(pane);
-		if (fit?.isHolder(mobileId) === true || fit?.isHeldByOtherDevice(mobileId) === true || Date.now() - want.resumedAt < minIntervalMs) {
+		if (fit?.isHolder(mobileId) === true || Date.now() - want.resumedAt < minIntervalMs) {
 			return;
 		}
 		want.resumedAt = Date.now();
@@ -344,21 +357,31 @@ export class ParadisRexBridge extends Disposable {
 
 	/**
 	 * ペインを開く要求。切れた後に、つなぎ直しただけならほかの持ち主から取らず、利用者が新しく開いたなら合わせる。
-	 * アプリの世代は、つなぎ直しでは 1 つ、画面を閉じて開くと 2 つ以上進む（閉じた知らせは、切れている間は届かない）。
+	 * 見分けられないときは、つなぎ直しとみなして譲る（{@link paradisRexIsReconnect}）。
 	 */
 	private noteFitReopen(mobileId: string, pane: string, epoch: number): void {
+		const opens = this.openEpochs.get(mobileId);
+		const reconnected = opens !== undefined && paradisRexIsReconnect(epoch, opens.atDrop, opens.openAtDrop);
+		this.openEpochs.set(mobileId, { last: epoch, atDrop: opens?.atDrop ?? 0, openAtDrop: opens?.openAtDrop ?? 0 });
 		const want = this.fitWants.get(`${mobileId}\n${pane}`);
 		if (want === undefined) {
 			return;
 		}
 		if (want.dropped) {
-			want.reconnected = epoch === want.epoch + 1;
+			want.reconnected = reconnected;
 			if (!want.reconnected) {
 				this.fits.get(pane)?.forgetYield(mobileId);
 			}
 		}
 		want.dropped = false;
-		want.epoch = epoch;
+	}
+
+	/** ペインを閉じた。アプリは閉じるときにも世代を 1 つ進める。 */
+	private noteFitClose(mobileId: string): void {
+		const opens = this.openEpochs.get(mobileId);
+		if (opens !== undefined) {
+			opens.last++;
+		}
 	}
 
 	/** 合わせてよい端末が、一度も頼まずに閉じた。古いアプリは版を知らせてこないので、これで見分ける。 */
@@ -396,7 +419,7 @@ export class ParadisRexBridge extends Disposable {
 		const wantKey = `${mobileId}\n${pane}`;
 		const want = this.fitWants.get(wantKey);
 		const background = this.host.isBackgrounded?.(mobileId) === true;
-		this.fitWants.set(wantKey, { cols, rows, away: background, resumedAt: want?.resumedAt ?? 0, epoch, dropped: false, reconnected: want?.reconnected === true && !takeover });
+		this.fitWants.set(wantKey, { cols, rows, away: background, resumedAt: want?.resumedAt ?? 0, dropped: false, reconnected: want?.reconnected === true && !takeover });
 		if (background) {
 			// 見ていない間は合わせない（裏にいるままつなぎ直した）。前面に戻ったら合わせる
 			this.host.info?.('[paradisRexBridge] fit to mobile: skipped (app in background)');
@@ -409,8 +432,10 @@ export class ParadisRexBridge extends Disposable {
 				reply('failed');
 				return;
 			}
+			const sizes = this.fitSizes.get(pane) ?? {};
+			this.fitSizes.set(pane, sizes);
 			const created: ParadisRexPaneFit = new ParadisRexPaneFit({
-				control, sessionId: stream.sessionId, blockId: key.blockId, pane,
+				control, sessionId: stream.sessionId, blockId: key.blockId, pane, sizes,
 				send: (target, message) => {
 					if (message.t === 'rex-fit-state') {
 						this.host.info?.(`[paradisRexBridge] fit to mobile: ${message.holder}${message.reason !== undefined ? ` (${message.reason})` : ''}`);
@@ -863,6 +888,7 @@ export class ParadisRexBridge extends Disposable {
 					this.panes.delete(pane);
 				}
 				if (reason === 'closed' || reason === 'exited' || reason === 'not-found') {
+					this.fitSizes.delete(pane);
 					for (const key of [...this.fitWants.keys()]) {
 						if (key.endsWith(`\n${pane}`)) {
 							this.fitWants.delete(key);

@@ -66,6 +66,7 @@ suite('ParadisRexPaneFit', () => {
 			},
 			onIdle: () => { },
 			warn: () => { },
+			sizes: {},
 			retryDelaysMs: options.retryDelaysMs ?? [1, 1],
 		});
 		return { fit, calls, states, rex };
