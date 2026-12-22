@@ -98,4 +98,57 @@ suite('paradisChildProcessList', () => {
 			}
 		}
 	});
+
+	test('lists the same children as ps on macOS, with and without children', async function () {
+		if (process.platform !== 'darwin') {
+			this.skip();
+		}
+		const results: object[] = [];
+		for (const script of ['sleep 34; :', 'sleep 34 & sleep 35; :']) {
+			const shell = spawn('/bin/sh', ['-c', script], { detached: true });
+			try {
+				const wanted = script.split('sleep').length - 1;
+				let listed: ProcessItem | undefined;
+				for (let attempt = 0; attempt < 50 && listed?.children?.length !== wanted; attempt++) {
+					await timeout(100);
+					listed = await paradisListChildProcesses(shell.pid!);
+				}
+				const expected = childrenOf(await listProcesses(shell.pid!));
+				results.push({ pids: listed?.children?.map(child => child.pid), same: JSON.stringify(listed?.children?.map(child => child.pid)) === JSON.stringify(expected?.map(child => child.pid)), cmd: wanted === 1 ? childrenOf(listed!)?.[0].cmd === expected?.[0].cmd : undefined });
+				assert.strictEqual(listed?.children?.length, wanted);
+			} finally {
+				process.kill(-shell.pid!, 'SIGKILL');
+			}
+		}
+		const leaf = spawn('/bin/sleep', ['34']);
+		try {
+			results.push({ leaf: (await paradisListChildProcesses(leaf.pid!)).children });
+		} finally {
+			leaf.kill('SIGKILL');
+		}
+		assert.deepStrictEqual(results.map(result => ({ ...result, pids: undefined })), [{ pids: undefined, same: true, cmd: true }, { pids: undefined, same: true, cmd: undefined }, { leaf: undefined, pids: undefined }]);
+	});
+
+	test('asks for one command line only when there is one child on macOS', async () => {
+		const noProc = async () => { throw new Error('unused'); };
+		const list = async (answers: Record<string, { code: number | undefined; stdout: string }>) => {
+			const ran: string[] = [];
+			const item = await paradisListChildProcesses(17, noProc, 'darwin', async (file, args) => {
+				ran.push([file, ...args].join(' '));
+				return answers[file];
+			});
+			return { ran, children: childrenOf(item) };
+		};
+		assert.deepStrictEqual([
+			await list({ '/usr/bin/pgrep': { code: 1, stdout: '' } }),
+			await list({ '/usr/bin/pgrep': { code: 0, stdout: '42\n' }, '/bin/ps': { code: 0, stdout: 'claude --resume\n' } }),
+			await list({ '/usr/bin/pgrep': { code: 0, stdout: '42\n' }, '/bin/ps': { code: 1, stdout: '' } }),
+			await list({ '/usr/bin/pgrep': { code: 0, stdout: '43\n42\n' } }),
+		], [
+			{ ran: ['/usr/bin/pgrep -a -P 17'], children: undefined },
+			{ ran: ['/usr/bin/pgrep -a -P 17', '/bin/ps -o command= -p 42'], children: [{ pid: 42, cmd: 'claude --resume' }] },
+			{ ran: ['/usr/bin/pgrep -a -P 17', '/bin/ps -o command= -p 42'], children: undefined },
+			{ ran: ['/usr/bin/pgrep -a -P 17'], children: [{ pid: 42, cmd: '' }, { pid: 43, cmd: '' }] },
+		]);
+	});
 });
