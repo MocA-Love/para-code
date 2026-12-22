@@ -17,7 +17,7 @@ import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browse
 import { paradisStripTerminalControlCharacters } from '../../../common/paradisTerminalControlCharacters.js';
 import { paradisCanPasteMultiline } from '../../agentIde/browser/paradisAgentIdeTerminalInput.js';
 import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAgentStartupScreen.js';
-import { paradisScreenShowsAgentPrompt, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisScreenHoldsMessage, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { paradisInteractiveAgentCommand } from '../common/paradisAgentCliCommand.js';
 import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -158,7 +158,7 @@ function isInSpaceAgent(services: IParadisAgentPromptServices, instance: ITermin
  */
 export function paradisPromptDeliveryScreenShowsPrompt(screen: string, executingCommand: string | undefined): boolean {
 	const agent = executingCommand !== undefined ? paradisInteractiveAgentCommand(executingCommand)?.agent : undefined;
-	return paradisScreenShowsAgentPrompt(screen, agent) || paradisScreenShowsStartupConfirmation(screen);
+	return paradisScreenHoldsMessage(screen, agent) || paradisScreenShowsStartupConfirmation(screen);
 }
 
 /** 画面の末尾で探す行数（起動時の確認は最下部に出る）。 */
