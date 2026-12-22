@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { IParadisRexPaneLive, paradisRexAccessFor, paradisRexFitAllowed, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexStatusFromRecord, paradisRexWithDeviceAccess } from '../../common/paradisRexModel.js';
+import { IParadisRexPaneLive, paradisRexAccessFor, paradisRexFitAllowed, paradisRexIsReconnect, paradisRexKeyEvent, paradisRexSessionFromView, paradisRexStatusFromRecord, paradisRexWithDeviceAccess } from '../../common/paradisRexModel.js';
 
 const B1 = 'block:01a28921-8d77-7a6b-a8a5-054e9765bc9f';
 const B2 = 'block:01a28921-8d77-7a6b-a8a5-054e9765bca0';
@@ -50,6 +50,14 @@ suite('ParadisRexModel', () => {
 			],
 			detached: [{ pane: `rex:local|${B4}`, blockId: B4, label: 'bg', focused: false }],
 		});
+	});
+
+	test('切れた後に開いたのがつなぎ直しかは、開いていたペインの数だけ世代が進んだかで見分ける', () => {
+		assert.deepStrictEqual({
+			onePane: [5, 6, 7].map(epoch => paradisRexIsReconnect(epoch, 5, 1)),
+			twoPanes: [6, 7, 8].map(epoch => paradisRexIsReconnect(epoch, 5, 2)),
+			restarted: paradisRexIsReconnect(1, 5, 1),
+		}, { onePane: [false, true, false], twoPanes: [true, true, false], restarted: false });
 	});
 
 	test('スマホの大きさに合わせてよいかは、連携と「合わせる」がオンで入力できる端末だけ', () => {
