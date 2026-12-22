@@ -425,7 +425,7 @@ function ProjectGroupItem({ group, percent, expanded, onToggle }: { group: Proje
 		<BarItem
 			leading={expandable ? <Icon icon={expanded ? ChevronDown : ChevronRight} size={iconSize.sm} color={colors.textMuted} /> : undefined}
 			name={name}
-			value={formatUsd(group.cost)}
+			value={formatPricedUsd(group.cost, group.unpriced)}
 			sub={group.parent}
 			segments={[{ percent, color: colors.blue }]}
 		/>
@@ -439,7 +439,7 @@ function ProjectGroupItem({ group, percent, expanded, onToggle }: { group: Proje
 				onPress={onToggle}
 				accessibilityRole="button"
 				accessibilityState={{ expanded }}
-				accessibilityLabel={`${name} ${formatUsd(group.cost)}`}
+				accessibilityLabel={`${name} ${formatPricedUsd(group.cost, group.unpriced)}`}
 				accessibilityHint={expanded ? 'worktree ごとの内訳を閉じます' : 'worktree ごとの内訳を開きます'}
 				style={({ pressed }) => (pressed ? styles.pressed : undefined)}
 			>
@@ -450,7 +450,7 @@ function ProjectGroupItem({ group, percent, expanded, onToggle }: { group: Proje
 					{group.children.map((child, index) => (
 						<View key={`${child.rawName}:${index}`} style={styles.childRow}>
 							<Text style={styles.childName} numberOfLines={1}>{child.label}</Text>
-							<Text style={styles.childValue} numberOfLines={1}>{formatUsd(child.cost)}</Text>
+							<Text style={styles.childValue} numberOfLines={1}>{formatPricedUsd(child.cost, child.unpriced)}</Text>
 						</View>
 					))}
 				</View>

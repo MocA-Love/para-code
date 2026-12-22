@@ -483,7 +483,7 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 	}
 	const today = localDateKey(new Date(now));
 	const days = new Map<string, Map<string, UsageModelSlice>>();
-	const projects = new Map<string, { name: string; rawName: string; costs: Map<string, number> }>();
+	const projects = new Map<string, { name: string; rawName: string; costs: Map<string, { cost: number; unpriced?: boolean }> }>();
 	const sessions: UsageDashboardResult['sessions'] = [];
 	const failedReports: string[] = [];
 	let block: UsageDashboardResult['block'];
@@ -514,13 +514,14 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 			}
 		}
 		for (const project of data.projects) {
-			const entry = projects.get(project.name) ?? { name: project.name, rawName: project.rawName, costs: new Map<string, number>() };
+			const entry = projects.get(project.name) ?? { name: project.name, rawName: project.rawName, costs: new Map<string, { cost: number; unpriced?: boolean }>() };
 			projects.set(project.name, entry);
 			for (const daily of project.dailyCosts) {
 				if (!fresh && daily.date >= today) {
 					continue;
 				}
-				entry.costs.set(daily.date, (entry.costs.get(daily.date) ?? 0) + daily.cost);
+				const existing = entry.costs.get(daily.date);
+				entry.costs.set(daily.date, { cost: (existing?.cost ?? 0) + daily.cost, ...(existing?.unpriced || daily.unpriced ? { unpriced: true } : {}) });
 			}
 		}
 		sessions.push(...data.sessions);
@@ -551,7 +552,7 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 		projects: [...projects.values()].map(project => ({
 			name: project.name,
 			rawName: project.rawName,
-			dailyCosts: [...project.costs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, cost]) => ({ date, cost })),
+			dailyCosts: [...project.costs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({ date, ...day })),
 		})),
 		failedReports: [...new Set(failedReports)],
 		fetchedAt,

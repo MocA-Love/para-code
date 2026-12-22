@@ -1293,7 +1293,7 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 			date: day.date,
 			models: day.models
 				.filter(model => this.agentFilter === 'all' || model.agent === this.agentFilter)
-				.map(model => ({ model: model.model, agent: model.agent, cost: model.cost })),
+				.map(model => ({ model: model.model, agent: model.agent, cost: model.cost, unpriced: paradisCcusageIsUnpriced(model) })),
 		}));
 		const allocation = paradisAllocateSpaceCosts(costDays, repoData.buckets, range.from, range.to, this.agentFilter === 'all' ? undefined : this.agentFilter);
 		const byFolder = new Map(allocation.spaces.map(space => [space.key, space]));
@@ -1301,27 +1301,32 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 			const entry = byFolder.get(folder);
 			return this.metric === 'tokens' ? entry?.tokens ?? 0 : entry?.cost ?? 0;
 		};
-		const format = (value: number) => this.metric === 'tokens' ? paradisFormatTokens(value) : paradisFormatUsd(value);
+		// 単価の分からないモデルだけを使ったフォルダは金額が 0 でも出す（「単価不明」と書く）
+		const isUnpriced = (folder: string) => this.metric === 'cost' && byFolder.get(folder)?.unpriced === true;
+		const format = (value: number, unpriced = false) => this.metric === 'tokens' ? paradisFormatTokens(value) : paradisFormatPricedUsd(value, unpriced);
 
 		const repos = repoData.repos
-			.map(repo => ({ repo, value: repo.folders.reduce((sum, folder) => sum + valueOf(folder), 0) }))
-			.filter(entry => entry.value > 0)
+			.map(repo => ({ repo, value: repo.folders.reduce((sum, folder) => sum + valueOf(folder), 0), unpriced: repo.folders.some(isUnpriced) }))
+			.filter(entry => entry.value > 0 || entry.unpriced)
 			.sort((a, b) => b.value - a.value);
 		const outside = valueOf(PARADIS_REPO_OUTSIDE_KEY);
 		const unallocated = this.metric === 'tokens' ? 0 : allocation.unallocatedCost;
-		if (repos.length === 0 && outside <= 0) {
+		const outsideUnpriced = isUnpriced(PARADIS_REPO_OUTSIDE_KEY);
+		if (repos.length === 0 && outside <= 0 && !outsideUnpriced) {
 			dom.append(card, $('.paradis-ccusage-note')).textContent = localize('paradis.ccusage.repos.none', "選択した期間の会話ログが見つかりません。");
 			return;
 		}
 
 		const seq = this.seqPalette;
 		const top = repos.slice(0, MAX_PROJECT_ROWS);
-		const rest = repos.slice(MAX_PROJECT_ROWS).reduce((sum, entry) => sum + entry.value, 0);
+		const others = repos.slice(MAX_PROJECT_ROWS);
+		const rest = others.reduce((sum, entry) => sum + entry.value, 0);
+		const restUnpriced = others.some(entry => entry.unpriced);
 		const maxValue = Math.max(0.01, ...top.map(entry => entry.value), rest, outside, unallocated);
-		top.forEach(({ repo, value }, index) => {
-			const folders = repo.folders.filter(folder => valueOf(folder) > 0);
+		top.forEach(({ repo, value, unpriced }, index) => {
+			const folders = repo.folders.filter(folder => valueOf(folder) > 0 || isUnpriced(folder));
 			const label = folders.length > 1 ? localize('paradis.ccusage.repos.count', "{0} ×{1}", repo.name, folders.length) : repo.name;
-			const row = appendHBarRow(card, label, folders.join('\n'), value, maxValue, seq[Math.min(index, seq.length - 1)], format(value));
+			const row = appendHBarRow(card, label, folders.join('\n'), value, maxValue, seq[Math.min(index, seq.length - 1)], format(value, unpriced));
 			if (folders.length > 1) {
 				// 押すと中身（クローン・ワークツリー）を開く
 				row.classList.add('expandable', 'paradis-focus-subtle');
@@ -1343,17 +1348,17 @@ export class ParadisCcusageSection extends Disposable implements IParadisUsageSe
 				}));
 				if (this.expandedRepos.has(repo.key)) {
 					for (const folder of folders.sort((a, b) => valueOf(b) - valueOf(a))) {
-						const sub = appendHBarRow(card, basename(folder), folder, valueOf(folder), maxValue, seq[Math.min(index, seq.length - 1)], format(valueOf(folder)));
+						const sub = appendHBarRow(card, basename(folder), folder, valueOf(folder), maxValue, seq[Math.min(index, seq.length - 1)], format(valueOf(folder), isUnpriced(folder)));
 						sub.classList.add('sub');
 					}
 				}
 			}
 		});
-		if (rest > 0) {
-			appendHBarRow(card, localize('paradis.ccusage.repos.rest', "その他（{0}）", repos.length - MAX_PROJECT_ROWS), '', rest, maxValue, seq[seq.length - 1], format(rest));
+		if (rest > 0 || restUnpriced) {
+			appendHBarRow(card, localize('paradis.ccusage.repos.rest', "その他（{0}）", repos.length - MAX_PROJECT_ROWS), '', rest, maxValue, seq[seq.length - 1], format(rest, restUnpriced));
 		}
-		if (outside > 0) {
-			appendHBarRow(card, localize('paradis.ccusage.repos.outside', "リポジトリ外"), localize('paradis.ccusage.repos.outsideTooltip', "git のリポジトリの外のフォルダでの会話"), outside, maxValue, OTHER_COLOR, format(outside));
+		if (outside > 0 || outsideUnpriced) {
+			appendHBarRow(card, localize('paradis.ccusage.repos.outside', "リポジトリ外"), localize('paradis.ccusage.repos.outsideTooltip', "git のリポジトリの外のフォルダでの会話"), outside, maxValue, OTHER_COLOR, format(outside, outsideUnpriced));
 		}
 		if (unallocated > 0.005) {
 			appendHBarRow(card, localize('paradis.ccusage.repos.unallocated', "未割り当て"), localize('paradis.ccusage.repos.unallocatedTooltip', "ccusage には金額があるものの、この PC の会話ログに対応する記録が見つからなかった分"), unallocated, maxValue, OTHER_COLOR, format(unallocated));

@@ -205,11 +205,11 @@ class ParadisMenuBarFeed extends Disposable implements IWorkbenchContribution {
 		}
 		this.fetchingCost = true;
 		try {
-			const usd = await this.ccusageClient.fetchTodayCost();
+			const today = await this.ccusageClient.fetchToday();
 			this.costFailures = 0;
-			if (usd !== undefined) {
+			if (today !== undefined) {
 				const source = this.source();
-				this.cost = { sourceKey: source.key, ...(source.label ? { label: source.label } : {}), remote: source.remote, usd, fetchedAt: Date.now() };
+				this.cost = { sourceKey: source.key, ...(source.label ? { label: source.label } : {}), remote: source.remote, usd: today.cost, ...(today.unpriced ? { unpriced: true } : {}), fetchedAt: Date.now() };
 				this.sendScheduler.schedule();
 			}
 		} catch (error) {

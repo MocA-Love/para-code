@@ -160,6 +160,7 @@ export interface IParadisCcusageProjectDailyRow {
 	readonly totalTokens?: number;
 	readonly inputTokens?: number;
 	readonly outputTokens?: number;
+	readonly modelBreakdowns?: IParadisCcusageModelBreakdown[];
 }
 
 export type ParadisCcusageProjects = { readonly [projectName: string]: IParadisCcusageProjectDailyRow[] };

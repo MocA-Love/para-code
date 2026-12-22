@@ -345,6 +345,8 @@ export interface ProjectChild {
 	/** 子の行の名前（worktree の名前）。 */
 	readonly label: string;
 	readonly cost: number;
+	/** 単価の分からない分があり、`cost` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 export interface ProjectGroup {
@@ -353,6 +355,7 @@ export interface ProjectGroup {
 	/** 親のフォルダ（推定）。 */
 	readonly parent: string | undefined;
 	readonly cost: number;
+	readonly unpriced?: boolean;
 	/** 束ねたプロジェクト（コストの多い順）。1つだけなら束ねていない。 */
 	readonly children: readonly ProjectChild[];
 }
@@ -364,11 +367,11 @@ export interface ProjectGroup {
  * 末尾が数字の別のリポジトリ（`app-2` だけ）は1つなら束ねない。並びはコストの多い順。
  * 同じ `rawName` が別の名前で届く（表示名の規則が古い PC と新しい PC の合計）ことがあるので、先に `rawName` で足す。
  */
-export function groupProjects(projects: readonly { readonly name: string; readonly rawName: string; readonly cost: number }[]): ProjectGroup[] {
-	const byRaw = new Map<string, { name: string; rawName: string; cost: number }>();
+export function groupProjects(projects: readonly { readonly name: string; readonly rawName: string; readonly cost: number; readonly unpriced?: boolean }[]): ProjectGroup[] {
+	const byRaw = new Map<string, { name: string; rawName: string; cost: number; unpriced?: boolean }>();
 	for (const project of projects) {
 		const existing = byRaw.get(project.rawName);
-		byRaw.set(project.rawName, existing === undefined ? { ...project } : { ...existing, cost: existing.cost + project.cost });
+		byRaw.set(project.rawName, existing === undefined ? { ...project } : { ...existing, cost: existing.cost + project.cost, ...(project.unpriced ? { unpriced: true } : {}) });
 	}
 	const named = [...byRaw.values()].map(project => {
 		const display = project.rawName.startsWith('-') ? projectDisplayName(project.rawName) : project.name;
@@ -378,7 +381,7 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 	for (const project of named) {
 		baseCounts.set(project.base.base, (baseCounts.get(project.base.base) ?? 0) + 1);
 	}
-	const groups = new Map<string, { name: string; parent: string | undefined; cost: number; children: ProjectChild[]; hasMain: boolean }>();
+	const groups = new Map<string, { name: string; parent: string | undefined; cost: number; unpriced?: boolean; children: ProjectChild[]; hasMain: boolean }>();
 	for (const project of named) {
 		const { base } = project;
 		const grouped = base.definite || (base.base !== project.display && (baseCounts.get(base.base) ?? 0) >= 2);
@@ -388,7 +391,10 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 		const group = groups.get(key) ?? { name: key, parent, cost: 0, children: [], hasMain: false };
 		groups.set(key, group);
 		group.cost += project.cost;
-		group.children.push({ rawName: project.rawName, label: isMain ? key : base.label, cost: project.cost });
+		if (project.unpriced) {
+			group.unpriced = true;
+		}
+		group.children.push({ rawName: project.rawName, label: isMain ? key : base.label, cost: project.cost, ...(project.unpriced ? { unpriced: true } : {}) });
 		// 親のフォルダはリポジトリ本体のもの（無ければ最初の worktree のもの）を出す
 		if (isMain && !group.hasMain) {
 			group.hasMain = true;
@@ -401,6 +407,7 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 			name: group.name,
 			parent: group.parent,
 			cost: group.cost,
+			...(group.unpriced ? { unpriced: true } : {}),
 			children: [...group.children].sort((a, b) => b.cost - a.cost),
 		}))
 		.sort((a, b) => b.cost - a.cost);

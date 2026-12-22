@@ -139,11 +139,11 @@ function usageItems(input: IParadisMenuBarMenuInput, plain: boolean): ParadisMen
 		: localize('paradis.menuBar.usage', "使用量");
 	const result: ParadisMenuBarMenuItem[] = [{ kind: 'separator' }, { kind: 'header', label: header }, ...items];
 	if (input.cost) {
-		const label = localize('paradis.menuBar.todayCost', "今日のコスト {0}", paradisMenuBarFormatUsd(input.cost.totalUsd));
+		const label = localize('paradis.menuBar.todayCost', "今日のコスト {0}", paradisMenuBarFormatUsd(input.cost.totalUsd, input.cost.unpriced));
 		result.push(input.cost.parts.length > 1
 			? {
 				kind: 'submenu', label, items: [
-					...input.cost.parts.map(part => ({ kind: 'info' as const, label: `${part.label}  ${paradisMenuBarFormatUsd(part.usd)}` })),
+					...input.cost.parts.map(part => ({ kind: 'info' as const, label: `${part.label}  ${paradisMenuBarFormatUsd(part.usd, part.unpriced)}` })),
 					{ kind: 'separator' },
 					{ kind: 'action', label: localize('paradis.menuBar.openCost', "AI コストを開く"), action: 'openCostDashboard' },
 				],

@@ -32,12 +32,25 @@ const CLAUDE_MODELS: readonly AgentModelOption[] = [
 /**
  * agent種別（'claude' | 'codex'）に応じたモデル一覧。未知のagentは空配列。
  * `claudeCatalog` はPCから届いたClaudeの候補（{@link claudeModelOptionsFromAgents}）。空なら固定表を使う。
+ * 固定表に無い版で会話が動いているとき（`runningModel`）は、その版だけを末尾に足す。足さないと使用中のモデルが
+ * 分からず、エフォートも変えられない。
  */
-export function agentModelOptions(agent: string | undefined, claudeCatalog?: readonly AgentModelOption[]): readonly AgentModelOption[] {
+export function agentModelOptions(agent: string | undefined, claudeCatalog?: readonly AgentModelOption[], runningModel?: string): readonly AgentModelOption[] {
 	if (agent === 'claude') {
-		return claudeCatalog !== undefined && claudeCatalog.length > 0 ? claudeCatalog : CLAUDE_MODELS;
+		if (claudeCatalog !== undefined && claudeCatalog.length > 0) {
+			return claudeCatalog;
+		}
+		const running = runningModel !== undefined && matchAgentModel(agent, runningModel, CLAUDE_MODELS) === undefined ? runningClaudeModelOption(runningModel) : undefined;
+		return running !== undefined ? [...CLAUDE_MODELS, running] : CLAUDE_MODELS;
 	}
 	return [];
+}
+
+/** 動いている Claude の版の候補。エフォートの段が 5 つそろうのは版 5 以降なので、それより古い版と読めない名前は undefined。 */
+function runningClaudeModelOption(model: string): AgentModelOption | undefined {
+	const label = claudeModelDisplayName(model);
+	const major = /^claude-[a-z]+-(?<major>\d+)/i.exec(model.trim())?.groups?.['major'];
+	return label !== undefined && Number(major) >= 5 ? { id: model.trim(), label, aliases: [model.trim()], efforts: CLAUDE_EFFORTS } : undefined;
 }
 
 /** モバイルから選べるモデルの一覧を持たないエージェント（OpenCode・Antigravity CLI。モデルは PC のターミナルで変える）。 */
