@@ -63,14 +63,15 @@ export interface IParadisClaudeSubagentMeta {
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,500}$/;
 const TEXT_LIMIT = 1_000;
-const STALE_ACTIVITY_MS = 15 * 60 * 1_000;
+/** 書き込みがこの時間を超えて無ければ、終わりを確かめられない活動を「状態不明」（相談は「中断」）にする。 */
+export const PARADIS_STALE_ACTIVITY_MS = 15 * 60 * 1_000;
 /**
  * `stop_reason` の無い、文章だけの assistant 行を「応答を返し切った」とみなすまでの猶予。
  * Claude Code は1つの応答をブロックごとに別の行として書くので、文章の行の直後に同じ応答の
  * tool_use の行が続くことがある（実データで、子 transcript 300本に1,345か所）。書かれた直後に
  * 読むと、まだ作業中の子を完了と取り違える。
  */
-const PARTIAL_ASSISTANT_LINE_GRACE_MS = 2 * 60 * 1_000;
+export const PARADIS_PARTIAL_ASSISTANT_LINE_GRACE_MS = 2 * 60 * 1_000;
 
 function text(value: unknown): string | undefined {
 	return typeof value === 'string' && value.trim().length > 0 ? value.trim().slice(0, TEXT_LIMIT) : undefined;
@@ -113,7 +114,7 @@ function normalizedStatus(value: string | undefined): ParadisRecoveredAgentStatu
  * （終わった扱いは後から戻りにくい）。終わったことは SubagentStop と完了通知で知る。
  */
 function activeOrEnded(mtime: number, now: number): ParadisRecoveredAgentStatus {
-	return now - mtime <= STALE_ACTIVITY_MS ? 'running' : 'unknown';
+	return now - mtime <= PARADIS_STALE_ACTIVITY_MS ? 'running' : 'unknown';
 }
 
 function hasBlock(content: unknown, type: string): boolean {
@@ -124,7 +125,7 @@ function hasBlock(content: unknown, type: string): boolean {
  * assistant 1行から親の終端状態を推定する。`stop_reason` は正本だが、ストリーミング中に
  * 書かれた行では欠落することがある（実データで確認済み）。その場合はブロック構成で補う:
  * tool_use を含むならまだ作業中。text だけの行は、同じ応答の tool_use の行がまだ続くかも
- * しれないので、書き込みが {@link PARTIAL_ASSISTANT_LINE_GRACE_MS} 止まるまでは作業中とみなす。
+ * しれないので、書き込みが {@link PARADIS_PARTIAL_ASSISTANT_LINE_GRACE_MS} 止まるまでは作業中とみなす。
  */
 function assistantTurnStatus(stopReason: string | undefined, content: unknown, mtime: number, now: number): ParadisRecoveredAgentStatus | undefined {
 	if (stopReason === 'end_turn') { return 'completed'; }
@@ -132,7 +133,7 @@ function assistantTurnStatus(stopReason: string | undefined, content: unknown, m
 	if (stopReason !== undefined) { return undefined; }
 	if (hasBlock(content, 'tool_use')) { return activeOrEnded(mtime, now); }
 	if (!hasBlock(content, 'text')) { return undefined; }
-	return now - mtime > PARTIAL_ASSISTANT_LINE_GRACE_MS ? 'completed' : 'running';
+	return now - mtime > PARADIS_PARTIAL_ASSISTANT_LINE_GRACE_MS ? 'completed' : 'running';
 }
 
 /**
@@ -361,7 +362,7 @@ export function paradisParseClaudeAdvisorsEntries(ownerId: string | undefined, e
 				if (id !== undefined && ID_PATTERN.test(id) && !advisors.has(id)) {
 					advisors.set(id, {
 						id, ...(model !== undefined ? { model } : {}), ...(ownerId !== undefined ? { ownerId } : {}),
-						status: now - at <= STALE_ACTIVITY_MS ? 'running' : 'interrupted', startedAt: at, updatedAt: at,
+						status: now - at <= PARADIS_STALE_ACTIVITY_MS ? 'running' : 'interrupted', startedAt: at, updatedAt: at,
 					});
 				}
 			} else if (block?.type === 'advisor_tool_result') {
