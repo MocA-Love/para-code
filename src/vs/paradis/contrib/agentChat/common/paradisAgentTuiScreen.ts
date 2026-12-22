@@ -362,11 +362,10 @@ export function paradisClaudeDraftHoldKind(screen: string): 'permission' | 'ques
  * Codex と分かっているとき以外は含める。`agent` が `'claude'` のときは、会話を開き直した直後の Claude Code の確認
  * （{@link paradisClaudeResumeScreenPrompt}）も含める（Codex の画面に同じ文言が出ても断らないよう、分からなければ見ない）。
  * 書きかけのために止めている確認（{@link paradisScreenShowsClaudeDraftHold}）と、「その他」に文を打っている質問も、Codex と
- * 分かっているとき以外は含める。フォルダを信頼するかの確認と、中身の分からない確認（{@link showsGenericConfirm}）も含める。
+ * 分かっているとき以外は含める。
  */
 export function paradisScreenShowsAgentPrompt(screen: string, agent?: ParadisAgentKind): boolean {
 	return paradisScreenShowsPermissionPrompt(screen) || paradisScreenShowsQuestionPrompt(screen)
-		|| paradisScreenShowsStartupOrGenericConfirm(screen, agent)
 		|| (agent !== 'codex' && (paradisScreenShowsClaudeDraftHold(screen) || CLAUDE_QUESTION_TYPING_FOOTER.test(compact(promptRegion(screen).join('\n')))))
 		|| (agent !== 'codex' && paradisScreenShowsClaudeYesNoPlanPrompt(screen))
 		|| (agent === 'claude' && paradisScreenShowsClaudeResumePrompt(screen));
@@ -419,6 +418,14 @@ const GENERIC_CONFIRM_FOOTER = /toconfirm\u00b7.{1,20}tocancel/;
  */
 function showsGenericConfirm(screen: string): boolean {
 	return GENERIC_CONFIRM_FOOTER.test(compact(screenLines(screen).slice(-2).join('')));
+}
+
+/**
+ * 文と Enter を送ってはいけない画面か（送る前の判定）。利用者の回答を待つ画面（{@link paradisScreenShowsAgentPrompt}）に、
+ * フォルダを信頼するかの確認と中身の分からない確認を足したもの。許可待ちが終わったかなど、送る以外の判定には使わない。
+ */
+export function paradisScreenHoldsMessage(screen: string, agent?: ParadisAgentKind): boolean {
+	return paradisScreenShowsAgentPrompt(screen, agent) || paradisScreenShowsStartupOrGenericConfirm(screen, agent);
 }
 
 /** フォルダを信頼するかの確認か、Codex と分かっているとき以外は中身の分からない確認（{@link showsGenericConfirm}）が出ているか。 */

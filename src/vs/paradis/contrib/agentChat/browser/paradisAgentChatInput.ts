@@ -24,7 +24,7 @@ import type { ParadisAgentStatus } from '../../agentBrowser/common/paradisAgentB
 import { ParadisAntigravitySendBlock, paradisAntigravitySendBlock } from '../common/paradisAgentChatActionSupport.js';
 import { IParadisAgentDescriptor, PARADIS_AGENT_DESCRIPTORS, ParadisAgentKind, paradisAgentDescriptor } from '../common/paradisAgentDescriptor.js';
 import { ParadisAgentChatSession } from './paradisAgentChatSession.js';
-import { paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsMarker, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisSendAgentInteractionKeys } from './paradisAgentTuiInput.js';
+import { paradisPermissionPromptParts, paradisPromptRegionShows, paradisScreenHoldsMessage, paradisScreenShowsClaudeDraftHold, paradisScreenShowsMarker, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisSendAgentInteractionKeys } from './paradisAgentTuiInput.js';
 import { paradisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan, paradisAntigravityQuestionScreenShows } from '../../mobileRelay/common/paradisAntigravityAnswerKeys.js';
 import type { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
@@ -159,7 +159,7 @@ export class ParadisAgentChatInput {
 			return paradisDraftHoldMessage();
 		}
 		// hook が届かない構成・中継が見落とした確認画面にも Enter を送らない。
-		if (paradisScreenShowsAgentPrompt(terminal.readScreen(), state.agent)) {
+		if (paradisScreenHoldsMessage(terminal.readScreen(), state.agent)) {
 			return localize('paradisAgentChat.errorPromptOnScreen', "ターミナルに確認の画面が出ています。ターミナルで答えてから送ってください");
 		}
 		if (text.includes('\n') && !terminal.bracketedPasteMode()) {
