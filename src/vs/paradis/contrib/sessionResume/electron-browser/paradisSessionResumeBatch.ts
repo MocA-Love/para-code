@@ -30,6 +30,8 @@ export const PARADIS_RESUME_BATCH_CONFIRM_COUNT = 11;
 export interface IParadisResumeBatchHost {
 	/** 会話を今の一覧で引き直す。もう無ければ undefined。 */
 	current(session: IParadisResumeSession): IParadisResumeSession | undefined;
+	/** このウィンドウで、もう開いているか。 */
+	isOpen(session: IParadisResumeSession): boolean;
 	/** 今あるスペース。 */
 	spaces(): readonly IParadisResumeSpaceWithUri[];
 	/** Codex の会話を開くホーム（始める前に聞いた答えで決める）。 */
@@ -38,7 +40,7 @@ export interface IParadisResumeBatchHost {
 	launch(request: IParadisResumeAgentInWorkspaceRequest): Promise<number>;
 	/** 1 件を始める直前に呼ぶ。 */
 	onStart(session: IParadisResumeSession, index: number): void;
-	/** 1 件が済むたびに呼ぶ。`error` が無ければ起動できた。 */
+	/** 1 件が済むたびに呼ぶ。`error` が無ければ起動できたか、もう開いていた。 */
 	onDone(session: IParadisResumeSession, error: unknown): void;
 	/** 利用者が止めたか。 */
 	stopped(): boolean;
@@ -47,6 +49,8 @@ export interface IParadisResumeBatchHost {
 export interface IParadisResumeBatchResult {
 	readonly launched: readonly { readonly session: IParadisResumeSession; readonly instanceId: number }[];
 	readonly failed: readonly { readonly session: IParadisResumeSession; readonly message: string }[];
+	/** 起動の直前に見ると、もう開いていたので起動しなかった会話。 */
+	readonly alreadyOpen: readonly IParadisResumeSession[];
 	/** 止めたので始めなかった会話。 */
 	readonly skipped: readonly IParadisResumeSession[];
 }
@@ -58,11 +62,18 @@ const launching = new Set<string>();
 export async function paradisRunResumeBatch(sessions: readonly IParadisResumeSession[], dangerouslyBypassPermissions: boolean, host: IParadisResumeBatchHost): Promise<IParadisResumeBatchResult> {
 	const launched: { session: IParadisResumeSession; instanceId: number }[] = [];
 	const failed: { session: IParadisResumeSession; message: string }[] = [];
+	const alreadyOpen: IParadisResumeSession[] = [];
 	for (let index = 0; index < sessions.length; index++) {
 		if (host.stopped()) {
-			return { launched, failed, skipped: sessions.slice(index) };
+			return { launched, failed, alreadyOpen, skipped: sessions.slice(index) };
 		}
 		const session = sessions[index];
+		// 選んでから順番が来るまでに、利用者やスマホが開いていることがある
+		if (host.isOpen(session)) {
+			alreadyOpen.push(session);
+			host.onDone(session, undefined);
+			continue;
+		}
 		host.onStart(session, index);
 		try {
 			launched.push({ session, instanceId: await launchOne(session, dangerouslyBypassPermissions, host) });
@@ -72,7 +83,7 @@ export async function paradisRunResumeBatch(sessions: readonly IParadisResumeSes
 			host.onDone(session, error);
 		}
 	}
-	return { launched, failed, skipped: [] };
+	return { launched, failed, alreadyOpen, skipped: [] };
 }
 
 async function launchOne(picked: IParadisResumeSession, dangerouslyBypassPermissions: boolean, host: IParadisResumeBatchHost): Promise<number> {

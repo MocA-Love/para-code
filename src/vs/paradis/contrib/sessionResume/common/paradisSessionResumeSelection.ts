@@ -23,6 +23,9 @@ export class ParadisSessionResumeSelection {
 	/** Shift での範囲選択の起点。 */
 	private anchor: string | undefined;
 
+	/** `canPick` が false の会話（もう開いているもの）は、どの選び方でも入らない。 */
+	constructor(private readonly canPick: (session: IParadisResumeSession) => boolean = () => true) { }
+
 	get size(): number {
 		return this.picked.size;
 	}
@@ -38,7 +41,9 @@ export class ParadisSessionResumeSelection {
 	set(session: IParadisResumeSession, on: boolean): void {
 		const key = paradisResumeSelectionKey(session);
 		if (on) {
-			this.picked.set(key, session);
+			if (this.canPick(session)) {
+				this.picked.set(key, session);
+			}
 		} else {
 			this.picked.delete(key);
 		}
@@ -63,10 +68,23 @@ export class ParadisSessionResumeSelection {
 		}
 		const from = start === -1 ? end : start;
 		for (const session of visible.slice(Math.min(from, end), Math.max(from, end) + 1)) {
-			this.picked.set(paradisResumeSelectionKey(session), session);
+			if (this.canPick(session)) {
+				this.picked.set(paradisResumeSelectionKey(session), session);
+			}
 		}
 		// 続けて Shift で選び直せるように、起点は動かさない
 		this.anchor ??= paradisResumeSelectionKey(to);
+	}
+
+	/** 選べなくなった会話（選んでいる間に開いたもの）を外す。外したら true。 */
+	dropUnpickable(): boolean {
+		const before = this.picked.size;
+		for (const [key, session] of [...this.picked]) {
+			if (!this.canPick(session)) {
+				this.picked.delete(key);
+			}
+		}
+		return this.picked.size !== before;
 	}
 
 	clear(): void {
@@ -75,7 +93,7 @@ export class ParadisSessionResumeSelection {
 
 	/**
 	 * 取り直した一覧に合わせる。一覧にある会話は今の内容に置き換え、無い会話は `keepMissing` が false のときだけ外す
-	 * （アーカイブ済みを一覧から外しただけの会話や、答えなかったマシンの会話は、消えたとは限らないので残す）。
+	 * （アーカイブの表示を消して一覧から外れただけの会話や、答えなかったマシンの会話は、消えたとは限らないので残す）。
 	 */
 	update(sessions: readonly IParadisResumeSession[], keepMissing: (session: IParadisResumeSession) => boolean): void {
 		if (this.picked.size === 0) {

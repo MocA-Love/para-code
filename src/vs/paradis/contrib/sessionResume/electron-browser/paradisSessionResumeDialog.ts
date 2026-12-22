@@ -64,6 +64,7 @@ import { paradisLastResumeList, paradisRememberResumeList } from './paradisSessi
 import { paradisCollectResumeSpaces, paradisLaunchResumeSession, paradisResumeSpaceMissingMessage } from './paradisSessionResumeLaunch.js';
 import { paradisResumeSessionGoneMessage } from './paradisSessionResumeBatch.js';
 import { ParadisSessionResumeMultiSelect } from './paradisSessionResumeMultiSelect.js';
+import { ParadisSessionResumeOpenSessions } from './paradisSessionResumeOpenSessions.js';
 import { ParadisSessionResumeRefreshController } from './paradisSessionResumeRefreshController.js';
 import { ParadisSessionResumeRowMenu } from './paradisSessionResumeRowMenu.js';
 import { paradisSearchResumeSessions } from './paradisSessionResumeSearch.js';
@@ -138,6 +139,8 @@ export class ParadisSessionResumeDialog extends Disposable {
 	private listOptions: IParadisResumeListOptions;
 	private readonly indexController: ParadisSessionIndexController;
 	private readonly rowMenu: ParadisSessionResumeRowMenu;
+	/** 今の一覧が、アーカイブ済みも含めて取ったものか。 */
+	private listedArchived = false;
 	/** 複数選んでまとめて再開する部分。 */
 	private readonly multiSelect: ParadisSessionResumeMultiSelect;
 	private railSpaceTree!: HTMLElement;
@@ -209,6 +212,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.rowMenu = instantiationService.createInstance(ParadisSessionResumeRowMenu, this.client, (message: string, severity: 'info' | 'error') => this.showInlineMessage(message, severity));
 		this.multiSelect = this._register(instantiationService.createInstance(ParadisSessionResumeMultiSelect, {
 			client: this.client,
+			openSessions: this._register(instantiationService.createInstance(ParadisSessionResumeOpenSessions)),
 			spaces: () => this.spaces,
 			listed: () => this.sessionsOf(this.rowElements),
 			visible: () => this.sessionsOf(this.visibleRows()),
@@ -220,7 +224,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 				}
 			},
 			freshen: () => this.freshen(),
-			current: (session: IParadisResumeSession) => this.currentSession(session),
+			current: (session: IParadisResumeSession) => this.currentSession(session) ?? (this.isHiddenArchive(session) ? session : undefined),
 			busy: () => this.resumingCatalogIds.size > 0,
 			showMessage: (message: string, severity: 'info' | 'error') => this.showInlineMessage(message, severity),
 			close: () => this.close(),
@@ -740,6 +744,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 			}
 			// 全文索引がオンなら、会話ログの増減に合わせて索引も更新しておく（バックグラウンド）。
 			this.indexController.requestUpdate();
+			this.listedArchived = includeArchived;
 			this.applySessions(sessions);
 		} catch (error) {
 			if (!this._store.isDisposed) {
@@ -776,8 +781,8 @@ export class ParadisSessionResumeDialog extends Disposable {
 		this.listedAt = Date.now();
 		const changed = JSON.stringify(sessions) !== JSON.stringify(this.sessions);
 		this.sessions = sessions;
-		// アーカイブ済みを一覧から外しただけの会話と、答えなかったマシンの会話は、選択から外さない
-		this.multiSelect.update(sessions, session => session.archived || this.client.mayStillExist(session.catalogId));
+		// アーカイブの表示を消して外れただけの会話と、答えなかったマシンの会話は、選択から外さない
+		this.multiSelect.update(sessions, session => this.isHiddenArchive(session) || this.client.mayStillExist(session.catalogId));
 		const previous = this.selected;
 		const wanted = this.pendingSelection ?? previous;
 		this.selected = sessions.find(session => session.catalogId === wanted?.catalogId)
@@ -1553,6 +1558,11 @@ export class ParadisSessionResumeDialog extends Disposable {
 	private currentSession(session: IParadisResumeSession): IParadisResumeSession | undefined {
 		// 答えなかったマシン（切れている SSH 先など）の会話と、上限の件数から押し出された会話は、一覧に無くても消えたとは限らない
 		return this.sessions.find(candidate => candidate.catalogId === session.catalogId) ?? (this.client.mayStillExist(session.catalogId) ? session : undefined);
+	}
+
+	/** アーカイブ済みを含めずに取った一覧なので出ていないだけの会話か（消えたとは限らない）。 */
+	private isHiddenArchive(session: IParadisResumeSession): boolean {
+		return session.archived && !this.listedArchived;
 	}
 
 	private async resume(picked: IParadisResumeSession, options: IParadisSessionResumeEditorOptions): Promise<void> {

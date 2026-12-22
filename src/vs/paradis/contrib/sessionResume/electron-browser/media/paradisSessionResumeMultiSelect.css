@@ -18,12 +18,16 @@
 .monaco-workbench .paradis-session-resume .row-pick > .row-pick-box { border: 1px solid var(--vscode-paradis-textMuted); border-radius: var(--vscode-cornerRadius-small); color: transparent; font-size: 12px; }
 .monaco-workbench .paradis-session-resume .paradis-session-resume-row.picked .row-pick > .row-pick-box { border-color: var(--vscode-paradis-primary); background: var(--vscode-paradis-primary); color: var(--vscode-paradis-primaryForeground); }
 .monaco-workbench .paradis-session-resume .row-pick > .row-pick-spinner { color: var(--vscode-paradis-textMuted); }
-.paradis-session-resume .paradis-session-resume-row:hover .row-pick > .row-pick-box,
+.paradis-session-resume .paradis-session-resume-row:not(.already-open):hover .row-pick > .row-pick-box,
 .paradis-session-resume .paradis-session-resume-row.picked .row-pick > .row-pick-box,
 .paradis-session-resume .paradis-session-resume-row.launching .row-pick > .row-pick-spinner { visibility: visible; }
-.paradis-session-resume .paradis-session-resume-row:hover .row-pick > .agent-badge,
+.paradis-session-resume .paradis-session-resume-row:not(.already-open):hover .row-pick > .agent-badge,
 .paradis-session-resume .paradis-session-resume-row.picked .row-pick > .agent-badge,
 .paradis-session-resume .paradis-session-resume-row.launching .row-pick > :not(.row-pick-spinner) { visibility: hidden; }
+
+/* A session that is already open in a terminal of this window cannot be picked. */
+.paradis-session-resume .row-meta .batch-open { display: none; }
+.paradis-session-resume .paradis-session-resume-row.already-open .row-meta > .batch-open { display: block; flex: none; color: var(--vscode-paradis-textMuted); }
 
 /* Why a session could not be resumed takes the place of its space and folder. */
 .paradis-session-resume .row-meta .batch-error { display: none; }

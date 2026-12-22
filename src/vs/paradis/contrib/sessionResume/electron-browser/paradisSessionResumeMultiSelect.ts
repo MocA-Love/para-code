@@ -39,6 +39,7 @@ import { IParadisResumeSession, paradisResumeCanBypassPermissions } from '../com
 import { ParadisSessionResumeSelection, paradisResumeSelectionKey } from '../common/paradisSessionResumeSelection.js';
 import { IParadisResumeBatchResult, PARADIS_RESUME_BATCH_CONFIRM_COUNT, paradisPlaceResumeTabAfter, paradisResumeBatchSingleOtherSpace, paradisRevealResumeBatch, paradisRunResumeBatch } from './paradisSessionResumeBatch.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from './paradisSessionResumeClient.js';
+import { ParadisSessionResumeOpenSessions } from './paradisSessionResumeOpenSessions.js';
 import { ParadisResumeCodexAccount, paradisAskResumeCodexAccount, paradisResolveResumeCodexHome } from './paradisSessionResumeLaunch.js';
 
 const $ = dom.$;
@@ -46,6 +47,8 @@ const $ = dom.$;
 /** セッション履歴のダイアログから借りるもの。 */
 export interface IParadisSessionResumeMultiSelectHost {
 	readonly client: ParadisSessionResumeClient;
+	/** もう開いている会話。まとめて再開の対象にしない（1 件の再開は今までどおり）。 */
+	readonly openSessions: Pick<ParadisSessionResumeOpenSessions, 'isOpen' | 'refresh' | 'onDidChange'>;
 	spaces(): readonly IParadisResumeSpaceWithUri[];
 	/** 一覧に描いている会話（上から順。閉じたグループの中も含む）。 */
 	listed(): readonly IParadisResumeSession[];
@@ -75,7 +78,7 @@ interface IRun {
 
 export class ParadisSessionResumeMultiSelect extends Disposable {
 
-	private readonly selection = new ParadisSessionResumeSelection();
+	private readonly selection = new ParadisSessionResumeSelection(session => !this.host.openSessions.isOpen(session));
 	/** 再開できなかった会話と、その理由。 */
 	private readonly failures = new Map<string, string>();
 	private outcome: string | undefined;
@@ -83,7 +86,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 	/** 利用者が最後に押して選んだ行。最初の ⌘ クリックで、この行も一緒に選ぶ（開いた直後に自動で選ばれた行は入れない）。 */
 	private clicked: IParadisResumeSession | undefined;
 
-	private readonly rows: { readonly session: IParadisResumeSession; readonly row: HTMLElement; readonly slot: HTMLElement; readonly error: HTMLElement }[] = [];
+	private readonly rows: { readonly session: IParadisResumeSession; readonly row: HTMLElement; readonly slot: HTMLElement; readonly open: HTMLElement; readonly error: HTMLElement }[] = [];
 	private readonly groups: { readonly sessions: readonly IParadisResumeSession[]; readonly count: HTMLElement }[] = [];
 	private readonly rowDisposables = this._register(new DisposableStore());
 	private strip: HTMLElement | undefined;
@@ -103,6 +106,13 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		@INotificationService private readonly notificationService: INotificationService,
 	) {
 		super();
+		this._register(this.host.openSessions.onDidChange(() => {
+			// 起動している間は、選んだ会話を減らさない（順番が来たときに確かめて、結果に数える）
+			if (!this.run) {
+				this.selection.dropUnpickable();
+			}
+			this.sync();
+		}));
 	}
 
 	/** まとめて再開しているところか。その間、1 件の再開は始めない。 */
@@ -139,6 +149,10 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		box.setAttribute('aria-hidden', 'true');
 		dom.append(slot, $(`span.row-pick-spinner.codicon-modifier-spin${ThemeIcon.asCSSSelector(Codicon.loading)}`)).setAttribute('aria-hidden', 'true');
 		this.rowDisposables.add(dom.addDisposableListener(slot, dom.EventType.CLICK, event => {
+			if (this.host.openSessions.isOpen(session)) {
+				// 選べない会話では、行のほかの場所と同じく右の欄に出すだけ
+				return;
+			}
 			// 行の選択（右の会話の切り替え）は起こさない
 			dom.EventHelper.stop(event, true);
 			if (event.shiftKey) {
@@ -148,8 +162,9 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			}
 		}));
 		const error = $('span.batch-error');
-		meta.prepend(error);
-		this.rows.push({ session, row, slot, error });
+		const open = $('span.batch-open');
+		meta.prepend(error, open);
+		this.rows.push({ session, row, slot, open, error });
 	}
 
 	/** 取り直した一覧に合わせる。`keepMissing` は {@link ParadisSessionResumeSelection.update} のもの。 */
@@ -260,7 +275,10 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 
 	/** 選択と進み具合を、行・グループ・帯・ボタンに写す。 */
 	sync(): void {
-		for (const { session, row, error } of this.rows) {
+		for (const { session, row, open, error } of this.rows) {
+			const isOpen = this.host.openSessions.isOpen(session);
+			row.classList.toggle('already-open', isOpen);
+			open.textContent = isOpen ? localize('paradis.sessionResume.alreadyOpen', "開いています") : '';
 			const picked = this.selection.has(session);
 			const key = paradisResumeSelectionKey(session);
 			const reason = this.failures.get(key);
@@ -417,6 +435,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 				return;
 			}
 			await this.host.freshen();
+			this.host.openSessions.refresh();
 			const others = sessions.map(session => this.host.current(session)).filter(session => session?.agent === 'codex' && session.otherCodexAccount === true) as IParadisResumeSession[];
 			let account: ParadisResumeCodexAccount = 'previous';
 			if (others.length > 0 && !this.isStopped(run)) {
@@ -429,6 +448,10 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			let previousInstanceId: number | undefined;
 			result = await paradisRunResumeBatch(sessions, dangerouslyBypassPermissions, {
 				current: session => this.host.current(session),
+				isOpen: session => {
+					this.host.openSessions.refresh();
+					return this.host.openSessions.isOpen(session);
+				},
 				spaces: () => this.host.spaces(),
 				codexHome: session => paradisResolveResumeCodexHome(this.host.client, session, account),
 				launch: async request => {
@@ -460,6 +483,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			this.notificationService.error(error);
 		} finally {
 			this.run = undefined;
+			this.selection.dropUnpickable();
 			for (const { session, message } of result?.failed ?? []) {
 				this.failures.set(paradisResumeSelectionKey(session), message);
 			}
@@ -516,13 +540,13 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 			}
 			return;
 		}
-		if (result.failed.length > 0 || result.skipped.length > 0) {
+		if (result.failed.length > 0 || result.skipped.length > 0 || result.launched.length === 0) {
 			const message = this.outcomeMessage(result, sessions.length);
 			if (this.selection.size > 0) {
 				this.outcome = message;
 				this.sync();
 			} else {
-				this.host.showMessage(message, 'error');
+				this.host.showMessage(message, result.failed.length > 0 ? 'error' : 'info');
 			}
 			return;
 		}
@@ -530,14 +554,22 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		const other = move ? paradisResumeBatchSingleOtherSpace(sessions, origin) : undefined;
 		const destination = other ?? origin;
 		const elsewhere = result.launched.map(({ session }) => session).filter(session => session.spaceStateKey !== destination);
-		if (elsewhere.length > 0) {
-			this.notificationService.info(localize('paradis.sessionResume.resumedElsewhere', "ほかのスペースで {0} 件を再開しました（{1}）。", elsewhere.length, this.breakdown(elsewhere)));
+		const notes = [
+			...(elsewhere.length > 0 ? [localize('paradis.sessionResume.resumedElsewhere', "ほかのスペースで {0} 件を再開しました（{1}）。", elsewhere.length, this.breakdown(elsewhere))] : []),
+			...this.alreadyOpenMessage(result),
+		];
+		if (notes.length > 0) {
+			this.notificationService.info(notes.join(' '));
 		}
 		try {
 			await paradisRevealResumeBatch({ workspaceSwitchService: this.workspaceSwitchService, terminalService: this.terminalService }, result.launched, destination, other !== undefined);
 		} catch (error) {
 			this.notificationService.error(error);
 		}
+	}
+
+	private alreadyOpenMessage({ alreadyOpen }: IParadisResumeBatchResult): string[] {
+		return alreadyOpen.length === 0 ? [] : [localize('paradis.sessionResume.batchAlreadyOpen', "もう開いていたので起動しなかった {0} 件: {1}", alreadyOpen.length, alreadyOpen.map(session => session.title).join(localize('paradis.sessionResume.breakdownSeparator', "、")))];
 	}
 
 	private outcomeMessage(result: IParadisResumeBatchResult, total: number): string {
@@ -547,6 +579,7 @@ export class ParadisSessionResumeMultiSelect extends Disposable {
 		} else if (result.failed.length > 1) {
 			parts.push(localize('paradis.sessionResume.batchFailedMany', "再開できなかった {0} 件: {1}", result.failed.length, result.failed.map(({ session }) => session.title).join(localize('paradis.sessionResume.breakdownSeparator', "、"))));
 		}
+		parts.push(...this.alreadyOpenMessage(result));
 		if (result.skipped.length > 0) {
 			parts.push(localize('paradis.sessionResume.batchSkipped', "残りの {0} 件は止めました。", result.skipped.length));
 		}

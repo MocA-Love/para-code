@@ -36,6 +36,7 @@ suite('paradisRunResumeBatch', () => {
 	});
 	const host = (launch: IParadisResumeBatchHost['launch'], change: Partial<IParadisResumeBatchHost> = {}): IParadisResumeBatchHost => ({
 		current: candidate => candidate,
+		isOpen: () => false,
 		spaces: () => ['here', 'there', 'far'].map(id => ({ stateKey: id, name: id, uri: URI.file(`/${id}`), current: id === 'here' })),
 		codexHome: async () => undefined,
 		launch,

@@ -156,7 +156,7 @@ function isSuspendedExitCode(exitCode: number | undefined): boolean {
 }
 
 /** `since` より後に終わったコマンドがあるか。止めただけ（Ctrl+Z）のものが混じっていれば `suspended`。 */
-function finishedSince(evidence: IParadisTerminalCommandEvidence, since: number): 'none' | 'finished' | 'suspended' {
+export function paradisFinishedCommandsSince(evidence: IParadisTerminalCommandEvidence, since: number): 'none' | 'finished' | 'suspended' {
 	const later = evidence.finished.filter(command => command.at > since);
 	return later.length === 0 ? 'none' : later.some(command => isSuspendedExitCode(command.exitCode)) ? 'suspended' : 'finished';
 }
@@ -175,7 +175,7 @@ function finishedSince(evidence: IParadisTerminalCommandEvidence, since: number)
 export function paradisAntigravityConversationLeftPane(session: IParadisAntigravityPaneSession, evidence: IParadisTerminalCommandEvidence | undefined): boolean {
 	// 引き継いだ控えの `lastHookAt` は実際より古いことがあるので、読み戻した時刻があればそちら（新しい方）から見る
 	const since = session.restoredAt !== undefined ? Math.max(session.restoredAt, session.lastHookAt ?? 0) : session.lastHookAt;
-	if (evidence === undefined || since === undefined || finishedSince(evidence, since) !== 'finished') {
+	if (evidence === undefined || since === undefined || paradisFinishedCommandsSince(evidence, since) !== 'finished') {
 		return false;
 	}
 	if (evidence.executing === undefined || !paradisIsInteractiveAntigravityCommand(evidence.executing)) {
@@ -200,7 +200,7 @@ export function paradisAntigravityPaneHoldsConversation(session: IParadisAntigra
 	if (evidence.executing !== undefined && paradisAntigravityResumedConversationId(evidence.executing) === session.sessionId) {
 		return true;
 	}
-	return session.lastHookAt !== undefined && finishedSince(evidence, session.lastHookAt) === 'none';
+	return session.lastHookAt !== undefined && paradisFinishedCommandsSince(evidence, session.lastHookAt) === 'none';
 }
 
 /** {@link paradisLiveSessionTerminalKeys} が見る、今のターミナルの様子。 */

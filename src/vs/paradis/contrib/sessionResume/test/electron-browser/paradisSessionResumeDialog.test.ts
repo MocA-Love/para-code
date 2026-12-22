@@ -33,6 +33,7 @@ import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisP
 import { paradisResumeAgentInWorkspace } from '../../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisSessionResumeDialogOptions, ParadisSessionResumeDialog, paradisOpenSessionResumeDialog } from '../../electron-browser/paradisSessionResumeDialog.js';
 import { ParadisSessionResumeMultiSelect } from '../../electron-browser/paradisSessionResumeMultiSelect.js';
+import { ParadisSessionResumeOpenSessions } from '../../electron-browser/paradisSessionResumeOpenSessions.js';
 import { ParadisSessionResumeRowMenu } from '../../electron-browser/paradisSessionResumeRowMenu.js';
 import { ParadisSessionIndexController } from '../../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisSessionIndexSearchResult } from '../../../agentActivity/common/paradisSessionIndex.js';
@@ -987,6 +988,75 @@ suite('ParadisSessionResumeDialog multiple resume', () => {
 		]);
 	});
 
+	test('leaves out the sessions that are already open, also when they open while the others are being launched', async () => {
+		const fixture = await open();
+		const modifier = isMacintosh ? { metaKey: true } : { ctrlKey: true };
+		const click = (id: string, init: MouseEventInit) => fixture.row(id).dispatchEvent(new MouseEvent('click', { bubbles: true, ...init }));
+		try {
+			fixture.check('b');
+			fixture.openIds.add('b');
+			fixture.fireOpenChange();
+			const openedAfterPicking = fixture.picked();
+			fixture.check('b');
+			click('b', modifier);
+			const direct = fixture.picked();
+			click('a', {});
+			click('c', { shiftKey: true });
+			const range = fixture.picked();
+			fixture.key('c', { keyCode: 65, ...modifier });
+			const all = fixture.picked();
+			const label = ['a', 'b'].map(id => fixture.row(id).querySelector('.batch-open')?.textContent);
+			fixture.launch.before = async id => { if (id === 'a') { fixture.openIds.add('c'); } };
+			fixture.press('primary');
+			await fixture.settle();
+			assert.deepStrictEqual({ openedAfterPicking, direct, range, all, label, resumed: fixture.resumed.map(request => request.sessionId), messages: fixture.notifications.messages, open: fixture.isOpen() }, {
+				openedAfterPicking: [], direct: [], range: ['a', 'c'], all: ['a', 'c'], label: ['', '開いています'], resumed: ['a'], messages: ['もう開いていたので起動しなかった 1 件: Title c'], open: false,
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('still resumes a session that is already open one at a time', async () => {
+		const fixture = await open();
+		try {
+			fixture.openIds.add('a');
+			fixture.fireOpenChange();
+			fixture.key('a', { keyCode: 13 });
+			await fixture.settle();
+			assert.deepStrictEqual(fixture.resumed.map(request => request.sessionId), ['a']);
+		} finally { fixture.close(); }
+	});
+
+	test('resumes a picked archived session after the archived ones are hidden, and drops it when it is really gone', async () => {
+		const run = async (gone: boolean) => {
+			const fixture = await open(session => session.id === 'b' ? { ...session, archived: true } : session);
+			const archivedInput = fixture.query('.paradis-session-resume-check input, .paradis-session-resume-check [role=checkbox]')!;
+			try {
+				let present = true;
+				const list = fixture.client.listResult;
+				fixture.client.listResult = async () => (await list()).filter(session => session.id !== 'b' || (present && archivedInput.getAttribute('aria-checked') === 'true'));
+				archivedInput.click();
+				await fixture.settle();
+				fixture.check('b', 'c');
+				if (gone) {
+					present = false;
+					fixture.fire('scope');
+					await timeout(AUTOMATIC_REFRESH_WAIT_MS);
+				} else {
+					archivedInput.click();
+				}
+				await fixture.settle();
+				const strip = fixture.query('.picked-count')?.textContent;
+				fixture.press('primary');
+				await fixture.settle();
+				return { strip, resumed: fixture.resumed.map(request => request.sessionId).sort(), errors: fixture.notifications.errors };
+			} finally { fixture.close(); }
+		};
+		assert.deepStrictEqual({ hidden: await run(false), gone: await run(true) }, {
+			hidden: { strip: '2 件を選択', resumed: ['b', 'c'], errors: 0 },
+			gone: { strip: '1 件を選択', resumed: ['c'], errors: 0 },
+		});
+	});
+
 	test('goes on after a failure and keeps only the failed session picked with its reason', async () => {
 		const fixture = await open();
 		try {
@@ -1130,6 +1200,9 @@ interface IDialogStubs {
 	readonly launch: { before: (sessionId: string) => Promise<void> };
 	/** スペースの切り替えと、前に出したターミナル。 */
 	readonly moves: string[];
+	/** もう開いている会話の ID と、変わったことの知らせ。 */
+	readonly openIds: Set<string>;
+	fireOpenChange(): void;
 	/** `paradisOpenSessionResumeDialog` 経由も含め、実際に作られたダイアログ。 */
 	readonly dialogs: ParadisSessionResumeDialog[];
 	createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog;
@@ -1148,6 +1221,9 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 	const confirms: IDialogStubs['confirms'] = { answer: true, messages: [] };
 	const launch: IDialogStubs['launch'] = { before: async () => { } };
 	const moves: string[] = [];
+	const openChanged = new Emitter<void>();
+	const openIds = new Set<string>();
+	const openSessions = { onDidChange: openChanged.event, refresh: () => { }, isOpen: (session: { id: string }) => openIds.has(session.id), dispose: () => openChanged.dispose() };
 	const workspace: IDialogStubs['workspace'] = { activeStateKey: undefined, repositories: [] };
 	const markdownRendererService: IMarkdownRendererService = {
 		_serviceBrand: undefined,
@@ -1174,8 +1250,9 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 		createInstance: (ctor: unknown, options?: IParadisSessionResumeDialogOptions) => ctor === ParadisSessionResumeDialog ? createDialog(options)
 			: ctor === ParadisSessionIndexController ? indexController
 				: ctor === ParadisSessionResumeRowMenu ? rowMenu
-					: ctor === ParadisSessionResumeMultiSelect ? createMultiSelect(options as unknown as ConstructorParameters<typeof ParadisSessionResumeMultiSelect>[0])
-						: client,
+					: ctor === ParadisSessionResumeOpenSessions ? openSessions
+						: ctor === ParadisSessionResumeMultiSelect ? createMultiSelect(options as unknown as ConstructorParameters<typeof ParadisSessionResumeMultiSelect>[0])
+							: client,
 		invokeFunction: async (_run: unknown, request: { sessionId: string; codexHome?: string; stateKey: string }) => {
 			await launch.before(request.sessionId);
 			resumed.push(request);
@@ -1242,6 +1319,8 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 		confirms,
 		launch,
 		moves,
+		openIds,
+		fireOpenChange: () => openChanged.fire(),
 		dialogs,
 		createDialog,
 		fire(event: WorkspaceEvent): void {
