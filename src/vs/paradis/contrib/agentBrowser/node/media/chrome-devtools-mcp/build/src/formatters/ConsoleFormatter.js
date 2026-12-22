@@ -6,6 +6,8 @@
 import { createStackTraceForConsoleMessage, SymbolizedError, } from '../devtools/DevtoolsUtils.js';
 import { UncaughtError } from '../PageCollector.js';
 import * as DevTools from '../third_party/index.js';
+// PARA-PATCH (Para Code): see from below.
+import { paraCodeReleasedArgument } from '../../../paradis/paradisConsoleArguments.js';
 export class ConsoleFormatter {
     #id;
     #type;
@@ -64,6 +66,11 @@ export class ConsoleFormatter {
         }
         else if (options.fetchDetailedData) {
             resolvedArgs = await Promise.all(msg.args().map(async (arg, i) => {
+                // PARA-PATCH (Para Code): say that an old message no longer has its argument values, instead of an error.
+                const paraCodeReleased = paraCodeReleasedArgument(arg);
+                if (paraCodeReleased !== undefined) {
+                    return paraCodeReleased;
+                }
                 try {
                     const remoteObject = arg.remoteObject();
                     if (remoteObject.type === 'object' &&
@@ -78,7 +85,7 @@ export class ConsoleFormatter {
                     return await arg.jsonValue();
                 }
                 catch {
-                    return `<error: Argument ${i} is no longer available>`;
+                    return paraCodeReleasedArgument(arg) ?? `<error: Argument ${i} is no longer available>`;
                 }
             }));
         }
