@@ -130,6 +130,8 @@ export class ParadisRexPaneStream extends Disposable {
 	private received = 0;
 	private lastOutputAt = 0;
 	private outputCount = 0;
+	/** 寸法が変わった回数（読んだ画面が今の寸法のものかを見る）。 */
+	private resizeCount = 0;
 	private phase: 'connecting' | 'aligning' | 'live' | 'ended' = 'connecting';
 	private held: string[] = [];
 	private heldChars = 0;
@@ -546,6 +548,7 @@ export class ParadisRexPaneStream extends Disposable {
 		}
 		this.cols = cols;
 		this.rows = rows;
+		this.resizeCount++;
 		const mirror = this.mirror;
 		if (this.phase !== 'live' || mirror === undefined) {
 			return; // 取り直しで新しい寸法のミラーを作る
@@ -626,10 +629,12 @@ export class ParadisRexPaneStream extends Disposable {
 		await this.waitSnapshotEnd();
 		let clean = false;
 		let content = '';
+		let resizeCountAtRead = this.resizeCount;
 		for (let attempt = 1; attempt <= ALIGN_ATTEMPTS && !this.ended; attempt++) {
 			await this.waitQuiet();
 			const countAtRequest = this.outputCount;
 			const heldAtRequest = this.held.length;
+			resizeCountAtRead = this.resizeCount;
 			content = await this.readFormat();
 			await delay(ALIGN_GRACE_MS);
 			if (this.outputCount === countAtRequest) {
@@ -676,6 +681,12 @@ export class ParadisRexPaneStream extends Disposable {
 			this.dirty = false;
 		} else {
 			this.scheduleDirtyResync();
+		}
+		if (this.resizeCount !== resizeCountAtRead) {
+			// 画面を読んだ後、ミラーを作る間に寸法が変わった（履歴の長いペインを開いた直後に、スマホの大きさに合わせたとき）。
+			// 出力が続くペインでも前の寸法のまま残さないよう、すぐ取り直す
+			clearTimeout(this.resizeTimer);
+			this.resizeTimer = setTimeout(() => void this.realign(), RESIZE_SNAPSHOT_DELAY_MS);
 		}
 		for (const subscriber of this.subscribers.values()) {
 			void this.sendSnapshot(subscriber, !subscriber.ready);
