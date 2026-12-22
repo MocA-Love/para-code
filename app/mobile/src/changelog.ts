@@ -49,6 +49,10 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				body: '今までは何も出ないまま、小さい文字で表示していました。Mac の返事が無いときは、もう一度頼み直します。',
 				tone: 'green',
 			},
+			{
+				icon: 'return-down-back-outline',
+				title: '電波が切れたまま閉じていたアプリを開き直したときも、Rex のターミナルがスマホの大きさに戻るようにしました',
+			},
 		],
 	},
 	{

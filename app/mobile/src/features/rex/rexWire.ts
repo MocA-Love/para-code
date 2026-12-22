@@ -4,7 +4,7 @@ import { AppState as RNAppState } from 'react-native';
 import { PARADIS_REX_DATA_ENCODING, PARADIS_REX_MAX_UNACKED_CHARS, paradisParseRexPaneKey, paradisParseRexServerMessage } from '@para/protocol';
 import { onRexMessage, pcHasCapabilityFor, sendRexMessage, useAppStore } from '../../appState.js';
 import { PcCapability, pcHasCapability } from '../../pcCompat.js';
-import { REX_FIT_REPLY_TIMEOUT_MS, REX_FIT_RESENDS, REX_FIT_SEND_DELAY_MS, rexFitYieldOf } from './rexFit.js';
+import { REX_FIT_REPLY_TIMEOUT_MS, REX_FIT_RESENDS, REX_FIT_SEND_DELAY_MS, rexFitTakesOver, rexFitYieldOf } from './rexFit.js';
 import { receiveRexFit, receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexFitter, setRexRefresher, setRexTransport, useRexStore } from './rexStore.js';
 import { rexPaneKey, type RexPaneRef } from './rexStream.js';
 import { rexClosedFrame, rexInputBodies, rexStateFromList } from './rexWireMap.js';
@@ -49,6 +49,8 @@ interface FitWant {
 	cols: number;
 	rows: number;
 	timer?: ReturnType<typeof setTimeout>;
+	/** アプリが裏から前面に戻ってから、まだ PC の返事が無い。切れていたら、つながって開き直したときに取り直す。 */
+	returned?: boolean;
 	/** PC の返事を待っている。 */
 	replyTimer?: ReturnType<typeof setTimeout>;
 }
@@ -111,7 +113,7 @@ function receiveData(pcId: string, message: { terminalKey: string; data?: unknow
 }
 
 /** 合わせたい寸法を PC へ送る（開いていて、PC が対応しているときだけ。譲った後は `takeover` のときだけ）。 */
-function sendFit(key: string, takeover: boolean, resends = REX_FIT_RESENDS): void {
+function sendFit(key: string, chosen: boolean, resends = REX_FIT_RESENDS): void {
 	const want = fitWants.get(key);
 	if (want === undefined) {
 		return;
@@ -122,8 +124,9 @@ function sendFit(key: string, takeover: boolean, resends = REX_FIT_RESENDS): voi
 	if (entry === undefined || !pcHasCapabilityFor(want.ref.pcId, REX_FIT_CAPABILITY)) {
 		return;
 	}
-	const yielded = rexFitYieldOf(useRexStore.getState().fits[rexPaneKey(want.ref)]) !== undefined;
-	if (yielded && !takeover) {
+	const status = useRexStore.getState().fits[rexPaneKey(want.ref)];
+	const takeover = rexFitTakesOver({ chosen, returned: want.returned === true, status });
+	if (rexFitYieldOf(status) !== undefined && !takeover) {
 		return;
 	}
 	clearTimeout(want.replyTimer);
@@ -138,7 +141,7 @@ function sendFit(key: string, takeover: boolean, resends = REX_FIT_RESENDS): voi
 			return;
 		}
 		if (resends > 0) {
-			sendFit(key, takeover, resends - 1);
+			sendFit(key, chosen, resends - 1);
 		} else {
 			receiveRexFit(want.ref, { holder: 'none', reason: 'failed' });
 		}
@@ -245,7 +248,11 @@ function receive(pcId: string, raw: unknown): void {
 				return;
 			}
 			const ref: RexPaneRef = { pcId, hostId: key.hostId, paneId: message.pane };
-			clearTimeout(fitWants.get(openKey(pcId, message.pane))?.replyTimer);
+			const want = fitWants.get(openKey(pcId, message.pane));
+			if (want !== undefined) {
+				clearTimeout(want.replyTimer);
+				want.returned = false;
+			}
 			const wasYielded = rexFitYieldOf(useRexStore.getState().fits[rexPaneKey(ref)]) !== undefined;
 			receiveRexFit(ref, {
 				holder: message.holder,
@@ -358,8 +365,18 @@ export function startRexWire(): void {
 	setRexRefresher(refreshWatch);
 	setRexFitter(requestFit);
 	// 裏にいた間、PC は合わせたペインを元の大きさへ戻している。前面に戻ったら頼み直す
+	// （裏へ行った知らせが PC に届かないまま切れていると、PC にはつなぎ直しに見えて、Mac から取り直さない。戻ったことを添える）
+	let wasInBackground = false;
 	RNAppState.addEventListener('change', next => {
-		if (next === 'active') {
+		if (next === 'background') {
+			wasInBackground = true;
+		} else if (next === 'active') {
+			if (wasInBackground) {
+				for (const want of fitWants.values()) {
+					want.returned = true;
+				}
+			}
+			wasInBackground = false;
 			resendFits();
 		}
 	});
