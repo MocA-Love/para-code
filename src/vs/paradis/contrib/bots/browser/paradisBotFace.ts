@@ -35,6 +35,31 @@ function svg(tag: string, attributes: Record<string, string>, parent?: Element):
 	return element;
 }
 
+/** 体の形の外接の枠（{@link PARADIS_BOT_FACE_BODIES} の線の太さを除いた範囲）。伸び縮みと傾きの中心、跳ねる高さに使う。 */
+const PARADIS_BOT_FACE_BOXES: Record<ParadisBotFaceShape, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> = {
+	circle: { x: 8, y: 10, width: 84, height: 84 },
+	squircle: { x: 9, y: 11, width: 82, height: 82 },
+	hex: { x: 14, y: 12, width: 72, height: 76 },
+	blob: { x: 9.78, y: 7.88, width: 82.38, height: 84.33 },
+	drop: { x: 10, y: 5.88, width: 80, height: 88.12 },
+	penta: { x: 12, y: 14, width: 76, height: 72 },
+};
+
+/** 枠いっぱいに重ねる層。 */
+function layer(name: string, parent: HTMLElement): HTMLElement {
+	return DOM.append(parent, $(`span.paradis-bot-face-layer.paradis-bot-face-${name}`));
+}
+
+/** 小道具の層。 */
+function prop(name: string, parent: HTMLElement): HTMLElement {
+	return DOM.append(parent, $(`span.paradis-bot-face-prop.paradis-bot-face-${name}`));
+}
+
+/** 層の中の絵（どの層も同じ 100×100 の枠で描く）。 */
+function drawing(parent: HTMLElement): SVGElement {
+	return svg('svg', { viewBox: '0 0 100 100' }, parent);
+}
+
 /**
  * 様子の変わり目。描いた場所（帯・見出し・吹き出し）をまたいで Bot ごとに 1 つ持つので、描き直しても・同じ Bot を 2 か所で
  * 描いても、つなぎは 1 回だけで、同じ時刻に揃う。
@@ -85,51 +110,65 @@ export function renderParadisBotFace(parent: HTMLElement, face: IParadisBotFaceR
 		}
 	}
 
-	const root = svg('svg', { viewBox: '0 0 100 100' });
+	// 動く部品は、部品ごとに SVG を持つ HTML の層にする。SVG の中の要素を動かすと、見た目が同じでも、ウィンドウのどこかが描き直される
+	// たびに Chromium が描画の層を全部組み直す（1 回 約 0.9ms）。HTML の層なら、動きは合成だけで済む
+	// 層は 100×100 の枠で作り、枠ごと顔の大きさに縮める（部品の位置が画素の境目に丸められず、動かし方も絵の座標のまま書ける）
+	const stage = DOM.append(DOM.append(element, $('span.paradis-bot-face-stage')), $('span.paradis-bot-face-frame'));
+	const box = PARADIS_BOT_FACE_BOXES[face.shape];
+	stage.style.setProperty('--paradis-bot-face-body-center', `${box.x + box.width / 2}px`);
+	stage.style.setProperty('--paradis-bot-face-body-bottom', `${box.y + box.height}px`);
+	stage.style.setProperty('--paradis-bot-face-body-width', String(box.width));
+	stage.style.setProperty('--paradis-bot-face-body-height', String(box.height));
 	// つなぎの動き（起きる・弾む・震える・跳ねる）と、様子ごとの繰り返しの動き（息・うなずき・跳ね）は別の層に掛ける
-	const motion = svg('g', { class: 'paradis-bot-face-motion' }, root);
-	const body = svg('g', { class: 'paradis-bot-face-body' }, motion);
+	const body = layer('body', layer('motion', stage));
 	const shape = PARADIS_BOT_FACE_BODIES[face.shape];
-	svg(shape.tag, { ...shape.attributes, class: 'paradis-bot-face-shape' }, body);
-	const eyesEvent = svg('g', { class: 'paradis-bot-face-eyes-event' }, body);
-	const eyes = svg('g', { class: 'paradis-bot-face-eyes' }, eyesEvent);
-	const open = svg('g', { class: 'paradis-bot-face-eyes-open' }, eyes);
-	svg('ellipse', { class: 'paradis-bot-face-eye', cx: '38', cy: '47', rx: '5.5', ry: '10' }, open);
-	svg('ellipse', { class: 'paradis-bot-face-eye', cx: '62', cy: '45', rx: '5.5', ry: '10' }, open);
+	svg(shape.tag, { ...shape.attributes, class: 'paradis-bot-face-shape' }, drawing(body));
+	// 目を動かす層（見回す）の内側に、つなぎのまばたきの層を置く（まばたきの中心が目に付いて動くように）
+	const eyes = layer('eyes-event', layer('eyes', body));
+	const open = layer('eyes-open', eyes);
+	// 目の層は目の大きさに切り詰める。大きい層を縮めると、目を閉じきる瞬間の細い線が画素の間に落ちて消える
+	for (const { x, y } of [{ x: 32, y: 37 }, { x: 56, y: 35 }]) {
+		const eye = layer('eye', open);
+		eye.style.inset = `${y}px auto auto ${x}px`;
+		eye.style.width = '12px';
+		eye.style.height = '20px';
+		svg('ellipse', { cx: '6', cy: '10', rx: '5.5', ry: '10' }, svg('svg', { viewBox: '0 0 12 20' }, eye));
+	}
 	// 眠っている: 下向きの弧。起動していない: 横の線。できた: 上向きの弧（閉じた目の笑顔）
-	const closed = svg('g', { class: 'paradis-bot-face-eyes-closed paradis-bot-face-eye-line' }, eyes);
-	svg('path', { d: 'M32 46Q38 53 44 46' }, closed);
-	svg('path', { d: 'M56 44Q62 51 68 44' }, closed);
-	const flat = svg('g', { class: 'paradis-bot-face-eyes-flat paradis-bot-face-eye-line' }, eyes);
-	svg('path', { d: 'M32 48H44' }, flat);
-	svg('path', { d: 'M56 46H68' }, flat);
-	const happy = svg('g', { class: 'paradis-bot-face-eyes-happy paradis-bot-face-eye-line' }, eyes);
-	svg('path', { d: 'M32 50Q38 42 44 50' }, happy);
-	svg('path', { d: 'M56 48Q62 40 68 48' }, happy);
+	for (const [name, left, right] of [
+		['eyes-closed', 'M32 46Q38 53 44 46', 'M56 44Q62 51 68 44'],
+		['eyes-flat', 'M32 48H44', 'M56 46H68'],
+		['eyes-happy', 'M32 50Q38 42 44 50', 'M56 48Q62 40 68 48'],
+	]) {
+		const lines = layer(name, eyes);
+		lines.classList.add('paradis-bot-face-eye-line');
+		const paths = drawing(lines);
+		svg('path', { d: left }, paths);
+		svg('path', { d: right }, paths);
+	}
 
 	// 小道具（体の動きに付いて行かないよう、体の外に置く）
-	const dots = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-dots' }, root);
+	const dots = prop('dots', stage);
 	for (const [index, cx] of ['36', '50', '64'].entries()) {
-		svg('circle', { cx, cy: '-6', r: '4.5', style: `--paradis-bot-face-dot: ${index}` }, dots);
+		const dot = layer('dot', dots);
+		dot.style.setProperty('--paradis-bot-face-dot', String(index));
+		svg('circle', { cx, cy: '-6', r: '4.5' }, drawing(dot));
 	}
-	const lens = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-lens' }, root);
+	const lens = drawing(prop('lens', stage));
 	svg('circle', { cx: '80', cy: '16', r: '9' }, lens);
 	svg('path', { d: 'M86.5 22.5L95 31' }, lens);
-	const sleep = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-zz' }, root);
+	const sleep = drawing(prop('zz', stage));
 	svg('path', { d: 'M74 8H84L74 18H84' }, sleep);
 	svg('path', { d: 'M88 -6H95L88 1H95' }, sleep);
-	const pause = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-pause' }, root);
+	const pause = drawing(prop('pause', stage));
 	svg('rect', { x: '78', y: '2', width: '6', height: '18', rx: '2' }, pause);
 	svg('rect', { x: '89', y: '2', width: '6', height: '18', rx: '2' }, pause);
-	const ask = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-ask' }, root);
+	const ask = drawing(prop('ask', stage));
 	svg('circle', { cx: '86', cy: '16', r: '16' }, ask);
 	svg('path', { d: 'M80 11Q80 4 86 4Q92 4 92 10Q92 14 86 17V20' }, ask);
 	svg('circle', { class: 'paradis-bot-face-ask-dot', cx: '86', cy: '27', r: '2.6' }, ask);
-	const sweat = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-sweat' }, root);
-	svg('path', { d: 'M86 14C91 22 94 27 94 31A8 8 0 0 1 78 31C78 27 81 22 86 14Z' }, sweat);
-	const check = svg('g', { class: 'paradis-bot-face-prop paradis-bot-face-check' }, root);
-	svg('path', { d: 'M74 14L81 21L95 5' }, check);
+	svg('path', { d: 'M86 14C91 22 94 27 94 31A8 8 0 0 1 78 31C78 27 81 22 86 14Z' }, drawing(prop('sweat', stage)));
+	svg('path', { d: 'M74 14L81 21L95 5' }, drawing(prop('check', stage)));
 
-	element.appendChild(root);
 	return element;
 }

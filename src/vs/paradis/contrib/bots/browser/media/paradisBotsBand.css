@@ -227,7 +227,11 @@
 	colors) with two eyes in the sidebar color, plus small props. Each state (data-state) is told apart by the eyes' shape
 	and a prop even with motion off; motion only adds to that resting look. Loops run on one clock offset per bot
 	(--paradis-bot-face-loop) so rows do not blink together and a redraw continues mid-loop; a transition (data-transition)
-	runs once from --paradis-bot-face-since. data-props picks which props show: attention (the "?" and the sweat drop,
+	runs once from --paradis-bot-face-since.
+	Every moving part is an HTML layer with its own SVG, never an element inside a shared SVG: while an element inside an SVG
+	animates, Chromium rebuilds the window's whole layer list on every main frame (about 0.9ms), and terminals cause many of
+	those. The layers live in a 100x100 frame that is scaled to the face's size, so lengths are in the drawing's units; a
+	percentage in a transform would take the animation off the compositor. data-props picks which props show: attention (the "?" and the sweat drop,
 	for the 18px rows) or all (the 22px page header and the chat bubbles).
 */
 .paradis-bot-face {
@@ -253,17 +257,46 @@
 .paradis-bot-face[data-color="red"] { color: var(--vscode-charts-red); }
 .paradis-bot-face[data-color="orange"] { color: var(--vscode-charts-orange); }
 
+.paradis-bot-face-stage {
+	display: block;
+	position: relative;
+	width: 100%;
+	height: 100%;
+	container-type: inline-size;
+}
+
+/* The 100x100 drawing, scaled to the face's size (tan(atan2()) turns the length ratio into a number). */
+.paradis-bot-face-frame {
+	display: block;
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100px;
+	height: 100px;
+	transform: scale(tan(atan2(100cqw, 100px)));
+	transform-origin: 0 0;
+}
+
+.paradis-bot-face-layer,
+.paradis-bot-face-prop {
+	display: block;
+	position: absolute;
+	inset: 0;
+}
+
 .paradis-bot-face svg {
 	display: block;
+	position: absolute;
+	inset: 0;
 	width: 100%;
 	height: 100%;
 	overflow: visible;
 }
 
+/* The bottom center of the body's shape. */
 .paradis-bot-face-motion,
 .paradis-bot-face-body {
-	transform-box: fill-box;
-	transform-origin: 50% 100%;
+	transform-origin: var(--paradis-bot-face-body-center) var(--paradis-bot-face-body-bottom);
 }
 
 .paradis-bot-face-shape {
@@ -276,12 +309,13 @@
 .paradis-bot-face-eyes-event,
 .paradis-bot-face-eyes-open,
 .paradis-bot-face-eye {
-	transform-box: fill-box;
-	transform-origin: center;
+	/* The middle of the two eyes. */
+	transform-origin: 50px 46px;
 	transition: transform 0.3s;
 }
 
 .paradis-bot-face-eye {
+	transform-origin: center;
 	fill: var(--paradis-bot-face-eye);
 	animation: paradis-bot-face-blink 4.6s var(--paradis-bot-face-loop) infinite;
 }
@@ -299,6 +333,12 @@
 .paradis-bot-face-prop {
 	display: none;
 }
+
+/* Where a prop grows from when motion is off: 30% / 70% into its own drawing. */
+.paradis-bot-face-dots { transform-origin: 42.6px -4.2px; }
+.paradis-bot-face-lens { transform-origin: 78.2px 23.8px; }
+.paradis-bot-face-zz { transform-origin: 80.3px 10.8px; }
+.paradis-bot-face-pause { transform-origin: 83.1px 14.6px; }
 
 .paradis-bot-face-prop {
 	fill: none;
@@ -326,12 +366,12 @@
 }
 
 .paradis-bot-face[data-state="work"][data-props="all"] .paradis-bot-face-dots {
-	display: inline;
+	display: block;
 	fill: var(--vscode-descriptionForeground);
 	stroke: none;
 }
 
-.paradis-bot-face-dots > circle {
+.paradis-bot-face-dot {
 	animation: paradis-bot-face-dot 1s calc(var(--paradis-bot-face-loop) + var(--paradis-bot-face-dot) * 0.2s) ease-in-out infinite;
 }
 
@@ -346,7 +386,7 @@
 }
 
 .paradis-bot-face[data-state="patrol"][data-props="all"] .paradis-bot-face-lens {
-	display: inline;
+	display: block;
 	animation: paradis-bot-face-float 1.6s var(--paradis-bot-face-loop) ease-in-out infinite;
 }
 
@@ -360,20 +400,20 @@
 }
 
 .paradis-bot-face[data-state="ask"]:not([data-props="none"]) .paradis-bot-face-ask {
-	display: inline;
+	display: block;
 }
 
-.paradis-bot-face-ask > circle:first-child {
+.paradis-bot-face-ask circle:first-child {
 	fill: var(--paradis-bot-face-eye);
 	stroke: none;
 }
 
-.paradis-bot-face-ask > path {
+.paradis-bot-face-ask path {
 	stroke: var(--vscode-charts-yellow);
 	stroke-width: 5.5;
 }
 
-.paradis-bot-face-ask > .paradis-bot-face-ask-dot {
+.paradis-bot-face-ask .paradis-bot-face-ask-dot {
 	fill: var(--vscode-charts-yellow);
 	stroke: none;
 }
@@ -391,7 +431,7 @@
 }
 
 .paradis-bot-face[data-state="need"]:not([data-props="none"]) .paradis-bot-face-sweat {
-	display: inline;
+	display: block;
 	fill: var(--vscode-charts-blue);
 	stroke: var(--paradis-bot-face-eye);
 	stroke-width: 3;
@@ -410,7 +450,7 @@
 
 .paradis-bot-face[data-state="sleep"] .paradis-bot-face-eyes-closed,
 .paradis-bot-face[data-state="off"] .paradis-bot-face-eyes-flat {
-	display: inline;
+	display: block;
 }
 
 .paradis-bot-face[data-state="sleep"] .paradis-bot-face-body {
@@ -418,7 +458,7 @@
 }
 
 .paradis-bot-face[data-state="sleep"][data-props="all"] .paradis-bot-face-zz {
-	display: inline;
+	display: block;
 	stroke-width: 4;
 	animation: paradis-bot-face-float 2.4s var(--paradis-bot-face-loop) ease-in-out infinite;
 }
@@ -430,7 +470,7 @@
 }
 
 .paradis-bot-face[data-state="paused"][data-props="all"] .paradis-bot-face-pause {
-	display: inline;
+	display: block;
 	fill: var(--vscode-descriptionForeground);
 	stroke: none;
 }
@@ -450,7 +490,7 @@
 }
 
 .paradis-bot-face[data-transition="done"] .paradis-bot-face-eyes-happy {
-	display: inline;
+	display: block;
 	opacity: 0;
 	animation: paradis-bot-face-show 1.2s var(--paradis-bot-face-since);
 }
@@ -460,7 +500,7 @@
 }
 
 .paradis-bot-face[data-transition="done"][data-props="all"] .paradis-bot-face-check {
-	display: inline;
+	display: block;
 	opacity: 0;
 	stroke: var(--vscode-charts-green);
 	stroke-width: 7;
@@ -508,12 +548,12 @@
 
 @keyframes paradis-bot-face-hop-sometimes {
 	0%, 15%, 100% { transform: translateY(0); }
-	5% { transform: translateY(-12%) scale(0.97, 1.04); }
+	5% { transform: translateY(calc(var(--paradis-bot-face-body-height) * -0.12px)) scale(0.97, 1.04); }
 }
 
 @keyframes paradis-bot-face-hop {
 	0%, 100% { transform: translateY(0) scale(1.05, 0.92); }
-	40% { transform: translateY(-16%) scale(0.96, 1.06); }
+	40% { transform: translateY(calc(var(--paradis-bot-face-body-height) * -0.16px)) scale(0.96, 1.06); }
 }
 
 @keyframes paradis-bot-face-dot {
@@ -539,13 +579,13 @@
 
 @keyframes paradis-bot-face-bounce {
 	0%, 100% { transform: translateY(0); }
-	40% { transform: translateY(-12%); }
+	40% { transform: translateY(calc(var(--paradis-bot-face-body-height) * -0.12px)); }
 }
 
 @keyframes paradis-bot-face-shiver {
 	0%, 100% { transform: translateX(0); }
-	25% { transform: translateX(-4%); }
-	75% { transform: translateX(4%); }
+	25% { transform: translateX(calc(var(--paradis-bot-face-body-width) * -0.04px)); }
+	75% { transform: translateX(calc(var(--paradis-bot-face-body-width) * 0.04px)); }
 }
 
 @keyframes paradis-bot-face-show {
@@ -576,10 +616,8 @@
 .monaco-reduce-motion .paradis-bot-face[data-props="attention"][data-state="patrol"] .paradis-bot-face-lens,
 .monaco-reduce-motion .paradis-bot-face[data-props="attention"][data-state="sleep"] .paradis-bot-face-zz,
 .monaco-reduce-motion .paradis-bot-face[data-props="attention"][data-state="paused"] .paradis-bot-face-pause {
-	display: inline;
+	display: block;
 	transform: scale(1.5);
-	transform-box: fill-box;
-	transform-origin: 30% 70%;
 }
 
 .monaco-reduce-motion .paradis-bot-face[data-props="attention"][data-state="work"] .paradis-bot-face-dots,
@@ -598,10 +636,8 @@
 	.paradis-bot-face[data-props="attention"][data-state="patrol"] .paradis-bot-face-lens,
 	.paradis-bot-face[data-props="attention"][data-state="sleep"] .paradis-bot-face-zz,
 	.paradis-bot-face[data-props="attention"][data-state="paused"] .paradis-bot-face-pause {
-		display: inline;
+		display: block;
 		transform: scale(1.5);
-		transform-box: fill-box;
-		transform-origin: 30% 70%;
 	}
 
 	.paradis-bot-face[data-props="attention"][data-state="work"] .paradis-bot-face-dots,
