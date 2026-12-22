@@ -12,8 +12,10 @@
 //
 // 決まり:
 // - 受け口が無いとき（声の会話が動いていない・ウェイクワードの待ち受け中）は、今までと同じ 1 回の notifyAudio
-// - 受け口が読んだら、notifyAudio には着信音と、モバイルへだけの読み上げ（聞いているモバイルが無ければ合成しない）を送る
-// - 受け口が読めなかったら、読み上げを notifyAudio で鳴らす（黙って消さない・二重に読まない）
+// - 受け口へ渡すときは、着信音とモバイルへだけの読み上げを先に送る（PC で読み終えるのを待たない。聞いているモバイルが
+//   無ければ合成しない）
+// - 受け口が読めなかったら、読み上げを PC でだけ notifyAudio で鳴らす（黙って消さない・モバイルへ二重に送らない）
+// - 外部へ渡してよい文（plainText）が無ければ、受け口を使わない（外へ送らない設定を守るため、元の文で代えない）
 
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
@@ -78,19 +80,23 @@ export async function paradisSendNotificationAudio(
 		...(request.aivis ? { aivis: request.aivis } : {}),
 		...(request.elevenLabs ? { elevenLabs: request.elevenLabs } : {}),
 	};
-	if (!sink || request.mobileOnly || (!speech.aivis && !speech.elevenLabs) || !text) {
+	if (!sink || request.mobileOnly || (!speech.aivis && !speech.elevenLabs) || !text.trim() || !plainText.trim()) {
 		await send(request);
 		return;
 	}
 	if (request.ringtone) {
 		await send({ ringtone: request.ringtone, priority: request.priority });
 	}
+	// モバイルへは PC の読み上げを待たずに送る（承認待ちの知らせを遅らせない）
+	await send({ ...speech, priority: request.priority, mobileOnly: true });
 	let spoken = false;
 	try {
-		spoken = await sink.announce({ text, plainText: plainText || text, priority: request.priority });
+		spoken = await sink.announce({ text, plainText, priority: request.priority });
 	} catch {
 		spoken = false;
 	}
-	// 読めたら、モバイルへだけ流す（PC では二重に読まない）。読めなかったら PC で読む
-	await send(spoken ? { ...speech, priority: request.priority, mobileOnly: true } : { ...speech, priority: request.priority });
+	// 読めなかったら PC でだけ読む（モバイルへは送ってある）
+	if (!spoken) {
+		await send({ ...speech, priority: request.priority, pcOnly: true });
+	}
 }

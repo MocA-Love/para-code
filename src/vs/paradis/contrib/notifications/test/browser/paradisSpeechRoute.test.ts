@@ -17,9 +17,9 @@ const RINGTONE = { id: 'bell', volume: 50 };
 suite('Paradis notifications: speech route for the voice agent', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	async function run(sink: IParadisSpeechSink | undefined, request: IParadisNotifyAudioRequest) {
+	async function run(sink: IParadisSpeechSink | undefined, request: IParadisNotifyAudioRequest, plainText = 'para のエージェントが終わりました。') {
 		const sent: IParadisNotifyAudioRequest[] = [];
-		await paradisSendNotificationAudio(sink, request, 'para のエージェントが終わりました。', 'api が終わりました', async r => { sent.push(r); });
+		await paradisSendNotificationAudio(sink, request, plainText, 'api が終わりました', async r => { sent.push(r); });
 		return sent;
 	}
 
@@ -35,7 +35,7 @@ suite('Paradis notifications: speech route for the voice agent', () => {
 		};
 	}
 
-	test('without a voice conversation nothing changes; with one the speech goes to it, and comes back to the usual speech when it could not be read', async () => {
+	test('without a voice conversation nothing changes; with one the speech goes to it, the mobile gets it at once, and the PC reads it when the conversation could not', async () => {
 		const heard: IParadisSpeechAnnouncement[] = [];
 		const request: IParadisNotifyAudioRequest = { ringtone: RINGTONE, elevenLabs: ELEVEN, priority: 'high' };
 		assert.deepStrictEqual({
@@ -46,15 +46,18 @@ suite('Paradis notifications: speech route for the voice agent', () => {
 			// おやすみモード中（モバイルへだけ）と、読み上げの無い通知は受け口へ渡さない
 			mobileOnly: await run(sink(true, heard), { elevenLabs: ELEVEN, priority: 'normal', mobileOnly: true }),
 			ringtoneOnly: await run(sink(true, heard), { ringtone: RINGTONE, priority: 'normal' }),
+			// 外部へ渡してよい文が無ければ、受け口を使わない（元の文で代えない）
+			noPlainText: await run(sink(true, heard), request, ''),
 			heard: heard.length,
 			first: heard[0],
 		}, {
 			none: [request],
 			spoken: [{ ringtone: RINGTONE, priority: 'high' }, { elevenLabs: ELEVEN, priority: 'high', mobileOnly: true }],
-			notSpoken: [{ ringtone: RINGTONE, priority: 'high' }, { elevenLabs: ELEVEN, priority: 'high' }],
-			thrown: [{ ringtone: RINGTONE, priority: 'high' }, { elevenLabs: ELEVEN, priority: 'high' }],
+			notSpoken: [{ ringtone: RINGTONE, priority: 'high' }, { elevenLabs: ELEVEN, priority: 'high', mobileOnly: true }, { elevenLabs: ELEVEN, priority: 'high', pcOnly: true }],
+			thrown: [{ ringtone: RINGTONE, priority: 'high' }, { elevenLabs: ELEVEN, priority: 'high', mobileOnly: true }, { elevenLabs: ELEVEN, priority: 'high', pcOnly: true }],
 			mobileOnly: [{ elevenLabs: ELEVEN, priority: 'normal', mobileOnly: true }],
 			ringtoneOnly: [{ ringtone: RINGTONE, priority: 'normal' }],
+			noPlainText: [request],
 			heard: 3,
 			first: { text: 'api が終わりました', plainText: 'para のエージェントが終わりました。', priority: 'high' },
 		});

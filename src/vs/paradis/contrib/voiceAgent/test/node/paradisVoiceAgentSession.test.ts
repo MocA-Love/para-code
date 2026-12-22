@@ -476,6 +476,7 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 			helper: { helperPath: async () => '/x/ParadisSpeech', spawn: (_file, args) => { const helper = new FakeHelper(args); helpers.push(helper); return helper; } },
 			socketFactory: factory,
 			now: () => clock,
+			liveAnnounceTimeoutMs: 30,
 			...(createWakeListener ? { createWakeListener } : {}),
 		}));
 		const events: IParadisVoiceAgentSessionEvent[] = [];
@@ -661,15 +662,82 @@ suite('Paradis voice agent: Gemini Live session (utility process)', () => {
 		await session.stop();
 	});
 
-	test('a notification is handed to Gemini as text', async () => {
-		const { session, helpers, sockets } = create();
-		await session.start({ elevenLabsKey: '', voiceId: '', rate: 1, language: 'ja', pushToTalk: false, live: LIVE });
-		sockets[0].handlers.open();
-		helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+	async function readyLive() {
+		const created = create();
+		await created.session.start({ elevenLabsKey: '', voiceId: '', rate: 1, language: 'ja', pushToTalk: false, live: LIVE });
+		created.sockets[0].handlers.open();
+		created.helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
 		await flush();
-		sockets[0].receive({ setupComplete: {} });
-		const spoken = await session.announce('[Para Code] api が終わりました');
-		assert.deepStrictEqual({ spoken, sent: sockets[0].sent.slice(1) }, { spoken: true, sent: [{ realtimeInput: { text: '[Para Code] api が終わりました' } }] });
+		created.sockets[0].receive({ setupComplete: {} });
+		return created;
+	}
+	const VOICE_100MS = () => Buffer.alloc(4800, 0x40).toString('base64');
+
+	test('a notification is handed to Gemini after the reply is done, and counts as read only when Gemini starts speaking', async () => {
+		const { session, sockets, at } = await readyLive();
+		// 返事の途中に届いた通知は、返事が済むまで渡さない
+		at(6000);
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		const announced = session.announce('[Para Code] api が終わりました');
+		await flush();
+		const sentDuringReply = sockets[0].sent.length;
+		at(9000);
+		sockets[0].receive({ serverContent: { turnComplete: true } });
+		await flush();
+		const sentAfterReply = sockets[0].sent.slice(1);
+		let settled = false;
+		void announced.then(() => settled = true);
+		await flush();
+		const settledBeforeVoice = settled;
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		assert.deepStrictEqual({ sentDuringReply, sentAfterReply, settledBeforeVoice, spoken: await announced }, {
+			sentDuringReply: 1,
+			sentAfterReply: [{ realtimeInput: { text: '[Para Code] api が終わりました' } }],
+			settledBeforeVoice: false,
+			spoken: true,
+		});
+		await session.stop();
+	});
+
+	test('a notification Gemini does not speak in time is not read, and the late reply to it is not played', async () => {
+		const { session, helpers, sockets, at } = await readyLive();
+		at(6000);
+		const announced = session.announce('[Para Code] api が終わりました');
+		// 決めた時間を過ぎても鳴らない
+		at(6050);
+		await new Promise(resolve => setTimeout(resolve, 60));
+		const spoken = await announced;
+		// 遅れて来た返事は鳴らさない
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		sockets[0].receive({ serverContent: { turnComplete: true } });
+		// 利用者が話した後の返事は鳴らす
+		sockets[0].receive({ serverContent: { inputTranscription: { text: 'ビルドは？' } } });
+		sockets[0].receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE_100MS() } }] } } });
+		await flush();
+		assert.deepStrictEqual({ spoken, played: helpers[0].lines.filter(line => line.type === 'play').length }, { spoken: false, played: 1 });
+		await session.stop();
+	});
+
+	test('a notification is not handed over while the connection is down or being set up again, nor kept when the connection is replaced', async () => {
+		const { session, sockets, at } = await readyLive();
+		at(6000);
+		// 前の接続へ渡した通知は、つなぎ直したら読めなかったことにする
+		const beforeReconnect = session.announce('[Para Code] 一つ目');
+		await flush();
+		sockets[0].receive({ goAway: { timeLeft: '1s' } });
+		const whileReconnecting = await session.announce('[Para Code] 二つ目');
+		sockets[1].handlers.open();
+		sockets[1].receive({ setupComplete: {} });
+		const first = await beforeReconnect;
+		// 120 秒何も送らずに閉じた（次に送るときにつなぐ）間も渡さない
+		sockets[1].handlers.close(1008, 'idle');
+		const whileClosed = await session.announce('[Para Code] 三つ目');
+		assert.deepStrictEqual({ first, whileReconnecting, whileClosed, sentAfterReconnect: sockets[1].sent.slice(1) }, {
+			first: false,
+			whileReconnecting: false,
+			whileClosed: false,
+			sentAfterReconnect: [],
+		});
 		await session.stop();
 	});
 });

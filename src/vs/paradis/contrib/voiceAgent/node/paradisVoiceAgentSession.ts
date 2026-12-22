@@ -35,6 +35,11 @@ import {
 } from '../common/paradisVoiceAgentWake.js';
 import type { ParadisVoiceAgentSpeakerVerdict } from '../common/paradisVoiceAgentConfirm.js';
 
+/** Gemini Live に通知を渡してから、Gemini の声が鳴り始めるのを待つ上限。過ぎたら読めなかったことにする。 */
+export const PARADIS_VOICE_AGENT_LIVE_ANNOUNCE_TIMEOUT_MS = 10_000;
+/** 読めなかったことにした通知への Gemini の遅れた返事を捨てる間（この間に利用者が話さなければ捨てる）。 */
+const LIVE_LATE_REPLY_WINDOW_MS = 30_000;
+
 /** 料金の目安を窓へ知らせる間隔の下限。 */
 const USAGE_INTERVAL_MS = 1000;
 /** ウェイクワードで起きた後、この間だれも話さず読み上げも考え中もなければ待ち受けに戻る（試作と同じ 20 秒）。 */
@@ -53,6 +58,8 @@ export interface IParadisVoiceAgentSessionHost {
 	readonly helper: IParadisSpeechEngineHost;
 	readonly socketFactory: IParadisVoiceSocketFactory;
 	readonly now?: () => number;
+	/** Gemini Live に渡した通知の声を待つ上限（テストで短くする）。既定は PARADIS_VOICE_AGENT_LIVE_ANNOUNCE_TIMEOUT_MS */
+	readonly liveAnnounceTimeoutMs?: number;
 	/** 待ち受けの部品を作る（モデルの置き場から）。無ければ sherpa-onnx で作る。 */
 	readonly createWakeListener?: (modelDir: string) => Promise<IParadisWakeListenerLike>;
 }
@@ -112,6 +119,13 @@ class ParadisVoiceAgentRun extends Disposable {
 	/** 今読んでいる通知（played は音を 1 つでも鳴らしたか）。 */
 	announcing: { readonly text: string; readonly resolve: (spoken: boolean) => void; played: boolean } | undefined;
 	readonly announceTimer = this._register(new MutableDisposable());
+	/** Gemini Live: 渡した通知の声を待つ時間切れ。 */
+	readonly liveAnnounceTimer = this._register(new MutableDisposable());
+	/**
+	 * Gemini Live: 読めなかったことにした通知への遅れた返事を捨てる期限（ミリ秒の時刻）。利用者が話し始めたら 0 に戻す
+	 * （その後の返事は利用者への返事なので鳴らす）。
+	 */
+	liveDropLateReplyUntil = 0;
 
 	constructor(readonly options: IParadisVoiceAgentSessionStart, host: IParadisVoiceAgentSessionHost) {
 		super();
@@ -272,9 +286,12 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				this.fire({ type: 'liveUsage', usage: message.usage });
 				return;
 			case 'inputInterim':
+				// 利用者が話し始めた。この後の返事は利用者への返事なので鳴らす
+				run.liveDropLateReplyUntil = 0;
 				this.apply(run, run.turns.partial(run.liveUser + message.text, now));
 				return;
 			case 'input':
+				run.liveDropLateReplyUntil = 0;
 				run.liveUser += message.text;
 				this.apply(run, run.turns.partial(run.liveUser, now));
 				return;
@@ -287,9 +304,22 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			}
 			case 'audio': {
 				this.finishLiveUser(run, now);
+				// 読めなかったことにした通知への遅れた返事（返事の始まり）は、残りも含めて鳴らさない
+				if (!run.liveGenerating && run.liveDropLateReplyUntil > now && !run.announcing) {
+					run.liveDropping = true;
+				}
+				run.liveDropLateReplyUntil = 0;
 				run.liveGenerating = true;
 				if (run.liveDropping) {
 					return;
+				}
+				// 渡した通知の声が鳴り始めた
+				if (run.announcing && !run.announcing.played) {
+					const announcing = run.announcing;
+					announcing.played = true;
+					run.announcing = undefined;
+					run.liveAnnounceTimer.clear();
+					announcing.resolve(true);
 				}
 				const pcm = decodeBase64(message.data).buffer;
 				run.turns.audioQueued(paradisPcmDurationMs(pcm, PARADIS_VOICE_IO_PLAY_SAMPLE_RATE), paradisPcmRms(pcm), run.rate, now);
@@ -327,6 +357,7 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				run.liveDropping = false;
 				run.turns.speechEnded();
 				this.updateSpeaking(run);
+				this.pumpAnnouncements(run);
 				return;
 			}
 			case 'setupComplete':
@@ -337,6 +368,14 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 				run.liveDropping = false;
 				run.turns.speechEnded();
 				this.updateSpeaking(run);
+				// 前の接続へ渡した通知は届いていない（鳴っていなければ読めなかったことにする）
+				if (run.announcing && !run.announcing.played) {
+					const announcing = run.announcing;
+					run.announcing = undefined;
+					run.liveAnnounceTimer.clear();
+					announcing.resolve(false);
+				}
+				this.pumpAnnouncements(run);
 				return;
 			case 'resumeHandle':
 			case 'goAway':
@@ -537,14 +576,6 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 		if (run === undefined || !text.trim() || run.wake?.standby) {
 			return false;
 		}
-		if (run.options.live) {
-			// Gemini Live では、Gemini へ知らせとして渡し、Gemini が話す
-			if (!run.live) {
-				return false;
-			}
-			run.live.sendText(text);
-			return true;
-		}
 		return new Promise<boolean>(resolve => {
 			run.announcements.push({ text, resolve });
 			this.pumpAnnouncements(run);
@@ -557,15 +588,47 @@ export class ParadisVoiceAgentSession extends Disposable implements IParadisVoic
 			return;
 		}
 		const now = this.now();
-		if (run.speech || run.turns.isThinking || run.turns.speaking(now)) {
+		// 返事を作っている・読み上げ中・利用者の番（Gemini Live で聞き取りの途中・返事の途中）は待つ
+		const userTurn = run.options.live !== undefined && (run.liveUser.trim().length > 0 || run.liveGenerating);
+		if (run.speech || run.turns.isThinking || run.turns.speaking(now) || userTurn) {
 			run.announceTimer.value = this.timeout(() => this.pumpAnnouncements(run), 300);
 			return;
 		}
 		const next = run.announcements.shift();
-		if (next) {
-			run.announcing = { text: next.text, resolve: next.resolve, played: false };
-			this.startSpeech(run, next.text);
+		if (!next) {
+			return;
 		}
+		if (run.options.live) {
+			this.announceLive(run, next);
+			return;
+		}
+		run.announcing = { text: next.text, resolve: next.resolve, played: false };
+		this.startSpeech(run, next.text);
+	}
+
+	/**
+	 * Gemini Live に通知を渡し、Gemini の声が鳴り始めたら読めたことにする。つながっていない・つなぎ直しの途中なら、
+	 * 渡さずに読めなかったことにする。決めた時間のうちに鳴らなければ読めなかったことにし、その後に遅れて来た返事は
+	 * （利用者が話し始めるまでは）鳴らさない。
+	 */
+	private announceLive(run: ParadisVoiceAgentRun, next: { readonly text: string; readonly resolve: (spoken: boolean) => void }): void {
+		if (!run.live?.isReady) {
+			next.resolve(false);
+			this.pumpAnnouncements(run);
+			return;
+		}
+		run.announcing = { text: next.text, resolve: next.resolve, played: false };
+		run.liveAnnounceTimer.value = this.timeout(() => {
+			const announcing = run.announcing;
+			if (this.run.value !== run || !announcing || announcing.played) {
+				return;
+			}
+			run.announcing = undefined;
+			run.liveDropLateReplyUntil = this.now() + LIVE_LATE_REPLY_WINDOW_MS;
+			announcing.resolve(false);
+			this.pumpAnnouncements(run);
+		}, this.host.liveAnnounceTimeoutMs ?? PARADIS_VOICE_AGENT_LIVE_ANNOUNCE_TIMEOUT_MS);
+		run.live.sendText(next.text);
 	}
 
 	/** 今の通知を読み終えた（鳴らした分があれば true で返す）。 */
