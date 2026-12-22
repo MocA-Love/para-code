@@ -205,7 +205,7 @@ suite('ParadisPersistedActivityResults', () => {
 		const details = [];
 		for (const output of ['x' + ' '.repeat(1_002), 'x'.repeat(999) + ' '.repeat(50) + 'y', 'x'.repeat(3_000)]) {
 			const file = new FakeTranscript();
-			file.append(line(user(START, [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: output }, { type: 'text', text: 'z' }])), START);
+			file.append(line(user(START, [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: output }])), START);
 			details.push([(await file.read(START + 1, 'child')).activity.owner?.detail, readFromScratch(file.content, 'child', undefined, START, START + 1).activity.owner?.detail]);
 		}
 		assert.deepStrictEqual(details.map(([actual, expected]) => expected !== undefined && actual === expected), [true, true, true]);
