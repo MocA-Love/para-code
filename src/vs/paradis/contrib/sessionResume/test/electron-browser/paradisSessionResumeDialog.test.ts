@@ -11,6 +11,7 @@ import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
 import { Emitter, Event as BaseEvent } from '../../../../../base/common/event.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { mainWindow } from '../../../../../base/browser/window.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -694,15 +695,18 @@ suite('ParadisSessionResumeDialog', () => {
 			list.style.cssText = 'height: 200px; flex: none; overflow: auto; position: relative;';
 			const row = () => fixture.root.querySelector<HTMLElement>('.paradis-session-resume-row[data-catalog-id="catalog-s30"]')!;
 			list.scrollTop = row().offsetTop;
-			const before = { row: row(), message: fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild, top: Math.round(row().getBoundingClientRect().top) };
+			const before = { row: row(), message: fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild };
 			await fixture.list.complete(sessions.map(session => ({ ...session })));
 			await fixture.settle();
 			const same = row() === before.row && fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild === before.message;
 			// 上に 3 件増えても、見ている行は同じ場所にある
 			fixture.client.listResult = async () => [...Array.from({ length: 3 }, (_, index) => ({ ...testSession(`n${index}`, `New ${index}`), updatedAt: 2_000 - index })), ...sessions];
+			// 見えていない行は後から配置されるので、描き終わった後の位置と比べる
+			await new Promise<void>(resolve => mainWindow.requestAnimationFrame(() => mainWindow.requestAnimationFrame(() => resolve())));
+			const top = Math.round(row().getBoundingClientRect().top);
 			fixture.root.querySelector<HTMLButtonElement>('.paradis-session-resume-refresh')!.click();
 			await fixture.settle();
-			assert.deepStrictEqual({ same, scrolled: list.scrollTop > 0, rows: fixture.titles().length, redrawn: row() !== before.row, top: Math.round(row().getBoundingClientRect().top) }, { same: true, scrolled: true, rows: 63, redrawn: true, top: before.top });
+			assert.deepStrictEqual({ same, scrolled: list.scrollTop > 0, rows: fixture.titles().length, redrawn: row() !== before.row, top: Math.round(row().getBoundingClientRect().top) }, { same: true, scrolled: true, rows: 63, redrawn: true, top });
 		} finally {
 			fixture.dispose();
 		}
