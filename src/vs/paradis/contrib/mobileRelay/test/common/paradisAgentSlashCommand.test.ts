@@ -9,6 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { paradisClaudeModelIdForOlderSession } from '../../common/paradisClaudeModelAliases.js';
 import { IParadisAgentModelCatalog, paradisResolveAgentTemplates, paradisSwitchableAgentModels } from '../../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import { PARADIS_CLAUDE_SETTING_VALUE_PATTERN, paradisClaudeModelSwitch, paradisFindListedClaudeModel, paradisCodexComposerHoldsCommand, paradisParseSlashCommand, paradisReadSlashCheck, paradisSlashCommandRejected, paradisSlashRejectionMessage } from '../../common/paradisAgentSlashCommand.js';
 
@@ -138,6 +139,29 @@ suite('ParadisAgentSlashCommand', () => {
 		}, {
 			newSpace: ['fable', 'claude-mythos-5-2', 'opusplan'],
 			switched: ['claude-mythos-5-1', 'claude-mythos-5-2', 'claude-fable-5-2', 'opusplan', undefined],
+			noCatalog: undefined,
+		});
+	});
+
+	test('switches by the full model id in a conversation running an older Claude Code than the one the list came from', () => {
+		// 2026-12-22 に実測: `/config model=opus` は 2.1.354 で Opus 5.6、2.1.348・2.1.353 で Opus 5.5 になる。`/model claude-opus-5-6` は
+		// どの版でも Opus 5.6 になる
+		const catalogs: IParadisAgentModelCatalog[] = [{
+			agentId: 'claude', cliVersion: '2.1.354 (Claude Code)', fetchedAt: 0,
+			models: [{ id: 'opus', resolvedModel: 'claude-opus-5-6', efforts: [] }, { id: 'claude-opus-5-5', resolvedModel: 'claude-opus-5-5', efforts: [] }, { id: 'default', efforts: [] }],
+		}];
+		const models = paradisSwitchableAgentModels('claude', paradisResolveAgentTemplates(new TestConfigurationService(), catalogs), catalogs);
+		assert.deepStrictEqual({
+			versions: ['2.1.348', '2.1.353', '2.1.354', '2.1.355', '2.2.0', '2.1.9', undefined, 'unknown'].map(version => paradisClaudeModelIdForOlderSession('opus', version, models)),
+			// 一覧で正式な id が分からない別名は、別名のまま送る
+			unlisted: ['default', 'opusplan', 'best'].map(alias => paradisClaudeModelIdForOlderSession(alias, '2.1.348', models)),
+			// 1 つ前の版の行（版付きの id）は、会話の版に関わらず一覧の id で送る
+			previous: paradisFindListedClaudeModel('claude-opus-5-5', models),
+			noCatalog: paradisClaudeModelIdForOlderSession('opus', '2.1.348', paradisSwitchableAgentModels('claude', paradisResolveAgentTemplates(new TestConfigurationService(), []), [])),
+		}, {
+			versions: ['claude-opus-5-6', 'claude-opus-5-6', undefined, undefined, undefined, 'claude-opus-5-6', undefined, undefined],
+			unlisted: [undefined, undefined, undefined],
+			previous: 'claude-opus-5-5',
 			noCatalog: undefined,
 		});
 	});

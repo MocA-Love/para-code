@@ -42,6 +42,8 @@ export interface IParadisMobileAgentClaudeSetting extends IParadisMobileAgentAct
 	readonly kind: 'claudeSetting';
 	readonly setting: 'model' | 'effort';
 	readonly value: string;
+	/** その会話で動いている Claude Code の版（会話の記録から。shared process が添える）。 */
+	readonly cliVersion?: string;
 }
 
 /** PC で開いている画面（/config など）を Esc で閉じる。 */
@@ -93,7 +95,7 @@ export function paradisDecodeMobileAgentAction(value: unknown): ParadisMobileAge
 	}
 	const { setting, value: settingValue } = msg;
 	if (t === 'action/claudeSetting' && (setting === 'model' || setting === 'effort') && typeof settingValue === 'string' && PARADIS_CLAUDE_SETTING_VALUE_PATTERN.test(settingValue)) {
-		return { ...base, kind: 'claudeSetting', setting, value: settingValue };
+		return { ...base, kind: 'claudeSetting', setting, value: settingValue, ...(typeof msg.cliVersion === 'string' && msg.cliVersion.length <= 64 ? { cliVersion: msg.cliVersion } : {}) };
 	}
 	if (t === 'action/closePanel') {
 		return { ...base, kind: 'closePanel' };

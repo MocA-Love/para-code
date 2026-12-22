@@ -6387,7 +6387,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.pendingActions.set(key, { mobileId, token, epoch: msg.epoch, terminalId: msg.id, windowId: owner.windowId, windowSession: owner.windowSession, requirePrompt: true, claudeSetting: true, timer });
 		this.requestAction(mobileId, owner.windowId, owner.windowSession, owner.rendererGeneration, encoder.encode(JSON.stringify({
 			t: 'action/claudeSetting', id: msg.id, token, requestId: msg.requestId, epoch: msg.epoch,
-			setting: msg.setting, value: msg.value, windowId: owner.windowId,
+			setting: msg.setting, value: msg.value, windowId: owner.windowId, ...(tailer.cliVersion !== undefined ? { cliVersion: tailer.cliVersion } : {}),
 		})));
 	}
 
