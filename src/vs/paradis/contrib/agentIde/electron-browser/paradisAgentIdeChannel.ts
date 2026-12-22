@@ -2058,17 +2058,21 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		ledger.spaceInfo.delete(canonical);
 		this._spaceAliases.delete(canonical);
 		this._saveLedger();
-		this._notifyCreated(this._namedCaller(callerToken)
-			? removal.deletedBranch !== undefined
+		let removedMessage: string;
+		if (this._namedCaller(callerToken)) {
+			removedMessage = removal.deletedBranch !== undefined
 				// allow-any-unicode-next-line
 				? localize('paradis.agentIde.notify.removedWithBranchByClient', "{0}が、自分で作ったスペース「{1}」とブランチ「{2}」を削除しました。", this._describeCaller(callerToken, context), worktree.name, removal.deletedBranch)
 				// allow-any-unicode-next-line
-				: localize('paradis.agentIde.notify.removedByClient', "{0}が、自分で作ったスペース「{1}」を削除しました。", this._describeCaller(callerToken, context), worktree.name)
-			: removal.deletedBranch !== undefined
-			// allow-any-unicode-next-line
-			? localize('paradis.agentIde.notify.removedWithBranch', "エージェント「{0}」が、自分で作ったスペース「{1}」とブランチ「{2}」を削除しました。", this._describeCaller(callerToken), worktree.name, removal.deletedBranch)
-			// allow-any-unicode-next-line
-			: localize('paradis.agentIde.notify.removed', "エージェント「{0}」が、自分で作ったスペース「{1}」を削除しました。", this._describeCaller(callerToken), worktree.name));
+				: localize('paradis.agentIde.notify.removedByClient', "{0}が、自分で作ったスペース「{1}」を削除しました。", this._describeCaller(callerToken, context), worktree.name);
+		} else {
+			removedMessage = removal.deletedBranch !== undefined
+				// allow-any-unicode-next-line
+				? localize('paradis.agentIde.notify.removedWithBranch', "エージェント「{0}」が、自分で作ったスペース「{1}」とブランチ「{2}」を削除しました。", this._describeCaller(callerToken), worktree.name, removal.deletedBranch)
+				// allow-any-unicode-next-line
+				: localize('paradis.agentIde.notify.removed', "エージェント「{0}」が、自分で作ったスペース「{1}」を削除しました。", this._describeCaller(callerToken), worktree.name);
+		}
+		this._notifyCreated(removedMessage);
 		const notes: string[] = [];
 		if (request.deleteBranch === true && info?.newBranch === undefined) {
 			notes.push('The branch was not deleted: create_space opened an existing branch for this space, and Para Code only deletes branches it created.');

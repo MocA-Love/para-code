@@ -10,7 +10,7 @@ import assert from 'assert';
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ParadisAgentSpaceGit, paradisAgentSpaceFingerprint, paradisAgentSpaceIgnoredSecrets } from '../../common/paradisAgentSpaceFingerprint.js';
 
