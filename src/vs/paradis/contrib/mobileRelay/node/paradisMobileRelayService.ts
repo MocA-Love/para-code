@@ -1147,6 +1147,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			clientVersion: 'para-code',
 			warn: (message, error) => this.logService.warn(message, error),
 			info: message => this.logService.info(message),
+			isBackgrounded: mobileId => this.sessions.get(mobileId)?.backgrounded === true,
 			isPaired: mobileId => this.state.mobiles.some(mobile => mobile.mobileId === mobileId),
 			writeDevices: async devices => {
 				await configurationService?.updateValue(PARADIS_REX_DEVICES_SETTING, devices, ConfigurationTarget.USER);
