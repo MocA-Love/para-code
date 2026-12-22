@@ -1,0 +1,50 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md. */
+
+/*
+	Picking several sessions in the session history and resuming them together (paradisSessionResumeMultiSelect.ts).
+	The checkbox takes the 16px place of the agent icon, so no row moves when it appears.
+*/
+.paradis-session-resume .row-pick { position: relative; flex: none; display: inline-flex; width: 16px; height: 16px; }
+/* A larger place to click than the 16px box, inside the row's own padding. */
+.paradis-session-resume .row-pick::after { content: ""; position: absolute; inset: calc(var(--vscode-spacing-size60) * -1) calc(var(--vscode-spacing-size40) * -1) calc(var(--vscode-spacing-size60) * -1) calc(var(--vscode-spacing-size80) * -1); }
+.paradis-session-resume .row-pick > .row-pick-box,
+.paradis-session-resume .row-pick > .row-pick-spinner { position: absolute; inset: 0; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; visibility: hidden; }
+/* The same box as the kit's check (paradisCheck.css). */
+.monaco-workbench .paradis-session-resume .row-pick > .row-pick-box { border: 1px solid var(--vscode-paradis-textMuted); border-radius: var(--vscode-cornerRadius-small); color: transparent; font-size: 12px; }
+.monaco-workbench .paradis-session-resume .paradis-session-resume-row.picked .row-pick > .row-pick-box { border-color: var(--vscode-paradis-primary); background: var(--vscode-paradis-primary); color: var(--vscode-paradis-primaryForeground); }
+.monaco-workbench .paradis-session-resume .row-pick > .row-pick-spinner { color: var(--vscode-paradis-textMuted); }
+.paradis-session-resume .paradis-session-resume-row:hover .row-pick > .row-pick-box,
+.paradis-session-resume .paradis-session-resume-row.picked .row-pick > .row-pick-box,
+.paradis-session-resume .paradis-session-resume-row.launching .row-pick > .row-pick-spinner { visibility: visible; }
+.paradis-session-resume .paradis-session-resume-row:hover .row-pick > .agent-badge,
+.paradis-session-resume .paradis-session-resume-row.picked .row-pick > .agent-badge,
+.paradis-session-resume .paradis-session-resume-row.launching .row-pick > :not(.row-pick-spinner) { visibility: hidden; }
+
+/* Why a session could not be resumed takes the place of its space and folder. */
+.paradis-session-resume .row-meta .batch-error { display: none; }
+.paradis-session-resume .paradis-session-resume-row.batch-failed .row-meta > span { display: none; }
+.paradis-session-resume .paradis-session-resume-row.batch-failed .row-meta > .batch-error { display: block; color: var(--vscode-paradis-danger); }
+
+.paradis-session-resume .paradis-session-resume-group > summary .group-picked { color: var(--vscode-paradis-text); }
+
+/* The strip under the list keeps the height of the key hint. */
+.paradis-session-resume .paradis-session-resume-keyhint.picking { display: flex; align-items: center; gap: var(--vscode-spacing-size80); }
+.paradis-session-resume .paradis-session-resume-keyhint .picked-count { flex: none; color: var(--vscode-paradis-textStrong); }
+.paradis-session-resume .paradis-session-resume-keyhint .picked-breakdown { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-paradis-textMuted); }
+.paradis-session-resume .paradis-session-resume-keyhint .picked-clear { flex: none; padding: 0 var(--vscode-spacing-size40); border: 0; border-radius: var(--vscode-cornerRadius-small); background: transparent; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
+.paradis-session-resume .paradis-session-resume-keyhint .picked-clear:hover { text-decoration: underline; }
+.monaco-workbench .paradis-session-resume .paradis-session-resume-keyhint .narrow-only { display: none; }
+
+.paradis-session-resume .paradis-session-resume-actions[hidden] { display: none; }
+.paradis-session-resume .paradis-session-resume-actions .batch-progress { margin-right: auto; }
+.paradis-session-resume .paradis-session-resume-actions .batch-outcome { flex-basis: 100%; overflow-wrap: anywhere; }
+
+/* One column: the buttons on the right are out of sight while the list is shown. */
+@container paradis-session-resume (max-width: 599px) {
+	.monaco-workbench .paradis-session-resume .paradis-session-resume-keyhint .narrow-only { display: inline-flex; }
+}
