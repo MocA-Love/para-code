@@ -123,7 +123,7 @@ export class ParadisVoiceAgentWindowService extends Disposable implements IParad
 
 			// 新しい会話を始める。前の窓を閉じたときに断るようにした組み込みの呼び元を、また通すようにする
 			void this.toolsService.open();
-			const conversation = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentConversation, () => Date.now()));
+			const conversation = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentConversation, () => Date.now(), (url: string, init: RequestInit) => fetch(url, init)));
 			this.windowConversation = conversation;
 			const voice = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentVoiceController, conversation));
 			const view = disposables.add(scopedInstantiationService.createInstance(ParadisVoiceAgentWindowView, auxiliaryWindow.container, conversation, voice, transparencyActive));

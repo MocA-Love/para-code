@@ -18,8 +18,11 @@ import { AuthInfo, Credentials, IRequestService } from '../../../../../platform/
 import { InMemoryStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
 import { IParadisVoiceAgentKeysService } from '../../browser/paradisVoiceAgentKeys.js';
 import { IParadisVoiceAgentToolsService } from '../../browser/paradisVoiceAgentToolsService.js';
+import { ParadisStreamFetch } from '../../browser/paradisVoiceAgentStreamFetch.js';
 import { ParadisVoiceAgentConversation } from '../../browser/paradisVoiceAgentConversation.js';
-import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
+import { ParadisVoiceAgentKeyProvider, paradisVoiceAgentModel } from '../../common/paradisVoiceAgent.js';
+import { paradisVoiceAgentLlmCostUsd } from '../../common/paradisVoiceAgentLlm.js';
+import { paradisEstimateTokens } from '../../common/paradisVoiceAgentLlmStream.js';
 
 /** 決めた応答を順に返し（最後の応答は繰り返す）、届いた要求のヘッダーの名前と本文を覚える。 */
 class ScriptedRequestService implements IRequestService {
@@ -70,7 +73,7 @@ suite('ParadisVoiceAgentConversation', () => {
 		const storage = store.add(new InMemoryStorageService());
 		const requests = new ScriptedRequestService(reply);
 		let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), new TestConfigurationService(settings), requests, storage, keyService, tools));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => (clock += 500), undefined, new TestConfigurationService(settings), requests, storage, keyService, tools));
 		return { conversation, storage, requests };
 	}
 
@@ -217,7 +220,7 @@ suite('ParadisVoiceAgentConversation', () => {
 		});
 		const calls: unknown[] = [];
 		const storage = store.add(new InMemoryStorageService());
-		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, new TestConfigurationService({}), requestService, storage, keys(['anthropic']), fakeTools({ list_terminals: '[]' }, calls)));
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, undefined, new TestConfigurationService({}), requestService, storage, keys(['anthropic']), fakeTools({ list_terminals: '[]' }, calls)));
 		const sent = conversation.send('ターミナルを見て');
 		while (requests.length === 0) {
 			await Promise.resolve();
@@ -231,6 +234,163 @@ suite('ParadisVoiceAgentConversation', () => {
 			calls: [],
 			state: 'idle',
 			entries: ['user'],
+		});
+	});
+
+	/** Messages API のストリーミングの見本を、割った断片で返す偽の fetch。 */
+	function streamingFetch(replies: readonly string[], sent: { url: string; headers: Record<string, string>; body: unknown }[]): ParadisStreamFetch {
+		let index = 0;
+		return async (url, init) => {
+			sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
+			const text = replies[Math.min(index++, replies.length - 1)];
+			const bytes = new TextEncoder().encode(text);
+			return new Response(new ReadableStream<Uint8Array>({
+				start(controller) {
+					// 5 バイトずつ（日本語の文字の途中でも割れる）
+					for (let i = 0; i < bytes.length; i += 5) {
+						controller.enqueue(bytes.slice(i, i + 5));
+					}
+					controller.close();
+				},
+			}), { status: 200 });
+		};
+	}
+
+	function sse(events: readonly object[]): string {
+		return events.map(event => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+	}
+
+	test('in a voice conversation, reads the reply as it streams: a short word before a tool, not the rest, then the answer', async () => {
+		const storage = store.add(new InMemoryStorageService());
+		const sent: { url: string; headers: Record<string, string>; body: unknown }[] = [];
+		const toolTurn = sse([
+			{ type: 'message_start', message: { content: [], usage: { input_tokens: 1000, output_tokens: 1 } } },
+			{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+			{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '見てみます。ターミナルは' } },
+			{ type: 'content_block_stop', index: 0 },
+			{ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} } },
+			{ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } },
+			{ type: 'content_block_stop', index: 1 },
+			{ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 30 } },
+			{ type: 'message_stop' },
+		]);
+		const answer = sse([
+			{ type: 'message_start', message: { content: [], usage: { input_tokens: 1200, output_tokens: 1 } } },
+			{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+			{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '三つです。' } },
+			{ type: 'content_block_stop', index: 0 },
+			{ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 10 } },
+			{ type: 'message_stop' },
+		]);
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch([toolTurn, answer], sent), new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), new ScriptedRequestService({ status: 500, body: '' }), storage, keys(['anthropic']), fakeTools({ list_terminals: '{"terminals":3}' })));
+		const said: string[] = [];
+		// 最初の音は返事の記録より先に届く
+		const outcome = await conversation.send('ターミナルを見て', { say: text => { said.push(text); conversation.setFirstAudio(900); } });
+		const second = sent[1]?.body as { stream?: boolean; messages: { role: string; content: unknown }[] };
+		assert.deepStrictEqual({
+			outcome,
+			said,
+			streamFlag: (sent[0].body as { stream?: boolean }).stream,
+			key: sent[0].headers['x-api-key'],
+			toolRoundBack: second.messages.slice(1),
+			entries: conversation.entries.map(entry => [entry.role, entry.text, entry.firstAudioMs ?? null]),
+			cost: Number(conversation.costUsd.toFixed(6)),
+		}, {
+			outcome: { streamed: true },
+			said: ['見てみます。', '三つです。'],
+			streamFlag: true,
+			key: 'fake-key',
+			// 道具を呼んだ回の返事は、読まなかった文字も含めて、そのまま戻す
+			toolRoundBack: [
+				{ role: 'assistant', content: [{ type: 'text', text: '見てみます。ターミナルは' }, { type: 'tool_use', id: 'toolu_1', name: 'list_terminals', input: {} }] },
+				{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '{"terminals":3}' }] },
+			],
+			entries: [['user', 'ターミナルを見て', null], ['tool', 'list_terminals', null], ['assistant', '見てみます。三つです。', 900]],
+			cost: 0.00024,
+		});
+	});
+
+	test('without a voice conversation, or for a company it cannot stream, it does not stream', async () => {
+		const sent: { url: string; headers: Record<string, string>; body: unknown }[] = [];
+		const storage = store.add(new InMemoryStorageService());
+		const requests = new ScriptedRequestService({ status: 200, body: HAIKU_REPLY });
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch([''], sent), new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), requests, storage, keys(['anthropic', 'gemini']), fakeTools({})));
+		const typed = await conversation.send('a');
+		const configured = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.llm.provider': 'gemini' });
+		const gemini = store.add(new ParadisVoiceAgentConversation(() => 0, streamingFetch([''], sent), configured, new ScriptedRequestService({ status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'はい' }] } }] }) }), storage, keys(['gemini']), fakeTools({})));
+		const voiced = await gemini.send('b', { say: () => { } });
+		assert.deepStrictEqual({ typed, voiced, fetched: sent.length }, { typed: { streamed: false }, voiced: { streamed: false }, fetched: 0 });
+	});
+
+	test('while streaming, a refused key and a stream that fails in the middle are reported like a buffered reply', async () => {
+		const storage = store.add(new InMemoryStorageService());
+		const invalid: ParadisVoiceAgentKeyProvider[] = [];
+		const refused: ParadisStreamFetch = async () => new Response('{"type":"error","error":{"type":"authentication_error"}}', { status: 401 });
+		const broken: ParadisStreamFetch = async () => new Response(sse([{ type: 'message_start', message: { content: [], usage: {} } }, { type: 'error', error: { type: 'overloaded_error' } }]), { status: 200 });
+		const problems: unknown[] = [];
+		for (const fetcher of [refused, broken]) {
+			const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, fetcher, new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), new ScriptedRequestService({ status: 500, body: '' }), storage, keys(['anthropic'], invalid), fakeTools({})));
+			await conversation.send('a', { say: () => { } });
+			problems.push(conversation.problem);
+		}
+		assert.deepStrictEqual({ problems, invalid }, {
+			problems: [{ kind: 'failure', provider: 'anthropic', failure: 'invalidKey' }, { kind: 'failure', provider: 'anthropic', failure: 'server' }],
+			invalid: ['anthropic'],
+		});
+	});
+
+	test('a reply stopped by talking over it is still charged: what the stream counted so far, or an estimate of what was sent', async () => {
+		const storage = store.add(new InMemoryStorageService());
+		// 流しながら受ける: message_start と最初の文字を送ったところで止める
+		let streamed: (() => void) | undefined;
+		const hanging: ParadisStreamFetch = async (_url, init) => new Response(new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode(sse([
+					{ type: 'message_start', message: { content: [], usage: { input_tokens: 2000, output_tokens: 1 } } },
+					{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+					{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '見てみます。' } },
+				])));
+				streamed?.();
+				init.signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')));
+			},
+		}), { status: 200 });
+		const conversation = store.add(new ParadisVoiceAgentConversation(() => 0, hanging, new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20 }), new ScriptedRequestService({ status: 500, body: '' }), storage, keys(['anthropic']), fakeTools({})));
+		const said = new Promise<void>(resolve => streamed = resolve);
+		const sending = conversation.send('ターミナルを見て', { say: () => { } });
+		await said;
+		await new Promise(resolve => setTimeout(resolve, 10));
+		conversation.cancel();
+		await sending;
+		const streamedCost = conversation.costUsd;
+		// 流さずに受ける会社: 届く前に止めたら、送った分を入力として見積もる
+		let sentBody = '';
+		const waiting = upcastPartial<IRequestService>({
+			request: (options: IRequestOptions, token: CancellationToken) => {
+				sentBody = String(options.data);
+				return new Promise<IRequestContext>((_resolve, reject) => {
+					const listener = token.onCancellationRequested(() => {
+						listener.dispose();
+						reject(new Error('Canceled'));
+					});
+				});
+			},
+		});
+		const configured = new TestConfigurationService({ 'paradis.voiceAgent.monthlyBudgetUsd': 20, 'paradis.voiceAgent.llm.provider': 'gemini' });
+		const gemini = store.add(new ParadisVoiceAgentConversation(() => 0, undefined, configured, waiting, storage, keys(['gemini']), fakeTools({})));
+		const asking = gemini.send('a');
+		await new Promise(resolve => setTimeout(resolve, 10));
+		gemini.cancel();
+		await asking;
+		const flashLite = paradisVoiceAgentModel('gemini', undefined);
+		assert.deepStrictEqual({
+			streamedCost: Number(streamedCost.toFixed(7)),
+			kept: conversation.entries.map(entry => [entry.role, entry.text]),
+			bufferedCost: Number(gemini.costUsd.toFixed(9)),
+		}, {
+			// 入力 2000 と、出力の見積もり（「見てみます。」の 6 文字）
+			streamedCost: Number(paradisVoiceAgentLlmCostUsd(paradisVoiceAgentModel('anthropic', undefined), 2000, 6).toFixed(7)),
+			kept: [['user', 'ターミナルを見て'], ['assistant', '見てみます。…']],
+			bufferedCost: Number(paradisVoiceAgentLlmCostUsd(flashLite, paradisEstimateTokens(sentBody), 0).toFixed(9)),
 		});
 	});
 });
