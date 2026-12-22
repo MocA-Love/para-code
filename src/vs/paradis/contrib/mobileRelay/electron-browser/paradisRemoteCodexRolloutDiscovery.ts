@@ -16,8 +16,9 @@
 //
 // 選び方:
 //  - 新しく始めた会話（`codex`・`codex fork`）: 作業ディレクトリが同じ root の会話で、起動より後に
-//    作られたもののうち一番新しいもの。一度受け付けた後は、それより後に作られた会話（/new 等）にだけ
-//    乗り換える
+//    作られたもののうち一番古いもの。一度受け付けた後は乗り換えない（TUI の /new と、接続先の別の
+//    ターミナルで同じ場所に始めた Codex は見分けられない。外の会話へ移るよりは、CLI を打ち直すか
+//    hook が届くのを待つ）
 //  - 再開（`codex resume <id>`）: 名前の末尾の thread id が一致する rollout だけ。id の無い再開
 //    （一覧から選ぶ・`--last`）は取り違えるので探さない（hook に任せる）
 //
@@ -320,6 +321,10 @@ export class ParadisRemoteCodexRolloutDiscovery extends Disposable {
 			const meta = await this.readMeta(URI.from({ scheme: homes[0].scheme, authority: homes[0].authority, path }));
 			return meta === undefined || meta === null || meta.subagent || meta.nonInteractive ? undefined : { path, createdAt: meta.createdAt };
 		}
+		// 受け付けた後は乗り換えない（同じ場所に後から作られた会話は、接続先の別のターミナルの Codex かもしれない）
+		if (watch.reported !== undefined) {
+			return undefined;
+		}
 		const minTime = watch.startedAt - START_TOLERANCE_MS;
 		const candidates: { readonly uri: URI; readonly mtime: number }[] = [];
 		for (const home of homes) {
@@ -337,13 +342,11 @@ export class ParadisRemoteCodexRolloutDiscovery extends Disposable {
 		const claimed = this.claimedByOthers(token);
 		candidates.sort((a, b) => b.mtime - a.mtime);
 		let read = 0;
-		// 起動後に作られたうちで一番古いもの（受け付けた後は、受け付けたものより後に作られたうちで一番古いもの）。
-		// 一番新しいものを選ぶと、同じ場所で後から起動した別の Codex の会話を取りうる
-		const after = watch.reported?.createdAt ?? Number.NEGATIVE_INFINITY;
+		// 起動後に作られたうちで一番古いもの。一番新しいものを選ぶと、同じ場所で後から起動した別の Codex の会話を取りうる
 		let best: { readonly path: string; readonly createdAt: number } | undefined;
 		for (const candidate of candidates) {
 			const path = candidate.uri.path;
-			if (claimed.has(path) || path === watch.reported?.path) {
+			if (claimed.has(path)) {
 				continue;
 			}
 			const cached = this.metaCache.get(candidate.uri.toString());
@@ -363,10 +366,6 @@ export class ParadisRemoteCodexRolloutDiscovery extends Disposable {
 			}
 			// 起動より後に作られたものだけ（同じ場所の古い会話を取らない）。作成時刻が読めないものは取らない
 			if (meta.createdAt === undefined || meta.createdAt < minTime) {
-				continue;
-			}
-			// 受け付けた後は、それより後に作られた会話（/new 等）にだけ乗り換える
-			if (meta.createdAt <= after || (watch.reported !== undefined && watch.reported.createdAt === undefined)) {
 				continue;
 			}
 			if (best === undefined || meta.createdAt < best.createdAt) {

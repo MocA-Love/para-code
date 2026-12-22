@@ -136,6 +136,71 @@ suite('ParadisAgentIdeToolProvider', () => {
 
 	const ops = (calls: ParadisAgentIdeRequest[]) => calls.map(call => call.op === 'sendKey' ? `sendKey:${call.key}` : call.op);
 
+	test('a built-in caller goes through the same target checks, decides its tier after resolving the target, and nothing is typed when it is refused', async () => {
+		const route = (env: ReturnType<typeof setup>, decide: (target: { agent: boolean; pressesEnter: boolean }) => string | undefined) => {
+			const seen: string[] = [];
+			return {
+				seen,
+				value: {
+					callWindow: async (request: object) => {
+						const call = request as ParadisAgentIdeRequest;
+						env.calls.push(call);
+						return {
+							...(call.op === 'resolveWriteTarget' ? { ok: true, data: { terminal: call.terminal }, internal: { paneToken: TARGET, status: 'idle', agent: env.state.agent, screen: env.state.screen } } : {}),
+							...(call.op === 'sendInput' ? { ok: true, data: { typed: true } } : {}),
+							...(call.op === 'sendKey' ? { ok: true, data: { key: call.key } } : {}),
+						};
+					},
+					hooks: env.context,
+					confirm: async (target: { agent: boolean; pressesEnter: boolean }) => {
+						seen.push(`${target.agent ? 'agent' : 'shell'}:${target.pressesEnter ? 'enter' : 'no-enter'}`);
+						return decide(target);
+					},
+				},
+			};
+		};
+		const toAgent = setup();
+		const agentRoute = route(toAgent, () => undefined);
+		const sent = text(await toAgent.provider.callBuiltinWrite('send_terminal_input', { terminal: 't_1', text: 'go', press_enter: true }, agentRoute.value));
+		const shell = setup({ shellCommands: true });
+		shell.state.agent = false;
+		const shellRoute = route(shell, target => !target.agent && target.pressesEnter ? 'needs the user' : undefined);
+		const refused = text(await shell.provider.callBuiltinWrite('send_terminal_input', { terminal: 't_1', text: 'ls', press_enter: true }, shellRoute.value));
+		const keyRoute = route(shell, () => undefined);
+		const key = text(await shell.provider.callBuiltinWrite('send_terminal_key', { terminal: 't_1', key: 'ctrl_c' }, keyRoute.value));
+		const off = setup({ actionsEnabled: false });
+		const offRoute = route(off, () => undefined);
+		const disabled = text(await off.provider.callBuiltinWrite('send_terminal_input', { terminal: 't_1', text: 'go', press_enter: false }, offRoute.value));
+		// cancelled after the text was typed: Enter is not pressed, and the answer says the text is left on the line
+		const cancelled = setup();
+		const abort = new AbortController();
+		const cancelRoute = route(cancelled, () => undefined);
+		const callWindow = cancelRoute.value.callWindow;
+		cancelRoute.value.callWindow = async (request: object) => {
+			const result = await callWindow(request);
+			if ((request as ParadisAgentIdeRequest).op === 'sendInput') {
+				abort.abort();
+			}
+			return result;
+		};
+		const afterPaste = text(await cancelled.provider.callBuiltinWrite('send_terminal_input', { terminal: 't_1', text: 'go', press_enter: true }, cancelRoute.value, abort.signal));
+		assert.deepStrictEqual({
+			sent: [sent.isError, ops(toAgent.calls), agentRoute.seen],
+			afterPaste: [afterPaste.body.endsWith('still on the terminal\'s input line.'), ops(cancelled.calls)],
+			refused: [refused, shellRoute.seen],
+			key: [key.isError, keyRoute.seen],
+			shellCalls: ops(shell.calls),
+			disabled: [disabled.isError, off.calls.length],
+		}, {
+			sent: [false, ['resolveWriteTarget', 'sendInput', 'resolveWriteTarget', 'sendKey:enter'], ['agent:enter']],
+			afterPaste: [true, ['resolveWriteTarget', 'sendInput']],
+			refused: [{ isError: true, body: 'needs the user' }, ['shell:enter']],
+			key: [false, ['shell:no-enter']],
+			shellCalls: ['resolveWriteTarget', 'resolveWriteTarget', 'sendKey:ctrl_c'],
+			disabled: [true, 0],
+		});
+	});
+
 	test('ignores tools it does not own', async () => {
 		const { provider, context } = setup();
 		assert.strictEqual(await provider.callTool(CALLER, 'take_snapshot', {}, undefined, context), undefined);

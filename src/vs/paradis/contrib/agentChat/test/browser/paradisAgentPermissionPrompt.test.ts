@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import type { ITerminalInstance } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
-import { paradisClaudeResumeScreenPrompt, paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromptRegionShows, paradisClaudeDraftHoldKind, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsClaudeResumePrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisVisibleTerminalLogicalText } from '../../browser/paradisAgentTuiInput.js';
+import { paradisScreenHoldsMessage, paradisClaudeResumeScreenPrompt, paradisPermissionPromptHash, paradisPermissionPromptParts, paradisPromptRegionShows, paradisClaudeDraftHoldKind, paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeDraftHold, paradisScreenShowsClaudeResumePrompt, paradisScreenShowsClaudeYesNoPlanPrompt, paradisScreenShowsPermissionPrompt, paradisScreenShowsQuestionPrompt, paradisVisibleTerminalLogicalText } from '../../browser/paradisAgentTuiInput.js';
 import { paradisApprovalScreenPiece, paradisCodexApprovalFormShown, paradisCodexApprovalFormShows, paradisParseApprovalOptions, paradisParsePermissionWarning } from '../../../mobileRelay/common/paradisAgentApprovalOptions.js';
 import { CODEX_EXEC_APPROVAL_DETAIL, CODEX_EXEC_APPROVAL_SCREEN, CODEX_MCP_APPROVAL_DETAIL, CODEX_MCP_APPROVAL_SCREEN, CODEX_WORKING_SCREEN } from './paradisCodexPromptScreens.js';
 
@@ -351,6 +351,20 @@ suite('Claude Code resume prompt on screen (Claude Code 2.1.306)', () => {
 		}, {
 			kinds: ['resume', 'resume', 'session-age', 'newer-model', undefined, undefined],
 			agent: [true, false, true, false],
+		});
+	});
+
+	test('holds a message back from a dialog it does not know, also when keybindings.json renames the keys in the footer', () => {
+		// 知らない確認でも、出ている間の Enter は選択肢（ここでは「Yes, try it」）を選ぶ
+		const rebound = otherDialog.replace('Enter to confirm \u00b7 Esc to cancel', 'ctrl+y to confirm \u00b7 ctrl+g to cancel');
+		assert.deepStrictEqual({
+			claude: [otherDialog, rebound, answered].map(screen => paradisScreenHoldsMessage(screen, 'claude')),
+			unknownAgent: [otherDialog, rebound, answered].map(screen => paradisScreenHoldsMessage(screen)),
+			codex: [otherDialog, rebound, answered].map(screen => paradisScreenHoldsMessage(screen, 'codex')),
+		}, {
+			claude: [true, true, false],
+			unknownAgent: [true, true, false],
+			codex: [false, false, false],
 		});
 	});
 

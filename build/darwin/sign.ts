@@ -18,10 +18,13 @@ function getEntitlementsForFile(filePath: string): string {
 	if (/\/vs\/paradis\/contrib\/simulator\/node\/media\/serve-sim\/dist\/(simduo\/serve-sim-duo-hid|simax\/serve-sim-ax-settings)$/.test(filePath)) {
 		return path.join(baseDir, 'paradis', 'simulator', 'paradis-serve-sim-guest-entitlements.plist');
 	}
+	// PARA-PATCH: the speech helper opens the microphone for the voice agent (voice-io), so it gets only the audio-input entitlement.
+	if (filePath.endsWith('/Contents/Helpers/ParadisSpeech')) {
+		return path.join(baseDir, 'paradis', 'speech', 'paradis-speech-entitlements.plist');
+	}
 	// PARA-PATCH: the Para Code Computer Use helper gets empty entitlements (Accessibility and Screen Recording come from TCC, not entitlements).
-	// PARA-PATCH: so does the dictation speech helper (it reads PCM from stdin and never opens the microphone itself).
 	// PARA-PATCH: and the vendored serve-sim Mach-O files the simulator host loads and spawns (src/vs/paradis/contrib/simulator).
-	if (filePath.includes('/Para Code Computer Use.app') || filePath.endsWith('/Contents/Helpers/ParadisSpeech') || filePath.includes('/vs/paradis/contrib/simulator/node/media/serve-sim/dist/')) {
+	if (filePath.includes('/Para Code Computer Use.app') || filePath.includes('/vs/paradis/contrib/simulator/node/media/serve-sim/dist/')) {
 		return path.join(baseDir, 'paradis', 'computerUse', 'paradis-computer-use-entitlements.plist');
 	}
 	if (filePath.includes(' Helper (GPU).app')) {

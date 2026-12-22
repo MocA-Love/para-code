@@ -60,6 +60,13 @@ const TRUST_DIALOG_HEADERS: readonly RegExp[] = [
 ];
 
 /**
+ * Claude Code の信頼の確認の見出し。2.1.353 から「Trust this folder?」だけになった。Codex の本文も同じ文で始まるので、どちらの
+ * 確認かは選択肢の文言で分ける。会話の本文にも出やすい短い文なので、準備完了の判定から外す見出し（上の表）には入れない
+ * （2.1.353 からの確認の画面には、準備完了の印になる文言は出ない）。
+ */
+const CLAUDE_TRUST_DIALOG_HEADER = new RegExp(`${TRUST_DIALOG_HEADERS[0].source}|Trustthisfolder\\?`);
+
+/**
  * Codex の起動時の選択画面の文言（空白と罫線を落とした形）。更新の案内の見出し・キーの行・選択肢と、hooks の
  * 確認の見出し。準備完了の判定から外すために使う（codex-cli 0.158.0 / 0.160.0）。
  */
@@ -72,12 +79,13 @@ const CODEX_CHOICE_SCREEN_TEXT = /Updateavailable\u00b7|entercontinue\u00b7escsk
  */
 export const PARADIS_AGENT_STARTUP_SCREEN_RULES: readonly IParadisAgentStartupScreenRule[] = [
 	{
-		// 見出しは「Accessing workspace:」と「Quick safety check: …」。選択肢は番号無しで、既定で
-		// 断る側にカーソルがある（2.1.283 の `hideIndexes` / `cancelFirst` / `focus: "cancel"`）。
+		// 見出しは 2.1.352 まで「Accessing workspace:」と「Quick safety check: …」、2.1.353 から
+		// 「Trust this folder?」。選択肢は番号無しで、既定で断る側にカーソルがある（2.1.283 の
+		// `hideIndexes` / `cancelFirst` / `focus: "cancel"`。2.1.354 の実画面でも同じ）。
 		agent: 'claude',
 		state: 'trust_dialog',
-		observedIn: 'Claude Code 2.1.283',
-		allOf: [TRUST_DIALOG_HEADERS[0]],
+		observedIn: 'Claude Code 2.1.283 / 2.1.346 / 2.1.353 / 2.1.354',
+		allOf: [CLAUDE_TRUST_DIALOG_HEADER],
 		choices: [/^Yes, I trust this folder$/, /^No, (?:exit|continue without these permissions)$/],
 	},
 	{
@@ -132,8 +140,16 @@ export const PARADIS_AGENT_STARTUP_SCREEN_RULES: readonly IParadisAgentStartupSc
 	},
 ];
 
-/** 見る画面の末尾の行数（確認の画面と入力欄は画面の下の方に出る）。 */
+/** 見る画面の末尾の行数（確認の画面と入力欄は、出ている文字の下の方にある）。 */
 const STARTUP_SCREEN_TAIL_LINES = 30;
+
+/**
+ * 見る範囲の行。末尾の空行は数えない（開いたばかりのペインでは確認が画面の上に出て、その下は空行のまま残る。
+ * 空行も数えると、縦に長いペインで確認が範囲の外になる）。
+ */
+function startupScreenTail(screen: string): string[] {
+	return screen.trimEnd().split('\n').slice(-STARTUP_SCREEN_TAIL_LINES);
+}
 
 /** 空白（改行を含む）と罫線の文字を落とす。 */
 function compactScreen(text: string): string {
@@ -149,14 +165,24 @@ function parseChoiceLine(line: string): { readonly cursor: boolean; readonly lab
 	return match?.groups ? { cursor: match.groups.cursor !== undefined, label: match.groups.label } : undefined;
 }
 
-/** 隣り合う2行（空行は飛ばす）が、選択肢の2つにそれぞれ当たり、どちらかにカーソルがあるか。 */
+/**
+ * 選択肢の2行より下にあってよい行の数（操作の説明。狭いペインでは折り返す）。確認は画面の最後に出るので、これより多ければ、
+ * 会話の本文に残った文言の下に入力欄が戻っている（入力欄は上下の罫線とモードの表示で4行ある）。
+ */
+const CHOICE_FOOTER_MAX_LINES = 3;
+
+/** 最下部の隣り合う2行（空行は飛ばす）が、選択肢の2つにそれぞれ当たり、どちらかにカーソルがあるか。 */
 function showsChoicePair(lines: readonly string[], [first, second]: readonly [RegExp, RegExp]): boolean {
-	const choices = lines.map(parseChoiceLine).filter((line): line is { readonly cursor: boolean; readonly label: string } => line !== undefined);
+	const filled = lines.filter(line => line.trim().length > 0);
+	const choices = filled.flatMap((line, row) => {
+		const choice = parseChoiceLine(line);
+		return choice !== undefined ? [{ ...choice, row }] : [];
+	});
 	for (let index = 0; index + 1 < choices.length; index++) {
 		const a = choices[index];
 		const b = choices[index + 1];
 		const pairs = (first.test(a.label) && second.test(b.label)) || (second.test(a.label) && first.test(b.label));
-		if (pairs && (a.cursor || b.cursor)) {
+		if (pairs && (a.cursor || b.cursor) && filled.length - 1 - b.row <= CHOICE_FOOTER_MAX_LINES) {
 			return true;
 		}
 	}
@@ -172,7 +198,7 @@ export function paradisTrustDialogCursor(screen: string | undefined): { readonly
 	if (paradisAgentStartupScreenState(screen) !== 'trust_dialog') {
 		return undefined;
 	}
-	const lines = screen!.split('\n').slice(-STARTUP_SCREEN_TAIL_LINES);
+	const lines = startupScreenTail(screen!);
 	const tail = compactScreen(lines.join('\n'));
 	const choices = lines.map(parseChoiceLine).filter((line): line is { readonly cursor: boolean; readonly label: string } => line !== undefined);
 	for (const rule of PARADIS_AGENT_STARTUP_SCREEN_RULES) {
@@ -226,7 +252,7 @@ export function paradisAgentStartupScreenState(screen: string | undefined): Para
 	if (screen === undefined || screen.length === 0) {
 		return undefined;
 	}
-	const lines = screen.split('\n').slice(-STARTUP_SCREEN_TAIL_LINES);
+	const lines = startupScreenTail(screen);
 	const tail = compactScreen(lines.join('\n'));
 	for (const rule of PARADIS_AGENT_STARTUP_SCREEN_RULES) {
 		if (rule.allOf.every(pattern => pattern.test(tail))

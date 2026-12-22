@@ -1,0 +1,309 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/* PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md. */
+
+/* 音声エージェントの別ウィンドウ「声」（paradisVoiceAgentWindowView.ts）。帯と記録の面はエージェント一覧の窓に合わせる。 */
+
+.paradis-voice-agent-window {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	background-color: var(--vscode-editor-background);
+	color: var(--vscode-foreground);
+	font-size: var(--vscode-fontSize-body1);
+}
+
+.paradis-voice-agent-toolbar {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	min-height: 36px;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size100);
+	border-bottom: 1px solid var(--vscode-paradis-lineSubtle);
+	background-color: var(--vscode-paradis-surface);
+}
+
+.paradis-voice-agent-mode,
+.paradis-voice-agent-brain,
+.paradis-voice-agent-cost {
+	flex: none;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.paradis-voice-agent-brain {
+	flex: 0 1 auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-voice-agent-grow {
+	flex: 1;
+	min-width: 0;
+}
+
+.paradis-voice-agent-cost {
+	font-size: var(--vscode-fontSize-label2);
+	color: var(--vscode-paradis-textMuted);
+	font-variant-numeric: tabular-nums;
+}
+
+.paradis-voice-agent-banner {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size100);
+	border-bottom: 1px solid var(--vscode-paradis-lineSubtle);
+	background-color: var(--vscode-paradis-raised);
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-warning);
+}
+
+.paradis-voice-agent-banner.hidden {
+	display: none;
+}
+
+.paradis-voice-agent-banner.danger {
+	color: var(--vscode-paradis-danger);
+}
+
+.paradis-voice-agent-banner > .codicon {
+	flex: none;
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.paradis-voice-agent-banner-text {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.paradis-voice-agent-log {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size120);
+}
+
+/* 縦に並べた子が縮んで潰れないように（会話の記録は長くなればスクロールする） */
+.paradis-voice-agent-log > * {
+	flex: none;
+}
+
+.paradis-voice-agent-empty {
+	margin: auto;
+	max-width: 420px;
+	text-align: center;
+	line-height: 1.6;
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-voice-agent-message {
+	max-width: 86%;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size100);
+	border-radius: var(--paradis-radius-inner);
+	border: 1px solid var(--vscode-paradis-lineSubtle);
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.paradis-voice-agent-message.user {
+	align-self: flex-end;
+	border-color: transparent;
+	background-color: var(--vscode-paradis-fillSelected);
+	color: var(--vscode-paradis-textStrong);
+}
+
+.paradis-voice-agent-message.assistant {
+	align-self: flex-start;
+	background-color: var(--vscode-paradis-raised);
+}
+
+/* 声の会話の知らせ（発話を渡さなかった理由など）。会話ではないので吹き出しにしない */
+.paradis-voice-agent-message.note {
+	align-self: center;
+	max-width: 100%;
+	padding: 0;
+	border-color: transparent;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+	text-align: center;
+}
+
+/* 聞き取りの途中（確定するか消えるまで） */
+.paradis-voice-agent-message.user.interim {
+	border: 1px dashed var(--vscode-paradis-lineStrong);
+	background-color: transparent;
+	color: var(--vscode-paradis-textMuted);
+}
+
+/* 操作の確かめ（許可・やめる） */
+.paradis-voice-agent-approval {
+	align-self: stretch;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size100);
+	border: 1px solid var(--vscode-paradis-line);
+	border-radius: var(--paradis-radius-inner);
+	background-color: var(--vscode-paradis-raised);
+}
+
+.paradis-voice-agent-approval-text {
+	line-height: 1.6;
+	color: var(--vscode-paradis-textStrong);
+	overflow-wrap: anywhere;
+}
+
+.paradis-voice-agent-approval-buttons {
+	display: flex;
+	gap: var(--vscode-spacing-size60);
+}
+
+.paradis-voice-agent-approval-hint,
+.paradis-voice-agent-approval-result {
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+}
+
+.paradis-voice-agent-meta {
+	margin-top: calc(-1 * var(--vscode-spacing-size40));
+	font-size: var(--vscode-fontSize-label2);
+	color: var(--vscode-paradis-textFaint);
+	font-variant-numeric: tabular-nums;
+}
+
+.paradis-voice-agent-meta.user {
+	align-self: flex-end;
+}
+
+.paradis-voice-agent-bar {
+	flex: none;
+	display: flex;
+	align-items: center;
+	/* 狭い窓では文字の欄を次の行へ送り、はみ出さないようにする */
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size100);
+	border-top: 1px solid var(--vscode-paradis-lineSubtle);
+	background-color: var(--vscode-paradis-surface);
+}
+
+.paradis-voice-agent-status {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-textMuted);
+	white-space: nowrap;
+}
+
+.paradis-voice-agent-status::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	border-radius: var(--vscode-cornerRadius-circle);
+	background-color: var(--vscode-paradis-textFaint);
+}
+
+.paradis-voice-agent-status.thinking::before {
+	background-color: var(--vscode-paradis-accent);
+}
+
+.monaco-workbench.monaco-enable-motion .paradis-voice-agent-status.thinking::before {
+	animation: paradis-status-pulse 1.6s ease-in-out infinite;
+}
+
+.paradis-voice-agent-status.listening::before {
+	background-color: var(--vscode-paradis-success);
+}
+
+.paradis-voice-agent-status.speaking::before {
+	background-color: var(--vscode-paradis-accent);
+}
+
+.monaco-workbench.monaco-enable-motion .paradis-voice-agent-status.speaking::before {
+	animation: paradis-status-pulse 1.6s ease-in-out infinite;
+}
+
+
+/* 押して話す: 押している間 */
+.paradis-voice-agent-talk.active {
+	color: var(--vscode-paradis-primaryForeground);
+	background-color: var(--vscode-paradis-primary);
+	border-color: var(--vscode-paradis-primary);
+}
+
+.paradis-voice-agent-talk {
+	touch-action: none;
+	user-select: none;
+}
+
+/* 声の会話中。押すと止まる */
+.paradis-voice-agent-mic.active {
+	color: var(--vscode-paradis-primaryForeground);
+	background-color: var(--vscode-paradis-primary);
+}
+
+.paradis-voice-agent-mic.active:hover {
+	background-color: var(--vscode-paradis-primaryHover);
+}
+
+.paradis-voice-agent-bar > .paradis-field.paradis-voice-agent-input {
+	/* 狭い窓でも文字の欄が見えるだけの幅は残す */
+	flex: 1 1 160px;
+	min-width: 120px;
+}
+
+/* 状態は短い文字だけ。長い説明はツールチップに出す */
+.paradis-voice-agent-status {
+	max-width: 110px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* 声の登録の途中だけ出す帯 */
+.paradis-voice-agent-enroll-strip {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size100);
+	border-top: 1px solid var(--vscode-paradis-lineSubtle);
+	background-color: var(--vscode-paradis-raised);
+}
+
+.paradis-voice-agent-enroll-text {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-paradis-text);
+	overflow-wrap: anywhere;
+}
+
+/* 透過が有効な間は OS のタイトルバーが無い（paradisVoiceAgentWindowService.ts）。エージェント一覧の窓と同じく、
+	見出しをつまんで窓を動かせるようにし、macOS が左上に描く信号の 3 つの分（titlebarpart.css と同じ 70px）を空ける。
+	押せる部品は no-drag に戻す（ParadisButton は <a> なので button では当たらない） */
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar {
+	-webkit-app-region: drag;
+	padding-left: 70px;
+}
+
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar .monaco-button,
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar .paradis-voice-agent-mode,
+.paradis-voice-agent-window.paradis-voice-agent-transparent .paradis-voice-agent-toolbar .paradis-voice-agent-cost {
+	-webkit-app-region: no-drag;
+}

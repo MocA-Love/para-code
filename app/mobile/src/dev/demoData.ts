@@ -141,11 +141,11 @@ function demoChats(): Map<string, AgentChatState> {
 /** コストの画面の見本（90日ぶんの日別・モデル別、進行中の5時間ブロック、worktree を含むプロジェクト）。 */
 function demoCost(now: number): UsageDashboardResult {
 	const models = [
-		{ model: 'claude-opus-5-5', agent: 'claude' as const, base: 420 },
+		{ model: 'claude-opus-5-6', agent: 'claude' as const, base: 420 },
 		{ model: 'claude-fable-5-2', agent: 'claude' as const, base: 140 },
-		{ model: 'claude-sonnet-5-5', agent: 'claude' as const, base: 65 },
+		{ model: 'claude-sonnet-5-6', agent: 'claude' as const, base: 65 },
 		{ model: 'gpt-6.3-astra', agent: 'codex' as const, base: 58 },
-		{ model: 'claude-haiku-5', agent: 'claude' as const, base: 4 },
+		{ model: 'claude-haiku-5-5', agent: 'claude' as const, base: 4 },
 		{ model: 'gemini-4-pro', agent: 'gemini' as const, base: 3 },
 		{ model: 'qwen4-35b-local', agent: 'other' as const, base: 0 },
 	];
@@ -171,8 +171,8 @@ function demoCost(now: number): UsageDashboardResult {
 		days,
 		block: { startTime: now - 49 * 60_000, endTime: now + 251 * 60_000, costUSD: 8.97, projectedCost: 203.42, projectedTokens: 681_000_000, costPerHour: 40.65, tokensPerMinute: 2_266_000 },
 		sessions: [
-			{ project: 'sample-app-2', rawProject: '-Volumes-SSD-github-sample-app-2', lastActivity: now - 36 * 60_000, models: ['claude-opus-5-5', 'claude-haiku-5'], totalTokens: 50_400_000_000, totalCost: 15_438.2 },
-			{ project: 'sample-app', rawProject: '-Volumes-SSD-github-sample-app', lastActivity: now - 38 * 60_000, models: ['claude-opus-5-5'], totalTokens: 1_800_000_000, totalCost: 660.37 },
+			{ project: 'sample-app-2', rawProject: '-Volumes-SSD-github-sample-app-2', lastActivity: now - 36 * 60_000, models: ['claude-opus-5-6', 'claude-haiku-5-5'], totalTokens: 50_400_000_000, totalCost: 15_438.2 },
+			{ project: 'sample-app', rawProject: '-Volumes-SSD-github-sample-app', lastActivity: now - 38 * 60_000, models: ['claude-opus-5-6'], totalTokens: 1_800_000_000, totalCost: 660.37 },
 			{ project: 'para-code', rawProject: '-Users-example-github-para-code', lastActivity: now - 54 * 60_000, models: ['gpt-6.3-astra'], totalTokens: 5_800_000_000, totalCost: 2_785.1 },
 		],
 		projects: [

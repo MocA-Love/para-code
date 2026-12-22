@@ -29,6 +29,9 @@ export class ParadisWorktreeRemovalGuard {
 	}
 }
 
+/** ウィンドウに 1 つの台帳。画面の［削除］とエージェントの remove_space（確認なしの削除）が同じものを使う。 */
+export const paradisWorktreeRemovalGuard = new ParadisWorktreeRemovalGuard();
+
 /**
  * スペースの退役の準備が止まったときに出す通知の文言。利用者が保存の確認で［キャンセル］を選んだ
  * ときは、本人が止めたのが分かっているので何も出さない（undefined）。

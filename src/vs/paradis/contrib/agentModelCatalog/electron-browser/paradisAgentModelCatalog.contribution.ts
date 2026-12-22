@@ -81,7 +81,7 @@ export class ParadisAgentModelCatalogService extends Disposable implements IPara
 		return paradisResolveAgentTemplates(this.configurationService, this.catalogs);
 	}
 
-	getSwitchableModels(agentId: string): readonly { readonly id: string; readonly resolvedModel?: string }[] {
+	getSwitchableModels(agentId: string): readonly { readonly id: string; readonly resolvedModel?: string; readonly cliVersion?: string }[] {
 		return paradisSwitchableAgentModels(agentId, this.getAgentTemplates(), this.catalogs);
 	}
 

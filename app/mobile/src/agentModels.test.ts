@@ -25,14 +25,58 @@ const PC_AGENTS: WorktreeAgentDef[] = [
 const summary = (options: ReturnType<typeof agentModelOptions>) => options.map(option => `${option.id}|${option.label}|${option.aliases.join(',')}|${option.efforts.length}`);
 
 describe('Claude のモデル候補', () => {
-	test('固定表は今の別名の指す先（fable は Fable 5.2）で、Haiku 5.5 も effort を持つ', () => {
+	test('固定表は別名の行に版を書かず、Haiku 5.5 も effort を持つ', () => {
 		expect(summary(agentModelOptions('claude'))).toEqual([
-			'fable|Fable 5.2|claude-fable-5-2|5',
-			'opus|Opus 5.5|claude-opus-5-5|5',
-			'sonnet|Sonnet 5.5|claude-sonnet-5-5|5',
-			'haiku|Haiku 5.5|claude-haiku-5-5|5',
+			'fable|Fable|claude-fable-5-2|5',
+			'opus|Opus|claude-opus-5-6|5',
+			'sonnet|Sonnet|claude-sonnet-5-6|5',
+			'haiku|Haiku|claude-haiku-5-5|5',
 		]);
 		expect(agentModelOptions('codex')).toEqual([]);
+	});
+
+	test('PC の一覧が無いときは、固定表に無い版で動いている会話のモデルを足し、エフォートを選べるようにする', () => {
+		const extra = (model: string | undefined, catalog?: ReturnType<typeof agentModelOptions>) => summary(agentModelOptions('claude', catalog, model)).slice(4);
+		expect({
+			previous: extra('claude-opus-5-5'),
+			matched: matchAgentModel('claude', 'claude-opus-5-5', agentModelOptions('claude', undefined, 'claude-opus-5-5'))?.efforts,
+			current: extra('claude-opus-5-6'),
+			alias: extra('opus'),
+			old: extra('claude-haiku-4-5-20251001'),
+			unknown: extra('my-gateway-model'),
+			none: extra(undefined),
+			fromPc: summary(agentModelOptions('claude', claudeModelOptionsFromAgents(PC_AGENTS), 'claude-sonnet-5-5')).length,
+		}).toEqual({
+			previous: ['claude-opus-5-5|Opus 5.5|claude-opus-5-5|5'],
+			matched: EFFORTS,
+			current: [],
+			alias: [],
+			old: [],
+			unknown: [],
+			none: [],
+			fromPc: 5,
+		});
+	});
+
+	test('固定表でも、会話で動いている版の行だけは版つきで出し、使用中の行は変わらない', () => {
+		const running = (model: string) => {
+			const options = agentModelOptions('claude', undefined, model);
+			const current = matchAgentModel('claude', model, options);
+			return [options.map(option => option.label), current?.id, current?.label];
+		};
+		expect({
+			current: running('claude-opus-5-6'),
+			long: running('claude-opus-5-6[1m]'),
+			dated: running('claude-haiku-5-5-20260101'),
+			previous: running('claude-sonnet-5-5'),
+			alias: running('opus'),
+		}).toEqual({
+			current: [['Fable', 'Opus 5.6', 'Sonnet', 'Haiku'], 'opus', 'Opus 5.6'],
+			long: [['Fable', 'Opus 5.6', 'Sonnet', 'Haiku'], 'opus', 'Opus 5.6'],
+			dated: [['Fable', 'Opus', 'Sonnet', 'Haiku 5.5'], 'haiku', 'Haiku 5.5'],
+			previous: [['Fable', 'Opus', 'Sonnet', 'Haiku', 'Sonnet 5.5'], 'claude-sonnet-5-5', 'Sonnet 5.5'],
+			alias: [['Fable', 'Opus', 'Sonnet', 'Haiku'], 'opus', 'Opus'],
+		});
 	});
 
 	test('PC の一覧は正式IDが付いているときだけ使い、ラベルは括弧の中を名前にする', () => {
@@ -56,11 +100,11 @@ describe('Claude のモデル候補', () => {
 		const pcOptions = claudeModelOptionsFromAgents(PC_AGENTS) ?? [];
 		const match = (model: string | undefined, options = agentModelOptions('claude')) => matchAgentModel('claude', model, options)?.label;
 		expect({
-			fixed: ['claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-fable-5-1', 'opus', 'claude-opus-5-5[1m]', undefined].map(model => match(model)),
+			fixed: ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-fable-5-1', 'opus', 'claude-opus-5-6[1m]', undefined].map(model => match(model)),
 			pc: ['claude-opus-5-5', 'claude-opus-5', 'claude-haiku-4-5-20251001', 'claude-fable-5-1'].map(model => match(model, pcOptions)),
 			names: ['claude-opus-5-5', 'claude-fable-5', 'claude-haiku-4-5-20251001', 'claude-mythos-5-1', 'gpt-5.5'].map(claudeModelDisplayName),
 		}).toEqual({
-			fixed: ['Opus 5.5', 'Fable 5.2', 'Haiku 5.5', undefined, undefined, undefined, 'Opus 5.5', 'Opus 5.5', undefined],
+			fixed: ['Opus', undefined, 'Fable', 'Haiku', undefined, undefined, undefined, 'Opus', 'Opus', undefined],
 			pc: ['Opus 5.5', 'Opus 5', 'Haiku 4.5', 'Fable 5.1'],
 			names: ['Opus 5.5', 'Fable 5', 'Haiku 4.5', 'Mythos 5.1', undefined],
 		});

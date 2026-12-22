@@ -2,7 +2,7 @@
 
 import type { UsageAgent, UsageBlockData, UsageDashboardResult, UsageSessionData } from '../../store.js';
 import { chartOther, chartSeries } from '../../theme.js';
-import { localDateKey } from '../../usageFormat.js';
+import { dayUnpriced, isUnpricedSlice, localDateKey } from '../../usageFormat.js';
 import type { AgentFilter, ModelCost } from './usageDetailModel.js';
 
 /**
@@ -62,8 +62,10 @@ export interface CostTotals {
 	readonly totalTokens: number;
 	/** キャッシュ読み取り率（%）。入力側のトークンが無ければ undefined。 */
 	readonly cacheReadRate: number | undefined;
-	/** エージェントごとのコスト（多い順。コストのあるものだけ）。 */
-	readonly agentCosts: readonly { readonly agent: UsageAgent; readonly cost: number }[];
+	/** エージェントごとのコスト（多い順。コストのあるものと、単価の分からないもの）。 */
+	readonly agentCosts: readonly { readonly agent: UsageAgent; readonly cost: number; readonly unpriced?: boolean }[];
+	/** 単価の分からない分があり、`cost` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 /**
@@ -78,6 +80,7 @@ export function costTotals(data: UsageDashboardResult, windowDays: number, agent
 	let cacheCreationTokens = 0;
 	let cacheReadTokens = 0;
 	const byAgent = new Map<UsageAgent, number>();
+	const unpricedAgents = new Set<UsageAgent>();
 	for (const day of data.days) {
 		if (day.date < cutoff) {
 			continue;
@@ -93,6 +96,9 @@ export function costTotals(data: UsageDashboardResult, windowDays: number, agent
 			cacheCreationTokens += slice.cacheCreationTokens;
 			cacheReadTokens += slice.cacheReadTokens;
 			byAgent.set(slice.agent, (byAgent.get(slice.agent) ?? 0) + sliceCost);
+			if (isUnpricedSlice(slice)) {
+				unpricedAgents.add(slice.agent);
+			}
 		}
 	}
 	const cacheDenominator = inputTokens + cacheCreationTokens + cacheReadTokens;
@@ -105,9 +111,10 @@ export function costTotals(data: UsageDashboardResult, windowDays: number, agent
 		totalTokens: inputTokens + outputTokens + cacheCreationTokens + cacheReadTokens,
 		cacheReadRate: cacheDenominator > 0 ? (cacheReadTokens / cacheDenominator) * 100 : undefined,
 		agentCosts: [...byAgent.entries()]
-			.filter(([, value]) => value > 0)
+			.filter(([key, value]) => value > 0 || unpricedAgents.has(key))
 			.sort((a, b) => b[1] - a[1])
-			.map(([key, value]) => ({ agent: key, cost: value })),
+			.map(([key, value]) => ({ agent: key, cost: value, ...(unpricedAgents.has(key) ? { unpriced: true } : {}) })),
+		...(unpricedAgents.size > 0 ? { unpriced: true } : {}),
 	};
 }
 
@@ -215,6 +222,8 @@ export interface DailyStack {
 	readonly segments: readonly DailyStackSegment[];
 	/** その日にいちばん使ったモデル（金額のあるものが無ければ undefined）。 */
 	readonly topModel: { readonly model: string; readonly cost: number } | undefined;
+	/** 単価の分からない分があり、`total` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 /** 直近 windowDays 日の日別のモデル別の積み上げ（古い日が先頭、記録の無い日は 0）。 */
@@ -263,7 +272,7 @@ export function dailyStacks(data: UsageDashboardResult, windowDays: number, agen
 		if (other > 0) {
 			segments.push({ key: '\u0000other', color: chartOther, cost: other });
 		}
-		out.push({ date, total, segments, topModel });
+		out.push({ date, total, segments, topModel, ...(dayUnpriced(day, agent) ? { unpriced: true } : {}) });
 	}
 	return out;
 }
@@ -336,6 +345,8 @@ export interface ProjectChild {
 	/** 子の行の名前（worktree の名前）。 */
 	readonly label: string;
 	readonly cost: number;
+	/** 単価の分からない分があり、`cost` に入っていない。 */
+	readonly unpriced?: boolean;
 }
 
 export interface ProjectGroup {
@@ -344,6 +355,7 @@ export interface ProjectGroup {
 	/** 親のフォルダ（推定）。 */
 	readonly parent: string | undefined;
 	readonly cost: number;
+	readonly unpriced?: boolean;
 	/** 束ねたプロジェクト（コストの多い順）。1つだけなら束ねていない。 */
 	readonly children: readonly ProjectChild[];
 }
@@ -355,11 +367,11 @@ export interface ProjectGroup {
  * 末尾が数字の別のリポジトリ（`app-2` だけ）は1つなら束ねない。並びはコストの多い順。
  * 同じ `rawName` が別の名前で届く（表示名の規則が古い PC と新しい PC の合計）ことがあるので、先に `rawName` で足す。
  */
-export function groupProjects(projects: readonly { readonly name: string; readonly rawName: string; readonly cost: number }[]): ProjectGroup[] {
-	const byRaw = new Map<string, { name: string; rawName: string; cost: number }>();
+export function groupProjects(projects: readonly { readonly name: string; readonly rawName: string; readonly cost: number; readonly unpriced?: boolean }[]): ProjectGroup[] {
+	const byRaw = new Map<string, { name: string; rawName: string; cost: number; unpriced?: boolean }>();
 	for (const project of projects) {
 		const existing = byRaw.get(project.rawName);
-		byRaw.set(project.rawName, existing === undefined ? { ...project } : { ...existing, cost: existing.cost + project.cost });
+		byRaw.set(project.rawName, existing === undefined ? { ...project } : { ...existing, cost: existing.cost + project.cost, ...(project.unpriced ? { unpriced: true } : {}) });
 	}
 	const named = [...byRaw.values()].map(project => {
 		const display = project.rawName.startsWith('-') ? projectDisplayName(project.rawName) : project.name;
@@ -369,7 +381,7 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 	for (const project of named) {
 		baseCounts.set(project.base.base, (baseCounts.get(project.base.base) ?? 0) + 1);
 	}
-	const groups = new Map<string, { name: string; parent: string | undefined; cost: number; children: ProjectChild[]; hasMain: boolean }>();
+	const groups = new Map<string, { name: string; parent: string | undefined; cost: number; unpriced?: boolean; children: ProjectChild[]; hasMain: boolean }>();
 	for (const project of named) {
 		const { base } = project;
 		const grouped = base.definite || (base.base !== project.display && (baseCounts.get(base.base) ?? 0) >= 2);
@@ -379,7 +391,10 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 		const group = groups.get(key) ?? { name: key, parent, cost: 0, children: [], hasMain: false };
 		groups.set(key, group);
 		group.cost += project.cost;
-		group.children.push({ rawName: project.rawName, label: isMain ? key : base.label, cost: project.cost });
+		if (project.unpriced) {
+			group.unpriced = true;
+		}
+		group.children.push({ rawName: project.rawName, label: isMain ? key : base.label, cost: project.cost, ...(project.unpriced ? { unpriced: true } : {}) });
 		// 親のフォルダはリポジトリ本体のもの（無ければ最初の worktree のもの）を出す
 		if (isMain && !group.hasMain) {
 			group.hasMain = true;
@@ -392,6 +407,7 @@ export function groupProjects(projects: readonly { readonly name: string; readon
 			name: group.name,
 			parent: group.parent,
 			cost: group.cost,
+			...(group.unpriced ? { unpriced: true } : {}),
 			children: [...group.children].sort((a, b) => b.cost - a.cost),
 		}))
 		.sort((a, b) => b.cost - a.cost);

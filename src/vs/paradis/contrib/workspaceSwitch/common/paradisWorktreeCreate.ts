@@ -526,11 +526,11 @@ export const PARADIS_DEFAULT_AGENT_COMMANDS: readonly IParadisAgentCommandTempla
 	{
 		id: 'claude', label: 'Claude Code', command: 'claude {prompt}',
 		models: [
-			// 別名が指す先と既定のエフォートは Claude Code 2.1.322 のもの。CLI から一覧を取れたときも、既定のエフォートは
+			// 別名が指す先と既定のエフォートは Claude Code 2.1.354 のもの（https://code.claude.com/docs/en/model-config 、2026-12-22 確認）。CLI から一覧を取れたときも、既定のエフォートは
 			// 一覧に無いので、同じ id の行の値を使う（Fable 5.2 は medium。5.1 は high だった）
 			{ id: 'fable', label: 'fable (Fable 5.2)', flag: '--model fable', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
-			{ id: 'opus', label: 'opus (Opus 5.5)', flag: '--model opus', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
-			{ id: 'sonnet', label: 'sonnet (Sonnet 5.5)', flag: '--model sonnet', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
+			{ id: 'opus', label: 'opus (Opus 5.6)', flag: '--model opus', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
+			{ id: 'sonnet', label: 'sonnet (Sonnet 5.6)', flag: '--model sonnet', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
 			{ id: 'haiku', label: 'haiku (Haiku 5.5)', flag: '--model haiku', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
 			{ id: 'opusplan', label: 'opusplan', flag: '--model opusplan', efforts: CLAUDE_EFFORT_IDS, defaultEffort: 'medium' },
 		],
@@ -546,8 +546,11 @@ export const PARADIS_DEFAULT_AGENT_COMMANDS: readonly IParadisAgentCommandTempla
 			// codex-cli 0.159.2 の一覧（2026-09-30）のうち、今の世代（gpt-6）だけ。並びは priority の順で、先頭が既定。
 			// gpt-6.1-sol は CLI に同梱の表（`codex debug models --bundled`）から、ほかのエフォートの既定はサーバーから
 			// 届く一覧（model/list）から取った。CLI から一覧を取れたときは使わない。
-			// gpt-6.2-sol（既定）・gpt-6.2-astra は codex-cli 0.171.0 で同梱の表（codex-rs/models-manager/models.json）の
-			// 先頭に入った 2 件（2026-11-26）。どちらも既定のエフォートは low
+			// gpt-6.2-sol・gpt-6.2-astra は codex-cli 0.171.0 で同梱の表（codex-rs/models-manager/models.json）に
+			// 入った 2 件（2026-11-26）。どちらも既定のエフォートは low
+			// gpt-6.3-astra は codex-cli 0.178.0 の同梱の表の先頭（2026-12-22）。エフォートの既定は model/list の値。一覧にある
+			// persistent はここに書かず、CLI から一覧を取れたときに語彙へ足す
+			{ id: 'gpt-6.3-astra', flag: '--model gpt-6.3-astra', efforts: CODEX_EFFORT_IDS, defaultEffort: 'medium' },
 			{ id: 'gpt-6.2-sol', flag: '--model gpt-6.2-sol', efforts: CODEX_EFFORT_IDS, defaultEffort: 'low' },
 			{ id: 'gpt-6.2-astra', flag: '--model gpt-6.2-astra', efforts: CODEX_EFFORT_IDS, defaultEffort: 'low' },
 			{ id: 'gpt-6.1-sol', flag: '--model gpt-6.1-sol', efforts: CODEX_EFFORT_IDS, defaultEffort: 'low' },
@@ -570,6 +573,12 @@ export const PARADIS_DEFAULT_AGENT_COMMANDS: readonly IParadisAgentCommandTempla
 				hint: localize('paradis.agentPermission.bypassHint', "承認もsandboxもすべて無効化します")
 			},
 		],
+	},
+	{
+		// OpenCode 2.x の TUI は `--prompt` で最初の指示を受ける（opencode 2.5.1 の `--help`）。Para Code のターミナルでは、
+		// 起動口（resources/paradis/bin/opencode）が `--standalone` と Para Code のプラグインを足す。TUI の引数では
+		// モデルもエフォートも選べないので持たない（選ぶ欄を出さない）
+		id: 'opencode', label: 'OpenCode', command: 'opencode {prompt}', promptFlag: '--prompt',
 	},
 	{
 		// Gemini CLI の後継（2026-11-12 に既定の一覧の gemini 行を置き換えた。設定に書き写しただけの gemini 行もこの行に差し替え、書き換えた gemini 行はそのまま使える）。

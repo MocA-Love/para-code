@@ -607,6 +607,21 @@ suite('ParadisClaudeModBridge', () => {
 		}, { fromOldMod: undefined, kind: 'dialogCheck', open: true, prompt: 'panel-open', stale: { outcome: 'stale' } });
 	});
 
+	test('tells the state of the prompt box of a pane without a session id while one session of it is alive', async () => {
+		const features = ['commands.list', 'command.run', 'prompt.dialog', 'draft.fill'];
+		const before = bridge.draftStateOfPane(TOKEN);
+		const poll = call('commands', { busy: false, features });
+		await flushRequests();
+		await call('event', { events: [{ type: 'draft', text: '' }] });
+		const empty = bridge.draftStateOfPane(TOKEN);
+		await call('event', { events: [{ type: 'draft', text: 'half typed' }] });
+		const typed = bridge.draftStateOfPane(TOKEN);
+		const otherPane = bridge.draftStateOfPane('another-token');
+		signal.abort();
+		await poll;
+		assert.deepStrictEqual({ before, empty, typed, otherPane }, { before: 'unknown', empty: 'empty', typed: 'text', otherPane: 'unknown' });
+	});
+
 	test('keeps the prompt box text only from a verified sender, and forgets it when the mod says hello again', async () => {
 		const features = ['commands.list', 'command.run', 'prompt.dialog', 'draft.fill'];
 		const beforeAnything = bridge.draftOf(TOKEN, SESSION);

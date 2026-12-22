@@ -8,7 +8,7 @@
 import { AppState as RNAppState } from 'react-native';
 import { create } from 'zustand';
 import { decodePairingUri, deriveNotifyKey, toBase64, type Identity, type NotifyPayload, type PairingPayload } from '@para/protocol';
-import { MobileController, MobileWarmLeaseControllerRegistry, PcUnreachableError, createEmptyStoreState, loadOrCreateIdentity, reserveOperationRun, revokeSelfOnRelay, type AgentActivityDetailMessage, type AgentMessageSendResult, type AgentQuestionAnswer, type AgentToolImage, type BrowserTargetsResult, type BrowserTargetsScope, type FsDocxResult, type FsFindResult, type FsMediaResult, type FsGrepResult, type FsHighlightResult, type FsHtmlImageResult, type FsListResult, type FsResolveLinkResult, type FsUploadResult, type FsPdfResult, type FsReadResult, type FsXlsxResult, type MobileDisposable, type MobileWarmLeaseController, type PcPushMessage, type ScmCommitFilesResult, type ScmCommitResult, type ScmDiffResult, type ScmLogResult, type ScmStatusResult, type ScmXlsxDiffResult, type SpaceDiskResult, type PresetDef, type PresetListResult, type PresetRunResult, type SpaceNoteResult, type SpaceNoteSetOptions, type StoreState, type SystemResourcesResult, type TermStreamEvent, type GithubUsageResult, type RateLimitsResult, type RtkSavingsResult, type UsageDashboardResult, type WorktreeCreateResult, type WorktreeFormResult } from './store.js';
+import { MobileController, MobileWarmLeaseControllerRegistry, PcUnreachableError, createEmptyStoreState, loadOrCreateIdentity, reserveOperationRun, revokeSelfOnRelay, type AgentActivityDetailMessage, type AgentChatState, type AgentMessageSendResult, type AgentQuestionAnswer, type AgentToolImage, type BrowserTargetsResult, type BrowserTargetsScope, type FsDocxResult, type FsFindResult, type FsMediaResult, type FsGrepResult, type FsHighlightResult, type FsHtmlImageResult, type FsListResult, type FsResolveLinkResult, type FsUploadResult, type FsPdfResult, type FsReadResult, type FsXlsxResult, type MobileDisposable, type MobileWarmLeaseController, type PcPushMessage, type ScmCommitFilesResult, type ScmCommitResult, type ScmDiffResult, type ScmLogResult, type ScmStatusResult, type ScmXlsxDiffResult, type SpaceDiskResult, type PresetDef, type PresetListResult, type PresetRunResult, type SpaceNoteResult, type SpaceNoteSetOptions, type StoreState, type SystemResourcesResult, type TermStreamEvent, type GithubUsageResult, type RateLimitsResult, type RtkSavingsResult, type UsageDashboardResult, type WorktreeCreateResult, type WorktreeFormResult } from './store.js';
 import type { AgentShellOutput } from './agentShells.js';
 import { releaseArchivedOnAttention } from './archivedAgents.js';
 import { PcCapability, pcHasCapability, type UpdateTarget } from './pcCompat.js';
@@ -198,6 +198,12 @@ interface AppState extends StoreState {
 	 */
 	notifyOtherPcs: boolean;
 	setNotifyOtherPcs(value: boolean): void;
+	/**
+	 * 通知の「許可」「拒否」をアプリを開かずに送るか（既定はオン）。オフなら今までどおりアプリを開き、アプリのロックの後に
+	 * 送る。端末内の設定（PC へは送らない）。
+	 */
+	answerFromNotifications: boolean;
+	setAnswerFromNotifications(value: boolean): void;
 	/** 見ているPCを切り替える。未知のIDは無視する。 */
 	switchPc(id: string): void;
 	/**
@@ -402,7 +408,7 @@ interface AppState extends StoreState {
 	/** 「質問に答えずに話す」（`agent.question.chat.v1`）。`response` が無ければ途中までの回答を添えて取り下げる。 */
 	clarifyAgentQuestion(terminalKey: string, interactionId: string, response: string | undefined, answers: readonly (AgentQuestionAnswer | null)[]): Promise<AgentMessageSendResult>;
 	/** `denyMessage`: 拒否に添える指示（`agent.approval.detail.v1`。承認の `answerVia: 'mod'` のときだけ）。 */
-	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string): Promise<AgentMessageSendResult>;
+	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string, plain?: boolean): Promise<AgentMessageSendResult>;
 	updateClaudeSetting(terminalKey: string, setting: 'model' | 'effort', value: string): Promise<AgentMessageSendResult>;
 	/** agent チャネルの新しい種類の要求（`MobileController.requestAgentReply`）。 */
 	requestAgentReply(terminalKey: string, body: { readonly t: string; readonly [key: string]: unknown }, replyType: string, timeoutMs?: number): Promise<Record<string, unknown>>;
@@ -879,7 +885,12 @@ function graceTarget(runtime: PcRuntime): BackgroundGraceTarget {
 		id: runtime.pc.id,
 		canHold: () => target.canHoldInBackground(),
 		requestGrace: timeoutMs => target.requestBackgroundGrace(timeoutMs),
-		suspend: () => target.suspendForBackground(),
+		// 通知のボタンの答えを送っている間は閉じない（送り終えたら holdConnectionForNotificationAction が閉じる）
+		suspend: () => {
+			if (!notificationActionHolds.has(runtime.pc.id)) {
+				target.suspendForBackground();
+			}
+		},
 		resume: () => target.resumeFromBackground(),
 		sendForeground: () => {
 			target.sendForegroundVisibility();
@@ -887,6 +898,91 @@ function graceTarget(runtime: PcRuntime): BackgroundGraceTarget {
 			target.ensureConnected();
 		},
 	};
+}
+
+/** 通知のボタン（許可・拒否）の答えを裏で送る間、つないでおく PC と、その数（notificationActionRunner.ts）。 */
+const notificationActionHolds = new Map<string, number>();
+
+/**
+ * 通知のボタンの答えを送る間、その PC とつないでおく。見ている PC は変えない（変えると音声通知が止まり、開いていた
+ * 画面も選び直しになる）。アプリが裏にいてもソケットを開け、PC には「裏にいる」と知らせる（知らせないと PC は
+ * アプリを前面と信じて通知をプッシュせず、裏のアプリはバナーを出さないので、その間の通知が出ない）。返した関数で
+ * 手放すと、接続方針（applyConnectionPolicy）へ戻す: 裏にいれば閉じ（閉じないと PC は以後も「つながっている」と
+ * 見る）、見ていない PC で「接続を保つ」設定が無ければ切る。
+ */
+export function holdConnectionForNotificationAction(pcId: string): () => void {
+	notificationActionHolds.set(pcId, (notificationActionHolds.get(pcId) ?? 0) + 1);
+	const runtime = runtimes.get(pcId);
+	if (runtime !== undefined && !useAppStore.getState().manualOffline) {
+		// 見ていない PC は接続方針がつなぐ（保っている間は shouldConnect に入る）
+		applyConnectionPolicy();
+		// 裏で閉じていたソケットは張り直す。W2-34 で裏として保っている接続は、保持をこちらへ引き取ってから使う（保持のままだと
+		// 張り直しが閉じる側へ倒れ、送っている最中に切れる。保持の期限で閉じられもする）。送り終えたら接続方針が閉じる
+		if (isBackgroundAppState() && runtime.started) {
+			backgroundGrace.handOff(pcId);
+			runtime.controller.resumeFromBackground();
+		}
+		if (isBackgroundAppState()) {
+			runtime.controller.announceBackground();
+		}
+	}
+	let released = false;
+	return () => {
+		if (released) {
+			return;
+		}
+		released = true;
+		const count = (notificationActionHolds.get(pcId) ?? 1) - 1;
+		if (count > 0) {
+			notificationActionHolds.set(pcId, count);
+			return;
+		}
+		notificationActionHolds.delete(pcId);
+		applyConnectionPolicy();
+	};
+}
+
+/** 通知のボタンの答えを、見ている PC を変えずにその PC へ送るための口（notificationActionRunner.ts）。 */
+export interface NotificationActionPc {
+	/** その PC とやり取りできるか。 */
+	live(): boolean;
+	/** その PC から受け取った会話の状態。 */
+	chat(terminalKey: string): AgentChatState | undefined;
+	attachAgent(terminalKey: string): void;
+	detachAgent(terminalKey: string): void;
+	refreshAgent(terminalKey: string): void;
+	/** `plain`: 普通の許可の行だけを選ばせる（計画の確認の「承認」）。 */
+	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, plain?: boolean): Promise<AgentMessageSendResult>;
+	markNotificationSeen(notifyId: string): void;
+}
+
+/** ペアリングしている PC なら、その PC へ送る口。 */
+export function notificationActionPc(pcId: string): NotificationActionPc | undefined {
+	const runtime = runtimes.get(pcId);
+	if (runtime === undefined) {
+		return undefined;
+	}
+	const target = runtime.controller;
+	return {
+		live: () => {
+			const current = runtimes.get(pcId);
+			const state = current?.state;
+			// agentSendQueue.ts の isLive と同じ条件（そちらはこのファイルを読むので、ここでは読めない）
+			return state !== undefined && state.connection === 'online' && state.pcOnline && state.sessionProtocolReady && state.protocolError === undefined && state.workspace !== undefined;
+		},
+		chat: terminalKey => runtimes.get(pcId)?.state.agentChats.get(terminalKey),
+		attachAgent: terminalKey => target.attachAgent(terminalKey),
+		detachAgent: terminalKey => target.detachAgent(terminalKey),
+		refreshAgent: terminalKey => target.refreshAgent(terminalKey),
+		answerAgentApproval: (terminalKey, interactionId, choice, plain) => target.answerAgentApproval(terminalKey, interactionId, choice, undefined, undefined, plain),
+		markNotificationSeen: notifyId => target.markNotificationSeen(notifyId),
+	};
+}
+
+/** 画面が見えていない（裏で起こされた起動の直後は 'unknown' のことがあるので、前面と inactive 以外を裏とみなす）。 */
+function isBackgroundAppState(): boolean {
+	const state = RNAppState.currentState;
+	return state !== 'active' && state !== 'inactive';
 }
 
 /** 通知センターの突き合わせを「次に届くPCの状態」まで待たせる台帳（W2-02）。 */
@@ -1172,6 +1268,7 @@ function persistPcPreferences(): void {
 	secureKeyStore.setItem('pcPreferences', JSON.stringify({
 		keepBackgroundPcs: state.keepBackgroundPcs,
 		notifyOtherPcs: state.notifyOtherPcs,
+		answerFromNotifications: state.answerFromNotifications,
 	})).catch(err => console.warn('[appState] failed to save pcPreferences', err));
 }
 
@@ -1273,7 +1370,7 @@ function handleNotify(runtime: PcRuntime, payload: NotifyPayload): void {
 		...(payload.agent !== undefined ? { agent: payload.agent } : {}),
 		...(payload.detail !== undefined ? { detail: payload.detail } : {}),
 		...(payload.interactionId !== undefined ? { interactionId: payload.interactionId } : {}),
-	}, notifyCollapseKey(runtime.pc.id, payload.kind, payload.agentToken, payload.terminalKey), notifyCategoryIdentifier(payload.category, payload.interactionId))
+	}, notifyCollapseKey(runtime.pc.id, payload.kind, payload.agentToken, payload.terminalKey), notifyCategoryIdentifier(payload.category, payload.interactionId, payload.approvalKind))
 		.catch(err => console.warn('[appState] failed to present a notification', err));
 }
 
@@ -1287,7 +1384,8 @@ function applyConnectionPolicy(): void {
 	// shouldRunForegroundWork で判定すると、その一瞬でも全PCの接続を畳んでしまう。
 	const suspended = connectionActionForAppState(RNAppState.currentState) === 'suspend' && !state.voiceNotifications.desired;
 	for (const runtime of runtimes.values()) {
-		const shouldConnect = !state.manualOffline && (runtime.pc.id === activePcId || state.keepBackgroundPcs);
+		// 通知のボタンの答えを送っている PC は、見ていなくてもつなぐ（holdConnectionForNotificationAction）
+		const shouldConnect = !state.manualOffline && (runtime.pc.id === activePcId || state.keepBackgroundPcs || notificationActionHolds.has(runtime.pc.id));
 		if (!shouldConnect) {
 			runtime.controller.disconnect();
 			continue;
@@ -1298,8 +1396,8 @@ function applyConnectionPolicy(): void {
 			runtime.started = true;
 			runtime.controller.connect(runtime.pc.creds);
 		}
-		// 裏で保っている PC（W2-34）は閉じない（期限・前面復帰で BackgroundGrace が片付ける）。
-		if (suspended && !backgroundGrace.isHolding(runtime.pc.id)) {
+		// 裏で保っている PC（W2-34）・通知のボタンの答えを送っている PC は閉じない（期限・前面復帰・送り終えで片付ける）。
+		if (suspended && !backgroundGrace.isHolding(runtime.pc.id) && !notificationActionHolds.has(runtime.pc.id)) {
 			runtime.controller.suspendForBackground();
 		}
 	}
@@ -1432,7 +1530,9 @@ const voiceLifecycle = new MobileVoiceLifecycle({
 			// バックグラウンドで繋がったまま残り、PCからは「オンライン＝プッシュ不要」に見えて
 			// その間の通知が届かなくなる。
 			for (const runtime of runtimes.values()) {
-				runtime.controller.suspendForBackground();
+				if (!notificationActionHolds.has(runtime.pc.id)) {
+					runtime.controller.suspendForBackground();
+				}
 			}
 		}
 	},
@@ -1463,6 +1563,7 @@ export const useAppStore = create<AppState>(set => ({
 	browserInputRejected: undefined,
 	browserCursors: EMPTY_BROWSER_CURSORS,
 	agentChats: new Map(),
+	rexAgentTerminals: [],
 	// アプリ起動直後は「初期化中」。init 完了までゲートに誤った未接続画面を出さない。
 	initializing: true,
 	initError: undefined,
@@ -1475,6 +1576,7 @@ export const useAppStore = create<AppState>(set => ({
 	// 質問にも気づけるのがこの機能の要点なので、既定でそちらへ倒す。
 	keepBackgroundPcs: true,
 	notifyOtherPcs: true,
+	answerFromNotifications: true,
 	pcSwitchNotice: undefined,
 	manualOffline: false,
 	voiceNotifications: { desired: false, status: 'idle' },
@@ -1528,8 +1630,6 @@ export const useAppStore = create<AppState>(set => ({
 		set({ initializing: true, initError: undefined });
 		try {
 			configureNotificationHandler();
-			// 通知のボタン（許可・拒否・返信・開く）と長押しの画面のカテゴリ。待たない（失敗してもボタンが出ないだけ）。
-			void registerNotificationCategories();
 			const loaded = await loadOrCreateIdentity(secureKeyStore);
 			identity = loaded.identity;
 			const operationRun = await reserveOperationRun(secureKeyStore);
@@ -1599,15 +1699,19 @@ export const useAppStore = create<AppState>(set => ({
 			try {
 				const raw = await secureKeyStore.getItem('pcPreferences');
 				if (raw) {
-					const parsed = JSON.parse(raw) as { keepBackgroundPcs?: unknown; notifyOtherPcs?: unknown };
+					const parsed = JSON.parse(raw) as { keepBackgroundPcs?: unknown; notifyOtherPcs?: unknown; answerFromNotifications?: unknown };
 					set({
 						keepBackgroundPcs: parsed.keepBackgroundPcs !== false,
 						notifyOtherPcs: parsed.notifyOtherPcs !== false,
+						answerFromNotifications: parsed.answerFromNotifications !== false,
 					});
 				}
 			} catch (err) {
 				console.warn('[appState] failed to load pcPreferences', err);
 			}
+			// 通知のボタン（許可・拒否・返信・開く）と長押しの画面のカテゴリ。ボタンの動き（裏で送るか）は設定を読んでから決める。
+			// 待たない（失敗してもボタンが出ないだけ）。
+			void registerNotificationCategories(useAppStore.getState().answerFromNotifications);
 			// iPadサイドバーの折りたたみ状態をロード（保存が無い/壊れている場合は既定のまま）。
 			try {
 				const raw = await secureKeyStore.getItem('sidebarCollapsed');
@@ -1724,6 +1828,8 @@ export const useAppStore = create<AppState>(set => ({
 							for (const runtime of runtimes.values()) {
 								// 音声通知のために裏で保っていた PC へ「前面に戻った」を送る（設計 4 章 #4）
 								runtime.controller.leaveVoiceBackground();
+								// 通知のボタンの答えのために裏でつないでいた PC へも
+								runtime.controller.leaveActionBackground();
 							}
 							for (const runtime of targets) {
 								// PCで既に見た通知をロック画面・通知センターから消す（W2-02）
@@ -1750,7 +1856,13 @@ export const useAppStore = create<AppState>(set => ({
 						}
 						if (!state.manualOffline && !state.voiceNotifications.desired) {
 							// PC が「裏に回った」を確認した PC だけ30秒保ち、残りは今までどおり閉じる（W2-34）。
-							backgroundGrace.enterBackground([...runtimes.values()].map(graceTarget));
+							// 通知のボタンの答えを送っている PC は保持に入れない（保持はソケットを張り直さず閉じる側へ倒すので、送っている
+							// 最中の接続が切れる）。「裏に回った」だけ知らせ、送り終えたら接続方針が閉じる（holdConnectionForNotificationAction）。
+							const answering = [...runtimes.values()].filter(runtime => notificationActionHolds.has(runtime.pc.id));
+							for (const runtime of answering) {
+								runtime.controller.announceBackground();
+							}
+							backgroundGrace.enterBackground([...runtimes.values()].filter(runtime => !notificationActionHolds.has(runtime.pc.id)).map(graceTarget));
 						} else if (!state.manualOffline) {
 							// 音声通知のためにソケットを保つ。保つだけだと PC はアプリを前面と信じて通知をプッシュせず、
 							// アプリは裏ではバナーを出さないので、通知が出ない。「裏に回った」を送ってプッシュに切り替えさせる（設計 4 章 #4）
@@ -2075,6 +2187,13 @@ export const useAppStore = create<AppState>(set => ({
 		persistPcPreferences();
 	},
 
+	setAnswerFromNotifications(value: boolean) {
+		set({ answerFromNotifications: value });
+		persistPcPreferences();
+		// 届いている通知のボタンも、次に開いたときから新しい動きになる（カテゴリは表示のたびに引かれる）
+		void registerNotificationCategories(value);
+	},
+
 	dismissPcSwitchNotice() {
 		set({ pcSwitchNotice: undefined });
 	},
@@ -2242,8 +2361,8 @@ export const useAppStore = create<AppState>(set => ({
 			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 
-	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string) {
-		return controller?.answerAgentApproval(terminalKey, interactionId, choice, option, denyMessage)
+	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string, plain?: boolean) {
+		return controller?.answerAgentApproval(terminalKey, interactionId, choice, option, denyMessage, plain)
 			?? Promise.resolve<AgentMessageSendResult>({ status: 'rejected', message: 'PC との接続が切れています' });
 	},
 

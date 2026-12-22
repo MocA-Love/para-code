@@ -18,6 +18,8 @@ import {
 	paradisAgentIdeActionsAllowed,
 	paradisAgentIdeFolderUri,
 	paradisAgentIdeKeySequence,
+	paradisAgentIdeAgentMessageBody,
+	paradisAgentIdeMarkAgentInput,
 	paradisAgentIdeMessagePrefix,
 	paradisAgentIdeScreenShowsPrompt,
 	paradisAgentIdeSanitizeInput,
@@ -241,6 +243,34 @@ suite('paradisAgentIde (common)', () => {
 		]);
 	});
 
+	test('remove_space: force and delete_branch are optional booleans', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x' }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', force: true, delete_branch: true }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', force: false, delete_branch: false }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', force: 'yes' }),
+			paradisParseAgentIdeCall('remove_space', { space: 'worktree:x', delete_branch: 1 }),
+			paradisParseAgentIdeCall('remove_space', {}),
+		], [
+			{ kind: 'window', action: true, request: { op: 'removeSpace', space: 'worktree:x' } },
+			{ kind: 'window', action: true, request: { op: 'removeSpace', space: 'worktree:x', force: true, deleteBranch: true } },
+			{ kind: 'window', action: true, request: { op: 'removeSpace', space: 'worktree:x' } },
+			{ kind: 'error', error: '"force" must be a boolean.' },
+			{ kind: 'error', error: '"delete_branch" must be a boolean.' },
+			{ kind: 'error', error: '"space" is required.' },
+		]);
+	});
+
+	test('create_space: location is passed on as given', () => {
+		assert.deepStrictEqual([
+			paradisParseAgentIdeCall('create_space', { prompt: 'x', location: ' /Users/example/wt ' }),
+			paradisParseAgentIdeCall('create_space', { prompt: 'x', location: 3 }),
+		], [
+			{ kind: 'window', action: true, request: { op: 'createSpace', prompt: 'x', location: '/Users/example/wt', runSetup: false } },
+			{ kind: 'error', error: '"location" must be a string.' },
+		]);
+	});
+
 	test('send_terminal_input requires an explicit press_enter', () => {
 		assert.deepStrictEqual([
 			paradisParseAgentIdeCall('send_terminal_input', { terminal: 't_1', text: 'hi' }),
@@ -422,6 +452,23 @@ suite('paradisAgentIde (common)', () => {
 		});
 	});
 
+	test('startup screen: the Claude Code trust dialog of 2.1.346 and of 2.1.353 and later is read at any pane height, also when it sits at the top with blank rows below', () => {
+		// 実画面（2026-12-22、分けた HOME で起動）。開いたばかりのペインでは確認が上に出て、下は空行のまま残る
+		const choices = `\n \u276f ${words('No,', 'exit')}\n   ${words('Yes,', 'I', 'trust', 'this', 'folder')}\n\n enter to confirm \u00b7 esc to cancel`;
+		const until352 = `\n${'\u2500'.repeat(100)}\n Accessing workspace:\n\n /tmp/work\n\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a\n well-known open source project, or work from your team). If not, take a moment to review what's in\n this folder first.\n\n Claude Code'll be able to read, edit, and execute files here.\n\n Security guide\n${choices}`;
+		const since353 = `\n${'\u2500'.repeat(100)}\n Trust this folder?\n\n /tmp/work\n\n Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions\n${choices}`;
+		// 46 桁のペイン（パスが折り返して枠が付く）
+		const narrow = `\n${'\u2500'.repeat(46)}\n Trust this folder?\n\n \u2502 /tmp/a-long-folder-name-that-wraps-in-a-na\n \u2502 rrow-pane\n\n Files here can run code without asking.\n Learn more\n${choices}`;
+		const padded = (screen: string, rows: number) => screen + '\n'.repeat(rows - screen.split('\n').length);
+		const read = (screen: string) => [34, 40, 50, 60].map(rows => [paradisAgentStartupScreenState(padded(screen, rows)), paradisTrustDialogCursor(padded(screen, rows))]);
+		const expected = [34, 40, 50, 60].map(() => ['trust_dialog', { on: 'deny', acceptIsAbove: false }]);
+		assert.deepStrictEqual({ until352: read(until352), since353: read(since353), narrow: read(narrow) }, { until352: expected, since353: expected, narrow: expected });
+		// 会話の本文に同じ画面が残っていても、下に入力欄があれば信頼の確認ではなく、入力を待っている
+		const rule = '\u2500'.repeat(100);
+		const composer = `\n${rule}\n\u276f \n${rule}\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)`;
+		assert.deepStrictEqual([since353 + composer, `\u23fa The heading is "Trust this folder?" now.${composer}`].map(screen => paradisAgentStartupScreenState(padded(screen, 50))), ['ready', 'ready']);
+	});
+
 	test('choice menus: Codex menus that own the keyboard are read with their options, only while the key row ends the screen', () => {
 		const answered = CODEX_PLAN_MENU.replace(/\n\s*enter select.*$/s, '\n\u203a Ask Codex to do anything\n\n  ? for shortcuts');
 		const mentioned = `${CODEX_PLAN_MENU}\n\u203a Ask Codex to do anything`;
@@ -507,6 +554,14 @@ suite('paradisAgentIde (common)', () => {
 		const idle = '\u256d\u2500\u2500\u2500\u256e\n\u2502 > \u2502\n\u2570\u2500\u2500\u2500\u256f\n  ? for shortcuts';
 		const resume = '  Resume this conversation?\n\n  \u276f 1. Resume\n    2. Start a new conversation\n\n  Enter to confirm \u00b7 ctrl+g to resume';
 		assert.deepStrictEqual([question, confirm, resume, idle].map(screen => paradisAgentIdeScreenShowsPrompt(screen)), [true, true, true, false]);
+	});
+
+	test('the agent marker setting: on unless explicitly false, and the body carries the marker only when on', () => {
+		assert.deepStrictEqual({
+			mark: [paradisAgentIdeMarkAgentInput(undefined), paradisAgentIdeMarkAgentInput(true), paradisAgentIdeMarkAgentInput('no'), paradisAgentIdeMarkAgentInput(false)],
+			marked: paradisAgentIdeAgentMessageBody('ls', 't_abc', true) === `${paradisAgentIdeMessagePrefix('t_abc')}ls`,
+			plain: paradisAgentIdeAgentMessageBody('ls', 't_abc', false),
+		}, { mark: [true, true, true, false], marked: true, plain: 'ls' });
 	});
 
 	test('status labels, key sequences, tail lines, titles and the agent marker', () => {

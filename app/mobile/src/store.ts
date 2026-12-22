@@ -8,7 +8,7 @@
  * （本番は expo-secure-store、テストはメモリ実装）。
  */
 
-import { BROWSER_JPEG_BINARY_ENCODING, FS_BINARY_RESPONSE_ENCODING, FS_BINARY_UPLOAD_ENCODING, JSON_GZIP_RESPONSE_ENCODING, TERMINAL_BINARY_DATA_ENCODING, type Frame, type Identity, type NotifyPayload, decodeBinaryBrowserJpegFrame, decodeBinaryFsResponse, decodeBinaryTerminalData, decodeGzipJsonResponse, decodeUtf8, decodeNotify, decodeNotifyControl, decodeNotifyDismissLog, decodeNotifyVisibility, deriveNotifyKey, encodeBinaryFsUpload, encodeNotifyDismiss, encodeNotifyDismissSync, encodeNotifyVisibility, generateIdentity, isBinaryBrowserJpegFrame, isGzipJsonResponse, openNotify, paradisIsRexMessageType, paradisIsRexPaneKey, randomToken, sealNotify, toBase64, toBase64Url } from '@para/protocol';
+import { BROWSER_JPEG_BINARY_ENCODING, FS_BINARY_RESPONSE_ENCODING, FS_BINARY_UPLOAD_ENCODING, JSON_GZIP_RESPONSE_ENCODING, TERMINAL_BINARY_DATA_ENCODING, type Frame, type Identity, type NotifyPayload, decodeBinaryBrowserJpegFrame, decodeBinaryFsResponse, decodeBinaryTerminalData, decodeGzipJsonResponse, decodeUtf8, decodeNotify, decodeNotifyControl, decodeNotifyDismissLog, decodeNotifyVisibility, deriveNotifyKey, encodeBinaryFsUpload, encodeNotifyDismiss, encodeNotifyDismissSync, encodeNotifyVisibility, generateIdentity, isBinaryBrowserJpegFrame, isGzipJsonResponse, openNotify, paradisIsRexMessageType, paradisIsRexPaneKey, paradisParseRexServerMessage, randomToken, sealNotify, toBase64, toBase64Url } from '@para/protocol';
 import { AGENT_LIVE_APPEND_ENCODING, AGENT_LIVE_APPEND_V2_ENCODING, applyAgentLiveAppendPatch } from './agentLivePatch.js';
 import { ContentHashResponseCache, type PreparedContentHashRequest } from './contentHashCache.js';
 import { SpeculativeAgentAttaches } from './speculativeAgentAttaches.js';
@@ -40,6 +40,7 @@ import { paradisIsMetricsPongPayload, paradisParseMetricsPong } from '../../../s
 import { appLinkMetrics } from './linkMetricsRuntime.js';
 import type { VoiceDelivery } from './voiceLifecycle.js';
 import { applyBrowserCursor, EMPTY_BROWSER_CURSORS, pruneBrowserCursors, type BrowserCursors } from './browserCursors.js';
+import { isRexAgentTerminal, rexAgentRendererTarget, rexAgentTerminalsFromList, sameRexAgentTerminals, type RexAgentTerminal } from './features/rex/rexAgentTerminals.js';
 import { paradisParseMobileBookmarks, paradisParseMobileBrowserCursor, paradisParseMobileBrowserFocus, paradisParseMobileBrowserInputRejected, paradisParseMobileBrowserPage, type IParadisMobileBookmarks, type IParadisMobileBrowserFocus, type IParadisMobileBrowserInputRejected, type IParadisMobileBrowserPage } from '../../../src/vs/paradis/contrib/mobileRelay/common/paradisMobileBrowserProtocol.js';
 
 /** ワークスペースの現在ブランチに紐づくGitHub PRの状態（PC版WorkspacesビューのPRチップと同じ供給源）。 */
@@ -617,6 +618,8 @@ export interface UsageModelSlice {
 	outputTokens: number;
 	cacheCreationTokens: number;
 	cacheReadTokens: number;
+	/** PC の ccusage がこのモデルの単価を知らず、金額に入っていない分がある（旧PCでは未配信）。 */
+	missingPricing?: boolean;
 }
 export interface UsageDayData {
 	/** YYYY-MM-DD。 */
@@ -628,6 +631,8 @@ export interface UsageBlockData {
 	startTime: number;
 	endTime: number;
 	costUSD: number;
+	/** 単価の分からないモデルを使っていて、金額に入っていない分がある（旧PCでは未配信）。 */
+	unpriced?: boolean;
 	remainingMinutes?: number;
 	projectedCost?: number;
 	projectedTokens?: number;
@@ -641,11 +646,14 @@ export interface UsageSessionData {
 	models: string[];
 	totalTokens: number;
 	totalCost: number;
+	/** 単価の分からないモデルを使っていて、金額に入っていない分がある（旧PCでは未配信）。 */
+	unpriced?: boolean;
 }
 export interface UsageProjectData {
 	name: string;
 	rawName: string;
-	dailyCosts: { date: string; cost: number }[];
+	/** `unpriced` は単価の分からないモデルの分が `cost` に入っていないとき true（旧PCでは未配信）。 */
+	dailyCosts: { date: string; cost: number; unpriced?: boolean }[];
 }
 /** ccusage usage 応答（PC側で正規化済みのダッシュボードデータ一式）。 */
 export interface UsageDashboardResult {
@@ -1612,6 +1620,8 @@ export interface AgentChatState {
 	truncated: boolean;
 	/** PC側にセッションが見つからなかった（エージェント未起動等）。 */
 	none?: boolean;
+	/** `none` の理由。`ambiguous` は、同じフォルダで会話が 2 つ以上動いていて、どれがこのターミナルの会話か決められない。 */
+	unavailable?: 'ambiguous';
 	/** セッションのメタ情報（model / effort）。 */
 	info?: AgentSessionInfo;
 	/** 生成中本文・実行中ツール等の一時状態。 */
@@ -1865,6 +1875,11 @@ export interface StoreState {
 	browserCursors: BrowserCursors;
 	/** ターミナルID → エージェントチャット状態（agentチャネル）。 */
 	agentChats: Map<string, AgentChatState>;
+	/**
+	 * Rex のペインで動く Claude Code・Codex（PC の `rex-list` の `agent`）。会話表示はこれを今のターミナルと同じ形の
+	 * 宛先として使う（`terminalKey` は Rex のペインの鍵）。PC の一覧が届くたびに置き換える。
+	 */
+	rexAgentTerminals: readonly RexAgentTerminal[];
 	/** アプリ起動処理（init）が走っている間。コールドスタート直後に誤った「未接続」を
 	    出さないための準備中表示（connectionGate で消費する）。 */
 	initializing: boolean;
@@ -1898,6 +1913,7 @@ export function createEmptyStoreState(): StoreState {
 		browserInputRejected: undefined,
 		browserCursors: EMPTY_BROWSER_CURSORS,
 		agentChats: new Map(),
+		rexAgentTerminals: [],
 	};
 }
 
@@ -2074,6 +2090,8 @@ export class MobileController {
 	 * 「裏に回った（keep: voice）」を送り直す（PC は新しいセッションを前面として始めるため）。
 	 */
 	private voiceBackground = false;
+	/** 通知のボタンの答えを送るために、裏でつないでいる（{@link announceBackground}）。 */
+	private actionBackground = false;
 	private static readonly LIVENESS_IDLE_MS = 45_000;
 	private static readonly LIVENESS_CHECK_INTERVAL_MS = 20_000;
 	private outboxReplayEpoch: string | undefined;
@@ -2531,6 +2549,7 @@ export class MobileController {
 			this.state.browserFocus = undefined;
 			this.state.browserCursors = EMPTY_BROWSER_CURSORS;
 			this.state.agentChats = new Map();
+			this.state.rexAgentTerminals = [];
 			this.emit({ notifications: true, agentChats: true });
 		} catch (error) {
 			// durable clearに失敗した場合は旧pairとcached stateを維持し、再試行できる状態へ戻す。
@@ -2555,6 +2574,7 @@ export class MobileController {
 
 	/** バックグラウンド通知をAPNsへ一本化するため、フォアグラウンド用ソケットを止める。 */
 	suspendForBackground(): void {
+		this.actionBackground = false;
 		this.releaseAllWarmLeases();
 		if (!this.client) {
 			return;
@@ -2606,6 +2626,35 @@ export class MobileController {
 	enterVoiceBackground(): void {
 		this.voiceBackground = true;
 		this.sendVoiceBackgroundVisibility();
+	}
+
+	/**
+	 * 通知のボタンの答えを送るために、裏にいるままつないだ。PC へ「裏に回った」を送り、その間の通知をプッシュで
+	 * 出させる（送らないと PC はアプリを前面と信じて、バナーが出ない）。まだつながっていなければ、つながったときに送る。
+	 * W2-34 を広告していない古い PC には送らない（つないでいる数秒の通知はアプリの通知一覧にだけ入る）。
+	 */
+	announceBackground(): void {
+		this.actionBackground = true;
+		this.sendActionBackgroundVisibility();
+	}
+
+	/** 裏でつないでいる間に前面へ戻った。「前面に戻った」を送る。 */
+	leaveActionBackground(): void {
+		if (!this.actionBackground) {
+			return;
+		}
+		this.actionBackground = false;
+		this.sendForegroundVisibility();
+	}
+
+	private sendActionBackgroundVisibility(): void {
+		const client = this.client;
+		if (!this.actionBackground || this.backgroundVisibilitySent || client === undefined || this.state.connection !== 'online'
+			|| !this.state.sessionProtocolReady || !this.hasPcCapability(BACKGROUND_GRACE_CAPABILITY)) {
+			return;
+		}
+		this.backgroundVisibilitySent = true;
+		client.send('notify', encodeNotifyVisibility('background'));
 	}
 
 	/** 音声通知のために保っていた裏から前面へ戻った。 */
@@ -3015,7 +3064,7 @@ export class MobileController {
 	/**
 	 * 承認に答える。`denyMessage` は拒否（`no`）に添える指示（`agent.approval.detail.v1`。承認の `answerVia: 'mod'` のときだけ）。
 	 */
-	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string): Promise<AgentMessageSendResult> {
+	answerAgentApproval(terminalKey: string, interactionId: string, choice: string, option?: { readonly label: string; readonly promptHash?: string }, denyMessage?: string, plain?: boolean): Promise<AgentMessageSendResult> {
 		const optionLabel = option?.label;
 		const chat = this.state.agentChats.get(terminalKey);
 		if (!this.isLiveAvailable()) {
@@ -3047,6 +3096,8 @@ export class MobileController {
 			t: 'action/answerApproval', token: this.agentToken(terminalKey), epoch: chat.epoch, interactionId, choice,
 			...(screenOption ? { optionLabel, ...(option?.promptHash !== undefined && /^[0-9a-f]{40}$/.test(option.promptHash) ? { promptHash: option.promptHash } : {}) } : {}),
 			...(message !== undefined ? { message } : {}),
+			// 普通の許可の行だけを選ばせる（通知の計画の確認の「承認」。編集を自動で受け入れる行を選ばない）
+			...(plain === true && choice === 'yes' ? { plain: true } : {}),
 		}, 60_000));
 	}
 
@@ -4284,11 +4335,54 @@ export class MobileController {
 	}
 
 	private terminalForKey(terminalKey: string): WorkspaceState['terminals'][number] | undefined {
-		return this.state.workspace?.terminals.find(terminal => terminal.terminalKey === terminalKey);
+		return this.state.workspace?.terminals.find(terminal => terminal.terminalKey === terminalKey)
+			?? this.state.rexAgentTerminals.find(terminal => terminal.terminalKey === terminalKey);
+	}
+
+	/**
+	 * PC の `rex-list` から、会話を開ける Rex のペインを控える。宛先（id・token）が替わったペインは購読し直し、
+	 * 一覧から消えたペインの会話は片付ける（今のターミナルが State から消えたときと同じ）。
+	 */
+	private receiveRexAgentTerminals(raw: unknown): void {
+		const message = paradisParseRexServerMessage(raw);
+		if (message?.t !== 'rex-list') {
+			return;
+		}
+		const next = rexAgentTerminalsFromList(message);
+		if (sameRexAgentTerminals(this.state.rexAgentTerminals, next)) {
+			return;
+		}
+		this.state.rexAgentTerminals = next;
+		const live = new Set(next.map(terminal => terminal.terminalKey));
+		let chatsChanged = false;
+		for (const terminalKey of [...this.state.agentChats.keys()]) {
+			if (paradisIsRexPaneKey(terminalKey) && !live.has(terminalKey)) {
+				this.state.agentChats.delete(terminalKey);
+				chatsChanged = true;
+			}
+		}
+		for (const terminalKey of [...this.attachedAgents.keys()]) {
+			if (!paradisIsRexPaneKey(terminalKey)) {
+				continue;
+			}
+			if (!live.has(terminalKey)) {
+				// 画面はまだ購読しているかもしれない（ペインが戻れば購読し直す）。送った先の印だけ外す
+				this.attachedAgentTargets.delete(terminalKey);
+				continue;
+			}
+			const target = this.rendererTargetFor(terminalKey);
+			if (target !== undefined && target !== this.attachedAgentTargets.get(terminalKey)) {
+				this.sendAgentAttach(terminalKey);
+			}
+		}
+		this.emit(chatsChanged ? { agentChats: true } : undefined);
 	}
 
 	private rendererTargetFor(terminalKey: string): string | undefined {
 		const terminal = this.terminalForKey(terminalKey);
+		if (terminal !== undefined && isRexAgentTerminal(terminal)) {
+			return rexAgentRendererTarget(terminal as RexAgentTerminal);
+		}
 		const desktopEpoch = this.state.workspace?.desktopEpoch;
 		if (terminal === undefined || desktopEpoch === undefined) {
 			return undefined;
@@ -4307,7 +4401,8 @@ export class MobileController {
 		if (agentToken === undefined) {
 			return undefined;
 		}
-		return this.state.workspace?.terminals.find(terminal => terminal.id === terminalId && terminal.agentToken === agentToken)?.terminalKey;
+		return (this.state.workspace?.terminals.find(terminal => terminal.id === terminalId && terminal.agentToken === agentToken)
+			?? this.state.rexAgentTerminals.find(terminal => terminal.id === terminalId && terminal.agentToken === agentToken))?.terminalKey;
 	}
 
 	// --- scm / fs（リクエスト/レスポンス） ------------------------------------
@@ -5320,6 +5415,7 @@ export class MobileController {
 					this.resumeFrames.clear();
 					this.state.workspace = undefined;
 					this.state.agentChats.clear();
+					this.state.rexAgentTerminals = [];
 					this.pendingAgentLiveResyncs.clear();
 					this.state.browserFrame = undefined;
 					this.state.browserPage = undefined;
@@ -5406,6 +5502,8 @@ export class MobileController {
 				if (firstReadyState) {
 					// 音声のために裏で保っている間につながり直した。新しいセッションへも「裏に回った」を送る
 					this.sendVoiceBackgroundVisibility();
+					// 通知のボタンの答えのために裏でつないだ（つながる前に頼まれていた）
+					this.sendActionBackgroundVisibility();
 				}
 				const previous = this.state.workspace;
 				if (previous?.desktopEpoch === incoming.desktopEpoch
@@ -5435,6 +5533,13 @@ export class MobileController {
 				if (epochChanged) {
 					this.state.agentChats.clear();
 					this.pendingAgentLiveResyncs.clear();
+					// Rex のペインの会話の宛先（rexAgentRendererTarget）は desktopEpoch を含まない。会話を消したので、下の付け直しで
+					// 取り直させる（今のターミナルは宛先に desktopEpoch が入るので、何もしなくても付け直される）
+					for (const terminalKey of [...this.attachedAgentTargets.keys()]) {
+						if (paradisIsRexPaneKey(terminalKey)) {
+							this.attachedAgentTargets.delete(terminalKey);
+						}
+					}
 					for (const stream of this.termStreams.values()) {
 						stream.epoch = 0;
 						stream.lastSeq = undefined;
@@ -5456,7 +5561,8 @@ export class MobileController {
 				}
 				// 切断中に exit 通知を取り逃したケースに備え、現存しないターミナルの
 				// agentChats エントリを掃除する。
-				const live = new Set(this.state.workspace.terminals.map(terminal => terminal.terminalKey));
+				// Rex のペインの会話（rexAgentTerminals）は State ではなく Rex の一覧で片付ける
+				const live = new Set([...this.state.workspace.terminals, ...this.state.rexAgentTerminals].map(terminal => terminal.terminalKey));
 				for (const terminalKey of this.state.agentChats.keys()) {
 					if (!live.has(terminalKey)) {
 						this.state.agentChats.delete(terminalKey);
@@ -5520,6 +5626,9 @@ export class MobileController {
 				}
 				// Rex 連携（rex.terminal.v1）の一覧・配信は Rex の受け口へ（features/rex/rexWire.ts）。Para Code のターミナルとは混ぜない
 				if (paradisIsRexMessageType(msg.t) || paradisIsRexPaneKey(msg.terminalKey)) {
+					if (msg.t === 'rex-list') {
+						this.receiveRexAgentTerminals(msg);
+					}
 					for (const listener of [...this.rexListeners]) {
 						listener(msg);
 					}
@@ -5675,7 +5784,7 @@ export class MobileController {
 		}
 		try {
 			const msg = JSON.parse(decodeUtf8(payload)) as {
-				t: string; id: number; token?: string; agent?: string; epoch?: string; rev?: number; index?: number;
+				t: string; id: number; token?: string; reason?: string; agent?: string; epoch?: string; rev?: number; index?: number;
 				messages?: AgentChatMessage[]; truncated?: boolean; info?: AgentSessionInfo; live?: AgentLiveState | null; liveRevision?: number; liveAppend?: unknown; activity?: AgentActivityState | null;
 				requestId?: string; activityId?: string; error?: string; models?: AgentModelOption[]; commands?: unknown; format?: unknown; late?: unknown; status?: string; code?: string; message?: string; consumed?: boolean; capabilities?: { agentActions?: unknown; claudeSettings?: unknown }; interaction?: AgentInteraction | null;
 			};
@@ -5783,7 +5892,7 @@ export class MobileController {
 				this.clearAgentControlTimeout(terminalKey);
 				this.clearAgentCommandCatalogTimeout(terminalKey);
 				this.pendingAgentLiveResyncs.delete(terminalKey);
-				this.state.agentChats.set(terminalKey, { agent: '', epoch: '', rev: -1, messages: [], truncated: false, none: true, syncedAt: Date.now() });
+				this.state.agentChats.set(terminalKey, { agent: '', epoch: '', rev: -1, messages: [], truncated: false, none: true, ...(msg.reason === 'ambiguous' ? { unavailable: 'ambiguous' as const } : {}), syncedAt: Date.now() });
 				this.emit({ agentChats: true });
 				return;
 			}
@@ -6105,6 +6214,7 @@ export class MobileController {
 			initError: this.state.initError,
 			notifications: (!prev || changed?.notifications) ? [...this.state.notifications] : prev.notifications,
 			agentChats: (!prev || changed?.agentChats) ? new Map(this.state.agentChats) : prev.agentChats,
+			rexAgentTerminals: this.state.rexAgentTerminals,
 		};
 		this.lastEmitted = next;
 		this.onChange(next);

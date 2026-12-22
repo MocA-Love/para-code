@@ -119,8 +119,11 @@ export function statScopeNote(pcs: readonly CountStateInput[]): string | undefin
 	return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
-/** 今日のコストの表示（小数2桁のドル）。取れていなければダッシュ。 */
-export function formatCost(cost: number | undefined): string {
+/** 今日のコストの表示（小数2桁のドル）。取れていなければダッシュ。単価の分からないモデルだけを使った日は、$0.00 ではなく「単価不明」。 */
+export function formatCost(cost: number | undefined, unpriced = false): string {
+	if (unpriced && cost !== undefined && !(cost > 0)) {
+		return '単価不明';
+	}
 	return cost === undefined || !Number.isFinite(cost) ? '—' : `$${cost.toFixed(2)}`;
 }
 

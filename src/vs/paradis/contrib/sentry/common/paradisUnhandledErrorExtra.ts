@@ -39,6 +39,48 @@ export function paradisUnhandledErrorSafeExtra(error: unknown): Record<string, s
 	}
 }
 
+/** 1 回の起動で覚えておく、送った listener の漏れの数の上限。超えた分は送らない。 */
+const MAX_REPORTED_LISTENER_LEAKS = 100;
+
+/** 漏れの鍵に使う、いちばん多い listener のスタックの先頭の行の数。 */
+const LISTENER_LEAK_KEY_FRAMES = 12;
+
+/**
+ * listener の漏れ（ListenerLeakError）を、同じ漏れにつき 1 回の起動で 1 件にまとめる。
+ *
+ * upstream の LeakageMonitor は、しきい値を超えた後も本数が 5 割増えるたびに同じ漏れを報告し直す
+ * （src/vs/base/common/event.ts の `_warnCountdown`）。SCM のメニューの listener（K8）は 1 回の起動で何度も
+ * 同じスタックを送っていた。同じ漏れかどうかは、例外の名前（漏れ・受け付けの拒否）・種類・Emitter の名前・
+ * いちばん多い listener のスタックの先頭で決める。本数は最初の 1 件の `safe_listener_count` に載る。
+ */
+export class ParadisListenerLeakFold {
+
+	private readonly reported = new Set<string>();
+
+	/** 送ってよいか。listener の漏れでなければ常に true。同じ漏れの 2 回目からは false。 */
+	shouldReport(error: unknown): boolean {
+		try {
+			if (!ListenerLeakError.is(error)) {
+				return true;
+			}
+			const key = paradisListenerLeakKey(error);
+			if (this.reported.has(key) || this.reported.size >= MAX_REPORTED_LISTENER_LEAKS) {
+				return false;
+			}
+			this.reported.add(key);
+			return true;
+		} catch {
+			return true;
+		}
+	}
+}
+
+function paradisListenerLeakKey(error: ListenerLeakError): string {
+	const emitter = leakEmitterName.exec(error.message)?.groups?.name ?? '';
+	const frames = (paradisErrorStack(error) ?? '').split('\n').map(line => line.trim()).filter(line => line.startsWith('at ')).slice(0, LISTENER_LEAK_KEY_FRAMES);
+	return [error.name, error.kind, emitter, ...frames].join('\n');
+}
+
 /**
  * 拡張ホストから届いた例外か。拡張ホストの例外は `MainThreadErrors.$onUnexpectedError` から同期で
  * `onUnexpectedError` に入るので、ハンドラの中で取った呼び出し元のスタックにその名前が出る（RPC の

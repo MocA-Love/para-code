@@ -75,6 +75,9 @@ import './contrib/terminalSpaceHistory/browser/paradisTerminalSpaceHistory.contr
 import './contrib/terminalTabStatus/browser/paradisTerminalTabStatus.contribution.js';
 import './contrib/agentChat/browser/paradisAgentChatSettings.contribution.js';
 import './contrib/computerUse/browser/paradisComputerUseSettings.contribution.js';
+import './contrib/cliExternal/browser/paradisCliExternalSettings.contribution.js';
+// 音声エージェント（試験中）の設定と API キー（キーチェーン）のサービス
+import './contrib/voiceAgent/browser/paradisVoiceAgentSettings.contribution.js';
 import './contrib/taskBoard/browser/paradisTaskBoardSettings.contribution.js';
 import './contrib/findWidget/browser/paradisFindWidget.contribution.js';
 import './contrib/quickInputPosition/browser/paradisQuickInputPosition.contribution.js';

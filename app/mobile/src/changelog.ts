@@ -40,6 +40,27 @@ export interface MobileRelease {
 /** 新しい順に並べる。 */
 export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 	{
+		version: '0.12.46',
+		date: '2026-12-22',
+		items: [
+			{
+				icon: 'hardware-chip-outline',
+				title: 'Claude Code のモデルの一覧を Opus 5.6・Sonnet 5.6 に合わせ、1 つ前の版も選べるようにしました',
+				body: 'Opus 5.5 と Sonnet 5.5 にも切り替えられます。1 つ前の版は、PC の Para Code を更新していて、PC の Claude Code の一覧にその版があるときだけ出ます。一覧が届かないときの候補は、版を書かず「Opus」「Sonnet」のように出します。',
+			},
+			{
+				icon: 'cash-outline',
+				title: '単価の分からないモデルのコストを、$0.00 ではなく「単価不明」と出すようにしました',
+				body: '出たばかりのモデルなどで単価がまだ分からないとき、合計は「$12.34 以上」と出し、入っていない分があることが分かるようにしました。',
+			},
+			{
+				icon: 'options-outline',
+				title: 'PC からモデルの一覧が届かないときも、1 つ前の版の Claude の会話でエフォートを変えられるようにしました',
+				body: 'Opus 5.5 などで動いている会話でも、使用中のモデルとして出ます。',
+			},
+		],
+	},
+	{
 		version: '0.12.45',
 		date: '2026-12-19',
 		items: [
@@ -47,6 +68,26 @@ export const MOBILE_CHANGELOG: readonly MobileRelease[] = [
 				icon: 'resize-outline',
 				title: 'Rex のペインを開いている間、ペインの大きさをスマホの画面に合わせられるようにしました',
 				body: 'PC の Para Code の設定「スマホの大きさに合わせる」をオンにすると、縮めずに読みやすい文字の大きさで表示します。閉じると Mac 側の元の大きさに戻ります。Mac の Rex で使い始めたときは「Mac 側で操作中」と出し、Mac に譲ります。',
+			},
+			{
+				icon: 'chatbubbles-outline',
+				title: 'Rex のペインで動いている Claude Code・Codex・Antigravity CLI を見分け、チャット表示で読めるようにしました',
+				body: '一覧のペインにエージェントの印と状態の点が付きます。ペインを開くと、見出しのボタンでターミナル表示とチャット表示を切り替えられ、チャットから発言や質問・許可への答えも送れます。OpenCode は印と状態だけを出します。',
+			},
+			{
+				icon: 'checkmark-done-outline',
+				title: 'PC で前に答えた質問が、答えられる質問としてもう一度出ることがあったのを直しました',
+				body: '前の指示より前の質問は、答え待ちとして固定しなくなりました。PC の Para Code も更新すると、PC で答えた質問は会話でも答え済みになり、その通知も片付きます。',
+			},
+			{
+				icon: 'watch-outline',
+				title: '許可を求める通知の「許可」「拒否」を、アプリを開かずにその場で送れるようにしました',
+				body: 'Apple Watch の通知からも選べます。計画の確認は「承認」「却下」で出し、「承認」で編集の自動の受け入れには入りません。送った結果は通知で知らせます。設定 →「通知と音声」の「通知から答える」でオフにできます。',
+			},
+			{
+				icon: 'help-circle-outline',
+				title: '同じフォルダで会話が複数動いていてどれか決められないときは、別の会話を出さずに「会話を特定できません」と出すようにしました',
+				body: 'Para Code の外のターミナルで同じフォルダにエージェントを動かしているときなどに出ます。そのターミナルのエージェントから会話が知らされると、その会話を表示します。',
 			},
 		],
 	},

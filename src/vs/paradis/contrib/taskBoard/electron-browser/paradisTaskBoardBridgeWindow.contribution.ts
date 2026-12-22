@@ -43,7 +43,7 @@ import { IParadisAgentChatSource, IParadisAgentChatMessage, paradisAgentQuestion
 import { paradisPendingCodexQuestion } from '../../agentChat/common/paradisAgentChatTimeline.js';
 import { IParadisAgentChatTerminal, ParadisAgentChatInput, paradisCodexApprovalFormOptions, paradisIsShellProcessName } from '../../agentChat/browser/paradisAgentChatInput.js';
 import { ParadisAgentChatSession } from '../../agentChat/browser/paradisAgentChatSession.js';
-import { paradisScreenShowsAgentPrompt, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
+import { paradisScreenHoldsMessage, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { paradisTerminalRunsAgent } from '../../agentIde/browser/paradisAgentIdeTerminalInput.js';
 import { IParadisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { PARADIS_AGENT_IDE_LAUNCH_GRACE_MS, paradisAgentIdeChoiceMenuOf, paradisAgentIdeKeySequence, paradisAgentIdeStatusLabel, paradisAgentIdeTailLines } from '../../agentIde/common/paradisAgentIde.js';
@@ -726,7 +726,7 @@ export class ParadisTaskBoardBridgeWindow extends Disposable implements IWorkben
 			return undefined;
 		}
 		const chat = chatTerminalFor(resolved.instance);
-		if (paradisScreenShowsAgentPrompt(chat.readScreen(), this.session(resolved.token).state?.agent)) {
+		if (paradisScreenHoldsMessage(chat.readScreen(), this.session(resolved.token).state?.agent)) {
 			// allow-any-unicode-next-line
 			return paradisTaskBoardFail('question', localize('paradis.taskBoard.promptOnScreen', "ターミナルに確認の画面が出ています。先に答えてください"));
 		}

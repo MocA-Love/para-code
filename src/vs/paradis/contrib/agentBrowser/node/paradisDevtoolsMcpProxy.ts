@@ -36,6 +36,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { PARADIS_PANE_TOKEN_ENV_VAR } from '../common/paradisAgentBrowser.js';
 import { paradisPaneTokenOfScopeKey } from '../common/paradisAgentTabScope.js';
 import { paradisClassifyBrowserToolErrorText } from '../common/paradisBrowserErrorReason.js';
+import { IParadisDevtoolsToolFailure } from '../common/paradisDevtoolsFailureDigest.js';
 import { paradisCrashRoleNodeArgs } from '../../sentry/common/paradisCrashRole.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { IParadisDevtoolsRoot, paradisDevtoolsExplainRootsDenial, paradisDevtoolsRoots } from './paradisDevtoolsPathPolicy.js';
@@ -140,6 +141,13 @@ export interface IParadisDevtoolsMcpProxyOptions {
 	 * 共有中のタブのフォーカス診断（Sentry のパンくずとまとめのイベント）へ回す。
 	 */
 	readonly onToolFailure?: (token: string, failure: { readonly tool: string; readonly errorKind: string; readonly gateReason?: string }) => void;
+	/**
+	 * ツールの失敗の Sentry への記録（結果が isError、時間切れ、JSON-RPC のエラー）の受け口。渡すと、1 回ずつのエラーとしては
+	 * 送らず、ここへ渡す（paradisDevtoolsFailureDigest.ts が 1 回の利用につき 1 件にまとめる）。省略時はそのままエラーとして送る。
+	 */
+	readonly toolFailureSink?: (token: string, failure: IParadisDevtoolsToolFailure) => void;
+	/** ツールを呼ぶたびに呼ぶ（{@link toolFailureSink} の 1 回の利用の区切りに使う）。 */
+	readonly onToolCall?: (token: string) => void;
 	/** 子プロセスを作り直す目安（テスト用。既定 {@link PARADIS_DEVTOOLS_RECYCLE_LIMITS}）。 */
 	readonly recycleLimits?: IParadisDevtoolsRecycleLimits;
 	/** 最後の呼び出しからこれだけ経つまでは作り直さない（テスト用）。 */
@@ -467,6 +475,11 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 
 	private async _callProxiedTool(token: string, generation: number, wsEndpoint: string, name: string, args: unknown, prepared: ReturnType<typeof paradisPrepareDevtoolsToolCall>, signal: AbortSignal | undefined, origin: IParadisDevtoolsCallOrigin | undefined): Promise<unknown> {
 		const startedAt = Date.now();
+		try {
+			this.options.onToolCall?.(token);
+		} catch {
+			// Diagnostics must never change the tool result.
+		}
 		const now = this.options.now ?? Date.now;
 		const budgetStartedAt = now();
 		const safeToolName = vendoredToolName.test(name) ? name : 'other';
@@ -659,6 +672,16 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 		}
 	}
 
+	/**
+	 * そのキーの、今動いている chrome-devtools-mcp の子プロセスの PID（無い・止めている途中なら undefined）。
+	 * CDP ゲートウェイが、`?pane=` で名乗った接続を Para Code 自身の子だと確かめるのに使う。
+	 */
+	childPidFor(token: string): number | undefined {
+		const entry = this._children.get(token);
+		const pid = entry?.child.pid;
+		return entry !== undefined && !entry.killed && typeof pid === 'number' && pid > 1 ? pid : undefined;
+	}
+
 	/** そのキーの子プロセスを、エージェントの知らないうちに入れ替えた（作り直した・落ちた・使われず止めた）。 */
 	private _markReplaced(token: string, entry: IChildEntry, reason: ParadisDevtoolsReplacedReason): void {
 		if (this._children.get(token) !== entry) {
@@ -819,7 +842,7 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 		// The tool reads those failures itself (wait_until waits again for a page that did not answer), so they are not
 		// failures of the tool the agent called, and would crowd its real failures out of the rate-limit window.
 		const operation = origin?.internal !== undefined ? `devtools-${origin.internal}-error-${kind}` : `devtools-tool-error-${kind}`;
-		reportParadisDiagnosticError('owned', 'agent-browser', operation, new Error('chrome-devtools-mcp tool returned isError'), {
+		this._reportToolFailure(token, operation, new Error('chrome-devtools-mcp tool returned isError'), {
 			duration_ms: durationMs,
 			safe_tool_name: safeToolName,
 			safe_error_kind: kind,
@@ -829,6 +852,23 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 			...gate,
 		}, 'info');
 		this._noteToolFailure(token, safeToolName, kind, gate?.safe_gate_reason);
+	}
+
+	/**
+	 * Hands a tool failure to {@link IParadisDevtoolsMcpProxyOptions.toolFailureSink} (one Sentry error per use of the
+	 * pane, the counts in the usage transaction), or reports it as its own error when no sink is wired (tests).
+	 */
+	private _reportToolFailure(token: string, operation: string, error: unknown, extra: Record<string, unknown>, severity: 'info' | 'warning'): void {
+		const sink = this.options.toolFailureSink;
+		if (sink === undefined) {
+			reportParadisDiagnosticError('owned', 'agent-browser', operation, error, extra, severity);
+			return;
+		}
+		try {
+			sink(token, { operation, extra });
+		} catch {
+			// Diagnostics must never change the tool result.
+		}
 	}
 
 	/** The call never produced a result: timeout, JSON-RPC error, or a bridge we killed ourselves. */
@@ -846,7 +886,7 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 		}
 		if (error instanceof ParadisDevtoolsUnavailableError) {
 			if (error.rpcCode !== undefined) {
-				reportParadisDiagnosticError('owned', 'agent-browser', 'devtools-rpc-error', error, {
+				this._reportToolFailure(token, 'devtools-rpc-error', error, {
 					duration_ms: durationMs,
 					safe_tool_name: safeToolName,
 					safe_rpc_code: error.rpcCode,
@@ -858,7 +898,7 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 		}
 		const message = error instanceof Error ? error.message : '';
 		if (/ timed out after \d+ms$/.test(message)) {
-			reportParadisDiagnosticError('owned', 'agent-browser', 'devtools-call-timeout', error, {
+			this._reportToolFailure(token, 'devtools-call-timeout', error, {
 				duration_ms: durationMs,
 				safe_tool_name: safeToolName,
 				safe_method: message.startsWith('tools/call') ? 'tools/call' : message.startsWith('initialize') ? 'initialize' : 'other',

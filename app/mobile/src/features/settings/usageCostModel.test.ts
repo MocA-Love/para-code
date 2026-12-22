@@ -25,6 +25,8 @@ import {
 	sessionsInPeriod,
 	sharePercent,
 } from './usageCostModel.js';
+import { aggregateProjects } from './usageDetailModel.js';
+import { formatPricedUsd } from './usageSummary.js';
 import { aggregateModels } from './usageDetailModel.js';
 
 const NOW = new Date(2026, 8, 26, 12, 0, 0).getTime();
@@ -63,7 +65,9 @@ describe('KPI', () => {
 			cacheReadTokens: 400,
 			totalTokens: 500,
 			cacheReadRate: (400 / 475) * 100,
-			agentCosts: [{ agent: 'claude', cost: 9 }, { agent: 'codex', cost: 1 }],
+			agentCosts: [{ agent: 'claude', cost: 9, unpriced: true }, { agent: 'codex', cost: 1 }],
+			// 単価の分からない qwen の分がある
+			unpriced: true,
 		});
 		expect(costTotals(DASHBOARD, 1, 'codex', NOW).cost).toBe(1);
 		expect(costTotals({ ...DASHBOARD, days: [] }, 7, 'all', NOW).cacheReadRate).toBeUndefined();
@@ -157,6 +161,34 @@ describe('リポジトリ別', () => {
 describe('取得できなかったレポート', () => {
 	it('名前を日本語にし、知らない名前はそのまま', () => {
 		expect(failedReportsLabel(['daily', 'blocks', 'other'])).toBe('日別・5時間ブロック・other');
+	});
+});
+
+describe('単価不明', () => {
+	it('単価の分からないモデルだけのリポジトリも残し、束ねた行へ印を渡す', () => {
+		const data: UsageDashboardResult = { ...DASHBOARD, projects: [
+			{ name: 'x', rawName: '-Volumes-SSD-github-app', dailyCosts: [{ date: '2026-09-26', cost: 3 }] },
+			{ name: 'x', rawName: '-Volumes-SSD-github-app-2', dailyCosts: [{ date: '2026-09-26', cost: 0, unpriced: true }] },
+			{ name: 'x', rawName: '-Volumes-SSD-github-zero', dailyCosts: [{ date: '2026-09-26', cost: 0 }] },
+		] };
+		expect(groupProjects(aggregateProjects(data, 1, NOW)).map(group => [group.name, group.cost, group.unpriced, group.children.map(child => [child.label, child.unpriced])]))
+			.toEqual([['app', 3, true, [['app', undefined], ['app-2', true]]]]);
+	});
+
+	it('単価の分からない分を、合計・エージェント・日ごとに印で残す', () => {
+		const data: UsageDashboardResult = { ...DASHBOARD, days: [{ date: '2026-09-26', models: [slice('claude-opus-5-5', 4), slice('claude-opus-5-6', 0, { missingPricing: true }), slice('gpt-7', 0)] }] };
+		const totals = costTotals(data, 1, 'all', NOW);
+		expect({
+			totals: [totals.cost, totals.unpriced, totals.agentCosts],
+			codexOnly: costTotals(data, 1, 'codex', NOW).unpriced,
+			day: dailyStacks(data, 1, 'all', NOW, new Map()).map(day => [day.total, day.unpriced]),
+			labels: [formatPricedUsd(4, true), formatPricedUsd(0, true), formatPricedUsd(0, undefined)],
+		}).toEqual({
+			totals: [4, true, [{ agent: 'claude', cost: 4, unpriced: true }, { agent: 'codex', cost: 0, unpriced: true }]],
+			codexOnly: true,
+			day: [[4, true]],
+			labels: ['$4.00 以上', '単価不明', '$0.00'],
+		});
 	});
 });
 

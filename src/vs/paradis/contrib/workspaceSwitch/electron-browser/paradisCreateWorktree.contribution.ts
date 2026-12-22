@@ -10,6 +10,7 @@
 // コマンドパレット）と、関連設定の登録。ダイアログ本体は paradisCreateWorktreeDialog.ts。
 // git 実行（shared process チャネル）と Electron 依存があるため electron-browser 層に置く。
 
+import { raceTimeout } from '../../../../base/common/async.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { URI, UriComponents } from '../../../../base/common/uri.js';
 import { isEqual } from '../../../../base/common/resources.js';
@@ -28,12 +29,12 @@ import { Registry } from '../../../../platform/registry/common/platform.js';
 import { IStorageService } from '../../../../platform/storage/common/storage.js';
 import { IWorkspaceContextService, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktree, IParadisWorktreeService, PARADIS_GET_DIFF_STATS_COMMAND_ID, PARADIS_REMOVE_WORKTREE_COMMAND_ID, paradisWorktreeStateKey } from '../common/paradisWorkspaceSwitch.js';
-import { IParadisDiffStat, IParadisPrStatus, IParadisRemoveWorktreeRequest, IParadisRemoveWorktreeResult, IParadisWorktreeLockInfo, IParadisWorktreeLockQuery, paradisFormatWorktreeLockReason, PARADIS_DEFAULT_AGENT_COMMANDS } from '../common/paradisWorktreeCreate.js';
+import { IParadisDiffStat, IParadisPrStatus, IParadisRemoveWorktreeRequest, IParadisRemoveWorktreeResult, IParadisWorktreeGitCommandResult, IParadisWorktreeLockInfo, IParadisWorktreeLockQuery, paradisFormatWorktreeLockReason, PARADIS_DEFAULT_AGENT_COMMANDS } from '../common/paradisWorktreeCreate.js';
 import { IParadisIssueStatus, IParadisIssueStatusesResult } from '../../../common/paradisIssueDetection.js';
 import { paradisWithSettledProgress } from '../../../common/paradisSettledProgress.js';
 import { paradisGithubStatusMaxAge } from '../common/paradisGithubLookupCache.js';
 import { ParadisScopeRetirementPreparation } from '../common/paradisEditorScope.js';
-import { paradisRemoveWorktreePrepareMessage, ParadisWorktreeRemovalGuard } from '../common/paradisWorktreeRemoval.js';
+import { paradisRemoveWorktreePrepareMessage, paradisWorktreeRemovalGuard } from '../common/paradisWorktreeRemoval.js';
 import { openParadisCreateWorktreeDialog } from './paradisCreateWorktreeDialog.js';
 import { paradisIsLifecycleScriptApproved, paradisPrefersTeardown, paradisReadWorkspaceLifecycleConfig, paradisRememberTeardownChoice, paradisRunWorkspaceLifecycleScript } from './paradisWorkspaceLifecycleService.js';
 import { IParadisWorktreeGitHost, paradisCollectPerWorktree, paradisWorktreeGitHostResolver, paradisWorktreeGitWriteHostResolver } from './paradisWorktreeGitChannelClient.js';
@@ -41,6 +42,7 @@ import { openParadisWorkspaceLifecycleDialog } from './paradisWorkspaceLifecycle
 import './paradisWorktreeGeneratedCleanup.js';
 import { paradisNotifyKeptBranch, paradisPrefersBranchDeletion, paradisRecordKeptBranch, paradisRememberBranchDeletionChoice } from './paradisWorktreeBranchCleanup.js';
 import { IParadisWorktreeCreateQueueService, ParadisWorktreeCreateQueueService } from './paradisWorktreeCreateQueue.js';
+import { paradisAgentSpaceIgnoredSecrets } from '../../agentIde/common/paradisAgentSpaceFingerprint.js';
 import { IParadisHeadlessWorktreeRequest } from './paradisWorktreeHeadlessCreate.js';
 import { IParadisDialogService, paradisNotifyConfirmation } from '../../confirmDialog/browser/paradisDialogService.js';
 import { IHostService } from '../../../../workbench/services/host/browser/host.js';
@@ -281,8 +283,6 @@ export async function paradisRemoveWorktreeSequence(actions: IParadisRemoveWorkt
 	await actions.remove();
 }
 
-const paradisWorktreeRemovalGuard = new ParadisWorktreeRemovalGuard();
-
 /**
  * ワークツリー（スペース）をディスクごと削除するコマンド。Workspaces ビューの worktree 行の
  * コンテキストメニューから、対象の IParadisWorktree を引数に呼ばれる（browser 層のビューは
@@ -387,6 +387,17 @@ class ParadisRemoveWorktreeAction extends Action2 {
 			// allow-any-unicode-next-line
 			? localize('paradis.workspaceSwitch.removeWorktreeBranchDetail', "\n\nマージ済みなら、ブランチ「{0}」も削除します。", branchName)
 			: '';
+		// git が無視しているファイル（.env・node_modules など）も一緒に消える。.env で始まるもの（秘密を入れがち）の数を
+		// 添える（中身は読まない）。数えるのに時間がかかるときは、確認を待たせず文だけにする
+		let ignoredDetail = '';
+		if (!leftoverFolder) {
+			const secrets = await raceTimeout(paradisCountIgnoredSecrets(resolveGitHost, repository.uri, uri), PARADIS_REMOVE_IGNORED_COUNT_TIMEOUT_MS);
+			ignoredDetail = typeof secrets === 'number' && secrets > 0
+				// allow-any-unicode-next-line
+				? localize('paradis.workspaceSwitch.removeWorktreeIgnoredSecretsDetail', "\n\ngit が無視しているファイル（.env・node_modules など）も消えます。.env で始まるものが少なくとも {0} 件あります。", secrets)
+				// allow-any-unicode-next-line
+				: localize('paradis.workspaceSwitch.removeWorktreeIgnoredDetail', "\n\ngit が無視しているファイル（.env・node_modules など）も消えます。");
+		}
 		if (options?.requestedByAgent !== undefined) {
 			// エージェントの依頼は窓が後ろにあっても来るので、Dock で知らせる（フォーカスは奪わない）
 			paradisNotifyConfirmation(hostService, getActiveWindow());
@@ -406,6 +417,7 @@ class ParadisRemoveWorktreeAction extends Action2 {
 					? localize('paradis.workspaceSwitch.removeLeftoverFolderDetail', "パス: {0}\n\n途中で止まった削除で残ったフォルダーを、中身ごと削除します。git はこのフォルダーをもうワークツリーとして扱っていません。", uri.fsPath)
 					// allow-any-unicode-next-line
 					: localize('paradis.workspaceSwitch.removeWorktreeDetail', "パス: {0}\n\nディスク上の作業ツリーを削除します。未コミットの変更は失われます。", uri.fsPath))
+				+ ignoredDetail
 				+ teardownDetail
 				+ branchDetail,
 			// allow-any-unicode-next-line
@@ -644,6 +656,27 @@ class ParadisRemoveWorktreeAction extends Action2 {
 			}
 		}
 	}
+}
+
+/** 削除の確認で、無視されたファイルの数を待つ上限（超えたら数を出さずに確認を出す）。 */
+const PARADIS_REMOVE_IGNORED_COUNT_TIMEOUT_MS = 1500;
+
+/** そのワークツリーで git が無視している `.env` で始まるファイルの数（{@link paradisAgentSpaceIgnoredSecrets}）。数えられなければ undefined。 */
+async function paradisCountIgnoredSecrets(resolveGitHost: ReturnType<typeof paradisWorktreeGitWriteHostResolver>, repositoryUri: URI, worktreeUri: URI): Promise<number | undefined> {
+	const host = resolveGitHost(repositoryUri);
+	if (!host) {
+		return undefined;
+	}
+	const worktreePath = host.path(worktreeUri);
+	const count = await paradisAgentSpaceIgnoredSecrets(async args => {
+		try {
+			const result = await host.channel.call<IParadisWorktreeGitCommandResult>('runGit', [worktreePath, args]);
+			return result.code === 0 ? result.stdout : new Error(result.stderr.trim() || `git exited with ${result.code}`);
+		} catch (error) {
+			return error instanceof Error ? error : new Error(String(error));
+		}
+	});
+	return typeof count === 'number' ? count : undefined;
 }
 
 registerAction2(ParadisRemoveWorktreeAction);

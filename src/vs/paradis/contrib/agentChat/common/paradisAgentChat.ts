@@ -441,6 +441,11 @@ export interface IParadisAgentChatSource {
 	watchAgentChat(watcherId: string, tokens: readonly string[], visible?: readonly string[]): Promise<void>;
 	/** 起点より後の差分（起点が合わなければ全量）。セッションが確定していないペインは undefined。 */
 	getAgentChat(token: string, cursor: IParadisAgentChatCursor | undefined): Promise<IParadisAgentChatView | undefined>;
+	/**
+	 * 会話が無いペインの理由。`ambiguous` は、ペインでエージェントが動いているのに、同じフォルダで会話が 2 つ以上動いていて
+	 * どれか決められない（作業フォルダからは推測しない）。
+	 */
+	getAgentChatUnavailable?(token: string): Promise<'ambiguous' | undefined>;
 	/** 切り詰めて渡したメッセージの全文。保持期限を過ぎていれば undefined。 */
 	getAgentChatFullText(token: string, epoch: string, rev: number): Promise<string | undefined>;
 	/** メッセージに付いていた画像の実体。保持期限を過ぎていれば undefined。 */

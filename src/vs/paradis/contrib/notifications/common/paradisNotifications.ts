@@ -324,4 +324,9 @@ export interface IParadisNotifyAudioRequest {
 	 * モバイルが無ければ合成もしない。
 	 */
 	readonly mobileOnly?: boolean;
+	/**
+	 * PC でだけ鳴らし、モバイルへは流さない（音声エージェントの声の会話で読めなかった通知を PC で読み直すとき。モバイルへは
+	 * 先に mobileOnly で送ってある）。
+	 */
+	readonly pcOnly?: boolean;
 }

@@ -214,6 +214,8 @@ export class ParadisBrowserDiagnosticsRecorder {
 	/** キー入力の準備が時間切れになったとき、返事をしなかったフレームの種類ごとの数。 */
 	private keyUnansweredFrames = new Map<string, number>();
 	private failures = 0;
+	/** 前回のまとめから後の道具の失敗の数（まとめには数えない。まとめの文脈として載せるだけ）。 */
+	private toolFailures = 0;
 	private failureWindowStartedAt: number | undefined;
 	/** 前回のまとめ（無ければ起動）の時刻。キー入力の試行数はここから数えている。 */
 	private lastFlushAt: number;
@@ -470,14 +472,19 @@ export class ParadisBrowserDiagnosticsRecorder {
 		}
 	}
 
-	/** para-browser のツールが失敗した。値はどれも固定の語（ツール名・エラーの種類・関所の理由）。 */
+	/**
+	 * para-browser のツールが失敗した。値はどれも固定の語（ツール名・エラーの種類・関所の理由）。
+	 * パンくずにだけ残し、失敗のまとめ（input-failure-summary）には数えない。道具の失敗は shared process が
+	 * ペインの 1 回の利用につき 1 件にまとめて送る（paradisDevtoolsFailureDigest.ts）ので、ここでも数えると
+	 * 同じ失敗が 2 つのまとめに出て、20 件ごとにまとめが増えてしまう。
+	 */
 	noteToolFailure(host: string, tool: string, errorKind: string, gateReason: string | undefined): void {
 		const data: ParadisBrowserDiagnosticData = { safe_host: host, safe_tool_name: safeWord(tool), safe_error_kind: safeWord(errorKind) };
 		if (gateReason !== undefined) {
 			data.safe_gate_reason = safeWord(gateReason);
 		}
 		this.addBreadcrumb('para.browser-input', 'tool-failed', data);
-		this.recordFailure(`tool:${safeWord(tool)}:${safeWord(errorKind)}${gateReason !== undefined && gateReason !== 'none' ? `:${safeWord(gateReason)}` : ''}`, host);
+		this.toolFailures++;
 	}
 
 	private recordFailure(kind: string, host: string): void {
@@ -510,6 +517,8 @@ export class ParadisBrowserDiagnosticsRecorder {
 		const unansweredFrames = this.keyUnansweredFrames;
 		this.keyUnansweredFrames = new Map();
 		this.failures = 0;
+		const toolFailures = this.toolFailures;
+		this.toolFailures = 0;
 		this.keyAttempts = 0;
 		this.failureCounts = new Map();
 		this.failureHosts = new Map();
@@ -529,6 +538,8 @@ export class ParadisBrowserDiagnosticsRecorder {
 			safe_kinds: format(top(counts, SUMMARY_TOP_KINDS)),
 			safe_hosts: format(top(hosts, SUMMARY_TOP_HOSTS)),
 			safe_key_attempts: attempts,
+			// 同じ間の道具の失敗の数（まとめの件数には入れていない）
+			safe_tool_failures: toolFailures,
 			safe_key_failures: keyFailures,
 			safe_key_attempts_by_host: format(top(attemptsByHost, SUMMARY_TOP_HOSTS)),
 			// 時間切れで返事をしなかったフレームの種類（同一 origin / 別 origin / about:blank / sandbox）と数。

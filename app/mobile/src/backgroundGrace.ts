@@ -143,6 +143,16 @@ export class BackgroundGrace {
 		}
 	}
 
+	/**
+	 * その PC の保持を、閉じずにほかの持ち主へ渡す（通知のボタンの答えを送る間、つないだまま使う）。保っていた・確認を
+	 * 待っていたなら true。渡した後の接続は受け取った側が閉じる。
+	 */
+	handOff(id: string): boolean {
+		const holding = this.isHolding(id);
+		this.release(id);
+		return holding;
+	}
+
 	/** その PC の保持を終えて閉じる（ペアリング解除など）。 */
 	end(id: string): void {
 		const held = this.held.get(id);

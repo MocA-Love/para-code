@@ -39,10 +39,10 @@ describe('notify codec', () => {
 	});
 
 	test('reads the notify.content.v1 fields, dropping unknown or oversized values', () => {
-		const raw = { kind: 'agent-done', id: 'n4', title: 't', body: '完了: 終わりました', at: 1, category: 'done', agent: 'codex', tab: 'monitor', detail: '## 結果\n- ok', interactionId: 'toolu_1' };
+		const raw = { kind: 'agent-done', id: 'n4', title: 't', body: '完了: 終わりました', at: 1, category: 'done', agent: 'codex', tab: 'monitor', detail: '## 結果\n- ok', interactionId: 'toolu_1', approvalKind: 'plan' };
 		expect([
 			decodeNotify(new TextEncoder().encode(JSON.stringify(raw))),
-			decodeNotify(new TextEncoder().encode(JSON.stringify({ ...raw, category: 'bogus', agent: 'gpt', tab: 'x'.repeat(101), detail: 'd'.repeat(8001), interactionId: '' }))),
+			decodeNotify(new TextEncoder().encode(JSON.stringify({ ...raw, category: 'bogus', agent: 'gpt', tab: 'x'.repeat(101), detail: 'd'.repeat(8001), interactionId: '', approvalKind: 'bogus' }))),
 		]).toEqual([
 			raw,
 			{ kind: 'agent-done', id: 'n4', title: 't', body: '完了: 終わりました', at: 1 },

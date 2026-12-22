@@ -25,6 +25,8 @@ interface IParadisMobileAgentActionBase {
 	readonly expectOption?: unknown;
 	readonly expectPromptHash?: unknown;
 	readonly approvalPiece?: unknown;
+	/** 普通の許可の行だけを選ぶ（通知の「承認」。`paradisClaudeApprovalAllowKey` の `plain`）。 */
+	readonly plainAllow?: unknown;
 	readonly questionChecks?: unknown;
 	readonly antigravityScreens?: unknown;
 }
@@ -40,6 +42,8 @@ export interface IParadisMobileAgentClaudeSetting extends IParadisMobileAgentAct
 	readonly kind: 'claudeSetting';
 	readonly setting: 'model' | 'effort';
 	readonly value: string;
+	/** その会話で動いている Claude Code の版（会話の記録から。shared process が添える）。 */
+	readonly cliVersion?: string;
 }
 
 /** PC で開いている画面（/config など）を Esc で閉じる。 */
@@ -82,6 +86,7 @@ export function paradisDecodeMobileAgentAction(value: unknown): ParadisMobileAge
 		expectOption: msg.expectOption,
 		expectPromptHash: msg.expectPromptHash,
 		approvalPiece: msg.approvalPiece,
+		...(msg.plainAllow === true ? { plainAllow: true } : {}),
 		questionChecks: msg.questionChecks,
 		...(msg.antigravityScreens !== undefined ? { antigravityScreens: msg.antigravityScreens } : {}),
 	};
@@ -90,7 +95,7 @@ export function paradisDecodeMobileAgentAction(value: unknown): ParadisMobileAge
 	}
 	const { setting, value: settingValue } = msg;
 	if (t === 'action/claudeSetting' && (setting === 'model' || setting === 'effort') && typeof settingValue === 'string' && PARADIS_CLAUDE_SETTING_VALUE_PATTERN.test(settingValue)) {
-		return { ...base, kind: 'claudeSetting', setting, value: settingValue };
+		return { ...base, kind: 'claudeSetting', setting, value: settingValue, ...(typeof msg.cliVersion === 'string' && msg.cliVersion.length <= 64 ? { cliVersion: msg.cliVersion } : {}) };
 	}
 	if (t === 'action/closePanel') {
 		return { ...base, kind: 'closePanel' };

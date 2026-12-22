@@ -141,8 +141,8 @@ export class ParadisNotifyDismissStore extends Disposable {
 	}
 
 	/** hook の出来事で、そのエージェントの許可・質問の回答が成立したなら片付ける。 */
-	handleHookEvent(event: Pick<IParadisAgentHookEvent, 'token' | 'event' | 'toolUseId' | 'payload' | 'ownerUnverified'> & { readonly sessionId?: string; readonly at?: number }): void {
-		const answer = paradisNotifyAnswerFromHook(event.event, event.toolUseId, { ownerUnverified: event.ownerUnverified === true, payload: event.payload, sessionId: event.sessionId });
+	handleHookEvent(event: Pick<IParadisAgentHookEvent, 'token' | 'event' | 'toolUseId' | 'payload' | 'ownerUnverified' | 'processGone'> & { readonly sessionId?: string; readonly at?: number }): void {
+		const answer = paradisNotifyAnswerFromHook(event.event, event.toolUseId, { ownerUnverified: event.ownerUnverified === true, payload: event.payload, sessionId: event.sessionId, processGone: event.processGone === true });
 		if (answer === undefined || event.token.length === 0) {
 			return;
 		}

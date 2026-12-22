@@ -6,6 +6,8 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { IParadisAgentHistorySource, IParadisAgentPastHistory } from './paradisAgentHistoryToolProvider.js';
+import { paradisIsRexAgentToken } from '../../rexBridge/node/paradisRexAgentPanes.js';
 import type { ParadisAgentQuestionAnswer } from '../common/paradisAgentQuestionKeys.js';
 import { paradisAgentHookRemoteHostId } from '../../agentBrowser/common/paradisAgentHooks.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
@@ -51,8 +53,9 @@ import { paradisMobileDismissTags, paradisMobilePushIds } from './paradisMobileP
 import { IParadisRelayPairedMobile, IParadisRelayPersistedState, ParadisRelayStoreProblem, paradisMoveRelayStateAside, paradisPruneRelayStateLeftovers, paradisReadRelayState, paradisShouldPersistMobileLastSeen, paradisWriteRelayState } from './paradisMobileRelayStateFile.js';
 import { ParadisMobileBrowserMirror } from './paradisMobileBrowserMirror.js';
 import { ParadisRexBridge } from '../../rexBridge/node/paradisRexBridge.js';
+import { paradisAntigravitySummariesDatabasePath, paradisListAntigravityConversations } from '../../sessionResume/node/paradisAntigravityHistory.js';
 import { IParadisRexServerStatus, PARADIS_REX_DEVICES_SETTING, PARADIS_REX_ENABLED_SETTING, PARADIS_REX_FIT_SETTING } from '../../rexBridge/common/paradisRexModel.js';
-import { paradisIsRexMessageType, paradisParseRexClientMessage } from '../../rexBridge/common/paradisRexProtocol.js';
+import { paradisIsRexMessageType, paradisParseRexClientMessage, PARADIS_REX_AGENT_WINDOW_ID } from '../../rexBridge/common/paradisRexProtocol.js';
 import { IParadisMobileBrowserScopeSnapshot, paradisMobileBrowserViewsInSpace, paradisSanitizeMobileBrowserScopeSnapshot } from '../common/paradisMobileBrowserScope.js';
 import { BrowserSearchEngineSettingId } from '../../../../workbench/contrib/browserView/common/browserSearch.js';
 import { ParadisMobileTerminalRegistry } from './paradisMobileTerminalRegistry.js';
@@ -1147,6 +1150,37 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			writeDevices: async devices => {
 				await configurationService?.updateValue(PARADIS_REX_DEVICES_SETTING, devices, ConfigurationTarget.USER);
 			},
+			// Rex のペインの Claude Code・Codex を、会話の写しに仮のペイン（ウィンドウの番号は PARADIS_REX_AGENT_WINDOW_ID）として載せる
+			agents: {
+				syncPanes: (windowSession, revision, entries) => { this.agentChat.syncPanes(PARADIS_REX_AGENT_WINDOW_ID, windowSession, 1, revision, entries); },
+				removePanes: windowSession => { this.agentChat.removePanes(PARADIS_REX_AGENT_WINDOW_ID, windowSession, 1); },
+				cliStarted: (token, agent, mode, cwd, sessionId) => { this.agentChat.onCliCommandDetected(token, agent, mode, cwd, undefined, sessionId); },
+				cliFinished: token => { this.agentChat.onCliCommandFinished(token, 'exited'); },
+				chatState: token => this.agentChat.rexPaneChatState(token),
+				codexPaneCountIn: cwd => this.agentChat.codexPaneCountIn(cwd),
+				stopDiscovery: token => { this.agentChat.stopRexDiscovery(token); },
+				forgetSession: token => { this.agentChat.forgetRexPaneSession(token); },
+				releaseIfTaken: token => this.agentChat.releaseRexSessionIfTaken(token),
+				reconcileAntigravity: (token, cwd, minMtime, stillCurrent) => this.agentChat.reconcileRexAntigravity(token, cwd, minMtime, limit => {
+					try {
+						return paradisListAntigravityConversations(paradisAntigravitySummariesDatabasePath(), limit);
+					} catch {
+						// agy を使ったことが無い（一覧が無い）・読めない
+						return [];
+					}
+				}, stillCurrent),
+				sendAgent: (mobileId, payload) => {
+					const session = this.sessions.get(mobileId);
+					if (session?.hasCurrentProtocol) {
+						session.sendFrame(Channels.Agent, undefined, payload).catch(err => this.logService.warn('[paradisMobileRelay] rex agent reply failed', err));
+					}
+				},
+				claimAction: (mobileId, requestId, token, epoch, windowSession) => this.agentChat.claimSendMessageAction(mobileId, requestId, token, epoch, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
+				validateAction: (mobileId, requestId, token, epoch, terminalId, windowSession) => this.agentChat.validateClaimedAction(mobileId, requestId, token, epoch, terminalId, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
+				continueInteraction: (mobileId, requestId, token, epoch, terminalId, windowSession) => this.agentChat.continueInteractionAction(mobileId, requestId, token, epoch, terminalId, PARADIS_REX_AGENT_WINDOW_ID, windowSession),
+				finishInteraction: (mobileId, requestId, token, windowSession, outcome) => { this.agentChat.finalizeInteractionAction(mobileId, requestId, token, outcome, PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
+				noteSendRejected: (mobileId, requestId, token, windowSession) => { this.agentChat.noteWindowSendRejected(mobileId, requestId, token, PARADIS_REX_AGENT_WINDOW_ID, windowSession); },
+			},
 		}));
 		this.onDidChangeRexStatus = this.rexBridge.onDidChangeStatus;
 		this.agentChat = this._register(new ParadisMobileAgentChat(
@@ -1157,6 +1191,13 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				}
 			},
 			(mobileId, windowId, windowSession, rendererGeneration, payload) => {
+				if (windowId === PARADIS_REX_AGENT_WINDOW_ID) {
+					// Rex のペインの会話への操作は、ウィンドウではなく Rex ブリッジが打つ
+					if (mobileId.length > 0) {
+						this.rexBridge?.handleAgentAction(mobileId, payload).catch(error => this.logService.warn('[paradisMobileRelay] rex agent action failed', error));
+					}
+					return;
+				}
 				const owner = { windowId, windowSession, rendererGeneration };
 				this.withCurrentRegisteredLease(owner, async () => {
 					// 空の mobileId は shared process 自身の頼み（Codex の自動の continue）。ウィンドウはモバイルの操作と分けて扱う
@@ -1168,8 +1209,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			// 発火しないことがあるため、こちらが質問通知の主経路。
 			info => this.notifyAgentQuestion(info),
 			this.logService,
-			owner => this.withCurrentRegisteredLease(owner, async () => true, `agent:${owner.windowId}`).then(result => result === true, () => false),
-			owner => this._onDidRequestAgentPaneSync.fire({
+			owner => owner.windowId === PARADIS_REX_AGENT_WINDOW_ID
+				? Promise.resolve(this.rexBridge?.ownsAgentOwner(owner) === true)
+				: this.withCurrentRegisteredLease(owner, async () => true, `agent:${owner.windowId}`).then(result => result === true, () => false),
+			owner => owner.windowId === PARADIS_REX_AGENT_WINDOW_ID ? undefined : this._onDidRequestAgentPaneSync.fire({
 				windowId: owner.windowId,
 				windowSession: owner.windowSession,
 				rendererGeneration: owner.rendererGeneration,
@@ -1186,6 +1229,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.agentChat.setCodexAutoContinueStoppedNotifier((token, terminalId, owner) => this.notifyAgentAutoContinueStopped(token, terminalId, owner));
 		// Codex の非同期の質問に全部答えた: その質問の通知を片付ける（ほかの端末とロック画面からも消す）
 		this._register(this.agentChat.onDidAnswerAsyncQuestions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
+		this._register(this.agentChat.onDidSettleInteractions(({ token, interactionIds }) => this.dismissStore.markAnswered(token, interactionIds)));
+		// Rex のペインの会話は、Rex 連携で許可した端末にだけ見せる（許可を外したら送らない）
+		this.agentChat.setPaneAccessCheck((mobileId, owner) => owner.windowId !== PARADIS_REX_AGENT_WINDOW_ID || this.rexBridge?.agentAccessFor(mobileId) !== undefined);
+		this._register(this.agentChat.onDidCheckDesktopPanes(() => this.rexBridge?.refreshAgents()));
 		// PC の入力欄の書きかけ（agent.pc-draft.v1）は、広告したアプリへだけ送る
 		this.agentChat.setMobileCapabilityCheck(async (mobileId, name) => paradisHasMobileCapability(await this.getMobileCapabilities(mobileId), name));
 		this._register(toDisposable(() => { void agentSessionStore.flush(); }));
@@ -1714,6 +1761,23 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		this.agentChat.watchDesktopChat(watcherId, tokens.filter(token => paradisIsAgentChatToken(token)), visibleTokens);
 	}
 
+	async getAgentChatUnavailable(token: string): Promise<'ambiguous' | undefined> {
+		return paradisIsAgentChatToken(token) ? this.agentChat.getDesktopChatUnavailable(token) : undefined;
+	}
+
+	/**
+	 * 会話の履歴の道具（paradisAgentHistoryToolProvider.ts）へ渡す、読むだけの口。Rex のペインは含めない
+	 * （Rex のペインの会話は端末ごとの許可で見せているため）。チャネルには載せない（同じ shared process の中だけ）。
+	 */
+	agentHistorySource(readOtherSpaces: () => boolean, past?: IParadisAgentPastHistory): IParadisAgentHistorySource {
+		return {
+			tokens: () => this.agentChat.getConfirmedAgentPaneTokens().filter(token => paradisIsAgentChatToken(token) && !paradisIsRexAgentToken(token)),
+			chat: (token, cursor) => paradisIsAgentChatToken(token) && !paradisIsRexAgentToken(token) ? this.agentChat.getDesktopChat(token, cursor) : Promise.resolve(undefined),
+			readOtherSpaces,
+			...(past ? { past } : {}),
+		};
+	}
+
 	async getAgentChat(token: string, cursor: IParadisAgentChatCursor | undefined): Promise<IParadisAgentChatView | undefined> {
 		if (!paradisIsAgentChatToken(token)) {
 			return undefined;
@@ -2037,6 +2101,10 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 
 	/** transcript に現れた質問を Notify として全モバイルへ届ける（オフラインへはAPNsプッシュ）。 */
 	private notifyAgentQuestion(info: { terminalId: number; agent: ParadisAgentKind; text: string; ws?: string; agentToken: string; owner: IParadisMobilePaneOwner; interactionId?: string }): void {
+		if (info.owner.windowId === PARADIS_REX_AGENT_WINDOW_ID) {
+			// Rex のペインの質問の通知は開く先（スペースのターミナル）が無いので出さない
+			return;
+		}
 		// 本文には質問文の原文を入れ、`category: 'question'` を付けて出口へ渡す。種類の言葉・Markdown の除去・
 		// 伏せ字・長さの調整は出口（composeNotifyVariants）がまとめて行う（プッシュの 3800B に収まるまで削るのも出口）。
 		// タイトルはワークツリー名だけに使い、質問の見出し（header）は本文に譲る。
@@ -2059,7 +2127,34 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	 * 出口（composeNotifyVariants）が transcript のターンの終わりから決める。
 	 */
 	private notifyAgentAutoContinueStopped(token: string, terminalId: number, owner: IParadisMobilePaneOwner): void {
+		if (owner.windowId === PARADIS_REX_AGENT_WINDOW_ID) {
+			// Rex のペインには自動の continue を頼まない（ここへは来ないはず。来ても開く先が無いので知らせない）
+			return;
+		}
 		this.dispatchAgentNotify(owner, { kind: 'agent-error', idPrefix: 'e', body: '', category: 'error', agent: 'codex', terminalId, agentToken: token });
+	}
+
+	/**
+	 * 見張りの台帳（watches）がなったことを知らせる。エージェントの見張りなら、そのペインの題・端末・ワークスペースを
+	 * 今の desktop state から引いて付ける（タップでそのペインを開ける）。スマホへ出すかどうか・どう出すかは、ほかの
+	 * 通知と同じく dispatchNotify が決める。種類は「終わった」の通知（agent-done）を使う。
+	 */
+	notifyWatch(notify: { readonly title: string; readonly body: string; readonly agentToken?: string }): void {
+		const desktopState = this.terminalRegistry.desktopState();
+		const terminal = notify.agentToken !== undefined ? desktopState.terminals.find(candidate => candidate.agentToken === notify.agentToken) : undefined;
+		const workspace = terminal?.ws !== undefined ? desktopState.workspaces.find(candidate => candidate.id === terminal.ws) : undefined;
+		const payload: NotifyPayload = {
+			kind: 'agent-done',
+			id: `w${generateUuid()}`,
+			title: terminal !== undefined ? paradisNotifyTitle(workspace?.name, terminal.title) : notify.title,
+			subtitle: notify.title,
+			body: notify.body,
+			category: 'done',
+			...(terminal !== undefined ? { terminalId: terminal.id, terminalKey: terminal.terminalKey, windowId: terminal.windowId, agentToken: notify.agentToken } : {}),
+			...(terminal?.ws !== undefined ? { ws: terminal.ws } : {}),
+			at: Date.now(),
+		};
+		this.dispatchNotify(encodeNotify(payload));
 	}
 
 	/** エージェントのペインについての通知を組み立てて出す（題・端末・ワークスペースは今の desktop state から引く）。 */
@@ -2360,6 +2455,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			...(agent !== undefined ? { agent } : {}),
 			...(tab !== undefined ? { tab } : {}),
 			...(resolution.interactionId !== undefined ? { interactionId: resolution.interactionId } : {}),
+			...(resolution.approvalKind !== undefined ? { approvalKind: resolution.approvalKind } : {}),
 		};
 		delete base.subtitle;
 		delete base.detail;
@@ -2816,7 +2912,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	 * agentチャネル用: renderer から「ターミナルinstanceId ⇔ ペイントークン」対応表を同期する
 	 * （ウィンドウ単位の全置換）。チャットミラーはこの対応でモバイルの attach(id) を transcript へ解決する。
 	 */
-	async syncAgentPanes(lease: IParadisMobileWindowLease, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string }[]): Promise<void> {
+	async syncAgentPanes(lease: IParadisMobileWindowLease, revision: number, entries: readonly { terminalId: number; token: string; cwd?: string; ws?: string; pid?: number }[]): Promise<void> {
 		await this.withCurrentRegisteredLease(lease, async () => {
 			const synced = this.agentChat.syncPanes(lease.windowId, lease.windowSession, lease.rendererGeneration, revision, entries);
 			if (!synced) {

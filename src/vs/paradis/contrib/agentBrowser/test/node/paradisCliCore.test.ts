@@ -771,4 +771,61 @@ suite('paradisCliCore', () => {
 	test('the names this file shares with the gateway are the same', () => {
 		assert.deepStrictEqual([PARADIS_CLI_GATEWAY_WAIT_HEADER, PARADIS_CLI_AFTER_DISPATCH_HEADER, PARADIS_CLI_UNSYNCED_HEADER], [PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER]);
 	});
+	test('para agent history --follow streams new messages, pending and live changes as JSON lines until the agent ends', async () => {
+		const catalog = paradisBuildCliCatalog([{ name: 'read_agent_history', description: 'Read.', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { terminal: { type: 'string' }, epoch: { type: 'string' }, after_rev: { type: 'integer' }, wait_seconds: { type: 'integer' }, limit: { type: 'integer' } }, required: ['terminal'] } }], [], new Map([['read_agent_history', 'agent']]));
+		// 3 回の答え: 最初の 2 件、新しい 1 件と承認待ち、会話の入れ替わりと終わり
+		const answers = [
+			{ epoch: 'e1', rev: 3, reset: false, messages: [{ rev: 1, kind: 'text', text: 'a' }, { rev: 2, kind: 'text', text: 'b' }], pending: null, live: null, session: {} },
+			{ epoch: 'e1', rev: 4, reset: false, messages: [{ rev: 3, kind: 'text', text: 'c' }], pending: { kind: 'approval', id: 'a1' }, live: null, session: {} },
+			{ epoch: 'e2', rev: 2, reset: true, messages: [{ rev: 1, kind: 'text', text: 'd' }], pending: { kind: 'approval', id: 'a1' }, live: null, session: { agent_exited: true } },
+		];
+		const calls: unknown[] = [];
+		const server = (await import('http')).createServer((req, res) => {
+			const chunks: Buffer[] = [];
+			req.on('data', (chunk: Buffer) => chunks.push(chunk));
+			req.on('end', () => {
+				const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+				let result: unknown;
+				if (rpc.method === PARADIS_CLI_CATALOG_METHOD) {
+					result = catalog;
+				} else {
+					calls.push(rpc.params?.arguments);
+					const answer = answers[calls.length - 1];
+					result = answer ? { content: [{ type: 'text', text: JSON.stringify(answer) }] } : { isError: true, content: [{ type: 'text', text: 'No agent conversation that you can read runs in terminal "t_1".' }] };
+				}
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+			});
+		});
+		servers.push(server);
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+		const port = (server.address() as AddressInfo).port;
+		const cli = { ...runtime({ port }), argv: ['agent', 'history', '--terminal', 't_1', '--follow'], sleep: async () => undefined };
+		const code = await paradisRunCli(cli);
+		// 出力の読み手が閉じたら、次の答えを待たずに止まる
+		const callsBeforeClosed = calls.length;
+		const closedCli = { ...runtime({ port }), argv: ['agent', 'history', '--terminal', 't_1', '--follow'], sleep: async () => undefined, isOutputClosed: () => true };
+		const closedCode = await paradisRunCli(closedCli);
+		const withBefore = await paradisRunCli({ ...runtime({ port }), argv: ['agent', 'history', '--terminal', 't_1', '--follow', '--before-rev', '3'] });
+		const lines = cli.out.join('').trim().split('\n').map(line => JSON.parse(line) as { type: string; text?: string });
+		assert.deepStrictEqual({
+			code,
+			lines: lines.map(line => line.type === 'message' ? `message:${line.text}` : line.type),
+			calls: calls.slice(0, callsBeforeClosed),
+			closed: [closedCode, calls.length - callsBeforeClosed],
+			withBefore,
+		}, {
+			code: 0,
+			closed: [0, 0],
+			withBefore: 2,
+			lines: ['message:a', 'message:b', 'pending', 'live', 'message:c', 'pending', 'reset', 'message:d', 'end'],
+			calls: [
+				{ terminal: 't_1' },
+				{ terminal: 't_1', epoch: 'e1', after_rev: 3, wait_seconds: 20, limit: 400 },
+				{ terminal: 't_1', epoch: 'e1', after_rev: 4, wait_seconds: 20, limit: 400 },
+				// 終わりの印の後に、待たずに 1 回読み直す（ここでは読めないので終わる）
+				{ terminal: 't_1', epoch: 'e2', after_rev: 2, limit: 400 },
+			],
+		});
+	});
 });

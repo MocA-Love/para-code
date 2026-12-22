@@ -6,6 +6,9 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
+import { ParadisAgentIdeToolProvider } from '../../../agentIde/node/paradisAgentIdeToolProvider.js';
+import { SequencerByKey } from '../../../../../base/common/async.js';
+import { generateKeyPairSync, sign } from 'crypto';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { PARADIS_AGENT_GATEWAY_REQUEST_HEADER, PARADIS_AGENT_GATEWAY_UNSYNCED_HEADER, PARADIS_AGENT_GATEWAY_AFTER_DISPATCH_HEADER, PARADIS_AGENT_GATEWAY_WAIT_SECONDS_HEADER } from '../../common/paradisAgentGateway.js';
@@ -24,7 +27,7 @@ import { ParadisToolCallLanes } from '../../common/paradisToolCallLanes.js';
 import { ParadisSubagentToolUses } from '../../common/paradisSubagentToolCalls.js';
 import { ParadisRemoteFileTransfer } from '../../node/paradisRemoteFileTransfer.js';
 import { clearParadisAgentPaneActivity, getParadisAgentPaneActivity, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity } from '../../node/paradisAgentHookBus.js';
-import { IParadisMcpToolCallContext } from '../../common/paradisMcpToolProvider.js';
+import { IParadisMcpBuiltinWriter, IParadisMcpBuiltinWriteRoute, IParadisMcpToolCallContext, IParadisMcpToolProvider, paradisRegisterMcpToolProvider } from '../../common/paradisMcpToolProvider.js';
 import { paradisOpenCodeBridge } from '../../node/paradisOpenCodeBridge.js';
 import { paradisAntigravityApprovalHold } from '../../node/paradisAntigravityApprovalHold.js';
 import { paradisOpenCodeCliRegistry } from '../../node/paradisOpenCodeCliRegistry.js';
@@ -125,6 +128,25 @@ function mainManifest(revision: number, windowIds: readonly number[]): unknown {
 	};
 }
 
+/**
+ * 接続元の照合を、正当な呼び出し元から来たものとして通す。テストの要求にはソケットが無く、そのままでは照合が必ず
+ * unverified になるため。前提は本物に合わせる: シェルが登録済みのペインは、そのペインの属性で pane か tunnel。
+ * シェルの無いペインは pane-not-registered で unverified にし、そのうち接続先のペインだけは戻り経路の照合
+ * （`_isTunnelCallerOfUnshelledRemotePane`）で通る。構造化した子は扱わない。
+ */
+function allowPaneCallers(service: object): void {
+	const shells = () => Reflect.get(service, '_paneShells') as Map<string, { readonly remoteAuthority?: string }>;
+	Reflect.set(service, '_classifyCaller', async (token: string) => {
+		const shell = shells().get(token);
+		if (shell !== undefined) {
+			return shell.remoteAuthority !== undefined ? 'tunnel' : 'pane';
+		}
+		Reflect.get(service, '_noteCallerUnverified').call(service, token, 'pane-not-registered', 0);
+		return 'unverified';
+	});
+	Reflect.set(service, '_isTunnelCallerOfUnshelledRemotePane', async (token: string) => !shells().has(token) && Reflect.get(service, '_paneRemoteAuthorities').has(token));
+}
+
 function createFixture(): {
 	readonly service: ParadisAgentBrowserService;
 	readonly authority: ParadisBindingAuthority<string, object, IParadisExactBrowserViewDescriptor, ITestBinding>;
@@ -151,6 +173,8 @@ function createFixture(): {
 	const mainCalls: { command: string; args: readonly unknown[] }[] = [];
 	const backgroundThrottlingCoordinator = new ParadisExactViewBackgroundThrottlingCoordinator();
 	const service = Object.assign(Object.create(ParadisAgentBrowserService.prototype) as object, {
+		_lastCallerUnverifiedReason: new Map<string, string>(),
+		_callerUnverifiedCounts: new Map<string, number>(),
 		_bindings: bindings,
 		_agentTabGrants: new Map(),
 		_selectedTabs: new Map<string, string>(),
@@ -297,6 +321,10 @@ function createFixture(): {
 		},
 	};
 }
+
+import { paradisCliClientSigningInput, paradisFormatCliClientAuthorization, PARADIS_CLI_CLIENT_WHOAMI_METHOD } from '../../common/paradisCliClientProtocol.js';
+import { PARADIS_CLI_CATALOG_METHOD } from '../../common/paradisCliCatalog.js';
+import { ParadisCliClients, paradisCliClientBodySha256 } from '../../node/paradisCliClients.js';
 
 suite('ParadisAgentBrowser authority integration', () => {
 	async function openCodeFixture(remoteAuthority?: string) {
@@ -1391,6 +1419,61 @@ suite('ParadisAgentBrowser authority integration', () => {
 			'one of two answered: permission',
 			'both answered: working',
 			'answered after a Stop: review',
+		]);
+	});
+
+	// Claude Code 2.1.354 の実測: サンドボックスが止めたサイト・場所の許可の確認は、Stop の後に Notification だけで知らせる。
+	// 許可すると続きのターンの UserPromptSubmit が来るが、断ると何も来ないので、画面で消えたのを見たウィンドウが戻す。
+	test('a sandbox prompt after the turn shows the Claude Code pane as waiting until it is allowed or leaves the screen', async () => {
+		const { fixture, connection, send, status } = await codexPaneFixture();
+		const claude = (event: string, extra: Readonly<Record<string, unknown>> = {}) =>
+			send('claude-switch', 201, event, { session_id: 'claude-sandbox', transcript_path: '/Users/example/.claude/projects/work/claude-sandbox.jsonl', cwd: '/Users/example/work', ...extra });
+		const pane = async () => (await fixture.service.listPaneStatuses(connection)).find(entry => entry.token === 'claude-switch');
+		const observed: string[] = [];
+		const observe = async (label: string) => observed.push(`${label}: ${await status('claude-switch')}${(await pane())?.quiet === true ? ' (quiet)' : ''}`);
+		const network = { message: 'A sandboxed command needs network access', notification_type: 'permission_prompt' };
+		const path = { message: 'A sandboxed command needs access to a closed path', notification_type: 'permission_prompt' };
+		const settle = async (since?: number) => String(await fixture.service.settleSandboxAskOffScreen(connection, 'claude-switch', since ?? (await pane())?.changedAt ?? 0));
+		await claude('UserPromptSubmit', { prompt: 'fetch the page' });
+		await claude('Stop');
+		await observe('turn ends');
+		observed.push(`nothing to settle: ${await settle()}`);
+		await claude('Notification', network);
+		await observe('asks for a site');
+		observed.push(`an older wait: ${await settle(1)}`);
+		observed.push(`denied: ${await settle()}`);
+		await observe('denied');
+		await claude('Notification', path);
+		await claude('Notification', network);
+		await observe('asks twice');
+		observed.push(`both left the screen: ${await settle()}`);
+		await observe('both left the screen');
+		await claude('Notification', network);
+		await claude('UserPromptSubmit', { prompt: 'The network filter now allows "example.com".' });
+		await observe('allowed');
+		// MCP の入力の依頼は、画面では解かない（決着の hook が来る）
+		await claude('Elicitation', { mcp_server_name: 'github', message: 'Sign in' });
+		observed.push(`an MCP elicitation: ${await settle()}`);
+		await claude('ElicitationResult', { mcp_server_name: 'github', action: 'accept' });
+		// auto mode の安全の確認が使えないときの選択（ターンの途中に出て、選ぶまで止まる）
+		await claude('Notification', { message: 'Auto mode can\'t check actions in this session and needs your choice', notification_type: 'agent_needs_input' });
+		await observe('auto mode asks how to go on');
+		await claude('Interrupt', { reason: 'stop' });
+		await observe('stopped with Esc');
+		assert.deepStrictEqual(observed, [
+			'turn ends: review',
+			'nothing to settle: false',
+			'asks for a site: permission',
+			'an older wait: false',
+			'denied: true',
+			'denied: review (quiet)',
+			'asks twice: permission',
+			'both left the screen: true',
+			'both left the screen: review (quiet)',
+			'allowed: working',
+			'an MCP elicitation: false',
+			'auto mode asks how to go on: permission',
+			'stopped with Esc: idle',
 		]);
 	});
 
@@ -3002,6 +3085,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('suppresses a delayed preview result after its owner retires', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3035,6 +3119,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('genericizes renderer preview failures before returning them to MCP clients', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3384,6 +3469,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('tells the caller a preview was queued for a space that is not on screen', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3407,6 +3493,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('asks the caller to retry a preview requested during a space switch', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3428,6 +3515,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('does not ask the caller to retry a preview for a space that cannot be reached', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -3450,6 +3538,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('service disposal aborts a delayed preview without waiting for IPC or mutating a response', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [{ token: 'token', shellPid: 123 }]));
@@ -4106,7 +4195,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		assert.strictEqual(Reflect.get(fixture.authority, 'connectionStates').size, 0);
 	});
 
-	test('a process inside another pane cannot read or operate a pane\'s tabs with its token through the embedded DevTools tools or the para-browser tools, and provider tools keep their own checks', async () => {
+	test('a process outside the pane it names (another pane, or one detached from any terminal) cannot read or operate that pane\'s tabs, notes or files with its token, while the pane itself and the SSH return tunnel can, and provider tools keep their own checks', async () => {
 		const fixture = createFixture();
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
@@ -4117,8 +4206,10 @@ suite('ParadisAgentBrowser authority integration', () => {
 			listTools: () => [{ name: 'provider_tool', description: '', inputSchema: { type: 'object' } }],
 			callTool: async (_token: string, name: string) => { if (name !== 'provider_tool') { return undefined; } providerCalls.push(name); return { content: [{ type: 'text', text: 'ok' }] }; },
 		}]);
-		// 接続元がほかのペイン（Bot のペインなど）の中だと分かった／分からない
+		// 接続元の分類（pane / tunnel / unverified）と、unverified のときにほかのペインの中だと分かったか
+		let caller: 'pane' | 'tunnel' | 'unverified' = 'unverified';
 		let fromOtherPane = true;
+		Reflect.set(fixture.service, '_classifyCaller', async () => caller);
 		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => fromOtherPane);
 		Reflect.set(fixture.service, '_callDevtoolsTool', async (_lease: { token: string }, name: string) => {
 			forwarded.push(name);
@@ -4131,9 +4222,11 @@ suite('ParadisAgentBrowser authority integration', () => {
 			request.emit('data', Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })));
 			request.emit('end');
 			await pending;
-			return response.body.includes('cannot read or operate another terminal') ? 'refused' : response.body.includes('"ok"') ? 'passed' : 'other';
+			return response.body.includes('cannot read or operate another terminal') ? 'other-pane'
+				: response.body.includes('Processes detached from the terminal') ? 'detached'
+					: response.body.includes('"ok"') ? 'passed' : 'other';
 		};
-		const stolen = {
+		const otherPane = {
 			evaluateScript: await call('evaluate_script', { function: '() => document.cookie' }),
 			takeSnapshot: await call('take_snapshot', {}),
 			getSharedPage: await call('get_shared_page', {}),
@@ -4141,18 +4234,120 @@ suite('ParadisAgentBrowser authority integration', () => {
 			providerTool: await call('provider_tool', {}),
 		};
 		fromOtherPane = false;
+		const detached = {
+			takeSnapshot: await call('take_snapshot', {}),
+			listBrowserTabs: await call('list_browser_tabs', {}),
+			readSpaceNote: await call('read_space_note', { space: 'x' }),
+			previewFile: await call('preview_file', { path: '/tmp/x' }),
+			listViewports: await call('list_viewports', {}) === 'detached' ? 'refused' : 'not refused',
+		};
+		caller = 'pane';
 		const own = { takeSnapshot: await call('take_snapshot', {}) };
-		assert.deepStrictEqual({ stolen, own, forwarded, providerCalls }, {
-			stolen: { evaluateScript: 'refused', takeSnapshot: 'refused', getSharedPage: 'refused', getCdpEndpoint: 'refused', providerTool: 'passed' },
+		caller = 'tunnel';
+		const tunnel = { takeSnapshot: await call('take_snapshot', {}) };
+		assert.deepStrictEqual({ otherPane, detached, own, tunnel, forwarded, providerCalls }, {
+			otherPane: { evaluateScript: 'other-pane', takeSnapshot: 'other-pane', getSharedPage: 'other-pane', getCdpEndpoint: 'other-pane', providerTool: 'passed' },
+			detached: { takeSnapshot: 'detached', listBrowserTabs: 'detached', readSpaceNote: 'detached', previewFile: 'detached', listViewports: 'not refused' },
 			own: { takeSnapshot: 'passed' },
-			forwarded: ['take_snapshot'],
+			tunnel: { takeSnapshot: 'passed' },
+			forwarded: ['take_snapshot', 'take_snapshot'],
 			providerCalls: ['provider_tool'],
 		});
 		fixture.service.dispose();
 	});
 
+	test('the CDP gateway lets in the pane itself, the SSH return tunnel and Para Code\'s own chrome-devtools-mcp child for that key, and refuses a detached process, a child of another key and a failed check', async () => {
+		const fixture = createFixture();
+		const port = 47286;
+		Reflect.set(fixture.service, '_port', port);
+		// キー victim|t1 の子は PID 700、キー other|t2 の子は PID 800
+		const children = new Map([['victim|t1', 700], ['other|t2', 800]]);
+		Object.assign(Reflect.get(fixture.service, '_devtoolsProxy'), { childPidFor: (key: string) => children.get(key) });
+		// 接続の相手の祖先（接続の相手の PID → 祖先の PID の並び）。probe が失敗するときは投げる
+		let peerChain: readonly number[] = [];
+		let probeFails = false;
+		Reflect.set(fixture.service, '_classifyPeer', async (_remotePort: number, _serverPort: number, _ownPid: number, expectation: { ancestorPids?: readonly number[] }) => {
+			if (probeFails) {
+				throw new Error('probe failed');
+			}
+			return peerChain.some(pid => expectation.ancestorPids?.includes(pid)) ? 'descendant' : 'unknown';
+		});
+		let caller: 'pane' | 'tunnel' | 'unverified' = 'unverified';
+		let classifyCalls = 0;
+		Reflect.set(fixture.service, '_classifyCaller', async () => { classifyCalls++; return caller; });
+		Reflect.set(fixture.service, '_isTunnelCallerOfUnshelledRemotePane', async () => false);
+		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => false);
+		const verify = (key: string) => Reflect.get(fixture.service, '_verifyCdpIngressPeer').call(fixture.service, key, { remotePort: 50000, localPort: port }) as Promise<boolean>;
+		peerChain = [900, 1];
+		const detached = await verify('victim|t1');
+		peerChain = [700, 50];
+		const callsBeforeChild = classifyCalls;
+		const ownChild = await verify('victim|t1');
+		const childSkipsPaneCheck = classifyCalls === callsBeforeChild;
+		peerChain = [800, 50];
+		const otherKeysChild = await verify('victim|t1');
+		peerChain = [700, 50];
+		probeFails = true;
+		const failedCheck = await verify('victim|t1');
+		probeFails = false;
+		peerChain = [];
+		caller = 'pane';
+		const own = await verify('victim|t1');
+		caller = 'tunnel';
+		const tunnel = await verify('victim');
+		assert.deepStrictEqual({ detached, ownChild, childSkipsPaneCheck, otherKeysChild, failedCheck, own, tunnel }, { detached: false, ownChild: true, childSkipsPaneCheck: true, otherKeysChild: false, failedCheck: false, own: true, tunnel: true });
+		fixture.service.dispose();
+	});
+
+	test('a remote pane whose shell PID has not arrived yet passes the browser tools only from Para Code\'s return tunnel ssh, and a local pane without a shell does not', async () => {
+		const fixture = createFixture();
+		const port = 47286;
+		Reflect.set(fixture.service, '_port', port);
+		const connection = {};
+		fixture.service.registerRendererConnection('window:1', connection);
+		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
+			{ token: 'remote-reloading', remoteAuthority: 'ssh-remote+dev' },
+			{ token: 'remote', shellPid: 4242, remoteAuthority: 'ssh-remote+dev' },
+			{ token: 'local-reloading' },
+		]));
+		let tunnelPids: readonly number[] = [5150];
+		Reflect.set(fixture.service, '_remoteTunnels', { processPidsFor: () => tunnelPids });
+		// 接続の相手が戻り経路の ssh（PID 5150）そのものか
+		let peerPid = 5150;
+		Reflect.set(fixture.service, '_classifyPeer', async (_remotePort: number, _serverPort: number, _ownPid: number, expectation: { tunnelPids?: readonly number[] }) => expectation.tunnelPids?.includes(peerPid) ? 'tunnel' : 'unknown');
+		const check = (token: string) => Reflect.get(fixture.service, '_isTunnelCallerOfUnshelledRemotePane').call(fixture.service, token, { remotePort: 50001, localPort: port }) as Promise<boolean>;
+		const fromTunnel = await check('remote-reloading');
+		const withShell = await check('remote');
+		const localWithoutShell = await check('local-reloading');
+		peerPid = 900;
+		const fromElsewhere = await check('remote-reloading');
+		peerPid = 5150;
+		tunnelPids = [];
+		const noTunnelYet = await check('remote-reloading');
+		assert.deepStrictEqual({ fromTunnel, withShell, localWithoutShell, fromElsewhere, noTunnelYet }, { fromTunnel: true, withShell: false, localWithoutShell: false, fromElsewhere: false, noTunnelYet: false });
+		fixture.service.dispose();
+	});
+
+	test('the refusal of the remaining browser tools says to retry when the pane is not registered yet or the check could not finish, and names a detached process otherwise', async () => {
+		const fixture = createFixture();
+		const message = (token: string) => Reflect.get(fixture.service, '_paneToolsRefusalMessage').call(fixture.service, token, undefined, undefined) as Promise<string>;
+		Reflect.set(fixture.service, '_isOtherPaneCaller', async () => false);
+		const note = (token: string, reason: string) => Reflect.get(fixture.service, '_noteCallerUnverified').call(fixture.service, token, reason, 1);
+		note('a', 'pane-not-registered');
+		note('b', 'probe-failed');
+		note('c', 'not-expected');
+		const kinds = {
+			notRegistered: (await message('a')).includes('has not registered this terminal pane yet'),
+			probeFailed: (await message('b')).includes('could not finish checking'),
+			detached: (await message('c')).includes('Processes detached from the terminal'),
+		};
+		assert.deepStrictEqual(kinds, { notRegistered: true, probeFailed: true, detached: true });
+		fixture.service.dispose();
+	});
+
 	test('local file arguments of the embedded DevTools tools are refused for a remote pane before reaching the bridge (upload_file reads the remote machine through the owning window instead), and forwarded for a local pane', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
@@ -4199,6 +4394,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('preview_file accepts filePath and reaches the window of a remote pane whose shell PID is not known yet', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
@@ -4297,6 +4493,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	test('preview_file from a remote pane asks the window to open the path on that remote machine', async () => {
 		const fixture = createFixture();
+		allowPaneCallers(fixture.service);
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
 		await fixture.service.syncBindingAuthority(connection, authorityManifest(1, true, [
@@ -4327,5 +4524,592 @@ suite('ParadisAgentBrowser authority integration', () => {
 			],
 			unregisteredRefused: true,
 		});
+	});
+	test('an outside terminal is answered only after its signature checks out, is refused from inside a pane, and cannot call tools outside its list; every call is logged', async () => {
+		const fixture = createFixture();
+		const now = Date.now();
+		const files = new Map<string, string>();
+		const ledger = new ParadisCliClients('/userdata', {
+			now: Date.now,
+			readFile: async path => { const text = files.get(path); if (text === undefined) { throw new Error('ENOENT'); } return text; },
+			writeFileAtomic: async (path, data) => { files.set(path, data); },
+			appendFile: async (path, data) => { files.set(path, (files.get(path) ?? '') + data); },
+			fileSize: async path => files.get(path)?.length,
+			rename: async () => undefined,
+		});
+		const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+		const id = '0123456789abcdef';
+		await ledger.add({
+			id, name: 'Warp', kind: 'person', remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+			scope: { tier: 'act', spaces: 'window', browser: true, conversation: 'text' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
+		});
+		Reflect.set(fixture.service, '_cliClients', ledger);
+		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
+		let enabled = true;
+		Reflect.set(fixture.service, '_cliExternalEnabled', () => enabled);
+		let insidePane = false;
+		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => insidePane);
+		let nonce = 0;
+		Reflect.set(fixture.service, '_port', 47286);
+		const send = async (method: string, options: { readonly tamper?: boolean; readonly origin?: string; readonly signedHost?: string } = {}) => {
+			const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method });
+			const timestamp = Date.now();
+			const nonceText = (++nonce).toString(16).padStart(16, '0');
+			const signature = sign(null, Buffer.from(paradisCliClientSigningInput(id, timestamp, nonceText, 'POST', options.signedHost ?? '127.0.0.1:47286', '/', paradisCliClientBodySha256(options.tamper ? '{}' : body))), privateKey).toString('base64url');
+			const request = new TestRequest('POST', '/', body);
+			// 偽の受け口が流し直した要求は、署名した Host のまま届く（要求の Host を信じない）
+			request.headers.host = options.signedHost ?? '127.0.0.1:47286';
+			request.headers.authorization = paradisFormatCliClientAuthorization({ id, timestamp, nonce: nonceText, signature });
+			if (options.origin) {
+				request.headers.origin = options.origin;
+			}
+			Reflect.set(fixture.service, '_readBodyBytes', async () => Buffer.from(body));
+			const response = new TestResponse();
+			await Reflect.get(fixture.service, '_handleRequest').call(fixture.service, request, response);
+			return { status: response.statusCode ?? 200, body: response.body };
+		};
+		const whoami = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
+		const tool = await send('tools/call');
+		const tampered = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { tamper: true });
+		const relayed = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { signedHost: '127.0.0.1:50123' });
+		const fromPage = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD, { origin: 'https://example.com' });
+		insidePane = true;
+		const fromPane = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
+		insidePane = false;
+		enabled = false;
+		const disabled = await send(PARADIS_CLI_CLIENT_WHOAMI_METHOD);
+		const log = (files.get('/userdata/logs/paradis-cli-access.jsonl') ?? '').trim().split('\n').map(line => (JSON.parse(line) as { method: string; result: string })).map(entry => `${entry.method}:${entry.result}`);
+		assert.deepStrictEqual({
+			whoami: { status: whoami.status, name: (JSON.parse(whoami.body) as { result?: { name?: string } }).result?.name },
+			tool: (JSON.parse(tool.body) as { result?: { isError?: boolean } }).result?.isError,
+			tampered: [tampered.status, (JSON.parse(tampered.body) as { reason: string }).reason],
+			relayed: [relayed.status, (JSON.parse(relayed.body) as { reason: string }).reason],
+			fromPage: fromPage.status,
+			fromPane: [fromPane.status, (JSON.parse(fromPane.body) as { reason: string }).reason],
+			disabled: [disabled.status, (JSON.parse(disabled.body) as { reason: string }).reason],
+			log,
+		}, {
+			whoami: { status: 200, name: 'Warp' },
+			tool: true,
+			tampered: [401, 'bad-signature'],
+			relayed: [401, 'bad-signature'],
+			fromPage: 403,
+			fromPane: [403, 'from-pane'],
+			disabled: [403, 'disabled'],
+			log: [`${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:ok`, 'tools/call:refused:not-allowed', `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:bad-signature`, `${PARADIS_CLI_CLIENT_WHOAMI_METHOD}:refused:from-pane`],
+		});
+		fixture.service.dispose();
+	});
+	test('an outside terminal reads the spaces and terminals of the window it was allowed for, sees only those tools, and is refused when that window is closed or it has no window', async () => {
+		const fixture = createFixture();
+		const now = Date.now();
+		const files = new Map<string, string>();
+		const ledger = new ParadisCliClients('/userdata', {
+			now: Date.now,
+			readFile: async path => { const text = files.get(path); if (text === undefined) { throw new Error('ENOENT'); } return text; },
+			writeFileAtomic: async (path, data) => { files.set(path, data); },
+			appendFile: async (path, data) => { files.set(path, (files.get(path) ?? '') + data); },
+			fileSize: async path => files.get(path)?.length,
+			rename: async () => undefined,
+		});
+		const keys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>();
+		const register = async (id: string, window: { id: string; name: string } | undefined, tier: 'read' | 'act' | 'delegate' = 'read', kind: 'person' | 'agent' = 'person') => {
+			const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+			keys.set(id, privateKey);
+			await ledger.add({
+				id, name: 'Warp', kind, remote: false, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+				scope: { tier, spaces: 'window', browser: false, conversation: 'meta' }, createdAt: now, expiresAt: now + 86_400_000, maxExpiresAt: now + 86_400_000,
+				...(window ? { window } : {}),
+			});
+		};
+		await register('0123456789abcdef', { id: 'ws-b', name: 'mobile' });
+		await register('1123456789abcdef', undefined);
+		await register('2123456789abcdef', { id: 'ws-gone', name: 'old' });
+		await register('3123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'act');
+		await register('4123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate');
+		await register('5123456789abcdef', { id: 'ws-b', name: 'mobile' }, 'delegate', 'agent');
+		Reflect.set(fixture.service, '_cliClients', ledger);
+		Reflect.set(fixture.service, '_cliClientRequestsInFlight', 0);
+		Reflect.set(fixture.service, '_cliExternalEnabled', () => true);
+		let insidePane: boolean | undefined = false;
+		Reflect.set(fixture.service, '_isCallerInsideAnyPane', async () => insidePane);
+		Reflect.set(fixture.service, '_port', 47286);
+		// 窓 2 つ: window:1 はワークスペース ws-a、window:2 は ws-b
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
+			getChannel: (name: string, filter: (connection: { ctx: string }) => boolean) => {
+				const ctx = ['window:1', 'window:2'].find(candidate => filter({ ctx: candidate }))!;
+				return {
+					call: async (method: string, args: unknown) => {
+						if (name === 'paradisCliPairing') {
+							return { id: ctx === 'window:1' ? 'ws-a' : 'ws-b', name: ctx };
+						}
+						windowCalls.push(`${ctx}:${method}:${JSON.stringify(args)}`);
+						return { ok: true, data: { spaces: [{ space: 's1', name: 'mobile' }] } };
+					},
+				};
+			},
+		});
+		let nonce = 0;
+		const send = async (id: string, method: string, params?: object) => {
+			const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) });
+			const timestamp = Date.now();
+			const nonceText = (++nonce).toString(16).padStart(16, '0');
+			const signature = sign(null, Buffer.from(paradisCliClientSigningInput(id, timestamp, nonceText, 'POST', '127.0.0.1:47286', '/', paradisCliClientBodySha256(body))), keys.get(id)!).toString('base64url');
+			const request = new TestRequest('POST', '/', body);
+			request.headers.host = '127.0.0.1:47286';
+			request.headers.authorization = paradisFormatCliClientAuthorization({ id, timestamp, nonce: nonceText, signature });
+			Reflect.set(fixture.service, '_readBodyBytes', async () => Buffer.from(body));
+			const response = new TestResponse();
+			await Reflect.get(fixture.service, '_handleRequest').call(fixture.service, request, response);
+			return JSON.parse(response.body) as { result?: { tools?: { name: string }[]; isError?: boolean; content?: { text: string }[]; commands?: { tool: string; group: string }[] } };
+		};
+		const tools = await send('0123456789abcdef', 'tools/list');
+		const catalog = await send('0123456789abcdef', PARADIS_CLI_CATALOG_METHOD);
+		const spaces = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces', arguments: {} });
+		const action = await send('0123456789abcdef', 'tools/call', { name: 'evaluate_script', arguments: { function: '() => 1' } });
+		const noWindow = await send('1123456789abcdef', 'tools/call', { name: 'list_spaces' });
+		const closed = await send('2123456789abcdef', 'tools/call', { name: 'list_terminals' });
+		const readerCreates = await send('0123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
+		const actorTools = await send('3123456789abcdef', 'tools/list');
+		const actorCreates = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', branch: 'feature/x' } });
+		const actorBadArgs = await send('3123456789abcdef', 'tools/call', { name: 'remove_space', arguments: {} });
+		const actorLaunches = await send('3123456789abcdef', 'tools/call', { name: 'launch_agent', arguments: { agent: 'claude', space: 's1' } });
+		const actorCreatesAgent = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', agent: 'claude' } });
+		const delegateTools = await send('4123456789abcdef', 'tools/list');
+		const delegateLaunches = await send('4123456789abcdef', 'tools/call', { name: 'launch_agent', arguments: { agent: 'claude', space: 's1' } });
+		const agentTools = await send('5123456789abcdef', 'tools/list');
+		const agentShell = await send('5123456789abcdef', 'tools/call', { name: 'create_terminal', arguments: { space: 's1' } });
+		const agentSetup = await send('5123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1', run_setup: true } });
+		const agentForce = await send('5123456789abcdef', 'tools/call', { name: 'remove_space', arguments: { space: 's1', force: true } });
+		const personShell = await send('3123456789abcdef', 'tools/call', { name: 'create_terminal', arguments: { space: 's1' } });
+		insidePane = undefined;
+		const actorUnverified = await send('3123456789abcdef', 'tools/call', { name: 'create_space', arguments: { repository: 'r1' } });
+		const readerUnverified = await send('0123456789abcdef', 'tools/call', { name: 'list_spaces' });
+		const screenUnverified = await send('0123456789abcdef', 'tools/call', { name: 'read_terminal', arguments: { terminal: 't_000000000001' } });
+		assert.deepStrictEqual({
+			tools: tools.result?.tools?.map(tool => tool.name),
+			catalog: catalog.result?.commands?.map(command => `${command.group}:${command.tool}`),
+			spaces: JSON.parse(spaces.result?.content?.[0]?.text ?? '{}'),
+			windowCalls,
+			action: [action.result?.isError, action.result?.content?.[0]?.text.startsWith('Outside terminals cannot use evaluate_script')],
+			noWindow: [noWindow.result?.isError, noWindow.result?.content?.[0]?.text.includes('para auth login again')],
+			closed: [closed.result?.isError, closed.result?.content?.[0]?.text.includes('("old") is not open')],
+			readerCreates: readerCreates.result?.content?.[0]?.text.startsWith('This terminal was allowed only to read'),
+			actorTools: actorTools.result?.tools?.map(tool => tool.name),
+			actorCreates: actorCreates.result?.isError === true ? actorCreates.result.content?.[0]?.text : 'ok',
+			actorBadArgs: actorBadArgs.result?.isError,
+			actorLaunches: actorLaunches.result?.content?.[0]?.text.startsWith('This terminal was allowed only to act'),
+			actorCreatesAgent: actorCreatesAgent.result?.content?.[0]?.text.startsWith('This terminal was not allowed to start agents'),
+			delegateTools: delegateTools.result?.tools?.map(tool => tool.name),
+			delegateLaunches: delegateLaunches.result?.isError === true ? delegateLaunches.result.content?.[0]?.text : 'ok',
+			actorUnverified: actorUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
+			readerUnverified: readerUnverified.result?.isError === true ? 'refused' : 'ok',
+			agentTools: agentTools.result?.tools?.map(tool => tool.name).includes('create_terminal'),
+			agentHumanOnly: [agentShell, agentSetup, agentForce].map(result => result.result?.content?.[0]?.text.includes('only a person may do')),
+			personShell: personShell.result?.isError === true ? personShell.result.content?.[0]?.text : 'ok',
+			screenUnverified: screenUnverified.result?.content?.[0]?.text.startsWith('Para Code could not confirm'),
+		}, {
+			tools: ['list_spaces', 'list_terminals', 'read_terminal'],
+			catalog: ['ide:list_spaces', 'terminal:list_terminals', 'terminal:read_terminal'],
+			spaces: { spaces: [{ space: 's1', name: 'mobile' }] },
+			windowCalls: [
+				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["3123456789abcdef",{"op":"createSpace","repository":"r1","branch":"feature/x","runSetup":false},"ws-b","act","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["4123456789abcdef",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-b","delegate","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["3123456789abcdef",{"op":"createTerminal","space":"s1"},"ws-b","act","Warp",{"kind":"person"}]',
+				'window:2:runForClient:["0123456789abcdef",{"op":"listSpaces"},"ws-b","read","Warp",{"kind":"person"}]',
+			],
+			action: [true, true],
+			noWindow: [true, true],
+			closed: [true, true],
+			readerCreates: true,
+			actorTools: ['list_spaces', 'list_terminals', 'read_terminal', 'create_terminal', 'create_space', 'remove_space'],
+			actorCreates: 'ok',
+			actorBadArgs: true,
+			actorLaunches: true,
+			actorCreatesAgent: true,
+			delegateTools: ['list_spaces', 'list_terminals', 'read_terminal', 'send_terminal_input', 'send_terminal_key', 'launch_agent', 'create_terminal', 'create_space', 'remove_space'],
+			delegateLaunches: 'ok',
+			actorUnverified: true,
+			readerUnverified: 'ok',
+			screenUnverified: true,
+			agentTools: false,
+			agentHumanOnly: [true, true, true],
+			personShell: 'ok',
+		});
+		fixture.service.dispose();
+	});
+	test('a built-in caller reaches only its own window with the confirmation decided from the tier and the human mark, and unknown callers, windows and tools are refused', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1', 'window:2']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }, { ctx: 'window:2' }],
+			getChannel: (name: string, filter: (connection: { ctx: string }) => boolean) => {
+				const ctx = ['window:1', 'window:2'].find(candidate => filter({ ctx: candidate }))!;
+				return {
+					call: async (method: string, args: unknown) => {
+						if (name === 'paradisCliPairing') {
+							return { id: `ws-${ctx}`, name: ctx };
+						}
+						windowCalls.push(`${ctx}:${method}:${JSON.stringify(args)}`);
+						return { ok: true, data: { done: true } };
+					},
+				};
+			},
+		});
+		const call = (ctx: string, request: object) => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, ctx, request) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+		const read = await call('window:2', { caller: 'voice', name: 'read_terminal', arguments: { terminal: 't_000000000001' }, humanPressed: false });
+		const launchNoMark = await call('window:2', { caller: 'voice', name: 'launch_agent', arguments: { agent: 'claude', space: 's1' }, humanPressed: false });
+		const launchMarked = await call('window:1', { caller: 'voice', name: 'launch_agent', arguments: { agent: 'claude', space: 's1' }, humanPressed: true });
+		const remove = await call('window:1', { caller: 'voice', name: 'remove_space', arguments: { space: 's1' }, humanPressed: false });
+		const createWithAgent = await call('window:1', { caller: 'voice', name: 'create_space', arguments: { repository: 'r1', agent: 'claude' }, humanPressed: false });
+		const unknownCaller = await call('window:1', { caller: 'nobody', name: 'list_spaces', humanPressed: true });
+		const unknownWindow = await call('window:9', { caller: 'voice', name: 'list_spaces', humanPressed: true });
+		const unknownTool = await call('window:1', { caller: 'voice', name: 'evaluate_script', humanPressed: true });
+		assert.deepStrictEqual({
+			read: read.isError === true ? read.content[0].text : 'ok',
+			launchNoMark: launchNoMark.isError === true ? launchNoMark.content[0].text : 'ok',
+			launchMarked: launchMarked.isError === true ? launchMarked.content[0].text : 'ok',
+			remove: remove.isError === true ? remove.content[0].text : 'ok',
+			createWithAgent: createWithAgent.isError === true ? createWithAgent.content[0].text : 'ok',
+			unknownCaller: unknownCaller.isError,
+			unknownWindow: unknownWindow.isError,
+			unknownTool: unknownTool.isError,
+			windowCalls,
+		}, {
+			read: 'ok',
+			launchNoMark: 'ok',
+			launchMarked: 'ok',
+			remove: 'ok',
+			createWithAgent: 'ok',
+			unknownCaller: true,
+			unknownWindow: true,
+			unknownTool: true,
+			windowCalls: [
+				'window:2:runForClient:["builtin-voice",{"op":"readTerminal","terminal":"t_000000000001","scrollbackLines":0},"ws-window:2","read","Voice Agent",{"humanPressed":false,"requireTouchId":false}]',
+				'window:2:runForClient:["builtin-voice",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-window:2","delegate","Voice Agent",{"humanPressed":false,"requireTouchId":true}]',
+				'window:1:runForClient:["builtin-voice",{"op":"launchAgent","agent":"claude","space":"s1"},"ws-window:1","delegate","Voice Agent",{"humanPressed":true,"requireTouchId":false}]',
+				'window:1:runForClient:["builtin-voice",{"op":"removeSpace","space":"s1"},"ws-window:1","act","Voice Agent",{"humanPressed":false,"requireTouchId":false}]',
+				'window:1:runForClient:["builtin-voice",{"op":"createSpace","repository":"r1","agent":"claude","runSetup":false},"ws-window:1","delegate","Voice Agent",{"humanPressed":false,"requireTouchId":true}]',
+			],
+		});
+		fixture.service.dispose();
+	});
+	test('a built-in caller writes through the registered writer: Enter in a shell needs the human mark, and Touch ID goes only with the first write when elevated', async () => {
+		const fixture = createFixture();
+		let elevate = false;
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => elevate);
+		// the fixture builds the service without its constructor, so set the per-call fields it needs
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push(`${(args[1] as { op: string }).op}:${args[3]}:${JSON.stringify(args[5])}`);
+					return { ok: true, data: {} };
+				},
+			}),
+		});
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, _args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				const refusal = await route.confirm({ agent: false, pressesEnter: true, text: (_args as { text: string }).text, working: false });
+				if (refusal !== undefined) {
+					return { isError: true, content: [{ type: 'text', text: refusal }] };
+				}
+				await route.callWindow({ op: 'sendInput' });
+				await route.callWindow({ op: 'sendKey' });
+				return { content: [{ type: 'text', text: 'sent' }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const call = (humanPressed: boolean, text = 'ls') => Reflect.get(fixture.service, '_callBuiltinTool').call(fixture.service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text, press_enter: true }, humanPressed }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+			const unmarked = await call(false);
+			const empty = await call(true, '');
+			const long = await call(true, `ls${' '.repeat(90)}; rm -rf ~`);
+			const marked = await call(true);
+			elevate = true;
+			const elevated = await call(true);
+			assert.deepStrictEqual({
+				unmarked: unmarked.content[0].text.startsWith('send_terminal_input needs the user to confirm it'),
+				empty: empty.content[0].text.startsWith('To run a command in a plain shell'),
+				long: long.content[0].text.startsWith('The command is longer than 80 characters'),
+				marked: marked.content[0].text,
+				elevated: elevated.content[0].text,
+				windowCalls,
+			}, {
+				unmarked: true,
+				empty: true,
+				long: true,
+				marked: 'sent',
+				elevated: 'sent',
+				windowCalls: [
+					'resolveWriteTarget:act:{"humanPressed":false,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+					'resolveWriteTarget:act:{"humanPressed":true,"requireTouchId":false,"decidedTier":"act"}',
+					'sendInput:delegate:{"humanPressed":true,"requireTouchId":true,"decidedTier":"human"}',
+					'sendKey:delegate:{"humanPressed":true,"requireTouchId":false,"decidedTier":"human"}',
+				],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
+	});
+	test('closing the voice window drops the queued writes, cancels the one the window is still holding, and refuses new requests until it is opened again', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_elevateWithTouchId', () => false);
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(fixture.service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(fixture.service, '_builtinClosed', new Set<string>());
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(fixture.service, '_builtinCallsInFlight', 0);
+		const windowCalls: string[] = [];
+		let release: (() => void) | undefined;
+		let heldToken: { isCancellationRequested: boolean } | undefined;
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[], token?: { isCancellationRequested: boolean }) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push((args[1] as { op: string; text?: string }).text ?? '');
+					// the first write stands in for a window waiting on Touch ID
+					if (heldToken === undefined) {
+						heldToken = token;
+						await new Promise<void>(resolve => release = resolve);
+					}
+					return { ok: true, data: {} };
+				},
+			}),
+		});
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				const result = await route.callWindow({ op: 'sendInput', text: (args as { text: string }).text }) as { ok?: boolean; error?: string };
+				return result.ok ? { content: [{ type: 'text', text: 'sent' }] } : { isError: true, content: [{ type: 'text', text: result.error }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const service = fixture.service;
+			const call = (text: string) => Reflect.get(service, '_callBuiltinTool').call(service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: { terminal: 't_000000000001', text, press_enter: false }, humanPressed: false }) as Promise<{ isError?: boolean; content: { text: string }[] }>;
+			const first = call('first');
+			const second = call('second');
+			while (release === undefined) {
+				await new Promise(resolve => setImmediate(resolve));
+			}
+			const channel = (command: string) => Reflect.get(service, '_builtinCallerCall').call(service, 'window:1', command, 'voice');
+			await channel('cancel');
+			const cancelledInWindow = heldToken?.isCancellationRequested;
+			release();
+			const [firstResult, secondResult] = await Promise.all([first, second]);
+			const closed = await call('closed');
+			await channel('open');
+			const after = await call('after');
+			assert.deepStrictEqual({
+				cancelledInWindow,
+				first: firstResult.content[0].text,
+				second: secondResult.content[0].text,
+				closed: closed.content[0].text.startsWith('The voice window was closed'),
+				after: after.content[0].text,
+				windowCalls,
+			}, {
+				cancelledInWindow: true,
+				first: 'sent',
+				second: 'The request was cancelled because the voice window was closed.',
+				closed: true,
+				after: 'sent',
+				windowCalls: ['first', 'after'],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
+	});
+	test('an outside terminal sends through the registered writer: every send asks for Touch ID, and only a person runs a full shell command in one call', async () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(fixture.service, '_knownRendererContexts', new Set(['window:1']));
+		const windowCalls: string[] = [];
+		Reflect.set(fixture.service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					windowCalls.push(`${(args[1] as { op: string }).op}:${JSON.stringify(args[5])}`);
+					return { ok: true, data: { sent: true } };
+				},
+			}),
+		});
+		let targetIsAgent = false;
+		const registration = paradisRegisterMcpToolProvider({
+			listTools: () => [],
+			callTool: async () => undefined,
+			callBuiltinWrite: async (_name: string, args: unknown, route: IParadisMcpBuiltinWriteRoute) => {
+				const { text, press_enter } = args as { text: string; press_enter: boolean };
+				await route.callWindow({ op: 'resolveWriteTarget' });
+				const refusal = await route.confirm({ agent: targetIsAgent, pressesEnter: press_enter, text, working: false });
+				if (refusal !== undefined) {
+					return { isError: true, content: [{ type: 'text', text: refusal }] };
+				}
+				await route.callWindow({ op: 'sendInput' });
+				if (press_enter) {
+					await route.callWindow({ op: 'sendKey' });
+				}
+				return { content: [{ type: 'text', text: '{"sent":true}' }] };
+			},
+		} as IParadisMcpToolProvider & IParadisMcpBuiltinWriter);
+		try {
+			const client = (kind: 'person' | 'agent') => ({ id: '0123456789abcdef', name: 'Warp', kind, scope: { tier: 'delegate', spaces: 'window' }, window: { id: 'ws-1', name: 'one' } });
+			const send = async (kind: 'person' | 'agent', text: string, pressEnter: boolean) => {
+				const result = await Reflect.get(fixture.service, '_callCliClientWrite').call(fixture.service, client(kind), 'send_terminal_input', { terminal: 't_000000000001', text, press_enter: pressEnter }) as { ok: boolean; message?: string };
+				return result.ok ? 'ok' : result.message;
+			};
+			const shellCommand = await send('person', 'ls', true);
+			const agentShell = await send('agent', 'ls', true);
+			const emptyCommand = await send('person', '', true);
+			const longCommand = await send('person', `ls${' '.repeat(90)}; rm -rf ~`, true);
+			targetIsAgent = true;
+			const toAgent = await send('agent', `please ${'x'.repeat(100)}`, true);
+			const leftInBox = await send('agent', 'half a message', false);
+			const recall = await Reflect.get(fixture.service, '_callCliClientWrite').call(fixture.service, client('person'), 'send_terminal_key', { terminal: 't_000000000001', key: 'up' }) as { ok: boolean; message?: string };
+			assert.deepStrictEqual({
+				shellCommand,
+				agentShell: agentShell?.includes('only a person may do'),
+				emptyCommand: emptyCommand?.startsWith('Outside terminals cannot press Enter on its own'),
+				longCommand: longCommand?.startsWith('The command is longer than 80 characters'),
+				toAgent,
+				leftInBox: leftInBox?.startsWith('Text is sent to an agent together with Enter (press_enter=true) from outside terminals'),
+				recall: recall.message?.startsWith('Outside terminals can only send the keys escape, ctrl_c'),
+				windowCalls,
+			}, {
+				shellCommand: 'ok',
+				agentShell: true,
+				emptyCommand: true,
+				longCommand: true,
+				toAgent: 'ok',
+				leftInBox: true,
+				recall: true,
+				windowCalls: [
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
+					'sendInput:{"requireTouchId":true,"decidedTier":"human","kind":"person"}',
+					'sendKey:{"requireTouchId":false,"decidedTier":"human","kind":"person"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"person"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'sendInput:{"requireTouchId":true,"decidedTier":"act","kind":"agent"}',
+					'sendKey:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+					'resolveWriteTarget:{"requireTouchId":false,"decidedTier":"act","kind":"agent"}',
+				],
+			});
+		} finally {
+			registration.dispose();
+			fixture.service.dispose();
+		}
+	});
+	test('a built-in or outside caller sends an agent only whole messages, Escape and Ctrl+C while it works, and nothing over a draft the user is typing', () => {
+		const fixture = createFixture();
+		Reflect.set(fixture.service, '_interruptsSent', new Map<string, number>());
+		Reflect.set(fixture.service, '_draftStateOfPane', () => 'unknown');
+		const refusal = (target: object, who = 'the voice agent') => Reflect.get(fixture.service, '_agentWriteRefusal').call(fixture.service, { agent: true, pressesEnter: false, text: '', working: false, ...target }, who) as string | undefined;
+		const result = {
+			shell: refusal({ agent: false, key: 'up' }),
+			recall: refusal({ key: 'up' })?.includes('use answer_agent_request'),
+			recallOutside: refusal({ key: 'up' }, 'outside terminals')?.includes('can only be answered in Para Code'),
+			bareEnter: refusal({ key: 'enter' })?.startsWith('Only escape and ctrl_c'),
+			idleEscape: refusal({ key: 'escape' })?.startsWith('The agent is not working right now'),
+			workingCtrlC: refusal({ key: 'ctrl_c', working: true }),
+			leftInBox: refusal({ text: 'half' })?.startsWith('Text is sent to an agent together with Enter'),
+			whole: refusal({ text: 'go', pressesEnter: true, paneToken: 'no-mod-pane' }),
+		};
+		fixture.service.dispose();
+		assert.deepStrictEqual(result, {
+			shell: undefined,
+			recall: true,
+			recallOutside: true,
+			bareEnter: true,
+			idleEscape: true,
+			workingCtrlC: undefined,
+			leftInBox: true,
+			whole: undefined,
+		});
+	});
+	test('end to end, an outside terminal and the voice agent are refused before anything is pasted when the user has a draft in the agent input', async () => {
+		const fixture = createFixture();
+		const service = fixture.service;
+		Reflect.set(service, '_builtinWrites', new SequencerByKey<string>());
+		Reflect.set(service, '_builtinWritesWaiting', new Map<string, number>());
+		Reflect.set(service, '_builtinAborts', new Map<string, AbortController>());
+		Reflect.set(service, '_builtinClosed', new Set<string>());
+		Reflect.set(service, '_builtinCallsInFlight', 0);
+		Reflect.set(service, '_interruptsSent', new Map<string, number>());
+		Reflect.set(service, '_elevateWithTouchId', () => false);
+		Reflect.set(service, '_knownRendererContexts', new Set(['window:1']));
+		Reflect.set(service, '_hookReportedTokens', new Set(['pane-1']));
+		Reflect.set(service, '_unconfirmedReleaseTokens', new Set<string>());
+		Reflect.set(service, '_unconfirmableTokens', new Set<string>());
+		Reflect.set(service, '_draftStateOfPane', (paneToken: string) => paneToken === 'pane-1' ? 'text' : 'unknown');
+		const windowOps: string[] = [];
+		Reflect.set(service, 'ipcServer', {
+			connections: [{ ctx: 'window:1' }],
+			getChannel: (name: string) => ({
+				call: async (_method: string, args: unknown[]) => {
+					if (name === 'paradisCliPairing') {
+						return { id: 'ws-1', name: 'one' };
+					}
+					const request = args[1] as { op: string; terminal?: string };
+					windowOps.push(request.op);
+					return request.op === 'resolveWriteTarget'
+						? { ok: true, data: { terminal: request.terminal }, internal: { paneToken: 'pane-1', status: 'idle', agent: true, screen: '> ' } }
+						: { ok: true, data: {} };
+				},
+			}),
+		});
+		const provider = new ParadisAgentIdeToolProvider({ actionsEnabled: () => true, actionScope: () => 'window', readOtherSpaces: () => true, shellCommands: () => false }, undefined);
+		const registration = paradisRegisterMcpToolProvider(provider);
+		try {
+			const args = { terminal: 't_000000000001', text: 'go', press_enter: true };
+			const voice = await Reflect.get(service, '_callBuiltinTool').call(service, 'window:1', { caller: 'voice', name: 'send_terminal_input', arguments: args, humanPressed: true }) as { isError?: boolean; content: { text: string }[] };
+			const outside = await Reflect.get(service, '_callCliClientWrite').call(service, { id: '0123456789abcdef', name: 'Warp', kind: 'person', scope: { tier: 'delegate', spaces: 'window' }, window: { id: 'ws-1', name: 'one' } }, 'send_terminal_input', args) as { ok: boolean; message?: string };
+			const draftMessage = 'The input box of that agent has text the user is typing, so Para Code did not send anything. Ask the user to send or clear it first.';
+			assert.deepStrictEqual({ voice: voice.content[0].text, outside: outside.message, windowOps }, {
+				voice: draftMessage,
+				outside: draftMessage,
+				windowOps: ['resolveWriteTarget', 'resolveWriteTarget'],
+			});
+		} finally {
+			registration.dispose();
+			service.dispose();
+		}
 	});
 });

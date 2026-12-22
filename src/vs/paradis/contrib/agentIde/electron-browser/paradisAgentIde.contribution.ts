@@ -26,7 +26,9 @@ import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
+	PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING,
 	PARADIS_AGENT_IDE_CHANNEL,
+	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING, PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	PARADIS_AGENT_IDE_INSTALL_SKILLS_COMMAND_ID,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
 	PARADIS_AGENT_IDE_SKILLS_CHANNEL,
@@ -84,6 +86,31 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			restricted: true,
 			// allow-any-unicode-next-line
 			markdownDescription: localize('paradis.agentIde.allowShellCommands', "エージェントが、Claude Code / Codex の動いていないシェルへ Enter を送る（コマンドを実行する）こと、シェルのターミナルを開くこと、スペースを作るときに setup スクリプトと自動実行のコマンドを走らせることを許可します。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n**これらのコマンドは、エージェント自身のサンドボックスと許可設定の外で、あなたの権限のまま実行されます。**"),
+		},
+		[PARADIS_AGENT_IDE_ELEVATE_WITH_TOUCH_ID_SETTING]: {
+			type: 'boolean',
+			default: false,
+			// 窓と shared process（組み込みの呼び元の確かめ方）で同じ値を読むので、ウィンドウごとに変えない
+			scope: ConfigurationScope.APPLICATION,
+			restricted: true,
+			// allow-any-unicode-next-line
+			markdownDescription: localize('paradis.agentIde.elevateWithTouchId', "人だけの操作（声で確定した、シェルへの Enter など）を実行する前に、Touch ID でも確かめます。オフの間は、話しかけるキーを押しながらの「許可」か、画面のボタンだけで確定します。Touch ID を使えない環境（Windows・Linux と、Touch ID の無い Mac）では、オンにするとこれらの操作を断ります。"),
+		},
+		[PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING]: {
+			type: 'boolean',
+			default: true,
+			scope: ConfigurationScope.APPLICATION,
+			restricted: true,
+			// allow-any-unicode-next-line
+			markdownDescription: localize('paradis.agentIde.markAgentInput', "エージェントがほかのエージェントのターミナルへ送った文の先頭に、「別のエージェントからの文で、利用者が打ったものではない」という印を付けます。\n\n**オフにすると、受け取ったエージェントが、別のエージェントからの文をあなたの指示と取り違えるおそれがあります。** Web ページなどに仕込まれた指示が、あなたの指示として別のエージェントへ伝わりやすくなります。"),
+		},
+		[PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING]: {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.APPLICATION,
+			restricted: true,
+			// allow-any-unicode-next-line
+			markdownDescription: localize('paradis.agentIde.forceRemoveOwnSpaces', "エージェントが自分で作ったスペース（ワークツリー）を、未コミットの変更や未追跡のファイルが残っていても、確認なしで削除できるようにします（`remove_space` の `force`）。オフの間は、変更の残ったスペースの削除は確認のダイアログを出します。変更ごと消すときは、git が無視しているファイル（`.env`・`node_modules` など）も一緒に消えます。`#paradis.agentIde.allowActions#` がオンのときだけ使われます。\n\n変更の無いスペースは、この設定に関係なく、作ったエージェントが確認なしで削除できます（あなたが開いているスペース、あなたのターミナルがあるスペースを除く）。"),
 		},
 	}
 });

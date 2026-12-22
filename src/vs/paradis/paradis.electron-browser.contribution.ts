@@ -16,6 +16,8 @@ import './contrib/sentry/electron-browser/paradisUnhandledErrorReporter.contribu
 import './contrib/sentry/electron-browser/paradisExtensionHostHangReporter.contribution.js';
 // main プロセスの混雑の計測チャネルを、スペースの切り替えの計測へつなぐ（M1〜M4）
 import './contrib/mainLoad/electron-browser/paradisMainLoadProbe.contribution.js';
+import './contrib/cliExternal/electron-browser/paradisCliPairing.contribution.js';
+import './contrib/cliExternal/electron-browser/paradisCliShellCommand.contribution.js';
 // ターミナルの履歴の一覧（Q372）の、スペースに属さないターミナルの記録を本人だけが読めるファイルに置く
 import './contrib/terminalHistoryPanel/electron-browser/paradisTerminalCommandRecordsFile.contribution.js';
 import './contrib/windowTransparency/electron-browser/paradisWindowTransparency.contribution.js';
@@ -89,6 +91,8 @@ import './contrib/remoteHosts/electron-browser/paradisRemoteHostBrowser.js';
 // アクティビティバーが作られる前に登録する必要があるので、ここでの読み込みに頼る
 import './contrib/fileTransfer/electron-browser/paradisFileTransfer.contribution.js';
 import './contrib/paradisSettings/electron-browser/paradisSettingsDialog.contribution.js';
+// 統合のモーダルの「権限」の領域（散らばった許可と macOS の権限を 1 か所で見る）
+import './contrib/permissions/electron-browser/paradisPermissions.contribution.js';
 import './contrib/usageDashboard/electron-browser/paradisUsageDashboard.contribution.js';
 import './contrib/ccusage/electron-browser/paradisCcusage.contribution.js';
 import './contrib/rtk/electron-browser/paradisRtk.contribution.js';
@@ -192,3 +196,7 @@ import './contrib/agentDocs/electron-browser/paradisAgentDocsWatch.contribution.
 import './contrib/agentDocs/electron-browser/paradisAgentDocsRelocate.contribution.js';
 // プロセス エクスプローラー: 内蔵ブラウザのタブ・webview の描画プロセスに名前を付け、正しいメモリ（macOS は footprint）を出す。「Markdown としてコピー／保存」（伏せた形）
 import './contrib/processSnapshot/electron-browser/paradisProcessSnapshot.contribution.js';
+// 音声エージェント（試験中）の別ウィンドウ「声」とタイトルバーのボタン（試験の機能がオンの間だけ出す）
+import './contrib/voiceAgent/electron-browser/paradisVoiceAgentWindow.contribution.js';
+// 見張りの台帳（「終わったら教えて」「30 分後に教えて」）がなったとき、窓の 1 つが通知の読み上げと OS の通知を出す
+import './contrib/watches/electron-browser/paradisWatchDelivery.contribution.js';

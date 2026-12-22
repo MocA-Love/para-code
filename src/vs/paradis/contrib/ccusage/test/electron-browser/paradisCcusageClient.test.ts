@@ -505,6 +505,44 @@ suite('ParadisCcusageClient', () => {
 		assert.ok(Number.isFinite(dashboard.fetchedAt));
 	});
 
+	// `ccusage@20.0.46 … --json --offline` が、価格表に無い claude-opus-5-6 を含む記録に返した出力を縮めたもの（2026-12-22）
+	test('marks the models ccusage has no price for, down to the block, the session and today', async () => {
+		const now = new Date();
+		const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+		const tokens = { cacheCreationTokens: 0, cacheReadTokens: 0, inputTokens: 1_000_000, outputTokens: 100_000 };
+		const modelBreakdowns = [
+			{ ...tokens, cost: 6, modelName: 'claude-opus-5-5' },
+			{ ...tokens, cost: 0, missingPricing: true, modelName: 'claude-opus-5-6' },
+		];
+		const values: Record<string, unknown> = {
+			daily: [{ period: today, totalCost: 6, modelBreakdowns }],
+			today: [{ period: today, totalCost: 6, modelBreakdowns }],
+			blocks: { id: 'b', startTime: '2026-12-21T01:00:00.000Z', endTime: '2026-12-21T06:00:00.000Z', costUSD: 6, models: ['claude-opus-5-6', 'claude-opus-5-5'] },
+			session: [{ sessionId: 's1', projectPath: '-tmp-demo', totalCost: 6, totalTokens: 2_200_000, modelsUsed: ['claude-opus-5-6', 'claude-opus-5-5'], modelBreakdowns }],
+			projects: { '-tmp-demo': [{ date: today, totalCost: 6, modelBreakdowns }] },
+		};
+		const channel = { call: async <T>(_command: string, [request]: [{ kind: string }]): Promise<T> => ({ value: values[request.kind], fetchedAt: now.getTime(), stale: false }) as T };
+		const client = new ParadisCcusageClient(
+			{ getChannel: () => channel } as unknown as ISharedProcessService,
+			{ getValue: () => '' } as unknown as IConfigurationService,
+			{ getConnection: () => null } as unknown as IRemoteAgentService,
+		);
+		const dashboard = await client.fetchDashboard();
+		assert.deepStrictEqual({
+			slices: dashboard.days[0].models.map(slice => [slice.model, slice.cost, slice.missingPricing]),
+			block: dashboard.block?.unpriced,
+			sessions: dashboard.sessions.map(session => [session.totalCost, session.unpriced]),
+			projects: dashboard.projects.map(project => project.dailyCosts.map(day => [day.cost, day.unpriced])),
+			today: await client.fetchToday(),
+		}, {
+			slices: [['claude-opus-5-5', 6, undefined], ['claude-opus-5-6', 0, true]],
+			block: true,
+			sessions: [[6, true]],
+			projects: [[[6, true]]],
+			today: { cost: 6, unpriced: true },
+		});
+	});
+
 	// 取得時刻と古さは fetchReport から受け取り、ダッシュボードには最も古い取得時刻と「古い値を含む」を載せる。
 	// 昨日以前に取った古い値には今日の行が無いので、ステータスバーには $0.00 でなく「分からない」を返す。
 	test('carries the oldest fetch time and staleness from fetchReport and hides a stale today cost from a previous day', async () => {

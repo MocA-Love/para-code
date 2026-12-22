@@ -6,6 +6,11 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING } from '../../agentIde/common/paradisAgentIde.js';
+import { ParadisSessionResumeService } from '../../sessionResume/node/paradisSessionResumeChannel.js';
+import { paradisAgentPastHistory } from './paradisAgentPastHistory.js';
+import { paradisRegisterMcpToolProvider } from '../../agentBrowser/common/paradisMcpToolProvider.js';
+import { ParadisAgentHistoryToolProvider } from './paradisAgentHistoryToolProvider.js';
 import { Event } from '../../../../base/common/event.js';
 import { IParadisMobileHumanAskSummary } from '../common/paradisMobileHumanAsks.js';
 import { IDisposable, DisposableStore } from '../../../../base/common/lifecycle.js';
@@ -23,6 +28,7 @@ import { PARADIS_MOBILE_WINDOW_LEASE_CHANNEL, ParadisMobileWindowLeaseClient } f
 import { ParadisMobileVoiceEvent } from '../common/paradisMobileVoiceStream.js';
 import type { IParadisHumanAskPaneSource } from '../../humanAsk/common/paradisHumanAskPane.js';
 import { ParadisMobileRelayService } from './paradisMobileRelayService.js';
+import { paradisSetWatchMobileSink } from '../../watches/node/paradisWatchesService.js';
 
 /**
  * shared process 側でモバイルリレーサービスを生成し、IPCチャネルとして公開する。
@@ -59,11 +65,27 @@ export function registerParadisMobileRelay(server: IPCServer, userDataPath: stri
 	if (humanAskPanes !== undefined) {
 		store.add(humanAskPanes(service.humanAskPaneSource()));
 	}
+	// 見張りの台帳がなったら、スマホへも知らせる（同じ shared process の中だけ）
+	store.add(paradisSetWatchMobileSink({
+		notify: (fired, message) => service.notifyWatch({ title: message.title, body: message.body, ...(fired.watch.trigger.kind === 'agent' ? { agentToken: fired.watch.trigger.paneToken } : {}) }),
+	}));
 	if (humanAskSummary !== undefined) {
 		const publish = () => service.setHumanAsks(humanAskSummary.read()).catch(error => logService.trace('[paradisMobileRelay] human asks summary failed', String(error)));
 		store.add(humanAskSummary.onDidChange(publish));
 		void publish();
 	}
+	// 会話の履歴を構造化して返す MCP の道具（`para agent sessions` / `history`）。会話の持ち主はこの中継なので、ここで登録する
+	// 過去の会話は、セッション履歴の台帳（使うときに作る）と記録ファイルを後ろから読む部品で読む
+	let resume: ParadisSessionResumeService | undefined;
+	const past = paradisAgentPastHistory(() => {
+		const service = resume ??= new ParadisSessionResumeService(undefined, logService);
+		return {
+			list: request => service.list(request),
+			transcriptPathOf: catalogId => service.transcriptPathOf(catalogId),
+			launchedInParaCode: async (agent, sessionId) => agent !== 'opencode' && await service.launchLedger.profile(agent, sessionId) !== undefined,
+		};
+	});
+	store.add(paradisRegisterMcpToolProvider(new ParadisAgentHistoryToolProvider(service.agentHistorySource(() => configurationService.getValue(PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING) === true, past))));
 	server.registerChannel(PARADIS_MOBILE_RELAY_CHANNEL, ProxyChannel.fromService(service, store));
 	return store;
 }

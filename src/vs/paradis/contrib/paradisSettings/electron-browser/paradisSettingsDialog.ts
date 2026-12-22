@@ -57,6 +57,8 @@ import { paradisResourceTitleBarFormatTitle, paradisResourceTitleBarItemLabel } 
 import { PARADIS_TRANSPARENCY_ENABLED_KEY, paradisTransparencyRestartPending } from '../../windowTransparency/common/paradisTransparency.js';
 import { PARADIS_REX_ENABLED_SETTING, PARADIS_REX_FIT_SETTING } from '../../rexBridge/common/paradisRexModel.js';
 import { ParadisRexSettingsPanel } from '../../rexBridge/electron-browser/paradisRexSettingsPanel.js';
+import { PARADIS_VOICE_AGENT_ENABLED_SETTING } from '../../voiceAgent/common/paradisVoiceAgent.js';
+import { ParadisVoiceAgentSettingsPanel } from '../../voiceAgent/electron-browser/paradisVoiceAgentSettingsPanel.js';
 import { PARADIS_BOTS_ENABLED_SETTING, PARADIS_BOTS_STRUCTURED_DEFAULT_SETTING } from '../../bots/common/paradisBotsApi.js';
 import { PARADIS_AGENT_HIBERNATION_ENABLED_SETTING, PARADIS_AGENT_HIBERNATION_IDLE_MINUTES_SETTING } from '../../agentHibernation/common/paradisAgentHibernation.js';
 import {
@@ -77,6 +79,8 @@ const $ = dom.$;
 export const PARADIS_SETTINGS_TITLEBAR_SECTION_ID = 'psd-sec-titlebar';
 /** 「Rex 連携」の節（行の下に Rex サーバーの様子と許可する端末の表を描く）。 */
 const PARADIS_REX_SETTINGS_SECTION_ID = 'psd-sec-rex';
+/** 「音声エージェント」の節（入り切りの行の下に、オンの間だけ作り・モデル・API キーなどを描く）。 */
+const PARADIS_VOICE_AGENT_SETTINGS_SECTION_ID = 'psd-sec-voiceagent';
 /** 以前の「使用量」「通知」の節。いまは統合のモーダルの「使用量」「通知」の領域を開く。 */
 export const PARADIS_SETTINGS_LEGACY_USAGE_SECTION_ID = 'psd-sec-usage';
 export const PARADIS_SETTINGS_LEGACY_NOTIFICATIONS_SECTION_ID = 'psd-sec-notif';
@@ -152,6 +156,13 @@ const SECTIONS: readonly IParadisSettingsSectionSpec[] = [
 		navLabel: localize('paradis.settings.navHistory', "会話の履歴の検索"),
 		// allow-any-unicode-next-line
 		heading: localize('paradis.settings.headHistory', "会話の履歴の検索"),
+	},
+	{
+		id: PARADIS_VOICE_AGENT_SETTINGS_SECTION_ID,
+		// allow-any-unicode-next-line
+		navLabel: localize('paradis.settings.navVoiceAgent', "音声エージェント"),
+		// allow-any-unicode-next-line
+		heading: localize('paradis.settings.headVoiceAgent', "音声エージェント"),
 	},
 	{
 		id: 'psd-sec-space',
@@ -823,6 +834,42 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 	},
 	{
 		sectionId: 'psd-sec-agentide',
+		key: 'paradis.agentIde.elevateWithTouchId',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.agentIdeElevateWithTouchId', "人だけの操作に Touch ID を重ねる"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.agentIdeElevateWithTouchIdDesc', "声で確定したシェルへの Enter など、人だけに許す操作を実行する前に Touch ID でも確かめます。Touch ID を使えない環境（Windows・Linux と、Touch ID の無い Mac）では、オンにするとこれらの操作を断ります。"),
+		keywords: 'agent touch id elevate confirm human voice shell enter',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
+		key: 'paradis.agentIde.forceRemoveOwnSpaces',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.agentIdeForceRemoveOwnSpaces', "自分で作ったスペースを、変更が残っていても確認なしで削除できるようにする"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.agentIdeForceRemoveOwnSpacesDesc', "エージェントが自分で作ったワークツリーを消すとき、未コミットの変更や未追跡のファイルがあっても確認を出さずに消します。git が無視しているファイル（.env・node_modules など）も一緒に消えます。オフの間は確認のダイアログが出ます。変更の無いスペースは、この設定に関係なく確認なしで消せます（あなたが開いているもの、あなたのターミナルがあるものを除く）。"),
+		keywords: 'agent remove delete space worktree force uncommitted',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
+		key: 'paradis.agentIde.markAgentInput',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.agentIdeMarkAgentInput', "エージェントが送った文に「別のエージェントから」の印を付ける"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.agentIdeMarkAgentInputDesc', "エージェントがほかのエージェントへ送った文の先頭に、あなたが打った文ではないことを示す印を付けます。オフにすると、受け取ったエージェントが、別のエージェントからの文をあなたの指示と取り違えるおそれがあります。"),
+		keywords: 'agent send input marker prefix message another agent prompt injection',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
+		key: 'paradis.cliExternal.enabled',
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.cliExternalEnabled', "Para Code の外のターミナルから para を使えるようにする（試験的）"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.cliExternalEnabledDesc', "Warp や iTerm など外のターミナルで para auth login を打つと、Para Code に確認が出ます。Touch ID で許可した端末だけがつながります。つないだ端末から、許可したウィンドウのスペースとターミナルの一覧を読めます。「操作」まで許可した端末は、スペースの作成と自分で作ったスペースの削除もでき、「エージェントに頼む」まで許可した端末はエージェントの起動もできます。オフにすると、外からの要求と新しい登録をすべて断ります。"),
+		keywords: 'cli para outside terminal external login touch id',
+	},
+	{
+		sectionId: 'psd-sec-agentide',
 		// allow-any-unicode-next-line
 		label: localize('paradis.settings.agentIdeSkills', "Claude Code と Codex にスキルを設置"),
 		// allow-any-unicode-next-line
@@ -960,6 +1007,17 @@ const ROWS: readonly IParadisSettingRowSpec[] = [
 			label: localize('paradis.settings.sessionIndexDeleteAction', "削除…"),
 			commandId: 'paradis.sessionIndex.delete',
 		},
+	},
+	// --- 音声エージェント ---
+	{
+		sectionId: PARADIS_VOICE_AGENT_SETTINGS_SECTION_ID,
+		key: PARADIS_VOICE_AGENT_ENABLED_SETTING,
+		experimental: true,
+		// allow-any-unicode-next-line
+		label: localize('paradis.settings.voiceAgentEnabled', "音声エージェントを使う"),
+		// allow-any-unicode-next-line
+		description: localize('paradis.settings.voiceAgentEnabledDesc', "声でエージェントの状況を聞き、指示や承認を出します。オンにすると、この下に聞き取りの作り・API キーなどの設定が出ます。オフにしても API キーは消えません。"),
+		keywords: 'voice agent speech experimental elevenlabs gemini anthropic openai api key',
 	},
 	// --- ターミナル ---
 	{
@@ -2320,6 +2378,9 @@ export class ParadisSettingsArea extends Disposable implements IParadisHubAreaVi
 			}
 			if (spec.id === PARADIS_REX_SETTINGS_SECTION_ID) {
 				this._register(this.instantiationService.createInstance(ParadisRexSettingsPanel, section));
+			}
+			if (spec.id === PARADIS_VOICE_AGENT_SETTINGS_SECTION_ID) {
+				this._register(this.instantiationService.createInstance(ParadisVoiceAgentSettingsPanel, section));
 			}
 		}
 	}

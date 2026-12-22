@@ -21,7 +21,7 @@ import {
 	type UsageDayData,
 	type UsageModelSlice,
 } from '../../store.js';
-import { dayCost, localDateKey } from '../../usageFormat.js';
+import { dayCost, dayUnpriced, isUnpricedSlice, localDateKey } from '../../usageFormat.js';
 import { hasPreviousValue } from '../settings/usageSummary.js';
 import type { VoiceUsageResult } from './voiceUsageWire.js';
 
@@ -483,7 +483,7 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 	}
 	const today = localDateKey(new Date(now));
 	const days = new Map<string, Map<string, UsageModelSlice>>();
-	const projects = new Map<string, { name: string; rawName: string; costs: Map<string, number> }>();
+	const projects = new Map<string, { name: string; rawName: string; costs: Map<string, { cost: number; unpriced?: boolean }> }>();
 	const sessions: UsageDashboardResult['sessions'] = [];
 	const failedReports: string[] = [];
 	let block: UsageDashboardResult['block'];
@@ -508,17 +508,20 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 					outputTokens: existing.outputTokens + slice.outputTokens,
 					cacheCreationTokens: existing.cacheCreationTokens + slice.cacheCreationTokens,
 					cacheReadTokens: existing.cacheReadTokens + slice.cacheReadTokens,
+					// 単価の分かる PC と分からない PC が混ざると合計は 0 にならないので、足す前に見る
+					...(isUnpricedSlice(existing) || isUnpricedSlice(slice) ? { missingPricing: true } : {}),
 				});
 			}
 		}
 		for (const project of data.projects) {
-			const entry = projects.get(project.name) ?? { name: project.name, rawName: project.rawName, costs: new Map<string, number>() };
+			const entry = projects.get(project.name) ?? { name: project.name, rawName: project.rawName, costs: new Map<string, { cost: number; unpriced?: boolean }>() };
 			projects.set(project.name, entry);
 			for (const daily of project.dailyCosts) {
 				if (!fresh && daily.date >= today) {
 					continue;
 				}
-				entry.costs.set(daily.date, (entry.costs.get(daily.date) ?? 0) + daily.cost);
+				const existing = entry.costs.get(daily.date);
+				entry.costs.set(daily.date, { cost: (existing?.cost ?? 0) + daily.cost, ...(existing?.unpriced || daily.unpriced ? { unpriced: true } : {}) });
 			}
 		}
 		sessions.push(...data.sessions);
@@ -529,6 +532,7 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 				startTime: Math.min(block.startTime, data.block.startTime),
 				endTime: Math.max(block.endTime, data.block.endTime),
 				costUSD: block.costUSD + data.block.costUSD,
+				...(block.unpriced === true || data.block.unpriced === true ? { unpriced: true } : {}),
 				...(block.costPerHour !== undefined || data.block.costPerHour !== undefined ? { costPerHour: (block.costPerHour ?? 0) + (data.block.costPerHour ?? 0) } : {}),
 				// 予測も出どころごとの和（残り時間は画面が endTime と今の時刻から出し直す）。コストの予測が無い PC は今のコストで補う。
 				...(block.projectedCost !== undefined || data.block.projectedCost !== undefined ? { projectedCost: (block.projectedCost ?? block.costUSD) + (data.block.projectedCost ?? data.block.costUSD) } : {}),
@@ -548,7 +552,7 @@ export function mergeUsageDashboards(items: readonly Timed<UsageDashboardResult>
 		projects: [...projects.values()].map(project => ({
 			name: project.name,
 			rawName: project.rawName,
-			dailyCosts: [...project.costs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, cost]) => ({ date, cost })),
+			dailyCosts: [...project.costs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({ date, ...day })),
 		})),
 		failedReports: [...new Set(failedReports)],
 		fetchedAt,
@@ -561,6 +565,8 @@ export interface CostRow {
 	readonly label: string;
 	/** 今日取れた値の今日のコスト。今日取れていなければ undefined。 */
 	readonly today: number | undefined;
+	/** 単価の分からない分があり、`today` に入っていない。 */
+	readonly unpriced?: boolean;
 	readonly at: number | undefined;
 	readonly old: boolean;
 }
@@ -573,6 +579,14 @@ export interface CostSummary {
 	readonly rows: readonly CostRow[];
 	/** 今日の値が無い（今日まだ取れていない）出どころの見出し。合計に入っていないことを書くため。 */
 	readonly missingToday: readonly string[];
+	/** 今日のコストに、単価の分からない分（`today` に入っていない分）がある。 */
+	readonly todayUnpriced: boolean;
+}
+
+/** 今日取れた出どころのどれかに、単価の分からない分があるか（ホーム用。{@link todayCostTotal} と同じ範囲を見る）。 */
+export function todayCostUnpriced(entries: readonly UsageEntry[], now: number, agent: UsageAgent | 'all' = 'all'): boolean {
+	const todayKey = localDateKey(new Date(now));
+	return entries.some(({ values: { cost } }) => cost !== undefined && isSameLocalDay(cost.at, now) && dayUnpriced(cost.value.days.find(day => day.date === todayKey), agent));
 }
 
 /**
@@ -612,9 +626,9 @@ export function summarizeCost(entries: readonly UsageEntry[], now: number, agent
 		} else {
 			missingToday.push(entry.label);
 		}
-		rows.push({ key: entry.key, label: entry.label, today: value, at: cost?.at, old: isOldValue(entry, cost, now) });
+		rows.push({ key: entry.key, label: entry.label, today: value, at: cost?.at, old: isOldValue(entry, cost, now), ...(dayUnpriced(row, agent) ? { unpriced: true } : {}) });
 	}
-	return { merged: mergeUsageDashboards(items, now), today, rows, missingToday };
+	return { merged: mergeUsageDashboards(items, now), today, rows, missingToday, todayUnpriced: rows.some(row => row.unpriced === true) };
 }
 
 // --- RTK -------------------------------------------------------------------------------

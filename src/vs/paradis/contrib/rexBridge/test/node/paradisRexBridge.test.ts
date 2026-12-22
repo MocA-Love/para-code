@@ -18,7 +18,8 @@ import type * as wsTypes from 'ws';
 import { Emitter } from '../../../../../base/common/event.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { paradisParseRexServerMessage, paradisRexPaneKey, ParadisRexServerMessage } from '../../common/paradisRexProtocol.js';
-import { ParadisRexBridge } from '../../node/paradisRexBridge.js';
+import { IParadisRexBridgeAgentHost, ParadisRexBridge } from '../../node/paradisRexBridge.js';
+import { ParadisRexAgentPanes, type IParadisRexAgentPaneEntry } from '../../node/paradisRexAgentPanes.js';
 
 const SESSION = 'session:01a28921-8d77-7616-a169-886a721b07fb';
 const BLOCK = 'block:01a28921-8d77-7a6b-a8a5-054e9765bc9f';
@@ -42,6 +43,8 @@ class FakeRex {
 	/** 返事を遅らせるメソッド（ms）。 */
 	readonly delays = new Map<string, number>();
 	screen = '\x1b[31mhello\x1b[0m\r\n$ ';
+	/** `com.superlogical.terminal.process` の `foreground`。 */
+	foreground: unknown = { pid: 4000, name: 'zsh', path: '/bin/zsh', argv0: '-zsh', cwd: '/w' };
 
 	constructor(readonly socketPath: string) { }
 
@@ -141,6 +144,7 @@ class FakeRex {
 			case 'data.connect': return { ticket: 'AAECAwQFBgcICQoLDA0ODw', expires_in_ms: 60_000 };
 			case 'com.superlogical.terminal.format': return { content: this.screen };
 			case 'com.superlogical.terminal.write': return { bytes_written: 1 };
+			case 'com.superlogical.terminal.process': return { foreground: this.foreground };
 			default: return {};
 		}
 	}
@@ -325,7 +329,8 @@ suite('ParadisRexBridge', function () {
 			return event !== undefined ? [event.type, event.payload.key ?? event.payload.text] : ['write', (call.payload.args as { data: string }).data];
 		});
 		assert.deepStrictEqual({
-			stranger: of('stranger').json.map(m => m.t === 'rex-list' ? [m.status, m.hosts.length] : m.t),
+			// 同じ様子の一覧が続けて届くことがある（接続の直後の送り直しと重なったとき）。様子の移り変わりだけを見る
+			stranger: of('stranger').json.map(m => m.t === 'rex-list' ? [m.status, m.hosts.length] : m.t).filter((item, index, all) => index === 0 || JSON.stringify(item) !== JSON.stringify(all[index - 1])),
 			opened,
 			snapshotHasScreen: snapshot.data.includes('hello') && snapshot.seq === 1 && snapshot.epoch === 7,
 			snapshotSize: [snapshot.cols, snapshot.rows],
@@ -622,5 +627,168 @@ suite('ParadisRexBridge', function () {
 		rex = new FakeRex(socketPath);
 		await fs.rm(socketPath, { force: true });
 		await rex.start();
+	});
+	test('ペインの Claude Code を見分けて会話の写しへ載せ、一覧に印を付け、発言を Rex へ打つ', async () => {
+		const SESSION_ID = '851eb9de-24a7-4fa2-88bb-b112d0d06fb0';
+		rex.foreground = { pid: 4242, name: 'claude', path: '/x/bin/claude', argv0: 'claude', cwd: '/private/w' };
+		const syncs: (readonly IParadisRexAgentPaneEntry[])[] = [];
+		let windowSession = '';
+		const started: unknown[][] = [];
+		const finished: string[] = [];
+		const results: unknown[] = [];
+		const finishedInteractions: string[] = [];
+		let claim: 'claimed' | 'stale' | 'expired' = 'claimed';
+		const agents: IParadisRexBridgeAgentHost = {
+			syncPanes: (session, _revision, entries) => { windowSession = session; syncs.push(entries); notifyWaiters(); },
+			removePanes: () => { },
+			cliStarted: (token, agent, mode, cwd, sessionId) => { started.push([token.startsWith('rex-agent-'), agent, mode, cwd, sessionId]); notifyWaiters(); },
+			cliFinished: token => { finished.push(token); notifyWaiters(); },
+			chatState: () => ({ bound: true }),
+			readClaudePidFile: async pid => JSON.stringify({ pid, sessionId: SESSION_ID, cwd: '/w', status: 'busy' }),
+			sendAgent: (_mobileId, payload) => { results.push(JSON.parse(new TextDecoder().decode(payload))); notifyWaiters(); },
+			claimAction: () => claim,
+			validateAction: () => true,
+			continueInteraction: () => 'valid',
+			finishInteraction: (_mobileId, requestId, _token, _session, outcome) => { finishedInteractions.push(`${requestId}:${outcome}`); },
+			noteSendRejected: () => { },
+		};
+		const received: ParadisRexServerMessage[] = [];
+		const changed = store.add(new Emitter<void>());
+		const settings = { enabled: true as unknown, devices: { phone: 'input', viewer: 'view' } as unknown };
+		const bridge = store.add(new ParadisRexBridge({
+			send: (_mobileId, payload) => {
+				const message = paradisParseRexServerMessage(JSON.parse(new TextDecoder().decode(payload)));
+				if (message !== undefined) {
+					received.push(message);
+				}
+				notifyWaiters();
+			},
+			readSettings: () => settings,
+			onDidChangeSettings: changed.event,
+			clientVersion: 'test',
+			warn: () => { },
+			socketPath,
+			agents,
+		}));
+		bridge.handleInbound('phone', { t: 'rex-watch', on: true });
+		const agentOf = (message: ParadisRexServerMessage) => message.t === 'rex-list' ? message.hosts[0]?.sessions[0]?.windows[0]?.panes[0]?.agent : undefined;
+		// pid ごとのファイルの状態（busy）が載った一覧
+		const listed = await until(() => [...received].reverse().map(agentOf).find(agent => agent?.state === 'working'), 'agent in list');
+		await until(() => started.length >= 2 ? true : undefined, 'attach by id');
+		const entry = syncs[syncs.length - 1][0];
+		const owner = { windowId: -7, windowSession, terminalId: entry.terminalId, token: entry.token };
+		const owns = [bridge.ownsAgentOwner(owner), bridge.ownsAgentOwner({ ...owner, windowSession: 'other' }), bridge.ownsAgentOwner({ ...owner, terminalId: 1 })];
+
+		const action = (mobileId: string, body: Record<string, unknown>) => bridge.handleAgentAction(mobileId, new TextEncoder().encode(JSON.stringify({ id: entry.terminalId, token: entry.token, epoch: 'e1', windowId: -7, ...body })));
+		await action('phone', { t: 'action/sendMessage', requestId: 'r1', text: 'こんにちは' });
+		// 許可の確認が出ている画面で「許可」（中継は `1` を送る）。画面の選択肢から許可の番号を決めて打つ
+		rex.screen = 'Bash command\n  rm -rf build\nDo you want to proceed?\n\u276f 1. Yes\n  2. No\n\nEsc to cancel';
+		await action('phone', { t: 'action/interaction', requestId: 'r2', parts: ['1'], delayMs: 0, agent: 'claude', interaction: { kind: 'approval', id: 'toolu_1' } });
+		// 許可の確認が無い画面では打たない
+		rex.screen = '$ ';
+		await action('phone', { t: 'action/interaction', requestId: 'r5', parts: ['1'], delayMs: 0, agent: 'claude', interaction: { kind: 'approval', id: 'toolu_2' } });
+		await action('viewer', { t: 'action/sendMessage', requestId: 'r3', text: 'x' });
+		claim = 'stale';
+		await action('phone', { t: 'action/sendMessage', requestId: 'r4', text: 'y' });
+
+		// エージェントが終わり、シェルに戻った（会話は開けるので印は残る）
+		rex.event({ type: 'session_event', payload: { session_id: SESSION, event: { type: 'block_event', payload: { block_id: BLOCK, name: 'process_changed', payload: { generation: 2, foreground: { pid: 4000, name: 'zsh', path: '/bin/zsh', cwd: '/private/w' } } } } } });
+		await until(() => finished.length === 1 ? true : undefined, 'finished');
+		const afterExit = await until(() => [...received].reverse().map(agentOf).find(agent => agent !== undefined && agent.running === undefined), 'exited agent');
+		// ブロックが閉じたら台帳から外す
+		rex.event({ type: 'session_event', payload: { session_id: SESSION, event: { type: 'block_closed', payload: { block_id: BLOCK } } } });
+		await until(() => syncs[syncs.length - 1].length === 0 ? true : undefined, 'removed');
+
+		const typed = rex.calls.filter(call => call.method === 'block.event' || call.method === 'com.superlogical.terminal.write').map(call => {
+			const event = call.payload.event as { type: string; payload: { key?: string; text?: string } } | undefined;
+			return event !== undefined ? [event.type, event.payload.key ?? event.payload.text] : ['write', (call.payload.args as { data: string }).data];
+		});
+		assert.deepStrictEqual({
+			listed: { ...listed, chat: { id: listed.chat!.id, token: listed.chat!.token.startsWith('rex-agent-') } },
+			started,
+			owns,
+			typed,
+			results: results.map(result => { const { status, code, requestId } = result as { status: string; code?: string; requestId: string }; return [requestId, status, code]; }),
+			finishedInteractions,
+			afterExit: afterExit.running,
+			neverOwnedOrResized: rex.calls.some(call => call.method === 'session.own_block' || call.method === 'com.superlogical.terminal.resize' || call.method.startsWith('session.focus')),
+		}, {
+			listed: { kind: 'claude', chat: { id: 1_000_000_000, token: true }, running: true, state: 'working' },
+			started: [[true, 'claude', 'resume', '/private/w', undefined], [true, 'claude', 'attach', '/w', SESSION_ID]],
+			owns: [true, false, false],
+			typed: [['paste', 'こんにちは'], ['key', 'enter'], ['write', '1']],
+			results: [['r1', 'accepted', undefined], ['r2', 'accepted', undefined], ['r5', 'rejected', 'approval-on-pc'], ['r3', 'rejected', 'read-only'], ['r4', 'rejected', 'stale-session']],
+			finishedInteractions: ['r2:accepted', 'r5:failed'],
+			afterExit: undefined,
+			neverOwnedOrResized: false,
+		});
+	});
+});
+
+suite('ParadisRexAgentPanes', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('閉じたブロックは、閉じた後に届いた読み直しで台帳に戻らない。つながりが切れたら全部外す', () => {
+		const syncs: number[] = [];
+		const finished: string[] = [];
+		let n = 0;
+		const panes = new ParadisRexAgentPanes({
+			syncPanes: (_session, _revision, entries) => { syncs.push(entries.length); },
+			removePanes: () => { },
+			cliStarted: () => { },
+			cliFinished: token => { finished.push(token); },
+			chatState: () => undefined,
+			readClaudePidFile: async () => undefined,
+		}, () => { }, () => `rex-agent-${++n}`, 60_000);
+		const claude = { pid: 10, name: 'claude', cwd: '/w' };
+		panes.observe('block:a', claude, true);
+		panes.observe('block:b', { pid: 11, name: 'codex', cwd: '/w' }, true);
+		panes.forget('block:a');
+		panes.observe('block:a', claude, false);
+		const afterForget = [...panes.agents().keys()];
+		panes.clear();
+		panes.dispose();
+		assert.deepStrictEqual({ syncs, afterForget, finished }, {
+			syncs: [1, 2, 1, 0],
+			afterForget: ['block:b'],
+			finished: ['rex-agent-1', 'rex-agent-2'],
+		});
+	});
+
+	test('同じフォルダの Codex が 2 つ以上なら探さずに「どの会話か分からない」、1 つに戻ったら探し直す。OpenCode は印だけ、agy は一覧から探す', async () => {
+		const started: string[] = [];
+		const stopped: string[] = [];
+		const reconciled: [string, number][] = [];
+		const paraCodex = 0;
+		let n = 0;
+		const panes = new ParadisRexAgentPanes({
+			syncPanes: () => { },
+			removePanes: () => { },
+			cliStarted: (token, agent, mode) => { started.push(`${token}:${agent}:${mode}`); },
+			cliFinished: () => { },
+			chatState: () => ({ bound: false }),
+			codexPaneCountIn: async () => paraCodex,
+			stopDiscovery: token => { stopped.push(token); },
+			reconcileAntigravity: async (token, _cwd, minMtime) => { reconciled.push([token, minMtime]); return 'ambiguous'; },
+			now: () => 100_000,
+		}, () => { }, () => `rex-agent-${++n}`, 60_000);
+		panes.observe('block:a', { pid: 10, name: 'codex', cwd: '/w' }, true);
+		panes.observe('block:b', { pid: 11, name: 'codex', cwd: '/w' }, true);
+		panes.observe('block:c', { pid: 12, name: 'opencode', cwd: '/w' }, true);
+		panes.observe('block:d', { pid: 13, name: 'agy', cwd: '/w' }, true);
+		await new Promise(resolve => setTimeout(resolve, 20));
+		const both = Object.fromEntries([...panes.agents()].map(([block, agent]) => [block, agent.chat !== undefined ? 'chat' : agent.unavailable]));
+		// b が終わると a だけになる（Para Code のターミナルの Codex も無い）
+		panes.observe('block:b', { pid: 4000, name: 'zsh', cwd: '/w' }, true);
+		await new Promise(resolve => setTimeout(resolve, 20));
+		const after = panes.agents().get('block:a')?.chat !== undefined;
+		panes.dispose();
+		assert.deepStrictEqual({ started, stopped, both, after, reconciled }, {
+			started: ['rex-agent-1:codex:new'],
+			stopped: ['rex-agent-1', 'rex-agent-2'],
+			both: { 'block:a': 'ambiguous', 'block:b': 'ambiguous', 'block:c': 'unsupported', 'block:d': 'ambiguous' },
+			after: true,
+			reconciled: [['rex-agent-4', 85_000]],
+		});
 	});
 });

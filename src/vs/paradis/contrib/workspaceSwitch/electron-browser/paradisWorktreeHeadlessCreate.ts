@@ -143,6 +143,11 @@ export interface IParadisHeadlessWorktreeRequest {
 	 * 省くとセクションなし。作っている間に消えたセクションなら、セクションなしのままになる。
 	 */
 	readonly sectionId?: string;
+	/**
+	 * worktree を置く親のディレクトリ（エージェントの create_space の location）。省くと既定の置き場所。置いてよい場所かは
+	 * 呼び出し側が確かめる。
+	 */
+	readonly worktreeParent?: URI;
 }
 
 export interface IParadisHeadlessWorktreeResult {
@@ -221,17 +226,25 @@ export function paradisConfiguredAgents(modelCatalogService: IParadisAgentModelC
 	return modelCatalogService.getAgentTemplates();
 }
 
-/** worktree の作成先ディレクトリを決める（ダイアログの _computeWorktreeUri と同じ規則）。 */
-function computeWorktreeUri(configurationService: IConfigurationService, repository: IParadisWorkspaceRepository, dirName: string): URI {
+/**
+ * worktree を置く親のディレクトリの既定（ダイアログの _computeWorktreeUri と同じ規則）。設定 `worktreeRoot` があれば
+ * `<設定の場所>/<リポジトリ名>`、無ければ `<リポジトリの隣>/<リポジトリ名>-worktrees`。
+ */
+export function paradisDefaultWorktreeParent(configurationService: IConfigurationService, repository: IParadisWorkspaceRepository): URI {
 	const configuredRoot = (configurationService.getValue<string>('paradis.workspaceSwitch.worktreeRoot') ?? '').trim();
 	if (configuredRoot.length > 0) {
 		// 設定値はリポジトリと同じ名前空間で解決する (ダイアログ側の _computeWorktreeUri と同じ理由)
 		const root = paradisResolveExternalPath(dirname(repository.uri), configuredRoot);
 		if (root) {
-			return joinPath(root, basename(repository.uri), dirName);
+			return joinPath(root, basename(repository.uri));
 		}
 	}
-	return joinPath(dirname(repository.uri), `${basename(repository.uri)}-worktrees`, dirName);
+	return joinPath(dirname(repository.uri), `${basename(repository.uri)}-worktrees`);
+}
+
+/** worktree の作成先ディレクトリを決める。`parent` があればその中（エージェントの create_space の location）。 */
+function computeWorktreeUri(configurationService: IConfigurationService, repository: IParadisWorkspaceRepository, dirName: string, parent?: URI): URI {
+	return joinPath(parent ?? paradisDefaultWorktreeParent(configurationService, repository), dirName);
 }
 
 // 見出しは一覧の表示専用なので日本語にする。ブランチ名は git の ref と worktree のディレクトリ名に
@@ -427,7 +440,7 @@ export async function paradisGetWorktreeCreateForm(accessor: ServicesAccessor, o
  * モバイルから会話の途中で切り替えてよい Claude のモデル（新しいスペースの候補に、絞る前の CLI の一覧を足したもの）。
  * {@link paradisGetWorktreeCreateForm} と同じく、今わかっている一覧で答えて裏で CLI の一覧を取り直す。
  */
-export function paradisGetSwitchableClaudeModels(accessor: ServicesAccessor): readonly { readonly id: string; readonly resolvedModel?: string }[] {
+export function paradisGetSwitchableClaudeModels(accessor: ServicesAccessor): readonly { readonly id: string; readonly resolvedModel?: string; readonly cliVersion?: string }[] {
 	const modelCatalogService = accessor.get(IParadisAgentModelCatalogService);
 	const models = modelCatalogService.getSwitchableModels('claude');
 	modelCatalogService.refresh();
@@ -890,7 +903,7 @@ export async function paradisRunWorktreeCreateFlow(accessor: ServicesAccessor, r
 		? paradisBuildWorktreeNames(spaceName || branch, branch, branchesInfo.branches.filter(name => name !== branch), existingDirNames)
 		: paradisBuildWorktreeNames(spaceName, branch, branchesInfo.branches, existingDirNames, suggestedTitle);
 	callbacks?.onNameResolved?.(displayName, branch);
-	const worktreeUri = computeWorktreeUri(configurationService, repository, dirName);
+	const worktreeUri = computeWorktreeUri(configurationService, repository, dirName, request.worktreeParent);
 	// ダイアログ実装と同じく、これから作るターミナルを常にこのworktreeへ明示的に紐付ける
 	const targetStateKey = paradisWorktreeStateKey(worktreeUri);
 	const trustClaudeFolder = configurationService.getValue<boolean>('paradis.workspaceSwitch.trustClaudeFolder') !== false;

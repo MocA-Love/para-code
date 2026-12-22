@@ -41,6 +41,9 @@ import { PARADIS_MOBILE_RELAY_CHANNEL } from '../../mobileRelay/common/paradisMo
 import '../../notificationInbox/electron-browser/paradisNotificationInboxService.js';
 import { IParadisNotificationInboxService, PARADIS_NOTIFICATION_INCLUDE_MESSAGE_SETTING, ParadisInboxDelivery, paradisInboxHasRecorded, paradisInboxPaneKey, paradisNotificationBody, paradisNotificationPreview, paradisPickNotificationMessage } from '../../notificationInbox/common/paradisNotificationInbox.js';
 import { ParadisAgentStatusNotificationConsumer, ParadisAgentStatusNotificationTracker, ParadisAgentNotifyStatus } from './paradisAgentStatusNotificationTracker.js';
+import { localize } from '../../../../nls.js';
+import { paradisNotificationSpeech } from './paradisNotificationSpeech.js';
+import { IParadisSpeechRouteService, paradisSendNotificationAudio } from '../browser/paradisSpeechRoute.js';
 
 /** 読み上げの前に API キーの読み込みを待つ上限。 */
 const API_KEY_WAIT_TIMEOUT_MS = 3000;
@@ -112,6 +115,7 @@ export class ParadisNotificationTrigger extends Disposable implements IWorkbench
 		@INativeHostService private readonly nativeHostService: INativeHostService,
 		@IParadisNotificationInboxService private readonly inboxService: IParadisNotificationInboxService,
 		@ILifecycleService lifecycleService: ILifecycleService,
+		@IParadisSpeechRouteService private readonly speechRoute: IParadisSpeechRouteService,
 	) {
 		super();
 		this._register(toDisposable(() => this._lifetime.dispose(true)));
@@ -311,43 +315,15 @@ export class ParadisNotificationTrigger extends Disposable implements IWorkbench
 			}
 		}
 		const aivis = this.settingsService.getAivisSettings();
-		if (aivis.enabled && aivis.engine === 'elevenlabs') {
-			if (aivis.elevenLabsApiKey && aivis.elevenLabsVoiceId) {
-				const template = needsAction ? aivis.formatPermission : aivis.format;
-				const text = renderParadisAivisTemplate(template, placeholders).trim();
-				if (text) {
-					request.elevenLabs = {
-						apiKey: aivis.elevenLabsApiKey,
-						voiceId: aivis.elevenLabsVoiceId,
-						modelId: aivis.elevenLabsModelId,
-						text,
-						speed: aivis.elevenLabsSpeed,
-						dictionaryId: aivis.elevenLabsDictionaryId || undefined,
-						volume: aivis.volume,
-						...aivis.elevenLabsVoiceSettings[aivis.elevenLabsVoiceId],
-						cache: aivis.elevenLabsVoiceCache,
-					};
-				}
-			}
-		} else if (aivis.enabled && aivis.apiKey && aivis.modelUuid) {
-			const template = needsAction ? aivis.formatPermission : aivis.format;
-			const text = renderParadisAivisTemplate(template, placeholders).trim();
-			if (text) {
-				request.aivis = {
-					apiKey: aivis.apiKey,
-					modelUuid: aivis.modelUuid,
-					text,
-					speakingRate: aivis.speakingRate,
-					userDictionaryUuid: aivis.userDictionaryUuid || undefined,
-					volume: aivis.volume,
-				};
-			}
-		}
+		const text = renderParadisAivisTemplate(needsAction ? aivis.formatPermission : aivis.format, placeholders).trim();
+		Object.assign(request, paradisNotificationSpeech(aivis, text));
 
 		if (!request.ringtone && !request.aivis && !request.elevenLabs) {
 			return; // ミュート かつ Aivis 無効なら何もしない（モバイルへだけ流すときは、読み上げが無ければ何もしない）
 		}
-		await this._sendAudio(channel, request);
+		// 音声エージェントの声の会話が動いていれば、読み上げはその会話に通す（読めなかったら notifyAudio で読む）。
+		// 外部の LLM へ渡るときのために、タブ名などを含まない Para Code の文も添える
+		await paradisSendNotificationAudio(this.speechRoute.sink, request, paradisNotificationPlainText(status, placeholders.space), text, r => this._sendAudio(channel, r));
 	}
 
 	private async _sendAudio(channel: ReturnType<ISharedProcessService['getChannel']>, request: IParadisNotifyAudioRequest): Promise<void> {
@@ -471,3 +447,19 @@ export class ParadisNotificationTrigger extends Disposable implements IWorkbench
 }
 
 registerWorkbenchContribution2(ParadisNotificationTrigger.ID, ParadisNotificationTrigger, WorkbenchPhase.AfterRestored);
+
+/** 外部の LLM へ渡してよい、Para Code が作った通知の文（スペース名だけを入れる）。 */
+function paradisNotificationPlainText(status: ParadisAgentNotifyStatus, space: string | undefined): string {
+	if (!space) {
+		switch (status) {
+			case 'permission': return localize('paradis.notifications.plainPermissionNoSpace', "エージェントが承認を待っています。");
+			case 'question': return localize('paradis.notifications.plainQuestionNoSpace', "エージェントが質問の答えを待っています。");
+			default: return localize('paradis.notifications.plainFinishedNoSpace', "エージェントが終わりました。");
+		}
+	}
+	switch (status) {
+		case 'permission': return localize('paradis.notifications.plainPermission', "{0}のエージェントが承認を待っています。", space);
+		case 'question': return localize('paradis.notifications.plainQuestion', "{0}のエージェントが質問の答えを待っています。", space);
+		default: return localize('paradis.notifications.plainFinished', "{0}のエージェントが終わりました。", space);
+	}
+}

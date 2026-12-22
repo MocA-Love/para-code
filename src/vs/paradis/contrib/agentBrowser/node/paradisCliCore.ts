@@ -20,6 +20,7 @@ import { promises as fs } from 'fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from '../../../../base/common/path.js';
 import { IParadisCliCatalog, IParadisCliCallMeta, IParadisCliCommand, PARADIS_CLI_CATALOG_METHOD, PARADIS_CLI_CONVERSATION_MAX_LENGTH, PARADIS_CLI_META_KEY, PARADIS_CLI_PROTOCOL_VERSION, PARADIS_CLI_RESERVED_FLAGS } from '../common/paradisCliCatalog.js';
 import { paradisArgumentAliasTarget } from './paradisToolArgumentAliasSchema.js';
+import { IParadisCliAuthRuntime, ParadisCliAuthError, paradisCliAuth, paradisCliAuthHttpPost, paradisCliClientRpc } from './paradisCliClientAuth.js';
 
 export const PARADIS_CLI_TOKEN_ENV = 'PARA_CODE_TERMINAL_PANE_ID';
 export const PARADIS_CLI_PORT_FILE_ENV = 'PARA_CODE_MCP_PORT_FILE';
@@ -267,6 +268,10 @@ export interface IParadisCliRuntime {
 	readonly sleep?: (ms: number) => Promise<void>;
 	/** ポートファイルを書いたプロセスが生きているか（試験で差し替える）。 */
 	readonly isProcessAlive?: (pid: number) => boolean;
+	/** 外のターミナルの署名した要求を送る口（試験で差し替える）。 */
+	readonly clientPost?: IParadisCliAuthRuntime['post'];
+	/** 出力の読み手が閉じたか（`para … --follow | head -1`）。流し続けるコマンドはこれを見て止まる。 */
+	readonly isOutputClosed?: () => boolean;
 }
 
 function waitSeconds(env: Readonly<Record<string, string | undefined>>): number {
@@ -292,7 +297,23 @@ export function paradisCliCallMeta(env: Readonly<Record<string, string | undefin
 export async function paradisCliRpc(runtime: IParadisCliRuntime, method: string, params: Record<string, unknown> | undefined, readOnly: boolean): Promise<unknown> {
 	const token = runtime.env[PARADIS_CLI_TOKEN_ENV];
 	if (token === undefined || token.length === 0) {
-		throw new ParadisCliUnavailableError(`${PARADIS_CLI_TOKEN_ENV} is not set. Run para in a terminal of Para Code.`);
+		// Para Code の外のターミナル: `para auth login` の控えがあれば、その鍵で署名して送る
+		let signed: { readonly result: unknown } | undefined;
+		try {
+			signed = await paradisCliClientRpc(paradisCliAuthRuntimeOf(runtime), method, params);
+		} catch (error) {
+			if (error instanceof ParadisCliAuthError) {
+				if (error.exitCode === 3) {
+					throw new ParadisCliUnavailableError(error.message);
+				}
+				throw new ParadisCliRpcError(error.message, undefined);
+			}
+			throw error;
+		}
+		if (signed !== undefined) {
+			return signed.result;
+		}
+		throw new ParadisCliUnavailableError(`${PARADIS_CLI_TOKEN_ENV} is not set. Run para in a terminal of Para Code, or connect this terminal first with: para auth login`);
 	}
 	const post = runtime.post ?? paradisCliHttpPost;
 	const now = runtime.now ?? Date.now;
@@ -378,7 +399,8 @@ function paraCodeFolder(runtime: IParadisCliRuntime, ...rest: string[]): string 
 }
 
 function catalogCacheFile(runtime: IParadisCliRuntime): string {
-	const key = createHash('sha256').update(runtime.env[PARADIS_CLI_TOKEN_ENV] ?? '').digest('hex').slice(0, 16);
+	// 外のターミナルは、接続先ごとに品書きが違う（段で道具が変わる）ので、控えの ID で分ける
+	const key = createHash('sha256').update(runtime.env[PARADIS_CLI_TOKEN_ENV] || `client:${runtime.env.PARA_CODE_CLIENT_CREDENTIALS ?? runtime.home}`).digest('hex').slice(0, 16);
 	return paraCodeFolder(runtime, 'cli-cache', `catalog-${key}.json`);
 }
 
@@ -1015,10 +1037,25 @@ function unknownCommand(catalog: IParadisCliCatalog, groupName: string, name: st
 	return new ParadisCliUsageError(`Unknown command "para ${groupName} ${name}".${close.length > 0 ? ` Did you mean: ${close.join(', ')}?` : ''} Run para help ${groupName}.`);
 }
 
+/** `para auth` と外のターミナルの署名した要求が使う、CLI の外の世界。 */
+function paradisCliAuthRuntimeOf(runtime: IParadisCliRuntime): IParadisCliAuthRuntime {
+	return {
+		env: runtime.env, home: runtime.home, platform: process.platform,
+		stdout: runtime.stdout, stderr: runtime.stderr,
+		post: runtime.clientPost ?? paradisCliAuthHttpPost,
+		isProcessAlive: runtime.isProcessAlive ?? paradisCliProcessAlive,
+		now: runtime.now ?? Date.now,
+	};
+}
+
 async function run(runtime: IParadisCliRuntime): Promise<ParadisCliExit> {
 	const argv = runtime.argv;
 	const refresh = argv.includes('--refresh');
 	const [first, second, ...rest] = argv.filter(arg => arg !== '--refresh');
+	if (first === 'auth') {
+		// Para Code の外のターミナルの登録（ペインのトークンも品書きも使わない）
+		return await paradisCliAuth(paradisCliAuthRuntimeOf(runtime), [second, ...rest].filter((arg): arg is string => arg !== undefined)) as ParadisCliExit;
+	}
 	if (first === 'status') {
 		const now = runtime.now ?? Date.now;
 		const startedAt = now();
@@ -1089,6 +1126,9 @@ async function run(runtime: IParadisCliRuntime): Promise<ParadisCliExit> {
 			throw unknownCommand(catalog, group.name, second);
 		}
 	}
+	if (command.tool === 'read_agent_history' && rest.includes('--follow')) {
+		return paradisCliFollowAgentHistory(runtime, command, rest.filter(arg => arg !== '--follow'));
+	}
 	const flags = paradisCliParseFlags(rest, command, runtime.cwd);
 	if (flags.help) {
 		runtime.stdout(`${paradisCliHelpCommand(command)}\n`);
@@ -1099,16 +1139,123 @@ async function run(runtime: IParadisCliRuntime): Promise<ParadisCliExit> {
 	return paradisCliPrintResult(runtime, result, { raw: flags.raw, out });
 }
 
+/** `para agent history --follow` の 1 回の答えのうち使う項目。 */
+interface IParadisCliHistoryAnswer {
+	readonly epoch?: string;
+	readonly rev?: number;
+	readonly reset?: boolean;
+	readonly messages?: readonly object[];
+	readonly pending?: unknown;
+	readonly live?: unknown;
+	readonly session?: { readonly agent_exited?: boolean };
+}
+
+/** 道具の答え（MCP の `content` の最初の文字）を JSON として読む。読めなければ undefined。 */
+function historyAnswerOf(result: unknown): IParadisCliHistoryAnswer | undefined {
+	const content = (result as { readonly content?: readonly { readonly type?: string; readonly text?: string }[] } | undefined)?.content;
+	const text = content?.find(item => item.type === 'text')?.text;
+	if (typeof text !== 'string') {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(text) as unknown;
+		return parsed && typeof parsed === 'object' ? parsed as IParadisCliHistoryAnswer : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * `para agent history --terminal <id> --follow`: 会話を流し続ける（1 行 1 件の JSON）。`message`・`pending`（変わったとき）・
+ * `live`（変わったとき）・`reset`（会話が入れ替わった。続く `message` は全部）・`end`（エージェントが終わった）を出す。
+ * 道具の `wait_seconds` で待ちながら呼び直す。Ctrl+C で止める。
+ */
+async function paradisCliFollowAgentHistory(runtime: IParadisCliRuntime, command: IParadisCliCommand, rest: readonly string[]): Promise<ParadisCliExit> {
+	const flags = paradisCliParseFlags(rest, command, runtime.cwd);
+	if (flags.help) {
+		runtime.stdout(`${paradisCliHelpCommand(command)}\n`);
+		return ParadisCliExit.Ok;
+	}
+	if (flags.args.before_rev !== undefined) {
+		throw new ParadisCliUsageError('--follow streams new messages, so it cannot be used with --before-rev.');
+	}
+	// 古い Para Code の道具は wait_seconds を知らず、2 回目で断る
+	const properties = (command.inputSchema as { readonly properties?: Record<string, unknown> } | undefined)?.properties;
+	if (properties?.wait_seconds === undefined) {
+		throw new ParadisCliUnavailableError('This Para Code cannot stream a conversation yet. Update Para Code, or call para agent history without --follow.', ParadisCliExit.ToolError);
+	}
+	const sleep = runtime.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+	const closed = () => runtime.isOutputClosed?.() === true;
+	let epoch: string | undefined;
+	let rev: number | undefined;
+	let lastPending = '';
+	let lastLive = '';
+	let failures = 0;
+	const line = (value: object) => runtime.stdout(`${JSON.stringify(value)}\n`);
+	const read = async (wait: boolean) => {
+		const args = { ...flags.args, ...(epoch !== undefined && rev !== undefined ? { epoch, after_rev: rev, limit: 400, ...(wait ? { wait_seconds: 20 } : {}) } : {}) };
+		return paradisCliRpc(runtime, 'tools/call', { name: command.tool, arguments: args }, true);
+	};
+	while (!closed()) {
+		const result = await read(true);
+		const answer = historyAnswerOf(result);
+		if ((result as { readonly isError?: boolean } | undefined)?.isError || !answer || typeof answer.epoch !== 'string' || typeof answer.rev !== 'number') {
+			const text = (result as { readonly content?: readonly { readonly text?: string }[] } | undefined)?.content?.[0]?.text ?? 'Para Code sent an answer that is not a conversation.';
+			// 会話の入れ替わりや窓の再読み込みの間は一時的に読めない。何度か待って読み直す
+			if (epoch !== undefined && ++failures <= 3) {
+				await sleep(1000);
+				continue;
+			}
+			runtime.stderr(`para: ${text}\n`);
+			line({ type: 'error', message: text });
+			return ParadisCliExit.ToolError;
+		}
+		failures = 0;
+		if (epoch !== undefined && answer.reset) {
+			line({ type: 'reset', epoch: answer.epoch });
+		} else if (epoch !== undefined && (answer as { readonly more_before?: boolean }).more_before) {
+			// 待っていた間に、覚えている数より多くの発言が来た（間が欠けた）
+			line({ type: 'gap' });
+		}
+		for (const message of answer.messages ?? []) {
+			line({ type: 'message', ...message });
+		}
+		const pending = JSON.stringify(answer.pending ?? null);
+		if (pending !== lastPending) {
+			lastPending = pending;
+			line({ type: 'pending', pending: answer.pending ?? null });
+		}
+		const live = JSON.stringify(answer.live ?? null);
+		if (live !== lastLive) {
+			lastLive = live;
+			line({ type: 'live', live: answer.live ?? null });
+		}
+		epoch = answer.epoch;
+		rev = answer.rev;
+		if (answer.session?.agent_exited) {
+			// `/clear` や再開では、終わりの印が一瞬だけ立つ。少し待って読み直し、会話が続いていれば流し続ける
+			await sleep(1500);
+			const again = historyAnswerOf(await read(false));
+			if (again?.session?.agent_exited || again === undefined) {
+				line({ type: 'end' });
+				return ParadisCliExit.Ok;
+			}
+		}
+	}
+	return ParadisCliExit.Ok;
+}
+
 /**
  * 出力の読み手が先に閉じた（`para … | head -1`）ときの EPIPE を黙って受ける。受け手が無いと、Node が
  * 「Unhandled 'error' event」のスタックを出して落ちる。読み手はもう居ないので、残りの出力は捨てる。
  * 閉じた後に書いた分の誤り（ERR_STREAM_DESTROYED）も同じ。ほかの誤りは今までどおり投げる。
  */
-export function paradisCliIgnoreClosedOutput(stream: Pick<NodeJS.EventEmitter, 'on'>): void {
+export function paradisCliIgnoreClosedOutput(stream: Pick<NodeJS.EventEmitter, 'on'>, onClosed?: () => void): void {
 	stream.on('error', (error: NodeJS.ErrnoException) => {
 		if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
 			throw error;
 		}
+		onClosed?.();
 	});
 }
 

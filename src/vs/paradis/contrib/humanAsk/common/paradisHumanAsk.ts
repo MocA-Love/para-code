@@ -67,8 +67,9 @@ export type ParadisHumanAskKind = 'question' | 'permission' | 'approval' | 'stal
 export const PARADIS_HUMAN_ASK_KINDS: readonly ParadisHumanAskKind[] = ['question', 'permission', 'approval', 'stalled'];
 
 /** 答えた場所。 */
-export type ParadisHumanAskSurface = 'inbox' | 'mobile' | 'board' | 'bot' | 'pane';
-export const PARADIS_HUMAN_ASK_SURFACES: readonly ParadisHumanAskSurface[] = ['inbox', 'mobile', 'board', 'bot', 'pane'];
+// 音声エージェント（「声」の窓）が声で答えたものは voice
+export type ParadisHumanAskSurface = 'inbox' | 'mobile' | 'board' | 'bot' | 'pane' | 'voice';
+export const PARADIS_HUMAN_ASK_SURFACES: readonly ParadisHumanAskSurface[] = ['inbox', 'mobile', 'board', 'bot', 'pane', 'voice'];
 
 export interface IParadisHumanAskOption {
 	/** その問いの中で一意。答えはこの id で返す（持ち主が自分の選択肢へ引き直す）。 */
@@ -285,7 +286,7 @@ export interface IParadisHumanAskService {
 	 * 答える。`ok` は「持ち主へ届ける依頼を出した」で、届いたかどうかはスナップショットで分かる
 	 * （回答済みになるか、`failedAt` が付いて待ちへ戻る）。
 	 */
-	answer(key: string, answer: ParadisHumanAskAnswer, surface?: 'inbox' | 'bot' | 'mobile'): Promise<ParadisHumanAskClientResult>;
+	answer(key: string, answer: ParadisHumanAskAnswer, surface?: 'inbox' | 'bot' | 'mobile' | 'voice'): Promise<ParadisHumanAskClientResult>;
 }
 
 // ---- 補助 -------------------------------------------------------------------------------------

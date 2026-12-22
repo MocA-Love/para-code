@@ -152,6 +152,203 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 		}
 	}));
 
+	test('marks a hook question answered on the terminal as answered, whether the record or the PostToolUse hook comes first', () => withClaudeHome(async claudeHome => {
+		const token = 'pane-desktop-answered-question';
+		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-answered.jsonl');
+		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '直して' } }));
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		const hook = (event: string, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token, event, sessionId: 'session-answered', transcriptPath, cwd: '/repo', at: Date.now(), ...extra });
+		const questionInput = (text: string) => ({ questions: [{ question: text, options: [{ label: 'はい' }, { label: 'いいえ' }] }] });
+		// Claude Code は答えが決まってから質問の tool_use と答えの tool_result を記録に書く
+		const writeQuestion = (id: string, text: string, second: number) => appendFile(transcriptPath,
+			line({ type: 'assistant', timestamp: `2026-09-27T10:00:${String(second).padStart(2, '0')}.000Z`, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: questionInput(text) }] } }));
+		const writeResult = (id: string, text: string, second: number) => appendFile(transcriptPath,
+			line({ type: 'user', timestamp: `2026-09-27T10:00:${String(second).padStart(2, '0')}.000Z`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${text}"="はい".` }] } }));
+		const writeAnswer = async (id: string, text: string, second: number) => {
+			await writeQuestion(id, text, second);
+			await writeResult(id, text, second + 1);
+		};
+		const resultCount = async () => ((await chat.getDesktopChat(token, undefined))?.messages ?? []).filter(message => message.kind === 'tool_result').length;
+		/** モバイル（chatRows.ts の buildChatRows）と同じ判定: 同じ toolUseId の tool_result が無い質問は未回答。 */
+		const unanswered = async () => {
+			const messages = (await chat.getDesktopChat(token, undefined))?.messages ?? [];
+			const answered = new Set(messages.filter(message => message.kind === 'tool_result').map(message => message.toolUseId));
+			return messages.filter(message => message.kind === 'question' && !answered.has(message.toolUseId)).map(message => message.text);
+		};
+		const questionCount = async () => ((await chat.getDesktopChat(token, undefined))?.messages ?? []).filter(message => message.kind === 'question').length;
+		// 質問の通知の ID（群キー）。答えが決まったら片付けの知らせが出る
+		const groups: string[] = [];
+		const settledGroups = new Set<string>();
+		const settleListener = chat.onDidSettleInteractions(event => event.interactionIds.forEach(id => settledGroups.add(id)));
+		const captureGroup = async () => {
+			await waitFor(async () => (await chat.getDesktopChat(token, undefined))?.interaction?.kind === 'question', 'question was not captured');
+			groups.push((await chat.getDesktopChat(token, undefined))!.interaction!.id);
+		};
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			hook('SessionStart');
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			chat.setEagerTailing(true);
+
+			// 1. 記録が先、PostToolUse が後
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_q1', toolInput: questionInput('一つ目?') });
+			await captureGroup();
+			await writeAnswer('toolu_q1', '一つ目?', 10);
+			await waitFor(async () => (await chat.getDesktopChat(token, undefined))?.interaction === null, 'first question was not settled by the record');
+			hook('PostToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_q1' });
+			await settled();
+			const recordFirst = { unanswered: await unanswered(), questions: await questionCount() };
+
+			// 2. PostToolUse が先、記録が後（hook の配送が記録の読み取りより早い）
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_q2', toolInput: questionInput('二つ目?') });
+			await captureGroup();
+			hook('PostToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_q2' });
+			await settled();
+			const interactionAfterHook = (await chat.getDesktopChat(token, undefined))?.interaction ?? null;
+			await writeAnswer('toolu_q2', '二つ目?', 20);
+			await waitFor(async () => await resultCount() >= 2, 'second answer was not read');
+			await settled();
+			const hookFirst = { unanswered: await unanswered(), questions: await questionCount() };
+
+			// 3. 質問の行 → PostToolUse → 答えの行（記録の書き込みの間に hook が届く）
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_q3', toolInput: questionInput('三つ目?') });
+			await captureGroup();
+			// 質問の行は、ライブのカードと突き合わせて間引くので会話には足されない。同じ書き込みの後ろの行で読み終えたのを知る
+			await writeQuestion('toolu_q3', '三つ目?', 30);
+			await appendFile(transcriptPath, line({ type: 'assistant', timestamp: '2026-09-27T10:00:30.500Z', message: { role: 'assistant', content: [{ type: 'text', text: '(読んだ印)' }] } }));
+			await waitFor(async () => ((await chat.getDesktopChat(token, undefined))?.messages ?? []).some(message => message.text === '(読んだ印)'), 'the question line was not read');
+			hook('PostToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_q3' });
+			await settled();
+			await writeResult('toolu_q3', '三つ目?', 31);
+			await waitFor(async () => await resultCount() >= 3, 'third answer was not read');
+			await settled();
+			const splitRecord = { unanswered: await unanswered(), questions: await questionCount() };
+
+			assert.deepStrictEqual({ recordFirst, interactionAfterHook, hookFirst, splitRecord, settled: groups.map(group => settledGroups.has(group)) }, {
+				recordFirst: { unanswered: [], questions: 1 },
+				interactionAfterHook: null,
+				hookFirst: { unanswered: [], questions: 2 },
+				splitRecord: { unanswered: [], questions: 3 },
+				settled: [true, true, true],
+			});
+		} finally {
+			settleListener.dispose();
+			chat.dispose();
+		}
+	}));
+
+	test('ties every question of one hook call to its answer, ignores a repeated hook, and adds no card when the hook comes after the record', () => withClaudeHome(async claudeHome => {
+		const token = 'pane-desktop-question-group';
+		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-group.jsonl');
+		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '決めて' } }));
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		const hook = (event: string, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token, event, sessionId: 'session-group', transcriptPath, cwd: '/repo', at: Date.now(), ...extra });
+		const twoQuestions = { questions: [{ question: '色は?', options: [{ label: '赤' }, { label: '青' }] }, { question: '形は?', options: [{ label: '丸' }, { label: '角' }] }] };
+		const oneQuestion = { questions: [{ question: '遅れた?', options: [{ label: 'はい' }, { label: 'いいえ' }] }] };
+		const record = (id: string, input: unknown, second: number) => appendFile(transcriptPath,
+			line({ type: 'assistant', timestamp: `2026-09-27T10:00:${second}.000Z`, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input }] } })
+			+ line({ type: 'user', timestamp: `2026-09-27T10:00:${second + 1}.000Z`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'User has answered your questions.' }] } }));
+		const view = async () => (await chat.getDesktopChat(token, undefined))?.messages ?? [];
+		const summary = async () => {
+			const messages = await view();
+			const answered = new Set(messages.filter(message => message.kind === 'tool_result').map(message => message.toolUseId));
+			return messages.filter(message => message.kind === 'question').map(message => `${message.text}:${answered.has(message.toolUseId) ? 'answered' : 'open'}`);
+		};
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			hook('SessionStart');
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			chat.setEagerTailing(true);
+
+			// 2 問の呼び出し。hook が重ねて届いても 1 組だけ。PostToolUse が記録より先
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_g', toolInput: twoQuestions });
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_g', toolInput: twoQuestions });
+			await settled();
+			hook('PostToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_g' });
+			await settled();
+			await record('toolu_g', twoQuestions, 10);
+			await waitFor(async () => (await view()).some(message => message.kind === 'tool_result'), 'the answer was not read');
+			await settled();
+			const group = await summary();
+
+			// 記録が先に質問と答えを出し、hook が後から届く。カードを足さない
+			await record('toolu_late', oneQuestion, 20);
+			await waitFor(async () => (await summary()).length === 3, 'the late question was not read');
+			hook('PreToolUse', { toolName: 'AskUserQuestion', toolUseId: 'toolu_late', toolInput: oneQuestion });
+			await settled();
+			const late = { questions: await summary(), interaction: (await chat.getDesktopChat(token, undefined))?.interaction ?? null };
+
+			assert.deepStrictEqual({ group, late }, {
+				group: ['色は?:answered', '形は?:answered'],
+				late: { questions: ['色は?:answered', '形は?:answered', '遅れた?:answered'], interaction: null },
+			});
+		} finally {
+			chat.dispose();
+		}
+	}));
+
+	test('tells the notification ledger when an approval is denied in the terminal (record only) and when a synthetic approval settles', () => withClaudeHome(async claudeHome => {
+		const token = 'pane-desktop-approval-settle';
+		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-approval-settle.jsonl');
+		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: '読んで' } }));
+		const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		const hook = (event: string, extra: Record<string, unknown> = {}) => fireParadisAgentHookEvent({ token, event, sessionId: 'session-approval-settle', transcriptPath, cwd: '/repo', at: Date.now(), ...extra });
+		const settledIds: string[] = [];
+		const listener = chat.onDidSettleInteractions(event => settledIds.push(...event.interactionIds));
+		const interaction = async () => (await chat.getDesktopChat(token, undefined))?.interaction ?? null;
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			hook('SessionStart');
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			chat.setEagerTailing(true);
+
+			// ターミナルで拒否: hook は来ず、記録に is_error の結果だけが書かれる
+			hook('PreToolUse', { toolName: 'Read', toolUseId: 'toolu_r', toolInput: { file_path: '/outside/r.txt' } });
+			hook('PermissionRequest', { toolName: 'Read', toolInput: { file_path: '/outside/r.txt' } });
+			await settled();
+			const denied = (await interaction())?.id;
+			await appendFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:05.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_r', is_error: true, content: `The user doesn't want to proceed with this tool use.` }] } }));
+			await waitFor(async () => (await interaction()) === null, 'the denied approval was not settled by the record');
+			const afterDeny = [...settledIds];
+
+			// 同じ入力の呼び出しが 2 つで決まらない承認は合成 ID。両方が終わって解けたときに知らせる
+			hook('PreToolUse', { toolName: 'Bash', toolUseId: 'toolu_c', toolInput: { command: 'npm test' } });
+			hook('PreToolUse', { toolName: 'Bash', toolUseId: 'toolu_d', toolInput: { command: 'npm test' } });
+			hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'npm test' } });
+			await settled();
+			const synthetic = (await interaction())?.id ?? '';
+			hook('PostToolUse', { toolName: 'Bash', toolUseId: 'toolu_c' });
+			hook('PostToolUse', { toolName: 'Bash', toolUseId: 'toolu_d' });
+			await settled();
+			await waitFor(async () => (await interaction()) === null, 'the synthetic approval was not settled');
+
+			assert.deepStrictEqual({ denied, afterDeny, syntheticPrefix: synthetic.startsWith('approval:'), syntheticSettled: settledIds.includes(synthetic) }, {
+				denied: 'toolu_r', afterDeny: ['toolu_r'], syntheticPrefix: true, syntheticSettled: true,
+			});
+		} finally {
+			listener.dispose();
+			chat.dispose();
+		}
+	}));
+
 	test('does not capture questions for panes nobody is watching when no mobile is paired', () => withClaudeHome(async claudeHome => {
 		const token = 'pane-unwatched';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-2.jsonl');

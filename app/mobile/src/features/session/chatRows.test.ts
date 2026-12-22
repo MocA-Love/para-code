@@ -57,6 +57,24 @@ describe('会話の行の組み立て', () => {
 		expect(splitPinnedQuestion(rows, { kind: 'approval', id: 'q1' }, 'permission').pinned).toBeUndefined();
 	});
 
+	test('PC の要求が届いていないとき、前のターンの未回答に見える質問は固定しない（古い PC で PC から答えた質問）', () => {
+		// 古い PC は、hook で出した質問のカードに答えの記録を付け損ねることがある（同じ質問が記録からも 1 枚足される）
+		const stale = msg('question', { toolUseId: 'live:e:0', questionGroup: 'liveg:e:0', options: [{ label: 'A' }] });
+		const rows = buildChatRows([
+			msg('text', { role: 'user' }),
+			stale,
+			msg('question', { toolUseId: 'toolu_1', questionGroup: 'toolu_1', options: [{ label: 'A' }] }),
+			msg('tool_result', { toolUseId: 'toolu_1' }),
+			msg('text', { role: 'user' }),
+			msg('text'),
+		]);
+		expect(splitPinnedQuestion(rows, undefined, 'question').pinned).toBeUndefined();
+		// 同じターンの質問は今までどおり代用で固定する
+		const current = msg('question', { toolUseId: 'q2', options: [{ label: 'B' }] });
+		const withCurrent = buildChatRows([msg('text', { role: 'user' }), stale, msg('text', { role: 'user' }), current]);
+		expect(splitPinnedQuestion(withCurrent, undefined, 'question').pinned).toMatchObject({ type: 'question', m: current });
+	});
+
 	test('チームのメンバーの起動は最初の位置に 1 枚のカードにまとめ、起動の結果も畳む。チームでない Agent は今の行のまま', () => {
 		const teamIds = new Map([['t1', 'team-a'], ['t2', 'team-a']]);
 		const rows = buildChatRows([

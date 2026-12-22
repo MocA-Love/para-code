@@ -23,7 +23,9 @@ import { localize } from '../../../../nls.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IRemoteAgentService } from '../../../../workbench/services/remote/common/remoteAgentService.js';
 import { ParadisCcusageClient } from '../../ccusage/electron-browser/paradisCcusageClient.js';
-import { paradisFormatTokens, paradisFormatUsd } from '../../ccusage/common/paradisCcusageFormat.js';
+import { paradisCcusageIsUnpriced, paradisCcusageUnpricedModels } from '../../ccusage/common/paradisCcusage.js';
+import { paradisFormatPricedUsd, paradisFormatTokens } from '../../ccusage/common/paradisCcusageFormat.js';
+import { paradisClaudeModelDisplayName } from '../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import { PARADIS_TABLE_CLASS } from '../../../browser/paradisCard.js';
 import { renderParadisProgress } from '../../../browser/paradisProgress.js';
 import { IParadisUsageSection } from '../../usageDashboard/electron-browser/paradisUsageSection.js';
@@ -56,6 +58,8 @@ interface ILoaded {
 	readonly allocation: IParadisSpaceCostAllocation;
 	/** ccusage が使えず金額を出せなかったとき true。 */
 	readonly costUnavailable: boolean;
+	/** 単価が分からず、金額に入っていないモデル。 */
+	readonly unpricedModels: readonly string[];
 }
 
 export class ParadisSpaceUsageSection extends Disposable implements IParadisUsageSection {
@@ -134,9 +138,12 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 			}
 			const costDays: IParadisCostDay[] = (dashboard?.days ?? []).map(day => ({
 				date: day.date,
-				models: day.models.map(model => ({ model: model.model, agent: model.agent, cost: model.cost })),
+				models: day.models.map(model => ({ model: model.model, agent: model.agent, cost: model.cost, unpriced: paradisCcusageIsUnpriced(model) })),
 			}));
-			this.data = { range, spaces, usage, allocation: paradisAllocateSpaceCosts(costDays, usage.buckets, range.since, range.until), costUnavailable: dashboard === undefined };
+			const unpricedModels = new Set((dashboard?.days ?? [])
+				.filter(day => day.date >= range.since && day.date <= range.until)
+				.flatMap(day => paradisCcusageUnpricedModels(day.models)));
+			this.data = { range, spaces, usage, allocation: paradisAllocateSpaceCosts(costDays, usage.buckets, range.since, range.until), costUnavailable: dashboard === undefined, unpricedModels: [...unpricedModels] };
 		} catch (error) {
 			if (sequence === this.sequence) {
 				this.error = error instanceof Error ? error.message : String(error);
@@ -187,10 +194,14 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 			}
 			return;
 		}
-		const { allocation, spaces, costUnavailable, usage } = this.data;
+		const { allocation, spaces, costUnavailable, unpricedModels, usage } = this.data;
 		dom.append(this.body, $('.paradis-ccusage-note')).textContent = costUnavailable
 			? localize('paradis.spaceUsage.noteNoCost', "会話ログのトークン数を作業フォルダでスペースに振り分けています。ccusage を実行できなかったため、金額は出していません。")
 			: localize('paradis.spaceUsage.note', "会話ログのトークン数を作業フォルダでスペースに振り分け、ccusage の金額をその比率で分けた目安です。スペースの合計と「スペース外」「未割り当て」を足すと ccusage の合計になります。");
+
+		if (unpricedModels.length > 0) {
+			dom.append(this.body, $('.paradis-ccusage-note')).textContent = localize('paradis.spaceUsage.noteUnpriced', "{0} は単価が分からないため、金額に入っていません（トークン数には入っています）。", unpricedModels.map(model => paradisClaudeModelDisplayName(model) ?? model).join('・'));
+		}
 
 		const names = new Map(spaces.map(space => [space.key, space]));
 		const rows = allocation.spaces
@@ -203,13 +214,14 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 				sessions: space.sessions as number | undefined,
 				tokens: space.tokens as number | undefined,
 				cost: space.cost,
+				unpriced: space.unpriced === true,
 			}));
 		if (!costUnavailable && allocation.unallocatedCost > 0.005) {
 			rows.push({
 				key: UNALLOCATED_KEY,
 				name: localize('paradis.spaceUsage.unallocated', "未割り当て"),
 				tooltip: localize('paradis.spaceUsage.unallocatedTooltip', "ccusage には金額があるものの、この PC の会話ログに対応する記録が見つからなかった分"),
-				color: undefined, sessions: undefined, tokens: undefined, cost: allocation.unallocatedCost,
+				color: undefined, sessions: undefined, tokens: undefined, cost: allocation.unallocatedCost, unpriced: false,
 			});
 		}
 		// 金額が出せるときは金額順、出せないときはトークン順。スペース外・未割り当ては末尾に置く。
@@ -220,7 +232,7 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 		const assigned = allocation.spaces.filter(space => space.key !== PARADIS_SPACE_USAGE_OTHER_KEY);
 		const totalTokens = allocation.spaces.reduce((sum, space) => sum + space.tokens, 0);
 		const assignedTokens = assigned.reduce((sum, space) => sum + space.tokens, 0);
-		this.kpi(kpis, localize('paradis.spaceUsage.kpiTotal', "合計（ccusage）"), costUnavailable ? '—' : paradisFormatUsd(allocation.totalCost));
+		this.kpi(kpis, localize('paradis.spaceUsage.kpiTotal', "合計（ccusage）"), costUnavailable ? '—' : paradisFormatPricedUsd(allocation.totalCost, unpricedModels.length > 0));
 		this.kpi(kpis, localize('paradis.spaceUsage.kpiTokens', "会話ログのトークン"), paradisFormatTokens(totalTokens));
 		this.kpi(kpis, localize('paradis.spaceUsage.kpiAssigned', "スペースに振り分けた割合"), totalTokens > 0 ? `${Math.round(assignedTokens / totalTokens * 100)}%` : '—');
 		this.kpi(kpis, localize('paradis.spaceUsage.kpiSpaces', "使ったスペース"), String(assigned.filter(space => space.tokens > 0).length));
@@ -267,7 +279,7 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 				color: special(row.key) === 1 ? 'var(--vscode-paradis-textMuted)' : undefined,
 			});
 			dom.append(barCell, $('span.share')).textContent = total > 0 ? `${(value / total * 100).toFixed(1)}%` : '';
-			dom.append(tr, $('td.num')).textContent = costUnavailable ? '—' : paradisFormatUsd(row.cost);
+			dom.append(tr, $('td.num')).textContent = costUnavailable ? '—' : paradisFormatPricedUsd(row.cost, row.unpriced);
 		}
 		const idle = spaces.length - allocation.spaces.filter(space => space.key !== PARADIS_SPACE_USAGE_OTHER_KEY && space.tokens > 0).length;
 		const footer = dom.append(card, $('.paradis-activity-footnote'));
