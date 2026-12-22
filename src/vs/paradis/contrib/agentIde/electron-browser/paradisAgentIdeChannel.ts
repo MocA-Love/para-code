@@ -133,7 +133,7 @@ import { PARADIS_AGENT_TRUST_DIALOG_MESSAGE, paradisAgentStartupScreenState } fr
 import { IParadisCloseWhenDoneService } from '../../scheduledRuns/electron-browser/paradisCloseWhenDone.js';
 import { IParadisProcessSnapshotRestriction, paradisProcessSnapshotToMarkdown } from '../../processSnapshot/common/paradisProcessSnapshot.js';
 import { IParadisProcessSnapshotService } from '../../processSnapshot/electron-browser/paradisProcessSnapshotService.js';
-import { paradisInspectAgentSpace, paradisRemoveAgentSpace } from './paradisAgentIdeRemoveSpace.js';
+import { paradisFingerprintAgentSpace, paradisInspectAgentSpace, paradisRemoveAgentSpace } from './paradisAgentIdeRemoveSpace.js';
 
 /** ワークツリーのスペースのキーの頭（`paradisWorktreeStateKey`）。 */
 const WORKTREE_KEY_PREFIX = 'worktree:';
@@ -214,6 +214,8 @@ interface IParadisAgentIdeCallContext {
 	readonly requireTouchId?: boolean;
 	/** 組み込みの呼び元: shared process が送り先を見て決めた書き込みの段（素のシェルへの Enter は human）。 */
 	readonly decidedTier?: 'act' | 'human';
+	/** 外の接続先の種類（shared process が台帳から渡す）。人だけの操作は `person` のときだけ。 */
+	readonly clientKind?: string;
 	/** 組み込みの呼び元: 呼び元の取り消し（声の窓を閉じた）。Touch ID の後に見て、取り消されていれば何もしない。 */
 	readonly cancellation?: CancellationToken;
 }
@@ -383,10 +385,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			context = { clientTier, humanPressed: options.humanPressed === true, requireTouchId: options.requireTouchId === true, decidedTier: options.decidedTier === 'human' ? 'human' : 'act', ...(cancellationToken ? { cancellation: cancellationToken } : {}) };
 		} else if (command === PARADIS_AGENT_IDE_CLIENT_METHOD) {
 			// 外の接続先の書き込み: Touch ID の要否と、shared process が送り先を見て決めた段（人の印は無い）
-			const options = (args[5] && typeof args[5] === 'object' ? args[5] : {}) as { readonly requireTouchId?: unknown; readonly decidedTier?: unknown };
+			const options = (args[5] && typeof args[5] === 'object' ? args[5] : {}) as { readonly requireTouchId?: unknown; readonly decidedTier?: unknown; readonly kind?: unknown };
 			// 書き込みの最初の要求（貼り付けと、貼った後の Enter でないキー）は、shared process の指定に関係なく Touch ID を求める
 			const firstWrite = request.op === 'sendInput' || (request.op === 'sendKey' && request.typedText === undefined);
-			context = { clientTier, requireTouchId: options.requireTouchId === true || firstWrite, decidedTier: options.decidedTier === 'human' ? 'human' : 'act', ...(cancellationToken ? { cancellation: cancellationToken } : {}) };
+			context = { clientTier, requireTouchId: options.requireTouchId === true || firstWrite, decidedTier: options.decidedTier === 'human' ? 'human' : 'act', ...(typeof options.kind === 'string' ? { clientKind: options.kind } : {}), ...(cancellationToken ? { cancellation: cancellationToken } : {}) };
 		}
 		if (command === PARADIS_AGENT_IDE_METHOD && first.startsWith(PARADIS_AGENT_IDE_CLIENT_CALLER_PREFIX)) {
 			return fail('Malformed request.') as T;
@@ -925,6 +927,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const caller = this._confirmCaller(callerToken, context);
 		let reason: string;
 		if (builtin || context.decidedTier === 'human') {
+			const humanOnly = this._clientHumanOnlyRefusal(callerToken, context);
+			if (humanOnly !== undefined) {
+				return fail(humanOnly);
+			}
 			// シェルで実行するコマンドは全文を見せる（長いもの・制御文字を含むものは、見せた文と実行する文がずれるので断る）
 			const commandRefusal = paradisAgentIdeBuiltinCommandRefusal(text ?? '');
 			if (commandRefusal !== undefined) {
@@ -971,6 +977,16 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			return fail(refused);
 		}
 		return context.cancellation?.isCancellationRequested ? fail(cancelled) : this._resolveWritable(callerToken, id);
+	}
+
+	/**
+	 * 外の接続先の人だけの操作（シェルを開く・setup・変更ごとの削除・シェルでのコマンド実行）を、人の接続先でなければ断る理由。
+	 * shared process でも断るが、窓でも Touch ID を出す前に比べ直す（種類が届かなければ人と見なさない）。
+	 */
+	private _clientHumanOnlyRefusal(callerToken: string, context: IParadisAgentIdeCallContext): string | undefined {
+		return this._isOutsideClient(callerToken) && context.clientKind !== 'person'
+			? 'This runs commands or discards changes, which only a person may do. This terminal was not connected as a person, so Para Code does not ask the user for it.'
+			: undefined;
 	}
 
 	/** Touch ID の確認の文に出す呼び元の名前（短く、書式文字と囲みの括弧を除く）。 */
@@ -1488,16 +1504,43 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		if (!this._setting(PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING)) {
 			return fail(this._isOutsideClient(callerToken) ? PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE : PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE);
 		}
+		const outside = this._isOutsideClient(callerToken);
+		if (outside) {
+			const humanOnly = this._clientHumanOnlyRefusal(callerToken, context);
+			if (humanOnly !== undefined) {
+				return fail(humanOnly);
+			}
+		}
 		const limit = this._checkCanCreate(callerToken, this._terminals());
 		if (limit !== undefined) {
 			return fail(limit);
 		}
+		// 外の接続先は要求を並べて送れるので、確かめた直後に開く途中の数を足す（終わったら戻す）
+		const callerId = this._id(callerToken);
+		if (outside) {
+			this._clientLaunching.set(callerId, (this._clientLaunching.get(callerId) ?? 0) + 1);
+		}
+		try {
+			return await this._createTerminalChecked(callerToken, space, context, outside);
+		} finally {
+			if (outside) {
+				const left = (this._clientLaunching.get(callerId) ?? 1) - 1;
+				if (left > 0) {
+					this._clientLaunching.set(callerId, left);
+				} else {
+					this._clientLaunching.delete(callerId);
+				}
+			}
+		}
+	}
+
+	private async _createTerminalChecked(callerToken: string, space: string | undefined, context: IParadisAgentIdeCallContext, outside: boolean): Promise<ParadisAgentIdeResult> {
 		let target = this._resolveTargetSpace(callerToken, space);
 		if (!target.ok) {
 			return target;
 		}
 		// 外の接続先がシェルを開くのは人だけの操作。開くたびに Touch ID で確かめ、待った後の状態で確かめ直す
-		if (this._isOutsideClient(callerToken)) {
+		if (outside) {
 			// allow-any-unicode-next-line
 			const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdCreateTerminal', "スペース「{1}」でシェルのターミナルを開きます（{0}）", this._confirmCaller(callerToken, context), paradisAgentIdeConfirmLabel(target.value.name)), 'open the terminal');
 			if (refused !== undefined) {
@@ -1506,10 +1549,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			if (context.cancellation?.isCancellationRequested) {
 				return fail(CLIENT_CANCELLED);
 			}
-			const again = this._checkCanCreate(callerToken, this._terminals());
-			if (again !== undefined) {
-				return fail(again);
-			}
+			// 上限は開く途中の数として先に取ってある。待つ間にスペースが無くなっていないかだけ確かめ直す
 			target = this._resolveTargetSpace(callerToken, space);
 			if (!target.ok) {
 				return target;
@@ -1555,6 +1595,10 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 			// エージェントの起動と setup は、どのリポジトリかを確かめてから、1 回の Touch ID にまとめて中身を見せる
 			const runsSetup = request.runSetup === true;
+			const setupHumanOnly = runsSetup ? this._clientHumanOnlyRefusal(callerToken, context) : undefined;
+			if (setupHumanOnly !== undefined) {
+				return fail(setupHumanOnly);
+			}
 			if ((request.agent !== undefined || runsSetup) && this._needsTouchId(callerToken, context)) {
 				const clientRepository = this.workspaceSwitchService.repositories.find(candidate => candidate.id === request.repository);
 				if (!clientRepository) {
@@ -1919,6 +1963,15 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		let decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, request.force === true);
 		// 外の接続先は、変更ごと消すのを設定ではなく Touch ID で確かめる（変更の数を見せる）。確かめた後に判定をやり直す
 		if (decision.kind === 'ask' && decision.discards !== undefined && this._isOutsideClient(callerToken)) {
+			const humanOnly = this._clientHumanOnlyRefusal(callerToken, context);
+			if (humanOnly !== undefined) {
+				return fail(humanOnly);
+			}
+			// 捨てる中身の指紋を先に取る（確かめている間に、同じ件数のまま中身が入れ替わったら消さない）
+			const before = await this.instantiationService.invokeFunction(paradisFingerprintAgentSpace, repository, worktree.uri);
+			if (before instanceof Error) {
+				return fail(before.message);
+			}
 			// allow-any-unicode-next-line
 			const refused = await this._confirmClientDelegation(localize('paradis.agentIde.touchIdForceRemove', "コミットしていない変更 {2} 件ごと、スペース「{1}」を削除します（{0}）", this._confirmCaller(callerToken, context), paradisAgentIdeConfirmLabel(worktree.name), decision.discards), 'remove the space');
 			if (refused !== undefined) {
@@ -1929,6 +1982,15 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 			}
 			// 確かめている間に変更の数が変わったら、見せた数と違うので消さない（判定の中で比べる）
 			decision = await this._removalDecision(callerToken, ledger, canonical, repository, worktree, true, decision.discards);
+			if (decision.kind === 'remove') {
+				const after = await this.instantiationService.invokeFunction(paradisFingerprintAgentSpace, repository, worktree.uri);
+				if (after instanceof Error) {
+					return fail(after.message);
+				}
+				if (after !== before) {
+					return fail('The uncommitted changes (or HEAD) of the space changed while Para Code was asking for Touch ID, so it did not remove the space. Ask again.');
+				}
+			}
 		}
 		switch (decision.kind) {
 			case 'refuse': return fail(decision.error);

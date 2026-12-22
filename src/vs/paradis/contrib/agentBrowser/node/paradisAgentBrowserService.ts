@@ -4548,7 +4548,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		try {
 			const result = await raceTimeout(
 				// 窓の側でも、許可したワークスペースかを照らす（窓を見つけてから送るまでに、同じ窓が別のフォルダを開き直したとき）
-				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name]),
+				this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, parsed.request, client.window.id, client.scope.tier, client.name, { kind: client.kind }]),
 				entry.tier === 'read' ? 15_000 : 180_000,
 			);
 			if (!result || result.ok !== true) {
@@ -4594,7 +4594,7 @@ export class ParadisAgentBrowserService extends Disposable {
 					const cancellation = new CancellationTokenSource();
 					try {
 						const answer = await raceTimeout(
-							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier }], cancellation.token),
+							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier, kind: client.kind }], cancellation.token),
 							requireTouchId ? 270_000 : 30_000,
 							() => cancellation.cancel(),
 						);
