@@ -52,12 +52,21 @@ interface IPeerState {
 	remoteSet: boolean;
 	/** connectionState==='disconnected' の復帰猶予タイマー。 */
 	disconnectTimer: ReturnType<typeof setTimeout> | undefined;
+	/** 一度もつながらないまま終わったピアを片付けるタイマー。つながったら外す。 */
+	connectTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /** answer前ICEキューの上限（暴走対策。通常のトリクルは数個〜十数個）。 */
 const MAX_PENDING_ICE = 64;
 /** disconnected からの復帰を待つ猶予。過ぎたらキャプチャごと解放（モバイルはJPEGへ落ちている）。 */
 const DISCONNECT_GRACE_MS = 10_000;
+/**
+ * ピアを作ってから一度もつながらないときに、取り込みごと片付けるまでの時間。相手が確立の途中で消えて ICE の候補が 1 つも
+ * 届かないと、connectionState は 'new' のまま変わらず、'failed' にも 'disconnected' にもならない。取り込みが続く間は
+ * Chromium が画面のスリープを止め、写しの相手のタブも表示中として扱うので、放っておくと Mac の画面が消えなくなる。
+ * アプリ側は 10 秒で諦めて JPEG の写しへ切り替える。候補が届いて試しているピアは、普通はこの前に 'failed' になる。
+ */
+const CONNECT_TIMEOUT_MS = 30_000;
 
 const STUN_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
@@ -92,6 +101,8 @@ export class ParadisMobileWebrtcStreamer extends Disposable {
 		// main は予約を要求元のウィンドウで引くので、予約したウィンドウ（このワークベンチのメインウィンドウ）
 		// から呼ぶ。前面の別ウィンドウから呼ぶと予約に当たらず断られる。テストは偽物を渡す
 		private readonly getDisplayMedia: (options: DisplayMediaStreamOptions) => Promise<MediaStream> = options => mainWindow.navigator.mediaDevices.getDisplayMedia(options),
+		private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection = configuration => new RTCPeerConnection(configuration),
+		private readonly connectTimeoutMs: number = CONNECT_TIMEOUT_MS,
 	) {
 		super();
 		this._register({ dispose: () => this.stopAll() });
@@ -194,9 +205,16 @@ export class ParadisMobileWebrtcStreamer extends Disposable {
 			return;
 		}
 
-		const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
-		const peer: IPeerState = { pc, stream, sid, remoteSet: false, disconnectTimer: undefined };
+		const pc = this.createPeer({ iceServers: STUN_SERVERS });
+		const peer: IPeerState = { pc, stream, sid, remoteSet: false, disconnectTimer: undefined, connectTimer: undefined };
 		this.peers.set(mobileId, peer);
+		peer.connectTimer = setTimeout(() => {
+			peer.connectTimer = undefined;
+			if (this.peers.get(mobileId) === peer) {
+				this.logService.info(`[paradisWebrtc] the mirror never connected (state: ${pc.connectionState}), releasing the capture`);
+				this.stopPeer(mobileId);
+			}
+		}, this.connectTimeoutMs);
 		pc.addTrack(track, stream);
 
 		pc.onicecandidate = e => {
@@ -218,7 +236,10 @@ export class ParadisMobileWebrtcStreamer extends Disposable {
 						}
 					}, DISCONNECT_GRACE_MS);
 				}
-			} else if (pc.connectionState === 'connected' && peer.disconnectTimer !== undefined) {
+			} else if (pc.connectionState === 'connected') {
+				// 一度つながったら、この後の切断は上の 2 つが見る
+				clearTimeout(peer.connectTimer);
+				peer.connectTimer = undefined;
 				clearTimeout(peer.disconnectTimer);
 				peer.disconnectTimer = undefined;
 			}
@@ -263,10 +284,10 @@ export class ParadisMobileWebrtcStreamer extends Disposable {
 			return;
 		}
 		this.peers.delete(mobileId);
-		if (peer.disconnectTimer !== undefined) {
-			clearTimeout(peer.disconnectTimer);
-			peer.disconnectTimer = undefined;
-		}
+		clearTimeout(peer.connectTimer);
+		peer.connectTimer = undefined;
+		clearTimeout(peer.disconnectTimer);
+		peer.disconnectTimer = undefined;
 		try {
 			peer.pc.onicecandidate = null;
 			peer.pc.onconnectionstatechange = null;
