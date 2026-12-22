@@ -5,6 +5,8 @@
  */
 import { FakeIssuesManager } from './devtools/DevtoolsUtils.js';
 import { logger } from './logger.js';
+// PARA-PATCH (Para Code): see ConsoleCollector.addPage below.
+import { paraCodeKeepRecentConsoleArguments } from '../../paradis/paradisConsoleArguments.js';
 import { DevTools } from './third_party/index.js';
 import { createIdGenerator, stableIdSymbol, } from './utils/id.js';
 export class UncaughtError {
@@ -163,6 +165,9 @@ export class ConsoleCollector extends PageCollector {
             const subscriber = new PageEventSubscriber(page);
             this.#subscribedPages.set(page, subscriber);
             void subscriber.subscribe();
+            // PARA-PATCH (Para Code): keep the argument values of the latest messages only. Every kept handle holds the logged object in
+            // the page, without a limit. The text of older messages stays. See NOTES.md "vendored chrome-devtools-mcp への変更".
+            paraCodeKeepRecentConsoleArguments(page);
         }
     }
     cleanupPageDestroyed(page) {
