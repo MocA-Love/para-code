@@ -8,7 +8,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisScreenShowsAgentPrompt, paradisScreenShowsClaudeSandboxAsk } from '../../browser/paradisAgentTuiInput.js';
+import { paradisScreenHoldsMessage, paradisScreenShowsClaudeSandboxAsk } from '../../browser/paradisAgentTuiInput.js';
 import { ParadisSandboxAskSettle } from '../../browser/paradisSandboxAskSettle.js';
 
 suite('ParadisSandboxAskSettle', () => {
@@ -28,7 +28,7 @@ suite('ParadisSandboxAskSettle', () => {
 
 	test('reads the sandbox prompt of each Claude Code version, and holds text back only where the prompt takes the keyboard', () => {
 		const screens = { site, folder, site352, site348, denied, allowed, autoMode };
-		assert.deepStrictEqual(Object.fromEntries(Object.entries(screens).map(([name, text]) => [name, [paradisScreenShowsClaudeSandboxAsk(text), paradisScreenShowsAgentPrompt(text, 'claude')]])), {
+		assert.deepStrictEqual(Object.fromEntries(Object.entries(screens).map(([name, text]) => [name, [paradisScreenShowsClaudeSandboxAsk(text), paradisScreenHoldsMessage(text, 'claude')]])), {
 			// 入力欄は使えるままなので、文は送れる
 			site: [true, false],
 			folder: [true, false],
