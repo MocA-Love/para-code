@@ -51,17 +51,20 @@ interface IParadisAgentStartupScreenRule {
 	readonly lastPromptLine?: RegExp;
 }
 
-/**
- * 信頼の確認の見出し（空白と罫線を落とした形）。準備完了の判定から外すために使う。
- * Claude Code は 2.1.353 で見出しが「Trust this folder?」だけになった。Codex の本文も同じ文で始まるので、
- * どちらの確認かは選択肢の文言で分ける。
- */
+/** 信頼の確認の見出し（空白と罫線を落とした形）。準備完了の判定から外すために使う。 */
 const TRUST_DIALOG_HEADERS: readonly RegExp[] = [
-	/Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust\?|Accessingworkspace:|Trustthisfolder\?/,
+	/Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust\?|Accessingworkspace:/,
 	/Doyoutrustthecontentsofthisdirectory\?/,
 	// codex-cli 0.159.2 の本文。信頼する画面・制限付きで開く画面・既存のタスクを開く画面の3通り
 	/Trustthisfolder\?Codexcanread|Config,hooks,andexecpoliciesfromuntrustedfoldersstaydisabled\.|Thisexistingtaskmayretainsettings/,
 ];
+
+/**
+ * Claude Code の信頼の確認の見出し。2.1.353 から「Trust this folder?」だけになった。Codex の本文も同じ文で始まるので、どちらの
+ * 確認かは選択肢の文言で分ける。会話の本文にも出やすい短い文なので、準備完了の判定から外す見出し（上の表）には入れない
+ * （2.1.353 からの確認の画面には、準備完了の印になる文言は出ない）。
+ */
+const CLAUDE_TRUST_DIALOG_HEADER = new RegExp(`${TRUST_DIALOG_HEADERS[0].source}|Trustthisfolder\\?`);
 
 /**
  * Codex の起動時の選択画面の文言（空白と罫線を落とした形）。更新の案内の見出し・キーの行・選択肢と、hooks の
@@ -82,7 +85,7 @@ export const PARADIS_AGENT_STARTUP_SCREEN_RULES: readonly IParadisAgentStartupSc
 		agent: 'claude',
 		state: 'trust_dialog',
 		observedIn: 'Claude Code 2.1.283 / 2.1.346 / 2.1.353 / 2.1.354',
-		allOf: [TRUST_DIALOG_HEADERS[0]],
+		allOf: [CLAUDE_TRUST_DIALOG_HEADER],
 		choices: [/^Yes, I trust this folder$/, /^No, (?:exit|continue without these permissions)$/],
 	},
 	{
@@ -162,14 +165,24 @@ function parseChoiceLine(line: string): { readonly cursor: boolean; readonly lab
 	return match?.groups ? { cursor: match.groups.cursor !== undefined, label: match.groups.label } : undefined;
 }
 
-/** 隣り合う2行（空行は飛ばす）が、選択肢の2つにそれぞれ当たり、どちらかにカーソルがあるか。 */
+/**
+ * 選択肢の2行より下にあってよい行の数（操作の説明。狭いペインでは折り返す）。確認は画面の最後に出るので、これより多ければ、
+ * 会話の本文に残った文言の下に入力欄が戻っている（入力欄は上下の罫線とモードの表示で4行ある）。
+ */
+const CHOICE_FOOTER_MAX_LINES = 3;
+
+/** 最下部の隣り合う2行（空行は飛ばす）が、選択肢の2つにそれぞれ当たり、どちらかにカーソルがあるか。 */
 function showsChoicePair(lines: readonly string[], [first, second]: readonly [RegExp, RegExp]): boolean {
-	const choices = lines.map(parseChoiceLine).filter((line): line is { readonly cursor: boolean; readonly label: string } => line !== undefined);
+	const filled = lines.filter(line => line.trim().length > 0);
+	const choices = filled.flatMap((line, row) => {
+		const choice = parseChoiceLine(line);
+		return choice !== undefined ? [{ ...choice, row }] : [];
+	});
 	for (let index = 0; index + 1 < choices.length; index++) {
 		const a = choices[index];
 		const b = choices[index + 1];
 		const pairs = (first.test(a.label) && second.test(b.label)) || (second.test(a.label) && first.test(b.label));
-		if (pairs && (a.cursor || b.cursor)) {
+		if (pairs && (a.cursor || b.cursor) && filled.length - 1 - b.row <= CHOICE_FOOTER_MAX_LINES) {
 			return true;
 		}
 	}

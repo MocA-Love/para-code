@@ -463,6 +463,10 @@ suite('paradisAgentIde (common)', () => {
 		const read = (screen: string) => [34, 40, 50, 60].map(rows => [paradisAgentStartupScreenState(padded(screen, rows)), paradisTrustDialogCursor(padded(screen, rows))]);
 		const expected = [34, 40, 50, 60].map(() => ['trust_dialog', { on: 'deny', acceptIsAbove: false }]);
 		assert.deepStrictEqual({ until352: read(until352), since353: read(since353), narrow: read(narrow) }, { until352: expected, since353: expected, narrow: expected });
+		// 会話の本文に同じ画面が残っていても、下に入力欄があれば信頼の確認ではなく、入力を待っている
+		const rule = '\u2500'.repeat(100);
+		const composer = `\n${rule}\n\u276f \n${rule}\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)`;
+		assert.deepStrictEqual([since353 + composer, `\u23fa The heading is "Trust this folder?" now.${composer}`].map(screen => paradisAgentStartupScreenState(padded(screen, 50))), ['ready', 'ready']);
 	});
 
 	test('choice menus: Codex menus that own the keyboard are read with their options, only while the key row ends the screen', () => {
