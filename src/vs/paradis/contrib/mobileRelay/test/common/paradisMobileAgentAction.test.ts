@@ -19,7 +19,7 @@ suite('paradisDecodeMobileAgentAction', () => {
 	test('accepts the same shapes as before and passes the optional fields through unchecked', () => {
 		assert.deepStrictEqual({
 			send: paradisDecodeMobileAgentAction({ ...head, t: 'action/sendMessage', text: 'hi', agent: 'codex', slashCheck: 42 }),
-			setting: paradisDecodeMobileAgentAction({ ...head, t: 'action/claudeSetting', setting: 'model', value: 'opus[1m]' }),
+			setting: paradisDecodeMobileAgentAction({ ...head, t: 'action/claudeSetting', setting: 'model', value: 'opus[1m]', cliVersion: '2.1.353' }),
 			close: kind({ ...head, t: 'action/closePanel' }),
 			keys: paradisDecodeMobileAgentAction({ ...head, t: 'action/interaction', parts: ['1', '\r'], delayMs: 1000, readyMarker: 'm', interaction: { kind: 'approval' } }),
 			partsCount: [interaction({ parts: [] }), interaction({ parts: Array(500).fill('a') }), interaction({ parts: Array(501).fill('a') })],
@@ -31,7 +31,7 @@ suite('paradisDecodeMobileAgentAction', () => {
 			notObject: [kind(null), kind('action/closePanel'), kind({ ...head, t: 'action/approvalOptions' })],
 		}, {
 			send: { ...head, kind: 'sendMessage', text: 'hi', agent: 'codex', slashCheck: 42, interaction: undefined, expectOption: undefined, expectPromptHash: undefined, approvalPiece: undefined, questionChecks: undefined },
-			setting: { ...head, kind: 'claudeSetting', setting: 'model', value: 'opus[1m]', agent: undefined, slashCheck: undefined, interaction: undefined, expectOption: undefined, expectPromptHash: undefined, approvalPiece: undefined, questionChecks: undefined },
+			setting: { ...head, kind: 'claudeSetting', setting: 'model', value: 'opus[1m]', cliVersion: '2.1.353', agent: undefined, slashCheck: undefined, interaction: undefined, expectOption: undefined, expectPromptHash: undefined, approvalPiece: undefined, questionChecks: undefined },
 			close: 'closePanel',
 			keys: { ...head, kind: 'interaction', parts: ['1', '\r'], delayMs: 1000, readyMarker: 'm', interaction: { kind: 'approval' }, agent: undefined, slashCheck: undefined, expectOption: undefined, expectPromptHash: undefined, approvalPiece: undefined, questionChecks: undefined },
 			partsCount: ['rejected', 'interaction', 'rejected'],

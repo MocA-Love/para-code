@@ -83,6 +83,7 @@ import { ParadisMobileFileTiming } from '../common/paradisMobileFileTiming.js';
 import { paradisSendAgentMessageToTui } from '../common/paradisAgentMessageSender.js';
 import type { ParadisCodexAutoContinuePhase } from '../common/paradisCodexOverloadContinue.js';
 import { ParadisCodexAutoContinueWindow, paradisReadCodexAutoContinueRequest } from './paradisCodexAutoContinueWindow.js';
+import { type IParadisSwitchableModel, paradisClaudeModelIdForOlderSession } from '../common/paradisClaudeModelAliases.js';
 import { PARADIS_COMPOSER_NOT_EMPTY_CODE, PARADIS_COMPOSER_NOT_EMPTY_MESSAGE, PARADIS_SLASH_COMMAND_REJECTED_CODE, paradisClaudeConfigModelCommand, paradisClaudeModelAlias, paradisClaudeModelNotListedMessage, paradisFindListedClaudeModel, PARADIS_SLASH_REJECTION_POLL_MS, PARADIS_SLASH_LEFT_IN_COMPOSER, PARADIS_SLASH_REJECTION_WAIT_MS, paradisCodexComposerHoldsCommand, paradisReadSlashCheck, paradisSlashCommandRejected, paradisSlashRejectionMessage } from '../common/paradisAgentSlashCommand.js';
 import { paradisDecodeMobileAgentAction } from '../common/paradisMobileAgentAction.js';
 import { PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_CODE, PARADIS_CLAUDE_PLAN_APPROVAL_ON_PC_MESSAGE, paradisAnswerAgentInteraction, paradisApprovalOptionsFromScreen } from '../common/paradisAgentInteractionAnswer.js';
@@ -819,7 +820,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 		private readonly getWorktreeCreateForm: (options?: { readonly agentsOnly?: boolean }) => Promise<IParadisWorktreeCreateFormData>,
 		// 会話の途中で切り替えてよい Claude のモデル。実体は paradisGetSwitchableClaudeModels（新しいスペースの候補と違い、
 		// 別名の無い系統の古い版（Mythos 5.2 が出た後の claude-mythos-5-1 など）も含む）
-		private readonly getSwitchableClaudeModels: () => readonly { readonly id: string; readonly resolvedModel?: string }[],
+		private readonly getSwitchableClaudeModels: () => readonly IParadisSwitchableModel[],
 		private readonly createWorktree: (request: IParadisHeadlessWorktreeRequest) => Promise<IParadisHeadlessWorktreeResult>,
 		// 既存ワークスペースへのエージェント起動。実体は paradisLaunchAgentInWorkspace
 		private readonly launchAgentInWorkspace: (request: IParadisAgentLaunchInWorkspaceRequest) => Promise<void>,
@@ -1853,7 +1854,9 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 			} else if (claudeSetting) {
 				const validate = () => this.validateAgentAction(mobileId, msg.requestId, msg.token, msg.epoch, msg.id, msg.windowId);
 				const modelAlias = msg.setting === 'model' ? paradisClaudeModelAlias(msg.value) : undefined;
-				if (modelAlias !== undefined) {
+				// 一覧を取った CLI より古い版の会話では、別名が一覧と違うモデルを指すので、正式な id で送る
+				const olderSessionModel = modelAlias !== undefined ? paradisClaudeModelIdForOlderSession(modelAlias, msg.cliVersion, this.getSwitchableClaudeModels()) : undefined;
+				if (modelAlias !== undefined && olderSessionModel === undefined) {
 					// モデルは確認（Switch model?）を出さない `/config model=<別名>` で切り替える（Claude Code 2.1.289 で実測）。
 					// 確認が出ないので Enter を送るガードは使わない。結果は transcript の出力から会話の知らせの行になる
 					const outcome = await paradisSendAgentMessageToTui(paradisClaudeConfigModelCommand(modelAlias), (text, execute, bracketedPasteMode) => instance.sendText(text, execute ?? false, bracketedPasteMode), validate);
@@ -1864,7 +1867,7 @@ export class ParadisMobileWorkspaceProvider extends Disposable {
 					// 別名でないモデル（`claude-mythos-5-1` など版付きの id。`/config` は別名しか受け付けない）は、PC が CLI から
 					// 取ったモデルの一覧に載っているものだけを `/model <id>` で送り、確認（Switch model?）に Enter を送るガードで切り替える。
 					// 照合は新しいスペースの候補（系統ごとに最新の版だけ）ではなく、絞る前の CLI の一覧も見る
-					const listed = paradisFindListedClaudeModel(msg.value, this.getSwitchableClaudeModels());
+					const listed = olderSessionModel ?? paradisFindListedClaudeModel(msg.value, this.getSwitchableClaudeModels());
 					if (listed === undefined) {
 						result('rejected', PARADIS_SLASH_COMMAND_REJECTED_CODE, paradisClaudeModelNotListedMessage(msg.value));
 						return;
