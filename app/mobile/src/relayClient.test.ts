@@ -308,14 +308,14 @@ describe('RelayClient diagnostics', () => {
 		await timers.runNext(); // 再接続バックオフ
 	}
 
-	function startClient(timers: StepTimers, pairs: FakeSocketPair[]): RelayClient {
+	function startClient(timers: StepTimers, pairs: FakeSocketPair[], now?: () => number): RelayClient {
 		const mobile = generateIdentity();
 		const pc = generateIdentity();
 		return new RelayClient(mobile, credsFor(pc.publicKey), () => {
 			const pair = new FakeSocketPair();
 			pairs.push(pair);
 			return pair.client;
-		}, {}, timers);
+		}, {}, timers, undefined, now);
 	}
 
 	it('reports a stuck connection once, not once per timeout and once per close', async () => {
@@ -383,7 +383,7 @@ describe('RelayClient diagnostics', () => {
 		});
 		const timers = new StepTimers();
 		const pairs: FakeSocketPair[] = [];
-		const client = startClient(timers, pairs);
+		const client = startClient(timers, pairs, () => 1_000);
 
 		client.connect();
 		pairs[0]!.fireError({ type: 'error', message: 'wss://relay.test/device/x?token=secret' });

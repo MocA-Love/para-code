@@ -15,9 +15,8 @@ import { paradisResolveHostPath } from '../../../common/paradisHostPath.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { PARADIS_AGENT_BROWSER_CHANNEL } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { IParadisCodexLaunchHomeService } from '../../codexAccounts/browser/paradisCodexLaunchHomeService.js';
-import { IParadisResumeListRequest, IParadisResumeOpenCodeDatabase, IParadisResumePreview, IParadisResumeSearchResult, IParadisResumeSession, IParadisResumeSessionDetails, IParadisResumeSpace, PARADIS_SESSION_RESUME_CHANNEL } from '../common/paradisSessionResume.js';
+import { IParadisResumeListRequest, IParadisResumeOpenCodeDatabase, IParadisResumePreview, IParadisResumeSearchResult, IParadisResumeSession, IParadisResumeSessionDetails, IParadisResumeSpace, PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE, PARADIS_RESUME_MAX_SESSIONS, PARADIS_SESSION_RESUME_CHANNEL, paradisCompareResumeSessions } from '../common/paradisSessionResume.js';
 
-const MAX_MERGED_SESSIONS = 600;
 
 /** list() に渡す空間。transcript を探すマシンを URI の scheme/authority から決めるため、cwd 文字列ではなく URI を持つ。 */
 export interface IParadisResumeSpaceWithUri {
@@ -59,6 +58,27 @@ export class ParadisSessionResumeClient {
 		@ILogService private readonly logService: ILogService,
 		@IParadisCodexLaunchHomeService private readonly codexLaunchHomeService: IParadisCodexLaunchHomeService,
 	) { }
+
+	/** ほかの client が取った一覧の会話を、同じマシンへ問い合わせられるようにする（自分の {@link list} が済むまで使う）。 */
+	adoptHosts(source: ParadisSessionResumeClient, sessions: readonly IParadisResumeSession[]): void {
+		for (const { catalogId } of sessions) {
+			const channel = source.catalogHost.get(catalogId);
+			if (channel !== undefined) {
+				this.catalogHost.set(catalogId, channel);
+			}
+			if (source.localCatalogIds.has(catalogId)) {
+				this.localCatalogIds.add(catalogId);
+			}
+		}
+	}
+
+	/**
+	 * 最後の {@link list} で、会話が無いと確かめられたら false。答えなかったマシンの会話と、一覧が上限まで届いていて
+	 * 押し出されただけかもしれない会話は true。
+	 */
+	mayStillExist(catalogId: string): boolean {
+		return this.catalogHost.has(catalogId);
+	}
 
 	// `remoteAuthority` という名前で持つのは、そのまま `paradisResolveHostPath` の接続情報として
 	// 渡せるようにするため（接続先の同定とパスの綴りを別々に書き下さない）。
@@ -114,8 +134,11 @@ export class ParadisSessionResumeClient {
 			if (result.status === 'fulfilled') {
 				// このマシン由来の古い記録を消してから、今回の結果で置き換える。失敗したマシンの
 				// 記録には触れない（stale のままでも、"preview/search が丸ごと失効する"よりまし）。
-				for (const [catalogId, existingChannel] of this.catalogHost) {
-					if (existingChannel === channel) {
+				// getChannel は呼ぶたびに別のオブジェクトを返すので、channel どうしは比べない。
+				// 上限まで届いた一覧では、載っていない会話も消えたとは限らないので、前の記録を残す。
+				const cut = reachedLimit(result.value);
+				for (const catalogId of [...this.catalogHost.keys()]) {
+					if (!cut && this.localCatalogIds.has(catalogId) === attempts[index].local) {
 						this.catalogHost.delete(catalogId);
 						this.localCatalogIds.delete(catalogId);
 					}
@@ -142,7 +165,7 @@ export class ParadisSessionResumeClient {
 		if (attempts.length > 0 && rejections.length === attempts.length) {
 			throw rejections[0];
 		}
-		return sessions.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_MERGED_SESSIONS);
+		return sessions.sort(paradisCompareResumeSessions).slice(0, PARADIS_RESUME_MAX_SESSIONS);
 	}
 
 	private async callList(channel: IChannel, spaces: readonly IParadisResumeSpace[], includeArchived: boolean | undefined, openCodeDatabases?: readonly IParadisResumeOpenCodeDatabase[], preferredCodexHome?: string): Promise<readonly IParadisResumeSession[]> {
@@ -226,4 +249,15 @@ export class ParadisSessionResumeClient {
 		}
 		return matches;
 	}
+}
+
+/** 1 台のマシンの一覧が、件数の上限で切られているかもしれないか。 */
+function reachedLimit(sessions: readonly IParadisResumeSession[]): boolean {
+	const claudeBySpace = new Map<string, number>();
+	for (const session of sessions) {
+		if (session.agent === 'claude') {
+			claudeBySpace.set(session.spaceStateKey, (claudeBySpace.get(session.spaceStateKey) ?? 0) + 1);
+		}
+	}
+	return sessions.length >= PARADIS_RESUME_MAX_SESSIONS || [...claudeBySpace.values()].some(count => count >= PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE);
 }

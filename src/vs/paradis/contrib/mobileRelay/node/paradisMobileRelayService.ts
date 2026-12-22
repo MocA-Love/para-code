@@ -1146,6 +1146,8 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 				: Event.signal(Event.filter(configurationService.onDidChangeConfiguration, e => e.affectsConfiguration(PARADIS_REX_ENABLED_SETTING) || e.affectsConfiguration(PARADIS_REX_DEVICES_SETTING) || e.affectsConfiguration(PARADIS_REX_FIT_SETTING))),
 			clientVersion: 'para-code',
 			warn: (message, error) => this.logService.warn(message, error),
+			info: message => this.logService.info(message),
+			isBackgrounded: mobileId => this.sessions.get(mobileId)?.backgrounded === true,
 			isPaired: mobileId => this.state.mobiles.some(mobile => mobile.mobileId === mobileId),
 			writeDevices: async devices => {
 				await configurationService?.updateValue(PARADIS_REX_DEVICES_SETTING, devices, ConfigurationTarget.USER);
@@ -2531,7 +2533,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			// 裏にいる間は画面が見えないので、ブラウザミラーのキャプチャはすぐ止める
 			// （アプリは前面に戻ったら張り直す）。
 			this.browserMirror.stopSession(mobileId);
-			// 見ていない間は Rex のペインをスマホの大きさのままにしない（アプリは前面に戻ったら頼み直す）
+			// 見ていない間は Rex のペインをスマホの大きさのままにしない（前面に戻ったら合わせ直す）
 			this.rexBridge?.releaseFitsOf(mobileId);
 			if (keep === 'voice') {
 				// 音声通知のために裏でもソケットを保つアプリ（notify.visibility-voice.v1）。プッシュには切り替えるが、
@@ -2560,6 +2562,8 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			return;
 		}
 		this.backgroundSessions.end(mobileId);
+		// 裏にいる間に手放した・Mac に譲った Rex のペインを、見直した端末の大きさに合わせる
+		this.rexBridge?.resumeFitsOf(mobileId);
 		if (wasBackgrounded && session.hasCurrentProtocol) {
 			this.flushMissedNotify(mobileId, session);
 		}

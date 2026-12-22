@@ -10,7 +10,10 @@ import assert from 'assert';
 import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
 import { Emitter, Event as BaseEvent } from '../../../../../base/common/event.js';
+import { isMacintosh } from '../../../../../base/common/platform.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { mainWindow } from '../../../../../base/browser/window.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -24,14 +27,19 @@ import { TerminalLocation } from '../../../../../platform/terminal/common/termin
 import { ITerminalEditorService, ITerminalInstance, ITerminalService } from '../../../../../workbench/contrib/terminal/browser/terminal.js';
 import { IRemoteAgentService } from '../../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IEditorGroupsService } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
+import { IParadisDialogService } from '../../../confirmDialog/browser/paradisDialogService.js';
 import { IParadisPaneTokenService } from '../../../agentBrowser/browser/paradisPaneTokenService.js';
 import { paradisResumeAgentInWorkspace } from '../../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisSessionResumeDialogOptions, ParadisSessionResumeDialog, paradisOpenSessionResumeDialog } from '../../electron-browser/paradisSessionResumeDialog.js';
+import { ParadisSessionResumeMultiSelect } from '../../electron-browser/paradisSessionResumeMultiSelect.js';
+import { ParadisSessionResumeOpenSessions } from '../../electron-browser/paradisSessionResumeOpenSessions.js';
 import { ParadisSessionResumeRowMenu } from '../../electron-browser/paradisSessionResumeRowMenu.js';
 import { ParadisSessionIndexController } from '../../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisSessionIndexSearchResult } from '../../../agentActivity/common/paradisSessionIndex.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
-import { IParadisResumeListRequestWithUri } from '../../electron-browser/paradisSessionResumeClient.js';
+import { IParadisResumeListRequestWithUri, ParadisSessionResumeClient } from '../../electron-browser/paradisSessionResumeClient.js';
+import { paradisForgetResumeList, paradisRememberResumeList } from '../../electron-browser/paradisSessionResumeLastList.js';
 import { IParadisResumePreview, IParadisResumeSearchResult, IParadisResumeSession } from '../../common/paradisSessionResume.js';
 import { paradisSessionResumeEditorActionOptions, paradisResumeSessionFromEditor } from '../../electron-browser/paradisSessionResumeOrchestration.js';
 
@@ -40,6 +48,10 @@ const AUTOMATIC_REFRESH_WAIT_MS = 800;
 
 suite('ParadisSessionResumeDialog', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	// 最後に取れた一覧は窓の中で使い回すので、テストの間で持ち越さない
+	setup(() => paradisForgetResumeList());
+	teardown(() => paradisForgetResumeList());
 
 	const target = {
 		rootUri: URI.file('/repo-worktrees/feature'),
@@ -517,6 +529,7 @@ suite('ParadisSessionResumeDialog', () => {
 	test('preserves selection, query, and filter across an invalidation refresh', async () => {
 		const client = new TestResumeClient();
 		client.listResult = async () => [testSession('one', 'First session'), testSession('two', 'Second session', 'codex')];
+		client.searchResult = async () => [{ catalogId: 'catalog-two', matchCount: 1, snippet: '', source: 'metadata' }];
 		const fixture = createRefreshFixture(client);
 		try {
 			await fixture.load();
@@ -628,6 +641,136 @@ suite('ParadisSessionResumeDialog', () => {
 		}
 	});
 
+	/** 前に取れた一覧がある状態で、`list` がまだ答えないうちに開く。 */
+	function openWithLastList(last: readonly IParadisResumeSession[]) {
+		const client = new TestResumeClient();
+		const list = new DeferredPromise<readonly IParadisResumeSession[]>();
+		client.listResult = () => list.p;
+		const stubs = createDialogStubs(client);
+		stubs.workspace.activeStateKey = 'workspace';
+		stubs.workspace.repositories = [{ id: 'workspace', name: 'Workspace', uri: URI.file('/workspace') }, { id: 'other', name: 'Other', uri: URI.file('/other') }];
+		paradisRememberResumeList(client as unknown as ParadisSessionResumeClient, last);
+		document.body.appendChild(stubs.root);
+		const dialog = stubs.createDialog();
+		const titles = () => [...stubs.root.querySelectorAll('.paradis-session-resume-row .row-title')].map(row => row.textContent);
+		const settle = async () => {
+			await timeout(1);
+			await flushMicrotasks();
+		};
+		return {
+			...stubs, client, list, dialog, titles, settle,
+			selectedTitle: () => stubs.root.querySelector('.paradis-session-resume-row.selected .row-title')?.textContent,
+			dispose: () => { stubs.root.remove(); stubs.dispose(); },
+		};
+	}
+
+	test('shows the last list at once with the spaces of now, then swaps in the new list without moving the selection', async () => {
+		const fixture = openWithLastList([
+			// 取った後に「Other」から「Workspace」へ切り替え、「gone」のスペースは無くなった
+			{ ...testSession('one', 'First session'), currentSpace: false },
+			{ ...testSession('two', 'Second session'), spaceStateKey: 'other', spaceName: 'Old name', currentSpace: true },
+			{ ...testSession('three', 'Third session'), spaceStateKey: 'gone' },
+		]);
+		try {
+			const groups = () => [...fixture.root.querySelectorAll('.paradis-session-resume-group > summary')].map(summary => summary.getAttribute('aria-label'));
+			const opened = { titles: fixture.titles(), groups: groups(), refreshing: fixture.root.querySelector('.paradis-session-resume-refresh')?.classList.contains('loading') };
+			fixture.root.querySelectorAll<HTMLElement>('.paradis-session-resume-row')[1].click();
+			await fixture.list.complete([
+				{ ...testSession('new', 'New session'), updatedAt: 9 },
+				testSession('one', 'First session'),
+				{ ...testSession('two', 'Second session'), spaceStateKey: 'other', spaceName: 'Other', currentSpace: false },
+			]);
+			await fixture.settle();
+			assert.deepStrictEqual({ opened, titles: fixture.titles(), selected: fixture.selectedTitle(), requests: fixture.client.listRequests.length }, {
+				opened: { titles: ['First session', 'Second session'], groups: ['現在のスペース（1 件）', '他のスペース: Other（1 件）'], refreshing: true },
+				titles: ['New session', 'First session', 'Second session'],
+				selected: 'Second session',
+				requests: 1,
+			});
+		} finally {
+			fixture.dispose();
+		}
+	});
+
+	test('leaves the rows and the conversation alone when the refreshed list is the same, and keeps the scroll position when it is not', async () => {
+		const sessions = Array.from({ length: 60 }, (_, index) => ({ ...testSession(`s${index}`, `Session ${index}`), updatedAt: 1_000 - index }));
+		const fixture = openWithLastList(sessions);
+		try {
+			await fixture.settle();
+			const list = fixture.root.querySelector<HTMLElement>('.paradis-session-resume-list')!;
+			list.style.cssText = 'height: 200px; flex: none; overflow: auto; position: relative;';
+			const row = () => fixture.root.querySelector<HTMLElement>('.paradis-session-resume-row[data-catalog-id="catalog-s30"]')!;
+			list.scrollTop = row().offsetTop;
+			const before = { row: row(), message: fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild };
+			await fixture.list.complete(sessions.map(session => ({ ...session })));
+			await fixture.settle();
+			const same = row() === before.row && fixture.root.querySelector('.paradis-session-resume-transcript')!.firstElementChild === before.message;
+			// 上に 3 件増えても、見ている行は同じ場所にある
+			fixture.client.listResult = async () => [...Array.from({ length: 3 }, (_, index) => ({ ...testSession(`n${index}`, `New ${index}`), updatedAt: 2_000 - index })), ...sessions];
+			// 見えていない行は後から配置されるので、描き終わった後の位置と比べる
+			await new Promise<void>(resolve => mainWindow.requestAnimationFrame(() => mainWindow.requestAnimationFrame(() => resolve())));
+			const top = Math.round(row().getBoundingClientRect().top);
+			fixture.root.querySelector<HTMLButtonElement>('.paradis-session-resume-refresh')!.click();
+			await fixture.settle();
+			assert.deepStrictEqual({ same, scrolled: list.scrollTop > 0, rows: fixture.titles().length, redrawn: row() !== before.row, top: Math.round(row().getBoundingClientRect().top) }, { same: true, scrolled: true, rows: 63, redrawn: true, top });
+		} finally {
+			fixture.dispose();
+		}
+	});
+
+	test('checks that a session of the last list still exists before resuming it, and resumes it as it is now', async () => {
+		const run = async (list: () => Promise<readonly IParadisResumeSession[]>, unanswered = false) => {
+			paradisForgetResumeList();
+			const fixture = openWithLastList([{ ...testSession('one', 'First session', 'codex'), codexHome: '/old-home' }]);
+			fixture.client.unanswered = unanswered;
+			try {
+				await fixture.settle();
+				fixture.root.querySelector<HTMLButtonElement>('.paradis-session-resume-actions button.primary')!.click();
+				await fixture.settle();
+				const early = fixture.resumed.length;
+				await fixture.list.settleWith(list());
+				await fixture.settle();
+				return { early, resumed: fixture.resumed.map(request => [request.sessionId, request.codexHome]), errors: fixture.notifications.errors };
+			} finally {
+				fixture.dispose();
+			}
+		};
+		assert.deepStrictEqual({
+			changed: await run(async () => [{ ...testSession('one', 'First session', 'codex'), codexHome: '/new-home' }]),
+			gone: await run(async () => [testSession('two', 'Second session')]),
+			// 会話のあるマシンだけが答えなかった
+			unanswered: await run(async () => [testSession('two', 'Second session')], true),
+			// 取り直せなかったら、持っている会話で続ける（一覧の失敗だけを知らせる）
+			failed: await run(async () => { throw new Error('list failed'); }),
+		}, {
+			changed: { early: 0, resumed: [['one', '/new-home']], errors: 0 },
+			gone: { early: 0, resumed: [], errors: 1 },
+			unanswered: { early: 0, resumed: [['one', '/old-home']], errors: 0 },
+			failed: { early: 0, resumed: [['one', '/old-home']], errors: 1 },
+		});
+	});
+
+	test('does not complain about a conversation of the last list that cannot be read, and reads it again after the refresh', async () => {
+		const fixture = openWithLastList([testSession('one', 'First session')]);
+		let reads = 0;
+		fixture.client.previewResult = async () => {
+			if (++reads === 1) {
+				throw new Error('Session is no longer available.');
+			}
+			return { messages: [{ role: 'user', text: 'Read again' }], truncated: false };
+		};
+		try {
+			fixture.root.querySelector<HTMLElement>('.paradis-session-resume-row')!.click();
+			await fixture.settle();
+			const errorsBefore = fixture.notifications.errors;
+			await fixture.list.complete([testSession('one', 'First session')]);
+			await fixture.settle();
+			assert.deepStrictEqual({ errorsBefore, errors: fixture.notifications.errors, shown: fixture.root.querySelector('.message-text')?.textContent }, { errorsBefore: 0, errors: 0, shown: 'Read again' });
+		} finally {
+			fixture.dispose();
+		}
+	});
+
 	test('maps each dialog button to its resume mode and permission behavior', () => {
 		assert.deepStrictEqual([
 			paradisSessionResumeEditorActionOptions('background'),
@@ -697,12 +840,333 @@ suite('ParadisSessionResumeDialog', () => {
 	});
 });
 
+suite('ParadisSessionResumeDialog multiple resume', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	setup(() => paradisForgetResumeList());
+	teardown(() => paradisForgetResumeList());
+
+	/** 今のスペース `here` に 3 件、別のスペース `there` に 2 件・`far` に 1 件。 */
+	async function open(change?: (session: IParadisResumeSession) => IParadisResumeSession, extra = 0) {
+		const client = new TestResumeClient();
+		const at = (id: string, space: string, updatedAt: number, agent?: 'codex' | 'opencode') => ({ ...testSession(id, `Title ${id}`, agent), spaceStateKey: space, spaceName: space, currentSpace: space === 'here', updatedAt });
+		let sessions: readonly IParadisResumeSession[] = [at('a', 'here', 9), at('b', 'here', 8, 'codex'), at('c', 'here', 7), at('d', 'there', 6), at('e', 'there', 5), at('f', 'far', 4, 'opencode'), ...Array.from({ length: extra }, (_, index) => at(`x${index}`, 'here', 3))].map(session => change?.(session) ?? session);
+		client.listResult = async () => sessions;
+		const stubs = createDialogStubs(client);
+		stubs.workspace.activeStateKey = 'here';
+		stubs.workspace.repositories = ['here', 'there', 'far'].map(id => ({ id, name: id, uri: URI.file(`/${id}`) }));
+		document.body.appendChild(stubs.root);
+		const dialog = stubs.createDialog();
+		const settle = async () => { await timeout(2); await flushMicrotasks(); };
+		await settle();
+		const query = (selector: string) => stubs.root.querySelector<HTMLElement>(selector);
+		const row = (id: string) => query(`.paradis-session-resume-row[data-catalog-id="catalog-${id}"]`)!;
+		const buttons = () => [...stubs.root.querySelectorAll<HTMLElement>('.paradis-session-resume-actions')].filter(bar => !bar.hidden).flatMap(bar => [...bar.querySelectorAll<HTMLButtonElement>('button')].filter(button => !button.hidden).map(button => button.textContent));
+		return {
+			...stubs, client, dialog, settle, query, row, buttons,
+			setSessions: (next: (current: readonly IParadisResumeSession[]) => readonly IParadisResumeSession[]) => { sessions = next(sessions); },
+			check: (...ids: string[]) => { for (const id of ids) { row(id).querySelector<HTMLElement>('.row-pick')!.click(); } },
+			picked: () => [...stubs.root.querySelectorAll<HTMLElement>('.paradis-session-resume-row[aria-checked="true"]')].map(element => element.dataset.catalogId!.slice('catalog-'.length)),
+			press: (kind: 'primary' | 'secondary' | 'danger') => query(`.paradis-session-resume-actions.batch button.${kind}`)!.click(),
+			key: (id: string, init: KeyboardEventInit & { keyCode: number }) => row(id).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })),
+			isOpen: () => query('.paradis-session-resume-backdrop') !== null,
+			close: () => { stubs.root.remove(); stubs.dispose(); },
+		};
+	}
+
+	test('leaves the single resume as it is until something is picked', async () => {
+		const fixture = await open();
+		try {
+			const before = fixture.buttons();
+			fixture.check('a', 'c');
+			const picking = fixture.buttons();
+			fixture.check('a', 'c');
+			assert.deepStrictEqual({ before, picking, after: fixture.buttons(), selectedRow: fixture.query('.paradis-session-resume-row.selected')?.dataset.catalogId }, {
+				before: ['権限確認なしで再開', 'ターミナルで再開'],
+				picking: ['権限確認なしで 2 件を再開', '2 件を再開'],
+				after: ['権限確認なしで再開', 'ターミナルで再開'],
+				selectedRow: 'catalog-a',
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('picks with modifier clicks and with the keyboard', async () => {
+		const fixture = await open();
+		const modifier = isMacintosh ? { metaKey: true } : { ctrlKey: true };
+		const click = (id: string, init: MouseEventInit = {}) => { fixture.row(id).dispatchEvent(new MouseEvent('click', { bubbles: true, ...init })); };
+		try {
+			click('c', modifier);
+			const withoutTheAutomaticRow = fixture.picked();
+			pressEscape(fixture.row('c'));
+			click('a');
+			click('c', modifier);
+			const withTheClickedRow = fixture.picked();
+			pressEscape(fixture.row('c'));
+			click('a');
+			click('c', { shiftKey: true });
+			const range = fixture.picked();
+			pressEscape(fixture.row('c'));
+			fixture.key('c', { keyCode: 32 });
+			fixture.key('c', { keyCode: 38, shiftKey: true });
+			const keyboard = fixture.picked();
+			fixture.key('b', { keyCode: 65, ...modifier });
+			// 閉じたグループ（他のスペース）の会話は選ばない
+			const all = fixture.picked();
+			pressEscape(fixture.row('b'));
+			const cleared = [fixture.picked().length, fixture.isOpen()];
+			pressEscape(fixture.row('b'));
+			assert.deepStrictEqual({ withoutTheAutomaticRow, withTheClickedRow, range, keyboard, all, cleared, open: fixture.isOpen() }, {
+				withoutTheAutomaticRow: ['c'], withTheClickedRow: ['a', 'c'], range: ['a', 'b', 'c'], keyboard: ['b', 'c'], all: ['a', 'b', 'c'], cleared: [0, true], open: false,
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('resumes sessions of several spaces in the background without switching, then focuses the first one of this space', async () => {
+		const fixture = await open();
+		try {
+			fixture.check('f', 'd', 'c', 'b');
+			fixture.press('primary');
+			await fixture.settle();
+			assert.deepStrictEqual({ resumed: fixture.resumed.map(request => [request.sessionId, request.stateKey, request.preserveFocus, request.dangerouslyBypassPermissions]), moves: fixture.moves, messages: fixture.notifications.messages, confirms: fixture.confirms.messages, open: fixture.isOpen() }, {
+				resumed: [['b', 'here', true, false], ['c', 'here', true, false], ['d', 'there', true, false], ['f', 'far', true, false]],
+				moves: ['focus:b'],
+				messages: ['ほかのスペースで 2 件を再開しました（there 1、far 1）。'],
+				confirms: [],
+				open: false,
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('moves once, after everything is open, when all the sessions are in one other space', async () => {
+		const run = async (kind: 'primary' | 'secondary') => {
+			const fixture = await open();
+			try {
+				fixture.check('d', 'e');
+				const buttons = fixture.buttons();
+				fixture.press(kind);
+				await fixture.settle();
+				return { buttons, resumed: fixture.resumed.length, moves: fixture.moves, messages: fixture.notifications.messages };
+			} finally { fixture.close(); }
+		};
+		const buttons = ['権限確認なしで再開', '移動せずに再開', '移動して 2 件を再開'];
+		assert.deepStrictEqual({ move: await run('primary'), stay: await run('secondary') }, {
+			move: { buttons, resumed: 2, moves: ['switch:there', 'focus:d'], messages: [] },
+			stay: { buttons, resumed: 2, moves: [], messages: ['ほかのスペースで 2 件を再開しました（there 2）。'] },
+		});
+	});
+
+	test('asks once with the count before resuming without permission checks, and never adds the flag to an agent that has none', async () => {
+		const run = async (answer: boolean) => {
+			const fixture = await open();
+			try {
+				fixture.confirms.answer = answer;
+				fixture.check('a', 'b', 'f');
+				fixture.press('danger');
+				await fixture.settle();
+				return { resumed: fixture.resumed.map(request => [request.sessionId, request.dangerouslyBypassPermissions]), confirms: fixture.confirms.messages, picked: fixture.picked() };
+			} finally { fixture.close(); }
+		};
+		assert.deepStrictEqual({ yes: await run(true), no: await run(false) }, {
+			yes: { resumed: [['a', true], ['b', true], ['f', false]], confirms: ['権限の確認なしで 3 件を再開しますか？'], picked: [] },
+			no: { resumed: [], confirms: ['権限の確認なしで 3 件を再開しますか？'], picked: ['a', 'b', 'f'] },
+		});
+	});
+
+	test('asks once from 11 sessions on, and starts nothing when it is cancelled', async () => {
+		const run = async (count: number, answer: boolean) => {
+			const fixture = await open(undefined, 8);
+			try {
+				fixture.confirms.answer = answer;
+				fixture.check('a', 'b', 'c', ...Array.from({ length: count - 3 }, (_, index) => `x${index}`));
+				fixture.press('primary');
+				await fixture.settle();
+				return [fixture.confirms.messages, fixture.resumed.length];
+			} finally { fixture.close(); }
+		};
+		assert.deepStrictEqual([await run(10, true), await run(11, true), await run(11, false)], [
+			[[], 10], [['11 件の会話を再開しますか？'], 11], [['11 件の会話を再開しますか？'], 0],
+		]);
+	});
+
+	test('leaves out the sessions that are already open, also when they open while the others are being launched', async () => {
+		const fixture = await open();
+		const modifier = isMacintosh ? { metaKey: true } : { ctrlKey: true };
+		const click = (id: string, init: MouseEventInit) => fixture.row(id).dispatchEvent(new MouseEvent('click', { bubbles: true, ...init }));
+		try {
+			fixture.check('b');
+			fixture.openIds.add('b');
+			fixture.fireOpenChange();
+			const openedAfterPicking = fixture.picked();
+			fixture.check('b');
+			click('b', modifier);
+			const direct = fixture.picked();
+			click('a', {});
+			click('c', { shiftKey: true });
+			const range = fixture.picked();
+			fixture.key('c', { keyCode: 65, ...modifier });
+			const all = fixture.picked();
+			const label = ['a', 'b'].map(id => fixture.row(id).querySelector('.batch-open')?.textContent);
+			fixture.launch.before = async id => { if (id === 'a') { fixture.openIds.add('c'); } };
+			fixture.press('primary');
+			await fixture.settle();
+			assert.deepStrictEqual({ openedAfterPicking, direct, range, all, label, resumed: fixture.resumed.map(request => request.sessionId), messages: fixture.notifications.messages, open: fixture.isOpen() }, {
+				openedAfterPicking: [], direct: [], range: ['a', 'c'], all: ['a', 'c'], label: ['', '開いています'], resumed: ['a'], messages: ['もう開いていたので起動しなかった 1 件: Title c'], open: false,
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('still resumes a session that is already open one at a time', async () => {
+		const fixture = await open();
+		try {
+			fixture.openIds.add('a');
+			fixture.fireOpenChange();
+			fixture.key('a', { keyCode: 13 });
+			await fixture.settle();
+			assert.deepStrictEqual(fixture.resumed.map(request => request.sessionId), ['a']);
+		} finally { fixture.close(); }
+	});
+
+	test('resumes a picked archived session after the archived ones are hidden, and drops it when it is really gone', async () => {
+		const run = async (gone: boolean) => {
+			const fixture = await open(session => session.id === 'b' ? { ...session, archived: true } : session);
+			const archivedInput = fixture.query('.paradis-session-resume-check input, .paradis-session-resume-check [role=checkbox]')!;
+			try {
+				let present = true;
+				const list = fixture.client.listResult;
+				fixture.client.listResult = async () => (await list()).filter(session => session.id !== 'b' || (present && archivedInput.getAttribute('aria-checked') === 'true'));
+				archivedInput.click();
+				await fixture.settle();
+				fixture.check('b', 'c');
+				if (gone) {
+					present = false;
+					fixture.fire('scope');
+					await timeout(AUTOMATIC_REFRESH_WAIT_MS);
+				} else {
+					archivedInput.click();
+				}
+				await fixture.settle();
+				const strip = fixture.query('.picked-count')?.textContent;
+				fixture.press('primary');
+				await fixture.settle();
+				return { strip, resumed: fixture.resumed.map(request => request.sessionId).sort(), errors: fixture.notifications.errors };
+			} finally { fixture.close(); }
+		};
+		assert.deepStrictEqual({ hidden: await run(false), gone: await run(true) }, {
+			hidden: { strip: '2 件を選択', resumed: ['b', 'c'], errors: 0 },
+			gone: { strip: '1 件を選択', resumed: ['c'], errors: 0 },
+		});
+	});
+
+	test('goes on after a failure and keeps only the failed session picked with its reason', async () => {
+		const fixture = await open();
+		try {
+			fixture.launch.before = async id => { if (id === 'b') { throw new Error('no shell'); } };
+			fixture.check('a', 'b', 'c');
+			fixture.press('primary');
+			await fixture.settle();
+			const failed = { resumed: fixture.resumed.map(request => request.sessionId), picked: fixture.picked(), reason: fixture.row('b').querySelector('.batch-error')?.textContent, outcome: fixture.query('.batch-outcome')?.textContent, notifications: fixture.notifications.messages, moves: [...fixture.moves] };
+			fixture.launch.before = async () => { };
+			fixture.press('primary');
+			await fixture.settle();
+			assert.deepStrictEqual({ failed, retried: fixture.resumed.map(request => request.sessionId), open: fixture.isOpen() }, {
+				failed: { resumed: ['a', 'c'], picked: ['b'], reason: 'no shell', outcome: '3 件中 2 件を再開しました。 「Title b」は再開できませんでした（no shell）。', notifications: [], moves: [] },
+				retried: ['a', 'c', 'b'],
+				open: false,
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('stops after the session being launched, from the button and by closing the dialog', async () => {
+		const run = async (stop: (fixture: Awaited<ReturnType<typeof open>>) => void) => {
+			const fixture = await open();
+			const gate = new DeferredPromise<void>();
+			try {
+				fixture.launch.before = () => gate.p;
+				fixture.check('a', 'b', 'c');
+				fixture.press('primary');
+				await fixture.settle();
+				const progress = fixture.query('.batch-progress')?.textContent;
+				// 起動している間に押しても、2 度は始めない
+				fixture.key('a', { keyCode: 13 });
+				stop(fixture);
+				await gate.complete();
+				await fixture.settle();
+				return { progress, resumed: fixture.resumed.map(request => request.sessionId), picked: fixture.picked(), notifications: fixture.notifications.messages, moves: fixture.moves };
+			} finally { fixture.close(); }
+		};
+		const progress = '1 / 3 件目を起動しています…';
+		assert.deepStrictEqual({ button: await run(fixture => fixture.press('secondary')), closed: await run(fixture => fixture.dialog.close()) }, {
+			button: { progress, resumed: ['a'], picked: ['b', 'c'], notifications: [], moves: [] },
+			closed: { progress, resumed: ['a'], picked: [], notifications: ['3 件中 1 件を再開しました。 残りの 2 件は止めました。'], moves: [] },
+		});
+	});
+
+	test('does not start the picked sessions while a single resume is still going on', async () => {
+		const fixture = await open();
+		const gate = new DeferredPromise<void>();
+		try {
+			fixture.launch.before = () => gate.p;
+			fixture.query('.paradis-session-resume-actions:not(.batch) button.primary')!.click();
+			await fixture.settle();
+			fixture.check('a', 'b');
+			fixture.press('primary');
+			await fixture.settle();
+			const during = fixture.query('.batch-progress')?.textContent;
+			await gate.complete();
+			await fixture.settle();
+			assert.deepStrictEqual({ during, resumed: fixture.resumed.map(request => request.sessionId) }, { during: undefined, resumed: ['a'] });
+		} finally { fixture.close(); }
+	});
+
+	test('keeps the picked sessions across a filter and a refresh, and tells how many are out of sight', async () => {
+		const fixture = await open();
+		try {
+			fixture.check('a', 'b', 'd');
+			fixture.query('button[data-agent-filter="codex"]')!.click();
+			const filtered = { picked: fixture.picked(), strip: fixture.query('.picked-count')?.textContent + '/' + fixture.query('.picked-breakdown')?.textContent };
+			// d は消え、a は題が変わった
+			fixture.setSessions(current => current.filter(session => session.id !== 'd').map(session => session.id === 'a' ? { ...session, title: 'Renamed' } : session));
+			fixture.fire('scope');
+			await timeout(AUTOMATIC_REFRESH_WAIT_MS);
+			await fixture.settle();
+			fixture.query('button[data-agent-filter="all"]')!.click();
+			assert.deepStrictEqual({ filtered, refreshed: fixture.picked(), buttons: fixture.buttons() }, {
+				filtered: { picked: ['b'], strip: '3 件を選択/うち 2 件は絞り込みで隠れています' },
+				refreshed: ['a', 'b'],
+				buttons: ['権限確認なしで 2 件を再開', '2 件を再開'],
+			});
+		} finally { fixture.close(); }
+	});
+
+	test('asks once which Codex account to use for all the sessions of another account', async () => {
+		const fixture = await open(session => ({ ...session, agent: 'codex', codexHome: `/home-${session.id}`, otherCodexAccount: session.id !== 'c' }));
+		try {
+			fixture.check('a', 'b', 'c');
+			fixture.press('primary');
+			await fixture.settle();
+			assert.deepStrictEqual({ confirms: fixture.confirms.messages, homes: fixture.resumed.map(request => request.codexHome) }, {
+				confirms: ['選んだ会話のうち 2 件は、選んでいる Codex のアカウントの履歴にありません'],
+				homes: ['/home-a', '/home-b', '/home-c'],
+			});
+		} finally { fixture.close(); }
+	});
+});
+
 class TestResumeClient {
 	readonly listRequests: IParadisResumeListRequestWithUri[] = [];
 	listResult: () => Promise<readonly IParadisResumeSession[]> = async () => [];
 	previewResult: () => Promise<IParadisResumePreview> = async () => ({ messages: [], truncated: false });
 	searchResult: () => Promise<readonly IParadisResumeSearchResult[]> = async () => [];
 	readonly searchRequests: (readonly string[])[] = [];
+
+	/** 一覧で答えなかったマシンの会話。 */
+	unanswered = false;
+
+	adoptHosts(): void { }
+
+	mayStillExist(): boolean {
+		return this.unanswered;
+	}
 
 	async list(request: IParadisResumeListRequestWithUri): Promise<readonly IParadisResumeSession[]> {
 		this.listRequests.push(request);
@@ -726,6 +1190,19 @@ interface IDialogStubs {
 	readonly root: HTMLElement;
 	readonly notifications: TestNotifications;
 	readonly instantiationService: IInstantiationService;
+	/** 登録してあるスペース。テストから書き換える。 */
+	readonly workspace: { activeStateKey: string | undefined; repositories: { id: string; name: string; uri: URI }[] };
+	/** 再開を頼まれた会話（`paradisResumeAgentInWorkspace` への要求）。 */
+	readonly resumed: { readonly sessionId: string; readonly codexHome?: string; readonly stateKey: string; readonly preserveFocus?: boolean; readonly dangerouslyBypassPermissions?: boolean }[];
+	/** 確認ダイアログの答えと、出した文。 */
+	readonly confirms: { answer: boolean; readonly messages: string[] };
+	/** ターミナルの起動を差し替える（失敗・待ち）。 */
+	readonly launch: { before: (sessionId: string) => Promise<void> };
+	/** スペースの切り替えと、前に出したターミナル。 */
+	readonly moves: string[];
+	/** もう開いている会話の ID と、変わったことの知らせ。 */
+	readonly openIds: Set<string>;
+	fireOpenChange(): void;
 	/** `paradisOpenSessionResumeDialog` 経由も含め、実際に作られたダイアログ。 */
 	readonly dialogs: ParadisSessionResumeDialog[];
 	createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog;
@@ -740,6 +1217,14 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 	const notifications = new TestNotifications();
 	const root = document.createElement('div');
 	const dialogs: ParadisSessionResumeDialog[] = [];
+	const resumed: { sessionId: string; codexHome?: string; stateKey: string }[] = [];
+	const confirms: IDialogStubs['confirms'] = { answer: true, messages: [] };
+	const launch: IDialogStubs['launch'] = { before: async () => { } };
+	const moves: string[] = [];
+	const openChanged = new Emitter<void>();
+	const openIds = new Set<string>();
+	const openSessions = { onDidChange: openChanged.event, refresh: () => { }, isOpen: (session: { id: string }) => openIds.has(session.id), dispose: () => openChanged.dispose() };
+	const workspace: IDialogStubs['workspace'] = { activeStateKey: undefined, repositories: [] };
 	const markdownRendererService: IMarkdownRendererService = {
 		_serviceBrand: undefined,
 		render(markdown) {
@@ -765,8 +1250,37 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 		createInstance: (ctor: unknown, options?: IParadisSessionResumeDialogOptions) => ctor === ParadisSessionResumeDialog ? createDialog(options)
 			: ctor === ParadisSessionIndexController ? indexController
 				: ctor === ParadisSessionResumeRowMenu ? rowMenu
-					: client,
+					: ctor === ParadisSessionResumeOpenSessions ? openSessions
+						: ctor === ParadisSessionResumeMultiSelect ? createMultiSelect(options as unknown as ConstructorParameters<typeof ParadisSessionResumeMultiSelect>[0])
+							: client,
+		invokeFunction: async (_run: unknown, request: { sessionId: string; codexHome?: string; stateKey: string }) => {
+			await launch.before(request.sessionId);
+			resumed.push(request);
+			return { instanceId: resumed.length };
+		},
 	} as unknown as IInstantiationService;
+
+	function createMultiSelect(host: ConstructorParameters<typeof ParadisSessionResumeMultiSelect>[0]): ParadisSessionResumeMultiSelect {
+		return new ParadisSessionResumeMultiSelect(
+			host,
+			instantiationService,
+			{
+				get activeStateKey() { return workspace.activeStateKey; },
+				pendingSwitchTargetKey: undefined,
+				switchToStateKey: async (stateKey: string) => { moves.push(`switch:${stateKey}`); workspace.activeStateKey = stateKey; },
+			} as unknown as IParadisWorkspaceSwitchService,
+			upcastPartial<IEditorGroupsService>({ groups: [] }),
+			{
+				getInstanceFromId: (instanceId: number) => ({ instanceId, isDisposed: false }),
+				focusInstance: async (instance: ITerminalInstance) => { moves.push(`focus:${resumed[instance.instanceId - 1].sessionId}`); },
+			} as unknown as ITerminalService,
+			{
+				prompt: async (prompt: { message: string }) => { confirms.messages.push(prompt.message); return { result: confirms.answer ? 'previous' : undefined }; },
+			} as unknown as IDialogService,
+			upcastPartial<IParadisDialogService>({ confirm: async confirmation => { confirms.messages.push(confirmation.message); return { confirmed: confirms.answer }; } }),
+			notifications as unknown as INotificationService,
+		);
+	}
 
 	function createDialog(options?: IParadisSessionResumeDialogOptions): ParadisSessionResumeDialog {
 		const dialog = new ParadisSessionResumeDialog(
@@ -774,8 +1288,8 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 			{ activeContainer: root } as unknown as ILayoutService,
 			instantiationService,
 			{
-				activeStateKey: undefined,
-				repositories: [],
+				get activeStateKey() { return workspace.activeStateKey; },
+				get repositories() { return workspace.repositories; },
 				onDidSwitchScope: scopeEmitter.event,
 				onDidChangeRepositories: repositoryEmitter.event,
 			} as unknown as IParadisWorkspaceSwitchService,
@@ -800,6 +1314,13 @@ function createDialogStubs(client: TestResumeClient, indexSearch?: (query: strin
 		root,
 		notifications,
 		instantiationService,
+		workspace,
+		resumed,
+		confirms,
+		launch,
+		moves,
+		openIds,
+		fireOpenChange: () => openChanged.fire(),
 		dialogs,
 		createDialog,
 		fire(event: WorkspaceEvent): void {
@@ -855,9 +1376,15 @@ function testSession(id: string, title: string, agent: 'claude' | 'codex' | 'ope
 
 class TestNotifications {
 	errors = 0;
+	readonly messages: string[] = [];
 
-	error(): void {
+	error(message?: unknown): void {
 		this.errors++;
+		this.messages.push(String(message));
+	}
+
+	info(message: string): void {
+		this.messages.push(message);
 	}
 }
 

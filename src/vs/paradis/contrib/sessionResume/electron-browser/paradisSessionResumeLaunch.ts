@@ -47,6 +47,42 @@ export function paradisCollectResumeSpaces(workspaceSwitchService: IParadisWorks
 	return spaces;
 }
 
+/** 選んでいるアカウントに無い Codex の会話を、どちらのアカウントで開くか。 */
+export type ParadisResumeCodexAccount = 'selected' | 'previous';
+
+/**
+ * 選んでいるアカウントのホームに無い Codex の会話を、どちらのアカウントで開くか選んでもらう。取り消したら undefined。
+ * 複数なら（まとめて再開）、1 回だけ聞いて全部に使う。
+ */
+export async function paradisAskResumeCodexAccount(dialogService: IDialogService, sessions: readonly IParadisResumeSession[]): Promise<ParadisResumeCodexAccount | undefined> {
+	const homes = [...new Set(sessions.map(session => session.codexHome ?? ''))].join(', ');
+	const { result } = await dialogService.prompt<ParadisResumeCodexAccount>({
+		type: Severity.Info,
+		message: sessions.length === 1
+			? localize('paradis.sessionResume.otherCodexAccount', "この会話は、選んでいる Codex のアカウントの履歴にありません")
+			: localize('paradis.sessionResume.otherCodexAccountMany', "選んだ会話のうち {0} 件は、選んでいる Codex のアカウントの履歴にありません", sessions.length),
+		detail: localize('paradis.sessionResume.otherCodexAccountDetail', "このまま開くと、会話を始めた前のアカウント（{0}）で動きます。選んでいるアカウントで続けるときは、この会話の履歴を選んでいるアカウントへリンクしてから開きます。", homes),
+		buttons: [
+			{ label: localize('paradis.sessionResume.continueWithSelectedAccount', "選んでいるアカウントで続ける"), run: () => 'selected' },
+			{ label: localize('paradis.sessionResume.openWithPreviousAccount', "前のアカウントで開く"), run: () => 'previous' },
+		],
+		cancelButton: true,
+	});
+	return result;
+}
+
+/** Codex の会話を開くホーム。選んでいるアカウントで続けるなら、先に会話をそのホームへリンクする。 */
+export async function paradisResolveResumeCodexHome(client: ParadisSessionResumeClient, session: IParadisResumeSession, account: ParadisResumeCodexAccount): Promise<string | undefined> {
+	if (session.otherCodexAccount !== true || account === 'previous') {
+		return session.codexHome;
+	}
+	try {
+		return await client.linkCodexSession(session.catalogId);
+	} catch (error) {
+		throw new Error(localize('paradis.sessionResume.linkCodexSessionFailed', "この会話の履歴を、選んでいるアカウントへリンクできませんでした（{0}）。前のアカウントで開くことはできます。", error instanceof Error ? error.message : String(error)));
+	}
+}
+
 /**
  * Codex の会話を再開するホーム。選んでいるアカウントのホームに無い会話は、前のアカウントで開くことを知らせ、
  * 選んでいるアカウントで続ける（履歴をリンクしてから開く）か、前のアカウントで開くかを選んでもらう。
@@ -56,27 +92,8 @@ export async function paradisCodexHomeToResume(dialogService: IDialogService, cl
 	if (session.otherCodexAccount !== true) {
 		return session.codexHome;
 	}
-	const { result } = await dialogService.prompt<'selected' | 'previous'>({
-		type: Severity.Info,
-		message: localize('paradis.sessionResume.otherCodexAccount', "この会話は、選んでいる Codex のアカウントの履歴にありません"),
-		detail: localize('paradis.sessionResume.otherCodexAccountDetail', "このまま開くと、会話を始めた前のアカウント（{0}）で動きます。選んでいるアカウントで続けるときは、この会話の履歴を選んでいるアカウントへリンクしてから開きます。", session.codexHome ?? ''),
-		buttons: [
-			{ label: localize('paradis.sessionResume.continueWithSelectedAccount', "選んでいるアカウントで続ける"), run: () => 'selected' },
-			{ label: localize('paradis.sessionResume.openWithPreviousAccount', "前のアカウントで開く"), run: () => 'previous' },
-		],
-		cancelButton: true,
-	});
-	if (result === undefined) {
-		return null;
-	}
-	if (result === 'previous') {
-		return session.codexHome;
-	}
-	try {
-		return await client.linkCodexSession(session.catalogId);
-	} catch (error) {
-		throw new Error(localize('paradis.sessionResume.linkCodexSessionFailed', "この会話の履歴を、選んでいるアカウントへリンクできませんでした（{0}）。前のアカウントで開くことはできます。", error instanceof Error ? error.message : String(error)));
-	}
+	const account = await paradisAskResumeCodexAccount(dialogService, [session]);
+	return account === undefined ? null : paradisResolveResumeCodexHome(client, session, account);
 }
 
 /** {@link paradisLaunchResumeSession} の結果。`noSpace` は会話のスペースが今は無い、`cancelled` は Codex の確認で取り消した。 */

@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from 'vitest';
 import { paradisParseRexClientMessage, paradisParseRexServerMessage } from '@para/protocol';
-import { rexFitsToPhone, rexFitYieldOf } from './rexFit.js';
+import { rexFitNoticeCopy, rexFitNoticeOf, rexFitsToPhone, rexFitYieldOf } from './rexFit.js';
 import { rexStateFromList } from './rexWireMap.js';
 
 const PANE = 'rex:local|block:aaa';
@@ -30,6 +30,22 @@ describe('rexFitsToPhone', () => {
 
 	test('譲った相手だけを読む', () => {
 		expect((['self', 'device', 'mac', 'other', 'none'] as const).map(holder => rexFitYieldOf({ holder }))).toEqual([undefined, 'device', 'mac', 'other', undefined]);
+	});
+});
+
+describe('rexFitNoticeOf', () => {
+	test('譲ったときと合わせられなかったときだけ案内を出す（設定がオフ・見るだけ・やめた、では出さない）', () => {
+		expect({
+			mac: rexFitNoticeOf({ holder: 'mac' }),
+			failed: rexFitNoticeOf({ holder: 'none', reason: 'failed' }),
+			others: [undefined, { holder: 'self' as const }, { holder: 'none' as const }, { holder: 'none' as const, reason: 'off' as const }, { holder: 'none' as const, reason: 'read-only' as const }].map(rexFitNoticeOf),
+			title: rexFitNoticeCopy('failed').title,
+		}).toEqual({
+			mac: 'mac',
+			failed: 'failed',
+			others: [undefined, undefined, undefined, undefined, undefined],
+			title: 'スマホの大きさにできませんでした',
+		});
 	});
 });
 

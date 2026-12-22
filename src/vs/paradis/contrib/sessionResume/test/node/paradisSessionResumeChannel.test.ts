@@ -10,12 +10,13 @@ import assert from 'assert';
 import { promises as fs } from 'fs';
 import { createRequire } from 'module';
 import { tmpdir } from 'os';
-import { DeferredPromise } from '../../../../../base/common/async.js';
-import { join } from '../../../../../base/common/path.js';
+import { DeferredPromise, timeout } from '../../../../../base/common/async.js';
+import { basename, join } from '../../../../../base/common/path.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
-import { IParadisResumeListRequest, IParadisResumeSpace, paradisAgentResumeCommandLine, paradisAntigravityModelParts, paradisResumeModelLabel } from '../../common/paradisSessionResume.js';
+import { IParadisResumeListRequest, IParadisResumeSpace, paradisAgentResumeCommandLine, paradisAntigravityModelParts, PARADIS_RESUME_MAX_SESSIONS, paradisResumeModelLabel } from '../../common/paradisSessionResume.js';
+import { ParadisClaudeSummaryPlaces } from '../../node/paradisClaudeSummaryPlaces.js';
 import { ParadisSessionResumeChannel, ParadisSessionResumeService } from '../../node/paradisSessionResumeChannel.js';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -494,7 +495,7 @@ suite('ParadisSessionResume', () => {
 		const [first] = await listSessions(service);
 		assert.strictEqual(transcriptReads, 2); // 概要(head)と最新メッセージ(tail)
 		const unchanged = await listSessions(service);
-		assert.strictEqual(transcriptReads, 3); // head だけ再読し、tail はキャッシュで再読しない
+		assert.strictEqual(transcriptReads, 2); // 変わっていないので、どちらも読み直さない
 
 		await writeLines(transcriptPath, [
 			claudeMessage('user', 'Cached prompt'),
@@ -504,9 +505,117 @@ suite('ParadisSessionResume', () => {
 		await fs.utimes(transcriptPath, updatedTime, updatedTime);
 		const refreshed = await listSessions(service);
 
-		assert.strictEqual(transcriptReads, 5); // updatedAt が変わったため head と tail を再読する
+		assert.strictEqual(transcriptReads, 4); // updatedAt が変わったため head と tail を再読する
 		assert.deepStrictEqual(unchanged.map(session => session.latestMessage), [{ role: 'user', text: 'Cached prompt' }]);
 		assert.deepStrictEqual(refreshed.map(session => session.latestMessage), [{ role: 'assistant', text: 'Refreshed reply' }]);
+	});
+
+	test('keeps the order of conversations updated at the same time, whichever is read first', async () => {
+		const ids = ['a', 'b', 'c', 'd'];
+		const at = new Date(1_700_000_000_000);
+		for (const id of ids) {
+			const file = join(claudeProject, `${id}.jsonl`);
+			await writeLines(file, [claudeMessage('user', `Prompt ${id}`)]);
+			await fs.utimes(file, at, at);
+		}
+		const orderWhenSlow = async (slow: string) => {
+			const service = createService(undefined, async filePath => { await timeout(basename(filePath) === `${slow}.jsonl` ? 50 : 0); });
+			return (await listSessions(service)).map(session => session.id);
+		};
+		assert.deepStrictEqual([await orderWhenSlow('a'), await orderWhenSlow('d')], [ids, ids]);
+	});
+
+	test('reads a transcript again only when its file changed, and gives the same list', async () => {
+		const reads: string[] = [];
+		const service = createService(undefined, async filePath => { reads.push(basename(filePath)); });
+		const [first, second] = [join(claudeProject, 'first.jsonl'), join(claudeProject, 'second.jsonl')];
+		await writeLines(first, [claudeMessage('user', 'First prompt')]);
+		await writeLines(second, [claudeMessage('user', 'Second prompt')]);
+		const read = async () => {
+			reads.length = 0;
+			const sessions = await listSessions(service);
+			return { sessions, reads: [...new Set(reads)].sort() };
+		};
+		const initial = await read();
+		const unchanged = await read();
+		await fs.appendFile(second, `${JSON.stringify({ type: 'custom-title', customTitle: 'Renamed' })}\n`);
+		const renamed = await read();
+		assert.deepStrictEqual({
+			reads: [initial.reads, unchanged.reads, renamed.reads],
+			same: JSON.stringify(unchanged.sessions) === JSON.stringify(initial.sessions),
+			titles: renamed.sessions.map(session => session.title).sort(),
+		}, {
+			reads: [['first.jsonl', 'second.jsonl'], [], ['second.jsonl']],
+			same: true,
+			titles: ['First prompt', 'Renamed'],
+		});
+	});
+
+	test('after a restart, reads only the lines it noted, without writing any conversation text, and rebuilds broken or outdated notes', async () => {
+		const file = join(root, 'places', 'notes.json');
+		const restart = async (before?: () => Promise<void>) => {
+			await before?.();
+			const read: number[] = [];
+			const service = new ParadisSessionResumeService({
+				antigravityHome: join(root, 'agy-home'), openCodeDatabases: async () => [], claudePlacesFile: file,
+				resolveAgentHomes: cwd => ({ claude: claudeHome, codex: codexHome, matchCwd: cwd }),
+			}, new NullLogService());
+			const claudePlaces = (service as unknown as { claudePlaces: ParadisClaudeSummaryPlaces }).claudePlaces;
+			const set = claudePlaces.set.bind(claudePlaces);
+			claudePlaces.set = async (...args) => { read.push(1); return set(...args); };
+			const sessions = await service.list(createListRequest());
+			await claudePlaces.save();
+			return { sessions: sessions.map(session => [session.id, session.title, session.preview, session.createdAt, session.model, session.codeMode, session.empty]).sort(), fullReads: read.length };
+		};
+		const assistant = JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'Reply' }] } });
+		const filler = Array.from({ length: 30 }, () => JSON.stringify({ type: 'progress', data: '詰め物'.repeat(4_000) }));
+		// 名前が先頭の 512KB にも入らない長い会話・題の無い会話・依頼の無い会話
+		await writeLines(join(claudeProject, 'long.jsonl'), [JSON.stringify({ type: 'repl-mode', replMode: true }), claudeMessage('user', '秘密の依頼 secret prompt'), ...filler, assistant, JSON.stringify({ type: 'custom-title', customTitle: '付けた名前 secret title' }), assistant]);
+		await writeLines(join(claudeProject, 'untitled.jsonl'), [claudeMessage('user', 'secret only prompt'), assistant]);
+		await writeLines(join(claudeProject, 'empty.jsonl'), [JSON.stringify({ type: 'progress' })]);
+
+		const first = await restart();
+		const saved = await fs.readFile(file, 'utf8');
+		const second = await restart();
+		const broken = await restart(() => fs.writeFile(file, '{"version":1,"entries":[['));
+		const misplaced = await restart(async () => fs.writeFile(file, (await fs.readFile(file, 'utf8')).replace(/"offset":\d+/g, '"offset":3')));
+		const updated = await restart(() => fs.appendFile(join(claudeProject, 'untitled.jsonl'), `${JSON.stringify({ type: 'custom-title', customTitle: 'Renamed' })}\n`));
+
+		assert.deepStrictEqual({
+			fullReads: [first, second, broken, misplaced, updated].map(result => result.fullReads),
+			same: [second, broken, misplaced].map(result => JSON.stringify(result.sessions) === JSON.stringify(first.sessions)),
+			titles: first.sessions.map(session => session[1]),
+			updatedTitles: updated.sessions.map(session => session[1]),
+			leaked: ['secret', '秘密', '付けた', workspace, 'long', 'untitled'].filter(text => saved.includes(text)),
+			mode: process.platform === 'win32' ? 0o600 : (await fs.stat(file)).mode & 0o777,
+			leftovers: await fs.readdir(join(root, 'places')),
+		}, {
+			fullReads: [3, 0, 3, 2, 1],
+			same: [true, true, true],
+			titles: ['empty', '付けた名前 secret title', 'secret only prompt'],
+			updatedTitles: ['empty', '付けた名前 secret title', 'Renamed'],
+			leaked: [],
+			mode: 0o600,
+			leftovers: ['notes.json'],
+		});
+	});
+
+	test('puts a Codex conversation in the deepest space that contains its folder', async () => {
+		const nested = join(workspace, 'packages', 'app');
+		const folders: Record<string, string> = { top: workspace, inner: join(nested, 'src'), sibling: join(workspace, 'packages', 'app-other'), outside: `${workspace}-other` };
+		createCodexDatabase('CREATE TABLE threads (id TEXT, cwd TEXT, rollout_path TEXT, title TEXT, updated_at INTEGER)', database => {
+			const insert = database.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, 1)');
+			for (const [id, cwd] of Object.entries(folders)) {
+				insert.run(id, cwd, join(codexSessions, `rollout-${id}.jsonl`), id);
+			}
+		});
+		const sessions = await createService().list({
+			spaces: [
+				{ stateKey: 'outer', name: 'Outer', cwd: workspace, current: true },
+				{ stateKey: 'nested', name: 'Nested', cwd: nested, current: false },
+			],
+		});
+		assert.deepStrictEqual(Object.fromEntries(sessions.map(session => [session.id, session.spaceStateKey]).sort()), { inner: 'nested', sibling: 'outer', top: 'outer' });
 	});
 
 	test('uses the Codex SQLite index and excludes archived threads unless requested', async () => {
@@ -623,7 +732,7 @@ suite('ParadisSessionResume', () => {
 		});
 	});
 
-	test('reads the Codex index page by page and still finds an older conversation of the space behind many others', async () => {
+	test('sorts the whole Codex index and still finds an older conversation of the space behind many others', async () => {
 		const olderPath = join(codexSessions, 'rollout-older-db-session.jsonl');
 		await writeLines(olderPath, [
 			JSON.stringify({ type: 'session_meta', payload: { id: 'older-db-session', cwd: workspace } }),
@@ -715,9 +824,7 @@ suite('ParadisSessionResume', () => {
 		for (const [firstCwd, secondCwd] of [[workspace, alternateCwd], [alternateCwd, workspace]]) {
 			const firstSummaryRead = new DeferredPromise<void>();
 			const summaryGate = new DeferredPromise<void>();
-			let summaryReadCount = 0;
 			const service = createService(undefined, async () => {
-				summaryReadCount++;
 				firstSummaryRead.complete();
 				await summaryGate.p;
 			});
@@ -728,9 +835,6 @@ suite('ParadisSessionResume', () => {
 			summaryGate.complete();
 			const [[firstSession], [secondSession]] = await Promise.all([first, second]);
 
-			// 両スキャンが同一ファイルを指すため、先に走った側の tail だけ読まれ(3読目)、
-			// もう片方は catalogId+updatedAt キャッシュで再読を skip する。
-			assert.strictEqual(summaryReadCount, 3);
 			assert.strictEqual(firstSession?.cwd, firstCwd);
 			assert.strictEqual(secondSession?.cwd, secondCwd);
 		}
@@ -785,24 +889,20 @@ suite('ParadisSessionResume', () => {
 
 		const primarySpace: IParadisResumeSpace<string> = { stateKey: 'workspace-state', name: 'Fixture Workspace', cwd: workspace, current: true };
 		const secondarySpace: IParadisResumeSpace<string> = { stateKey: 'secondary-state', name: 'Secondary Workspace', cwd: secondaryWorkspace, current: false };
-		// 各スキャンは概要(head)と最新メッセージ(tail)を読む。同一 transcript への2回目の
-		// tail は catalogId+updatedAt キャッシュで skip されるため、同一ファイルの組は +1、
-		// 異なるファイルの組は +2、両ファイルを跨ぐ space order は (head×4 + tail×2) = 6。
-		const cases: readonly { readonly name: string; readonly first: IParadisResumeListRequest<string>; readonly second: IParadisResumeListRequest<string>; readonly expectedSummaryReads: number }[] = [
-			{ name: 'state key', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [{ ...primarySpace, stateKey: 'other-state' }], includeArchived: false }, expectedSummaryReads: 3 },
-			{ name: 'name', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [{ ...primarySpace, name: 'Other Workspace' }], includeArchived: false }, expectedSummaryReads: 3 },
-			{ name: 'cwd', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [secondarySpace], includeArchived: false }, expectedSummaryReads: 4 },
-			{ name: 'current', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [{ ...primarySpace, current: false }], includeArchived: false }, expectedSummaryReads: 3 },
-			{ name: 'includeArchived', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [primarySpace], includeArchived: true }, expectedSummaryReads: 3 },
-			{ name: 'space order', first: { spaces: [primarySpace, secondarySpace], includeArchived: false }, second: { spaces: [secondarySpace, primarySpace], includeArchived: false }, expectedSummaryReads: 6 },
+		// 要約は同じファイルなら使い回すので、読んだ回数ではなく、それぞれの要求どおりの一覧が返ることを見る。
+		const cases: readonly { readonly name: string; readonly first: IParadisResumeListRequest<string>; readonly second: IParadisResumeListRequest<string> }[] = [
+			{ name: 'state key', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [{ ...primarySpace, stateKey: 'other-state' }], includeArchived: false } },
+			{ name: 'name', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [{ ...primarySpace, name: 'Other Workspace' }], includeArchived: false } },
+			{ name: 'cwd', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [secondarySpace], includeArchived: false } },
+			{ name: 'current', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [{ ...primarySpace, current: false }], includeArchived: false } },
+			{ name: 'includeArchived', first: { spaces: [primarySpace], includeArchived: false }, second: { spaces: [primarySpace], includeArchived: true } },
+			{ name: 'space order', first: { spaces: [primarySpace, secondarySpace], includeArchived: false }, second: { spaces: [secondarySpace, primarySpace], includeArchived: false } },
 		];
 
 		for (const testCase of cases) {
 			const firstSummaryRead = new DeferredPromise<void>();
 			const summaryGate = new DeferredPromise<void>();
-			let summaryReadCount = 0;
 			const service = createService(undefined, async () => {
-				summaryReadCount++;
 				firstSummaryRead.complete();
 				await summaryGate.p;
 			});
@@ -811,25 +911,24 @@ suite('ParadisSessionResume', () => {
 			await firstSummaryRead.p;
 			const second = service.list(testCase.second);
 			summaryGate.complete();
-			await Promise.all([first, second]);
+			const results = await Promise.all([first, second]);
 
-			assert.strictEqual(summaryReadCount, testCase.expectedSummaryReads, testCase.name);
+			assert.notStrictEqual(results[0], results[1], testCase.name);
+			const listed = results.map(sessions => sessions.map(session => JSON.stringify([session.spaceStateKey, session.spaceName, session.cwd, session.currentSpace])).sort());
+			assert.deepStrictEqual(listed, [testCase.first, testCase.second].map(request => request.spaces.map(space => JSON.stringify([space.stateKey, space.name, space.cwd, space.current])).sort()), testCase.name);
 		}
 	});
 
 	test('rescans after an active list request settles', async () => {
 		const transcriptPath = join(claudeProject, 'rescan-after-settle.jsonl');
 		await writeLines(transcriptPath, [claudeMessage('user', 'Rescan after settle')]);
-		let summaryReadCount = 0;
-		const service = createService(undefined, async () => {
-			summaryReadCount++;
-		});
+		const service = createService();
 
-		await service.list(createListRequest());
-		await service.list(createListRequest());
+		const before = await service.list(createListRequest());
+		await writeLines(join(claudeProject, 'added-after-settle.jsonl'), [claudeMessage('user', 'Added after settle')]);
+		const after = await service.list(createListRequest());
 
-		// 1回目: head + tail。2回目: head のみ(tail は updatedAt 不変のためキャッシュ再利用)。
-		assert.strictEqual(summaryReadCount, 3);
+		assert.deepStrictEqual([before, after].map(sessions => sessions.map(session => session.id).sort()), [['rescan-after-settle'], ['added-after-settle', 'rescan-after-settle']]);
 	});
 
 	test('cleans a rejected active list request so a later request retries', async () => {
@@ -1613,6 +1712,33 @@ suite('ParadisSessionResume', () => {
 			sameFile: true,
 			after: [['codex-session', secondHome, undefined]],
 		});
+	});
+
+	test('links a conversation that newer ones pushed out of the full list', async () => {
+		const secondHome = join(root, 'codex-home-2');
+		await fs.mkdir(secondHome, { recursive: true });
+		const rollout = join(codexSessions, 'rollout-pushed-out.jsonl');
+		await writeLines(rollout, [codexMessage('user', 'Codex fixture prompt')]);
+		const service = new ParadisSessionResumeService({
+			antigravityHome: join(root, 'agy-home'),
+			openCodeDatabases: async () => [],
+			resolveAgentHomes: cwd => ({ claude: claudeHome, codex: codexHome, codexHomes: [codexHome, secondHome], matchCwd: cwd }),
+		}, new NullLogService());
+		createCodexDatabase('CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, rollout_path TEXT, updated_at INTEGER)', database => {
+			database.prepare('INSERT INTO threads VALUES (?, ?, ?, 1)').run('pushed-out', workspace, rollout);
+		});
+		const request = { ...createListRequest(), preferredCodexHome: secondHome };
+		const [picked] = await service.list(request);
+		const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
+		const database = new DatabaseSync(join(codexHome, 'state_1.sqlite'));
+		database.exec('BEGIN');
+		for (let index = 0; index < PARADIS_RESUME_MAX_SESSIONS; index++) {
+			database.prepare('INSERT INTO threads VALUES (?, ?, ?, 2)').run(`newer-${index}`, workspace, join(codexSessions, `rollout-newer-${index}.jsonl`));
+		}
+		database.exec('COMMIT');
+		database.close();
+		const after = await service.list(request);
+		assert.deepStrictEqual({ picked: picked.id, count: after.length, listed: after.some(session => session.id === 'pushed-out'), home: await service.linkCodexSession(picked.catalogId, secondHome) }, { picked: 'pushed-out', count: PARADIS_RESUME_MAX_SESSIONS, listed: false, home: secondHome });
 	});
 
 	test('refuses to link a conversation over a different file in the selected Codex home', async () => {

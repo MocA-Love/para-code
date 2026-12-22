@@ -6,6 +6,7 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
+import { compare } from '../../../../base/common/strings.js';
 import { PARADIS_OPENCODE_COMMAND, paradisIsOpenCodeResumeCli } from '../../../../platform/terminal/common/paradisOpenCodeCompatibleCli.js';
 import { ParadisHostPath } from '../../../common/paradisHostPath.js';
 import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor, type ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
@@ -14,6 +15,19 @@ import { IParadisAgentLaunchResume, paradisAgentLaunchBypassedPermissions, parad
 import { PARADIS_CLAUDE_DEFAULT_PERMISSION_FLAG, PARADIS_CODEX_FULL_AUTO_FLAGS } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 
 export const PARADIS_SESSION_RESUME_CHANNEL = 'paradisSessionResume';
+
+/** 1 回の一覧に載せる会話の上限（1 台のマシンの分も、マシンをまとめた後も）。 */
+export const PARADIS_RESUME_MAX_SESSIONS = 600;
+/** 1 つのスペースから載せる Claude Code の会話の上限。 */
+export const PARADIS_RESUME_MAX_CLAUDE_SESSIONS_PER_SPACE = 200;
+
+/**
+ * 一覧の並び（新しい順）。同じ時刻の会話はエージェントと ID の順にする。集まる順は読み終えた順なので、決めておかないと
+ * 取り直すたびに並びが入れ替わる。同じ会話（複数のホームで見つかったもの）は 0 を返し、集めた順のままにする。
+ */
+export function paradisCompareResumeSessions(a: Pick<IParadisResumeSession, 'updatedAt' | 'agent' | 'id'>, b: Pick<IParadisResumeSession, 'updatedAt' | 'agent' | 'id'>): number {
+	return b.updatedAt - a.updatedAt || compare(a.agent, b.agent) || compare(a.id, b.id);
+}
 
 export type ParadisResumeAgent = ParadisAgentKind;
 /** What resumes an OpenCode session: `opencode`, or the absolute path of a remembered bridge-capable OpenCode-compatible CLI. */

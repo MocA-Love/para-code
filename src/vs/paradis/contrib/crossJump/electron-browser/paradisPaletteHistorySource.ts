@@ -22,6 +22,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { ParadisSessionIndexController } from '../../agentActivity/electron-browser/paradisSessionIndexController.js';
 import { IParadisResumeSession } from '../../sessionResume/common/paradisSessionResume.js';
 import { IParadisResumeSpaceWithUri, ParadisSessionResumeClient } from '../../sessionResume/electron-browser/paradisSessionResumeClient.js';
+import { paradisRememberResumeList } from '../../sessionResume/electron-browser/paradisSessionResumeLastList.js';
 import { paradisCollectResumeSpaces } from '../../sessionResume/electron-browser/paradisSessionResumeLaunch.js';
 import { paradisSearchResumeSessions } from '../../sessionResume/electron-browser/paradisSessionResumeSearch.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktreeService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
@@ -147,11 +148,21 @@ export class ParadisPaletteHistorySource extends Disposable {
 	 * 再開の直前に使う一覧。{@link FRESH_MS} より古ければ取り直して待つ（消えた会話・替えた Codex のアカウントを
 	 * 古いまま使わない）。取れなければ undefined。パレットを閉じた後（dispose 後）でも呼べる。
 	 */
-	async freshSnapshot(): Promise<IParadisPaletteHistorySnapshot | undefined> {
+	private async freshSnapshot(): Promise<IParadisPaletteHistorySnapshot | undefined> {
 		if (cached && Date.now() - cached.at < FRESH_MS) {
 			return cached;
 		}
 		return this.fetchShared();
+	}
+
+	/**
+	 * 再開の直前に、選んだ会話が今もあるかを確かめる。もう無い・一覧を取れないなら undefined。答えなかったマシンの会話と、
+	 * 上限の件数から押し出された会話は、消えたと決めつけずに選んだときのまま返す。
+	 */
+	async confirm(picked: IParadisResumeSession): Promise<{ readonly client: ParadisSessionResumeClient; readonly session: IParadisResumeSession } | undefined> {
+		const snapshot = await this.freshSnapshot();
+		const session = snapshot?.sessions.find(candidate => candidate.catalogId === picked.catalogId) ?? (snapshot?.client.mayStillExist(picked.catalogId) ? picked : undefined);
+		return snapshot && session ? { client: snapshot.client, session } : undefined;
 	}
 
 	private fetchShared(): Promise<IParadisPaletteHistorySnapshot | undefined> {
@@ -180,8 +191,15 @@ export class ParadisPaletteHistorySource extends Disposable {
 			await this.worktreeService.initializationBarrier;
 			const spaces = paradisCollectResumeSpaces(this.workspaceSwitchService, this.worktreeService);
 			const client = this.instantiationService.createInstance(ParadisSessionResumeClient);
+			// 前の一覧の会話がどのマシンのものかを引き継ぐ（新しい一覧に無くても、消えたと言い切れないときに使う）
+			const previous = this.snapshot ?? cached;
+			if (previous) {
+				client.adoptHosts(previous.client, previous.sessions);
+			}
 			const sessions = await client.list({ spaces });
 			cached = { client, spaces, sessions, at: Date.now() };
+			// 続けて履歴の画面を開いたときに、この一覧をすぐ出せるようにする
+			paradisRememberResumeList(client, sessions);
 			return cached;
 		} catch (error) {
 			// 取れなくてもパレットはほかの種類で使える。履歴の行が出ないだけにする
