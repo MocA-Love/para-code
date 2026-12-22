@@ -52,6 +52,7 @@ import { ParadisRemoteTranscriptMirrorStore, paradisIsRemoteAgentTranscriptMirro
 import { type IParadisClaudeSubagentMeta, type IParadisRecoveredAgentActivity, paradisParseCodexPersistedActivityEntries } from './paradisPersistedAgentActivity.js';
 import { type IParadisOpenTranscript, paradisActivityAgeOf, paradisCompactClaudeChildEntry, paradisCompactClaudeRootEntry, ParadisPersistedActivityResults, paradisReadClaudeActivity } from './paradisPersistedActivityResults.js';
 import { ParadisCoalescedRuns } from './paradisCoalescedRuns.js';
+import { ParadisCodexSpawnedThreads } from './paradisCodexSpawnedThreads.js';
 import { ParadisTranscriptEntryWindows } from './paradisTranscriptEntryWindow.js';
 import { type IParadisAgentLiveAppendPatch, PARADIS_AGENT_LIVE_APPEND_ENCODING, PARADIS_AGENT_LIVE_APPEND_V2_ENCODING, paradisAgentLiveForEncoding, paradisAgentLivePayloadForEncoding, paradisAgentLiveTextWindow, paradisLegacyAgentLive } from '../common/paradisMobileAgentLivePatch.js';
 import { PARADIS_JSON_GZIP_RESPONSE_ENCODING } from '../common/paradisMobileGzipJson.js';
@@ -808,6 +809,7 @@ const transcriptCopyGeneration = (transcriptPath: string) => paradisRemoteTransc
 const persistedClaudeRootActivity = new ParadisPersistedActivityResults(new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_CLAUDE_CACHE_CHARS, paradisCompactClaudeRootEntry), openPersistedTranscript, transcriptCopyGeneration);
 const persistedClaudeChildActivity = new ParadisPersistedActivityResults(new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_CLAUDE_CACHE_CHARS, paradisCompactClaudeChildEntry), openPersistedTranscript, transcriptCopyGeneration);
 const persistedCodexActivity = new ParadisPersistedActivityResults(new ParadisTranscriptEntryWindows(PERSISTED_ACTIVITY_HEAD_BYTES, INITIAL_READ_TAIL_BYTES, PERSISTED_CODEX_CACHE_BYTES), openPersistedTranscript, transcriptCopyGeneration);
+const codexSpawnedThreads = new ParadisCodexSpawnedThreads();
 
 interface IClaudePersistedSubagentFile extends IParadisClaudeSubagentFile {
 	readonly meta?: IParadisClaudeSubagentMeta;
@@ -896,20 +898,8 @@ async function discoverCodexPersistedSubagentFiles(rootThreadId: string, homes: 
 
 async function discoverCodexPersistedSubagentFilesInHome(rootThreadId: string, homes: IParadisAgentHomes): Promise<readonly ICodexPersistedSubagentFile[]> {
 	if (!PARADIS_CODEX_THREAD_ID_PATTERN.test(rootThreadId)) { return []; }
-	let database: DatabaseSync | undefined;
 	try {
-		const names = await fs.readdir(homes.codex);
-		const stateDb = names.filter(name => /^state_\d+\.sqlite$/.test(name)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
-		if (stateDb === undefined) { return []; }
-		const { DatabaseSync: DatabaseSyncCtor } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
-		database = new DatabaseSyncCtor(join(homes.codex, stateDb), { readOnly: true });
-		const rows = database.prepare(`
-			SELECT id, rollout_path, source, COALESCE(updated_at_ms, updated_at * 1000) AS mtime
-			FROM threads
-			WHERE archived = 0 AND source LIKE '%"thread_spawn"%'
-			ORDER BY mtime DESC
-			LIMIT 1000
-		`).all() as unknown[];
+		const rows = await codexSpawnedThreads.read(homes.codex);
 		const candidates = rows.map(value => {
 			const row = rec(value);
 			const id = str(row?.id);
@@ -932,8 +922,6 @@ async function discoverCodexPersistedSubagentFilesInHome(rootThreadId: string, h
 		return selected;
 	} catch {
 		return [];
-	} finally {
-		database?.close();
 	}
 }
 
