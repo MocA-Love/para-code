@@ -46,7 +46,8 @@ export type ParadisVoiceAgentDropReason =
 	| 'backchannel';
 
 /** 読み上げを止めた理由。 */
-export type ParadisVoiceAgentBargeReason = 'partial' | 'localVoice' | 'user';
+/** server は Gemini Live が「話し始めたので返事を止めた」と知らせたとき。 */
+export type ParadisVoiceAgentBargeReason = 'partial' | 'localVoice' | 'user' | 'server';
 
 export type ParadisVoiceAgentTurnAction =
 	| { readonly type: 'interim'; readonly text: string }
@@ -226,6 +227,17 @@ export class ParadisVoiceAgentTurnTaking {
 		}
 		actions.push({ type: 'turn', text: trimmed, supersedes: this.thinking });
 		return actions;
+	}
+
+	/**
+	 * Gemini Live が、話し始めたので返事を止めたと知らせた。読み上げ中で、読み上げを始めてから手元のマイクに大きい声が
+	 * 無ければ、自分の声の回り込みを相手が聞き違えたとみなして止めない（試作の server.mjs と同じ）。
+	 */
+	serverInterrupted(now: number): ParadisVoiceAgentTurnAction | undefined {
+		if (this.speaking(now) && this.lastLoudAt < this.speechStartedAt) {
+			return undefined;
+		}
+		return this.bargeIn('server', now);
 	}
 
 	/** 利用者が止めるボタンを押した。読み上げ中でなければ何もしない。 */
