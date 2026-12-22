@@ -176,6 +176,11 @@ suite('ParadisAgentActivity', () => {
 			spaces: [['both', 2, true], ['unknownOnly', 0, true], ['priced', 2, undefined]],
 			total: 4,
 		});
+		// 会話ログに無い単価不明のモデルでは、同じエージェントを使った所にも印を付けない
+		const missing = paradisAllocateSpaceCosts([
+			{ date: '2026-09-20', models: [{ model: 'claude-opus-4', agent: 'claude', cost: 4 }, { model: 'claude-sonnet-9', agent: 'claude', cost: 0, unpriced: true }] },
+		], buckets, '2026-09-20', '2026-09-20');
+		assert.deepStrictEqual(missing.spaces.map(space => space.unpriced), [undefined, undefined, undefined]);
 	});
 
 	test('counts only the tokens of the chosen agent when the agent is narrowed', () => {

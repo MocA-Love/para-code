@@ -726,7 +726,8 @@ export function paradisAllocateSpaceCosts(costDays: readonly IParadisCostDay[], 
 			// 金額をスペースへ配らないよう、どちらも無い分は未割り当てに残す。
 			const weights = weightsByModel.get(modelKey(entry.model)) ?? (agent === 'other' ? undefined : weightsByAgent.get(agent));
 			if (entry.unpriced) {
-				for (const key of weights?.keys() ?? []) {
+				// 印は同じモデルの記録がある所だけに付ける（エージェント全体へ配る金額と違い、使っていない所にまで付けない）
+				for (const key of weightsByModel.get(modelKey(entry.model))?.keys() ?? []) {
 					unpriced.add(key);
 				}
 			}
