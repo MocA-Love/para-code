@@ -20,8 +20,10 @@ import { paradisClaudeModelDisplayName } from '../../agentModelCatalog/common/pa
 // 切り替え先は、CLI が知っているモデルなら名前（`Sonnet 4.6 (1M context)`・`Opus in plan mode, else Sonnet`）、知らない
 // モデルなら渡した id のまま（2.1.353 の `claude-opus-5-6`）。
 
+// workbench の起動バンドルに入るので、U+0100 以上の記号は番号で書く（元の形は上の行のコメント）。
 const TITLE_LINE = /^\s*Switch model\?\s*$/i;
-const YES_LINE = /^\s*❯\s*1[.)]\s*Yes, switch to\s*(?<target>.*)$/;
+// /^\s*❯\s*1[.)]\s*Yes, switch to\s*(?<target>.*)$/
+const YES_LINE = /^\s*\u276f\s*1[.)]\s*Yes, switch to\s*(?<target>.*)$/;
 const NO_LINE = /^\s*2[.)]\s*No\b/;
 /** 選択肢より下にあってよい行の数（操作の説明。狭いペインでは折り返す）。これより多ければ、会話の本文に残った文言。 */
 const FOOTER_MAX_LINES = 3;
@@ -29,8 +31,10 @@ const FOOTER_MAX_LINES = 3;
 const TARGET_MAX_LINES = 4;
 const BODY_MAX_LINES = 20;
 
-const HORIZONTAL_RULE_LINE = /^\s*─{8,}/;
-const PROMPT_LINE = /^\s*❯(?!\s*\d+[.)])(?<text>.*)$/;
+// /^\s*─{8,}/
+const HORIZONTAL_RULE_LINE = /^\s*\u2500{8,}/;
+// /^\s*❯(?!\s*\d+[.)])(?<text>.*)$/
+const PROMPT_LINE = /^\s*\u276f(?!\s*\d+[.)])(?<text>.*)$/;
 
 function filledLines(screen: string): string[] {
 	return screen.split('\n').filter(line => line.trim().length > 0);
