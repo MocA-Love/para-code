@@ -48,6 +48,8 @@ const LIST_PUSH_DELAY_MS = 200;
 const SESSION_REFRESH_DELAY_MS = 150;
 /** 入力をきっかけに大きさを取り直す間隔（Mac でも打っているときや、失敗が続くときに取り合わない）。 */
 const FIT_RESUME_INTERVAL_MS = 3_000;
+/** 切れた端末の大きさのまま待つ時間（瞬断で大きさを揺らさない）。過ぎたら元の大きさへ戻す。 */
+const FIT_DISCONNECT_GRACE_MS = 30_000;
 
 export interface IParadisRexBridgeHost {
 	/** モバイルへ term チャネルで送る。 */
@@ -60,6 +62,10 @@ export interface IParadisRexBridgeHost {
 	warn(message: string, error?: unknown): void;
 	/** 大きさを合わせた・譲った・合わせられなかった記録（端末やペインの ID は載せない）。 */
 	info?(message: string): void;
+	/** その端末のアプリが裏にいるか（音声などで、裏にいるままつながっていることがある）。 */
+	isBackgrounded?(mobileId: string): boolean;
+	/** 試験用: 切れた端末の大きさのまま待つ時間。 */
+	readonly fitDisconnectGraceMs?: number;
 	/**
 	 * その端末が今ペアリングされているか。外された端末は、設定に許可が残っていても見せない。
 	 * 渡さなければ設定だけで決める（試験用）。
@@ -115,8 +121,12 @@ export class ParadisRexBridge extends Disposable {
 	/**
 	 * 端末が最後に頼んだ大きさ（`<mobileId>\n<pane>`）。Mac に譲った後、端末で操作したら取り直すのに使う。画面を閉じるまで残し、
 	 * つながりが切れても残す（アプリは譲った後、つなぎ直しても自分からは頼まない）。`away` は、アプリが裏へ行ってから取り直していない印。
+	 * `epoch` は最後に開いた世代、`dropped` はその後につながりが切れた印（つなぎ直しと、新しく開いたのを見分ける）。
+	 * `reconnected` は、つなぎ直してから利用者が操作していない印（ほかの持ち主から取らない）。
 	 */
-	private readonly fitWants = new Map<string, { cols: number; rows: number; away: boolean; resumedAt: number }>();
+	private readonly fitWants = new Map<string, { cols: number; rows: number; away: boolean; resumedAt: number; epoch: number; dropped: boolean; reconnected: boolean }>();
+	/** 切れた端末ごとに、元の大きさへ戻すまでの時計。 */
+	private readonly fitGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly opening = new Map<string, Promise<ParadisRexPaneStream | undefined>>();
 	private readonly sessions = new Map<string, ISessionEntry>();
 	private sessionOrder: string[] = [];
@@ -145,6 +155,9 @@ export class ParadisRexBridge extends Disposable {
 		this._register(host.onDidChangeSettings(() => this.onSettingsChanged()));
 		this._register(toDisposable(() => {
 			clearTimeout(this.listTimer);
+			for (const timer of this.fitGraceTimers.values()) {
+				clearTimeout(timer);
+			}
 			clearTimeout(this.idleTimer);
 			clearTimeout(this.reconnectTimer);
 			for (const timer of this.refreshTimers.values()) {
@@ -199,6 +212,7 @@ export class ParadisRexBridge extends Disposable {
 				}
 				return;
 			case 'rex-open':
+				this.noteFitReopen(mobileId, message.pane, message.epoch);
 				this.openRequests.set(`${mobileId}\n${message.pane}`, message.epoch);
 				void this.open(mobileId, message.pane, message.epoch);
 				return;
@@ -245,8 +259,26 @@ export class ParadisRexBridge extends Disposable {
 	/** モバイルのセッションが終わった（切れた・ペアリングを外した）。 */
 	dropMobile(mobileId: string): void {
 		this.watchers.delete(mobileId);
+		const paired = this.host.isPaired?.(mobileId) !== false;
 		for (const fit of [...this.fits.values()]) {
-			fit.forget(mobileId);
+			fit.forget(mobileId, paired ? 'disconnected' : undefined);
+		}
+		for (const [key, want] of this.fitWants) {
+			if (key.startsWith(`${mobileId}\n`)) {
+				want.dropped = true;
+			}
+		}
+		clearTimeout(this.fitGraceTimers.get(mobileId));
+		this.fitGraceTimers.delete(mobileId);
+		if (paired && [...this.fits.values()].some(fit => fit.mobiles().includes(mobileId))) {
+			this.fitGraceTimers.set(mobileId, setTimeout(() => {
+				this.fitGraceTimers.delete(mobileId);
+				for (const [pane, fit] of [...this.fits]) {
+					if (this.panes.get(pane)?.subscriberEpoch(mobileId) === undefined) {
+						fit.forget(mobileId);
+					}
+				}
+			}, this.host.fitDisconnectGraceMs ?? FIT_DISCONNECT_GRACE_MS));
 		}
 		for (const key of [...this.openRequests.keys()]) {
 			if (key.startsWith(`${mobileId}\n`)) {
@@ -271,7 +303,7 @@ export class ParadisRexBridge extends Disposable {
 			}
 		}
 		for (const fit of [...this.fits.values()]) {
-			fit.forget(mobileId, true);
+			fit.forget(mobileId, 'background');
 		}
 	}
 
@@ -289,6 +321,9 @@ export class ParadisRexBridge extends Disposable {
 
 	/** 端末が最後に頼んだ大きさに合わせ直す（合わせている・頼まれていない・開いていない・合わせてよくないなら何もしない）。 */
 	private resumeFit(mobileId: string, pane: string, minIntervalMs: number): void {
+		if (this.host.isBackgrounded?.(mobileId) === true) {
+			return; // 裏にいるままつなぎ直した（音声など）
+		}
 		const want = this.fitWants.get(`${mobileId}\n${pane}`);
 		const epoch = this.panes.get(pane)?.subscriberEpoch(mobileId);
 		if (want === undefined || epoch === undefined) {
@@ -299,11 +334,31 @@ export class ParadisRexBridge extends Disposable {
 			return;
 		}
 		want.away = false;
-		if (this.fits.get(pane)?.isHolder(mobileId) === true || Date.now() - want.resumedAt < minIntervalMs) {
+		const fit = this.fits.get(pane);
+		if (fit?.isHolder(mobileId) === true || fit?.isHeldByOtherDevice(mobileId) === true || Date.now() - want.resumedAt < minIntervalMs) {
 			return;
 		}
 		want.resumedAt = Date.now();
 		this.fitFor(mobileId, pane, epoch, want.cols, want.rows, true);
+	}
+
+	/**
+	 * ペインを開く要求。切れた後に、つなぎ直しただけならほかの持ち主から取らず、利用者が新しく開いたなら合わせる。
+	 * アプリの世代は、つなぎ直しでは 1 つ、画面を閉じて開くと 2 つ以上進む（閉じた知らせは、切れている間は届かない）。
+	 */
+	private noteFitReopen(mobileId: string, pane: string, epoch: number): void {
+		const want = this.fitWants.get(`${mobileId}\n${pane}`);
+		if (want === undefined) {
+			return;
+		}
+		if (want.dropped) {
+			want.reconnected = epoch === want.epoch + 1;
+			if (!want.reconnected) {
+				this.fits.get(pane)?.forgetYield(mobileId);
+			}
+		}
+		want.dropped = false;
+		want.epoch = epoch;
 	}
 
 	/** 合わせてよい端末が、一度も頼まずに閉じた。古いアプリは版を知らせてこないので、これで見分ける。 */
@@ -326,6 +381,7 @@ export class ParadisRexBridge extends Disposable {
 		const reply = (reason: 'off' | 'read-only' | 'failed') => this.sendTo(mobileId, { t: 'rex-fit-state', pane, epoch, holder: 'none', reason });
 		if (stream === undefined || control === undefined || stream.subscriberEpoch(mobileId) !== epoch) {
 			// 開いていない・開き直す前の要求。開き直した後にアプリが頼み直す
+			this.host.info?.(`[paradisRexBridge] fit to mobile: skipped (${stream === undefined || control === undefined ? 'pane not open' : 'stale epoch'})`);
 			return;
 		}
 		const access = this.accessFor(mobileId);
@@ -335,6 +391,15 @@ export class ParadisRexBridge extends Disposable {
 		}
 		if (access.access !== 'input') {
 			reply('read-only');
+			return;
+		}
+		const wantKey = `${mobileId}\n${pane}`;
+		const want = this.fitWants.get(wantKey);
+		const background = this.host.isBackgrounded?.(mobileId) === true;
+		this.fitWants.set(wantKey, { cols, rows, away: background, resumedAt: want?.resumedAt ?? 0, epoch, dropped: false, reconnected: want?.reconnected === true && !takeover });
+		if (background) {
+			// 見ていない間は合わせない（裏にいるままつなぎ直した）。前面に戻ったら合わせる
+			this.host.info?.('[paradisRexBridge] fit to mobile: skipped (app in background)');
 			return;
 		}
 		let fit = this.fits.get(pane);
@@ -365,10 +430,7 @@ export class ParadisRexBridge extends Disposable {
 			fit = created;
 			this.fits.set(pane, fit);
 		}
-		const wantKey = `${mobileId}\n${pane}`;
-		const want = this.fitWants.get(wantKey);
-		this.fitWants.set(wantKey, { cols, rows, away: false, resumedAt: want?.resumedAt ?? 0 });
-		fit.fit(mobileId, epoch, { cols, rows }, takeover);
+		fit.fit(mobileId, epoch, { cols, rows }, takeover, want?.reconnected === true);
 	}
 
 	/** Rex との接続が切れた・捨てた。Rex は切れた接続の持ち主を自分で外すので、呼び出しはしない。 */

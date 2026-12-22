@@ -21,6 +21,7 @@
  *   `takeover` を付けて頼み直すまで合わせ直さない（回転や列幅の変化で取り合わない）。Rex.app（1.0.1）が取るのは、前面に
  *   なったときとキーを打ったときで、表示しているだけでは取らない。背面に回っても手放さない（2026-12-23 の実測）。
  *   そこで、スマホで入力した・アプリが前面に戻ったときは、ブリッジが `takeover` で頼み直す（最後に操作した側の大きさにする）。
+ *   つなぎ直し・画面の取り直し・エージェントの出力では頼み直さない。
  * - 合わせるのに失敗した・持ち主が外れたら、限られた回数だけやり直し、だめなら `failed` を知らせる。
  * - Rex への呼び出しはペインごとに 1 本の鎖で順に待つ（Rex の応答は順不同なので、take → resize・resize → disown を
  *   並べて投げない）。続けて届いた寸法は最新だけを使う。
@@ -71,6 +72,12 @@ export class ParadisRexPaneFit {
 	private owned = false;
 	/** 合わせる前の寸法（手放すときに戻す）。 */
 	private original: ISize | undefined;
+	/**
+	 * 最後に頼んだスマホの寸法と、最後に控えた Mac の寸法。Mac が寸法を変えずに持ち主だけを取った後で合わせ直すと、今の寸法は
+	 * スマホのもののまま残っている。それを「元の寸法」として控えないために見分ける。
+	 */
+	private lastPhoneSize: ISize | undefined;
+	private lastMacSize: ISize | undefined;
 	/** 端末ごとに、今の epoch（`rex-fit-state` に載せる）。 */
 	private readonly epochs = new Map<string, number>();
 	/** 譲った端末と相手。`takeover` の要求が来るまで合わせ直さない。 */
@@ -90,6 +97,8 @@ export class ParadisRexPaneFit {
 	private takeFailed = false;
 	/** 端末が頼んでから、持ち主が外れて取り直した回数。 */
 	private lostOwner = 0;
+	/** ほかのクライアントが持ち主なら取らない（つなぎ直しただけの端末）。 */
+	private onlyIfFree = false;
 	private chain: Promise<void> = Promise.resolve();
 	private pending = 0;
 	private disposed = false;
@@ -121,6 +130,11 @@ export class ParadisRexPaneFit {
 		return this.holder === mobileId;
 	}
 
+	/** ほかの端末に合わせている（その端末に譲っている）か。 */
+	isHeldByOtherDevice(mobileId: string): boolean {
+		return (this.holder !== undefined && this.holder !== mobileId) || this.yielded.get(mobileId) === 'device';
+	}
+
 	/** 合わせている・譲った印のある・裏へ行った端末（設定が変わったときに確かめ直す）。 */
 	mobiles(): string[] {
 		return [...new Set([...(this.holder !== undefined ? [this.holder] : []), ...this.yielded.keys(), ...this.parked])];
@@ -131,8 +145,10 @@ export class ParadisRexPaneFit {
 		return this.chain;
 	}
 
-	/** 端末の大きさに合わせる（寸法が変わったら同じ口で送り直す）。 */
-	fit(mobileId: string, epoch: number, size: ISize, takeover: boolean): void {
+	/**
+	 * 端末の大きさに合わせる（寸法が変わったら同じ口で送り直す）。`onlyIfFree` なら、ほかのクライアントが持ち主のときは取らずに譲る。
+	 */
+	fit(mobileId: string, epoch: number, size: ISize, takeover: boolean, onlyIfFree = false): void {
 		if (this.disposed) {
 			return;
 		}
@@ -153,6 +169,7 @@ export class ParadisRexPaneFit {
 		}
 		this.holder = mobileId;
 		this.wanted = size;
+		this.onlyIfFree = onlyIfFree && !takeover;
 		this.lostOwner = 0;
 		this.enqueue(() => this.apply());
 	}
@@ -172,12 +189,26 @@ export class ParadisRexPaneFit {
 
 	/**
 	 * 端末が閉じた・切れた（知らせは送らない）。合わせていたなら控えた寸法へ戻して手放す。
-	 * `parked` なら裏へ行っただけ: 譲った印を残し、手放している間に他のクライアントが取ったら譲った扱いにする。
+	 * `background`（裏へ行っただけ）は、譲った印を残し、手放している間に他のクライアントが取ったら譲った扱いにする。
+	 * `disconnected`（切れたばかり）は、譲った印を残し、合わせていたなら合わせたまま待つ（ブリッジが少し待ってから、
+	 * 改めて `keep` なしで呼ぶ）。手放すと、列に残っている Rex.app が持ち主に戻り、その後に Mac で使われても出来事が
+	 * 届かない（2026-12-23 の実測）。持ち主のままなら、Mac で使われたことが分かる。
 	 */
-	forget(mobileId: string, parked = false): void {
+	forget(mobileId: string, keep?: 'background' | 'disconnected'): void {
 		const wasHolder = this.holder === mobileId;
-		if (parked) {
-			if (wasHolder) {
+		if (keep !== undefined) {
+			if (keep === 'disconnected') {
+				// つながっていない間は知らせない（つなぎ直して頼まれたときに、譲った印を見て答える）
+				this.epochs.delete(mobileId);
+				if (this.yielded.get(mobileId) === 'device') {
+					this.yielded.delete(mobileId);
+				}
+				if (!wasHolder || ![...this.yielded.values()].includes('device')) {
+					this.notifyIdleSoon();
+					return;
+				}
+				// 譲ったまま待っている別の端末がいる。待たせずに手放す
+			} else if (wasHolder) {
 				this.parked.add(mobileId);
 			}
 		} else {
@@ -190,6 +221,13 @@ export class ParadisRexPaneFit {
 		} else {
 			this.notifyIdleSoon();
 		}
+	}
+
+	/** 利用者が画面を開き直した。譲った印を消す（次の `fit` で合わせる）。 */
+	forgetYield(mobileId: string): void {
+		this.yielded.delete(mobileId);
+		this.parked.delete(mobileId);
+		this.notifyIdleSoon();
 	}
 
 	/** 設定がオフになった・見るだけにされた。合わせていたら戻して手放し、理由を知らせる。手放し終えたら解決する。 */
@@ -424,12 +462,21 @@ export class ParadisRexPaneFit {
 		}
 		const self = this.options.control.clientId;
 		if (!this.owned || this.takeFailed) {
-			const size = await this.call<{ columns?: unknown; rows?: unknown }>('block.method', { session_id: this.options.sessionId, block_id: this.options.blockId, method: 'size', args: {} });
+			const size = await this.call<{ columns?: unknown; rows?: unknown; owner?: unknown }>('block.method', { session_id: this.options.sessionId, block_id: this.options.blockId, method: 'size', args: {} });
+			if (this.onlyIfFree && !this.owned && typeof size.owner === 'string' && size.owner !== self && this.holder === holder) {
+				this.holder = undefined;
+				this.wanted = undefined;
+				this.yieldTo([holder], size.owner);
+				return;
+			}
 			if (typeof size.columns === 'number' && typeof size.rows === 'number' && this.original === undefined) {
-				this.original = { cols: size.columns, rows: size.rows };
+				const leftover = this.lastPhoneSize?.cols === size.columns && this.lastPhoneSize.rows === size.rows;
+				this.original = leftover && this.lastMacSize !== undefined ? this.lastMacSize : { cols: size.columns, rows: size.rows };
+				this.lastMacSize = this.original;
 			}
 			// 持ち主でない間の resize は「望んだ寸法」に控えられ、take した時点で効く（描き直しは 1 回）
 			await this.resize(wanted);
+			this.lastPhoneSize = wanted;
 			const eventsBefore = this.ownerEvents;
 			let result: { blocks?: { block_id?: unknown; owner?: unknown }[] };
 			this.takeFailed = true;
@@ -450,6 +497,7 @@ export class ParadisRexPaneFit {
 			}
 		} else {
 			await this.resize(wanted);
+			this.lastPhoneSize = wanted;
 		}
 		if (this.holder === holder && this.wanted === wanted) {
 			this.sendState(holder, 'self', undefined, wanted);
@@ -472,6 +520,7 @@ export class ParadisRexPaneFit {
 		// 自分の disown の出来事（持ち主なし）が応答より先に届くので、送る前に持ち主でなくする
 		this.owned = false;
 		this.original = undefined;
+		this.lastPhoneSize = undefined;
 		try {
 			await this.call('session.disown_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId] });
 		} catch (error) {
