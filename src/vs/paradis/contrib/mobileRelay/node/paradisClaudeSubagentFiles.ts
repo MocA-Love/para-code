@@ -25,6 +25,10 @@ import { join, resolve, sep } from '../../../../base/common/path.js';
 export const PARADIS_CLAUDE_WORKFLOW_SUBAGENT_TYPE = 'workflow-subagent';
 /** 1 つのフォルダで見る項目の上限（壊れた・巨大な置き場で readdir の結果を全部は見ない）。 */
 const MAX_DIR_ENTRIES = 2_000;
+/** 1 つのフォルダで見る子の transcript の上限。子だけに絞ってから当てる（meta.json などを数えると、子が 1000 件を超えた会話で新しい子が漏れる）。 */
+const MAX_AGENT_FILES = 20_000;
+/** 子の transcript の stat を同時に待つ数。 */
+const STAT_BATCH = 32;
 /** 見る Workflow の数の上限（新しい順）。 */
 const MAX_WORKFLOW_RUNS = 20;
 const AGENT_FILE_PATTERN = /^agent-([A-Za-z0-9._:-]{1,500})\.jsonl$/;
@@ -56,6 +60,9 @@ export interface IParadisClaudeSubagentFile {
 	readonly id: string;
 	readonly path: string;
 	readonly mtime: number;
+	readonly size: number;
+	readonly dev: number;
+	readonly ino: number;
 	/** Workflow の子なら、その実行の ID。 */
 	readonly runId?: string;
 }
@@ -67,34 +74,43 @@ export function paradisClaudeSubagentsDir(rootTranscriptPath: string): string {
 	return join(dir, filename, 'subagents');
 }
 
-async function readDirBounded(dir: string): Promise<readonly Dirent[]> {
+async function readDirBounded(dir: string, accepts: (entry: Dirent) => boolean = () => true, limit = MAX_DIR_ENTRIES): Promise<readonly Dirent[]> {
 	try {
-		const entries = await fs.readdir(dir, { withFileTypes: true });
-		return entries.length > MAX_DIR_ENTRIES ? entries.slice(0, MAX_DIR_ENTRIES) : entries;
+		const entries = (await fs.readdir(dir, { withFileTypes: true })).filter(accepts);
+		return entries.length > limit ? entries.slice(0, limit) : entries;
 	} catch {
 		return [];
 	}
 }
 
+/** 子の transcript のファイル名の、子の ID。子でなければ undefined。 */
+function agentIdOfFileName(name: string): string | undefined {
+	const id = AGENT_FILE_PATTERN.exec(name)?.[1];
+	// `/btw` の脇の質問も同じ置き場に `agent-aside_question-*` として書かれるが、サブエージェントではない
+	return id === undefined || id.startsWith('aside_question-') ? undefined : id;
+}
+
 async function collectAgentFiles(dir: string, runId: string | undefined, isAllowed: (path: string) => Promise<boolean>): Promise<IParadisClaudeSubagentFile[]> {
 	const files: IParadisClaudeSubagentFile[] = [];
-	for (const entry of await readDirBounded(dir)) {
-		// Dirent はリンク自体を表す（isFile は false）ので、シンボリックリンクはここで落ちる
-		if (!entry.isFile()) {
-			continue;
-		}
-		const match = AGENT_FILE_PATTERN.exec(entry.name);
-		// `/btw` の脇の質問も同じ置き場に `agent-aside_question-*` として書かれるが、サブエージェントではない
-		if (match === null || match[1].startsWith('aside_question-')) {
-			continue;
-		}
-		const path = join(dir, entry.name);
-		if (!await isAllowed(path)) {
-			continue;
-		}
-		const stat = await fs.stat(path).catch(() => undefined);
-		if (stat?.isFile()) {
-			files.push({ id: match[1], path, mtime: stat.mtimeMs, ...(runId !== undefined ? { runId } : {}) });
+	// Dirent はリンク自体を表す（isFile は false）ので、シンボリックリンクはここで落ちる
+	const entries = await readDirBounded(dir, entry => entry.isFile() && agentIdOfFileName(entry.name) !== undefined, MAX_AGENT_FILES);
+	const paths = entries.map(entry => ({ id: agentIdOfFileName(entry.name)!, path: join(dir, entry.name) }));
+	// 同じフォルダのリンクでないファイルは、実体の場所もフォルダで決まる。許可は、確かに在るファイル 1 つで確かめれば足りる
+	// （中身を読む側は、開くたびに 1 件ずつ確かめ直す）
+	let allowed = false;
+	for (let start = 0; start < paths.length; start += STAT_BATCH) {
+		const stats = await Promise.all(paths.slice(start, start + STAT_BATCH).map(async file => ({ file, stat: await fs.stat(file.path).catch(() => undefined) })));
+		for (const { file, stat } of stats) {
+			if (!stat?.isFile()) {
+				continue;
+			}
+			if (!allowed) {
+				if (!await isAllowed(file.path)) {
+					return [];
+				}
+				allowed = true;
+			}
+			files.push({ id: file.id, path: file.path, mtime: stat.mtimeMs, size: stat.size, dev: stat.dev, ino: stat.ino, ...(runId !== undefined ? { runId } : {}) });
 		}
 	}
 	return files;
@@ -195,10 +211,7 @@ export async function paradisClaudeWorkflowRunLastWrite(rootTranscriptPath: stri
 	}
 	const dir = join(paradisClaudeSubagentsDir(rootTranscriptPath), 'workflows', runId);
 	let latest: number | undefined;
-	for (const entry of await readDirBounded(dir)) {
-		if (!entry.isFile() || (entry.name !== 'journal.jsonl' && !AGENT_FILE_PATTERN.test(entry.name))) {
-			continue;
-		}
+	for (const entry of await readDirBounded(dir, entry => entry.isFile() && (entry.name === 'journal.jsonl' || AGENT_FILE_PATTERN.test(entry.name)), MAX_AGENT_FILES)) {
 		const stat = await fs.stat(join(dir, entry.name)).catch(() => undefined);
 		if (stat !== undefined && (latest === undefined || stat.mtimeMs > latest)) {
 			latest = stat.mtimeMs;
