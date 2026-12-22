@@ -90,6 +90,19 @@ export function paradisScheduledRunSpaceName(definitionName: string, at: Date): 
 	return localize('paradis.scheduledRuns.spaceName', "{0}（{1}/{2} {3}:{4}）", definitionName, at.getMonth() + 1, at.getDate(), at.getHours(), String(at.getMinutes()).padStart(2, '0'));
 }
 
+/**
+ * Bot の定期実行のペインの入力と終わりを見張る。閉じたら、このペインの購読を `panes` から外して捨てる
+ * （残すと、閉じたターミナルを回数の分だけつかみ続ける）。
+ */
+export function paradisWatchBotTaskPane(panes: DisposableStore, pane: Pick<ITerminalInstance, 'onDidInputData' | 'onDisposed'>, onInput: (data: string) => void, onClosed: () => void): void {
+	const store = panes.add(new DisposableStore());
+	store.add(pane.onDidInputData(onInput));
+	store.add(Event.once(pane.onDisposed)(() => {
+		panes.delete(store);
+		onClosed();
+	}));
+}
+
 export class ParadisScheduledRunsRunner extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'paradis.scheduledRunsRunner';
@@ -288,13 +301,12 @@ export class ParadisScheduledRunsRunner extends Disposable implements IWorkbench
 		// Bot の定期実行は会話のペインで走るので、閉じたら（止める・打ち切り・終わった後に閉じる・利用者が閉じる）その場で
 		// 結び付けを外す。外れないままだと次の回が「会話が開いている」で見送られる
 		if (run.definition.target.botTask !== undefined && launchedInstance !== undefined && paneToken !== undefined) {
-			const input = launchedInstance.onDidInputData(data => this.taskPaneDrafts.set(launchedInstance, paradisBotDraftAfterInput(this.taskPaneDrafts.get(launchedInstance) === true, data)));
-			this.botPaneReleases.add(input);
-			this.botPaneReleases.add(Event.once(launchedInstance.onDisposed)(() => {
-				input.dispose();
+			paradisWatchBotTaskPane(this.botPaneReleases, launchedInstance, data => {
+				this.taskPaneDrafts.set(launchedInstance, paradisBotDraftAfterInput(this.taskPaneDrafts.get(launchedInstance) === true, data));
+			}, () => {
 				this.taskPaneDrafts.delete(launchedInstance);
 				this.botsService.releasePane(paneToken).catch(error => this.logService.warn('[ParadisScheduledRuns] releasing a bot task pane failed', error));
-			}));
+			});
 		}
 		if (run.finished) {
 			// 起動している間に打ち切り・停止が決まった
