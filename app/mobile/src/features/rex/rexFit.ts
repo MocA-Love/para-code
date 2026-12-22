@@ -8,7 +8,9 @@ import type { RexPaneState } from './rex.js';
  *
  *  - PC の設定がオンで（`rex-list` の `fit`）、PC が `rex.fit.v1` を広告し、この端末が入力できるときだけ合わせる
  *  - 合わせる間は表示を固定の文字サイズにし、入る桁・行を PC へ頼む（縮めて表示するのをやめる）
- *  - Mac の Rex（やほかの端末）に取られたら譲り、縮めて表示に戻す。合わせ直すのは利用者が選んだときだけ
+ *  - Mac の Rex（やほかの端末）に取られたら譲り、縮めて表示に戻す。利用者が選び直したら合わせ直す（入力したときと、アプリが
+ *    前面に戻ったときは、PC が自分で合わせ直して `self` を知らせてくる）
+ *  - 合わせられなかったら黙って縮めず、理由と「スマホに合わせる」を出す
  */
 
 /** PC から届いた、このペインの大きさを誰が決めているか。 */
@@ -41,9 +43,16 @@ export function rexFitsToPhone(input: { readonly pcSupportsFit: boolean; readonl
 	return rexFitYieldOf(input.status) === undefined && input.status?.reason !== 'failed';
 }
 
-/** 譲ったときの案内（見出しと本文）。 */
-export function rexFitYieldCopy(yielded: RexFitYield): { readonly title: string; readonly body: string } {
-	switch (yielded) {
+/** 上に出す案内の種類（譲った相手か、合わせられなかった `failed`）。出すものが無ければ `undefined`。 */
+export function rexFitNoticeOf(status: RexFitStatus | undefined): RexFitYield | 'failed' | undefined {
+	return rexFitYieldOf(status) ?? (status?.reason === 'failed' ? 'failed' : undefined);
+}
+
+/** 譲った・合わせられなかったときの案内（見出しと本文）。 */
+export function rexFitNoticeCopy(notice: RexFitYield | 'failed'): { readonly title: string; readonly body: string } {
+	switch (notice) {
+		case 'failed':
+			return { title: 'スマホの大きさにできませんでした', body: 'Mac の Rex から返事が無いか、断られたため、Mac の大きさで表示しています。' };
 		case 'mac':
 			return { title: 'Mac 側で操作中', body: 'Mac の Rex がこのペインを使っているため、Mac の大きさで表示しています。' };
 		case 'other':
@@ -55,3 +64,7 @@ export function rexFitYieldCopy(yielded: RexFitYield): { readonly title: string;
 
 /** 寸法を PC へ頼むまで待つ時間（回転・iPad の列幅の変化が続く間は 1 回にまとめる）。 */
 export const REX_FIT_SEND_DELAY_MS = 300;
+
+/** 頼んでから PC の返事（`rex-fit-state`）を待つ時間（PC がやり直す時間より長くする）と、返事が無いときに頼み直す回数。 */
+export const REX_FIT_REPLY_TIMEOUT_MS = 15_000;
+export const REX_FIT_RESENDS = 1;

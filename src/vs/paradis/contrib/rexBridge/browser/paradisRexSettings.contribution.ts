@@ -35,7 +35,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			type: 'boolean',
 			default: false,
 			scope: ConfigurationScope.APPLICATION,
-			markdownDescription: localize('paradis.rex.fitToPhone', "モバイルで Rex のペインを開いている間、そのペインの桁数と行数をモバイルの画面に合わせます。閉じた・離れた・接続が切れたときは元の大きさに戻します。合わせている間は Mac の Rex にも同じ大きさで表示されます。Mac の Rex がペインを取り戻したときは、取り返さずに Mac 側へ譲ります。入力を許可した端末（`#paradis.rex.devices#` が `input`）だけが合わせられます。"),
+			markdownDescription: localize('paradis.rex.fitToPhone', "モバイルで Rex のペインを開いている間、そのペインの桁数と行数をモバイルの画面に合わせます。閉じた・離れた・接続が切れたときは元の大きさに戻します。合わせている間は Mac の Rex にも同じ大きさで表示されます。Mac で Rex を使い始めたら Mac 側へ譲り、モバイルで入力するかアプリを開き直すと、またモバイルの大きさになります。入力を許可した端末（`#paradis.rex.devices#` が `input`）だけが合わせられます。モバイルのアプリは 0.12.45 以降が必要です。"),
 		},
 	},
 });
