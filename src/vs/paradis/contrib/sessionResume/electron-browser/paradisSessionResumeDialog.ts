@@ -1495,7 +1495,7 @@ export class ParadisSessionResumeDialog extends Disposable {
 		if (this.listedAt === before) {
 			return session;
 		}
-		// 答えなかったマシン（切れている SSH 先など）の会話は一覧に出ないが、消えたとは限らない
+		// 答えなかったマシン（切れている SSH 先など）の会話と、上限の件数から押し出された会話は、一覧に無くても消えたとは限らない
 		return this.sessions.find(candidate => candidate.catalogId === session.catalogId) ?? (this.client.mayStillExist(session.catalogId) ? session : undefined);
 	}
 
