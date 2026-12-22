@@ -88,6 +88,8 @@ export interface IParadisCcusageModelBreakdown {
 	readonly cacheCreationTokens?: number;
 	readonly cacheReadTokens?: number;
 	readonly cost?: number;
+	/** ccusage の価格表にそのモデルが無い（金額は 0 か、単価の分かった分だけ）。20.0.46 と 20.1.3 の `--offline` で出ることを確かめた（2026-12-22）。 */
+	readonly missingPricing?: boolean;
 }
 
 /** 統合 `ccusage daily --json` の1日分。 */
@@ -228,14 +230,32 @@ export interface IParadisCcusageModelCostTotal {
 	readonly outputTokens: number;
 	readonly cacheCreationTokens: number;
 	readonly cacheReadTokens: number;
+	/** ccusage が単価を知らないと印を付けた分を含む。 */
+	readonly missingPricing?: boolean;
 }
 
 /**
- * トークンを使っているのに金額が 0 のモデル（ccusage の価格表がまだそのモデルを知らない）を、渡した順に返す。
- * 特定のモデル名は決め打ちしない。金額が欠けた値（NaN）も 0 と同じに扱う。
+ * 単価の分からない分を含むか。ccusage の印（`missingPricing`）が付いているか、トークンを使っているのに金額が 0 のとき
+ * （印を出さない古い ccusage のため）。特定のモデル名は決め打ちしない。金額が欠けた値（NaN）も 0 と同じに扱う。
  */
+export function paradisCcusageIsUnpriced(total: Omit<IParadisCcusageModelCostTotal, 'model'>): boolean {
+	return total.missingPricing === true
+		|| (total.inputTokens + total.outputTokens + total.cacheCreationTokens + total.cacheReadTokens > 0 && !(total.cost > 0));
+}
+
+/** 単価の分からない分を含むモデル（{@link paradisCcusageIsUnpriced}）を、渡した順に返す。 */
 export function paradisCcusageUnpricedModels(totals: readonly IParadisCcusageModelCostTotal[]): string[] {
-	return totals
-		.filter(total => total.inputTokens + total.outputTokens + total.cacheCreationTokens + total.cacheReadTokens > 0 && !(total.cost > 0))
-		.map(total => total.model);
+	return totals.filter(paradisCcusageIsUnpriced).map(total => total.model);
+}
+
+/** モデルごとの内訳に、単価の分からない分があるか。 */
+export function paradisCcusageHasUnpriced(breakdowns: readonly IParadisCcusageModelBreakdown[] | undefined): boolean {
+	return (breakdowns ?? []).some(breakdown => paradisCcusageIsUnpriced({
+		cost: breakdown.cost ?? 0,
+		inputTokens: breakdown.inputTokens ?? 0,
+		outputTokens: breakdown.outputTokens ?? 0,
+		cacheCreationTokens: breakdown.cacheCreationTokens ?? 0,
+		cacheReadTokens: breakdown.cacheReadTokens ?? 0,
+		missingPricing: breakdown.missingPricing,
+	}));
 }

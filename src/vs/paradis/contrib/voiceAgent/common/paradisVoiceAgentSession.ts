@@ -14,6 +14,7 @@ import type { ParadisVoiceAgentBargeReason, ParadisVoiceAgentDropReason } from '
 import type { ParadisVoiceIoErrorCode } from './paradisVoiceIo.js';
 import type { ParadisVoiceAgentSpeakerVerdict } from './paradisVoiceAgentConfirm.js';
 import type { IParadisVoiceAgentVoiceprint, ParadisVoiceAgentWakePhrase } from './paradisVoiceAgentWake.js';
+import type { IParadisVoiceAgentLiveCall, IParadisVoiceAgentLiveFunction, IParadisVoiceAgentLiveToolResponse, IParadisVoiceAgentLiveUsage } from './paradisVoiceAgentGeminiLive.js';
 
 export const PARADIS_VOICE_AGENT_SESSION_CHANNEL = 'paradisVoiceAgentSession';
 /** 声の会話の utility process の入口。 */
@@ -23,8 +24,9 @@ export const PARADIS_VOICE_AGENT_SESSION_MODULE_ID = 'vs/paradis/contrib/voiceAg
 export type ParadisVoiceAgentServiceFailure = 'invalidKey' | 'limited' | 'server' | 'network';
 
 export interface IParadisVoiceAgentSessionStart {
-	/** ElevenLabs の鍵（聞き取りと読み上げの両方）。utility process のメモリにだけ置く */
+	/** ElevenLabs の鍵（聞き取りと読み上げの両方）。utility process のメモリにだけ置く。Gemini Live では使わない（空） */
 	readonly elevenLabsKey: string;
+	/** 読み上げの声（ElevenLabs）。Gemini Live では使わない（空） */
 	readonly voiceId: string;
 	/** 再生の速さ。 */
 	readonly rate: number;
@@ -32,6 +34,17 @@ export interface IParadisVoiceAgentSessionStart {
 	readonly language: string;
 	/** 押して話す。true なら setTalking(true) の間だけマイクを送る */
 	readonly pushToTalk: boolean;
+	/**
+	 * Gemini Live の作り。あれば Scribe と ElevenLabs の代わりに、Gemini Live が聞き取り・返事・声を受け持つ。
+	 * 道具は窓が行い（toolCall の知らせ）、結果を liveToolResponse で返す。
+	 */
+	readonly live?: {
+		/** Gemini の鍵。utility process のメモリにだけ置く */
+		readonly geminiKey: string;
+		readonly model: string;
+		readonly system: string;
+		readonly functions: readonly IParadisVoiceAgentLiveFunction[];
+	};
 	/** ウェイクワードで起きる。あれば待ち受けから始め、聞き取りへは起きてから送る */
 	readonly wake?: {
 		readonly phrase: ParadisVoiceAgentWakePhrase;
@@ -60,8 +73,18 @@ export type IParadisVoiceAgentSessionEvent =
 	| { readonly type: 'stopped'; readonly reason: ParadisVoiceAgentBargeReason; readonly abortReply: boolean }
 	| { readonly type: 'speaking'; readonly speaking: boolean }
 	| { readonly type: 'usage'; readonly listenSeconds: number; readonly speechChars: number }
+	/** Gemini Live: 利用者の発話（回り込み・相づちを除いたもの）。返事は Gemini が作るので、窓は記録と確かめの答えにだけ使う */
+	| { readonly type: 'liveHeard'; readonly text: string }
+	/** Gemini Live: 返事 1 回分の書き起こし。interrupted なら途中で止めた */
+	| { readonly type: 'liveReply'; readonly text: string; readonly interrupted: boolean }
+	/** Gemini Live: 道具を呼んだ。窓は必ず liveToolResponse で答える */
+	| { readonly type: 'liveToolCall'; readonly calls: readonly IParadisVoiceAgentLiveCall[] }
+	/** Gemini Live: 呼んだ道具を取り下げた（話し始めた等）。まだ行っていなければ行わない */
+	| { readonly type: 'liveToolCancel'; readonly ids: readonly string[] }
+	/** Gemini Live: 1 回分のトークン数（足し上げて費用にする） */
+	| { readonly type: 'liveUsage'; readonly usage: IParadisVoiceAgentLiveUsage }
 	| { readonly type: 'failed'; readonly where: 'mic'; readonly code: ParadisVoiceIoErrorCode; readonly detail: string }
-	| { readonly type: 'failed'; readonly where: 'listen' | 'speech'; readonly code: ParadisVoiceAgentServiceFailure; readonly detail: string }
+	| { readonly type: 'failed'; readonly where: 'listen' | 'speech' | 'live'; readonly code: ParadisVoiceAgentServiceFailure; readonly detail: string }
 	| { readonly type: 'failed'; readonly where: 'wake'; readonly code: 'modelMissing' | 'engineMissing'; readonly detail: string };
 
 export interface IParadisVoiceAgentSession {
@@ -88,4 +111,8 @@ export interface IParadisVoiceAgentSession {
 	startEnroll(): Promise<void>;
 	finishEnroll(): Promise<IParadisVoiceAgentVoiceprint | 'tooShort' | 'notStarted'>;
 	cancelEnroll(forget: boolean): Promise<void>;
+	/** Gemini Live: 道具の結果を返す。 */
+	liveToolResponse(responses: readonly IParadisVoiceAgentLiveToolResponse[]): Promise<void>;
+	/** Gemini Live: 文字で話しかける（文字の欄・Para Code からの知らせ）。 */
+	liveSendText(text: string): Promise<void>;
 }

@@ -10,7 +10,7 @@ import { USAGE_PROVIDER_COLUMN_GAP, usageMetersPerRowFor, usageProviderColumnWid
 import { haptic } from '../../../src/haptics.js';
 import { alpha, colors, radius, space, type } from '../../../src/theme.js';
 import { useNow } from '../../../src/time.js';
-import { resourcePercentColor, staleValueLabel, todayCost, updatedAtLabel } from '../../../src/usageFormat.js';
+import { resourcePercentColor, staleValueLabel, todayCost, todayUnpriced, updatedAtLabel } from '../../../src/usageFormat.js';
 import { HeaderButton, Icon, Meter, MeterRow, iconSize } from '../../../src/ui/index.js';
 import { GroupHeader, SettingsScreen } from '../../../src/features/settings/settingsScaffold.js';
 import { settingsRoutes, type UsageDetailPage } from '../../../src/features/settings/settingsRoutes.js';
@@ -18,7 +18,7 @@ import { UsageHostPicker } from '../../../src/features/settings/usageHost.js';
 import { DetailMessage, DetailNotConnected, DetailRefreshButton } from '../../../src/features/settings/usageDetailParts.js';
 import { aggregateModels, unpricedModelNote } from '../../../src/features/settings/usageDetailModel.js';
 import { ProviderUsageSection, UsageBigValue, UsageRow, UsageRowTitle, UsageSection, UsageSeparator } from '../../../src/features/settings/usageSections.js';
-import { accountNumbers, formatUsd, ratioPercent, recentDailyAverage, usageFootNote, withEmailMaskNote } from '../../../src/features/settings/usageSummary.js';
+import { accountNumbers, formatPricedUsd, formatUsd, ratioPercent, recentDailyAverage, usageFootNote, withEmailMaskNote } from '../../../src/features/settings/usageSummary.js';
 import {
 	aggregateAccounts,
 	aggregateHiddenAccounts,
@@ -223,7 +223,7 @@ function UsageAllView() {
 		`${scopeCountLabel(entries)}の合計${onlineCount < entries.length ? `（オフライン ${entries.length - onlineCount}）` : ''}`,
 		fetchedTimes.length > 0 ? updatedAtLabel(Math.min(...fetchedTimes), now) : undefined,
 	].filter((part): part is string => part !== undefined).join(' · ');
-	const costValues = Object.fromEntries(cost.rows.map(row => [row.key, { value: row.today !== undefined ? formatUsd(row.today) : undefined, at: row.at }]));
+	const costValues = Object.fromEntries(cost.rows.map(row => [row.key, { value: row.today !== undefined ? formatPricedUsd(row.today, row.unpriced) : undefined, at: row.at }]));
 	const emailMasked = useUsageEmailMask(s => s.masked);
 	// 隠したアカウントの番号は、見えているアカウントの後ろに振る（見えているアカウントの番号はホームと同じ）
 	const numbers = emailMasked ? accountNumbers([...claude, ...codex, ...antigravity, ...hiddenClaude, ...hiddenCodex, ...hiddenAntigravity].map(item => item.account)) : undefined;
@@ -255,7 +255,7 @@ function UsageAllView() {
 					<AggregatedFetchNotes items={fetchNoteItems(overview, 'cost')} now={now} />
 					<UsageSection title="今日のコスト" icon={Activity} onPress={() => openDetail('cost')}>
 						<UsageRow trailing="chevron">
-							<UsageBigValue>{cost.today !== undefined ? formatUsd(cost.today) : '—'}</UsageBigValue>
+							<UsageBigValue>{cost.today !== undefined ? formatPricedUsd(cost.today, cost.todayUnpriced) : '—'}</UsageBigValue>
 							<Text style={styles.small}>
 								{cost.today === undefined && cost.merged === undefined
 									? (costLoading ? '取得しています…' : 'まだ取得していません')
@@ -420,7 +420,7 @@ function UsageSourceView() {
 					<UsageFetchNote error={overview.errorOf(key, 'cost')} hasPrevious={cost !== undefined} staleAt={staleNote(cost)} now={now} />
 					<UsageSection title="今日のコスト" icon={Activity} onPress={() => openDetail('cost')} dimmed={dimmed}>
 						<UsageRow trailing="chevron">
-							<UsageBigValue>{cost !== undefined ? formatUsd(todayCost(cost.value, now)) : '—'}</UsageBigValue>
+							<UsageBigValue>{cost !== undefined ? formatPricedUsd(todayCost(cost.value, now), todayUnpriced(cost.value, now)) : '—'}</UsageBigValue>
 							<Text style={styles.small}>
 								{cost === undefined
 									? (loadingCost ? '取得しています…' : 'まだ取得していません')

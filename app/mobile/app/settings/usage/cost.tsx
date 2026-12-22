@@ -11,7 +11,7 @@ import { useAppIsActive } from '../../../src/hooks/useAppIsActive.js';
 import { MobileWarmLeaseLifecycle, type UsageAgent, type UsageBlockData } from '../../../src/store.js';
 import { colors, space, type } from '../../../src/theme.js';
 import { formatRelativeTime, useNow } from '../../../src/time.js';
-import { localDateKey, dayCost, staleValueLabel, updatedAtLabel } from '../../../src/usageFormat.js';
+import { localDateKey, dayCost, dayUnpriced, staleValueLabel, updatedAtLabel } from '../../../src/usageFormat.js';
 import { Icon, ListGroup, ListRow, iconSize } from '../../../src/ui/index.js';
 import { GroupHeader, SettingsScreen } from '../../../src/features/settings/settingsScaffold.js';
 import { UsageHostPicker } from '../../../src/features/settings/usageHost.js';
@@ -21,7 +21,7 @@ import { AggregatedFetchNotes, UsageEntryRows, UsageFetchNote, fetchNoteItems } 
 import { useUsageAutoRefresh, useUsageOverview, useUsageStore } from '../../../src/features/usage/usageStore.js';
 import { useUsageScope } from '../../../src/features/usage/useUsageScope.js';
 import { voiceDayLabel, voiceShortDate } from '../../../src/features/usage/voiceUsageModel.js';
-import { formatUsd } from '../../../src/features/settings/usageSummary.js';
+import { formatPricedUsd, formatUsd } from '../../../src/features/settings/usageSummary.js';
 import {
 	AGENT_LABEL,
 	agentsInData,
@@ -171,6 +171,9 @@ export default function CostScreen() {
 				return row !== undefined ? dayCost(row, agentFilter) : 0;
 			})()
 			: undefined;
+	const todayIsUnpriced = summary !== undefined
+		? summary.todayUnpriced
+		: dayUnpriced(data?.days.find(d => d.date === localDateKey(new Date(now))), agentFilter);
 	const totals = data !== undefined ? costTotals(data, windowDays, agentFilter, now) : undefined;
 	const allModels = data !== undefined ? aggregateModels(data, windowDays, agentFilter, now) : [];
 	const models = allModels.slice(0, TOP_MODELS);
@@ -188,8 +191,8 @@ export default function CostScreen() {
 		segments: day.segments,
 		dayLabel: voiceDayLabel(day.date),
 		valueLabel: day.topModel !== undefined && day.total > 0
-			? `${formatUsd(day.total)} · ${prettyModelName(day.topModel.model)} ${formatUsd(day.topModel.cost)}`
-			: formatUsd(day.total),
+			? `${formatPricedUsd(day.total, day.unpriced)} · ${prettyModelName(day.topModel.model)} ${formatUsd(day.topModel.cost)}`
+			: formatPricedUsd(day.total, day.unpriced),
 	}));
 	const legend = seriesLegend(chartModels, seriesColors).map(item => ({ key: item.key, color: item.color, label: item.model !== undefined ? prettyModelName(item.model) : 'その他' }));
 	const projectGroups = data !== undefined ? groupProjects(aggregateProjects(data, windowDays, now)).slice(0, TOP_PROJECTS) : [];
@@ -203,10 +206,10 @@ export default function CostScreen() {
 		: 1;
 	const blockApplies = agentFilter === 'all' || agentFilter === 'claude';
 	const agentSplit = !agentFiltered && totals !== undefined && totals.agentCosts.length > 1
-		? totals.agentCosts.map(item => `${AGENT_LABEL[item.agent]} ${formatUsd(item.cost)}`).join(' · ')
+		? totals.agentCosts.map(item => `${AGENT_LABEL[item.agent]} ${formatPricedUsd(item.cost, item.unpriced)}`).join(' · ')
 		: undefined;
 	const costSub = [
-		period !== 'today' && todayCost !== undefined ? `今日 ${formatUsd(todayCost)}` : undefined,
+		period !== 'today' && todayCost !== undefined ? `今日 ${formatPricedUsd(todayCost, todayIsUnpriced)}` : undefined,
 		agentFiltered ? `${AGENT_LABEL[agentFilter]}のみ` : agentSplit,
 	].filter((part): part is string => part !== undefined).join('\n') || undefined;
 	const label = scope.kind === 'all'
@@ -265,7 +268,7 @@ export default function CostScreen() {
 
 					<View style={styles.kpis}>
 						<StatTiles>
-							<StatTile label={`コスト（${periodLabel}）`} value={formatUsd(totals.cost)} sub={costSub} />
+							<StatTile label={`コスト（${periodLabel}）`} value={formatPricedUsd(totals.cost, totals.unpriced)} sub={costSub} />
 							<StatTile label="合計トークン" value={formatTokens(totals.totalTokens)} sub={`入力 ${formatTokens(totals.inputTokens)} · 出力 ${formatTokens(totals.outputTokens)}`} />
 						</StatTiles>
 						<StatTiles>
@@ -281,7 +284,7 @@ export default function CostScreen() {
 									? 'Claude Code だけの値です'
 									: block === undefined
 										? '進行中のブロックはありません'
-										: block.costPerHour !== undefined ? `約 ${formatUsd(block.costPerHour)}/時` : undefined}
+										: block.costPerHour !== undefined ? `約 ${formatPricedUsd(block.costPerHour, block.unpriced)}/時` : undefined}
 							/>
 						</StatTiles>
 					</View>
@@ -294,7 +297,7 @@ export default function CostScreen() {
 							<GroupHeader title={`PC ごとの今日のコスト${agentFiltered ? `（${AGENT_LABEL[agentFilter as UsageAgent]}のみ）` : ''}`} />
 							<UsageEntryRows
 								entries={overview.entries}
-								values={Object.fromEntries(summary.rows.map(row => [row.key, { value: row.today !== undefined ? formatUsd(row.today) : '—', at: row.at }]))}
+								values={Object.fromEntries(summary.rows.map(row => [row.key, { value: row.today !== undefined ? formatPricedUsd(row.today, row.unpriced) : '—', at: row.at }]))}
 								now={now}
 								showResources={false}
 								onOpen={entry => { haptic('move'); router.push(settingsRoutes.usageDetail('cost', entry.key)); }}
@@ -326,8 +329,8 @@ export default function CostScreen() {
 									key={model.model}
 									leading={<SeriesDot color={color} />}
 									name={prettyModelName(model.model)}
-									value={formatUsd(model.cost)}
-									valueNote={`(${sharePercent(model.cost, totals.cost).toFixed(1)}%)`}
+									value={formatPricedUsd(model.cost, model.unpriced)}
+									valueNote={model.cost > 0 ? `(${sharePercent(model.cost, totals.cost).toFixed(1)}%)` : undefined}
 									sub={`${AGENT_LABEL[model.agent]} · ${formatTokens(model.tokens)} トークン`}
 									segments={[{ percent: barPercent(model.cost, maxModelCost), color }]}
 								/>
@@ -363,7 +366,7 @@ export default function CostScreen() {
 									key={`${session.rawProject}-${index}`}
 									label={session.rawProject.startsWith('-') ? projectDisplayName(session.rawProject) : session.project}
 									hint={`${session.models.map(prettyModelName).join('・') || '—'} · ${formatTokens(session.totalTokens)} トークン · ${session.lastActivity !== undefined ? formatRelativeTime(session.lastActivity, now) : '—'}`}
-									value={formatUsd(session.totalCost)}
+									value={formatPricedUsd(session.totalCost, session.unpriced)}
 								/>
 							))}
 						</ListGroup>
@@ -395,8 +398,8 @@ function BlockCard({ block, now, sources }: { block: UsageBlockData; now: number
 						<Bar segments={[{ percent: progress.ratio * 100, color: colors.blue }]} />
 					</View>
 					<View style={styles.blockStats}>
-						<BlockStat label="今のコスト" value={formatUsd(block.costUSD)} />
-						{block.projectedCost !== undefined ? <BlockStat label="予測コスト" value={formatUsd(block.projectedCost)} /> : null}
+						<BlockStat label="今のコスト" value={formatPricedUsd(block.costUSD, block.unpriced)} />
+						{block.projectedCost !== undefined ? <BlockStat label="予測コスト" value={formatPricedUsd(block.projectedCost, block.unpriced)} /> : null}
 						{block.projectedTokens !== undefined ? <BlockStat label="予測トークン" value={formatTokens(block.projectedTokens)} /> : null}
 					</View>
 				</View>

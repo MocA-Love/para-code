@@ -3,7 +3,7 @@
 import { colors } from './theme.js';
 import { formatRelativeTime } from './time.js';
 import { resourcePercentLevel, type UsageLevel } from './systemResources.js';
-import type { RateLimitAccount, RateLimitProviderSnapshot, UsageAgent, UsageDashboardResult, UsageDayData } from './store.js';
+import type { RateLimitAccount, RateLimitProviderSnapshot, UsageAgent, UsageDashboardResult, UsageDayData, UsageModelSlice } from './store.js';
 
 /**
  * 使用量まわり（まとめ画面「使用量」と、コスト / 利用上限 / RTK の節約 / GitHub API / システム）で
@@ -51,6 +51,26 @@ export function localDateKey(date: Date): string {
 /** その日のうち、選んだエージェントぶんだけのコスト合計（'all' は全エージェント）。 */
 export function dayCost(day: UsageDayData, agent: UsageAgent | 'all'): number {
 	return day.models.reduce((sum, m) => (agent === 'all' || m.agent === agent ? sum + m.cost : sum), 0);
+}
+
+/**
+ * 単価の分からない分を含むか。PC から届いた印（`missingPricing`）か、トークンを使っているのに金額が 0 のとき
+ * （印を送らない古い PC のため。PC の `paradisCcusageIsUnpriced` と同じ判定）。
+ */
+export function isUnpricedSlice(slice: UsageModelSlice): boolean {
+	return slice.missingPricing === true
+		|| (slice.inputTokens + slice.outputTokens + slice.cacheCreationTokens + slice.cacheReadTokens > 0 && !(slice.cost > 0));
+}
+
+/** その日のうち、選んだエージェントに単価の分からない分があるか。 */
+export function dayUnpriced(day: UsageDayData | undefined, agent: UsageAgent | 'all' = 'all'): boolean {
+	return (day?.models ?? []).some(slice => (agent === 'all' || slice.agent === agent) && isUnpricedSlice(slice));
+}
+
+/** 今日のコストに、単価の分からない分（金額に入っていない分）があるか。 */
+export function todayUnpriced(data: UsageDashboardResult, now: number, agent: UsageAgent | 'all' = 'all'): boolean {
+	const today = localDateKey(new Date(now));
+	return dayUnpriced(data.days.find(day => day.date === today), agent);
 }
 
 /** 今日のコスト。記録の無い日は 0。 */

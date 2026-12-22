@@ -24,7 +24,8 @@ import { Registry } from '../../../../platform/registry/common/platform.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
 import { IStatusbarEntry, IStatusbarEntryAccessor, IStatusbarService, StatusbarAlignment } from '../../../../workbench/services/statusbar/browser/statusbar.js';
 import { PARADIS_CCUSAGE_SETTING_ARCHIVE_DIRS, PARADIS_CCUSAGE_SETTING_EXEC_TIMEOUT_SECONDS } from '../common/paradisCcusage.js';
-import { ParadisCcusageClient, PARADIS_CCUSAGE_SETTING_EXECUTABLE_PATH } from './paradisCcusageClient.js';
+import { paradisFormatPricedUsd } from '../common/paradisCcusageFormat.js';
+import { IParadisCcusageTodayCost, ParadisCcusageClient, PARADIS_CCUSAGE_SETTING_EXECUTABLE_PATH } from './paradisCcusageClient.js';
 import { paradisOpenUsageDashboard } from '../../usageDashboard/electron-browser/paradisUsageDashboard.contribution.js';
 
 const SETTING_STATUS_BAR_ENABLED = 'paradis.ccusage.statusBar.enabled';
@@ -182,16 +183,21 @@ export class ParadisCcusageStatusBarContribution extends Disposable implements I
 		this.initialFetch.schedule();
 	}
 
-	private showEntry(todayCost: number | undefined): void {
+	private showEntry(today: IParadisCcusageTodayCost | undefined): void {
+		const todayCost = today?.cost;
 		this.shownCostDay = todayCost !== undefined ? startOfLocalDay(new Date()) : undefined;
-		const text = todayCost !== undefined ? `$(graph) $${todayCost.toFixed(2)}` : '$(graph) ccusage';
+		// 単価の分からないモデルだけを使った日は、$0.00 ではなく「単価不明」と出す。一部だけなら、入っていない分があることをホバーに書く
+		const unknown = today !== undefined && today.unpriced && !(today.cost > 0);
+		const text = todayCost === undefined ? '$(graph) ccusage' : unknown ? `$(graph) ${paradisFormatPricedUsd(0, true)}` : `$(graph) $${todayCost.toFixed(2)}`;
 		const properties: IStatusbarEntry = {
 			name: localize('paradis.ccusage.statusName', "ccusage"),
 			text,
 			ariaLabel: localize('paradis.ccusage.statusAria', "コーディングエージェントの利用状況（ccusage）"),
-			tooltip: todayCost !== undefined
-				? localize('paradis.ccusage.statusTooltip', "本日のコーディングエージェント利用コスト: ${0} — クリックで ccusage ダッシュボードを開く", todayCost.toFixed(2))
-				: localize('paradis.ccusage.statusTooltipNoData', "ccusage 利用状況ダッシュボードを開く"),
+			tooltip: today?.unpriced
+				? localize('paradis.ccusage.statusTooltipUnpriced', "本日のコーディングエージェント利用コスト: {0}（単価の分からないモデルの分は入っていません）— クリックで ccusage ダッシュボードを開く", paradisFormatPricedUsd(today.cost, true))
+				: todayCost !== undefined
+					? localize('paradis.ccusage.statusTooltip', "本日のコーディングエージェント利用コスト: ${0} — クリックで ccusage ダッシュボードを開く", todayCost.toFixed(2))
+					: localize('paradis.ccusage.statusTooltipNoData', "ccusage 利用状況ダッシュボードを開く"),
 			command: SHOW_DASHBOARD_COMMAND_ID,
 		};
 		if (this.entry.value) {
@@ -208,10 +214,10 @@ export class ParadisCcusageStatusBarContribution extends Disposable implements I
 		}
 		this.fetching = true;
 		try {
-			const todayCost = await this.client.fetchTodayCost();
+			const today = await this.client.fetchToday();
 			this.consecutiveFailures = 0;
 			if (this.enabled) {
-				this.showEntry(todayCost);
+				this.showEntry(today);
 			}
 		} catch {
 			// ccusage 未インストール・タイムアウト等。ボタン自体は開ける状態のまま維持する。
