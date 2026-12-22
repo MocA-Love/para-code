@@ -58,6 +58,13 @@ export interface IParadisVoiceAgentLlmRequestOptions {
 	readonly system?: string;
 	readonly tools?: readonly IParadisVoiceAgentToolDeclaration[];
 	readonly rounds?: readonly IParadisVoiceAgentToolRound[];
+	/** 返事を流しながら受ける（今は Anthropic だけ。ほかの会社では無視する） */
+	readonly stream?: boolean;
+}
+
+/** その会社の返事を流しながら受けて読めるか。 */
+export function paradisVoiceAgentLlmCanStream(provider: ParadisVoiceAgentLlmProvider): boolean {
+	return provider === 'anthropic';
 }
 
 /** 返事 1 つ分の出力の上限（声で読むので短くてよい）。 */
@@ -106,6 +113,7 @@ export function paradisVoiceAgentLlmRequest(provider: ParadisVoiceAgentLlmProvid
 					output_config: { effort },
 					...(tools.length ? { tools: tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema })) } : {}),
 					messages,
+					...(options.stream ? { stream: true } : {}),
 				}),
 			};
 		}

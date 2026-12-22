@@ -68,7 +68,9 @@ export type IParadisVoiceAgentSessionEvent =
 	/** 確定した発話を返事に渡さなかった。窓は理由を必ず出す */
 	| { readonly type: 'dropped'; readonly reason: ParadisVoiceAgentDropReason; readonly text: string }
 	/** 返事を作る番。窓は必ず返事を作るか、作れない理由を出して endReply を呼ぶ。supersedes なら作りかけの返事を捨てる */
-	| { readonly type: 'turn'; readonly text: string; readonly supersedes: boolean }
+	| { readonly type: 'turn'; readonly text: string; readonly supersedes: boolean; readonly reply: number }
+	/** 返事の最初の音を鳴らした。話し終わり（最後に大きい声が聞こえた時刻。無ければ確定した時刻）からの時間 */
+	| { readonly type: 'firstAudio'; readonly afterSpeechEndMs: number }
 	/** 読み上げを止めた。abortReply なら作りかけの返事も捨てる */
 	| { readonly type: 'stopped'; readonly reason: ParadisVoiceAgentBargeReason; readonly abortReply: boolean }
 	| { readonly type: 'speaking'; readonly speaking: boolean }
@@ -93,6 +95,13 @@ export interface IParadisVoiceAgentSession {
 	start(options: IParadisVoiceAgentSessionStart): Promise<void>;
 	/** 返事を読み上げる（返事を作り終えた）。 */
 	speak(text: string): Promise<void>;
+	/**
+	 * 返事の途中の文字を読み上げへ足す（返事を流しながら作るとき）。`reply` は turn の番号。止めた返事・古い返事の分は捨てる。
+	 * 足している間は「考え中」のまま（話し始めたら返事ごと止める）。
+	 */
+	speakPart(reply: number, text: string): Promise<void>;
+	/** speakPart で足した返事を締める（残りを読み終えたら終わる）。 */
+	speakEnd(reply: number): Promise<void>;
 	/** 返事を作らずに終えた（鍵が無い・予算を超えた・失敗した等。理由は窓が出す）。 */
 	endReply(): Promise<void>;
 	/** 利用者が止めるボタンを押した。読み上げを捨てる。 */

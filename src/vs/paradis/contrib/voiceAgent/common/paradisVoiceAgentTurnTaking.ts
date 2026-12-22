@@ -95,6 +95,11 @@ export class ParadisVoiceAgentTurnTaking {
 		return this.thinking;
 	}
 
+	/** 最後に大きい声が聞こえた時刻（話し終わりの目安）。 */
+	get lastVoiceAt(): number {
+		return this.lastLoudAt;
+	}
+
 	/** 鳴らし終える見込みの時刻。 */
 	get playingUntil(): number {
 		return this.playUntil;
