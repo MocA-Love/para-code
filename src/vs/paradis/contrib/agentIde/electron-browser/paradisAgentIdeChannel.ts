@@ -232,7 +232,7 @@ const BUILTIN_CANCELLED = 'The request was cancelled because the voice window wa
 /** 外の接続先の長い文を見せるダイアログの答えを待つ上限（Touch ID と合わせて、shared process の待ちより短く）。 */
 const PARADIS_AGENT_IDE_CLIENT_DIALOG_TIMEOUT_MS = PARADIS_CLI_CLIENT_WINDOW_DIALOG_MS;
 
-/** Touch ID の答えを待つ上限（shared process が窓を待つ 180 秒より短く）。 */
+/** Touch ID の答えを待つ上限（shared process が窓を待つ時間より短く。外の接続先は確認＋Touch ID で 270 秒、組み込みの呼び元は 180 秒）。 */
 const PARADIS_AGENT_IDE_TOUCH_ID_TIMEOUT_MS = PARADIS_CLI_CLIENT_WINDOW_TOUCH_ID_MS;
 
 const CALLER_UNKNOWN = 'Para Code cannot find your own terminal in this window yet (it may still be restoring). Retry in a few seconds.';
@@ -921,7 +921,7 @@ export class ParadisAgentIdeChannel extends Disposable implements IServerChannel
 		const channel = this.mainProcessService.getChannel(PARADIS_CLI_TOUCH_ID_CHANNEL);
 		let result: ParadisCliTouchIdResult;
 		try {
-			// shared process の待ち（180 秒）より先に諦める。諦めた後に指が触れても、何もしない
+			// shared process の待ち（外の接続先 270 秒・組み込みの呼び元 180 秒）より先に諦める。諦めた後に指が触れても、何もしない
 			result = await raceTimeout(channel.call<ParadisCliTouchIdResult>(ParadisCliTouchIdMethod.Prompt, reason), PARADIS_AGENT_IDE_TOUCH_ID_TIMEOUT_MS) ?? 'failed';
 		} catch {
 			result = 'failed';
