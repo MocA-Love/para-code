@@ -52,7 +52,10 @@ async function stampOf(path: string): Promise<{ readonly stamp: string; readonly
 	};
 }
 
-/** state DB から、子の会話の行を新しい順に 1,000 件まで調べる（同期で、その間このプロセスは止まる）。 */
+/**
+ * state DB から、子の会話の行を新しい順にすべて調べる（同期で、その間このプロセスは止まる）。件数で切ると、ほかの会話の子が
+ * 増えただけで、古い会話の子が一覧から消える。1 会話に出す数は、呼び出し側が親をたどってから絞る。
+ */
 export function paradisQueryCodexSpawnedThreads(path: string): readonly IParadisCodexSpawnedThreadRow[] {
 	let database: DatabaseSync | undefined;
 	try {
@@ -63,7 +66,6 @@ export function paradisQueryCodexSpawnedThreads(path: string): readonly IParadis
 			FROM threads
 			WHERE archived = 0 AND source LIKE '%"thread_spawn"%'
 			ORDER BY mtime DESC
-			LIMIT 1000
 		`).all() as unknown as readonly IParadisCodexSpawnedThreadRow[];
 	} finally {
 		database?.close();
