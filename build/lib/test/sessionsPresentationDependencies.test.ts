@@ -62,6 +62,8 @@ const servicesMobileNeverCreates: Record<string, string> = {
 	INotebookCellOutlineDataSourceFactory: 'Used by notebook outline and sticky scroll, which the phone never shows.',
 	INotebookOutlineEntryFactory: 'Used by the notebook outline, which the phone never shows.',
 	INotebookSearchService: 'Used by the search view model, which the phone never shows.',
+	// PARA-PATCH: Para Code's split editor commands open a terminal in the new group (editorCommands.ts splitEditor); the phone never splits editor groups.
+	IParadisEditorSplitTerminalService: 'Used only by the split editor commands, which the phone never runs.',
 	IPinnedCanvasService: 'Used by a sessions list action whose when clause requires a pinned canvas, which the phone cannot create.',
 	IReplaceService: 'Used by the search view and its results, which the phone never shows.',
 	ISearchHistoryService: 'Used by the search view and its actions, which the phone never shows.',
