@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from 'vitest';
 import { paradisParseRexClientMessage, paradisParseRexServerMessage } from '@para/protocol';
-import { rexFitNoticeCopy, rexFitNoticeOf, rexFitsToPhone, rexFitTakesOver, rexFitYieldOf } from './rexFit.js';
+import { rexFitNoticeCopy, rexFitNoticeOf, rexFitsToPhone, rexFitYieldOf } from './rexFit.js';
 import { rexStateFromList } from './rexWireMap.js';
 
 const PANE = 'rex:local|block:aaa';
@@ -46,18 +46,6 @@ describe('rexFitNoticeOf', () => {
 			others: [undefined, undefined, undefined, undefined, undefined],
 			title: 'スマホの大きさにできませんでした',
 		});
-	});
-});
-
-describe('rexFitTakesOver', () => {
-	test('選び直したときと、前面に戻ったときに取り直す。戻っただけなら別の端末からは取らない', () => {
-		expect({
-			plain: rexFitTakesOver({ chosen: false, returned: false, status: { holder: 'mac' } }),
-			chosen: rexFitTakesOver({ chosen: true, returned: false, status: { holder: 'device' } }),
-			returnedMac: rexFitTakesOver({ chosen: false, returned: true, status: { holder: 'mac' } }),
-			returnedSelf: rexFitTakesOver({ chosen: false, returned: true, status: { holder: 'self' } }),
-			returnedDevice: rexFitTakesOver({ chosen: false, returned: true, status: { holder: 'device' } }),
-		}).toEqual({ plain: false, chosen: true, returnedMac: true, returnedSelf: true, returnedDevice: false });
 	});
 });
 

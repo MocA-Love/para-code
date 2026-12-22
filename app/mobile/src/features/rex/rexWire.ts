@@ -4,7 +4,7 @@ import { AppState as RNAppState } from 'react-native';
 import { PARADIS_REX_DATA_ENCODING, PARADIS_REX_MAX_UNACKED_CHARS, paradisParseRexPaneKey, paradisParseRexServerMessage } from '@para/protocol';
 import { onRexMessage, pcHasCapabilityFor, sendRexMessage, useAppStore } from '../../appState.js';
 import { PcCapability, pcHasCapability } from '../../pcCompat.js';
-import { REX_FIT_REPLY_TIMEOUT_MS, REX_FIT_RESENDS, REX_FIT_SEND_DELAY_MS, rexFitTakesOver, rexFitYieldOf } from './rexFit.js';
+import { REX_FIT_REPLY_TIMEOUT_MS, REX_FIT_RESENDS, REX_FIT_SEND_DELAY_MS, rexFitYieldOf } from './rexFit.js';
 import { receiveRexFit, receiveRexFrame, receiveRexState, resyncRexPanesOf, setRexFitter, setRexRefresher, setRexTransport, useRexStore } from './rexStore.js';
 import { rexPaneKey, type RexPaneRef } from './rexStream.js';
 import { rexClosedFrame, rexInputBodies, rexStateFromList } from './rexWireMap.js';
@@ -125,7 +125,8 @@ function sendFit(key: string, chosen: boolean, resends = REX_FIT_RESENDS): void 
 		return;
 	}
 	const status = useRexStore.getState().fits[rexPaneKey(want.ref)];
-	const takeover = rexFitTakesOver({ chosen, returned: want.returned === true, status });
+	// 選び直したときと、アプリが裏から前面に戻ったときは、譲った相手から取り直す
+	const takeover = chosen || want.returned === true;
 	if (rexFitYieldOf(status) !== undefined && !takeover) {
 		return;
 	}
