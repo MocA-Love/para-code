@@ -122,7 +122,7 @@ export const ModelPill = forwardRef<ModelPillHandle, {
 		}
 	}, [codexUpdatePending, modelControl?.errorMessage, modelControl?.status, open]);
 
-	const claudeCatalog = useClaudeModelOptions(agent, ws);
+	const claudeCatalog = useClaudeModelOptions(agent, ws, model);
 	const codexModels = modelControl?.models ?? [];
 	const options: readonly ModelOption[] = agent === 'codex'
 		? codexModels.map(option => ({

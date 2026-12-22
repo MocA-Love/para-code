@@ -647,7 +647,7 @@ export function paradisWeightedTokens(tokens: IParadisTokenCounts): number {
 /** ccusage の日別・モデル別の金額（按分の元）。 */
 export interface IParadisCostDay {
 	readonly date: string;
-	readonly models: readonly { readonly model: string; readonly agent: string; readonly cost: number }[];
+	readonly models: readonly { readonly model: string; readonly agent: string; readonly cost: number; /** 単価の分からない分があり、`cost` に入っていない。 */ readonly unpriced?: boolean }[];
 }
 
 export interface IParadisSpaceCost {
@@ -655,6 +655,8 @@ export interface IParadisSpaceCost {
 	readonly cost: number;
 	readonly tokens: number;
 	readonly sessions: number;
+	/** 単価の分からないモデルを使っていて、`cost` に入っていない分がある。 */
+	readonly unpriced?: boolean;
 }
 
 export interface IParadisSpaceCostAllocation {
@@ -690,6 +692,7 @@ function agentForModel(model: string): string {
  */
 export function paradisAllocateSpaceCosts(costDays: readonly IParadisCostDay[], buckets: readonly IParadisSpaceUsageBucket[], since: string, until: string, tokensAgent?: string): IParadisSpaceCostAllocation {
 	const costs = new Map<string, number>(buckets.map(bucket => [bucket.key, 0]));
+	const unpriced = new Set<string>();
 	let unallocatedCost = 0;
 	let totalCost = 0;
 	for (const costDay of costDays) {
@@ -715,14 +718,22 @@ export function paradisAllocateSpaceCosts(costDays: readonly IParadisCostDay[], 
 			}
 		}
 		for (const entry of costDay.models) {
-			if (!(entry.cost > 0)) {
+			if (!(entry.cost > 0) && !entry.unpriced) {
 				continue;
 			}
-			totalCost += entry.cost;
 			const agent = entry.agent === 'claude' || entry.agent === 'codex' ? entry.agent : agentForModel(entry.model);
 			// 同じモデル、なければ同じエージェントの記録だけで分ける。別のエージェントや他のツール（Gemini など）の
 			// 金額をスペースへ配らないよう、どちらも無い分は未割り当てに残す。
 			const weights = weightsByModel.get(modelKey(entry.model)) ?? (agent === 'other' ? undefined : weightsByAgent.get(agent));
+			if (entry.unpriced) {
+				for (const key of weights?.keys() ?? []) {
+					unpriced.add(key);
+				}
+			}
+			if (!(entry.cost > 0)) {
+				continue;
+			}
+			totalCost += entry.cost;
 			const sum = weights ? [...weights.values()].reduce((a, b) => a + b, 0) : 0;
 			if (!weights || sum <= 0) {
 				unallocatedCost += entry.cost;
@@ -745,7 +756,7 @@ export function paradisAllocateSpaceCosts(costDays: readonly IParadisCostDay[], 
 				}
 			}
 		}
-		return { key: bucket.key, cost: costs.get(bucket.key) ?? 0, tokens, sessions: bucket.sessions };
+		return { key: bucket.key, cost: costs.get(bucket.key) ?? 0, tokens, sessions: bucket.sessions, ...(unpriced.has(bucket.key) ? { unpriced: true } : {}) };
 	});
 	return { spaces, unallocatedCost, totalCost };
 }

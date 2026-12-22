@@ -162,6 +162,22 @@ suite('ParadisAgentActivity', () => {
 		});
 	});
 
+	test('marks the spaces that used a model without a price, and leaves the others alone', () => {
+		const tokens = { input: 10, output: 10, cacheCreation: 0, cacheRead: 0 };
+		const buckets: IParadisSpaceUsageBucket[] = [
+			{ key: 'both', sessions: 1, days: { '2026-09-20': { 'claude-opus-4': tokens, 'claude-opus-9': tokens } } },
+			{ key: 'unknownOnly', sessions: 1, days: { '2026-09-20': { 'claude-opus-9': tokens } } },
+			{ key: 'priced', sessions: 1, days: { '2026-09-20': { 'claude-opus-4': tokens } } },
+		];
+		const allocation = paradisAllocateSpaceCosts([
+			{ date: '2026-09-20', models: [{ model: 'claude-opus-4', agent: 'claude', cost: 4 }, { model: 'claude-opus-9', agent: 'claude', cost: 0, unpriced: true }] },
+		], buckets, '2026-09-20', '2026-09-20');
+		assert.deepStrictEqual({ spaces: allocation.spaces.map(space => [space.key, space.cost, space.unpriced]), total: allocation.totalCost }, {
+			spaces: [['both', 2, true], ['unknownOnly', 0, true], ['priced', 2, undefined]],
+			total: 4,
+		});
+	});
+
 	test('counts only the tokens of the chosen agent when the agent is narrowed', () => {
 		const buckets: IParadisSpaceUsageBucket[] = [
 			{ key: 'a', sessions: 1, days: { '2026-09-20': { 'claude-opus-4-20250101': { input: 0, output: 100, cacheCreation: 0, cacheRead: 0 } } } },

@@ -19,6 +19,7 @@ import {
 	paradisMenuBarAccountsFromLimits,
 	paradisMenuBarBackText,
 	paradisMenuBarStaleMinutes,
+	paradisMenuBarFormatUsd,
 	paradisMenuBarTodayCost,
 	paradisMenuBarUsageTitle,
 	paradisMergeMenuBarUsage,
@@ -237,6 +238,22 @@ suite('Paradis menu bar', () => {
 			all: { totalUsd: 9.1 + 2.1, parts: [{ label: 'この PC', usd: 9.1 }, { label: 'dev-server', usd: 2.1 }] },
 			localOnly: 9.1,
 			none: undefined,
+		});
+	});
+
+	test('says the price is unknown when today\'s cost misses models without a price', () => {
+		const cost = paradisMenuBarTodayCost([
+			{ sourceKey: 'local', remote: false, usd: 9.1, fetchedAt: at(14, 0) },
+			{ sourceKey: 'ssh-remote+dev', label: 'dev-server', remote: true, usd: 0, unpriced: true, fetchedAt: at(13, 0) },
+		], true, NOW);
+		assert.deepStrictEqual({
+			cost,
+			total: cost && paradisMenuBarFormatUsd(cost.totalUsd, cost.unpriced),
+			parts: cost?.parts.map(part => paradisMenuBarFormatUsd(part.usd, part.unpriced)),
+		}, {
+			cost: { totalUsd: 9.1, parts: [{ label: 'この PC', usd: 9.1 }, { label: 'dev-server', usd: 0, unpriced: true }], unpriced: true },
+			total: '$9.10 以上',
+			parts: ['$9.10', '単価不明'],
 		});
 	});
 

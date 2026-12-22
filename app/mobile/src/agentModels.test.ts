@@ -35,6 +35,29 @@ describe('Claude のモデル候補', () => {
 		expect(agentModelOptions('codex')).toEqual([]);
 	});
 
+	test('PC の一覧が無いときは、固定表に無い版で動いている会話のモデルを足し、エフォートを選べるようにする', () => {
+		const extra = (model: string | undefined, catalog?: ReturnType<typeof agentModelOptions>) => summary(agentModelOptions('claude', catalog, model)).slice(4);
+		expect({
+			previous: extra('claude-opus-5-5'),
+			matched: matchAgentModel('claude', 'claude-opus-5-5', agentModelOptions('claude', undefined, 'claude-opus-5-5'))?.efforts,
+			current: extra('claude-opus-5-6'),
+			alias: extra('opus'),
+			old: extra('claude-haiku-4-5-20251001'),
+			unknown: extra('my-gateway-model'),
+			none: extra(undefined),
+			fromPc: summary(agentModelOptions('claude', claudeModelOptionsFromAgents(PC_AGENTS), 'claude-sonnet-5-5')).length,
+		}).toEqual({
+			previous: ['claude-opus-5-5|Opus 5.5|claude-opus-5-5|5'],
+			matched: EFFORTS,
+			current: [],
+			alias: [],
+			old: [],
+			unknown: [],
+			none: [],
+			fromPc: 5,
+		});
+	});
+
 	test('PC の一覧は正式IDが付いているときだけ使い、ラベルは括弧の中を名前にする', () => {
 		const fromPc = claudeModelOptionsFromAgents(PC_AGENTS);
 		const oldPc = claudeModelOptionsFromAgents([{ id: 'claude', label: 'Claude Code', models: [{ id: 'opus', label: 'opus (Opus 5)', flag: '--model opus' }] }]);

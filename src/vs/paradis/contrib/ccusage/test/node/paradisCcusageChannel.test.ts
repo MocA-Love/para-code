@@ -707,6 +707,33 @@ suite('ParadisCcusageService', () => {
 		});
 	});
 
+	// 20.1.0 からの利用の計測は、版を確かめるときもレポートを取るときも切る（利用者のシェルの値が 0 でも）
+	test('turns the ccusage telemetry off for every run', async () => {
+		const seen: unknown[] = [];
+		const previous = process.env.CCUSAGE_TELEMETRY_DISABLED;
+		process.env.CCUSAGE_TELEMETRY_DISABLED = '0';
+		try {
+			const execFile = ((_command: string, args: readonly string[], options: cp.ExecFileOptions, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
+				seen.push([args.includes('--version'), options.env?.CCUSAGE_TELEMETRY_DISABLED]);
+				callback(null, args.includes('--version') ? 'ccusage 20.1.3' : dailyOutput('ok'), '');
+				return undefined;
+			}) as unknown as typeof cp.execFile;
+			const service = new ParadisCcusageService(new NullLogService(), undefined, undefined, execFile);
+			await service.fetchDaily({});
+			service.dispose();
+		} finally {
+			if (previous === undefined) {
+				delete process.env.CCUSAGE_TELEMETRY_DISABLED;
+			} else {
+				process.env.CCUSAGE_TELEMETRY_DISABLED = previous;
+			}
+		}
+		assert.deepStrictEqual({
+			report: seen.some(entry => (entry as unknown[])[0] === false),
+			values: [...new Set(seen.map(entry => (entry as unknown[])[1]))],
+		}, { report: true, values: ['1'] });
+	});
+
 	// POSIX では自分のプロセスグループで起こし、止めるときに npx の先の孫までまとめて止める。Windows は付けない。
 	test('starts ccusage in its own process group except on Windows', async () => {
 		const detached: unknown[] = [];

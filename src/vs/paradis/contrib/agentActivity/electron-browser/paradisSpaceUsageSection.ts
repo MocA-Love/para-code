@@ -23,8 +23,8 @@ import { localize } from '../../../../nls.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IRemoteAgentService } from '../../../../workbench/services/remote/common/remoteAgentService.js';
 import { ParadisCcusageClient } from '../../ccusage/electron-browser/paradisCcusageClient.js';
-import { paradisCcusageUnpricedModels } from '../../ccusage/common/paradisCcusage.js';
-import { paradisFormatPricedUsd, paradisFormatTokens, paradisFormatUsd } from '../../ccusage/common/paradisCcusageFormat.js';
+import { paradisCcusageIsUnpriced, paradisCcusageUnpricedModels } from '../../ccusage/common/paradisCcusage.js';
+import { paradisFormatPricedUsd, paradisFormatTokens } from '../../ccusage/common/paradisCcusageFormat.js';
 import { paradisClaudeModelDisplayName } from '../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import { PARADIS_TABLE_CLASS } from '../../../browser/paradisCard.js';
 import { renderParadisProgress } from '../../../browser/paradisProgress.js';
@@ -138,7 +138,7 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 			}
 			const costDays: IParadisCostDay[] = (dashboard?.days ?? []).map(day => ({
 				date: day.date,
-				models: day.models.map(model => ({ model: model.model, agent: model.agent, cost: model.cost })),
+				models: day.models.map(model => ({ model: model.model, agent: model.agent, cost: model.cost, unpriced: paradisCcusageIsUnpriced(model) })),
 			}));
 			const unpricedModels = new Set((dashboard?.days ?? [])
 				.filter(day => day.date >= range.since && day.date <= range.until)
@@ -214,13 +214,14 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 				sessions: space.sessions as number | undefined,
 				tokens: space.tokens as number | undefined,
 				cost: space.cost,
+				unpriced: space.unpriced === true,
 			}));
 		if (!costUnavailable && allocation.unallocatedCost > 0.005) {
 			rows.push({
 				key: UNALLOCATED_KEY,
 				name: localize('paradis.spaceUsage.unallocated', "未割り当て"),
 				tooltip: localize('paradis.spaceUsage.unallocatedTooltip', "ccusage には金額があるものの、この PC の会話ログに対応する記録が見つからなかった分"),
-				color: undefined, sessions: undefined, tokens: undefined, cost: allocation.unallocatedCost,
+				color: undefined, sessions: undefined, tokens: undefined, cost: allocation.unallocatedCost, unpriced: false,
 			});
 		}
 		// 金額が出せるときは金額順、出せないときはトークン順。スペース外・未割り当ては末尾に置く。
@@ -278,7 +279,7 @@ export class ParadisSpaceUsageSection extends Disposable implements IParadisUsag
 				color: special(row.key) === 1 ? 'var(--vscode-paradis-textMuted)' : undefined,
 			});
 			dom.append(barCell, $('span.share')).textContent = total > 0 ? `${(value / total * 100).toFixed(1)}%` : '';
-			dom.append(tr, $('td.num')).textContent = costUnavailable ? '—' : paradisFormatUsd(row.cost);
+			dom.append(tr, $('td.num')).textContent = costUnavailable ? '—' : paradisFormatPricedUsd(row.cost, row.unpriced);
 		}
 		const idle = spaces.length - allocation.spaces.filter(space => space.key !== PARADIS_SPACE_USAGE_OTHER_KEY && space.tokens > 0).length;
 		const footer = dom.append(card, $('.paradis-activity-footnote'));
