@@ -389,13 +389,41 @@ export const PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH = 80;
 export function paradisAgentIdeBuiltinCommandRefusal(text: string): string | undefined {
 	// 書式文字（双方向の上書き・ゼロ幅の文字など）と行・段落の区切りも、見せた文と実行する文をずらすので断る
 	if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) {
-		return 'The command contains control or invisible formatting characters (such as tabs, new lines or bidirectional overrides), so Para Code does not run it for the voice agent. Ask the user to run it.';
+		return 'The command contains control or invisible formatting characters (such as tabs, new lines or bidirectional overrides), so Para Code does not run it from here. Ask the user to run it.';
 	}
 	if (Array.from(text.trim()).length > PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH) {
 		return `The command is longer than ${PARADIS_AGENT_IDE_BUILTIN_COMMAND_MAX_LENGTH} characters, so it cannot be shown in full for confirmation. Ask the user to run it.`;
 	}
 	return undefined;
 }
+
+/**
+ * 外の接続先がエージェントへ送る文を、確認のダイアログに全文で出せるか。改行は許し、ほかの制御文字・書式文字（双方向の上書き・
+ * ゼロ幅の文字）・行と段落の区切りは、見せた文と送る文がずれるので断る。
+ */
+export function paradisAgentIdeClientTextRefusal(text: string): string | undefined {
+	return /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u.test(text)
+		? 'The text contains control or invisible formatting characters (other than new lines), so it cannot be shown as it would be sent. Remove them and send it again.'
+		: undefined;
+}
+
+/** 確認の文に出す名前（タイトル・スペース名・呼び元名）。中のプログラムが書けるので、書式文字と囲みの括弧を除き、短くする。 */
+export function paradisAgentIdeConfirmLabel(text: string): string {
+	const cleaned = text.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/[\u300c\u300d]/g, '').replace(/\s+/g, ' ').trim();
+	const characters = Array.from(cleaned);
+	return characters.length > PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH ? `${characters.slice(0, PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH).join('')}...` : cleaned;
+}
+
+/** 確認の文に出す名前の長さの上限（Touch ID の文は main で 200 字まで。本文 80 字と名前 3 つが収まる長さ）。 */
+export const PARADIS_AGENT_IDE_CONFIRM_LABEL_MAX_LENGTH = 24;
+
+/** Touch ID の確認の文の長さの上限（main の `promptTouchID` に渡せる長さ）。超える文は切らずに断る。 */
+export const PARADIS_AGENT_IDE_TOUCH_ID_REASON_MAX_LENGTH = 200;
+
+/** 外の接続先の書き込みを、設定が断るときの文（どの設定をオンにすればよいかを書く）。 */
+export const PARADIS_AGENT_IDE_CLIENT_ACTIONS_DISABLED_MESSAGE = `Para Code does not allow sending to terminals or creating and closing terminals and spaces right now. Only the user can allow it: ${ALLOW_ACTIONS_LABEL}.`;
+/** 外の接続先がシェルを開く・setup を走らせるのを、設定が断るときの文。 */
+export const PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE = `Para Code does not allow opening shells, running setup scripts or running commands in a plain shell from here. Only the user can allow it: ${ALLOW_SHELL_LABEL}.`;
 
 /** 確認の文（「」で囲む）に出すコマンド。囲みの括弧を本文の中で使えないよう置き換える。 */
 export function paradisAgentIdeBuiltinCommandForDisplay(text: string): string {

@@ -5002,7 +5002,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 			assert.deepStrictEqual({
 				shellCommand,
 				agentShell: agentShell?.includes('only a person may do'),
-				emptyCommand: emptyCommand?.startsWith('To run a command in a plain shell'),
+				emptyCommand: emptyCommand?.startsWith('Outside terminals cannot press Enter on its own'),
 				longCommand: longCommand?.startsWith('The command is longer than 80 characters'),
 				toAgent,
 				windowCalls,

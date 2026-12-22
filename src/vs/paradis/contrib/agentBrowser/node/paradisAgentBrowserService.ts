@@ -4589,26 +4589,33 @@ export class ParadisAgentBrowserService extends Disposable {
 					if (writes) {
 						touchIdPending = false;
 					}
+					// 時間切れで諦めたら窓にも取り消しを届ける（諦めた後にダイアログや Touch ID が通っても、貼らせない）。
+					// 窓の待ち（ダイアログ 90 秒＋Touch ID 150 秒）より長く待つ
+					const cancellation = new CancellationTokenSource();
 					try {
 						const answer = await raceTimeout(
-							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier }]),
-							requireTouchId ? 180_000 : 30_000,
+							this.ipcServer.getChannel(PARADIS_AGENT_IDE_CHANNEL, connection => connection.ctx === target).call<{ readonly ok?: boolean; readonly data?: unknown; readonly error?: string }>(PARADIS_AGENT_IDE_CLIENT_METHOD, [client.id, windowRequest, clientWindow.id, client.scope.tier, client.name, { requireTouchId, decidedTier }], cancellation.token),
+							requireTouchId ? 270_000 : 30_000,
+							() => cancellation.cancel(),
 						);
 						return answer ?? { ok: false, error: 'Para Code did not answer in time. Run the command again.' };
 					} catch {
 						return { ok: false, error: 'Para Code could not reach the window. Run the command again in a few seconds.' };
+					} finally {
+						cancellation.dispose();
 					}
 				},
 				hooks: this._paneHookState(),
 				confirm: async writeTarget => {
+					// 本文の無い Enter は、行に何があるかを見せられないので押させない（前もって置いた文や呼び戻した文を送らせない）
+					if (writeTarget.pressesEnter && writeTarget.text.trim().length === 0) {
+						return 'Outside terminals cannot press Enter on its own. Send the text with send_terminal_input and press_enter in one call.';
+					}
 					const shellCommand = !writeTarget.agent && writeTarget.pressesEnter;
 					if (shellCommand) {
 						// 素のシェルでのコマンド実行は人だけ。前もって置いた行を実行させないよう、同じ要求でコマンド全文を送らせる
 						if (client.kind !== 'person') {
 							return 'Pressing Enter in a plain shell runs a command, which only a person may do. This terminal was connected as an agent, so Para Code does not ask the user for it.';
-						}
-						if (writeTarget.text.trim().length === 0) {
-							return 'To run a command in a plain shell, send the whole command with send_terminal_input and press_enter in one call.';
 						}
 						const commandRefusal = paradisAgentIdeBuiltinCommandRefusal(writeTarget.text);
 						if (commandRefusal !== undefined) {

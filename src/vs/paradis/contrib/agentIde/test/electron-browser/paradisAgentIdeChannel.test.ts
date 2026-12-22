@@ -41,7 +41,7 @@ import {
 	PARADIS_AGENT_IDE_ACTION_SCOPE_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_ACTIONS_SETTING,
 	PARADIS_AGENT_IDE_ALLOW_SHELL_COMMANDS_SETTING,
-	PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE,
+	PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE,
 	PARADIS_AGENT_IDE_FORCE_REMOVE_OWN_SPACES_SETTING,
 	PARADIS_AGENT_IDE_MARK_AGENT_INPUT_SETTING,
 	PARADIS_AGENT_IDE_READ_OTHER_SPACES_SETTING,
@@ -99,6 +99,8 @@ interface IFakeTerminal {
 	shellIntegration: boolean;
 	/** The shell's command line as seen by shell integration (undefined: not at a prompt). */
 	promptLine?: string;
+	/** The terminal title (default `Terminal <n>`). Programs in the terminal can set it. */
+	title?: string;
 	disposed: boolean;
 }
 
@@ -115,7 +117,7 @@ suite('ParadisAgentIdeChannel', () => {
 			const instance = upcastPartial<ITerminalInstance>({
 				instanceId,
 				processId: 1000 + instanceId,
-				title: `Terminal ${instanceId}`,
+				get title() { return fake.title ?? `Terminal ${instanceId}`; },
 				get isDisposed() { return fake.disposed; },
 				capabilities: upcastPartial<ITerminalInstance['capabilities']>({
 					get: ((capability: TerminalCapability) => capability === TerminalCapability.CommandDetection && fake.shellIntegration ? { executingCommand: fake.executing, promptInputModel: fake.promptLine !== undefined ? { state: PromptInputState.Input, prefix: fake.promptLine, suffix: '' } : { state: PromptInputState.Unknown, prefix: '', suffix: '' } } : undefined) as ITerminalInstance['capabilities']['get'],
@@ -417,7 +419,7 @@ suite('ParadisAgentIdeChannel', () => {
 				silent: [],
 				touchIdReasons: 2,
 			},
-			shellOff: [PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE, PARADIS_AGENT_IDE_SHELL_DISABLED_MESSAGE, 0],
+			shellOff: [PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE, PARADIS_AGENT_IDE_CLIENT_SHELL_DISABLED_MESSAGE, 0],
 		});
 	});
 
@@ -461,16 +463,64 @@ suite('ParadisAgentIdeChannel', () => {
 				// the third is the Escape key, which carries no mark
 				agentSent: [true, true, false],
 				shellSent: 2,
-				dialogs: ['Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ次の文を送ろうとしています'],
+				dialogs: ['ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ次の文を送ろうとしています（外のターミナル Warp）'],
 				touchIdReasons: [
-					'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ「go」を送ります',
-					'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ、ダイアログで見た文を送ります',
-					'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code ✦ feature」）へキー「escape」を送ります',
-					'Warp（外のターミナル）がターミナル「Terminal 4」で「ls」を実行します',
+					'「go」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					'ダイアログで見た文を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					'キー「escape」を、ターミナル「Terminal 5」（スペース「para-code ✦ feature」）へ送ります（外のターミナル Warp）',
+					'「ls」を、ターミナル「Terminal 4」で実行します（外のターミナル Warp）',
 				],
 			},
 			failed: [[false, false, false, false, false], 0, 0],
 			declined: [false, 3],
+		});
+	});
+
+	test('outside writes keep the text whole in the confirmation, refuse what cannot be shown, and the window asks Touch ID even when the shared process forgot to', async () => {
+		const env = setup({ shellCommands: true, inspection: { changedFiles: 2 } });
+		const agent = env.add(5, WORKTREE_KEY);
+		const shell = env.add(4, REPOSITORY.id, undefined, null);
+		agent.title = `${'\u300c'.repeat(3)}${'T'.repeat(120)}\u202e`;
+		const call = (request: object, writeOptions: object, id = '0123456789abcdef', tier = 'delegate') => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', [id, request, 'workspace-1', tier, 'W'.repeat(60), writeOptions]);
+		const body = `echo hi; ${'x'.repeat(60)}; rm -rf ~`;
+		const sent = await call({ op: 'sendInput', terminal: id(agent), text: body }, {});
+		const hidden = await call({ op: 'sendInput', terminal: id(agent), text: `${'y'.repeat(90)}\u202eexe` }, {});
+		const bareEnter = await call({ op: 'sendKey', terminal: id(shell), key: 'enter' }, { requireTouchId: true });
+		const builtinShell = await call({ op: 'createTerminal', space: REPOSITORY.id }, {}, 'builtin-voice', 'act');
+		const reason = env.touchIdReasons[0] ?? '';
+		assert.deepStrictEqual({
+			sent: sent.ok,
+			bodyWhole: reason.includes(body),
+			fits: reason.length <= 200,
+			noBrackets: !reason.includes('\u300c\u300c') && !reason.includes('\u202e'),
+			hidden: hidden.error?.startsWith('The text contains control or invisible formatting characters'),
+			bareEnter: bareEnter.error?.startsWith('Outside terminals cannot press Enter on its own'),
+			builtinShell: builtinShell.error,
+			touchIdReasons: env.touchIdReasons.length,
+			dialogs: env.dialogs.length,
+		}, {
+			sent: true,
+			bodyWhole: true,
+			fits: true,
+			noBrackets: true,
+			hidden: true,
+			bareEnter: true,
+			builtinShell: 'The built-in caller cannot open shells.',
+			touchIdReasons: 1,
+			dialogs: 0,
+		});
+	});
+
+	test('an outside terminal that fails Touch ID for removing a space with changes keeps the space, and a changed count is refused', async () => {
+		const env = setup({ touchId: 'failed', inspection: { changedFiles: 2 } });
+		const call = (request: object) => env.channel.call<{ ok: boolean; error?: string }>(undefined, 'runForClient', ['0123456789abcdef', request, 'workspace-1', 'act', 'Warp']);
+		const created = await call({ op: 'createSpace', repository: REPOSITORY.id });
+		const forced = await call({ op: 'removeSpace', space: NEW_WORKTREE_KEY, force: true });
+		assert.deepStrictEqual({ created: created.ok, forced: forced.error, silent: env.silentRemovals.length, touchIdReasons: env.touchIdReasons }, {
+			created: true,
+			forced: 'The user did not confirm with Touch ID, so Para Code did not remove the space.',
+			silent: 0,
+			touchIdReasons: ['コミットしていない変更 2 件ごと、スペース「child」を削除します（外のターミナル Warp）'],
 		});
 	});
 
@@ -754,7 +804,7 @@ suite('ParadisAgentIdeChannel', () => {
 		}, {
 			outside: [false, 0],
 			actTier: true,
-			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['音声エージェント（声で確かめた）がターミナル「Terminal 4」で「ls」を実行します', '音声エージェント（声で確かめた）がターミナル「Terminal 4」で「echo \u300fx\u300e」を実行します', 'Warp（外のターミナル）がターミナル「Terminal 5」（スペース「para-code」）へ「go」を送ります'], 0],
+			touchIdFailed: ['The user did not confirm with Touch ID, so Para Code did not send anything.', ['「ls」を、ターミナル「Terminal 4」で実行します（音声エージェント（声で確かめた））', '「echo \u300fx\u300e」を、ターミナル「Terminal 4」で実行します（音声エージェント（声で確かめた））', '「go」を、ターミナル「Terminal 5」（スペース「para-code」）へ送ります（外のターミナル Warp）'], 0],
 			long: [true, true],
 			quoted: false,
 			noText: true,
