@@ -7,7 +7,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
-import { createServer, Server } from 'http';
+import type { Server } from 'http';
 import { AddressInfo } from 'net';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
@@ -62,6 +62,7 @@ suite('paradisCliClientTimeouts', () => {
 		// 実際の 300 秒・30 秒の代わりに、サーバーの無通信の上限を 200ms、答えを 600ms 後にする
 		const serverIdleMs = 200;
 		const answerAfterMs = 600;
+		const { createServer } = await import('http');
 		const listen = async (hold: boolean): Promise<Server> => {
 			const server = createServer((req, res) => {
 				if (hold) {
