@@ -813,7 +813,7 @@ suite('ParadisRexBridge', function () {
 		});
 	});
 
-	test('スマホの大きさに合わせる: Mac で打ち続けている間、置いたままのスマホは取り返さない。別の端末に譲ったら、入力でも前面に戻っても取り返さない', async () => {
+	test('スマホの大きさに合わせる: Mac で打ち続けている間、置いたままのスマホは取り返さない。別の端末に譲った後は、寸法の知らせでは取り返さず、入力したら合わせ直す', async () => {
 		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input', pad: 'input' }, fit: true });
 		await fitPhone(bridge, of);
 		const before = takes();
@@ -828,19 +828,22 @@ suite('ParadisRexBridge', function () {
 		bridge.handleInbound('pad', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 90, rows: 40 });
 		await until(() => fitStates(of, 'pad').length === 1 ? true : undefined, 'pad fitted');
 		const padTakes = fitCalls().length;
-		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 1, id: 'a', text: 'l' });
-		bridge.releaseFitsOf('phone');
-		bridge.resumeFitsOf('phone');
+		const deviceYielded = fitStates(of, 'phone').length;
+		// 譲ったまま待つ間の回転では動かない
+		bridge.handleInbound('pad', { t: 'rex-fit', pane: PANE, epoch: 1, cols: 90, rows: 41 });
 		await settle();
-		assert.deepStrictEqual({ idle, afterPad: fitCalls(padTakes), pad: fitStates(of, 'pad'), size: rex.size }, {
+		const afterRotate = fitCalls(padTakes);
+		bridge.handleInbound('phone', { t: 'rex-input', pane: PANE, epoch: 1, id: 'a', text: 'l' });
+		await until(() => fitStates(of, 'phone').length > deviceYielded ? true : undefined, 'phone refitted');
+		assert.deepStrictEqual({ idle, afterRotate, pad: fitStates(of, 'pad'), size: rex.size }, {
 			idle: 0,
-			afterPad: [],
-			pad: ['self 90 40'],
-			size: { columns: 90, rows: 40 },
+			afterRotate: ['resize 90x41'],
+			pad: ['self 90 40', 'self 90 41', 'device'],
+			size: { columns: 50, rows: 20 },
 		});
 	});
 
-	test('スマホの大きさに合わせる: Mac が寸法を変えずに取った後で合わせ直しても、元の寸法をスマホの寸法で上書きしない', async () => {
+	test('スマホの大きさに合わせる: Mac が寸法を変えずに取った後で合わせ直しても、閉じて開き直しても、元の寸法をスマホの寸法で上書きしない', async () => {
 		const { bridge, of } = createBridge({ enabled: true, devices: { phone: 'input' }, fit: true });
 		await fitPhone(bridge, of);
 		rex.takeOver('client:mac', { columns: 50, rows: 20 });
@@ -851,7 +854,23 @@ suite('ParadisRexBridge', function () {
 		const before = fitCalls().length;
 		bridge.handleInbound('phone', { t: 'rex-close', pane: PANE });
 		await until(() => fitCalls(before).includes(`disown ${BLOCK}`) ? true : undefined, 'released');
-		assert.deepStrictEqual({ calls: fitCalls(before).slice(0, 2), size: rex.size }, { calls: ['resize 120x30', `disown ${BLOCK}`], size: { columns: 120, rows: 30 } });
+		const first = { calls: fitCalls(before).slice(0, 2), size: rex.size };
+		// 譲ったまま（小さいまま）閉じ、開き直してから閉じる
+		await openPane(bridge, of, 'phone', 3);
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 3, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 4 ? true : undefined, 'fitted again');
+		rex.takeOver('client:mac', { columns: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 5 ? true : undefined, 'yielded again');
+		bridge.handleInbound('phone', { t: 'rex-close', pane: PANE });
+		await settle();
+		await openPane(bridge, of, 'phone', 5);
+		bridge.handleInbound('phone', { t: 'rex-fit', pane: PANE, epoch: 5, cols: 50, rows: 20 });
+		await until(() => fitStates(of, 'phone').length === 6 ? true : undefined, 'fitted after reopening');
+		const beforeLast = fitCalls().length;
+		bridge.handleInbound('phone', { t: 'rex-close', pane: PANE });
+		await until(() => fitCalls(beforeLast).includes(`disown ${BLOCK}`) ? true : undefined, 'released after reopening');
+		const restored = { calls: ['resize 120x30', `disown ${BLOCK}`], size: { columns: 120, rows: 30 } };
+		assert.deepStrictEqual([first, { calls: fitCalls(beforeLast).slice(0, 2), size: rex.size }], [restored, restored]);
 	});
 
 	test('Rex が動いていなければ not-running', async () => {

@@ -20,7 +20,8 @@
  *   閉じた瞬間に誰も見ていないスマホの寸法へ戻る）。合わせていた端末には譲った相手を知らせ、その端末が
  *   `takeover` を付けて頼み直すまで合わせ直さない（回転や列幅の変化で取り合わない）。Rex.app（1.0.1）が取るのは、前面に
  *   なったときとキーを打ったときで、表示しているだけでは取らない。背面に回っても手放さない（2026-12-23 の実測）。
- *   そこで、スマホで入力した・アプリが前面に戻ったときは、ブリッジが `takeover` で頼み直す（最後に操作した側の大きさにする）。
+ *   そこで、スマホで入力した・アプリが前面に戻ったときは、ブリッジが `takeover` で頼み直す（最後に操作した側の大きさにする。
+ *   別の端末に譲っていたときも同じ）。
  *   つなぎ直し・画面の取り直し・エージェントの出力では頼み直さない。
  * - 合わせるのに失敗した・持ち主が外れたら、限られた回数だけやり直し、だめなら `failed` を知らせる。
  * - Rex への呼び出しはペインごとに 1 本の鎖で順に待つ（Rex の応答は順不同なので、take → resize・resize → disown を
@@ -47,6 +48,7 @@ export interface IParadisRexPaneFitOptions {
 	/** 鎖が空になり、合わせている端末もいない（ブリッジが台帳から外し、セッションから離れてよい）。 */
 	readonly onIdle: () => void;
 	readonly warn: (message: string, error?: unknown) => void;
+	readonly sizes: IParadisRexPaneSizes;
 	/** 試験用: やり直すまでの間隔。 */
 	readonly retryDelaysMs?: readonly number[];
 }
@@ -63,6 +65,16 @@ interface ISize {
 	readonly rows: number;
 }
 
+/**
+ * ペインの寸法の控え（ブリッジがペインごとに持ち、画面を閉じても残す）。`phone` は Para Code が最後に頼んだスマホの寸法、
+ * `mac` は合わせる前の寸法。Mac が寸法を変えずに持ち主だけを取ると、ペインはスマホの寸法のまま残る。次に合わせるときの寸法が
+ * `phone` のままなら Mac は変えていないので、`mac` を「元の寸法」として使い続ける。
+ */
+export interface IParadisRexPaneSizes {
+	phone?: ISize;
+	mac?: ISize;
+}
+
 export class ParadisRexPaneFit {
 	/** いま合わせている端末。 */
 	private holder: string | undefined;
@@ -72,12 +84,6 @@ export class ParadisRexPaneFit {
 	private owned = false;
 	/** 合わせる前の寸法（手放すときに戻す）。 */
 	private original: ISize | undefined;
-	/**
-	 * 最後に頼んだスマホの寸法と、最後に控えた Mac の寸法。Mac が寸法を変えずに持ち主だけを取った後で合わせ直すと、今の寸法は
-	 * スマホのもののまま残っている。それを「元の寸法」として控えないために見分ける。
-	 */
-	private lastPhoneSize: ISize | undefined;
-	private lastMacSize: ISize | undefined;
 	/** 端末ごとに、今の epoch（`rex-fit-state` に載せる）。 */
 	private readonly epochs = new Map<string, number>();
 	/** 譲った端末と相手。`takeover` の要求が来るまで合わせ直さない。 */
@@ -128,11 +134,6 @@ export class ParadisRexPaneFit {
 	/** その端末の大きさに合わせている（合わせようとしている）か。 */
 	isHolder(mobileId: string): boolean {
 		return this.holder === mobileId;
-	}
-
-	/** ほかの端末に合わせている（その端末に譲っている）か。 */
-	isHeldByOtherDevice(mobileId: string): boolean {
-		return (this.holder !== undefined && this.holder !== mobileId) || this.yielded.get(mobileId) === 'device';
 	}
 
 	/** 合わせている・譲った印のある・裏へ行った端末（設定が変わったときに確かめ直す）。 */
@@ -289,7 +290,10 @@ export class ParadisRexPaneFit {
 		if (owner === undefined) {
 			// 持ち主なしの寸法の変更はすぐ効く。小さいまま残さず、合わせていないことを知らせる
 			if (original !== undefined) {
-				this.enqueue(async () => { await this.resize(original); });
+				this.enqueue(async () => {
+					await this.resize(original);
+					this.options.sizes.phone = undefined;
+				});
 			}
 			if (holder !== undefined) {
 				this.sendState(holder, 'none', 'failed');
@@ -470,13 +474,14 @@ export class ParadisRexPaneFit {
 				return;
 			}
 			if (typeof size.columns === 'number' && typeof size.rows === 'number' && this.original === undefined) {
-				const leftover = this.lastPhoneSize?.cols === size.columns && this.lastPhoneSize.rows === size.rows;
-				this.original = leftover && this.lastMacSize !== undefined ? this.lastMacSize : { cols: size.columns, rows: size.rows };
-				this.lastMacSize = this.original;
+				const { phone, mac } = this.options.sizes;
+				const leftover = phone?.cols === size.columns && phone.rows === size.rows;
+				this.original = leftover && mac !== undefined ? mac : { cols: size.columns, rows: size.rows };
+				this.options.sizes.mac = this.original;
 			}
 			// 持ち主でない間の resize は「望んだ寸法」に控えられ、take した時点で効く（描き直しは 1 回）
 			await this.resize(wanted);
-			this.lastPhoneSize = wanted;
+			this.options.sizes.phone = wanted;
 			const eventsBefore = this.ownerEvents;
 			let result: { blocks?: { block_id?: unknown; owner?: unknown }[] };
 			this.takeFailed = true;
@@ -497,7 +502,7 @@ export class ParadisRexPaneFit {
 			}
 		} else {
 			await this.resize(wanted);
-			this.lastPhoneSize = wanted;
+			this.options.sizes.phone = wanted;
 		}
 		if (this.holder === holder && this.wanted === wanted) {
 			this.sendState(holder, 'self', undefined, wanted);
@@ -515,12 +520,11 @@ export class ParadisRexPaneFit {
 		const original = this.original;
 		if (original !== undefined) {
 			// 前の持ち主が列に残っていれば、disown の後に Rex がその人の寸法で上書きする（害はない）
-			await this.resize(original).catch(() => undefined);
+			await this.resize(original).then(() => { this.options.sizes.phone = undefined; }, () => undefined);
 		}
 		// 自分の disown の出来事（持ち主なし）が応答より先に届くので、送る前に持ち主でなくする
 		this.owned = false;
 		this.original = undefined;
-		this.lastPhoneSize = undefined;
 		try {
 			await this.call('session.disown_block', { session_id: this.options.sessionId, block_ids: [this.options.blockId] });
 		} catch (error) {

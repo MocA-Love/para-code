@@ -257,3 +257,14 @@ export function paradisRexKeyEvent(key: IParadisRexKey): IParadisRexKeyEventPayl
 	}
 	return undefined;
 }
+
+/**
+ * 切れた後の `rex-open` が、つなぎ直しか（利用者が画面を開き直したのではないか）。
+ *
+ * アプリの世代は端末で 1 本の通し番号で、つなぎ直すと開いていたペインの数だけ進む。画面を閉じて開くと、閉じるときと開くときに
+ * 1 つずつ進む（閉じた知らせは、切れている間は届かない）。開いていたのが 1 つなら確実に見分けられ、2 つ以上で重なるときは
+ * つなぎ直しとみなす（Mac から取らない側に倒す）。アプリを起動し直すと番号は最初に戻る。
+ */
+export function paradisRexIsReconnect(epoch: number, epochAtDrop: number, openAtDrop: number): boolean {
+	return epoch > epochAtDrop && epoch <= epochAtDrop + openAtDrop;
+}
