@@ -379,6 +379,49 @@ suite('Paradis voice agent: voice session (utility process)', () => {
 		await session.stop();
 	});
 
+	test('reads a notification after the reply and its speech are done, counts it as read when talked over, and gives back what it could not read', async () => {
+		const { session, helpers, sockets, at } = create();
+		at(5000);
+		await session.start({ elevenLabsKey: FAKE_KEY, voiceId: 'voice-fake', rate: 1, language: 'ja', pushToTalk: false });
+		sockets[0].receive({ message_type: 'session_started' });
+		helpers[0].send({ type: 'ready', voiceProcessing: true, inputRate: 48000 });
+		await flush();
+		await session.speak('返事です。');
+		sockets[1].handlers.open();
+		sockets[1].receive({ audio: Buffer.alloc(4800, 0x40).toString('base64') });
+		// 読み上げ中に届いた通知は、読み終わるまで待つ
+		const first = session.announce('ビルドが終わりました。');
+		const socketsWhileSpeaking = sockets.length;
+		at(6000);
+		sockets[1].receive({ is_final: true });
+		await flush();
+		sockets[2].handlers.open();
+		sockets[2].receive({ audio: Buffer.alloc(4800, 0x40).toString('base64') });
+		sockets[2].receive({ is_final: true });
+		const firstSpoken = await first;
+		// 返事を作っている間の通知は、返事を終えるまで待つ。読み始めてすぐ止めたら、鳴っていないので元の読み上げへ戻す
+		sockets[0].receive({ message_type: 'committed_transcript', text: 'テストは通った？' });
+		at(8000);
+		const second = session.announce('承認を待っています。');
+		const socketsWhileThinking = sockets.length;
+		await session.endReply();
+		const socketsAfterReply = sockets.length;
+		await session.stopSpeaking();
+		const secondSpoken = await second;
+		// 終えたら、読めなかった通知は false
+		at(9000);
+		const third = session.announce('質問しています。');
+		await session.stop();
+		assert.deepStrictEqual({ socketsWhileSpeaking, firstSpoken, socketsWhileThinking, socketsAfterReply, secondSpoken, thirdSpoken: await third }, {
+			socketsWhileSpeaking: 2,
+			firstSpoken: true,
+			socketsWhileThinking: 3,
+			socketsAfterReply: 4,
+			secondSpoken: false,
+			thirdSpoken: false,
+		});
+	});
+
 	test('enrolls a voice from the speech heard while enrolling, and refuses too little', async () => {
 		const helpers: FakeHelper[] = [];
 		const { factory } = fakeSockets();

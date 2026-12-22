@@ -48,6 +48,7 @@ async function notifyAudioCalls(options: { readonly focused: boolean; readonly d
 			areApiKeysLoaded: () => true,
 			getAivisSettings: () => ({ enabled: true, engine: 'aivis', apiKey: 'key', modelUuid: 'model', format: '{{event}}', formatPermission: '{{event}}', speakingRate: 1, userDictionaryUuid: '', volume: 80 }),
 		},
+		speechRoute: { sink: undefined },
 		_isWindowFocused: () => options.focused,
 		_resolvePlaceholders: async () => PLACEHOLDERS,
 		_resolveMessage: async () => undefined,

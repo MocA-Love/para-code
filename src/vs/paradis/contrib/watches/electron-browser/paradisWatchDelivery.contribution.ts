@@ -23,6 +23,7 @@ import { IParadisNotifyAudioRequest, PARADIS_NOTIFICATIONS_CHANNEL } from '../..
 import { paradisNotificationSpeech } from '../../notifications/electron-browser/paradisNotificationSpeech.js';
 import { IParadisWatchFired, PARADIS_WATCHES_CHANNEL } from '../common/paradisWatches.js';
 import { paradisWatchMessage } from '../common/paradisWatchMessage.js';
+import { IParadisSpeechRouteService, paradisSendNotificationAudio } from '../../notifications/browser/paradisSpeechRoute.js';
 
 /** 前面でない窓が受け持ちを頼むまで待つ時間。 */
 const BACKGROUND_CLAIM_DELAY_MS = 400;
@@ -37,6 +38,7 @@ class ParadisWatchDeliveryContribution extends Disposable implements IWorkbenchC
 		@IHostService private readonly hostService: IHostService,
 		@IParadisNotificationsSettingsService private readonly settingsService: IParadisNotificationsSettingsService,
 		@ILogService private readonly logService: ILogService,
+		@IParadisSpeechRouteService private readonly speechRoute: IParadisSpeechRouteService,
 	) {
 		super();
 		const channel = this.sharedProcessService.getChannel(PARADIS_WATCHES_CHANNEL);
@@ -66,6 +68,8 @@ class ParadisWatchDeliveryContribution extends Disposable implements IWorkbenchC
 	private async playAudio(fired: IParadisWatchFired, text: string): Promise<void> {
 		const needsAction = fired.agentEnd === 'permission' || fired.agentEnd === 'question';
 		const request: { -readonly [K in keyof IParadisNotifyAudioRequest]: IParadisNotifyAudioRequest[K] } = { priority: needsAction ? 'high' : 'normal' };
+		// 外部の LLM へ渡るときに使う文（見張りの名前とメモを含めない）
+		const plainText = paradisWatchMessage({ ...fired, watch: { ...fired.watch, label: '', note: undefined } }).body;
 		if (!this.settingsService.getSoundsMuted()) {
 			request.ringtone = { id: this.settingsService.getSelectedRingtoneId(), volume: this.settingsService.getVolume() };
 		}
@@ -75,7 +79,9 @@ class ParadisWatchDeliveryContribution extends Disposable implements IWorkbenchC
 		if (!request.ringtone && !request.aivis && !request.elevenLabs) {
 			return;
 		}
-		await this.sharedProcessService.getChannel(PARADIS_NOTIFICATIONS_CHANNEL).call('notifyAudio', [request]);
+		// 音声エージェントの声の会話が動いていれば、読み上げはその会話に通す（読めなかったら notifyAudio で読む）
+		const channel = this.sharedProcessService.getChannel(PARADIS_NOTIFICATIONS_CHANNEL);
+		await paradisSendNotificationAudio(this.speechRoute.sink, request, plainText, text, async r => { await channel.call('notifyAudio', [r]); });
 	}
 }
 

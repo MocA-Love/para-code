@@ -88,4 +88,9 @@ export interface IParadisVoiceAgentSession {
 	startEnroll(): Promise<void>;
 	finishEnroll(): Promise<IParadisVoiceAgentVoiceprint | 'tooShort' | 'notStarted'>;
 	cancelEnroll(forget: boolean): Promise<void>;
+	/**
+	 * 通知を読み上げる（声の会話の間に届いた見張りの知らせ・エージェントの状態の通知）。返事と読み上げが済むまで待つ。
+	 * 鳴らせたら true（話し始めて止めた場合も）、何も鳴らせなかったら false。
+	 */
+	announce(text: string): Promise<boolean>;
 }

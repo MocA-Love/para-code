@@ -26,6 +26,7 @@ import { IParadisVoiceAgentWakeService } from '../../browser/paradisVoiceAgentWa
 import { ParadisVoiceAgentWakeModelsState } from '../../common/paradisVoiceAgentWakeModels.js';
 import { IParadisVoiceAgentVoiceService, paradisVoiceAgentListeningLanguage, ParadisVoiceAgentVoiceController } from '../../browser/paradisVoiceAgentVoice.js';
 import { ParadisVoiceAgentKeyProvider } from '../../common/paradisVoiceAgent.js';
+import { ParadisSpeechRouteService } from '../../../notifications/browser/paradisSpeechRoute.js';
 import { IParadisVoiceAgentSession, IParadisVoiceAgentSessionEvent, IParadisVoiceAgentSessionStart } from '../../common/paradisVoiceAgentSession.js';
 
 const HAIKU_REPLY = JSON.stringify({ content: [{ type: 'text', text: 'ターミナルは三つです。' }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 } });
@@ -68,6 +69,9 @@ class FakeSession implements IParadisVoiceAgentSession {
 	async startEnroll(): Promise<void> { this.calls.push(['startEnroll']); }
 	async finishEnroll(): Promise<'tooShort'> { return 'tooShort'; }
 	async cancelEnroll(): Promise<void> { this.calls.push(['cancelEnroll']); }
+	/** 通知を読めたか（テストで決める）。 */
+	announced = true;
+	async announce(text: string): Promise<boolean> { this.calls.push(['announce', text]); return this.announced; }
 }
 
 suite('Paradis voice agent: voice in the window', () => {
@@ -98,9 +102,10 @@ suite('Paradis voice agent: voice in the window', () => {
 			readVoiceprint: async () => undefined,
 			saveVoiceprint: async voiceprint => { saved.push(voiceprint); },
 		});
-		const controller = store.add(new ParadisVoiceAgentVoiceController(conversation, voiceService, keys, notifications, configuration, wakeService));
+		const speechRoute = store.add(new ParadisSpeechRouteService());
+		const controller = store.add(new ParadisVoiceAgentVoiceController(conversation, voiceService, keys, notifications, configuration, wakeService, speechRoute));
 		const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-		return { controller, conversation, session, invalid, crash, settle, saved };
+		return { controller, conversation, session, invalid, crash, settle, saved, speechRoute };
 	}
 
 	test('a finished utterance is answered by the text LLM and read aloud; what was not passed on is written down with the reason', async () => {
@@ -339,5 +344,48 @@ suite('Paradis voice agent: voice in the window', () => {
 			problem: { kind: 'overBudget', budget: 1 },
 			last: ['stop'],
 		});
+	});
+
+	test('takes notifications to read only while listening or speaking, writes down what it read, and refuses them over the budget', async () => {
+		const { controller, conversation, session, speechRoute } = create({ settings: { 'paradis.voiceAgent.monthlyBudgetUsd': 1 } });
+		const beforeStart = speechRoute.sink;
+		await controller.start();
+		const whileStarting = speechRoute.sink;
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const spoken = await speechRoute.sink?.announce({ text: 'api が終わりました', plainText: 'para のエージェントが終わりました。', priority: 'normal' });
+		session.announced = false;
+		const notSpoken = await speechRoute.sink?.announce({ text: '質問しています', plainText: '', priority: 'high' });
+		session.emitter.fire({ type: 'usage', listenSeconds: 5 * 3600, speechChars: 0 });
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		const afterBudget = speechRoute.sink;
+		assert.deepStrictEqual({
+			beforeStart,
+			whileStarting,
+			spoken,
+			notSpoken,
+			afterBudget,
+			announced: session.calls.filter(call => Array.isArray(call) && call[0] === 'announce'),
+			notes: conversation.entries.filter(entry => entry.role === 'note').map(entry => entry.text),
+		}, {
+			beforeStart: undefined,
+			whileStarting: undefined,
+			spoken: true,
+			notSpoken: false,
+			afterBudget: undefined,
+			announced: [['announce', 'api が終わりました'], ['announce', '質問しています']],
+			notes: ['知らせを読みました: api が終わりました'],
+		});
+	});
+
+	test('does not take notifications while waiting for the wake word', async () => {
+		const { controller, session, speechRoute } = create({ wakeModels: { kind: 'ready', modelDir: '/models' } as ParadisVoiceAgentWakeModelsState });
+		await controller.start();
+		session.emitter.fire({ type: 'state', state: 'standby' });
+		const inStandby = speechRoute.sink;
+		session.emitter.fire({ type: 'state', state: 'listening' });
+		const awake = speechRoute.sink !== undefined;
+		session.emitter.fire({ type: 'state', state: 'standby' });
+		assert.deepStrictEqual({ inStandby, awake, backToStandby: speechRoute.sink }, { inStandby: undefined, awake: true, backToStandby: undefined });
+		await controller.stop();
 	});
 });
