@@ -74,4 +74,25 @@ suite('paradisClaudeSubagentFiles', () => {
 			await rm(base, { recursive: true, force: true });
 		}
 	});
+
+	test('keeps the newest child of a conversation with more than 1000 children, and asks once per folder whether it may be read', async () => {
+		const base = await realpath(await mkdtemp(join(tmpdir(), 'paradis-subagent-files-')));
+		try {
+			const root = join(base, 'session-1.jsonl');
+			const subagents = join(base, 'session-1', 'subagents');
+			await mkdir(subagents, { recursive: true });
+			const names = Array.from({ length: 1_300 }, (_, index) => `agent-c${index}`);
+			await Promise.all(names.map(async name => {
+				await writeFile(join(subagents, `${name}.jsonl`), '{}\n');
+				await writeFile(join(subagents, `${name}.meta.json`), '{}');
+				await utimes(join(subagents, `${name}.jsonl`), 1_000 + Number(name.slice('agent-c'.length)), 1_000 + Number(name.slice('agent-c'.length)));
+			}));
+			let asked = 0;
+			const files = await paradisDiscoverClaudeSubagentFiles(root, async () => { asked++; return true; });
+			const refused = await paradisDiscoverClaudeSubagentFiles(root, async () => false);
+			assert.deepStrictEqual({ count: files.length, newest: files.slice(0, 3).map(file => file.id), size: files[0].size, asked, refused }, { count: 1_300, newest: ['c1299', 'c1298', 'c1297'], size: 3, asked: 1, refused: [] });
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
 });

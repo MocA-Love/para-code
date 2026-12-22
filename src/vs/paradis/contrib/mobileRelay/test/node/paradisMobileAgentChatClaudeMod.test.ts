@@ -1580,6 +1580,24 @@ suite('ParadisMobileAgentChat with the Claude Code mod', () => {
 		assert.deepStrictEqual(agents().map(agent => ({ id: agent.id, label: agent.label, toolUseIds: agent.toolUseIds })), [{ id: 'afile01', label: 'worker', toolUseIds: ['toolu_spawn', 'toolu_send'] }]);
 	}));
 
+	test('shows a finished subagent as running again when its transcript grows, although nothing but the transcript says so', () => withHarness(async harness => {
+		const statuses = () => ((harness.chat as unknown as { activityTrackers: Map<string, { snapshot(): { agents: readonly { id: string; status: string }[] } | undefined }> }).activityTrackers.get(harness.token)?.snapshot()?.agents ?? []).map(agent => `${agent.id} ${agent.status}`);
+		const at = (second: number) => new Date(Date.now() - 60_000 + second * 1_000).toISOString();
+		const subagents = join(harness.transcriptPath.replace(/\.jsonl$/, ''), 'subagents');
+		const child = join(subagents, 'agent-aresumed.jsonl');
+		await mkdir(subagents, { recursive: true });
+		const rows = [
+			{ type: 'user', timestamp: at(0), message: { content: '調べる' } },
+			{ type: 'assistant', timestamp: at(1), message: { stop_reason: 'end_turn', content: [{ type: 'text', text: '終わり' }] } },
+		].map(line => JSON.stringify(line)).join('\n') + '\n';
+		await writeFile(child, rows);
+		harness.hook('PostToolUse', { toolName: 'Bash', toolUseId: 'toolu_1' });
+		await waitFor(() => statuses().includes('aresumed completed'), 'the finished subagent was not listed');
+		await writeFile(child, rows + JSON.stringify({ type: 'attachment', timestamp: new Date(Date.now() + 1_000).toISOString(), attachment: { type: 'queued_command', prompt: '続けて' } }) + '\n');
+		harness.hook('PostToolUse', { toolName: 'Bash', toolUseId: 'toolu_2' });
+		await waitFor(() => statuses().includes('aresumed running'), 'the resumed subagent stayed finished');
+	}));
+
 	test('links a subagent to the Agent call from the hooks only when one launch is waiting', () => withHarness(async harness => {
 		const agents = () => ((harness.chat as unknown as { activityTrackers: Map<string, { snapshot(): { agents: readonly { id: string; toolUseIds?: readonly string[] }[] } | undefined }> }).activityTrackers.get(harness.token)?.snapshot()?.agents ?? []);
 		const waiting = () => (harness.chat as unknown as { pendingSubagentCalls: Map<string, { launches: Map<string, number> }> }).pendingSubagentCalls.get(harness.token)?.launches.size ?? 0;
