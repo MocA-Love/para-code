@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { agentModelOptions, claudeModelCatalogKey, claudeModelOptionsFromAgents, type AgentModelOption } from '../agentModels.js';
 import { useAppStore } from '../appState.js';
@@ -9,7 +9,7 @@ import { useAppStore } from '../appState.js';
  * チャットのモデル選択で使う Claude の候補。PC がインストール済みの Claude Code から取った一覧を
  * `worktreeForm`（agentsOnly）で取り、PC とスペースの組ごとに覚えておく（`claudeModelCatalogKey`）。スペースを渡すと
  * そのスペースを開いている PC の画面に聞くので、SSH のスペースでは接続先の Claude Code の一覧になる。
- * 取れるまでと取れないときは固定表を使う。
+ * 取れるまでと取れないときは固定表を使う（会話で動いている版 `runningModel` が固定表に無ければ、それも足す）。
  *
  * PC 側も CLI を起こすのは版が変わったときだけだが、ここでも取りに行くのはシートを開いたときだけにし、
  * 同じ PC のスペースへは 5 分に1回までにする（旧 PC は agentsOnly を知らずリポジトリごとの git まで動かすため）。
@@ -47,7 +47,7 @@ function publish(key: string, entry: CatalogEntry): void {
 	}
 }
 
-export function useClaudeModelOptions(agent: string | undefined, ws?: string): { readonly options: readonly AgentModelOption[]; readonly request: () => void } {
+export function useClaudeModelOptions(agent: string | undefined, ws?: string, runningModel?: string): { readonly options: readonly AgentModelOption[]; readonly request: () => void } {
 	const { pcId, worktreeForm } = useAppStore(useShallow(s => ({ pcId: s.activePcId, worktreeForm: s.worktreeForm })));
 	useSyncExternalStore(subscribe, getVersion);
 	const key = pcId !== undefined ? claudeModelCatalogKey(pcId, ws) : undefined;
@@ -69,5 +69,7 @@ export function useClaudeModelOptions(agent: string | undefined, ws?: string): {
 			inFlight.delete(key);
 		});
 	}, [agent, key, ws, worktreeForm]);
-	return { options: agentModelOptions(agent, agent === 'claude' ? entry?.options : undefined), request };
+	const claudeCatalog = agent === 'claude' ? entry?.options : undefined;
+	const options = useMemo(() => agentModelOptions(agent, claudeCatalog, runningModel), [agent, claudeCatalog, runningModel]);
+	return { options, request };
 }

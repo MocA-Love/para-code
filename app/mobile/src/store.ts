@@ -652,7 +652,8 @@ export interface UsageSessionData {
 export interface UsageProjectData {
 	name: string;
 	rawName: string;
-	dailyCosts: { date: string; cost: number }[];
+	/** `unpriced` は単価の分からないモデルの分が `cost` に入っていないとき true（旧PCでは未配信）。 */
+	dailyCosts: { date: string; cost: number; unpriced?: boolean }[];
 }
 /** ccusage usage 応答（PC側で正規化済みのダッシュボードデータ一式）。 */
 export interface UsageDashboardResult {

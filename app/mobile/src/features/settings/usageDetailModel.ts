@@ -165,18 +165,19 @@ export function unpricedModelNote(models: readonly ModelCost[]): string | undefi
 }
 
 /**
- * 直近 windowDays 日のプロジェクト別の合計（コストの多い順、0 円は除く）。
+ * 直近 windowDays 日のプロジェクト別の合計（コストの多い順。0 円は除くが、単価の分からない分があれば残す）。
  * プロジェクトの記録はエージェントの内訳を持たないので、エージェントの絞り込みは効かない。
  */
-export function aggregateProjects(data: UsageDashboardResult, windowDays: number, now: number = Date.now()): { name: string; rawName: string; cost: number }[] {
+export function aggregateProjects(data: UsageDashboardResult, windowDays: number, now: number = Date.now()): { name: string; rawName: string; cost: number; unpriced?: boolean }[] {
 	const cutoff = localDateKey(new Date(now - (windowDays - 1) * DAY_MS));
 	return data.projects
 		.map(project => ({
 			name: project.name,
 			rawName: project.rawName,
 			cost: project.dailyCosts.reduce((sum, entry) => (entry.date >= cutoff ? sum + entry.cost : sum), 0),
+			...(project.dailyCosts.some(entry => entry.date >= cutoff && entry.unpriced === true) ? { unpriced: true } : {}),
 		}))
-		.filter(project => project.cost > 0)
+		.filter(project => project.cost > 0 || project.unpriced === true)
 		.sort((a, b) => b.cost - a.cost);
 }
 
