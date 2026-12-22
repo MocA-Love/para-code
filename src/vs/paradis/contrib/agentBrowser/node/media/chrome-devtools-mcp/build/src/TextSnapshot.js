@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { logger } from './logger.js';
+// PARA-PATCH (Para Code): see create below.
+import { paraCodeWithAccessibilityTree } from '../../paradis/paradisAccessibilityRelease.js';
 export class TextSnapshot {
     static nextSnapshotId = 1;
     static resetCounter() {
@@ -25,10 +27,12 @@ export class TextSnapshot {
     }
     static async create(page, options = {}) {
         const verbose = options.verbose ?? false;
-        const rootNode = await page.pptrPage.accessibility.snapshot({
+        // PARA-PATCH (Para Code): stop tracking the accessibility tree once it is read. Otherwise the page keeps every node it
+        // ever drew until this connection closes. See NOTES.md "vendored chrome-devtools-mcp への変更".
+        const rootNode = await paraCodeWithAccessibilityTree(page.pptrPage, () => page.pptrPage.accessibility.snapshot({
             includeIframes: true,
             interestingOnly: !verbose,
-        });
+        }));
         if (!rootNode) {
             throw new Error('Failed to create accessibility snapshot');
         }
