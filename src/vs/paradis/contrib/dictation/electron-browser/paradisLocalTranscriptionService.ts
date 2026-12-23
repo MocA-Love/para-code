@@ -155,7 +155,7 @@ export class ParadisLocalTranscriptionService extends Disposable implements ILoc
 		throw new Error(localize('paradisSpeech.importUnsupported', "Para Code の音声入力は macOS の音声認識を使うため、モデルの取り込みは要りません。"));
 	}
 
-	/** upstream の引数のうち `language` だけを使う（`cacheDir`・プロキシ・`runtimeUrlTemplate` は Foundry 向けなので見ない）。 */
+	/** upstream の引数のうち `language` だけを使う（`cacheDir`・プロキシ・`runtimeDownload` は Foundry 向けなので見ない）。 */
 	start(options: Parameters<ILocalTranscriptionService['start']>[0]): Promise<void> {
 		return this.getProxy().start({ locale: paradisSpeechHelperLocale(options.language) });
 	}

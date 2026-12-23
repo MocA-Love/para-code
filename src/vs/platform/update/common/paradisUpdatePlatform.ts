@@ -28,3 +28,10 @@ export function getParadisDesktopUpdatePlatform(platform: ParadisDesktopPlatform
 			return `linux-${arch}`;
 	}
 }
+
+/**
+ * Whether upstream's macOS 13/14 end-of-life warning ("no longer receives updates") applies. It does not for
+ * Para Code: the app runs on macOS 12 and later (Electron's LSMinimumSystemVersion 12.0) and Para Code's update
+ * server does not gate updates by macOS version, so Ventura and Sonoma keep receiving Para Code updates.
+ */
+export const PARADIS_SHOW_UPSTREAM_MACOS_EOL_WARNING = false;

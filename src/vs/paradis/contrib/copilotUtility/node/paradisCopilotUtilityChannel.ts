@@ -6,9 +6,9 @@
 
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-// shared process 側で Copilot の小型モデル（CAPI の utility chat completion）を呼ぶチャネル。
-// 生成そのものは upstream の CopilotApiService に丸ごと任せる（コミットメッセージや PR タイトルの
-// 生成と同じ経路）。ここが持つのは「shared process で組み立てて IPC に出す」ところだけ。
+// shared process 側で Copilot の小型モデルを呼ぶチャネル。認証とリクエストは upstream の
+// CopilotApiService の `models()`・`responses()` に任せ、モデルの選び方と本文の組み立て・読み取りは
+// paradisCopilotUtilityResponses.ts が持つ（upstream 1.151 が utilityChatCompletion を消したため）。
 
 import { Event } from '../../../../base/common/event.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
@@ -22,6 +22,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { NullTelemetryService } from '../../../../platform/telemetry/common/telemetryUtils.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
+import { paradisCompleteWithResponses } from './paradisCopilotUtilityResponses.js';
 import {
 	IParadisCopilotUtilityRequest,
 	IParadisCopilotUtilityResult,
@@ -81,12 +82,7 @@ export class ParadisCopilotUtilityService {
 		const abort = new AbortController();
 		const timer = setTimeout(() => abort.abort(), UTILITY_TIMEOUT_MS);
 		try {
-			const text = await this.copilotApiService.utilityChatCompletion(
-				request.githubToken,
-				// telemetry is required since 1.148; this channel's CopilotApiService uses NullTelemetryService, so nothing is sent
-				{ messages, ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}), telemetry: { source: 'git-branch' } },
-				{ signal: abort.signal },
-			);
+			const text = await paradisCompleteWithResponses(this.copilotApiService, request.githubToken, messages, request.temperature, abort.signal);
 			return { text };
 		} catch (error) {
 			// 呼び出し側は必ず自前のフォールバックを持つので、ここでは記録して静かに諦める。

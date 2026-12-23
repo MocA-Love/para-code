@@ -127,6 +127,7 @@ const desktopEntryPoints = [
 	'vs/paradis/contrib/ptyDaemon/node/paradisPtyHostDaemonEntry',
 	'vs/platform/agentHost/node/agentHostMain',
 	'vs/platform/agentHost/node/diffWorkerMain',
+	'vs/platform/agentHost/node/containerWrapper/containerWrapperMain',
 	'vs/platform/agentHost/node/copilot/extensionHost/agentHostExtensionBootstrap',
 	'vs/platform/agentHost/node/copilot/extensionHost/agentHostExtensionApi',
 	'vs/workbench/api/node/extensionHostProcess',
@@ -195,6 +196,7 @@ const serverEntryPoints = [
 	'vs/paradis/contrib/agentBrowser/node/paradisCli',
 	'vs/platform/agentHost/node/agentHostMain',
 	'vs/platform/agentHost/node/diffWorkerMain',
+	'vs/platform/agentHost/node/containerWrapper/containerWrapperMain',
 ];
 
 /**

@@ -313,6 +313,15 @@
 	background-color: color-mix(in srgb, var(--vscode-panel-background, var(--vscode-editor-background)) var(--paradis-transparency-opacity, 90%), transparent) !important;
 }
 
+/* Upstream 1.151 fills the floating side bars' `> .content` with the opaque side bar color
+	(floatingPanels.css, "fill floating side bar content gap"), which sits between the translucent
+	.part layer above and the transparent pane cards below and hides the desktop again. The .part
+	already carries the translucent layer, so the content must stay clear (re-painting it with the
+	same color-mix would stack two layers into near-opacity). Upstream's rule has no !important. */
+.monaco-workbench.paradis-transparent.modern-ui.floating-panels :is(.part.sidebar, .part.auxiliarybar) > .content {
+	background-color: transparent !important;
+}
+
 /* Modern UI (workbench.experimental.modernUI) pane cards. modernUI's paneHeaders.css paints an
 	opaque sideBar-background with !important on every pane card (.monaco-pane-view .pane) and on the
 	pane headers at rest, covering the side bars' interior completely (this also covers the panel/

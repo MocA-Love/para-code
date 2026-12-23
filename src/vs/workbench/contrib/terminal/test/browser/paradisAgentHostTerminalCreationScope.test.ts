@@ -6,7 +6,7 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import assert from 'assert';
-import { Event } from '../../../../../base/common/event.js';
+import { Emitter } from '../../../../../base/common/event.js';
 import { DisposableStore, IDisposable } from '../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IAgentConnection } from '../../../../../platform/agentHost/common/agentService.js';
@@ -21,8 +21,10 @@ suite('Paradis Agent Host terminal creation scope', () => {
 		let provider: ITerminalProfileProvider | undefined;
 		let received: ICreateTerminalOptions | undefined;
 		const disposable: IDisposable = { dispose() { } };
+		// upstream (1.151+) keeps per-pty command listeners until the instance fires onDisposed.
+		const onDisposed = store.add(new Emitter<ITerminalInstance>());
 		const instance = {
-			onDisposed: Event.None,
+			onDisposed: onDisposed.event,
 			// upstream (1.137+) registers the pty cleanup on `instance.store`.
 			isDisposed: false,
 			store: store.add(new DisposableStore()),
@@ -56,6 +58,7 @@ suite('Paradis Agent Host terminal creation scope', () => {
 			await provider.createContributedTerminalProfile({ paradisTerminalCreationScopeLease: 'scope:A' });
 			assert.strictEqual(received?.paradisTerminalCreationScopeLease, 'scope:A');
 		} finally {
+			onDisposed.fire(instance);
 			entryRegistration.dispose();
 			service.dispose();
 		}

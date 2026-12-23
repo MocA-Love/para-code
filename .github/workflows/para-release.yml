@@ -174,22 +174,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Fail fast if the copilot extension postinstall didn't materialize the SDK
-      # payload — packaging would otherwise die much later in
-      # prepareBuiltInCopilotRipgrepShim with less context (seen once on arm64,
-      # run 28631291130; source tree was proven identical to the passing x64 job,
-      # so instrument rather than guess).
-      - name: Verify copilot SDK layout
-        run: |
-          if [ ! -f "extensions/copilot/node_modules/@github/copilot/sdk/index.d.ts" ] && [ ! -d "extensions/copilot/node_modules/@github/copilot/sdk" ]; then
-            echo "::error::@github/copilot SDK was not materialized by the extension postinstall"
-            ls -la extensions/copilot/node_modules/@github/ 2>/dev/null || echo "(no @github dir in extension node_modules)"
-            ls -la node_modules/@github/ 2>/dev/null || echo "(no @github dir in root node_modules)"
-            exit 1
-          fi
-          echo "SDK OK:"
-          ls extensions/copilot/node_modules/@github/copilot/sdk | head
-
       # The task board (app/taskboard) ships as resources/paradis/taskboard; gulp picks it up from
       # .build/paradis/taskboard (build/paradis/taskboard/buildTaskBoard.ts). It has its own pnpm lockfile.
       # The task board builds with the pnpm 12 of "Setup pnpm" above (it reads app/taskboard's
@@ -234,14 +218,6 @@ jobs:
       - name: Packaging failure diagnostics
         if: failure()
         run: |
-          echo "--- source extension @github ---"
-          ls -la extensions/copilot/node_modules/@github/ 2>/dev/null || echo missing
-          echo "--- .build/extensions/copilot @github ---"
-          ls -la .build/extensions/copilot/node_modules/@github/ 2>/dev/null || echo missing
-          ls .build/extensions/copilot/node_modules/@github/copilot/ 2>/dev/null | head -40 || true
-          echo "--- packaged app extension @github ---"
-          APP_DIR="$(dirname "$GITHUB_WORKSPACE")/VSCode-darwin-${{ matrix.arch }}"
-          ls "$APP_DIR/$(node -p "require('./product.json').nameLong").app/Contents/Resources/app/extensions/copilot/node_modules/@github/" 2>/dev/null || echo missing
           echo "--- disk space ---"
           df -h . || true
 

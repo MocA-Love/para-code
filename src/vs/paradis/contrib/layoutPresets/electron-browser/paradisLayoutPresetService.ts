@@ -239,10 +239,14 @@ export class ParadisLayoutPresetService extends Disposable implements IParadisLa
 			return;
 		}
 
-		part.applyLayout({
+		// 1.151 から、減るグループのエディタが移動を拒むと applyLayout はグリッドを組み替えずに
+		// false を返す（拒んだ理由は upstream が表示する）。そのときは古い枠へ中身を開かない。
+		if (!part.applyLayout({
 			orientation: paradisLayoutOrientationValue(preset.orientation) === 1 ? GroupOrientation.VERTICAL : GroupOrientation.HORIZONTAL,
 			groups: paradisLayoutGroupArguments(preset.root),
-		});
+		})) {
+			return;
+		}
 
 		// applyLayout の直後は、グリッド上の並び（GRID_APPEARANCE）と葉の並びが1対1で対応する。
 		// 既定の CREATION_TIME で取ると並びが一致せず、指定と違う枠に中身が入る。
