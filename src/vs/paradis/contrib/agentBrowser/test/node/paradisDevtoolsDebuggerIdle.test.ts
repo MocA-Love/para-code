@@ -162,9 +162,10 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			page.add(fakeModel('main'));
 			await sleep(60);
 			log.length = 0;
+			const waits = [];
 			const read = async (targetId, hasFrames) => {
 				const raw = hasFrames ? { callFrames: [], parent: { description: 'await', callFrames: [{ functionName: 'f', url: 'u', lineNumber: 1, columnNumber: 2 }] } } : { callFrames: [] };
-				const result = await idle.paraCodeCreateStackTrace(page.universe, targetId, raw, () => [Promise.resolve(), Promise.reject(new Error('gone'))], () => 'mapped').catch(error => error.message);
+				const result = await idle.paraCodeCreateStackTrace(page.universe, targetId, raw, signal => { waits.push(signal ? 'waits' : 'no wait'); return [Promise.resolve(), Promise.reject(new Error('gone'))]; }, () => 'mapped').catch(error => error.message);
 				return [result, typeof result === 'object' && idle.paraCodeStackTraceNote(result) !== '', log.splice(0)];
 			};
 			const finished = idle.paraCodeToolStarted();
@@ -181,7 +182,7 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			finished(context);
 			idle.paraCodeToolStarted();
 			const nextTool = await read('page', true);
-			return { otherTarget, noFrames, slow, sameTool, waitedOnce, nextTool };
+			return { otherTarget, noFrames, slow, sameTool, waitedOnce, nextTool, waits: [...new Set(waits)] };
 		`);
 		const served = { syncFragment: { frames: [] }, asyncFragments: [{ description: 'await', frames: [{ name: 'f', url: 'u', line: 1, column: 2 }] }] };
 		assert.deepStrictEqual(out, {
@@ -191,6 +192,18 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			sameTool: [served, true, []],
 			waitedOnce: true,
 			nextTool: ['mapped', false, ['main:skipPauses']],
+			waits: ['waits', 'no wait'],
 		});
+	});
+
+	test('marks a frame DevTools could not map as a position in the served code', async () => {
+		const out = await runInNode(`
+			const { ConsoleFormatter } = await import(VENDORED + '/build/src/formatters/ConsoleFormatter.js');
+			const frame = { name: 'f', url: 'http://localhost/a.ts', line: 1, column: 2 };
+			const mapped = { name: 'g', line: 1, column: 2, uiSourceCode: { uiLocation: () => ({ linkText: () => 'a.ts:9:9' }) } };
+			const formatter = new ConsoleFormatter({ id: 1, type: 'error', text: 't', isIgnored: () => false, stack: { syncFragment: { frames: [frame, mapped] }, asyncFragments: [] } });
+			return formatter.toJSONDetailed().stackTrace.split('\\n').slice(0, 2);
+		`);
+		assert.deepStrictEqual(out, ['at f (http://localhost/a.ts:2:3, position in the served code)', 'at g (a.ts:9:9)']);
 	});
 });

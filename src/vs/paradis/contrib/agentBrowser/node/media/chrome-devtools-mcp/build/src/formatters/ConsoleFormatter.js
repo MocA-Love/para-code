@@ -284,7 +284,8 @@ function formatFrame(frame) {
     }
     else if (frame.url) {
         // PARA-PATCH (Para Code): these are the 0-based numbers of the protocol; the note below the trace says 1-based.
-        result += ` (${frame.url}:${frame.line + 1}:${frame.column + 1})`;
+        // DevTools does not know the script, so say that this is not a position in the original source: Vite serves both under one URL.
+        result += ` (${frame.url}:${frame.line + 1}:${frame.column + 1}, position in the served code)`;
     }
     return result;
 }

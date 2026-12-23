@@ -350,8 +350,9 @@ export async function createStackTrace(devTools, rawStackTrace, targetId) {
         }
     }
     // PARA-PATCH (Para Code): switches the Debugger domain back on first when it is off (see DEFAULT_FACTORY), for a limited time.
-    const paraCodeLoadSourceMaps = signal => [...scriptIds].map(id => waitForScript(model, id, signal)
-        .then(script => model.sourceMapManager().sourceMapForClientPromise(script))
+    // Without a signal, every script that still exists has been announced: do not wait for the others.
+    const paraCodeLoadSourceMaps = signal => [...scriptIds].map(id => (signal ? waitForScript(model, id, signal) : Promise.resolve(model.scriptForId(id)))
+        .then(script => script && model.sourceMapManager().sourceMapForClientPromise(script))
         .catch());
     const binding = devTools.universe.context.get(DevTools.DebuggerWorkspaceBinding);
     // DevTools uses branded types for ScriptId and others. Casting the puppeteer protocol type to the DevTools protocol type is safe.

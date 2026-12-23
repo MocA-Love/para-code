@@ -22,9 +22,6 @@ const ASYNC_STACK_DEPTH = 32;
 /** 性能の記録の前に戻すのを待つ上限。答えないページで道具を止め続けない。 */
 const ENABLE_TIMEOUT_MS = 60_000;
 
-/** 一度でも切ったページで、知らせの届いていないスクリプトを待つ時間。破棄されたスクリプトはもう届かない。 */
-const DROPPED_SCRIPT_WAIT_MS = 100;
-
 /** universe ごとの状態。 */
 const entries = new WeakMap();
 /** つながっている universe の状態。 */
@@ -150,7 +147,7 @@ async function within(promise, ms) {
 }
 
 /**
- * スタックを作る。`loadSourceMaps(signal)` はスクリプトごとの待ちの配列を返し、`create()` は今そろっている情報でスタックを作る。
+ * スタックを作る。`loadSourceMaps(signal)` はスクリプトごとの待ちの配列を返し（`signal` が無ければ、知らせの届いていないスクリプトは待たない）、`create()` は今そろっている情報でスタックを作る。
  * 一度も切っていないページと、このセッションが見ていない Worker・別プロセスの iframe のメッセージでは、上流と同じ動きをする。
  */
 export async function paraCodeCreateStackTrace(universe, targetId, rawStackTrace, loadSourceMaps, create) {
@@ -162,8 +159,8 @@ export async function paraCodeCreateStackTrace(universe, targetId, rawStackTrace
     stackDeadline ??= Date.now() + paraCodeDebuggerIdle.stackWaitMs;
     const prepare = async () => {
         await (entry.wanted ? entry.queue : setWanted(entry, true));
-        // 切っている間に破棄されたスクリプトは、戻しても届かない。スタック全体を失う代わりに、その行だけ変換前の位置で出す
-        await Promise.allSettled(loadSourceMaps(AbortSignal.timeout(DROPPED_SCRIPT_WAIT_MS)));
+        // 知らせは届き終わっている。ここで無いスクリプトは破棄されていて、待っても届かない。その行だけ変換前の位置で出る
+        await Promise.allSettled(loadSourceMaps());
     };
     if (await within(prepare(), Math.max(0, stackDeadline - Date.now()))) {
         return create();
