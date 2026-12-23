@@ -59,12 +59,11 @@ async function enable(model) {
     if (model.debuggerEnabled()) {
         return;
     }
-    void model.enableDebugger();
-    // 読み込み済みのスクリプトの知らせは `enable` の答えより前に届き、答えは送った順に来る。この答えを待てば届き終わっている
-    const skipped = model.agent.invoke_setSkipAllPauses({ skip: true });
-    // `enable` と上の命令の間にページの `debugger;` が走ると止まったままになる。止まっていなければ失敗するだけ
-    void model.agent.invoke_resume({});
-    await skipped;
+    // 先に送ると、`enable` の直後にページの `debugger;` が走っても止まらない（切ると元に戻るので毎回送る）。後から `resume` で
+    // 動かす形は、利用者が自分の DevTools で止めているページまで動かしてしまう
+    void model.agent.invoke_setSkipAllPauses({ skip: true });
+    // 読み込み済みのスクリプトの知らせは、`enable` の答えより前に届く
+    await model.enableDebugger();
 }
 
 async function disable(model) {

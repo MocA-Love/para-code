@@ -31,9 +31,10 @@ const fakeModel = name => {
 	const say = command => { log.push(name + ':' + command); return Promise.resolve(); };
 	return {
 		debuggerEnabled: () => enabled,
-		enableDebugger: async () => { enabled = true; await say('enable'); },
+		enableDebugger: async () => { enabled = true; await enableGate; await say('enable'); },
 		disableDebugger: async () => { enabled = false; await say('disable'); },
-		agent: { invoke_setSkipAllPauses: async () => { await enableGate; await say('skipPauses'); }, invoke_resume: () => say('resume') },
+		// \`resume\` は、利用者が自分の DevTools で止めているページまで動かすので送らない
+		agent: { invoke_setSkipAllPauses: () => say('skipPauses'), invoke_resume: () => say('resume') },
 		target: () => ({ runtimeAgent: () => ({ invoke_setAsyncCallStackDepth: ({ maxDepth }) => say('asyncDepth' + maxDepth) }) }),
 	};
 };
@@ -87,7 +88,7 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 		assert.deepStrictEqual(out, {
 			duringTool: [],
 			afterIdle: ['main:disable', 'main:asyncDepth32'],
-			backOn: ['main:enable', 'main:resume', 'main:skipPauses'],
+			backOn: ['main:skipPauses', 'main:enable'],
 			alreadyOn: [],
 			offAgain: ['main:disable', 'main:asyncDepth32'],
 		});
@@ -131,7 +132,7 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			await sleep(60);
 			return { beforeAnswer, answered, sent: log };
 		`);
-		assert.deepStrictEqual(out, { beforeAnswer: 0, answered: 2, sent: ['main:enable', 'main:resume', 'main:skipPauses'] });
+		assert.deepStrictEqual(out, { beforeAnswer: 0, answered: 2, sent: ['main:skipPauses', 'main:enable'] });
 	});
 
 	test('covers workers and navigations while off, and forgets a closed page', async () => {
@@ -188,10 +189,10 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 		assert.deepStrictEqual(out, {
 			otherTarget: ['gone', false, []],
 			noFrames: ['gone', false, []],
-			slow: [served, true, ['main:enable', 'main:resume']],
+			slow: [served, true, ['main:skipPauses']],
 			sameTool: [served, true, []],
 			waitedOnce: true,
-			nextTool: ['mapped', false, ['main:skipPauses']],
+			nextTool: ['mapped', false, ['main:enable']],
 			waits: ['waits', 'no wait'],
 		});
 	});
