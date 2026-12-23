@@ -6,7 +6,8 @@
 import { Mutex } from '../Mutex.js';
 // PARA-PATCH (Para Code): see DEFAULT_FACTORY below.
 import { paraCodeReleaseSessionConsoleArguments } from '../../../paradis/paradisConsoleArguments.js';
-import { DevTools } from '../third_party/index.js';
+import { paraCodeDebuggerWasOff, paraCodeEnsureDebugger, paraCodeManageDebugger } from '../../../paradis/paradisDebuggerIdle.js';
+import { CDPSessionEvent, DevTools } from '../third_party/index.js';
 import { PuppeteerDevToolsConnection } from './DevToolsConnectionAdapter.js';
 import { McpHostBindingAdapter } from './McpHostBindingAdapter.js';
 /**
@@ -173,6 +174,9 @@ const DEFAULT_FACTORY = async (page) => {
     const targetManager = universe.context.get(DevTools.TargetManager);
     targetManager.observeModels(DevTools.DebuggerModel, SKIP_ALL_PAUSES);
     targetManager.observeModels(DevTools.NetworkManager.NetworkManager, DISABLE_NETWORK);
+    // PARA-PATCH (Para Code): the Debugger domain is off while no tool has run for a while, and back on when createStackTrace or
+    // a performance trace needs it. It keeps the inline source map of every script the page loads.
+    paraCodeManageDebugger(universe, targetManager, DevTools.DebuggerModel, session, CDPSessionEvent.Disconnected);
     const target = targetManager.createTarget('main', '', 'frame', // eslint-disable-line @typescript-eslint/no-explicit-any
     /* parentTarget */ null, session.id(), undefined, connection);
     return { target, universe, session };
@@ -324,6 +328,8 @@ export async function createStackTraceForConsoleMessage(devTools, consoleMessage
     return undefined;
 }
 export async function createStackTrace(devTools, rawStackTrace, targetId) {
+    // PARA-PATCH (Para Code): see DEFAULT_FACTORY above.
+    await paraCodeEnsureDebugger(devTools.universe);
     const targetManager = devTools.universe.context.get(DevTools.TargetManager);
     const target = targetId
         ? targetManager.targetById(targetId) || devTools.target
@@ -346,7 +352,9 @@ export async function createStackTrace(devTools, rawStackTrace, targetId) {
     const signal = AbortSignal.timeout(1_000);
     await Promise.all([...scriptIds].map(id => waitForScript(model, id, signal)
         .then(script => model.sourceMapManager().sourceMapForClientPromise(script))
-        .catch()));
+        // PARA-PATCH (Para Code): a script the page dropped while the Debugger domain was off is never announced again. Print its
+        // frames unmapped instead of losing the whole stack trace.
+        .catch(paraCodeDebuggerWasOff(devTools.universe) ? () => undefined : undefined)));
     const binding = devTools.universe.context.get(DevTools.DebuggerWorkspaceBinding);
     // DevTools uses branded types for ScriptId and others. Casting the puppeteer protocol type to the DevTools protocol type is safe.
     return binding.createStackTraceFromProtocolRuntime(rawStackTrace, target);

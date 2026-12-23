@@ -279,7 +279,8 @@ function formatFrame(frame) {
         result += ` (${location.linkText(/* skipTrim */ false, /* showColumnNumber */ true)})`;
     }
     else if (frame.url) {
-        result += ` (${frame.url}:${frame.line}:${frame.column})`;
+        // PARA-PATCH (Para Code): these are the 0-based numbers of the protocol; the note below the trace says 1-based.
+        result += ` (${frame.url}:${frame.line + 1}:${frame.column + 1})`;
     }
     return result;
 }
