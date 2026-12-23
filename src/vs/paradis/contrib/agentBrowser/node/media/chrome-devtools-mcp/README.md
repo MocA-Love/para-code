@@ -12,7 +12,7 @@ DevToolsツール群（click / take_screenshot / navigate_page 等）をプロ�
 - `LICENSE` — Apache-2.0 ライセンス全文
 - `build/` — 実行コード一式（エントリは `build/src/bin/chrome-devtools-mcp.js`。
   依存パッケージはすべて `build/src/third_party/` にバンドル済みで、node_modules 不要）
-- `paradis/` — Para Code が足したコード（`paradisTraceExtras.js`・`paradisAccessibilityRelease.js`・`paradisConsoleArguments.js`。上流のパッケージには無い）
+- `paradis/` — Para Code が足したコード（`paradisTraceExtras.js`・`paradisAccessibilityRelease.js`・`paradisConsoleArguments.js`・`paradisDebuggerIdle.js`。上流のパッケージには無い）
 - 上流の `README.md` と `skills/`（エージェント向けドキュメント）はランタイム不要のため除外
 
 ## 更新手順
@@ -31,6 +31,7 @@ Para Code の変更（`PARA-PATCH`）は次のファイルにある: `build/src/
 `build/src/tools/script.js`（`evaluate_script`）、`build/src/tools/snapshot.js`（`take_snapshot`）、`build/src/tools/lighthouse.js`（`lighthouse_audit`）、`build/src/tools/performance.js`（`performance_start_trace`・`performance_analyze_insight`・保存の処理）。
 `paradis/paradisTraceExtras.js`（`performance.js` の PARA-PATCH が読み込む）と `paradis/paradisAccessibilityRelease.js`（`TextSnapshot.js` と `McpContext.js` の PARA-PATCH が読み込む）は Para Code が足したファイルで、上流には無い。`build/` の外にあるので、`build/` を入れ替えても消さないこと。
 `paradis/paradisConsoleArguments.js` も Para Code が足したファイルで、`PageCollector.js`（`ConsoleCollector.addPage`）・`devtools/DevtoolsUtils.js`（`DEFAULT_FACTORY`）・`formatters/ConsoleFormatter.js`（`from`）の PARA-PATCH が読み込む。
+`paradis/paradisDebuggerIdle.js` も同じで、`ToolHandler.js`（`paraCodeHandleWithoutTimeout`）・`devtools/DevtoolsUtils.js`（`DEFAULT_FACTORY`・`createStackTrace`）・`tools/performance.js`（`performance_start_trace`）・`formatters/ConsoleFormatter.js`（`formatStackTrace`）の PARA-PATCH が読み込む。
 更新したら当て直すこと（理由と内容は NOTES.md「vendored chrome-devtools-mcp への変更」）。
 
 更新時はこの README のバージョン表記と、`paradisDevtoolsMcpProxy.ts` が前提とする

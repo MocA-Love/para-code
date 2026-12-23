@@ -5,6 +5,8 @@
  */
 import { logger } from './logger.js';
 import { McpResponse } from './McpResponse.js';
+// PARA-PATCH (Para Code): see paraCodeHandleWithoutTimeout below.
+import { paraCodeToolStarted } from '../../paradis/paradisDebuggerIdle.js';
 import { SlimMcpResponse } from './SlimMcpResponse.js';
 import { ClearcutLogger } from './telemetry/ClearcutLogger.js';
 import { bucketizeLatency } from './telemetry/transformation.js';
@@ -181,11 +183,15 @@ export class ToolHandler {
         // PARA-PATCH (Para Code): see handle above.
         const acquiredGuard = await this.toolMutex.acquire();
         const guard = paraCodeOnAcquired ? paraCodeOnAcquired(acquiredGuard) : acquiredGuard;
+        // PARA-PATCH (Para Code): the Debugger domain is switched off a while after the last tool finished (paradisDebuggerIdle.js).
+        const paraCodeToolFinished = paraCodeToolStarted();
+        let paraCodeContext;
         const startTime = Date.now();
         let success = false;
         try {
             logger?.(`${this.tool.name} request: ${JSON.stringify(params, null, '  ')}`);
             const context = await this.getContext();
+            paraCodeContext = context;
             logger?.(`${this.tool.name} context: resolved`);
             await context.detectOpenDevToolsWindows();
             const response = this.serverArgs.slim
@@ -264,6 +270,7 @@ export class ToolHandler {
                 latencyMs: bucketizeLatency(Date.now() - startTime),
             });
             guard.dispose();
+            paraCodeToolFinished(paraCodeContext);
         }
     }
 }

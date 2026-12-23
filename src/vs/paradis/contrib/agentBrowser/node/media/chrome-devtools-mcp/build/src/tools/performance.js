@@ -7,6 +7,8 @@ import zlib from 'node:zlib';
 import { logger } from '../logger.js';
 import { zod, DevTools } from '../third_party/index.js';
 import { parseRawTraceBuffer, traceResultIsSuccess, } from '../trace-processing/parse.js';
+// PARA-PATCH (Para Code): the source maps need the Debugger domain, which is off while no tool runs (paradisDebuggerIdle.js).
+import { paraCodeEnsureDebugger } from '../../../paradis/paradisDebuggerIdle.js';
 import { ToolCategory } from './categories.js';
 import { definePageTool } from './ToolDefinition.js';
 // PARA-PATCH: saving the script content and the source maps with the trace, and the original source positions of
@@ -62,6 +64,8 @@ export const startTrace = definePageTool({
                 waitUntil: ['networkidle0'],
             });
         }
+        // PARA-PATCH (Para Code): before the recording, so that the scripts the page drops during it are known too.
+        await paraCodeEnsureDebugger(context.getDevToolsUniverse(page)?.universe);
         // Keep in sync with the categories arrays in:
         // https://source.chromium.org/chromium/chromium/src/+/main:third_party/devtools-frontend/src/front_end/panels/timeline/TimelineController.ts
         // https://github.com/GoogleChrome/lighthouse/blob/master/lighthouse-core/gather/gatherers/trace.js
