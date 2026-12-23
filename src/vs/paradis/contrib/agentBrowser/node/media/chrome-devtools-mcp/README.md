@@ -31,7 +31,7 @@ Para Code の変更（`PARA-PATCH`）は次のファイルにある: `build/src/
 `build/src/tools/script.js`（`evaluate_script`）、`build/src/tools/snapshot.js`（`take_snapshot`）、`build/src/tools/lighthouse.js`（`lighthouse_audit`）、`build/src/tools/performance.js`（`performance_start_trace`・`performance_analyze_insight`・保存の処理）。
 `paradis/paradisTraceExtras.js`（`performance.js` の PARA-PATCH が読み込む）と `paradis/paradisAccessibilityRelease.js`（`TextSnapshot.js` と `McpContext.js` の PARA-PATCH が読み込む）は Para Code が足したファイルで、上流には無い。`build/` の外にあるので、`build/` を入れ替えても消さないこと。
 `paradis/paradisConsoleArguments.js` も Para Code が足したファイルで、`PageCollector.js`（`ConsoleCollector.addPage`）・`devtools/DevtoolsUtils.js`（`DEFAULT_FACTORY`）・`formatters/ConsoleFormatter.js`（`from`）の PARA-PATCH が読み込む。
-`paradis/paradisDebuggerIdle.js` も同じで、`ToolHandler.js`（`paraCodeHandleWithoutTimeout`）・`devtools/DevtoolsUtils.js`（`DEFAULT_FACTORY`・`createStackTrace`）・`tools/performance.js`（`performance_start_trace`）の PARA-PATCH が読み込む。
+`paradis/paradisDebuggerIdle.js` も同じで、`ToolHandler.js`（`paraCodeHandleWithoutTimeout`）・`devtools/DevtoolsUtils.js`（`DEFAULT_FACTORY`・`createStackTrace`）・`tools/performance.js`（`performance_start_trace`）・`formatters/ConsoleFormatter.js`（`formatStackTrace`）の PARA-PATCH が読み込む。
 更新したら当て直すこと（理由と内容は NOTES.md「vendored chrome-devtools-mcp への変更」）。
 
 更新時はこの README のバージョン表記と、`paradisDevtoolsMcpProxy.ts` が前提とする

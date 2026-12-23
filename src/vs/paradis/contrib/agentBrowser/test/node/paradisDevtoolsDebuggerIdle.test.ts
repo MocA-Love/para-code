@@ -41,7 +41,7 @@ const connect = () => {
 	const universe = {};
 	const session = new EventEmitter();
 	let observer;
-	idle.paraCodeManageDebugger(universe, { observeModels: (_type, o) => { observer = o; } }, undefined, session, 'disconnected');
+	idle.paraCodeManageDebugger(universe, { observeModels: (_type, o) => { observer = o; } }, undefined, session, 'disconnected', () => 'page');
 	return { universe, session, add: model => { observer.modelAdded(model); return model; } };
 };
 const context = { trace: false, isRunningPerformanceTrace: () => context.trace };
@@ -75,7 +75,6 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			finished(context);
 			await sleep(60);
 			const afterIdle = log.splice(0);
-			const wasOff = idle.paraCodeDebuggerWasOff(page.universe);
 			const next = idle.paraCodeToolStarted();
 			await Promise.all([idle.paraCodeEnsureDebugger(page.universe), idle.paraCodeEnsureDebugger(page.universe)]);
 			const backOn = log.splice(0);
@@ -83,12 +82,11 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			const alreadyOn = log.splice(0);
 			next(context);
 			await sleep(60);
-			return { duringTool, afterIdle, wasOff, backOn, alreadyOn, offAgain: log };
+			return { duringTool, afterIdle, backOn, alreadyOn, offAgain: log };
 		`);
 		assert.deepStrictEqual(out, {
 			duringTool: [],
 			afterIdle: ['main:disable', 'main:asyncDepth32'],
-			wasOff: true,
 			backOn: ['main:enable', 'main:resume', 'main:skipPauses'],
 			alreadyOn: [],
 			offAgain: ['main:disable', 'main:asyncDepth32'],
@@ -156,5 +154,43 @@ suite('Paradis vendored chrome-devtools-mcp idle Debugger', function () {
 			return { whileOn, navigated, workerAdded, afterClose: log };
 		`);
 		assert.deepStrictEqual(out, { whileOn: [], navigated: ['main:asyncDepth32'], workerAdded: ['worker:disable', 'worker:asyncDepth32'], afterClose: [] });
+	});
+
+	test('a stack trace switches on only for frames of this page, and answers at the limit with a note', async () => {
+		const out = await runInNode(`
+			const page = connect();
+			page.add(fakeModel('main'));
+			await sleep(60);
+			log.length = 0;
+			const read = async (targetId, hasFrames) => {
+				const raw = hasFrames ? { callFrames: [], parent: { description: 'await', callFrames: [{ functionName: 'f', url: 'u', lineNumber: 1, columnNumber: 2 }] } } : { callFrames: [] };
+				const result = await idle.paraCodeCreateStackTrace(page.universe, targetId, raw, () => [Promise.resolve(), Promise.reject(new Error('gone'))], () => 'mapped').catch(error => error.message);
+				return [result, typeof result === 'object' && idle.paraCodeStackTraceNote(result) !== '', log.splice(0)];
+			};
+			const finished = idle.paraCodeToolStarted();
+			const otherTarget = await read('worker', true);
+			const noFrames = await read('page', false);
+			let open;
+			enableGate = new Promise(resolve => { open = resolve; });
+			idle.paraCodeDebuggerIdle.stackWaitMs = 100;
+			const start = Date.now();
+			const slow = await read('page', true);
+			const sameTool = await read('page', true);
+			const waitedOnce = Date.now() - start < 190;
+			open();
+			finished(context);
+			idle.paraCodeToolStarted();
+			const nextTool = await read('page', true);
+			return { otherTarget, noFrames, slow, sameTool, waitedOnce, nextTool };
+		`);
+		const served = { syncFragment: { frames: [] }, asyncFragments: [{ description: 'await', frames: [{ name: 'f', url: 'u', line: 1, column: 2 }] }] };
+		assert.deepStrictEqual(out, {
+			otherTarget: ['gone', false, []],
+			noFrames: ['gone', false, []],
+			slow: [served, true, ['main:enable', 'main:resume']],
+			sameTool: [served, true, []],
+			waitedOnce: true,
+			nextTool: ['mapped', false, ['main:skipPauses']],
+		});
 	});
 });

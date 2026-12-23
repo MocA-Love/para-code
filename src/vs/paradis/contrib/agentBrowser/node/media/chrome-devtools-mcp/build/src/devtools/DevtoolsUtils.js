@@ -6,7 +6,7 @@
 import { Mutex } from '../Mutex.js';
 // PARA-PATCH (Para Code): see DEFAULT_FACTORY below.
 import { paraCodeReleaseSessionConsoleArguments } from '../../../paradis/paradisConsoleArguments.js';
-import { paraCodeDebuggerWasOff, paraCodeEnsureDebugger, paraCodeManageDebugger } from '../../../paradis/paradisDebuggerIdle.js';
+import { paraCodeCreateStackTrace, paraCodeManageDebugger } from '../../../paradis/paradisDebuggerIdle.js';
 import { CDPSessionEvent, DevTools } from '../third_party/index.js';
 import { PuppeteerDevToolsConnection } from './DevToolsConnectionAdapter.js';
 import { McpHostBindingAdapter } from './McpHostBindingAdapter.js';
@@ -176,7 +176,7 @@ const DEFAULT_FACTORY = async (page) => {
     targetManager.observeModels(DevTools.NetworkManager.NetworkManager, DISABLE_NETWORK);
     // PARA-PATCH (Para Code): the Debugger domain is off while no tool has run for a while, and back on when createStackTrace or
     // a performance trace needs it. It keeps the inline source map of every script the page loads.
-    paraCodeManageDebugger(universe, targetManager, DevTools.DebuggerModel, session, CDPSessionEvent.Disconnected);
+    paraCodeManageDebugger(universe, targetManager, DevTools.DebuggerModel, session, CDPSessionEvent.Disconnected, () => page.target()._targetId);
     const target = targetManager.createTarget('main', '', 'frame', // eslint-disable-line @typescript-eslint/no-explicit-any
     /* parentTarget */ null, session.id(), undefined, connection);
     return { target, universe, session };
@@ -227,18 +227,8 @@ export class SymbolizedError {
         if (!opts.includeStackAndCause || !opts.devTools) {
             return new SymbolizedError(message, opts.resolvedStackTraceForTesting, opts.resolvedCauseForTesting);
         }
-        let stackTrace;
-        if (opts.resolvedStackTraceForTesting) {
-            stackTrace = opts.resolvedStackTraceForTesting;
-        }
-        else if (opts.details.stackTrace) {
-            try {
-                stackTrace = await createStackTrace(opts.devTools, opts.details.stackTrace, opts.targetId);
-            }
-            catch {
-                // ignore
-            }
-        }
+        // PARA-PATCH (Para Code): the cause before the stack trace. Switching the Debugger domain on holds up every later answer of
+        // the browser until all scripts are announced, which would outlast the wait limit of createStackTrace.
         // TODO: Turn opts.details.exception into a JSHandle and retrieve the 'cause' property.
         //       If its an Error, recursively create a SymbolizedError.
         let cause;
@@ -258,6 +248,18 @@ export class SymbolizedError {
             }
             catch {
                 // Ignore
+            }
+        }
+        let stackTrace;
+        if (opts.resolvedStackTraceForTesting) {
+            stackTrace = opts.resolvedStackTraceForTesting;
+        }
+        else if (opts.details.stackTrace) {
+            try {
+                stackTrace = await createStackTrace(opts.devTools, opts.details.stackTrace, opts.targetId);
+            }
+            catch {
+                // ignore
             }
         }
         return new SymbolizedError(message, stackTrace, cause);
@@ -328,8 +330,6 @@ export async function createStackTraceForConsoleMessage(devTools, consoleMessage
     return undefined;
 }
 export async function createStackTrace(devTools, rawStackTrace, targetId) {
-    // PARA-PATCH (Para Code): see DEFAULT_FACTORY above.
-    await paraCodeEnsureDebugger(devTools.universe);
     const targetManager = devTools.universe.context.get(DevTools.TargetManager);
     const target = targetId
         ? targetManager.targetById(targetId) || devTools.target
@@ -349,15 +349,13 @@ export async function createStackTrace(devTools, rawStackTrace, targetId) {
             scriptIds.add(frame.scriptId);
         }
     }
-    const signal = AbortSignal.timeout(1_000);
-    await Promise.all([...scriptIds].map(id => waitForScript(model, id, signal)
+    // PARA-PATCH (Para Code): switches the Debugger domain back on first when it is off (see DEFAULT_FACTORY), for a limited time.
+    const paraCodeLoadSourceMaps = signal => [...scriptIds].map(id => waitForScript(model, id, signal)
         .then(script => model.sourceMapManager().sourceMapForClientPromise(script))
-        // PARA-PATCH (Para Code): a script the page dropped while the Debugger domain was off is never announced again. Print its
-        // frames unmapped instead of losing the whole stack trace.
-        .catch(paraCodeDebuggerWasOff(devTools.universe) ? () => undefined : undefined)));
+        .catch());
     const binding = devTools.universe.context.get(DevTools.DebuggerWorkspaceBinding);
     // DevTools uses branded types for ScriptId and others. Casting the puppeteer protocol type to the DevTools protocol type is safe.
-    return binding.createStackTraceFromProtocolRuntime(rawStackTrace, target);
+    return paraCodeCreateStackTrace(devTools.universe, targetId, rawStackTrace, paraCodeLoadSourceMaps, () => binding.createStackTraceFromProtocolRuntime(rawStackTrace, target));
 }
 // Waits indefinitely for the script so pair it with Promise.race.
 async function waitForScript(model, scriptId, signal) {

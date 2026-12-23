@@ -8,6 +8,8 @@ import { UncaughtError } from '../PageCollector.js';
 import * as DevTools from '../third_party/index.js';
 // PARA-PATCH (Para Code): see from below.
 import { paraCodeReleasedArgument } from '../../../paradis/paradisConsoleArguments.js';
+// PARA-PATCH (Para Code): see formatStackTrace below.
+import { paraCodeStackTraceNote } from '../../../paradis/paradisDebuggerIdle.js';
 export class ConsoleFormatter {
     #id;
     #type;
@@ -242,6 +244,8 @@ function formatStackTrace(stackTrace, cause, formatter) {
         ...includedLines,
         reminderCount > 0 ? `... and ${reminderCount} more frames` : '',
         'Note: line and column numbers use 1-based indexing',
+        // PARA-PATCH (Para Code): say so when the wait for the source maps ended early (paradisDebuggerIdle.js).
+        paraCodeStackTraceNote(stackTrace),
     ]
         .filter(line => !!line)
         .join('\n');
