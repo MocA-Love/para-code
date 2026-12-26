@@ -153,6 +153,17 @@ export interface IParadisMcpPaneAgentStatus {
 	 * `unverifiable` は、その後の hook の接続元を確かめられなかった（tmux・WSL など）ペイン。
 	 */
 	readonly unconfirmedRelease?: 'pending' | 'unverifiable';
+	/**
+	 * 許可待ち（permission）だが、Codex の自動の審査が決めるかもしれないので、まだ人には知らせていない。待つ・知らせる側は
+	 * 作業中とみなす（{@link paradisReportedPaneStatus}）。送ってよいかを決める側は許可待ちのまま扱う（確認の画面が出ているかも
+	 * しれない）。
+	 */
+	readonly reviewing?: true;
+}
+
+/** 人へ知らせる・待つための状態。審査を待っている許可待ちは作業中とみなす。 */
+export function paradisReportedPaneStatus(status: IParadisMcpPaneAgentStatus | undefined): ParadisAgentStatus | undefined {
+	return status?.reviewing === true ? 'working' : status?.status;
 }
 
 /**

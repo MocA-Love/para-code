@@ -21,18 +21,30 @@ suite('ParadisCodexFrontSessions', () => {
 			sessions.classify('pane', 'UserPromptSubmit', 'front', undefined, 1),
 			sessions.classify('pane', 'PermissionRequest', 'behind', undefined, 2, { recordWait: false }),
 		];
-		const afterReplay = sessions.backgroundWaits();
+		const afterReplay = sessions.backgroundWaits(8_003);
 		results.push(sessions.classify('pane', 'PermissionRequest', 'behind', undefined, 3));
-		const afterLive = sessions.backgroundWaits();
+		const held = sessions.backgroundWaits(8_002);
+		const afterLive = sessions.backgroundWaits(8_003);
 		const cleared = [sessions.clearBackgroundWaits('pane'), sessions.clearBackgroundWaits('pane')];
 		results.push(sessions.classify('pane', 'Stop', 'front', undefined, 4));
-		assert.deepStrictEqual({ results, afterReplay, afterLive, cleared, afterEnd: sessions.backgroundWaits() }, {
+		assert.deepStrictEqual({ results, afterReplay, held, afterLive, cleared, afterEnd: sessions.backgroundWaits(20_000) }, {
 			results: ['front', 'background', 'background', 'front'],
 			afterReplay: [],
-			afterLive: [{ token: 'pane', since: 3 }],
+			held: [],
+			afterLive: [{ token: 'pane', since: 3, overdue: true }],
 			cleared: [true, false],
 			afterEnd: [],
 		});
+	});
+
+	// 自動の審査を使わない会話（approvals_reviewer = user）の承認待ちは、上限を待たずに出す。
+	test('reports a background approval at once when that conversation asks the user', () => {
+		const sessions = new ParadisCodexFrontSessions();
+		sessions.classify('pane', 'UserPromptSubmit', 'front', undefined, 1);
+		sessions.classify('pane', 'PermissionRequest', 'behind', undefined, 100);
+		const before = sessions.backgroundWaits(200);
+		sessions.noteUserReviewer('pane', 'behind');
+		assert.deepStrictEqual({ before, after: sessions.backgroundWaits(200) }, { before: [], after: [{ token: 'pane', since: 100 }] });
 	});
 
 	// 台帳に無いペインでは、表を決める hook が来るまで表を固定せず、それまでは表として通す。
@@ -61,10 +73,10 @@ suite('ParadisCodexFrontSessions', () => {
 			sessions.classify('restarted', 'UserPromptSubmit', 'side', undefined, 6, { sideChat: true }),
 			sessions.classify('restarted', 'Stop', 'main', undefined, 7),
 		];
-		assert.deepStrictEqual({ results, front: [sessions.front('pane'), sessions.front('restarted')], waits: sessions.backgroundWaits() }, {
+		assert.deepStrictEqual({ results, front: [sessions.front('pane'), sessions.front('restarted')], waits: sessions.backgroundWaits(8_004) }, {
 			results: ['front', 'background', 'background', 'background', 'front', 'background', 'front'],
 			front: ['main', undefined],
-			waits: [{ token: 'pane', since: 4 }],
+			waits: [{ token: 'pane', since: 4, overdue: true }],
 		});
 	});
 });

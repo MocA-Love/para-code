@@ -13,7 +13,8 @@ import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
-import { paradisHeldApprovalNotifyAction } from '../../common/paradisCodexApprovalHold.js';
+import { paradisCodexApprovalReviews } from '../../../agentBrowser/node/paradisCodexApprovalReviews.js';
+import { paradisHeldApprovalNotifyAction } from '../../../agentBrowser/common/paradisCodexApprovalReview.js';
 import { ParadisMobileAgentChat } from '../../node/paradisMobileAgentChat.js';
 import { createParadisTestAgentChat } from './paradisMobileAgentChatTestChat.js';
 
@@ -31,7 +32,6 @@ interface ITailerAccess {
 	hasPendingApproval(): boolean;
 }
 interface IChatAccess {
-	codexApprovalHoldMs: number;
 	codexOverloadRetryDelaysMs: readonly number[];
 	readonly tailers: Map<string, ITailerAccess>;
 	readonly hookProcessing: Map<string, Promise<void>>;
@@ -80,7 +80,8 @@ async function withCodexHarness(run: (harness: IHarness) => Promise<void>): Prom
 		() => { }, new NullLogService(),
 	);
 	const access = chat as unknown as IChatAccess;
-	access.codexApprovalHoldMs = 80;
+	const holdMs = paradisCodexApprovalReviews.holdMs;
+	paradisCodexApprovalReviews.holdMs = 80;
 	access.codexOverloadRetryDelaysMs = [40, 40, 2_000];
 	const harness: IHarness = {
 		token, rollout, chat, access, actions,
@@ -101,6 +102,8 @@ async function withCodexHarness(run: (harness: IHarness) => Promise<void>): Prom
 		await run(harness);
 	} finally {
 		chat.dispose();
+		paradisCodexApprovalReviews.forget(token);
+		paradisCodexApprovalReviews.holdMs = holdMs;
 		if (previous === undefined) {
 			delete process.env['CODEX_HOME'];
 		} else {
@@ -148,6 +151,31 @@ suite('ParadisMobileAgentChat with Codex', () => {
 			shown: 'call_2',
 			cards: 1,
 			pending: false,
+		});
+	}));
+
+	test('shows the held card at once when the prompt is on screen, and drops it when the review is seen to end', () => withCodexHarness(async harness => {
+		paradisCodexApprovalReviews.holdMs = 60_000;
+		const tool = { toolName: 'Bash', toolInput: { command: 'sleep 9' } };
+		const live = () => (harness.chat as unknown as { liveStates: Map<string, { phase: string }> }).liveStates.get(harness.token)?.phase;
+		const state = () => ({ card: harness.tailer().currentInteraction()?.kind, cards: approvalCards(harness.tailer()), pending: harness.tailer().hasPendingApproval(), live: live() });
+		await harness.hook('PreToolUse', { ...tool, toolUseId: 'call_1' });
+		await harness.hook('PermissionRequest', tool);
+		await waitFor(() => harness.tailer().hasPendingApproval(), 'the approval was not queued');
+		const reviewing = state();
+		paradisCodexApprovalReviews.noteSettledOnScreen(harness.token, paradisCodexApprovalReviews.screenPanes()[0].since);
+		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the settled approval stayed');
+		const allowed = state();
+		await harness.hook('PostToolUse', { ...tool, toolUseId: 'call_1' });
+
+		await harness.hook('PreToolUse', { ...tool, toolUseId: 'call_2' });
+		await harness.hook('PermissionRequest', tool);
+		paradisCodexApprovalReviews.noteProgramStatus(harness.token, 'blocked', 'permission');
+		await waitFor(() => harness.tailer().currentInteraction() !== null, 'the prompt was not shown');
+		assert.deepStrictEqual({ reviewing, allowed, prompt: state() }, {
+			reviewing: { card: undefined, cards: 0, pending: true, live: 'tool' },
+			allowed: { card: undefined, cards: 0, pending: false, live: 'tool' },
+			prompt: { card: 'approval', cards: 1, pending: true, live: 'permission' },
 		});
 	}));
 

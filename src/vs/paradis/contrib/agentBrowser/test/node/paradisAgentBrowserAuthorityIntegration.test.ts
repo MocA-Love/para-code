@@ -29,6 +29,7 @@ import { ParadisRemoteFileTransfer } from '../../node/paradisRemoteFileTransfer.
 import { clearParadisAgentPaneActivity, getParadisAgentPaneActivity, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity } from '../../node/paradisAgentHookBus.js';
 import { IParadisMcpBuiltinWriter, IParadisMcpBuiltinWriteRoute, IParadisMcpToolCallContext, IParadisMcpToolProvider, paradisRegisterMcpToolProvider } from '../../common/paradisMcpToolProvider.js';
 import { paradisOpenCodeBridge } from '../../node/paradisOpenCodeBridge.js';
+import { paradisCodexApprovalReviews } from '../../node/paradisCodexApprovalReviews.js';
 import { paradisAntigravityApprovalHold } from '../../node/paradisAntigravityApprovalHold.js';
 import { paradisOpenCodeCliRegistry } from '../../node/paradisOpenCodeCliRegistry.js';
 import { ParadisAgentHookOwnership } from '../../node/paradisAgentHookOwnership.js';
@@ -207,7 +208,7 @@ function createFixture(): {
 		_announcedReviews: new Map<string, { turn: number; certain: boolean }>(),
 		_paneSessions: new Map(),
 		_paneCursorAgents: new Map(),
-		_codexFrontSessions: new ParadisCodexFrontSessions(),
+		_codexFrontSessions: new ParadisCodexFrontSessions(() => paradisCodexApprovalReviews.holdMs),
 		_activityApprovalTokens: new Set<string>(),
 		_dismissedWaits: new Map(),
 		_elicitationWaits: new Map(),
@@ -506,7 +507,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		} finally { listener.dispose(); paradisOpenCodeBridge.unregister('opencode-test'); paradisOpenCodeCliRegistry.clear(); }
 	});
 
-	ensureNoDisposablesAreLeakedInTestSuite();
+	const suiteStore = ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('global channel exposes only strict zero-argument gateway endpoint', async () => {
 		const fixture = createFixture();
@@ -991,7 +992,15 @@ suite('ParadisAgentBrowser authority integration', () => {
 
 	// Codex 0.167.0 の command center では、1 つの TUI の中で会話を切り替えられ、裏の会話の hook も同じペインのトークンで
 	// 届く（実物の記録: paradisCodexCommandCenterHooksFixture.ts）。ペインの会話と状態は、画面に出ている会話のものだけにする。
-	async function codexPaneFixture() {
+	const codexApprovalHoldMs = paradisCodexApprovalReviews.holdMs;
+	teardown(() => {
+		paradisCodexApprovalReviews.forget('codex-switch');
+		paradisCodexApprovalReviews.holdMs = codexApprovalHoldMs;
+	});
+
+	/** 自動の審査を待つ時間は、待ちそのものを確かめるテストだけが渡す。 */
+	async function codexPaneFixture(holdMs = 0) {
+		paradisCodexApprovalReviews.holdMs = holdMs;
 		const fixture = createFixture();
 		const connection = {};
 		fixture.service.registerRendererConnection('window:1', connection);
@@ -1247,6 +1256,97 @@ suite('ParadisAgentBrowser authority integration', () => {
 				'A compacts in the background: working B',
 			],
 			claude: 'claude-second',
+		});
+	});
+
+	// Codex は自動の審査より先に PermissionRequest を呼ぶ（0.180.0 を動かして測った順。paradisCodexApprovalReview.ts）。
+	// 審査が決める間は作業中として出し、確認が画面に出た・待つ上限を過ぎたときだけ許可待ちにする。
+	async function codexApprovalFixture(holdMs: number) {
+		const { fixture, connection, send } = await codexPaneFixture(holdMs);
+		// createFixture はコンストラクタを通らないので、そこで行う配線をここでする
+		suiteStore.add(paradisCodexApprovalReviews.setWaitReader(token => Reflect.get(fixture.service, '_paneStatuses').get(token)?.status === 'permission'));
+		suiteStore.add(paradisCodexApprovalReviews.onDidChange(change => Reflect.get(fixture.service, '_onCodexApprovalReviewChange').call(fixture.service, change)));
+		const session = PARADIS_CODEX_COMMAND_CENTER_SESSIONS.A;
+		const codex = (event: string, extra: Readonly<Record<string, unknown>> = {}) =>
+			send('codex-switch', 200, event, { session_id: session, transcript_path: `/Users/example/.codex/sessions/2026/12/27/rollout-2026-12-27T08-00-00-${session}.jsonl`, cwd: '/Users/example/work', ...extra });
+		const bash = (command: string) => ({ tool_name: 'Bash', tool_input: { command } });
+		const osc = (state: string, kind?: string) => {
+			Reflect.get(fixture.service, '_programStatusTimes')?.clear?.();
+			return fixture.service.notePaneProgramStatus(connection, 'codex-switch', { state, app: 'codex', ...(kind !== undefined ? { kind } : {}) });
+		};
+		const shown = async () => {
+			const snapshot = await fixture.service.listAgentStatusSnapshot(connection);
+			const pane = snapshot.paneStatuses.find(entry => entry.token === 'codex-switch');
+			return [pane?.status ?? 'idle', ...(pane?.reviewing ? ['reviewing'] : []), ...(pane?.confirmed ? ['confirmed'] : []), ...(snapshot.codexApprovalReviews ?? []).map(review => `watch:${review.phase}`)].join(' ');
+		};
+		const see = async (verdict: 'prompt' | 'settled') => {
+			const review = (await fixture.service.listAgentStatusSnapshot(connection)).codexApprovalReviews?.[0];
+			return fixture.service.noteCodexApprovalScreen(connection, 'codex-switch', review?.since ?? 0, verdict);
+		};
+		await codex('UserPromptSubmit', { prompt: 'run it' });
+		return { fixture, connection, codex, bash, osc, shown, see };
+	}
+
+	test('an approval the Codex reviewer decides never shows the pane as waiting', async () => {
+		const { fixture, codex, bash, osc, shown, see } = await codexApprovalFixture(60_000);
+		const seen: string[] = [];
+		await codex('PreToolUse', bash('sleep 9'));
+		await codex('PermissionRequest', bash('sleep 9'));
+		await osc('working');
+		seen.push(`reviewing: ${await shown()}`);
+		await see('settled');
+		seen.push(`allowed, still running: ${await shown()}`);
+		await codex('PostToolUse', bash('sleep 9'));
+		seen.push(`done: ${await shown()}`);
+		await codex('PermissionRequest', bash('ls'));
+		await codex('PostToolUse', bash('ls'));
+		seen.push(`allowed, short: ${await shown()}`);
+		await codex('PermissionRequest', bash('touch a'));
+		await codex('Stop');
+		seen.push(`denied: ${await shown()}`);
+		const stranger = await fixture.service.noteCodexApprovalScreen({}, 'codex-switch', 0, 'prompt');
+		assert.deepStrictEqual({ seen, stranger }, {
+			seen: [
+				'reviewing: working reviewing watch:held',
+				'allowed, still running: working watch:released',
+				'done: working',
+				'allowed, short: working',
+				'denied: review',
+			],
+			stranger: false,
+		});
+	});
+
+	test('a Codex approval that needs the user is shown as soon as the prompt is seen, or after the limit when nothing can be read', async () => {
+		const osc = await codexApprovalFixture(60_000);
+		await osc.codex('PermissionRequest', osc.bash('touch a'));
+		const changed = await osc.osc('blocked', 'permission');
+		const seen = [`terminal state: ${await osc.shown()}`];
+		await osc.osc('working');
+		await osc.codex('PostToolUse', osc.bash('touch a'));
+		seen.push(`answered: ${await osc.shown()}`);
+		await osc.codex('PermissionRequest', osc.bash('touch b'));
+		await osc.see('settled');
+		await osc.see('prompt');
+		seen.push(`prompt after a wrong release: ${await osc.shown()}`);
+		await osc.codex('Stop');
+
+		// SSH 先・WSL で画面も端末の状態も読めないとき
+		paradisCodexApprovalReviews.holdMs = 20;
+		await osc.codex('UserPromptSubmit', { prompt: 'again' });
+		await osc.codex('PermissionRequest', osc.bash('touch c'));
+		seen.push(`unreadable, waiting: ${await osc.shown()}`);
+		await new Promise<void>(resolve => setTimeout(resolve, 60));
+		seen.push(`unreadable, after the limit: ${await osc.shown()}`);
+		assert.deepStrictEqual({ changed, seen }, {
+			changed: false,
+			seen: [
+				'terminal state: permission confirmed',
+				'answered: working',
+				'prompt after a wrong release: permission confirmed',
+				'unreadable, waiting: working reviewing watch:held',
+				'unreadable, after the limit: permission confirmed watch:overdue',
+			],
 		});
 	});
 

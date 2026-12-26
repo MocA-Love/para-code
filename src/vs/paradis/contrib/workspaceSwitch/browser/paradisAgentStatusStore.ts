@@ -53,6 +53,9 @@ export class ParadisAgentStatusStore extends Disposable implements IParadisAgent
 	private _failedInstances = new Set<number>();
 	private _failedCounts = new Map<string, number>();
 
+	/** Codex の承認の審査を待っているインスタンス（{@link isAwaitingApprovalReview}）。 */
+	private _approvalReviews: ReadonlySet<number> = new Set();
+
 	/** batchUpdates の入れ子の深さと、その間に出そうとした変化通知。 */
 	private _batchDepth = 0;
 	private _changedInBatch = false;
@@ -109,6 +112,18 @@ export class ParadisAgentStatusStore extends Disposable implements IParadisAgent
 
 	getInstanceStatus(instanceId: number): ParadisAgentStatus | undefined {
 		return this._instanceStatuses.get(instanceId);
+	}
+
+	isAwaitingApprovalReview(instanceId: number): boolean {
+		return this._approvalReviews.has(instanceId);
+	}
+
+	setApprovalReviews(instanceIds: ReadonlySet<number>): void {
+		if (this._approvalReviews.size === instanceIds.size && [...instanceIds].every(id => this._approvalReviews.has(id))) {
+			return;
+		}
+		this._approvalReviews = new Set(instanceIds);
+		this._fireChanged();
 	}
 
 	wasReviewAcknowledged(instanceId: number): boolean {

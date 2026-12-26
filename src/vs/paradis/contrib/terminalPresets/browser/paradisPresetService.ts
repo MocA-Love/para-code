@@ -36,7 +36,7 @@ import { ITerminalInstance, ITerminalService } from '../../../../workbench/contr
 import { editorGroupToColumn } from '../../../../workbench/services/editor/common/editorGroupColumn.js';
 import { GroupDirection, IEditorGroupsService } from '../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IWorkbenchEnvironmentService } from '../../../../workbench/services/environment/common/environmentService.js';
-import { IParadisAgentStatusStore, IParadisAuxiliaryWindowScopeService, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisListSpaces } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisAuxiliaryWindowScopeService, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisListSpaces, paradisAgentInputStatus } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisSpaceFolderForBackend } from '../../workspaceSwitch/common/paradisTerminalSpaceFolder.js';
 import { paradisInteractiveAgentCommand } from '../../mobileRelay/common/paradisAgentCliCommand.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
@@ -1336,7 +1336,7 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 		const availability = paradisAgentPromptAvailability(
 			instance !== undefined,
 			instance !== undefined && this.agentStatusStore.isAgentInstance(instance.instanceId),
-			instance !== undefined ? this.agentStatusStore.getInstanceStatus(instance.instanceId) : undefined,
+			instance !== undefined ? paradisAgentInputStatus(this.agentStatusStore, instance.instanceId) : undefined,
 		);
 		switch (availability) {
 			case ParadisAgentPromptAvailability.NoTerminal:

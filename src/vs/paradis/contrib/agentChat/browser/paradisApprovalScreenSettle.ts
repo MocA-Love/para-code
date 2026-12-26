@@ -43,6 +43,22 @@ export function paradisScreenShowsAgentWorking(screen: string): boolean {
 	return lines.slice(-WORKING_REGION_LINES).join('').replace(/\s+/g, '').toLowerCase().includes('esctointerrupt');
 }
 
+/** 自動の審査の表示を探す範囲（下端からの行数。並んだ審査は、見出しの下に中身が 1 行ずつ付く）。 */
+const REVIEW_REGION_LINES = 20;
+
+/**
+ * 画面の下端に、Codex の自動の審査の表示が出ているか（0.180.0 は `• Reviewing approval request (1s • esc to interrupt)`、
+ * 並ぶと `• Reviewing 2 approval requests (…)`）。`esc to interrupt` が付くので {@link paradisScreenShowsAgentWorking} だけでは
+ * 作業中と区別できない。
+ */
+export function paradisScreenShowsCodexReview(screen: string): boolean {
+	const lines = screen.split('\n');
+	while (lines.length > 0 && lines[lines.length - 1].trim().length === 0) {
+		lines.pop();
+	}
+	return lines.slice(-REVIEW_REGION_LINES).some(line => /^\W*reviewing(?:\d+)?approvalrequests?\(\d/i.test(line.replace(/\s+/g, '')));
+}
+
 /** 許可待ちのペイン 1 つの様子。 */
 export interface IParadisApprovalSettlePane {
 	readonly token: string;
@@ -104,7 +120,7 @@ export class ParadisApprovalScreenSettle {
 			// 表に出ている承認が、まだ画面で確認を見ていないもの（続けて届いて描かれていないだけかもしれない）なら数えない。
 			// 解いた後は hook がもう来ないので、ここで解くと許可待ちを見逃す
 			const frontUnseen = pane.approval !== undefined && !entry.seen.has(pane.approval.id);
-			if (frontUnseen || now - pane.since < PARADIS_APPROVAL_SETTLE_GRACE_MS || screen === undefined || !paradisScreenShowsAgentWorking(screen)) {
+			if (frontUnseen || now - pane.since < PARADIS_APPROVAL_SETTLE_GRACE_MS || screen === undefined || !paradisScreenShowsAgentWorking(screen) || paradisScreenShowsCodexReview(screen)) {
 				entry.count = 0;
 				continue;
 			}

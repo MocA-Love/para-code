@@ -51,7 +51,7 @@ import { preparePathForShell } from '../../../../workbench/contrib/terminal/comm
 import { IParadisAgentBrowserBindingModel, IParadisPaneDescriptor } from '../../agentBrowser/electron-browser/paradisAgentBrowserBindingModel.js';
 import { ParadisAgentStatus } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { PARADIS_AGENT_HOOKS_ENABLED_SETTING } from '../../agentBrowser/common/paradisAgentHooks.js';
-import { IParadisAgentStatusStore, IParadisBrowserScopeService, IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisBrowserScopeService, IParadisWorkspaceSwitchService, paradisAgentInputStatus } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { paradisConfiguredAgents, paradisLaunchAgentInWorkspace } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisAgentModelCatalogService } from '../../agentModelCatalog/common/paradisAgentModelCatalog.js';
 import {
@@ -253,7 +253,7 @@ export class ParadisDesignModeSender {
 			this.bindingModel.getPanesForPage(model),
 			model.id,
 			instanceId => this.agentStatusStore.isAgentInstance(instanceId),
-			instanceId => this.agentStatusStore.getInstanceStatus(instanceId),
+			instanceId => paradisAgentInputStatus(this.agentStatusStore, instanceId),
 			new Set(this.bindingModel.getBindingsForPage(model.id).map(binding => binding.token)),
 		);
 	}
@@ -265,7 +265,7 @@ export class ParadisDesignModeSender {
 
 	/** そのペインへ今すぐ入れられるか（質問・許可の確認を待っていないか）。 */
 	isReady(instanceId: number): boolean {
-		return paradisAgentPromptAvailability(true, true, this.agentStatusStore.getInstanceStatus(instanceId)) === ParadisAgentPromptAvailability.Ready;
+		return paradisAgentPromptAvailability(true, true, paradisAgentInputStatus(this.agentStatusStore, instanceId)) === ParadisAgentPromptAvailability.Ready;
 	}
 
 	/**
@@ -492,7 +492,7 @@ export class ParadisDesignModeSender {
 		}
 		// 状態を読んでから Enter を送るまでの間に await を挟まない
 		const screen = this._screenTail(instance);
-		if (paradisAgentPromptAvailability(true, true, this.agentStatusStore.getInstanceStatus(instance.instanceId)) !== ParadisAgentPromptAvailability.Ready
+		if (paradisAgentPromptAvailability(true, true, paradisAgentInputStatus(this.agentStatusStore, instance.instanceId)) !== ParadisAgentPromptAvailability.Ready
 			|| screen === undefined || paradisAgentIdeScreenShowsPrompt(screen, typedText)) {
 			return localize('paradis.designMode.send.submitPrompt', "「{0}」の入力欄へ入れました。エージェントが確認を出しているため Enter は送っていません。", title);
 		}

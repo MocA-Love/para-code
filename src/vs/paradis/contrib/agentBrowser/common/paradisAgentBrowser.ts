@@ -15,6 +15,7 @@ import { StringSHA1 } from '../../../../base/common/hash.js';
 import { URI } from '../../../../base/common/uri.js';
 import { localize } from '../../../../nls.js';
 import type { ParadisBindingAuthorityStableScope } from './paradisBindingAuthority.js';
+import type { IParadisCodexApprovalReviewPane } from './paradisCodexApprovalReview.js';
 import { paradisParseOwnerLabel } from './paradisCursorOverlay.js';
 import type { IBrowserDeviceProfile } from '../../../../platform/browserView/common/browserView.js';
 import type { ParadisAgentKind } from '../../agentChat/common/paradisAgentDescriptor.js';
@@ -1073,6 +1074,17 @@ export interface IParadisAgentPaneStatus {
 	 * 出す。status が review のときだけ付く。
 	 */
 	readonly failed?: true;
+	/**
+	 * Codex が承認を求めたが、自動の審査が決めるかもしれないので、まだ「対応を求めています」と出さないペイン
+	 * （paradisCodexApprovalReview.ts）。status は working で、印・通知は作業中のまま。確認の画面がもう出ているかもしれないので、
+	 * 文や Enter を送る側は許可待ちと同じに扱う（`paradisAgentInputStatus`）。
+	 */
+	readonly reviewing?: true;
+	/**
+	 * 許可待ちが、人の対応を待っていると確かめられた（Codex の確認の画面か端末の状態を見た・審査を待つ上限を過ぎた）。通知は
+	 * もう一度確かめる時間を置かずに出す。status が permission のときだけ付く。
+	 */
+	readonly confirmed?: true;
 }
 
 /**
@@ -1138,6 +1150,11 @@ export interface IParadisAgentStatusSnapshot {
 	 * 古い shared process は送らないので省略可能にしてある。
 	 */
 	readonly replayedPrompts?: readonly { readonly token: string; readonly status: 'permission' | 'question' }[];
+	/**
+	 * Codex の承認の審査の行方を、ウィンドウに画面で見てほしいペイン。結果は `noteCodexApprovalScreen` で返す。
+	 * 古い shared process は送らないので省略可能にしてある。
+	 */
+	readonly codexApprovalReviews?: readonly IParadisCodexApprovalReviewPane[];
 }
 
 // --- ワンボタンMCPセットアップ（バインディングダイアログの「自動セットアップ」用） -----------------

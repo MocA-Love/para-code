@@ -24,7 +24,7 @@ import { IContextKey, IContextKeyService, RawContextKey } from '../../../../plat
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IWorkbenchContribution } from '../../../../workbench/common/contributions.js';
 import { ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
-import { IParadisAgentStatusStore } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, paradisAgentInputStatus } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import {
 	IParadisPresetService,
 	paradisAgentPromptAvailability,
@@ -81,7 +81,7 @@ export class ParadisAgentPromptMenuContribution extends Disposable implements IW
 		const availability = paradisAgentPromptAvailability(
 			instance !== undefined,
 			instance !== undefined && this.agentStatusStore.isAgentInstance(instance.instanceId),
-			instance !== undefined ? this.agentStatusStore.getInstanceStatus(instance.instanceId) : undefined,
+			instance !== undefined ? paradisAgentInputStatus(this.agentStatusStore, instance.instanceId) : undefined,
 		);
 		this._ready.set(availability === ParadisAgentPromptAvailability.Ready);
 	}
