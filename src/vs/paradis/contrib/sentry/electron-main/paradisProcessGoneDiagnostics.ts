@@ -16,13 +16,22 @@
 // Electron はこの2つのイベントで「種別・名前・理由・終了コード」を渡してくれるので、それを
 // 併せて送ることで minidump 側と突き合わせられるようにする。
 
-import { app } from 'electron';
+import { app, BrowserWindow, type WebContents } from 'electron';
 import { reportParadisDiagnosticError } from '../common/paradisSentryDiagnostics.js';
-import { registerParadisProcessGoneDiagnosticListeners } from '../common/paradisProcessGone.js';
+import { paradisClassifyRendererSurface, ParadisRendererSurface, registerParadisProcessGoneDiagnosticListeners } from '../common/paradisProcessGone.js';
 
 /** 起動からの経過。更新の適用直後（＝ディスク上の実行ファイルが差し替わった後）かの判断に使う。 */
 function uptimeMs(): number {
 	return Math.round(process.uptime() * 1000);
+}
+
+/**
+ * 落ちた renderer が描いていた面（Para Code の窓・内蔵ブラウザのページ・webview）。`getType()` は窓と WebContentsView を
+ * 区別しないので、BrowserWindow 自身の WebContents かどうかで分ける。URL・題名は読まない。
+ */
+function rendererSurface(webContents: object): ParadisRendererSurface {
+	const contents = webContents as WebContents;
+	return paradisClassifyRendererSurface(contents.getType(), BrowserWindow.fromWebContents(contents)?.webContents.id === contents.id);
 }
 
 /**
@@ -33,5 +42,5 @@ function uptimeMs(): number {
  * レート制限（10分3件）で頭打ちになる。
  */
 export function registerParadisProcessGoneDiagnostics(): void {
-	registerParadisProcessGoneDiagnosticListeners(app, reportParadisDiagnosticError, uptimeMs);
+	registerParadisProcessGoneDiagnosticListeners(app, reportParadisDiagnosticError, uptimeMs, rendererSurface);
 }

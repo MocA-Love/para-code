@@ -82,6 +82,11 @@ suite('Para Browser experimental feature usage (Sentry)', () => {
 		}
 		devtoolsKinds.forEach((kind, index) => usage.noteDevtoolsFailure(kind, devtoolsTools[index % devtoolsTools.length]));
 		devtoolsTools.forEach(tool => usage.noteDevtoolsFailure('tool_error_other', tool));
+		usage.noteDevtoolsUse(true);
+		usage.noteDevtoolsUse(false);
+		for (const reason of ['memory', 'age', 'calls', 'Not A Reason']) {
+			usage.noteDevtoolsRecycle(reason, reason === 'memory', reason === 'memory' ? 2048 : undefined);
+		}
 		usage.dispose();
 		const keys = Object.keys(sent[0].attributes);
 		const values = Object.values(sent[0].attributes).filter((value): value is string => typeof value === 'string');

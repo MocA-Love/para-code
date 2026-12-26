@@ -9,26 +9,46 @@
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
+	PARADIS_KILLED_REPORT_DELAY_MS,
+	PARADIS_QUIT_KILLED_WINDOW_MS,
 	createParadisChildProcessGoneDiagnostic,
 	createParadisRenderProcessGoneDiagnostic,
 	registerParadisProcessGoneDiagnosticListeners,
 	type IParadisChildProcessGoneDetails,
 	type IParadisRenderProcessGoneDetails,
 	type IParadisProcessGoneEventSource,
+	type IParadisProcessGoneTimer,
+	paradisClassifyRendererSurface,
 } from '../../common/paradisProcessGone.js';
 
 class FakeProcessGoneEventSource implements IParadisProcessGoneEventSource {
 	private childProcessGoneListener: ((event: object, details: IParadisChildProcessGoneDetails) => void) | undefined;
 	private renderProcessGoneListener: ((event: object, webContents: object, details: IParadisRenderProcessGoneDetails) => void) | undefined;
+	private readonly quitListeners: (() => void)[] = [];
+	private readonly willQuitListeners: (() => void)[] = [];
 
 	on(event: 'child-process-gone', listener: (event: object, details: IParadisChildProcessGoneDetails) => void): void;
 	on(event: 'render-process-gone', listener: (event: object, webContents: object, details: IParadisRenderProcessGoneDetails) => void): void;
-	on(event: 'child-process-gone' | 'render-process-gone', listener: ((event: object, details: IParadisChildProcessGoneDetails) => void) | ((event: object, webContents: object, details: IParadisRenderProcessGoneDetails) => void)): void {
+	on(event: 'before-quit', listener: () => void): void;
+	on(event: 'will-quit', listener: () => void): void;
+	on(event: 'child-process-gone' | 'render-process-gone' | 'before-quit' | 'will-quit', listener: ((event: object, details: IParadisChildProcessGoneDetails) => void) | ((event: object, webContents: object, details: IParadisRenderProcessGoneDetails) => void) | (() => void)): void {
 		if (event === 'child-process-gone') {
 			this.childProcessGoneListener = listener as (event: object, details: IParadisChildProcessGoneDetails) => void;
-		} else {
+		} else if (event === 'render-process-gone') {
 			this.renderProcessGoneListener = listener as (event: object, webContents: object, details: IParadisRenderProcessGoneDetails) => void;
+		} else if (event === 'before-quit') {
+			this.quitListeners.push(listener as () => void);
+		} else {
+			this.willQuitListeners.push(listener as () => void);
 		}
+	}
+
+	emitBeforeQuit(): void {
+		this.quitListeners.forEach(listener => listener());
+	}
+
+	emitWillQuit(): void {
+		this.willQuitListeners.forEach(listener => listener());
 	}
 
 	emitChildProcessGone(details: IParadisChildProcessGoneDetails): void {
@@ -39,6 +59,32 @@ class FakeProcessGoneEventSource implements IParadisProcessGoneEventSource {
 		this.renderProcessGoneListener?.({}, webContents, details);
 	}
 }
+
+/** A clock the test moves; held-back reports run when their time comes. */
+class ManualTimer implements IParadisProcessGoneTimer {
+	time = 1_000;
+	private readonly pending: { readonly callback: () => void; readonly at: number }[] = [];
+	now(): number {
+		return this.time;
+	}
+	setTimeout(callback: () => void, ms: number): unknown {
+		this.pending.push({ callback, at: this.time + ms });
+		return this.pending.length;
+	}
+	advance(ms: number): void {
+		this.time += ms;
+		for (const timer of this.pending.filter(item => item.at <= this.time)) {
+			this.pending.splice(this.pending.indexOf(timer), 1);
+			timer.callback();
+		}
+	}
+}
+
+/** A crashed WebContents with fields that must never be read. */
+function webContents(surface: string): object {
+	return { surface, url: 'file:///Users/alice/private-project/readme.md', title: 'Private Project' };
+}
+const surfaceOf = (contents: object) => (contents as { surface: 'window' | 'browser-page' }).surface;
 
 suite('ParadisProcessGone', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -131,13 +177,14 @@ suite('ParadisProcessGone', () => {
 			errorMessage: diagnostic.error.message,
 			safeExtra: diagnostic.safeExtra,
 		}, {
-			operation: 'render-process-gone-crashed',
+			operation: 'render-process-gone-crashed-unknown',
 			errorMessage: 'Renderer process gone (crashed)',
 			safeExtra: {
 				process_type: 'renderer',
 				failure_code: 'crashed',
 				exit_code: 133,
 				duration_ms: 3_000,
+				safe_surface: 'unknown',
 			},
 		});
 	});
@@ -147,12 +194,12 @@ suite('ParadisProcessGone', () => {
 		const reports: Array<[string, string, string, string, Record<string, unknown> | undefined]> = [];
 		registerParadisProcessGoneDiagnosticListeners(eventSource, (scope, feature, operation, error, safeExtra) => {
 			reports.push([scope, feature, operation, error.message, safeExtra]);
-		}, () => 8_000);
+		}, () => 8_000, surfaceOf);
 
 		eventSource.emitChildProcessGone({ type: 'Utility', name: 'extensionHost', serviceName: 'node.mojom.NodeService', reason: 'crashed', exitCode: 9 });
 		eventSource.emitChildProcessGone({ type: 'GPU', reason: 'clean-exit', exitCode: 0 });
-		eventSource.emitRenderProcessGone({ url: 'file:///Users/alice/private-project/readme.md', title: 'Private Project', id: 42 }, { reason: 'oom', exitCode: 134 });
-		eventSource.emitRenderProcessGone({ url: 'file:///Users/alice/private-project/notes.md', title: 'Private Notes', id: 43 }, { reason: 'clean-exit', exitCode: 0 });
+		eventSource.emitRenderProcessGone(webContents('browser-page'), { reason: 'oom', exitCode: 134 });
+		eventSource.emitRenderProcessGone(webContents('window'), { reason: 'clean-exit', exitCode: 0 });
 
 		assert.deepStrictEqual(reports, [
 			[
@@ -172,15 +219,73 @@ suite('ParadisProcessGone', () => {
 			[
 				'owned',
 				'process-lifecycle',
-				'render-process-gone-oom',
+				'render-process-gone-oom-browser-page',
 				'Renderer process gone (oom)',
 				{
 					process_type: 'renderer',
 					failure_code: 'oom',
 					exit_code: 134,
 					duration_ms: 8_000,
+					safe_surface: 'browser-page',
 				},
 			],
 		]);
+		assert.ok(!JSON.stringify(reports).includes('alice') && !JSON.stringify(reports).includes('Private'));
 	});
+
+	test('tells a Para Code window, a built-in browser page and a webview apart', () => {
+		// A WebContentsView reports `window` like a window does (Electron 42), so only being a window's own WebContents decides.
+		assert.deepStrictEqual([
+			paradisClassifyRendererSurface('window', true),
+			paradisClassifyRendererSurface('window', false),
+			paradisClassifyRendererSurface('browserView', false),
+			paradisClassifyRendererSurface('webview', false),
+			paradisClassifyRendererSurface('backgroundPage', false),
+			paradisClassifyRendererSurface(undefined, false),
+		], ['window', 'browser-page', 'browser-page', 'webview', 'other', 'unknown']);
+		const eventSource = new FakeProcessGoneEventSource();
+		const operations: string[] = [];
+		registerParadisProcessGoneDiagnosticListeners(eventSource, (_scope, _feature, operation) => operations.push(operation), () => 1, () => { throw new Error('destroyed'); });
+		eventSource.emitRenderProcessGone(webContents('window'), { reason: 'crashed', exitCode: 11 });
+		assert.deepStrictEqual(operations, ['render-process-gone-crashed-unknown']);
+	});
+
+	test('drops a killed exit that is part of a quit, and still reports one outside a quit or after a cancelled quit', () => {
+		const run = (steps: (eventSource: FakeProcessGoneEventSource, timer: ManualTimer) => void) => {
+			const eventSource = new FakeProcessGoneEventSource();
+			const timer = new ManualTimer();
+			const operations: string[] = [];
+			registerParadisProcessGoneDiagnosticListeners(eventSource, (_scope, _feature, operation) => operations.push(operation), () => 1_000, surfaceOf, timer);
+			steps(eventSource, timer);
+			timer.advance(PARADIS_KILLED_REPORT_DELAY_MS);
+			return operations;
+		};
+		const killed = (eventSource: FakeProcessGoneEventSource) => {
+			eventSource.emitChildProcessGone({ type: 'Utility', name: 'fileWatcher', reason: 'killed', exitCode: 15 });
+			eventSource.emitRenderProcessGone(webContents('window'), { reason: 'killed', exitCode: 15 });
+		};
+		const bothKilled = ['child-process-gone-killed-file-watcher', 'render-process-gone-killed-window'];
+		assert.deepStrictEqual({
+			notQuitting: run(eventSource => killed(eventSource)),
+			// The process group got SIGTERM: the children die first, then the main process hears before-quit.
+			quitRightAfter: run((eventSource, timer) => { killed(eventSource); timer.advance(100); eventSource.emitBeforeQuit(); }),
+			duringQuit: run((eventSource, timer) => { eventSource.emitBeforeQuit(); timer.advance(5_000); killed(eventSource); }),
+			// A window cancelled the quit (unsaved files); the app keeps running.
+			afterCancelledQuit: run((eventSource, timer) => { eventSource.emitBeforeQuit(); timer.advance(PARADIS_QUIT_KILLED_WINDOW_MS + 1); killed(eventSource); }),
+			// After will-quit the quit cannot be cancelled any more, however long it takes.
+			longAfterWillQuit: run((eventSource, timer) => { eventSource.emitBeforeQuit(); eventSource.emitWillQuit(); timer.advance(10 * 60_000); killed(eventSource); }),
+			// A crash is reported at once, also while quitting.
+			crashWhileQuitting: run(eventSource => { eventSource.emitBeforeQuit(); eventSource.emitChildProcessGone({ type: 'GPU', reason: 'crashed', exitCode: 11 }); }),
+			delays: [PARADIS_KILLED_REPORT_DELAY_MS, PARADIS_QUIT_KILLED_WINDOW_MS],
+		}, {
+			notQuitting: bothKilled,
+			quitRightAfter: [],
+			duringQuit: [],
+			afterCancelledQuit: bothKilled,
+			longAfterWillQuit: [],
+			crashWhileQuitting: ['child-process-gone-crashed-gpu'],
+			delays: [2_000, 30_000],
+		});
+	});
+
 });
