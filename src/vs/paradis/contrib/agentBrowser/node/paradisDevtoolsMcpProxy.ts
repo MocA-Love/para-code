@@ -146,6 +146,11 @@ export interface IParadisDevtoolsMcpProxyOptions {
 	 * 送らず、ここへ渡す（paradisDevtoolsFailureDigest.ts が 1 回の利用につき 1 件にまとめる）。省略時はそのままエラーとして送る。
 	 */
 	readonly toolFailureSink?: (token: string, failure: IParadisDevtoolsToolFailure) => void;
+	/**
+	 * 暇なときに子プロセスを予定どおり作り直した（理由・急ぎか・RSS）。予定どおりの作り直しは障害ではないので Sentry の
+	 * エラーにはせず、ここから枠の無い集計（`para.agentBrowser.usage`）へ数える。予定外の終了は今までどおりエラーで送る。
+	 */
+	readonly onChildRecycled?: (recycle: { readonly reason: string; readonly urgent: boolean; readonly rssMib?: number }) => void;
 	/** ツールを呼ぶたびに呼ぶ（{@link toolFailureSink} の 1 回の利用の区切りに使う）。 */
 	readonly onToolCall?: (token: string) => void;
 	/** 子プロセスを作り直す目安（テスト用。既定 {@link PARADIS_DEVTOOLS_RECYCLE_LIMITS}）。 */
@@ -737,13 +742,11 @@ export class ParadisDevtoolsMcpProxy extends Disposable {
 			return;
 		}
 		this._debug(`[ParadisDevtoolsProxy] Recycling chrome-devtools-mcp for pane ${entry.tokenFingerprint} generation=${entry.generation} (${reason})`);
-		reportParadisDiagnosticError('owned', 'agent-browser', 'devtools-child-recycled', new Error('chrome-devtools-mcp recycled while idle'), {
-			duration_ms: ageMs,
-			safe_recycle_reason: reason,
-			safe_recycle_urgent: urgent,
-			safe_calls: entry.calls,
-			...(entry.rssMib !== undefined ? { safe_rss_mib: entry.rssMib } : {}),
-		}, 'info');
+		try {
+			this.options.onChildRecycled?.({ reason, urgent, ...(entry.rssMib !== undefined ? { rssMib: entry.rssMib } : {}) });
+		} catch {
+			// Diagnostics must never change the recycle.
+		}
 		this._markReplaced(token, entry, 'recycled');
 		this._killChild(token, entry);
 	}

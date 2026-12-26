@@ -84,6 +84,17 @@ function isNativeCrashEnvelope(items: readonly ParadisSentryEnvelopeItem[], even
 }
 
 /**
+ * The `user` a native crash event leaves with. An empty `geo` (what every other event carries, see
+ * `paradisSanitizeSentryEvent`) is not enough here: native events from 2026-12-23 to 12-26 left with an empty
+ * `geo` and still arrived with the city of the sender. Sentry serializes an empty `geo` away (`skip_serialization
+ * = "empty"`) and normalizes native events a second time after symbolication, where the lookup finds no `geo`
+ * any more (an inference: the JavaScript events, normalized once, stayed without a city). A `geo` with one value is not
+ * empty, survives both passes, and every lookup skips an event that already has a `geo`. `region` holds a word
+ * that names no place, not a location.
+ */
+const PARADIS_NATIVE_CRASH_USER = { geo: { region: 'not-collected' } };
+
+/**
  * The lowest level at which an item may leave, or `undefined` when it never does. Item kinds Para Code
  * does not use (profiles, replays, logs, feedback, streamed spans, check-ins) are never sent, so a
  * future SDK default cannot start sending them unnoticed.
@@ -204,6 +215,9 @@ export function paradisFilterSentryEnvelope(envelope: ParadisSentryEnvelope, lev
 			case 'event':
 			case 'transaction':
 				sanitized = paradisSanitizeSentryEvent(payload as IParadisSentryEvent) as Record<string, unknown>;
+				if (type === 'event' && nativeCrash) {
+					sanitized = { ...sanitized, user: PARADIS_NATIVE_CRASH_USER };
+				}
 				break;
 			case 'session':
 				sanitized = sanitizeSession(payload);
