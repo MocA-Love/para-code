@@ -20,14 +20,24 @@
 // 同じ番号に届く。新しいトンネルも renderer の関与も要らない。
 //
 // 安全側の作り:
-//  - 取り出せるのは**私たちが登録したパスだけ**（要求側はパスを指定できない。id は乱数）
+//  - 取り出せるのは**道具が実際に書き出したファイルだけ**（要求側はパスを指定できない。id は乱数）。保存先は
+//    道具が結果の `_meta` で知らせたパス（paradisTakeSavedFile）だけを登録する
+//  - シンボリックリンクを解いた実体が、内蔵 chrome-devtools-mcp の一時フォルダの中にあるものに限る
+//    （登録するときと、取り出すとき）
 //  - 撮ったペインと同じトークンでなければ渡さない
 //  - 件数と保持時間に上限を置く
 
 import { promises as fs } from 'fs';
+import { isAbsolute, relative, sep } from '../../../../base/common/path.js';
 
 /** 取り出し口のパス。ゲートウェイの他のエンドポイントと同じ接頭辞に揃える。 */
 export const PARADIS_SCREENSHOT_FETCH_PATH = '/paradis-mcp/screenshot';
+
+/**
+ * 内蔵 chrome-devtools-mcp の take_screenshot が、実際に書き出したファイルのパスを載せる、結果の `_meta` の欄
+ * （`media/chrome-devtools-mcp/build/src/ToolHandler.js` の PARA-PATCH）。エージェントへ返す前に外す。
+ */
+export const PARADIS_SAVED_FILE_META_KEY = 'paraCode/savedFile';
 
 /** 覚えておく件数の上限。古いものから捨てる。 */
 const MAX_ENTRIES = 32;
@@ -52,33 +62,53 @@ interface IHandoffEntry {
 }
 
 /**
- * chrome-devtools-mcp の take_screenshot が返す本文から、保存先のパスを拾う。
+ * 結果の `_meta` から、道具が書き出したファイルのパスを取り出し、その欄を外した結果と一緒に返す。
  *
- * 保存の経路は2つある（`filePath` 指定と、2MB 超で自動的に一時ファイルへ逃げる場合）が、
- * どちらも `Saved screenshot to <path>.` という同じ1行を書く。ベンダーしている成果物には
- * 手を入れたくないので、出力の側から拾う。
+ * 結果の文章の書き方には頼らない。失敗した呼び出しの結果からは受け取らない。
  */
-export function paradisScreenshotPathsFromToolResult(result: unknown): readonly string[] {
-	const content = (result as { content?: unknown })?.content;
-	if (!Array.isArray(content)) {
-		return [];
+export function paradisTakeSavedFile(result: unknown): { readonly result: unknown; readonly savedFile: string | undefined } {
+	const record = result as { _meta?: unknown; isError?: unknown } | undefined;
+	const meta = record?._meta;
+	if (typeof meta !== 'object' || meta === null || !Object.hasOwn(meta, PARADIS_SAVED_FILE_META_KEY)) {
+		return { result, savedFile: undefined };
 	}
-	const paths: string[] = [];
-	for (const entry of content) {
-		const text = (entry as { type?: unknown; text?: unknown })?.text;
-		if ((entry as { type?: unknown })?.type !== 'text' || typeof text !== 'string') {
-			continue;
-		}
-		for (const line of text.split('\n')) {
-			// 末尾の句点だけを外す。パス自体にも `.` は入るので、行末に固定して最短一致で取る
-			const match = /^\s*Saved screenshot to (.+?)\.\s*$/.exec(line);
-			if (match !== null && match[1].length > 0) {
-				paths.push(match[1]);
-			}
-		}
+	const { [PARADIS_SAVED_FILE_META_KEY]: savedFile, ...others } = meta as Record<string, unknown>;
+	const stripped = { ...(result as Record<string, unknown>), _meta: others };
+	if (Object.keys(others).length === 0) {
+		delete (stripped as { _meta?: unknown })._meta;
 	}
-	return paths;
+	return {
+		result: stripped,
+		savedFile: record?.isError !== true && typeof savedFile === 'string' && savedFile.length > 0 ? savedFile : undefined,
+	};
 }
+
+/**
+ * 受け渡してよいファイルなら、シンボリックリンクを解いたパスを返す。よいのは、実体が `temporaryFolder`（内蔵
+ * chrome-devtools-mcp の一時フォルダ）の中にある普通のファイルだけ。
+ */
+export async function paradisResolveHandoffFile(path: string, temporaryFolder: string | undefined): Promise<string | undefined> {
+	if (temporaryFolder === undefined) {
+		return undefined;
+	}
+	try {
+		// 一時フォルダ自身もリンクの先にあることがある（macOS の /var など）ので、両方を解いてから比べる
+		const [realPath, realFolder] = await Promise.all([fs.realpath(path), fs.realpath(temporaryFolder)]);
+		const inside = relative(realFolder, realPath);
+		if (inside.length === 0 || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+			return undefined;
+		}
+		return (await fs.stat(realPath)).isFile() ? realPath : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * 撮った結果の保存先。`none` は保存していない、`offerable` は一時フォルダの中（取り出し口を付けられる）、
+ * `elsewhere` はそれ以外の場所（手元のペインが `filePath` で指定した場所など）。
+ */
+export type ParadisScreenshotSaveState = 'none' | 'offerable' | 'elsewhere';
 
 /**
  * 「この機械では別の場所にある」ことと、取りに来る方法を応答へ書き足す。
@@ -96,19 +126,17 @@ export function paradisScreenshotPathsFromToolResult(result: unknown): readonly 
  * プロセスで試みられたか」を明示する。これが無いと、SSH 越しのエージェントは自分の機械に
  * 書けなかった理由が分からないまま、存在しないローカルパスを触りにいってしまう。
  *
- * `requestedFilePath` が false でも、何かが保存されていれば（`wasSaved`）案内を付ける。vendored
+ * `requestedFilePath` が false でも、何かが保存されていれば（`saved`）案内を付ける。vendored
  * `take_screenshot` は `filePath` 未指定でも画像が2,000,000バイト以上なら自動的に一時ファイルへ
- * 逃がす（`Saved screenshot to <path>.` を返す）ため、フルページ撮影など2MB超のケースでは
- * `filePath` を渡していなくても回収案内が必要になる。
+ * 逃がすため、フルページ撮影など2MB超のケースでは `filePath` を渡していなくても回収案内が必要になる。
  *
- * `wasSaved` と `entries` を分けているのはゲートウェイのHTTPサーバーがまだ起動していない
- * （ポート未確定）場合があるため。この場合 `paradisScreenshotPathsFromToolResult` はパスを
- * 見つけられても取り出し口を登録できず `entries` は空になるが、それは「パースできなかった」
- * わけではないので、その旨を混同しないよう別のメッセージにする。
+ * `saved` と `entries` を分けているのはゲートウェイのHTTPサーバーがまだ起動していない
+ * （ポート未確定）場合があるため。この場合は保存できていても取り出し口を登録できず `entries` は
+ * 空になるが、それは「保存先が分からなかった」わけではないので、別のメッセージにする。
  */
-export function paradisAppendScreenshotFetchHint(result: unknown, entries: readonly IParadisScreenshotFetchTarget[], requestedFilePath: boolean, wasSaved: boolean): unknown {
+export function paradisAppendScreenshotFetchHint(result: unknown, entries: readonly IParadisScreenshotFetchTarget[], requestedFilePath: boolean, saved: ParadisScreenshotSaveState): unknown {
 	const content = (result as { content?: unknown })?.content;
-	if ((!requestedFilePath && !wasSaved) || !Array.isArray(content)) {
+	if ((!requestedFilePath && saved === 'none') || !Array.isArray(content)) {
 		return result;
 	}
 	const isError = (result as { isError?: unknown })?.isError === true;
@@ -128,9 +156,15 @@ export function paradisAppendScreenshotFetchHint(result: unknown, entries: reado
 			`  PORT=$(sed -n 's/.*"port":[[:space:]]*\\([0-9]*\\).*/\\1/p' "$PARA_CODE_MCP_PORT_FILE")`,
 			...entries.map(entry => `  curl -fsS -H "Authorization: Bearer $PARA_CODE_TERMINAL_PANE_ID" "http://127.0.0.1:$PORT${PARADIS_SCREENSHOT_FETCH_PATH}/${entry.id}" -o <local-name>`),
 		);
-	} else if (wasSaved) {
-		// パスは見つかったが、取り出し口を登録できるだけの状態（ポート確定）ではなかった。
-		// 「パースできなかった」と混同させない。
+	} else if (saved === 'elsewhere') {
+		// 接続先のペインの `filePath` は別の経路（paradisRemoteFileTransfer.ts）で写すので、`filePath` 付きでここへ
+		// 来るのは手元のペインだけ。そのパスをそのまま開ける。
+		lines.push(requestedFilePath
+			? 'The screenshot was written to that path on the machine running Para Code, which is also the machine of this terminal pane. Open it there; no download link is needed.'
+			: 'The screenshot was written to a file on the machine running Para Code, but outside the temporary folder that Para Code offers files from, so there is no download link. Call take_screenshot again with `filePath` to choose where to save it.');
+	} else if (saved === 'offerable') {
+		// 保存はできたが、取り出し口を登録できるだけの状態（ポート確定）ではなかった。
+		// 「保存先が分からなかった」と混同させない。
 		lines.push(
 			'The screenshot was written to a file on the machine and inside the shared-process (backend) of Para Code — either because `filePath` was given, or automatically because the image was larger than 2MB. This is never the machine or process this MCP client/agent CLI runs in.',
 			'A download link could not be prepared this time because the local MCP gateway was not ready yet. If you are on a different machine than Para Code (for example connected over SSH) and need this file, retry the tool call once Para Code has finished starting up.',
@@ -144,11 +178,11 @@ export function paradisAppendScreenshotFetchHint(result: unknown, entries: reado
 		);
 	} else {
 		// ここに来るのも requestedFilePath===true のときだけ。成功したはずなのに
-		// 「Saved screenshot to ...」行が見つからなかった予防線 (chrome-devtools-mcp側の
-		// 出力形式が変わった等)。無言で情報が欠けるより、その旨を明示する方が事故が少ない。
+		// 保存先の知らせが無かった予防線 (更新した chrome-devtools-mcp へ PARA-PATCH を当て
+		// 忘れた等)。無言で情報が欠けるより、その旨を明示する方が事故が少ない。
 		lines.push('`filePath` is always resolved on the machine and inside the shared-process (backend) of Para Code — never on the machine or process this MCP client/agent CLI runs in.');
 		lines.push(
-			'No saved file path could be parsed out of the response above, so a download link could not be prepared. If a file was in fact written, look for its path on the machine running Para Code.',
+			'The tool did not report which file it saved, so a download link could not be prepared. If a file was in fact written, look for its path on the machine running Para Code.',
 		);
 	}
 	return { ...(result as object), content: [...content, { type: 'text', text: lines.join('\n') }] };
@@ -227,12 +261,13 @@ export function paradisScreenshotContentType(path: string): string {
 	return EXTENSION_CONTENT_TYPES.get(extension) ?? 'application/octet-stream';
 }
 
-/** 登録済みの保存先を読む。大きすぎるもの・消えているものは渡さない。 */
-export async function paradisReadScreenshotFile(path: string, signal?: AbortSignal): Promise<Buffer | undefined> {
-	const stat = await fs.stat(path).catch(() => undefined);
-	if (stat === undefined || !stat.isFile() || stat.size > MAX_FILE_BYTES) {
+/** 登録済みの保存先を読む。大きすぎるもの・消えているもの・一時フォルダの外にあるものは渡さない。 */
+export async function paradisReadScreenshotFile(path: string, temporaryFolder: string | undefined, signal?: AbortSignal): Promise<Buffer | undefined> {
+	const realPath = await paradisResolveHandoffFile(path, temporaryFolder);
+	const stat = realPath === undefined ? undefined : await fs.stat(realPath).catch(() => undefined);
+	if (realPath === undefined || stat === undefined || stat.size > MAX_FILE_BYTES) {
 		return undefined;
 	}
 	// クライアント切断時は signal 経由で読み込みを中断させる（呼び出し側の枠管理が解放を待つ）。
-	return fs.readFile(path, { signal }).catch(() => undefined);
+	return fs.readFile(realPath, { signal }).catch(() => undefined);
 }

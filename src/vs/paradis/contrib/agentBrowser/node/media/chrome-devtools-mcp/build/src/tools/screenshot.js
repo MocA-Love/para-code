@@ -152,10 +152,12 @@ export const screenshot = definePageTool(args => {
             if (request.params.filePath) {
                 const result = await context.saveFile(screenshot, request.params.filePath, extension);
                 response.appendResponseLine(`Saved screenshot to ${result.filename}.`);
+                response.paraCodeSavedFile = result.filename; // PARA-PATCH (Para Code): see handle in ToolHandler.js
             }
             else if (screenshot.length >= 2_000_000) {
                 const { filepath } = await context.saveTemporaryFile(screenshot, `screenshot${extension}`);
                 response.appendResponseLine(`Saved screenshot to ${filepath}.`);
+                response.paraCodeSavedFile = filepath; // PARA-PATCH (Para Code): see handle in ToolHandler.js
             }
             else {
                 response.attachImage({
