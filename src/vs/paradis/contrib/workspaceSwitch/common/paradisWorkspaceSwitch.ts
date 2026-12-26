@@ -663,6 +663,13 @@ export interface IParadisAgentStatusStore {
 	 * 無関係なターミナルまで「実行中」に見えてしまうため、ペイン単位で引く。
 	 */
 	getInstanceStatus(instanceId: number): ParadisAgentStatus | undefined;
+	/**
+	 * Codex が承認を求めたが、自動の審査が決めるかもしれないのでまだ知らせていないインスタンスか（状態は working）。
+	 * 確認の画面がもう出ているかもしれないので、文や Enter を送る側は {@link paradisAgentInputStatus} で確かめる。
+	 */
+	isAwaitingApprovalReview?(instanceId: number): boolean;
+	/** ポーラー専用。 */
+	setApprovalReviews?(instanceIds: ReadonlySet<number>): void;
 	/** そのインスタンスでエージェントCLIが動いた実績（hook発火）があるか。 */
 	isAgentInstance(instanceId: number): boolean;
 	/**
@@ -723,6 +730,14 @@ export interface IParadisAgentStatusStore {
 	 * 省略可能にしてあるのは、テスト用の差し替えを壊さないため（無ければ呼び出し側がそのまま更新する）。
 	 */
 	batchUpdates?(update: () => void): void;
+}
+
+/**
+ * 文や Enter を送ってよいかを決めるときの状態。Codex の承認の審査を待っているペインは、印は作業中でも許可待ちとして扱う
+ * （確認の画面が出ていると、送った文字がその答えになる）。
+ */
+export function paradisAgentInputStatus(store: Pick<IParadisAgentStatusStore, 'getInstanceStatus' | 'isAwaitingApprovalReview'>, instanceId: number): ParadisAgentStatus | undefined {
+	return store.isAwaitingApprovalReview?.(instanceId) === true ? 'permission' : store.getInstanceStatus(instanceId);
 }
 
 /**

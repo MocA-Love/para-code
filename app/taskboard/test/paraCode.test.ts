@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
 import os from 'node:os';
@@ -10,6 +10,7 @@ import type { ITaskBoardFlow, ITaskBoardSlot, ITaskBoardTask } from '@engine/par
 import { TaskBoardEngine, type ITaskBoardRunPort, type ITaskBoardWorkspacePort } from '@engine/paradisTaskBoardEngine.js';
 import { launchErrorText, ParaCodeAgents, readablePromptText, type IParaCodeAgentsOptions, type ParaCodeBridgeEvent } from '../server/paraCode.js';
 import type { ITaskBoardAskAnswerEvent } from '@engine/paradisTaskBoardAsks.js';
+import { commandApproval } from '../server/commandApproval.js';
 import { CommandRunner } from '../server/runner.js';
 import { GitHubError } from '../server/github.js';
 
@@ -25,6 +26,8 @@ class FakeBridge {
 	/** 起動の返事を遅らせる・失敗させる。 */
 	launchDelayMs = 0;
 	launchFail = false;
+	/** コマンドの承認の返事（順に使い、最後の 1 つは使い続ける）。数値ならその HTTP の状態で断る。 */
+	approvals: (string | number)[] = ['approved'];
 	terminals: { terminal: string; launchId: string; tag?: string; agent: string; status: string }[] = [];
 	/** 接続直後に流す報告（shared process が溜めていたもの）。 */
 	queuedOnConnect: ParaCodeBridgeEvent[] = [];
@@ -74,6 +77,13 @@ class FakeBridge {
 							res.end(JSON.stringify({ terminal }));
 						}
 					}, this.launchDelayMs);
+				} else if (url.pathname === '/v1/command-approval') {
+					const answer = this.approvals.length > 1 ? this.approvals.shift()! : this.approvals[0];
+					if (typeof answer === 'number') {
+						res.writeHead(answer).end(JSON.stringify({ error: 'unavailable' }));
+					} else {
+						res.end(JSON.stringify({ state: answer }));
+					}
 				} else if (url.pathname === '/v1/launch') {
 					const terminal = `t_${++this.seq}`;
 					this.terminals.push({ terminal, launchId: String(body.launchId), agent: String(body.agent), status: 'working' });
@@ -183,7 +193,7 @@ async function setup(useRunner = false, hangEvents = 0, boardKey?: string, relay
 	const placePath = (task: ITaskBoardTask) => engine.getSlots().find(s => s.id === task.place)?.path;
 	const agents = new ParaCodeAgents({ engine: () => engine, placePath, bridgeFile: bridge.file, boardKey, ...relay, ...extra, timeouts: { connect: 300, idle: 2000, retry: 100, reconcile: 100, stall: 50 } });
 	const noop = new NoopPorts();
-	const runner = useRunner ? new CommandRunner({ engine: () => engine, placePath, repoPath: place, repo: undefined }) : noop;
+	const runner = useRunner ? new CommandRunner({ engine: () => engine, placePath, repoPath: place, approve: commandApproval(agents.client, place, 20), repo: undefined }) : noop;
 	let seq = 0;
 	engine = new TaskBoardEngine({ clock: Date.now, newId: () => `id${++seq}`, agents, runner, workspaces: noop });
 	engine.setFlows([FLOW], 'f', true);
@@ -601,6 +611,57 @@ function fakeGitHub(existing: { number: number; title: string } | undefined, lis
 	return { github, calls };
 }
 
+describe('CommandRunner: approval', () => {
+	/** コマンドだけのフローを始める。コマンドは作業場所に `ran` を作る。 */
+	async function startCommand(approvals: (string | number)[], command = 'echo x > ran') {
+		const context = await setup(true);
+		context.bridge.approvals = approvals;
+		context.engine.setFlows([{ ...FLOW, scope: 'team', steps: [{ id: 'test', name: 'テスト', kind: 'run', run: 'command', command }] } as unknown as ITaskBoardFlow], 'f', true);
+		context.engine.start(context.id, { agent: 'claude' });
+		const asked = () => context.bridge.requests.filter(request => request.route === '/v1/command-approval').map(request => request.body);
+		return { ...context, asked, ran: () => existsSync(path.join(context.place, 'ran')), task: () => context.engine.getTask(context.id)! };
+	}
+
+	test('a command runs only after Para Code approved its full text', async () => {
+		const { bridge, asked, ran, task, place } = await startCommand([403, 503, 'pending']);
+		await until(() => asked().length >= 4);
+		const before = { ran: ran(), status: task().status, log: task().log.filter(line => line.includes('（')).length };
+		bridge.approvals = ['approved'];
+		await until(() => ran());
+		const { requestId, ...body } = asked()[0];
+		expect({ before, ids: new Set(asked().map(request => request.requestId)).size, id: typeof requestId, body }).toEqual({
+			before: { ran: false, status: 'working', log: 2 },
+			ids: 1,
+			id: 'string',
+			body: { repoPath: place, place, command: 'echo x > ran', step: { flowId: 'f', flowName: 'f', stepId: 'test', stepName: 'テスト', source: 'team' } },
+		});
+	});
+
+	test('a command that is not approved, in an untrusted folder, with hidden characters or too long to show in full fails with the reason', async () => {
+		const results = [];
+		for (const [approvals, command] of [[['not-approved']], [['not-trusted']], [['approved'], 'echo x > ran #\u202e'], [['approved'], `echo x > ran${'\n'.repeat(9000)}:`]] as [string[], string?][]) {
+			const { task, ran } = await startCommand(approvals, command);
+			await until(() => task().status === 'failed');
+			results.push([task().error?.slice(0, 20), ran()]);
+		}
+		expect(results).toEqual([
+			['Para Code のウィンドウで「実行', false],
+			['リポジトリのフォルダが信頼されていないの', false],
+			['コマンドに表示できない文字（タブなどの制', false],
+			['コマンドが長すぎて全部を見せられないので', false],
+		]);
+	});
+
+	test('a command stopped while it waits for approval does not run when it is approved later', async () => {
+		const { engine, bridge, id, asked, ran } = await startCommand(['pending']);
+		await until(() => asked().length >= 1);
+		engine.cancel(id);
+		bridge.approvals = ['approved'];
+		await new Promise(resolve => setTimeout(resolve, 200));
+		expect({ ran: ran(), status: engine.getTask(id)!.status }).toEqual({ ran: false, status: 'todo' });
+	});
+});
+
 describe('CommandRunner', () => {
 	test('runs the command in the workspace and fails on a non-zero exit code', async () => {
 		const { engine, bridge, id } = await setup(true);
@@ -635,7 +696,7 @@ describe('CommandRunner', () => {
 
 		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
 		let engine!: TaskBoardEngine;
-		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, repo: { owner: 'o', repo: 'code' }, github });
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
 		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: (_t, _s, branch) => Promise.resolve({ branch: 'para/7-x' }), release: () => Promise.resolve() } });
 		engine.setFlows([flow], 'f', true);
 		engine.setPoolSlots([{ id: 's1', name: 'w', path: work, kind: 'clone-pool' }]);
@@ -669,7 +730,7 @@ describe('CommandRunner', () => {
 		const { github, calls } = fakeGitHub({ number: 42, title: 'X' });
 		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
 		let engine!: TaskBoardEngine;
-		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, repo: { owner: 'o', repo: 'code' }, github });
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
 		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: () => Promise.resolve({ branch: 'para/7-x' }), release: () => Promise.resolve() } });
 		engine.setFlows([flow], 'f', true);
 		engine.setPoolSlots([{ id: 's1', name: 'w', path: work, kind: 'clone-pool' }]);
@@ -712,7 +773,7 @@ describe('CommandRunner', () => {
 		const { github } = fakeGitHub({ number: 42, title: 'X' });
 		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
 		let engine!: TaskBoardEngine;
-		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, repo: { owner: 'o', repo: 'code' }, github });
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
 		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: () => Promise.resolve({ branch: 'para/7-x' }), release: () => Promise.resolve() } });
 		engine.setFlows([flow], 'f', true);
 		engine.setPoolSlots([{ id: 's1', name: 'w', path: work, kind: 'clone-pool' }]);
@@ -751,7 +812,7 @@ describe('CommandRunner', () => {
 		const { github, calls } = fakeGitHub(undefined);
 		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
 		let engine!: TaskBoardEngine;
-		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, repo: { owner: 'o', repo: 'code' }, github });
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
 		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: () => Promise.resolve({ branch: 'para/7-x' }), release: () => Promise.resolve() } });
 		engine.setFlows([flow], 'f', true);
 		engine.setPoolSlots([{ id: 's1', name: 'w', path: work, kind: 'clone-pool' }]);
@@ -782,7 +843,7 @@ describe('CommandRunner', () => {
 		};
 		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
 		let engine!: TaskBoardEngine;
-		const runner = new CommandRunner({ engine: () => engine, placePath: () => dir, repoPath: dir, repo: { owner: 'o', repo: 'code' }, github });
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => dir, repoPath: dir, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
 		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: (_t, _s, branch) => Promise.resolve({ branch }), release: () => Promise.resolve() } });
 		engine.setFlows([flow], 'f', true);
 		engine.setPoolSlots([{ id: 's1', name: 'w', path: dir, kind: 'clone-pool' }]);
@@ -800,7 +861,7 @@ describe('CommandRunner', () => {
 		const { github, calls } = fakeGitHub(undefined, 2000);
 		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
 		let engine!: TaskBoardEngine;
-		const runner = new CommandRunner({ engine: () => engine, placePath: () => dir, repoPath: dir, repo: { owner: 'o', repo: 'code' }, github });
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => dir, repoPath: dir, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
 		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: (_t, _s, branch) => Promise.resolve({ branch }), release: () => Promise.resolve() } });
 		engine.setFlows([flow], 'f', true);
 		engine.setPoolSlots([{ id: 's1', name: 'w', path: dir, kind: 'clone-pool' }]);

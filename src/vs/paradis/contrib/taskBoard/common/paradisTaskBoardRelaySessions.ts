@@ -27,6 +27,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { ParadisTaskBoardErrorCode, ParadisTaskBoardRelayEvent, ParadisTaskBoardResult, paradisTaskBoardFail } from './paradisTaskBoardBridge.js';
 import { IParadisTaskBoardRelayCommandStep, IParadisTaskBoardRelaySessionInfo, PARADIS_TASK_BOARD_RELAY_HEARTBEAT_MS, paradisParseTaskBoardRelayRequest, paradisTaskBoardIsBoardKey } from './paradisTaskBoardRelay.js';
+import { paradisTaskBoardApproveCommand } from './paradisTaskBoardCommandApproval.js';
 import { paradisTaskBoardHasHiddenCharacters } from './paradisTaskBoardDisplayText.js';
 import { paradisTaskBoardRemoteStripUrlCredentials } from './paradisTaskBoardRemote.js';
 import { PARADIS_TASK_BOARD_LAUNCH_APPROVAL_TOOLS, paradisTaskBoardLaunchApprovalFlags } from './paradisTaskBoardToolApprovals.js';
@@ -44,7 +45,8 @@ export interface IParadisTaskBoardRelayApproval {
 
 /** 確認のダイアログに出すもの。 */
 export interface IParadisTaskBoardRelayCommandConfirmation {
-	readonly authority: string;
+	/** SSH の接続先。この PC で走らせる手元のボードでは undefined。 */
+	readonly authority: string | undefined;
 	readonly repository: string;
 	readonly place: string;
 	readonly command: string;
@@ -404,27 +406,19 @@ export class ParadisTaskBoardRelaySessions extends Disposable {
 			session.cancelledRuns.delete(runId);
 			this.sendEvent(session.sessionId, { type: 'relay-exit', runId, ...event });
 		};
-		const key = `${session.repository.toString()}|${step.flowId}|${step.stepId}`;
-		const hash = await this.host.sha256(command);
-		const approved = this.host.readApproval(key);
-		if (approved?.hash !== hash) {
+		let busy = false;
+		const approved = await paradisTaskBoardApproveCommand(this.host, session.repository, { authority: session.repository.authority, repository: session.root, place, command, step }, async request => {
 			// 確認は 1 件ずつ（ダイアログを積み上げて、押し間違いを誘わない）
 			if (session.confirming) {
-				exit({ code: null, signal: null, cancelled: false, timedOut: false, reason: 'confirm-pending' });
-				return;
+				busy = true;
+				return 'deny';
 			}
 			session.confirming = true;
-			const answer = await this.host.confirmCommand({
-				authority: session.repository.authority, repository: session.root, place, command, step,
-				previous: approved?.command, hash,
-			}).catch(() => 'deny' as const).finally(() => session.confirming = false);
-			if (answer === 'deny') {
-				exit({ code: null, signal: null, cancelled: false, timedOut: false, reason: 'not-approved' });
-				return;
-			}
-			if (answer === 'remember') {
-				this.host.writeApproval(key, { hash, command });
-			}
+			return this.host.confirmCommand(request).finally(() => session.confirming = false);
+		});
+		if (!approved) {
+			exit({ code: null, signal: null, cancelled: false, timedOut: false, reason: busy ? 'confirm-pending' : 'not-approved' });
+			return;
 		}
 		const channel = this.host.remoteChannel();
 		if (session.cancelledRuns.has(runId)) {

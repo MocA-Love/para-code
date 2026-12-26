@@ -23,6 +23,15 @@ suite('ParadisAgentStatusNotificationTracker', () => {
 		assert.deepStrictEqual(fixture.notifications, [{ token: 'pane-a', status: 'review' }]);
 	});
 
+	test('notifies a confirmed Codex approval without the second look, and never while the reviewer may still decide', () => {
+		const fixture = createFixture();
+		fixture.tracker.accept([{ ...status('late', 'working'), reviewing: true }, status('seen', 'permission'), status('claude', 'permission')]);
+		const first = [...fixture.notifications];
+		fixture.tracker.accept([{ ...status('late', 'permission'), confirmed: true }, { ...status('seen', 'permission'), confirmed: true }, status('claude', 'permission')]);
+		fixture.tracker.accept([{ ...status('late', 'permission'), confirmed: true }, { ...status('seen', 'permission'), confirmed: true }, status('claude', 'permission')]);
+		assert.deepStrictEqual({ first, then: fixture.notifications }, { first: [], then: [{ token: 'late', status: 'permission' }, { token: 'seen', status: 'permission' }] });
+	});
+
 	test('a completion replayed from the hook spool is marked but never notified, even when a live one follows', () => {
 		const fixture = createFixture();
 		fixture.tracker.accept([{ ...status('pane-a', 'review'), quiet: true }]);

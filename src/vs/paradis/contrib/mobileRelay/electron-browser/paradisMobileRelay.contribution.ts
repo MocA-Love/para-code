@@ -1078,6 +1078,10 @@ class ParadisMobileRelayContribution extends Disposable implements IWorkbenchCon
 			});
 		}
 		pairingListener.value = this.service.onPairingEvent(async event => {
+			// 別のウィンドウや、やり直した後の別のペアリングの知らせには応えない
+			if (event.pairId !== session.pairId) {
+				return;
+			}
 			if (event.kind === 'awaiting-approval') {
 				pairingFlow.beginConfirm();
 				// スマホからの求めは窓が後ろにあっても来るので、Dock で知らせる（フォーカスは奪わない）
@@ -1094,7 +1098,15 @@ class ParadisMobileRelayContribution extends Disposable implements IWorkbenchCon
 				if (confirmed) {
 					// 承認した時点で決着とみなす。成立の知らせが届く前に小窓を閉じても、承認を取り消さない
 					pairingFlow.settle();
-					await this.service.approvePairing();
+					try {
+						await this.service.approvePairing(event.pairId);
+					} catch (err) {
+						this.logService.warn('[paradisMobileRelay] failed to approve the pairing', err);
+						pairingListener.clear();
+						pairingPanel?.dispose();
+						this.service.cancelPairing(session.pairId).catch(error => this.logService.warn('[paradisMobileRelay] failed to cancel the pairing', error));
+						this.notificationService.error(localize('paradis.mobile.approveFailed', "モバイルデバイス「{0}」を接続できませんでした。QR コードの期限が切れたか、リレーとの接続が切れています。もう一度ペアリングを始めて、新しい QR コードを読み取ってください。", event.proposedName));
+					}
 				} else {
 					pairingFlow.endConfirm();
 					await this.service.cancelPairing(session.pairId);

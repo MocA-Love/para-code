@@ -54,3 +54,36 @@ export class ParadisPairingOfferSlot {
 		return this.shownOffer;
 	}
 }
+
+/** ペアリングの待ち受けが有効な時間。リレーの期限（5 分）と同じ。 */
+export const PARADIS_PAIRING_TTL_MS = 5 * 60_000;
+
+/**
+ * 1 回のペアリング（1 つの QR）の、番号を見せてから端末を登録するまで。登録に使う鍵は、利用者が承認した要求のものだけ。
+ *
+ * 期限は手元の時計で、待ち受けを始めてからの経過で測る（リレーの時刻とずれている PC でも、ふつうのペアリングを断らない）。
+ */
+export class ParadisPairingAttempt {
+	readonly offers = new ParadisPairingOfferSlot();
+	private approvedOffer: IParadisPairingShownOffer | undefined;
+
+	constructor(
+		readonly pairId: string,
+		readonly pairingToken: Uint8Array,
+		private readonly startedAt: number,
+	) { }
+
+	isExpired(now: number): boolean {
+		return now - this.startedAt >= PARADIS_PAIRING_TTL_MS;
+	}
+
+	/** 番号を見せた要求を、利用者が承認した。リレーへ承認を送れたときだけ呼ぶ。 */
+	approve(offer: IParadisPairingShownOffer): void {
+		this.approvedOffer = offer;
+	}
+
+	/** 利用者が承認した要求。リレーが成立を知らせてきたら、この鍵と名前で登録する。承認していなければ undefined。 */
+	get approved(): IParadisPairingShownOffer | undefined {
+		return this.approvedOffer;
+	}
+}

@@ -145,4 +145,49 @@ suite('Paradis vendored chrome-devtools-mcp timeouts', function () {
 		`);
 		assert.deepStrictEqual(out, { result: {}, quick: true });
 	});
+
+	// Para Code は保存先をこの欄からだけ受け取る（paradisScreenshotHandoff.ts）。MCP のサーバーとクライアントを通した後の形で見る
+	test('take_screenshot reports the file it wrote in _meta, and nothing when it wrote none or failed', async () => {
+		const out = await runInNode(`
+			const { ToolHandler } = await import(BUILD + '/ToolHandler.js');
+			const { Mutex } = await import(BUILD + '/Mutex.js');
+			const { screenshot } = await import(BUILD + '/tools/screenshot.js');
+			const { McpServer, Client } = await import(BUILD + '/third_party/index.js');
+			let bytes = 10;
+			const page = {
+				pptrPage: { screenshot: async () => new Uint8Array(bytes), viewport: () => undefined, isClosed: () => false },
+				getElementByUid: async uid => { throw new Error('No such element ' + uid); },
+				throwIfDialogOpen() { },
+				getDialog: () => undefined,
+			};
+			const context = {
+				detectOpenDevToolsWindows: async () => { },
+				validatePath: async () => { },
+				getSelectedMcpPage: () => page,
+				saveFile: async (_data, path) => ({ filename: path }),
+				saveTemporaryFile: async (_data, name) => ({ filepath: '/temporary/' + name }),
+			};
+			const handler = new ToolHandler(screenshot({}), {}, async () => context, new Mutex());
+			const server = new McpServer({ name: 'test', version: '1' }, { capabilities: {} });
+			server.registerTool('take_screenshot', { description: '', inputSchema: handler.registeredInputSchema }, params => handler.handle(params));
+			const ends = [{}, {}];
+			ends.forEach((end, index) => Object.assign(end, { start: async () => { }, close: async () => { }, send: async message => { queueMicrotask(() => ends[1 - index].onmessage(JSON.parse(JSON.stringify(message)))); } }));
+			const client = new Client({ name: 'test', version: '1' }, { capabilities: {} });
+			await server.connect(ends[0]);
+			await client.connect(ends[1]);
+			const call = async args => { const result = await client.callTool({ name: 'take_screenshot', arguments: args }); return [result.isError === true ? result.content[0].text : false, result._meta ?? null]; };
+			const small = await call({});
+			const requested = await call({ filePath: '/work/shot.png' });
+			bytes = 2_000_000;
+			const large = await call({});
+			const failed = await call({ uid: '1_1' });
+			return { small, requested, large, failed };
+		`);
+		assert.deepStrictEqual(out, {
+			small: [false, null],
+			requested: [false, { 'paraCode/savedFile': '/work/shot.png' }],
+			large: [false, { 'paraCode/savedFile': '/temporary/screenshot.png' }],
+			failed: ['Error: No such element 1_1', null],
+		});
+	});
 });

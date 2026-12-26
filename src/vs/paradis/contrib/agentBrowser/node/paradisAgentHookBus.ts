@@ -230,11 +230,12 @@ export function fireParadisAgentHookEvent(event: IParadisAgentHookEvent): void {
 
 /**
  * ターン終了の理由。`cli-exit` はエージェントの CLI 自体が終わった（Ctrl+C・異常終了も含む）。
- * そのときは許可待ち・質問中も解く（答える相手がもう居ない）。
+ * そのときは許可待ち・質問中も解く（答える相手がもう居ない）。`paused` はターンが終わったとは限らない（Ctrl+Z で
+ * 止めただけ・ペインが一覧から一時的に消えただけ）。作業中の印は外すが、答えを待っている承認は残す。
  */
-export type ParadisAgentTurnEndCause = 'turn' | 'cli-exit';
+export type ParadisAgentTurnEndCause = 'turn' | 'cli-exit' | 'paused';
 
-const turnEndedEmitter = new Emitter<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause }>();
+const turnEndedEmitter = new Emitter<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause; readonly endedAt: number }>();
 const turnStartedEmitter = new Emitter<{ readonly token: string; readonly cwd?: string; readonly at: number }>();
 
 /** transcript由来のターン開始（Codex hook未発火時のPC処理中表示）。 */
@@ -244,24 +245,26 @@ export function fireParadisAgentTurnStarted(token: string, cwd?: string): void {
 	turnStartedEmitter.fire({ token, ...(cwd !== undefined ? { cwd } : {}), at: Date.now() });
 }
 
-/** transcript由来のターン終了の購読（shared process 内限定）。 */
-export const onParadisAgentTurnEnded: Event<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause }> = turnEndedEmitter.event;
+/** transcript由来のターン終了の購読（shared process 内限定）。`endedAt` は記録に書かれた終わりの時刻（`at` は知らせた時刻）。 */
+export const onParadisAgentTurnEnded: Event<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause; readonly endedAt: number }> = turnEndedEmitter.event;
 
 /** transcript由来のターン終了の発火（ParadisMobileAgentChat の tailer 専用）。 */
-export function fireParadisAgentTurnEnded(token: string, cause: ParadisAgentTurnEndCause = 'turn'): void {
-	turnEndedEmitter.fire({ token, at: Date.now(), cause });
+export function fireParadisAgentTurnEnded(token: string, cause: ParadisAgentTurnEndCause = 'turn', endedAt?: number): void {
+	const at = Date.now();
+	turnEndedEmitter.fire({ token, at, cause, endedAt: endedAt ?? at });
 }
 
-const awaitingUserEmitter = new Emitter<{ readonly token: string; readonly at: number }>();
+const awaitingUserEmitter = new Emitter<{ readonly token: string; readonly at: number; readonly endedAt: number }>();
 /**
  * エージェントが完了ではなく、止まって利用者の次の指示を待っている（許可を拒否された等。どの hook も来ない）。
  * 受け側（ParadisAgentBrowserService）はペインを状態なし（idle）へ移す。確認待ち（review）にはしない
  * （review は完了の通知の対象）。
  */
-export const onParadisAgentAwaitingUser: Event<{ readonly token: string; readonly at: number }> = awaitingUserEmitter.event;
+export const onParadisAgentAwaitingUser: Event<{ readonly token: string; readonly at: number; readonly endedAt: number }> = awaitingUserEmitter.event;
 
-export function fireParadisAgentAwaitingUser(token: string): void {
-	awaitingUserEmitter.fire({ token, at: Date.now() });
+export function fireParadisAgentAwaitingUser(token: string, endedAt?: number): void {
+	const at = Date.now();
+	awaitingUserEmitter.fire({ token, at, endedAt: endedAt ?? at });
 }
 
 // --- ペインアクティビティ（transcript由来の実行状態） ---------------------------------------------

@@ -22,6 +22,8 @@ import * as path from '../../../../base/common/path.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
+import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisAgentCliFallbackDirs, paradisResolveAgentCli } from '../../../node/paradisAgentCli.js';
 import { paradisCodexHomes } from '../../agentBrowser/node/paradisAgentHome.js';
 import { IParadisTrackedChildProcess, ParadisChildProcessTreeTracker, paradisKillExitedProcessGroup } from '../../../node/paradisKillChildProcess.js';
@@ -351,7 +353,7 @@ export class ParadisCcusageService implements IParadisCcusageService {
 	 * 利用の計測は、利用者が自分で入れた版を使うときも送らせない(ccusage の telemetry.rs は、空・0・false 以外を「切る」と読む)。
 	 */
 	private async getExecEnv(): Promise<NodeJS.ProcessEnv> {
-		return { ...await this.cachedShellEnv.getEnv(), CCUSAGE_TELEMETRY_DISABLED: '1' };
+		return { ...paradisWithAbsolutePath(await this.cachedShellEnv.getEnv()), CCUSAGE_TELEMETRY_DISABLED: '1' };
 	}
 
 	/** 設定 `paradis.ccusage.archiveDirs` の根（文字列だけ）と、それを比べるための文字列。読まないときは undefined。 */
@@ -866,6 +868,7 @@ export class ParadisCcusageService implements IParadisCcusageService {
 				windowsHide: true,
 				windowsVerbatimArguments: shimInvocation !== undefined,
 				...paradisCcusageProcessGroupOptions(),
+				cwd: paradisCliWorkingDirectory(),
 				env: { ...paradisCcusageDataEnv(env, paradisCodexHomes(), archives), NO_COLOR: '1', LOG_LEVEL: '0' }
 			}, (err, stdout, stderr) => {
 				execution.completed = true;
@@ -963,7 +966,7 @@ export class ParadisCcusageService implements IParadisCcusageService {
 		const shimInvocation = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, ['--version']) : undefined;
 		return new Promise<string | undefined>(resolve => {
 			const execution: { child?: cp.ChildProcess; tracked?: IParadisTrackedChildProcess; completed: boolean } = { completed: false };
-			execution.child = this.execFile(shimInvocation?.file ?? command, shimInvocation?.args ?? ['--version'], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, ...paradisCcusageProcessGroupOptions(), env }, (err, stdout) => {
+			execution.child = this.execFile(shimInvocation?.file ?? command, shimInvocation?.args ?? ['--version'], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, ...paradisCcusageProcessGroupOptions(), cwd: paradisCliWorkingDirectory(), env }, (err, stdout) => {
 				execution.completed = true;
 				const timedOut = execution.tracked?.timedOut === true;
 				execution.tracked?.dispose();

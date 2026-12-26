@@ -62,6 +62,8 @@ import { IParadisMobileRendererManifest, PARADIS_MOBILE_WINDOW_LEASE_CHANNEL } f
 import { clearParadisAgentPaneActivity, clearParadisAgentPaneIssueUrls, fireParadisAgentHookEvent, IParadisAgentPaneActivity, fireParadisAgentNestedHookEvent, getParadisAgentPaneActivity, getParadisAgentPaneIssueUrls, onParadisAgentAwaitingUser, onParadisAgentPaneActivity, onParadisAgentTurnEnded, onParadisAgentTurnStarted, ParadisAgentTurnEndCause, paradisCountLiveBackgroundTasks, paradisSanitizeAgentHookPayload, registerParadisAgentPaneActivityGuard } from './paradisAgentHookBus.js';
 import { paradisNotifyPreviewFileOpened } from './paradisPreviewFileObservers.js';
 import { paradisSetPaneAgentStatusSource } from './paradisPaneAgentStatusSource.js';
+import { IParadisCodexApprovalReviewChange, paradisCodexApprovalReviews, paradisReadCodexApprovalsReviewer } from './paradisCodexApprovalReviews.js';
+import { ParadisCodexApprovalScreenVerdict } from '../common/paradisCodexApprovalReview.js';
 import { ParadisHookAgentKind, ParadisAgentHookOwnership, paradisHookAgentKindForTranscript } from './paradisAgentHookOwnership.js';
 import { paradisStructuredAgentPanes } from './paradisStructuredAgentPanes.js';
 import { IParadisPaneBackgroundWork, PARADIS_AGENT_HIBERNATION_HOOK_SUPPRESS_MS, PARADIS_AGENT_HIBERNATION_KILL_GRACE_MS, ParadisHibernationResult } from '../../agentHibernation/common/paradisAgentHibernation.js';
@@ -112,7 +114,7 @@ import { PARADIS_AGENT_CLI_ENABLED_SETTING, PARADIS_CURSOR_LABEL_INSTRUCTION, PA
 import { IParadisAgentInstructionPart, IParadisAgentInstructionSection, IParadisCliCatalog, PARADIS_CLI_CATALOG_METHOD, ParadisCliConversations, ParadisCliGroup, paradisBuildCliCatalog, paradisCliCallMetaOf, paradisMcpInstructionsText } from '../common/paradisCliCatalog.js';
 import { IParadisMcpCursorIdentity, IParadisMcpOwningWindowRequest, IParadisMcpPaneAgentStatus, IParadisMcpBuiltinWriteTarget, IParadisMcpPaneTab, IParadisMcpToolCallContext, IParadisMcpToolProvider, ParadisMcpCallerKind, ParadisMcpOwningWindowResult, paradisActiveMcpConfinedPanes, paradisMcpBuiltinWriter, paradisMcpCallRefusalFor, paradisRegisteredMcpToolProviders } from '../common/paradisMcpToolProvider.js';
 import { paradisWithReadOnlyToolAnnotation } from '../common/paradisMcpReadOnlyTools.js';
-import { PARADIS_SCREENSHOT_FETCH_PATH, ParadisScreenshotHandoff, paradisAppendScreenshotFetchHint, paradisReadScreenshotFile, paradisScreenshotContentType, paradisScreenshotIdFromUrl, paradisScreenshotPathsFromToolResult } from './paradisScreenshotHandoff.js';
+import { PARADIS_SCREENSHOT_FETCH_PATH, ParadisScreenshotHandoff, paradisAppendScreenshotFetchHint, paradisReadScreenshotFile, paradisScreenshotContentType, paradisResolveHandoffFile, paradisScreenshotIdFromUrl, paradisTakeSavedFile } from './paradisScreenshotHandoff.js';
 import { PARADIS_PAGE_OPS_TOOL_NAME_SET, ParadisBrowserPageOps, paradisPageOpsOwnerKey } from './paradisBrowserPageOps.js';
 import { paradisAdjustDevtoolsToolResult, paradisStripInternalDevtoolsArguments, paradisWithScriptHints } from './paradisDevtoolsToolAdjustments.js';
 import { PARADIS_BROWSER_QUERY_TOOL_NAME_SET, ParadisBrowserQuery } from './paradisBrowserQuery.js';
@@ -323,10 +325,21 @@ interface IParadisPaneStatusEntry {
 	 */
 	readonly waitEntryUnverified?: true;
 	/**
+	 * 本会話が終わった後に、サブエージェントの Codex の承認で許可待ちへ戻した（戻す前の状態。中断の後で状態が無ければ null）。
+	 * 承認が決着したらここへ戻す。書き換える側はこの項目を持ち越さない。
+	 */
+	readonly raisedFrom?: IParadisPaneStatusEntry | null;
+	/**
 	 * 失敗で終わった確認待ち（hook の StopFailure、OSC 7501 の error）。点をエラーの色にし、「終わったらタブを閉じる」は閉じない。
 	 * status が review のときだけ付く。書き換える側はこの項目を持ち越さない。
 	 */
 	readonly failed?: true;
+}
+
+/** ウィンドウへ出すときだけ足す印（`IParadisAgentPaneStatus` の同じ名前の項目）。 */
+interface IParadisShownPaneStatusEntry extends IParadisPaneStatusEntry {
+	readonly reviewing?: true;
+	readonly confirmed?: true;
 }
 
 /** 観測しながら呼んだ道具が、呼ぶ直前にタブが替わって別の列へ並ぼうとしたときの文。 */
@@ -1004,7 +1017,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * Codex のペインで画面に出ている会話と、裏の会話の承認待ち。command center（0.167.0 から）で切り替えた裏の会話の
 	 * hook も同じペインのトークンで届くので、ペインの会話・状態・hook のバスへは表の会話の hook だけを通す。
 	 */
-	private readonly _codexFrontSessions = new ParadisCodexFrontSessions();
+	private readonly _codexFrontSessions = new ParadisCodexFrontSessions(() => paradisCodexApprovalReviews.holdMs);
 	/**
 	 * hook発信元プロセスの所有権レジストリ（ネストした子エージェントのhookによるペイン
 	 * セッション乗っ取り・状態汚染の防止）。詳細は paradisAgentHookOwnership.ts 参照。
@@ -1132,6 +1145,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	private readonly _devtoolsFailures = new ParadisDevtoolsFailureDigest({
 		send: extra => reportParadisDiagnosticError('owned', 'agent-browser', 'devtools-failure-summary', new Error('chrome-devtools-mcp tools failed during one use of a pane'), extra, 'warning'),
 		tally: (kind, tool) => this._browserUsage.noteDevtoolsFailure(kind, tool),
+		noteUse: reported => this._browserUsage.noteDevtoolsUse(reported),
 	});
 	/** run_recipe の手順を、この起動の中でどのペインが保存したか（キーは「スペース\nオリジン\n名前」。Sentry の集計用）。 */
 	private readonly _recipeSavers = new Map<string, string>();
@@ -1222,7 +1236,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			getPaneAgentStatus: paneToken => {
 				const entry = this._paneStatuses.get(paneToken);
 				const unconfirmedRelease = this._unconfirmedReleaseOf(paneToken);
-				return entry ? { status: entry.status, changedAt: entry.changedAt, ...(unconfirmedRelease !== undefined ? { unconfirmedRelease } : {}) } : undefined;
+				return entry ? { status: entry.status, changedAt: entry.changedAt, ...(unconfirmedRelease !== undefined ? { unconfirmedRelease } : {}), ...(entry.status === 'permission' && paradisCodexApprovalReviews.isHeld(paneToken) ? { reviewing: true as const } : {}) } : undefined;
 			},
 			getUnconfirmedRelease: paneToken => this._unconfirmedReleaseOf(paneToken),
 			hasAgentHookHistory: paneToken => this._hookReportedTokens.has(paneToken),
@@ -1270,6 +1284,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			// 1 回の利用はペインごと（同じペインのタブをまとめる）
 			toolFailureSink: (token, failure) => this._devtoolsFailures.noteFailure(paradisPaneTokenOfScopeKey(token), failure),
 			onToolCall: token => this._devtoolsFailures.noteCall(paradisPaneTokenOfScopeKey(token)),
+			onChildRecycled: recycle => this._browserUsage.noteDevtoolsRecycle(recycle.reason, recycle.urgent, recycle.rssMib),
 		}));
 		this._agentNetworkFilter = configurationService ? this._register(new AgentNetworkFilterService(configurationService)) : undefined;
 		this._pageOps = new ParadisBrowserPageOps({
@@ -1423,7 +1438,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// transcript由来のターン終了（Codex の usage limit エラー・中断等、Stop hook が
 		// 発火しないケース）を working 状態の解除に反映する。Stop hook と同じく、
 		// バックグラウンドタスクが残っていれば working を維持する（stale掃除の対象になる）。
-		this._register(onParadisAgentTurnEnded(({ token, at, cause }) => this._settlePaneTurnEnded(token, at, cause)));
+		this._register(onParadisAgentTurnEnded(({ token, at, cause, endedAt }) => this._settlePaneTurnEnded(token, at, cause, endedAt)));
 		// 本家 OpenCode の TUI を Ctrl+C で閉じると、専用サーバーが SessionEnd を送る前に終わる。名乗った TUI の
 		// プロセスが居なくなったら、CLI が終わったものとして扱う（resources/paradis/opencode-plugin）
 		const openCodeExitWatch = setInterval(() => this._checkOpenCodeFrontendsAlive(), OPENCODE_EXIT_CHECK_INTERVAL_MS);
@@ -1432,7 +1447,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// 来ない）。許可待ち・作業中のまま残ると、スリープ防止・タブの鈴・一覧の件数が次のプロンプトまで残るので、
 		// 状態なし（idle）へ移す。確認待ち（review）にはしない（review は完了の通知の対象）。モバイルの接続とは
 		// 関係なく届く（transcript を読む側から直接発火する）。
-		this._register(onParadisAgentAwaitingUser(({ token }) => this._settlePaneAwaitingUser(token)));
+		this._register(onParadisAgentAwaitingUser(({ token, endedAt }) => this._settlePaneAwaitingUser(token, false, endedAt)));
 
 		// transcript由来のペインアクティビティ (ParadisMobileAgentChat の tailer が学習) を
 		// 実行状態へ反映する。hookイベントが来ない場面の状態変化はここが拾う:
@@ -1440,6 +1455,8 @@ export class ParadisAgentBrowserService extends Disposable {
 		//  - バックグラウンドタスクの起動を Stop hook より後から検知した場合の
 		//    「完了 → 実行中」への補正 (tail はポーリング分だけ hook より遅れることがある)
 		this._register(onParadisAgentPaneActivity(({ token, activity }) => this._applyPaneActivity(token, activity)));
+		this._register(paradisCodexApprovalReviews.setWaitReader(token => this._paneStatuses.get(token)?.status === 'permission'));
+		this._register(paradisCodexApprovalReviews.onDidChange(change => this._onCodexApprovalReviewChange(change)));
 	}
 
 	/**
@@ -2065,6 +2082,11 @@ export class ParadisAgentBrowserService extends Disposable {
 			toolName: field('tool_name'), toolInput: record.payload?.tool_input, toolUseId: field('tool_use_id'),
 			payload: record.payload, ownerUnverified: true, at: now,
 		});
+		// 画面で確認を見てから流している。Codex の審査を待たない
+		const hold = paradisCodexApprovalReviews.holdOf(token);
+		if (hold !== undefined) {
+			paradisCodexApprovalReviews.notePromptOnScreen(token, hold.since);
+		}
 		this._runNonThrowingDiagnostic(() => this.logService.info(`[ParadisAgentBrowser] a replayed ${pending.status} is still on screen; showing it`));
 		return true;
 	}
@@ -2088,6 +2110,15 @@ export class ParadisAgentBrowserService extends Disposable {
 		// hook の届く Claude Code のペインは、許可の確認から抜けた変わり目だけを見る（状態の出どころは hook のまま）
 		if (status !== undefined && ingressLease !== undefined && status.app === undefined && this._hookReportedTokens.has(token)) {
 			return this._noteClaudeHookPaneProgramStatus(token, status) || clearedBackgroundWait;
+		}
+		// hook の届く Codex のペインは、承認の確認が画面に出たことだけを見る（自動の審査を待たずに知らせてよい印）
+		if (status?.app === 'codex' && ingressLease !== undefined && this._hookReportedTokens.has(token)) {
+			const waiting = this._paneStatuses.get(token)?.status === 'permission' && !paradisCodexApprovalReviews.isHeld(token);
+			const prompt = paradisCodexApprovalReviews.noteProgramStatus(token, status.state, status.kind);
+			if (prompt) {
+				this._raiseCodexPrompt(token);
+			}
+			return (prompt && !waiting && this._paneStatuses.get(token)?.status === 'permission') || clearedBackgroundWait;
 		}
 		if (status === undefined || ingressLease === undefined || (!antigravity && !paradisProgramStatusApplies(this._hookReportedTokens.has(token)))) {
 			return clearedBackgroundWait;
@@ -2707,7 +2738,13 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 	}
 
-	private _settlePaneTurnEnded(token: string, at: number, cause: ParadisAgentTurnEndCause): void {
+	private _settlePaneTurnEnded(token: string, at: number, cause: ParadisAgentTurnEndCause, endedAt: number = at): void {
+		// hook の来ない終わりでは、Codex の承認の台帳もここで終える（答える相手の居ない承認を、待つ上限の後に知らせない）
+		if (cause === 'cli-exit') {
+			paradisCodexApprovalReviews.forget(token);
+		} else if (cause === 'turn') {
+			paradisCodexApprovalReviews.noteTurnEnded(token, endedAt);
+		}
 		const ingressLease = this.captureIngressLease(token);
 		if (ingressLease === undefined || this._programStatusTokens.has(token)) {
 			return;
@@ -2734,8 +2771,15 @@ export class ParadisAgentBrowserService extends Disposable {
 
 	/**
 	 * @param includeQuestion 質問中も解く（CLI が終わったとき）。許可の拒否では質問中は触らない
+	 * @param endedAt 止まった時刻。Codex の承認の台帳は、それより後の要求を残す
 	 */
-	private _settlePaneAwaitingUser(token: string, includeQuestion: boolean = false): void {
+	private _settlePaneAwaitingUser(token: string, includeQuestion: boolean = false, endedAt: number = Date.now()): void {
+		this._clearPaneForAwaitingUser(token, includeQuestion);
+		// 状態を外した後に終える（先に終えると、いったん作業中へ戻す）
+		paradisCodexApprovalReviews.noteTurnEnded(token, endedAt);
+	}
+
+	private _clearPaneForAwaitingUser(token: string, includeQuestion: boolean): void {
 		const ingressLease = this.captureIngressLease(token);
 		if (ingressLease === undefined || this._programStatusTokens.has(token)) {
 			return;
@@ -2776,6 +2820,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		paradisOpenCodeBridge.unregister(token);
 		this._paneSessions.delete(token);
 		this._paneCursorAgents.delete(token);
+		paradisCodexApprovalReviews.forget(token);
 		this._codexFrontSessions.forget(token);
 		this._activityApprovalTokens.delete(token);
 		this._dismissedWaits.delete(token);
@@ -4953,7 +4998,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			getPaneAgentStatus: (paneToken: string): IParadisMcpPaneAgentStatus | undefined => {
 				const entry = this._paneStatuses.get(paneToken);
 				const unconfirmedRelease = this._unconfirmedReleaseOf(paneToken);
-				return entry ? { status: entry.status, changedAt: entry.changedAt, ...(unconfirmedRelease !== undefined ? { unconfirmedRelease } : {}) } : undefined;
+				return entry ? { status: entry.status, changedAt: entry.changedAt, ...(unconfirmedRelease !== undefined ? { unconfirmedRelease } : {}), ...(entry.status === 'permission' && paradisCodexApprovalReviews.isHeld(paneToken) ? { reviewing: true as const } : {}) } : undefined;
 			},
 			// 状態の項目は既読（acknowledgePaneStatus）や idle で消えるので、印は状態とは別に引けるようにする
 			getUnconfirmedRelease: (paneToken: string) => this._unconfirmedReleaseOf(paneToken),
@@ -6458,6 +6503,14 @@ export class ParadisAgentBrowserService extends Disposable {
 				// hook の届くペインとしては数える（控えの古い hook を後から流し直さない・OSC 7501 の状態を使わない）
 				this._agentHookTokens.add(token);
 				this._hookReportedTokens.add(token);
+				// 自動の審査を使わない会話の承認待ちは、待たずに知らせる（接続先の記録は手元に無い）
+				if (eventType === 'PermissionRequest' && transcriptPath !== undefined && sessionId !== undefined && remoteHostId === undefined) {
+					void paradisReadCodexApprovalsReviewer(transcriptPath).then(reviewer => {
+						if (reviewer === 'user') {
+							this._codexFrontSessions.noteUserReviewer(token, sessionId);
+						}
+					});
+				}
 				this._runNonThrowingDiagnostic(() => this.logService.trace(`[ParadisAgentBrowser] agent-hook (background Codex conversation): ${eventType}`));
 				res.writeHead(200, { 'Content-Type': 'application/json' });
 				res.end(JSON.stringify({ ok: true, background: true }));
@@ -6736,19 +6789,27 @@ export class ParadisAgentBrowserService extends Disposable {
 	}
 
 	/**
-	 * ペインの状態に、Codex の裏の会話の承認待ちを重ねたもの。表の会話の記録は書き換えない（裏の会話が承認されたら、
-	 * 表の会話の状態がそのまま見える）。表の会話が許可待ち・質問中なら、そちらを出す。
+	 * ウィンドウへ出す状態（印・通知・受信箱・一覧が読む）。記録（`_paneStatuses`）は書き換えない。
+	 * - Codex の自動の審査が決めるかもしれない許可待ちは、知らせてよくなるまで作業中として出す（paradisCodexApprovalReviews.ts）
+	 * - Codex の裏の会話の承認待ちを重ねる（裏の会話が承認されたら、表の会話の状態がそのまま見える）。表の会話が許可待ち・
+	 *   質問中なら、そちらを出す
 	 */
-	private _paneStatusesWithBackgroundWaits(): ReadonlyMap<string, IParadisPaneStatusEntry> {
-		const waits = this._codexFrontSessions.backgroundWaits();
-		if (waits.length === 0) {
-			return this._paneStatuses;
+	private _shownPaneStatuses(): ReadonlyMap<string, IParadisShownPaneStatusEntry> {
+		const merged = new Map<string, IParadisShownPaneStatusEntry>(this._paneStatuses);
+		for (const [token, entry] of this._paneStatuses) {
+			if (entry.status !== 'permission') {
+				continue;
+			}
+			if (paradisCodexApprovalReviews.isHeld(token)) {
+				merged.set(token, { status: 'working', changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), reviewing: true });
+			} else if (paradisCodexApprovalReviews.isConfirmed(token)) {
+				merged.set(token, { ...entry, confirmed: true });
+			}
 		}
-		const merged = new Map(this._paneStatuses);
-		for (const { token, since } of waits) {
+		for (const { token, since, overdue } of this._codexFrontSessions.backgroundWaits()) {
 			const entry = merged.get(token);
 			if (entry?.status !== 'permission' && entry?.status !== 'question') {
-				merged.set(token, { status: 'permission', changedAt: since, ...(entry?.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+				merged.set(token, { status: 'permission', changedAt: since, ...(entry?.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(overdue ? { confirmed: true } : {}) });
 			}
 		}
 		return merged;
@@ -6758,9 +6819,9 @@ export class ParadisAgentBrowserService extends Disposable {
 	async listPaneStatuses(connection: object): Promise<IParadisAgentPaneStatus[]> {
 		const eligibleTokens = this._currentEligibleTokens(connection);
 		this._sweepStalePaneStatuses(eligibleTokens);
-		return [...this._paneStatusesWithBackgroundWaits()]
+		return [...this._shownPaneStatuses()]
 			.filter(([token]) => eligibleTokens.has(token))
-			.map(([token, entry]) => ({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}), ...(entry.failed && entry.status === 'review' ? { failed: true as const } : {}) }));
+			.map(([token, entry]) => ({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}), ...(entry.failed && entry.status === 'review' ? { failed: true as const } : {}), ...(entry.reviewing ? { reviewing: true as const } : {}), ...(entry.confirmed ? { confirmed: true as const } : {}) }));
 	}
 
 	/** workbench の共有producer用: statusとhook実績を同じowner同期点で返す。 */
@@ -6778,9 +6839,9 @@ export class ParadisAgentBrowserService extends Disposable {
 	async listAgentStatusSnapshot(connection: object): Promise<IParadisAgentStatusSnapshot> {
 		const eligibleTokens = this._currentEligibleTokens(connection);
 		this._sweepStalePaneStatuses(eligibleTokens);
-		const paneStatuses = [...this._paneStatusesWithBackgroundWaits()]
+		const paneStatuses = [...this._shownPaneStatuses()]
 			.filter(([token]) => eligibleTokens.has(token))
-			.map(([token, entry]) => Object.freeze({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}), ...(entry.failed && entry.status === 'review' ? { failed: true as const } : {}) }));
+			.map(([token, entry]) => Object.freeze({ token, status: entry.status, changedAt: entry.changedAt, ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(entry.quiet && entry.status === 'review' ? { quiet: true as const } : {}), ...(entry.failed && entry.status === 'review' ? { failed: true as const } : {}), ...(entry.reviewing ? { reviewing: true as const } : {}), ...(entry.confirmed ? { confirmed: true as const } : {}) }));
 		const agentHookTokens = [...this._agentHookTokens].filter(token => eligibleTokens.has(token));
 		// hook実績のある全ペインぶんの Issue URL を同梱する。getParadisAgentPaneIssueUrls は
 		// アイドル化しても消えない (paneToken 終了時のみ) ため、ワークスペース一覧側で
@@ -6817,6 +6878,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				replayedPrompts.push(Object.freeze({ token, status: pending.status }));
 			}
 		}
+		const codexApprovalReviews = paradisCodexApprovalReviews.screenPanes().filter(pane => eligibleTokens.has(pane.token));
 		return Object.freeze({
 			paneStatuses: Object.freeze(paneStatuses),
 			agentHookTokens: Object.freeze(agentHookTokens),
@@ -6825,6 +6887,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			...(awaitingUserTokens.length > 0 ? { awaitingUserTokens: Object.freeze(awaitingUserTokens) } : {}),
 			...(failedTokens.length > 0 ? { failedTokens: Object.freeze(failedTokens) } : {}),
 			...(replayedPrompts.length > 0 ? { replayedPrompts: Object.freeze(replayedPrompts) } : {}),
+			...(codexApprovalReviews.length > 0 ? { codexApprovalReviews: Object.freeze(codexApprovalReviews) } : {}),
 			...(agentHookTokenIssueUrls.length > 0 ? { agentHookTokenIssueUrls: Object.freeze(agentHookTokenIssueUrls) } : {}),
 		});
 	}
@@ -6845,6 +6908,65 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		this._unconfirmedReleaseTokens.add(token);
 		this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+		return true;
+	}
+
+	/**
+	 * ウィンドウ側が、Codex の承認の審査の行方を画面で見た（agentChat/browser/paradisCodexReviewWatch.ts）。`since` は
+	 * ウィンドウが見ていた要求の時刻で、その後に別の承認の要求が届いていれば何もしない。
+	 */
+	async noteCodexApprovalScreen(connection: object, token: string, since: number, verdict: ParadisCodexApprovalScreenVerdict): Promise<boolean> {
+		if (!this._isEligibleToken(connection, token)) {
+			return false;
+		}
+		return verdict === 'prompt' ? paradisCodexApprovalReviews.notePromptOnScreen(token, since) : paradisCodexApprovalReviews.noteSettledOnScreen(token, since);
+	}
+
+	/** Codex の承認の待ちが動いた。知らせてよくなったのに許可待ちでなければ戻し、審査で決着したなら作業中へ戻す。 */
+	private _onCodexApprovalReviewChange({ token, kind, ownerUnverified }: IParadisCodexApprovalReviewChange): void {
+		if (kind === 'shown' || kind === 'prompt') {
+			// 本会話が終わった後（review）でも、サブエージェントの承認が残っていれば待っている
+			this._raiseCodexPrompt(token, true);
+			return;
+		}
+		const entry = this._paneStatuses.get(token);
+		// 確かめられた許可待ちは、送り主を確かめられない hook では解かない（hook の処理と同じ）
+		if (kind === 'lost' || entry?.status !== 'permission' || (ownerUnverified && entry.waitEntryUnverified !== true)) {
+			return;
+		}
+		// 決着した承認が会話の記録に残っている間に、作業中の hook や活動の更新が許可待ちへ書き戻さないようにする
+		const activity = getParadisAgentPaneActivity(token);
+		if (activity.pendingApproval) {
+			this._dismissedWaits.set(token, { approval: true, question: false, ...(activity.pendingApprovalKeys !== undefined ? { approvalKeys: activity.pendingApprovalKeys } : {}) });
+		}
+		if (kind === 'finished') {
+			return; // 状態は、いま配っている hook の処理が書く
+		}
+		this._activityApprovalTokens.delete(token);
+		// 画面だけで解いたので、確かめた hook が来るまで IDE 操作ツールの Enter を断る
+		this._unconfirmedReleaseTokens.add(token);
+		if (entry.raisedFrom === null) {
+			this._paneStatuses.delete(token);
+		} else {
+			this._paneStatuses.set(token, entry.raisedFrom !== undefined
+				? { ...entry.raisedFrom, changedAt: Date.now(), quiet: true } // 本会話の完了は、待つ前に知らせてある
+				: { status: 'working', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+		}
+	}
+
+	/**
+	 * Codex の承認の確認が画面に出ている、または待つ上限を過ぎた。並んだ別のツールの終わりや、画面の見誤りで作業中へ戻って
+	 * いたら、許可待ちに戻す（承認の hook は 1 回しか来ない）。待ちへ入れたのが hook ではないので、確かめられない hook でも
+	 * 解けるようにしておく。
+	 * @param approvalOpen 決着していない承認が台帳にある（作業中でなくても戻す）。
+	 */
+	private _raiseCodexPrompt(token: string, approvalOpen = false): boolean {
+		const entry = this._paneStatuses.get(token);
+		if (entry?.status === 'permission' || entry?.status === 'question' || (entry?.status !== 'working' && !approvalOpen)) {
+			return false;
+		}
+		this._dismissedWaits.delete(token);
+		this._paneStatuses.set(token, { status: 'permission', changedAt: Date.now(), ...(entry?.cwd !== undefined ? { cwd: entry.cwd } : {}), waitEntryUnverified: true, ...(entry?.status !== 'working' ? { raisedFrom: entry ?? null } : {}) });
 		return true;
 	}
 
@@ -6899,7 +7021,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			return false;
 		}
 		// 一覧に出している状態（Codex の裏の会話の承認待ちを重ねたもの）で決める
-		const shown = this._paneStatusesWithBackgroundWaits().get(token);
+		const shown = this._shownPaneStatuses().get(token);
 		if (shown?.status !== 'permission' && shown?.status !== 'question') {
 			return false;
 		}
@@ -8977,7 +9099,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				if (result !== undefined) {
 					// ファイルへ落ちたスクリーンショットは、呼び出し元が別の機械に居ると見えない。
 					// 取りに来るための口を添える（保存に失敗した場合も、どこへ書こうとしたかは示す）。
-					return name === 'take_screenshot' && offerScreenshotHandoff ? this._offerScreenshotHandoff(ingressLease.token, result, args) : result;
+					const taken = paradisTakeSavedFile(result);
+					return name === 'take_screenshot' && offerScreenshotHandoff ? await this._offerScreenshotHandoff(ingressLease, taken.result, taken.savedFile, args) : taken.result;
 				}
 			}
 			throw new JsonRpcMethodError(-32602, `Unknown tool: ${name}`);
@@ -9133,24 +9256,22 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 保存が成功したか失敗したかに関わらず、`filePath` が渡されている限り「実際にどのマシン/
 	 * プロセスで書き込みを試みたか」は必ず案内する（詳細は paradisAppendScreenshotFetchHint 参照）。
 	 */
-	private _offerScreenshotHandoff(token: string, result: unknown, toolArgs: unknown): unknown {
+	private async _offerScreenshotHandoff(ingressLease: IParadisAgentBrowserIngressLease, result: unknown, savedFile: string | undefined, toolArgs: unknown): Promise<unknown> {
 		const requestedFilePath = typeof (toolArgs as { filePath?: unknown } | undefined)?.filePath === 'string';
-		// パスの解析（応答本文から読めるかどうか）と、取り出し口を登録できるかどうか（ゲートウェイの
-		// ポートが確定しているか）は別の話。混同すると、保存には成功しているのにポート未確定な
-		// だけの状況で「パースできなかった」という誤った案内が出る。paths はポートの有無に関係なく
-		// 常に読み、targets（実際の取り出し口）だけをポート確定時に限って作る。
-		const paths = paradisScreenshotPathsFromToolResult(result);
+		// 登録するのは、道具が書き出したと知らせたファイル（savedFile）で、一時フォルダの中にあるものだけ。
+		// 保存できたかどうかと、取り出し口を登録できるかどうか（ゲートウェイのポートが確定しているか）は別の話で、
+		// 混同すると、保存には成功しているのに誤った案内が出る。取り出し口だけをポート確定時に限って作る。
+		const file = savedFile === undefined ? undefined : await paradisResolveHandoffFile(savedFile, this._devtoolsProxy.ensureTemporaryDirectory());
+		this._requireIngressLease(ingressLease);
 		const localPort = this._port;
-		const targets = localPort === undefined
-			? []
-			: paths.map(path => ({ id: this._screenshotHandoff.register(token, path), localPort }));
-		return paradisAppendScreenshotFetchHint(result, targets, requestedFilePath, paths.length > 0);
+		const targets = file === undefined || localPort === undefined ? [] : [{ id: this._screenshotHandoff.register(ingressLease.token, file), localPort }];
+		return paradisAppendScreenshotFetchHint(result, targets, requestedFilePath, file !== undefined ? 'offerable' : savedFile !== undefined ? 'elsewhere' : 'none');
 	}
 
 	/**
 	 * 保存済みスクリーンショットの取り出し (GET /paradis-mcp/screenshot/<id>)。
 	 *
-	 * 渡すのは私たちが登録したパスだけで、要求側はパスを指定できない。撮ったペインと同じ
+	 * 渡すのは私たちが登録したパス（道具が一時フォルダへ書き出したファイル）だけで、要求側はパスを指定できない。撮ったペインと同じ
 	 * トークンでなければ渡さない。
 	 */
 	private async _handleScreenshotFetch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -9172,7 +9293,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		try {
 			activeRequest = this._trackActiveRequest(req, res);
 			const path = this._screenshotHandoff.resolve(token, id);
-			const body = path === undefined ? undefined : await paradisReadScreenshotFile(path, activeRequest.controller.signal);
+			const body = path === undefined ? undefined : await paradisReadScreenshotFile(path, this._devtoolsProxy.ensureTemporaryDirectory(), activeRequest.controller.signal);
 			// クライアント切断時は読み込みが signal で止まって undefined になり得る。その場合
 			// レスポンスはもう書けないので、404 と混同せずに静かに諦める。
 			if (activeRequest.controller.signal.aborted) {
