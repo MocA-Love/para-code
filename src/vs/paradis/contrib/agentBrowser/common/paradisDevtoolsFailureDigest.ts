@@ -10,7 +10,8 @@
 // 1 件にまとめる（Sentry 2026-12-19 の上位 1: 道具の失敗の記録がエラーの月の枠の 5 割を使っていた）。
 //
 // 1 回の利用は、ペインが道具を呼び始めてから、そのペインの呼び出しが {@link PARADIS_DEVTOOLS_USE_IDLE_MS} 途切れるまで。
-// 途切れたとき、その間に失敗があればエラーを 1 件送る（道具の名前・失敗の種類・回数の上位を載せる）。
+// 途切れたとき、その間の失敗がしきい値（{@link paradisShouldReportDevtoolsUse}）を超えていればエラーを 1 件送る（道具の名前・
+// 失敗の種類・回数の上位を載せる）。超えない利用は数えるだけにする。
 // 失敗の回数は、別に枠の無い transaction（`para.agentBrowser.usage`）へ毎回数える。
 //
 // 送るのは決まった語（操作の名前・道具の名前・関所の理由）と回数・ミリ秒だけ。ペインの鍵は台帳の鍵にしか使わない。
@@ -56,6 +57,29 @@ const TOP_KINDS = 8;
 const TOP_TOOLS = 8;
 const TOP_REASONS = 4;
 
+/**
+ * 失敗のあった利用のうち、エラーとして送るもののしきい値。どちらかを満たせば送る。
+ *
+ * - 失敗が {@link PARADIS_DEVTOOLS_REPORT_MIN_FAILURES} 回以上: 2026-12 の抜き取り 20 件は 1 件あたり 1〜42 回（平均 12 回）。
+ *   通信や子プロセスが壊れた利用は失敗が続くので数十回になり、エージェントのふつうの押し間違い・時間切れは数回で収まる。
+ * - 失敗が {@link PARADIS_DEVTOOLS_REPORT_MIN_RATIO_FAILURES} 回以上で、呼び出しの
+ *   {@link PARADIS_DEVTOOLS_REPORT_MIN_RATIO} 以上が失敗: 短い利用でも、呼び出しの半分が失敗するならページか通信が壊れている。
+ *
+ * 失敗 1〜2 回だけの利用（抜き取り 20 件中 4 件が 1 回）はエラーにせず、{@link IParadisDevtoolsFailureDigestOptions.noteUse} で
+ * 数えるだけにする。失敗の回数そのものは、どの利用でも tally で数えている。
+ */
+export const PARADIS_DEVTOOLS_REPORT_MIN_FAILURES = 10;
+export const PARADIS_DEVTOOLS_REPORT_MIN_RATIO_FAILURES = 3;
+export const PARADIS_DEVTOOLS_REPORT_MIN_RATIO = 0.5;
+
+/** 失敗 `failures` 回・呼び出し `calls` 回の利用をエラーとして送るか。 */
+export function paradisShouldReportDevtoolsUse(failures: number, calls: number): boolean {
+	if (failures >= PARADIS_DEVTOOLS_REPORT_MIN_FAILURES) {
+		return true;
+	}
+	return failures >= PARADIS_DEVTOOLS_REPORT_MIN_RATIO_FAILURES && failures >= Math.max(calls, failures) * PARADIS_DEVTOOLS_REPORT_MIN_RATIO;
+}
+
 /** 送り先。`extra` は `safe_` の欄だけ。 */
 export type ParadisDevtoolsFailureSummarySender = (extra: Record<`safe_${string}`, string | number>) => void;
 
@@ -67,6 +91,8 @@ export interface IParadisDevtoolsFailureDigestOptions {
 	 * （`tool_error_protocol_error`）、`tool` は子プロセスの道具の名前。
 	 */
 	readonly tally?: (kind: string, tool: string) => void;
+	/** 失敗のあった利用が終わるたびに呼ぶ。`reported` はしきい値を超えてエラーとして送ったか。 */
+	readonly noteUse?: (reported: boolean) => void;
 	readonly clock?: IParadisDevtoolsFailureDigestClock;
 	readonly idleMs?: number;
 	readonly maxUseMs?: number;
@@ -219,6 +245,15 @@ export class ParadisDevtoolsFailureDigest implements IDisposable {
 			use.timer = undefined;
 		}
 		if (use.failures === 0 || this.disposed) {
+			return;
+		}
+		const reported = paradisShouldReportDevtoolsUse(use.failures, use.calls);
+		try {
+			this.options.noteUse?.(reported);
+		} catch {
+			// 集計の失敗で、まとめを止めない
+		}
+		if (!reported) {
 			return;
 		}
 		const extra: Record<`safe_${string}`, string | number> = {

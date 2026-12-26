@@ -28,6 +28,41 @@ interface IParadisProcessGoneDiagnostic {
 }
 
 const CLEAN_EXIT_REASON = 'clean-exit';
+const KILLED_REASON = 'killed';
+
+/**
+ * How long a `killed` exit waits before it is reported. Quitting kills every child process and
+ * renderer, and when the whole process group gets SIGTERM the children can die before the main
+ * process hears `before-quit`. A `killed` exit followed by a quit within this time was part of the
+ * shutdown, not a fault (2026-12: one build quit by SIGTERM 0 to 2 minutes after each start sent one
+ * `killed` per child, 7 kinds per start, 2,814 events in 3 days).
+ */
+export const PARADIS_KILLED_REPORT_DELAY_MS = 2_000;
+
+/**
+ * Which surface a renderer drew: a Para Code window, a page of the built-in browser, an Electron
+ * `<webview>`, or something else. Only Electron's fixed type word is read, never the URL or title.
+ */
+export type ParadisRendererSurface = 'window' | 'browser-page' | 'webview' | 'other' | 'unknown';
+
+/** Reads {@link ParadisRendererSurface} from a WebContents without importing Electron. */
+export function paradisRendererSurface(webContents: unknown): ParadisRendererSurface {
+	try {
+		const getType = (webContents as { getType?: unknown } | undefined)?.getType;
+		if (typeof getType !== 'function') {
+			return 'unknown';
+		}
+		switch (getType.call(webContents)) {
+			case 'window': return 'window';
+			// Built-in browser pages are WebContentsView, whose WebContents reports `browserView`.
+			case 'browserView': return 'browser-page';
+			case 'webview': return 'webview';
+			default: return 'other';
+		}
+	} catch {
+		return 'unknown';
+	}
+}
 
 /**
  * Normalizes a process label for use inside a Sentry fingerprint (`paradisSentryFingerprint`).
@@ -54,6 +89,13 @@ function paradisNormalizeProcessLabel(label: string): string {
 export interface IParadisProcessGoneEventSource {
 	on(event: 'child-process-gone', listener: (event: object, details: IParadisChildProcessGoneDetails) => void): void;
 	on(event: 'render-process-gone', listener: (event: object, webContents: object, details: IParadisRenderProcessGoneDetails) => void): void;
+	on(event: 'before-quit', listener: () => void): void;
+	on(event: 'will-quit', listener: () => void): void;
+}
+
+/** Timer seam for {@link registerParadisProcessGoneDiagnosticListeners} (unit tests). */
+export interface IParadisProcessGoneTimer {
+	setTimeout(callback: () => void, ms: number): unknown;
 }
 
 /** Reporter boundary consumed by process-gone diagnostics. */
@@ -91,19 +133,22 @@ export function createParadisChildProcessGoneDiagnostic(details: IParadisChildPr
 /**
  * Creates a privacy-safe diagnostic payload for an unexpectedly exited renderer process.
  */
-export function createParadisRenderProcessGoneDiagnostic(details: IParadisRenderProcessGoneDetails, durationMs: number): IParadisProcessGoneDiagnostic | undefined {
+export function createParadisRenderProcessGoneDiagnostic(details: IParadisRenderProcessGoneDetails, durationMs: number, surface: ParadisRendererSurface = 'unknown'): IParadisProcessGoneDiagnostic | undefined {
 	if (details.reason === CLEAN_EXIT_REASON) {
 		return undefined;
 	}
 
+	// The surface is part of the operation, so a crashed page of the built-in browser (often a large local
+	// development page running out of memory) is its own issue instead of mixing with a crashed window.
 	return {
-		operation: `render-process-gone-${details.reason}`,
+		operation: `render-process-gone-${details.reason}-${surface}`,
 		error: new Error(`Renderer process gone (${details.reason})`),
 		safeExtra: {
 			process_type: 'renderer',
 			failure_code: details.reason,
 			exit_code: details.exitCode,
 			duration_ms: durationMs,
+			safe_surface: surface,
 		},
 	};
 }
@@ -111,18 +156,37 @@ export function createParadisRenderProcessGoneDiagnostic(details: IParadisRender
 /**
  * Registers process-gone handlers without coupling the diagnostic behavior to Electron.
  */
-export function registerParadisProcessGoneDiagnosticListeners(eventSource: IParadisProcessGoneEventSource, reporter: ParadisProcessGoneReporter, durationMs: () => number): void {
-	eventSource.on('child-process-gone', (_event, details) => {
-		const diagnostic = createParadisChildProcessGoneDiagnostic(details, durationMs());
-		if (diagnostic !== undefined) {
-			reporter('owned', 'process-lifecycle', diagnostic.operation, diagnostic.error, diagnostic.safeExtra);
+export function registerParadisProcessGoneDiagnosticListeners(eventSource: IParadisProcessGoneEventSource, reporter: ParadisProcessGoneReporter, durationMs: () => number, timer: IParadisProcessGoneTimer = globalThis): void {
+	// Electron turns SIGTERM into a normal quit, so `before-quit` also covers a quit by signal.
+	let quitting = false;
+	const markQuitting = () => { quitting = true; };
+	eventSource.on('before-quit', markQuitting);
+	eventSource.on('will-quit', markQuitting);
+
+	const report = (reason: string, diagnostic: IParadisProcessGoneDiagnostic | undefined) => {
+		if (diagnostic === undefined) {
+			return;
 		}
+		if (reason !== KILLED_REASON) {
+			reporter('owned', 'process-lifecycle', diagnostic.operation, diagnostic.error, diagnostic.safeExtra);
+			return;
+		}
+		if (quitting) {
+			return;
+		}
+		// A `killed` exit is held back briefly and dropped when the app starts to quit in the meantime.
+		timer.setTimeout(() => {
+			if (!quitting) {
+				reporter('owned', 'process-lifecycle', diagnostic.operation, diagnostic.error, diagnostic.safeExtra);
+			}
+		}, PARADIS_KILLED_REPORT_DELAY_MS);
+	};
+
+	eventSource.on('child-process-gone', (_event, details) => {
+		report(details.reason, createParadisChildProcessGoneDiagnostic(details, durationMs()));
 	});
 
-	eventSource.on('render-process-gone', (_event, _webContents, details) => {
-		const diagnostic = createParadisRenderProcessGoneDiagnostic(details, durationMs());
-		if (diagnostic !== undefined) {
-			reporter('owned', 'process-lifecycle', diagnostic.operation, diagnostic.error, diagnostic.safeExtra);
-		}
+	eventSource.on('render-process-gone', (_event, webContents, details) => {
+		report(details.reason, createParadisRenderProcessGoneDiagnostic(details, durationMs(), paradisRendererSurface(webContents)));
 	});
 }

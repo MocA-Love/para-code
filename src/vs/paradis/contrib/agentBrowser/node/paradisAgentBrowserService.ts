@@ -1132,6 +1132,7 @@ export class ParadisAgentBrowserService extends Disposable {
 	private readonly _devtoolsFailures = new ParadisDevtoolsFailureDigest({
 		send: extra => reportParadisDiagnosticError('owned', 'agent-browser', 'devtools-failure-summary', new Error('chrome-devtools-mcp tools failed during one use of a pane'), extra, 'warning'),
 		tally: (kind, tool) => this._browserUsage.noteDevtoolsFailure(kind, tool),
+		noteUse: reported => this._browserUsage.noteDevtoolsUse(reported),
 	});
 	/** run_recipe の手順を、この起動の中でどのペインが保存したか（キーは「スペース\nオリジン\n名前」。Sentry の集計用）。 */
 	private readonly _recipeSavers = new Map<string, string>();
@@ -1270,6 +1271,7 @@ export class ParadisAgentBrowserService extends Disposable {
 			// 1 回の利用はペインごと（同じペインのタブをまとめる）
 			toolFailureSink: (token, failure) => this._devtoolsFailures.noteFailure(paradisPaneTokenOfScopeKey(token), failure),
 			onToolCall: token => this._devtoolsFailures.noteCall(paradisPaneTokenOfScopeKey(token)),
+			onChildRecycled: recycle => this._browserUsage.noteDevtoolsRecycle(recycle.reason, recycle.urgent, recycle.rssMib),
 		}));
 		this._agentNetworkFilter = configurationService ? this._register(new AgentNetworkFilterService(configurationService)) : undefined;
 		this._pageOps = new ParadisBrowserPageOps({
