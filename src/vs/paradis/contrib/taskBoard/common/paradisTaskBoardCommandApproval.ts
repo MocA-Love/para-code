@@ -13,7 +13,7 @@ import { raceTimeout, Sequencer } from '../../../../base/common/async.js';
 import { URI } from '../../../../base/common/uri.js';
 import { isRecord } from '../../../common/paradisGuards.js';
 import { ParadisTaskBoardResult, paradisTaskBoardFail, paradisTaskBoardIsAbsolutePath } from './paradisTaskBoardBridge.js';
-import { PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE, paradisTaskBoardHasHiddenCharacters } from './paradisTaskBoardDisplayText.js';
+import { PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE, PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE, paradisTaskBoardHasHiddenCharacters, paradisTaskBoardIsCommandTooLong } from './paradisTaskBoardDisplayText.js';
 import { IParadisTaskBoardRelayCommandStep, paradisParseTaskBoardCommandStep } from './paradisTaskBoardRelay.js';
 import type { IParadisTaskBoardRelayCommandConfirmation, IParadisTaskBoardRelaySessionsHost } from './paradisTaskBoardRelaySessions.js';
 
@@ -74,6 +74,9 @@ export function paradisParseTaskBoardCommandApproval(body: unknown): ParadisTask
 	}
 	if (paradisTaskBoardHasHiddenCharacters(command)) {
 		return paradisTaskBoardFail('rejected', PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE);
+	}
+	if (paradisTaskBoardIsCommandTooLong(command)) {
+		return paradisTaskBoardFail('rejected', PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE);
 	}
 	const parsedStep = paradisParseTaskBoardCommandStep(step);
 	return parsedStep ? { ok: true, value: { requestId, repoPath, place, command, step: parsedStep } } : paradisTaskBoardFail('invalid', 'step is invalid.');

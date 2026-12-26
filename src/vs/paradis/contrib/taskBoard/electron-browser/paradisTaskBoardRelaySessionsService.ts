@@ -29,7 +29,7 @@ import { IRemoteAgentService } from '../../../../workbench/services/remote/commo
 import { IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisListSpaces } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { PARADIS_TASK_BOARD_BRIDGE_CHANNEL } from '../common/paradisTaskBoardBridge.js';
 import { ParadisTaskBoardCommandApprovals } from '../common/paradisTaskBoardCommandApproval.js';
-import { paradisTaskBoardCommandPreview } from '../common/paradisTaskBoardDisplayText.js';
+import { paradisTaskBoardCommandPreview, paradisTaskBoardPreviousCommandPreview } from '../common/paradisTaskBoardDisplayText.js';
 import { PARADIS_TASK_BOARD_REMOTE_CHANNEL } from '../common/paradisTaskBoardRemote.js';
 import { IParadisTaskBoardRelayApproval, IParadisTaskBoardRelayCommandConfirmation, IParadisTaskBoardRelayLaunchToolsConfirmation, IParadisTaskBoardRelayPushConfirmation, IParadisTaskBoardRelayRecord, IParadisTaskBoardRelaySessionsHost, PARADIS_TASK_BOARD_RELAY_CONFIRM_TIMEOUT_MS, ParadisTaskBoardRelaySessions } from '../common/paradisTaskBoardRelaySessions.js';
 
@@ -85,9 +85,15 @@ async function confirmCommand(dialogService: IDialogService, notificationService
 		// allow-any-unicode-next-line
 		.appendMarkdown(localize('paradis.taskBoard.relay.confirmCommandHeading', "**実行するコマンド**")).appendCodeblock('text', preview.numbered);
 	if (request.previous !== undefined) {
-		const previous = paradisTaskBoardCommandPreview(request.previous, '');
+		const previous = paradisTaskBoardPreviousCommandPreview(preview, request.previous);
 		// allow-any-unicode-next-line
-		markdown.appendMarkdown(localize('paradis.taskBoard.relay.confirmPreviousHeading', "**前に承認した本文**（{0} 行）", previous.lines)).appendCodeblock('text', previous.numbered);
+		markdown.appendMarkdown(localize('paradis.taskBoard.relay.confirmPreviousHeading', "**前に承認した本文**（{0} 行）", previous.lines));
+		if (previous.numbered !== undefined) {
+			markdown.appendCodeblock('text', previous.numbered);
+		} else {
+			// allow-any-unicode-next-line
+			markdown.appendMarkdown('\n\n' + localize('paradis.taskBoard.relay.confirmPreviousOmitted', "長いので省きました。上の「実行するコマンド」は全文です。"));
+		}
 	}
 	// allow-any-unicode-next-line
 	const message = request.previous !== undefined ? localize('paradis.taskBoard.relay.confirmChanged', "タスクボードの工程のコマンドが変わりました。実行しますか？")

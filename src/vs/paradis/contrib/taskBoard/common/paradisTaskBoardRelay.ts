@@ -17,7 +17,7 @@
  */
 
 import { ParadisTaskBoardRelayEvent } from './paradisTaskBoardBridge.js';
-import { PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE, paradisTaskBoardHasHiddenCharacters } from './paradisTaskBoardDisplayText.js';
+import { PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE, PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE, paradisTaskBoardHasHiddenCharacters, paradisTaskBoardIsCommandTooLong } from './paradisTaskBoardDisplayText.js';
 import { paradisTaskBoardRemoteCommandError, paradisTaskBoardRemoteIsReadablePath, paradisTaskBoardRemoteRelativePathError } from './paradisTaskBoardRemote.js';
 
 /** ボードが接続口へ送る、起動ごとの鍵のヘッダー。 */
@@ -311,6 +311,9 @@ export function paradisParseTaskBoardRelayRequest(body: unknown): ParadisTaskBoa
 			const step = paradisParseTaskBoardCommandStep(record.step);
 			if (typeof record.command === 'string' && paradisTaskBoardHasHiddenCharacters(record.command)) {
 				return { ok: false, code: 'rejected', message: PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE };
+			}
+			if (typeof record.command === 'string' && paradisTaskBoardIsCommandTooLong(record.command)) {
+				return { ok: false, code: 'rejected', message: PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE };
 			}
 			if (at === undefined || typeof record.runId !== 'string' || !RUN_ID.test(record.runId) || typeof record.command !== 'string' || paradisTaskBoardRemoteCommandError(record.command) !== undefined || !step) {
 				return { ok: false, code: 'invalid', message: 'place, runId, command and step are required.' };

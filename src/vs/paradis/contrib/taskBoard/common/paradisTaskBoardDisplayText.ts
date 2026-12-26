@@ -38,6 +38,26 @@ function hasInvisibleJoiner(text: string): boolean {
 /** ボードと窓が返す、断った理由。 */
 export const PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE = 'The command contains characters that cannot be displayed, so it is not run.';
 
+/** 工程のコマンドの本文の上限（文字）。 */
+export const PARADIS_TASK_BOARD_MAX_COMMAND_CHARS = 16 * 1024;
+
+/**
+ * 行番号を付けた本文の上限（文字）。ダイアログの Markdown は 100,000 文字で切れるので、全文を必ず見せられる長さに収める。
+ * 行番号の分だけ長くなるので、改行の多い本文は {@link PARADIS_TASK_BOARD_MAX_COMMAND_CHARS} より短くても超える。
+ */
+const MAX_NUMBERED_CHARS = 50_000;
+
+/** 行番号を付けた 2 つの本文（実行するものと前に承認したもの）の合計の上限。見出しなどの分を空けてある。 */
+const MAX_COMBINED_NUMBERED_CHARS = 95_000;
+
+/** 工程のコマンドが長すぎて、確認のダイアログで全部を見せられないか（窓・REH・ボードの 3 か所で断る）。 */
+export function paradisTaskBoardIsCommandTooLong(command: string): boolean {
+	return command.length > PARADIS_TASK_BOARD_MAX_COMMAND_CHARS || paradisTaskBoardCommandPreview(command, '').numbered.length > MAX_NUMBERED_CHARS;
+}
+
+/** ボードと窓が返す、断った理由。 */
+export const PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE = 'The command is too long to be shown in full, so it is not run.';
+
 /** 確認のダイアログに出す本文の要約と、行番号を付けた全文（空行を挟んで後ろに隠した行も、番号で見える）。 */
 export interface IParadisTaskBoardCommandPreview {
 	readonly lines: number;
@@ -58,4 +78,13 @@ export function paradisTaskBoardCommandPreview(command: string, hash: string): I
 		long: lines.length > 20 || command.length > 2000,
 		numbered: lines.map((line, index) => `${String(index + 1).padStart(width, ' ')} | ${line}`).join('\n'),
 	};
+}
+
+/**
+ * 前に承認した本文を、実行する本文（`current`）と並べて見せるときの要約。合わせると長すぎて切れるときは、
+ * 実行する本文を必ず全部見せるために `numbered` を空（undefined）にする。
+ */
+export function paradisTaskBoardPreviousCommandPreview(current: IParadisTaskBoardCommandPreview, previous: string): { readonly lines: number; readonly numbered: string | undefined } {
+	const preview = paradisTaskBoardCommandPreview(previous, '');
+	return { lines: preview.lines, numbered: current.numbered.length + preview.numbered.length <= MAX_COMBINED_NUMBERED_CHARS ? preview.numbered : undefined };
 }

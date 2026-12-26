@@ -637,9 +637,9 @@ describe('CommandRunner: approval', () => {
 		});
 	});
 
-	test('a command that is not approved, in an untrusted folder, or with hidden characters fails with the reason', async () => {
+	test('a command that is not approved, in an untrusted folder, with hidden characters or too long to show in full fails with the reason', async () => {
 		const results = [];
-		for (const [approvals, command] of [[['not-approved']], [['not-trusted']], [['approved'], 'echo x > ran #\u202e']] as [string[], string?][]) {
+		for (const [approvals, command] of [[['not-approved']], [['not-trusted']], [['approved'], 'echo x > ran #\u202e'], [['approved'], `echo x > ran${'\n'.repeat(9000)}:`]] as [string[], string?][]) {
 			const { task, ran } = await startCommand(approvals, command);
 			await until(() => task().status === 'failed');
 			results.push([task().error?.slice(0, 20), ran()]);
@@ -648,6 +648,7 @@ describe('CommandRunner: approval', () => {
 			['Para Code のウィンドウで「実行', false],
 			['リポジトリのフォルダが信頼されていないの', false],
 			['コマンドに表示できない文字（タブなどの制', false],
+			['コマンドが長すぎて全部を見せられないので', false],
 		]);
 	});
 

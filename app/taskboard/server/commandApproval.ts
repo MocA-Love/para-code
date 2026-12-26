@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { ITaskBoardFlow, ITaskBoardStep } from '@engine/paradisTaskBoard.js';
-import { paradisTaskBoardHasHiddenCharacters } from '@engine/paradisTaskBoardDisplayText.js';
+import { paradisTaskBoardHasHiddenCharacters, paradisTaskBoardIsCommandTooLong } from '@engine/paradisTaskBoardDisplayText.js';
 import { ParaCodeBridgeError, type ParaCodeBridgeClient } from './paraCode.js';
 
 /*
@@ -34,6 +34,9 @@ export function commandApproval(client: Pick<ParaCodeBridgeClient, 'request'>, r
 	return async ({ command, place, flow, step, alive, waiting }) => {
 		if (paradisTaskBoardHasHiddenCharacters(command)) {
 			return 'コマンドに表示できない文字（タブなどの制御文字を含む）があるため実行しません。フローの定義を確かめてください';
+		}
+		if (paradisTaskBoardIsCommandTooLong(command)) {
+			return 'コマンドが長すぎて全部を見せられないので実行しません。リポジトリのスクリプトに分けてください';
 		}
 		const body = {
 			requestId: randomBytes(18).toString('base64url'), repoPath, place, command,

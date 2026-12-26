@@ -96,4 +96,9 @@ suite('ParadisTaskBoardCommandApprovals', () => {
 		const { ask, events } = create();
 		assert.deepStrictEqual([await ask('npm test #\u202Ex'), await ask(' '), await ask('npm test', { repoPath: 'relative' }), await ask('npm test', { requestId: '!' }), events], ['rejected', 'invalid', 'invalid', 'invalid', []]);
 	});
+
+	test('a command too long to be shown in full is refused without asking, also when only its line breaks make it long', async () => {
+		const { ask, events } = create();
+		assert.deepStrictEqual([await ask('x'.repeat(16 * 1024 + 1)), await ask(`a${'\n'.repeat(9000)}b`), events], ['rejected', 'rejected', []]);
+	});
 });
