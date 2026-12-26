@@ -34,7 +34,7 @@ import { ITerminalService } from '../../../../workbench/contrib/terminal/browser
 import { GroupOrientation, GroupsOrder, IEditorGroup, IEditorGroupsService, IEditorPart } from '../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../workbench/services/editor/common/editorService.js';
 import { IWorkbenchEnvironmentService } from '../../../../workbench/services/environment/common/environmentService.js';
-import { paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
+import { paradisResolveExternalPathOrFile } from '../../../common/paradisPathUri.js';
 import { paradisProcessReadyTimeoutFor, paradisWaitForProcessReady } from '../../../common/paradisProcessReady.js';
 import { reportParadisDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisPresetTitleConfig } from '../../terminalPresets/browser/paradisPresetService.js';
@@ -442,9 +442,18 @@ export class ParadisLayoutPresetService extends Disposable implements IParadisLa
 			return folder;
 		}
 		if (isAbsolute(cwd)) {
-			return (folder && paradisResolveExternalPath(folder, cwd)) ?? URI.file(cwd);
+			return this._resolveAbsolute(cwd, folder);
 		}
 		return folder ? joinPath(folder, cwd) : undefined;
+	}
+
+	/** 接続先のフォルダを基準に解決できないパスは、別の場所で開かずにこの枠を失敗にする（呼び出し元がまとめて知らせる）。 */
+	private _resolveAbsolute(path: string, folder: URI | undefined): URI {
+		const resolved = paradisResolveExternalPathOrFile(folder, path);
+		if (!resolved) {
+			throw new Error(`The path is not on the remote of the space folder: ${path}`);
+		}
+		return resolved;
 	}
 
 	/** ファイル枠のパスを解決する。可搬性のため保存はワークスペースフォルダ相対を推奨している。 */
@@ -454,7 +463,7 @@ export class ParadisLayoutPresetService extends Disposable implements IParadisLa
 			return undefined;
 		}
 		if (isAbsolute(path)) {
-			return (folder && paradisResolveExternalPath(folder, path)) ?? URI.file(path);
+			return this._resolveAbsolute(path, folder);
 		}
 		return folder ? joinPath(folder, path) : undefined;
 	}

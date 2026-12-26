@@ -88,6 +88,45 @@ suite('ParadisWorktreeService scan', () => {
 		);
 	});
 
+	test('lists the worktrees of a repository on an SSH host only on that host', async () => {
+		const disposables = store.add(new DisposableStore());
+		const fileService = disposables.add(new FileService(new NullLogService()));
+		disposables.add(fileService.registerProvider('file', disposables.add(new InMemoryFileSystemProvider())));
+		disposables.add(fileService.registerProvider('vscode-remote', disposables.add(new InMemoryFileSystemProvider())));
+		const repository: IParadisWorkspaceRepository = { id: 'repo', name: 'repo', uri: URI.parse('vscode-remote://ssh-remote%2Bhost/repos/repo') };
+		await fileService.writeFile(joinPath(repository.uri, '.git', 'HEAD'), VSBuffer.fromString('ref: refs/heads/main\n'));
+		for (const [name, prefix] of [['a', '/'], ['b', '//'], ['only-local', '//']]) {
+			await fileService.writeFile(joinPath(repository.uri, '.git', 'worktrees', name, 'gitdir'), VSBuffer.fromString(`${prefix}worktrees/${name}/.git\n`));
+			await fileService.writeFile(joinPath(repository.uri, '.git', 'worktrees', name, 'HEAD'), VSBuffer.fromString(`ref: refs/heads/${name}\n`));
+			if (name !== 'only-local') {
+				await fileService.writeFile(repository.uri.with({ path: `/worktrees/${name}/.git` }), VSBuffer.fromString(''));
+			}
+			// 手元にも同じ書き方で届くフォルダを置く
+			await fileService.writeFile(URI.from({ scheme: 'file', authority: 'worktrees', path: `/${name}/.git` }), VSBuffer.fromString(''));
+		}
+		const service = disposables.add(new ParadisWorktreeService(
+			fileService,
+			upcastPartial<IParadisWorkspaceSwitchService>({
+				repositories: [repository],
+				pendingCommittedRetirementStateKeys: [],
+				activeStateKey: undefined,
+				onDidChangeRepositories: Event.None,
+				onDidSwitchScope: Event.None,
+			}),
+			disposables.add(new InMemoryStorageService()),
+			new TestConfigurationService(),
+			new NullLogService(),
+			NO_NOTES,
+			NO_FOCUS,
+		));
+		await service.initializationBarrier;
+
+		assert.deepStrictEqual(service.getDetectedWorktrees('repo').map(worktree => worktree.uri.toString()), [
+			'vscode-remote://ssh-remote%2Bhost/worktrees/a',
+			'vscode-remote://ssh-remote%2Bhost/worktrees/b',
+		]);
+	});
+
 	// Q691: 作成元の Issue は既知の 1 件に残り、名前を変えても消えない。台帳を手で書き換えた値は確かめ直す
 	test('keeps the origin issue of a known worktree across a rename and drops an origin that is not a github.com URL', async () => {
 		const disposables = store.add(new DisposableStore());
