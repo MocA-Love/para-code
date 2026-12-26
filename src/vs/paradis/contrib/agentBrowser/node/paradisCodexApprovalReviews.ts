@@ -403,7 +403,7 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 	/**
 	 * 終わったツールの承認を外す。PermissionRequest に tool_use_id が無いので、呼んだ会話・ツールの名前・入力で突き合わせる。
 	 * 1 つの呼び出しが承認を 2 回求めることがある（実行と通信）ので、同じ内容の呼び出しがほかに動いていなければ全部外す。
-	 * ほかにも動いていれば、どちらの承認か分からないので古い 1 件だけを外す。
+	 * ほかにも動いていれば、どちらの承認か分からないので、動いている数だけ新しい方から残す。
 	 */
 	private settleTool(event: IParadisAgentHookEvent): void {
 		const { token } = event;
@@ -415,8 +415,8 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		if (pane === undefined || matching.length === 0) {
 			return;
 		}
-		const single = known && ![...calls!.values()].some(other => equals(other, call));
-		this.settleTickets(pane, single ? matching : matching.slice(0, 1));
+		const running = [...calls?.values() ?? []].filter(other => equals(other, call)).length;
+		this.settleTickets(pane, matching.slice(0, Math.max(0, (known ? matching.length : 1) - running)));
 		if (pane.tickets.length === 0) {
 			this.finishWith(event, 'finished');
 		}

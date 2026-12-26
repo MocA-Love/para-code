@@ -198,8 +198,17 @@ suite('ParadisCodexApprovalReviews', () => {
 		hook('PreToolUse', call('call_3'));
 		const parallel = once();
 		hook('PostToolUse', call('call_2'));
-		assert.deepStrictEqual({ input, agent, twice: states(...twice), parallel: states(...parallel) }, {
-			input: ['held', 'settled'], agent: ['held', 'settled'], twice: ['settled', 'settled'], parallel: ['settled', 'held'],
+		const afterFirst = states(...parallel);
+		hook('Stop');
+		// 並んだ同じ内容の呼び出しのうち、承認の要らない方が先に終わった
+		hook('PreToolUse', call('call_4'));
+		hook('PreToolUse', call('call_5'));
+		const one = hook('PermissionRequest', asked('curl'));
+		hook('PostToolUse', call('call_4'));
+		const twin = states(one);
+		hook('PostToolUse', call('call_5'));
+		assert.deepStrictEqual({ input, agent, twice: states(...twice), parallel: afterFirst, twin: [...twin, ...states(one)] }, {
+			input: ['held', 'settled'], agent: ['held', 'settled'], twice: ['settled', 'settled'], parallel: ['settled', 'held'], twin: ['held', 'settled'],
 		});
 	});
 
