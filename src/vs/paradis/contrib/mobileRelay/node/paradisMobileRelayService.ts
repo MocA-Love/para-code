@@ -94,7 +94,7 @@ import { ParadisBackgroundSessionWatch, ParadisRecentTrustedNotifies } from '../
 import { ParadisPushOutbox } from '../common/paradisPushOutbox.js';
 import { paradisWriteFileAtomic } from '../../../node/paradisWriteFileAtomic.js';
 import { paradisClassifyRevokeResponse, paradisEnqueueRevoke, paradisRevokeRetried, paradisSanitizeRevokeOutbox, type IParadisRelayRevokeEntry } from '../common/paradisRelayRevokeOutbox.js';
-import { ParadisPairingOfferSlot } from '../common/paradisMobilePairingOffer.js';
+import { ParadisPairingAttempt } from '../common/paradisMobilePairingOffer.js';
 import { paradisAgentLabel, paradisNotifyTitle } from '../common/paradisNotifyPresentation.js';
 import { IParadisAgentPaneInsight, IParadisAgentPaneInsightSource } from '../../agentInsights/common/paradisAgentInsights.js';
 import { IParadisAgentChatCommand, IParadisAgentChatCursor, IParadisAgentChatImageData, IParadisAgentChatSource, IParadisAgentChatView, ParadisOpenCodeDesktopActionResult } from '../../agentChat/common/paradisAgentChat.js';
@@ -1010,13 +1010,9 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	private readonly pendingTerminalHints = new Map<string, { readonly elapsedSeconds?: number; readonly tokenCount?: number }>();
 
 	// ペアリング中の状態
-	private pairing: {
-		pairId: string;
-		pairingToken: Uint8Array;
-		// SAS を出す要求は最初の1件だけ。その要求の鍵・名前・SAS を要求ごとに持ち、後から来た
-		// pairing-msg では書き換えない（C-2: SASすり替え防止。SAS の計算を待つ間に来た要求も含む）。
-		offers: ParadisPairingOfferSlot;
-	} | undefined;
+	// SAS を出す要求は最初の1件だけ。その要求の鍵・名前・SAS を要求ごとに持ち、後から来た
+	// pairing-msg では書き換えない（C-2: SASすり替え防止。SAS の計算を待つ間に来た要求も含む）。
+	private pairing: ParadisPairingAttempt | undefined;
 
 	private readonly statePath: string;
 	/** リレーが受理するまでのプッシュの依頼（設計 2.6）。 */
@@ -2766,7 +2762,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		}
 		const body = await res.json() as { pairId: string; pairingToken: string; expiresAt: number };
 		const pairingToken = fromBase64Url(body.pairingToken);
-		this.pairing = { pairId: body.pairId, pairingToken, offers: new ParadisPairingOfferSlot() };
+		this.pairing = new ParadisPairingAttempt(body.pairId, pairingToken, Date.now());
 
 		const pairingUri = encodePairingUri({
 			version: 1,
@@ -2781,10 +2777,11 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		return { deviceId: this.state.device.deviceId, pairingUri, expiresAt: body.expiresAt, pairId: body.pairId };
 	}
 
-	async approvePairing(): Promise<void> {
+	async approvePairing(pairId: string): Promise<void> {
 		const pairing = this.pairing;
 		const shown = pairing?.offers.shown;
-		if (!pairing || !shown) {
+		// 番号を見せたペアリングだけを承認する（ダイアログを出している間にやり直した別のペアリングは承認しない）
+		if (!pairing || !shown || pairing.pairId !== pairId) {
 			throw new Error('no pairing awaiting approval');
 		}
 		// 確認の番号(SAS)を出した要求の鍵の指紋を添える。リレーはその鍵を名乗ったソケットにだけ資格情報を渡す
@@ -2793,8 +2790,18 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 		if (this.pairing !== pairing) {
 			throw new Error('no pairing awaiting approval');
 		}
-		this.sendControl({ type: 'pairing-approve', pairId: pairing.pairId, name: shown.name ?? PAIRING_DEFAULT_DEVICE_NAME, keyFingerprint });
-		// 実際の mobiles への追加は relay からの 'paired'(mobileId) 受信時に行う。
+		if (pairing.approved !== undefined) {
+			return;
+		}
+		if (pairing.isExpired(Date.now())) {
+			this.pairing = undefined;
+			throw new Error('the pairing has expired');
+		}
+		if (!this.trySendControl({ type: 'pairing-approve', pairId: pairing.pairId, name: shown.name ?? PAIRING_DEFAULT_DEVICE_NAME, keyFingerprint })) {
+			throw new Error('not connected to the relay');
+		}
+		pairing.approve(shown);
+		// 実際の mobiles への追加は relay からの 'paired'(mobileId) 受信時に行う（onPaired。承認した記録があるときだけ）。
 	}
 
 	async cancelPairing(pairId?: string): Promise<void> {
@@ -4751,22 +4758,26 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 			if (shown === undefined || this.pairing !== pairing) {
 				return;
 			}
-			this._onPairingEvent.fire({ kind: 'awaiting-approval', sasCode: shown.sasCode, proposedName: shown.name ?? PAIRING_DEFAULT_DEVICE_NAME });
+			this._onPairingEvent.fire({ kind: 'awaiting-approval', pairId: pairing.pairId, sasCode: shown.sasCode, proposedName: shown.name ?? PAIRING_DEFAULT_DEVICE_NAME });
 		} catch (err) {
 			this.logService.warn('[paradisMobileRelay] bad pairing message', err);
 		}
 	}
 
 	private async onPaired(mobileId: string): Promise<void> {
-		const shown = this.pairing?.offers.shown;
-		if (!this.pairing || !shown) {
+		const pairing = this.pairing;
+		const approved = pairing?.approved;
+		// 登録するのは、この PC で利用者が承認した要求だけ。登録済みの id に別の鍵も足さない
+		if (!pairing || !approved || this.state.mobiles.some(mobile => mobile.mobileId === mobileId)) {
+			this.logService.warn('[paradisMobileRelay] ignored a pairing result that was not approved on this PC');
 			return;
 		}
-		const name = this.uniqueName(shown.name ?? PAIRING_DEFAULT_DEVICE_NAME);
-		this.state.mobiles.push({ mobileId, name, pubKey: toBase64Url(shown.pubKey), pairedAt: Date.now() });
-		await this.save();
+		// 1 回の承認で登録するのは 1 台。保存を待つ間に次の知らせが来ても、始め直したペアリングがあっても混ざらないよう先に外す
 		this.pairing = undefined;
-		this._onPairingEvent.fire({ kind: 'paired', deviceName: name });
+		const name = this.uniqueName(approved.name ?? PAIRING_DEFAULT_DEVICE_NAME);
+		this.state.mobiles.push({ mobileId, name, pubKey: toBase64Url(approved.pubKey), pairedAt: Date.now() });
+		await this.save();
+		this._onPairingEvent.fire({ kind: 'paired', pairId: pairing.pairId, deviceName: name });
 		this._onDidChangeStatus.fire(this.snapshot());
 		this.updateEagerTailing();
 	}
