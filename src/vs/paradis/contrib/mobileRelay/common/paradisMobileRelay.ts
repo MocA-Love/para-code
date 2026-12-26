@@ -377,14 +377,14 @@ export function paradisCancelsCurrentPairing(currentPairId: string | undefined, 
 	return currentPairId !== undefined && (requestedPairId === undefined || currentPairId === requestedPairId);
 }
 
-/** ペアリング進行イベント（shared process → renderer）。 */
+/** ペアリング進行イベント（shared process → renderer）。`pairId` は {@link IParadisMobilePairingSession.pairId} と同じもの。 */
 export type ParadisMobilePairingEvent =
 	// モバイルが接続してハンドシェイクが進み、SAS検証コードが確定した
-	| { readonly kind: 'awaiting-approval'; readonly sasCode: string; readonly proposedName: string }
+	| { readonly kind: 'awaiting-approval'; readonly pairId: string; readonly sasCode: string; readonly proposedName: string }
 	// ペアリング成立
-	| { readonly kind: 'paired'; readonly deviceName: string }
+	| { readonly kind: 'paired'; readonly pairId: string; readonly deviceName: string }
 	// タイムアウト/失敗/拒否
-	| { readonly kind: 'failed'; readonly reason: string };
+	| { readonly kind: 'failed'; readonly pairId: string; readonly reason: string };
 
 /** renderer ⇔ shared process のフレーム。 */
 export interface IParadisMobileInboundFrame {
@@ -468,7 +468,11 @@ export interface IParadisMobileRelayService {
 	readonly onPairingEvent: Event<ParadisMobilePairingEvent>;
 	/** resetRegistration は失効した登録を捨てて作り直す（接続済みモバイルは全て解除される）。 */
 	beginPairing(resetRegistration?: boolean): Promise<IParadisMobilePairingSession>;
-	approvePairing(): Promise<void>;
+	/**
+	 * 番号を見せた要求を承認する。`pairId` は番号を見せたペアリングのもの。それが今のペアリングでない・期限が切れた・
+	 * リレーへ送れないときは、承認せずに失敗を返す。
+	 */
+	approvePairing(pairId: string): Promise<void>;
 	/** `pairId` を渡すと、今のペアリングがそれと同じときだけ断る（後から始めた別のペアリングを断らない）。 */
 	cancelPairing(pairId?: string): Promise<void>;
 	/**
