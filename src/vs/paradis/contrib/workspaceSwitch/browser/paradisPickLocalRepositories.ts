@@ -30,7 +30,7 @@ import { IQuickInputService, IQuickPickItem, IQuickPickSeparator } from '../../.
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IPathService } from '../../../../workbench/services/path/common/pathService.js';
-import { paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
+import { paradisResolveExternalPathOrFile } from '../../../common/paradisPathUri.js';
 import { PARADIS_CLONE_PARENT_DIR_SETTING } from '../common/paradisRepositoryClone.js';
 import { paradisHostPathFor } from '../../../common/paradisHostPath.js';
 import { IParadisWorkspaceRepository, IParadisWorkspaceSwitchService } from '../common/paradisWorkspaceSwitch.js';
@@ -229,7 +229,7 @@ function configuredCloneParent(context: IParadisLocalRepositoryPickContext, user
 	if (trimmed.startsWith('~/')) {
 		return joinPath(userHome, trimmed.substring(2));
 	}
-	return paradisResolveExternalPath(userHome, trimmed) ?? URI.file(trimmed);
+	return paradisResolveExternalPathOrFile(userHome, trimmed);
 }
 
 /**
