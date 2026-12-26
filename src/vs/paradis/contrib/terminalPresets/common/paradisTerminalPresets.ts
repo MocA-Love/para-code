@@ -20,7 +20,7 @@ import { localize } from '../../../../nls.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { GeneralShellType, ITerminalEnvironment, TerminalShellType } from '../../../../platform/terminal/common/terminal.js';
 import { paradisSshHostFromAuthority } from '../../../common/paradisHostPath.js';
-import type { IParadisAgentStatusStore } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { type IParadisAgentStatusStore, paradisAgentInputStatus } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import type { IParadisPresetMovePlan } from './paradisPresetReorder.js';
 
 /** ワークスペースフォルダ直下で認識する設定ファイル名。 */
@@ -954,7 +954,7 @@ export function paradisAgentPromptAvailability(hasTerminal: boolean, isAgent: bo
  *  - Design Mode は `false`（送り先はエージェントのペインに限っており、届いた状態はすべて使う）
  */
 export function paradisThrowIfAgentAwaitingAnswer(
-	statusStore: Pick<IParadisAgentStatusStore, 'isAgentInstance' | 'getInstanceStatus'>,
+	statusStore: Pick<IParadisAgentStatusStore, 'isAgentInstance' | 'getInstanceStatus' | 'isAwaitingApprovalReview'>,
 	instanceId: number,
 	requireAgentInstance: boolean,
 	message: string,
@@ -962,7 +962,7 @@ export function paradisThrowIfAgentAwaitingAnswer(
 	if (requireAgentInstance && !statusStore.isAgentInstance(instanceId)) {
 		return;
 	}
-	if (paradisAgentPromptAvailability(true, true, statusStore.getInstanceStatus(instanceId)) === ParadisAgentPromptAvailability.AwaitingAnswer) {
+	if (paradisAgentPromptAvailability(true, true, paradisAgentInputStatus(statusStore, instanceId)) === ParadisAgentPromptAvailability.AwaitingAnswer) {
 		throw new Error(message);
 	}
 }

@@ -21,6 +21,7 @@ import { ParadisSharedProcessContributions } from '../../../common/paradisProces
 import { isRecord } from '../../../common/paradisGuards.js';
 import { paradisWriteFileAtomic } from '../../../node/paradisWriteFileAtomic.js';
 import { paradisPaneAgentStatusSource } from '../../agentBrowser/node/paradisPaneAgentStatusSource.js';
+import { paradisReportedPaneStatus } from '../../agentBrowser/common/paradisMcpToolProvider.js';
 import { IParadisWatch, IParadisWatchRequest, PARADIS_WATCHES_CHANNEL, ParadisWatchAction, ParadisWatchTrigger } from '../common/paradisWatches.js';
 import { IParadisWatchesStore, ParadisWatchesService } from './paradisWatchesService.js';
 
@@ -112,7 +113,7 @@ ParadisSharedProcessContributions.register('watches', ({ server, accessor }) => 
 		now: () => Date.now(),
 		paneStatus: paneToken => {
 			const source = paradisPaneAgentStatusSource();
-			return source ? source.getPaneAgentStatus(paneToken)?.status : 'unknown';
+			return source ? paradisReportedPaneStatus(source.getPaneAgentStatus(paneToken)) : 'unknown';
 		},
 	});
 	server.registerChannel(PARADIS_WATCHES_CHANNEL, new ParadisWatchesChannel(service));

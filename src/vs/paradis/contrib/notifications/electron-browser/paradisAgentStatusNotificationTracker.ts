@@ -31,6 +31,8 @@ export class ParadisAgentStatusNotificationTracker extends Disposable {
 	/** 今の状態になった時刻（shared process の changedAt）。完了の直前の状態に入った時刻＝ターンの作業の開始。 */
 	private readonly _previousChangedAt = new Map<string, number>();
 	private readonly _pendingActionTimers = this._register(new DisposableMap<string>());
+	/** 確かめている通知の `carriedOverFrom`。 */
+	private readonly _pendingCarriedOver = new Map<string, number>();
 	private _disposed = false;
 	/** 最初のスナップショットを受け取ったか。 */
 	private _primed = false;
@@ -66,6 +68,11 @@ export class ParadisAgentStatusNotificationTracker extends Disposable {
 			const previousChangedAt = this._previousChangedAt.get(paneStatus.token);
 			this._previousStatus.set(paneStatus.token, paneStatus.status);
 			if (previous === paneStatus.status) {
+				// 確かめている間に、人への確認が画面に出ていると分かった。残りの時間を待たずに知らせる
+				if (paneStatus.confirmed === true && this._pendingActionTimers.has(paneStatus.token)) {
+					this._pendingActionTimers.deleteAndDispose(paneStatus.token);
+					this._notify(paneStatus.token, 'permission', undefined, this._pendingCarriedOver.get(paneStatus.token));
+				}
 				// hook は同じ状態のままでもイベントのたびに changedAt を書き直すので、状態が変わったときの
 				// 時刻だけを覚える（完了の直前の working に入った時刻＝ターンの作業の開始、を保つ）。
 				continue;
@@ -89,8 +96,18 @@ export class ParadisAgentStatusNotificationTracker extends Disposable {
 
 			const token = paneStatus.token;
 			const status = paneStatus.status;
+			// Codex の許可待ちは、審査を待った後か確認を見た後に confirmed が付いて来る。もう一度確かめる時間は置かない
+			if (paneStatus.confirmed === true) {
+				this._notify(token, status, undefined, carriedOverFrom);
+				continue;
+			}
 			// 再読み込みの前から続いている許可待ち・質問は、前のウィンドウで数え始めた5秒の残りだけ待つ。
 			const delay = carriedOverFrom !== undefined ? Math.max(0, carriedOverFrom + ACTION_CONFIRM_DELAY_MS - this._now()) : ACTION_CONFIRM_DELAY_MS;
+			if (carriedOverFrom !== undefined) {
+				this._pendingCarriedOver.set(token, carriedOverFrom);
+			} else {
+				this._pendingCarriedOver.delete(token);
+			}
 			this._pendingActionTimers.set(token, this._scheduler.schedule(() => {
 				this._pendingActionTimers.deleteAndDispose(token);
 				if (!this._disposed && this._previousStatus.get(token) === status) {
@@ -103,6 +120,7 @@ export class ParadisAgentStatusNotificationTracker extends Disposable {
 			if (!seenTokens.has(token)) {
 				this._previousStatus.delete(token);
 				this._previousChangedAt.delete(token);
+				this._pendingCarriedOver.delete(token);
 				this._pendingActionTimers.deleteAndDispose(token);
 			}
 		}
@@ -115,6 +133,7 @@ export class ParadisAgentStatusNotificationTracker extends Disposable {
 		this._disposed = true;
 		this._previousStatus.clear();
 		this._previousChangedAt.clear();
+		this._pendingCarriedOver.clear();
 		super.dispose();
 	}
 }

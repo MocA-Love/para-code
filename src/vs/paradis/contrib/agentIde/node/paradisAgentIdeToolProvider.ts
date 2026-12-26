@@ -442,6 +442,15 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 		return this._choiceMenuOf(internal, context) !== undefined ? 'waiting_for_choice' : this._reportedStatusOf(internal, context);
 	}
 
+	/**
+	 * `wait_for_terminal` が待つ状態。Codex の自動の審査が決めるかもしれない許可待ちは、まだ人の答え待ちと知らせない。
+	 * 送ってよいかの判断（{@link _targetRefusal}）は {@link _statusOf} のまま（確認の画面が出ているかもしれない）。
+	 */
+	private _waitStatusOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisAgentIdeHookState): ParadisAgentIdeTerminalStatus {
+		const reviewing = internal?.paneToken !== undefined && context.getPaneAgentStatus(internal.paneToken)?.reviewing === true;
+		return reviewing ? 'working' : this._statusOf(internal, context);
+	}
+
 	/** 前面のエージェントが出している選択画面（Codex の Plan メニュー・更新の案内など）。 */
 	private _choiceMenuOf(internal: IParadisAgentIdeInternal | undefined, context: IParadisAgentIdeHookState): IParadisAgentChoiceMenu | undefined {
 		return paradisAgentIdeChoiceMenuOf(internal?.screen, internal?.agent, this._reportedStatusOf(internal, context));
@@ -584,7 +593,7 @@ export class ParadisAgentIdeToolProvider implements IParadisMcpToolProvider, IPa
 			}
 			probedOnce = true;
 			lastScreen = probe.internal?.screen;
-			lastStatus = this._statusOf(probe.internal, context);
+			lastStatus = this._waitStatusOf(probe.internal, context);
 			lastBlockedByTrustDialog = this._showsTrustDialog(probe.internal, context);
 			lastMenu = lastBlockedByTrustDialog ? undefined : this._choiceMenuOf(probe.internal, context);
 			const hookStatus = probe.internal?.paneToken !== undefined ? context.getPaneAgentStatus(probe.internal.paneToken) : undefined;

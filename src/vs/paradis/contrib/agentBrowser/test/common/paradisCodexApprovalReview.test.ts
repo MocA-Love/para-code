@@ -8,9 +8,9 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { paradisHeldApprovalNotifyAction } from '../../common/paradisCodexApprovalHold.js';
+import { paradisHeldApprovalNotifyAction } from '../../common/paradisCodexApprovalReview.js';
 
-suite('paradisCodexApprovalHold', () => {
+suite('paradisCodexApprovalReview', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('drops a held approval notification only when the approval settled and nothing else is waiting for an answer', () => {

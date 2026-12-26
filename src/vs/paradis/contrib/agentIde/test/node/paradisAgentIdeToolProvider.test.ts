@@ -345,6 +345,22 @@ suite('ParadisAgentIdeToolProvider', () => {
 		});
 	});
 
+	// Codex の自動の審査が決めるかもしれない間は、待つ側には作業中、送る側には許可待ち（確認の画面が出ているかもしれない）
+	test('an approval the Codex reviewer may still decide does not end a wait, but Enter is refused', async () => {
+		const send = setup();
+		send.statuses.set(TARGET, { status: 'permission', changedAt: 0, reviewing: true });
+		const key = text(await send.provider.callTool(CALLER, 'send_terminal_key', { terminal: 't_1', key: 'enter' }, undefined, send.context));
+		const wait = async (reviewing: boolean) => {
+			const env = setup();
+			env.statuses.set(TARGET, { status: 'permission', changedAt: 0, ...(reviewing ? { reviewing: true as const } : {}) });
+			const result = JSON.parse(text(await env.provider.callTool(CALLER, 'wait_for_terminal', { terminal: 't_1', until: 'needs_input', timeout_seconds: 20 }, undefined, env.context)).body);
+			return { met: result.met, status: result.status };
+		};
+		assert.deepStrictEqual({ refused: key.isError, sent: ops(send.calls), reviewing: await wait(true), asked: await wait(false) }, {
+			refused: true, sent: ['resolveWriteTarget'], reviewing: { met: false, status: 'working' }, asked: { met: true, status: 'waiting_for_permission' },
+		});
+	});
+
 	test('Enter goes through for an idle agent, and the pane token never reaches the agent', async () => {
 		const { provider, context, calls } = setup();
 		const result = text(await provider.callTool(CALLER, 'send_terminal_input', { terminal: 't_1', text: 'go', press_enter: true }, undefined, context));
