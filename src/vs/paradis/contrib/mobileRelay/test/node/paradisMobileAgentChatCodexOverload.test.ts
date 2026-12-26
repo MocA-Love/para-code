@@ -218,6 +218,27 @@ suite('ParadisMobileAgentChat with Codex', () => {
 		}
 	}));
 
+	test('does not end a waiting approval for a turn end found when the conversation is read from the start', () => withCodexHarness(async harness => {
+		const settle = onParadisAgentTurnEnded(({ token, endedAt }) => paradisCodexApprovalReviews.noteTurnEnded(token, endedAt));
+		try {
+			paradisCodexApprovalReviews.holdMs = 60_000;
+			await harness.hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'touch a' } });
+			await waitFor(() => harness.tailer().hasPendingApproval(), 'the approval was not queued');
+			// 短く書き直すと、先頭から読み直す。接続先の時計が進んでいて、前のターンの終わりが要求より後に見える
+			const { epoch } = harness.tailer();
+			const end = (at: number) => `${JSON.stringify({ timestamp: new Date(at).toISOString(), type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-0' } })}\n`;
+			await writeFile(harness.rollout, end(Date.now() + 1_000));
+			await waitFor(() => harness.tailer().epoch !== epoch, 'the conversation was not read again');
+			await sleep(300);
+			const afterReread = paradisCodexApprovalReviews.isHeld(harness.token);
+			await harness.append(end(Date.now() + 2_000));
+			await waitFor(() => !paradisCodexApprovalReviews.isHeld(harness.token), 'the approval of the ended turn stayed');
+			assert.strictEqual(afterReread, true);
+		} finally {
+			settle.dispose();
+		}
+	}));
+
 	test('never brings back the card of an approval that settled while others were waiting', () => withCodexHarness(async harness => {
 		// 説明の付いた要求は、実行のツールの呼び出しと入力が一致しないので、合成 id で列に入る
 		const call = (command: string, toolUseId: string) => ({ toolName: 'Bash', toolInput: { command }, toolUseId });

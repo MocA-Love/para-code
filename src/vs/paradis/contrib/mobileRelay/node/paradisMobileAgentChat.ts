@@ -2096,9 +2096,9 @@ interface ITailerDelegate {
 	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean, byUser?: boolean, endedAt?: number): void;
 	/**
 	 * rolloutに永続化されたCodex活動を順序どおりtrackerへ収束させる。`catchingUp` は SSH の写しが過去の会話を
-	 * 追記で届けている間の読み（ターンの始まり・終わりの合図は出さない）。
+	 * 追記で届けている間の読み（ターンの始まり・終わりの合図は出さない）。`live` は追記の読み（先頭からの読みでない）。
 	 */
-	onCodexActivityTimeline(events: readonly ICodexTranscriptActivityEvent[], catchingUp?: boolean): void;
+	onCodexActivityTimeline(events: readonly ICodexTranscriptActivityEvent[], catchingUp?: boolean, live?: boolean): void;
 	/**
 	 * transcript にこの起動後の追記を観測した。
 	 * 「そのペインでエージェントが今も動いている」証拠として使う（内容は問わない）。
@@ -4118,7 +4118,7 @@ class TranscriptTailer {
 		if (infoChanged) {
 			this.delegate.onInfo();
 		}
-		if (signals.codexActivityTimeline.length > 0) { this.delegate.onCodexActivityTimeline(signals.codexActivityTimeline, this.readingCatchUp); }
+		if (signals.codexActivityTimeline.length > 0) { this.delegate.onCodexActivityTimeline(signals.codexActivityTimeline, this.readingCatchUp, live); }
 		// 初回読み込み・読み直し（live でない）では知らせない。その後の snapshot が一覧を運ぶ。
 		this.monitorWatch.apply(signals.monitorSignals, live, signals.shellSignals);
 		if ((signals.workflowSignals.length > 0 || signals.shellSignals.length > 0) && this.workflows.apply(signals.workflowSignals, signals.shellSignals)) {
@@ -11928,7 +11928,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			onOpenCodeStreaming: text => this.updateOpenCodeStreaming(token, text),
 			isOpenCodeTurnActive: () => this.activeTurnTokens.has(token),
 			onAdvisors: messages => this.applyAdvisorMessages(token, messages),
-			onCodexActivityTimeline: (events, catchingUp) => {
+			onCodexActivityTimeline: (events, catchingUp, live) => {
 				const tracker = this.activityTracker(token);
 				let changed = false;
 				for (const event of events) {
@@ -11955,14 +11955,17 @@ export class ParadisMobileAgentChat extends Disposable {
 							continue;
 						}
 						this.activeTurnTokens.delete(token);
+						// 先頭からの読みで見つけた終わりでは、待っている承認を終えない（接続先の時計がずれると、前のターンの
+						// 終わりが要求より後に見える）
+						const endedAt = live === true ? event.at : Number.NEGATIVE_INFINITY;
 						// 承認が残ったままの中断（承認の拒否）は完了ではない（直後の onTurnEnded がペインを idle へ移す）。
 						// ここで完了の合図を出すと、答えた時点で作業中へ戻っていたペインが確認待ち（review）へ移り、
 						// 完了の通知が鳴る。利用者が Esc で止めた中断も完了ではないので、待機へ戻す（Interrupt の hook より
 						// rollout が先に読まれたときに、確認待ちと完了の通知を出さない）
 						if (event.reason === 'interrupted' && event.byUser === true && !tailer.stoppedOnApproval()) {
-							fireParadisAgentAwaitingUser(token, event.at);
+							fireParadisAgentAwaitingUser(token, endedAt);
 						} else if (!(event.reason === 'interrupted' && tailer.stoppedOnApproval())) {
-							fireParadisAgentTurnEnded(token, 'turn', event.at);
+							fireParadisAgentTurnEnded(token, 'turn', endedAt);
 							// 出さずに待たせていた承認のカードも、台帳で決着したなら外す
 							tailer.dropSettledApprovals();
 						}

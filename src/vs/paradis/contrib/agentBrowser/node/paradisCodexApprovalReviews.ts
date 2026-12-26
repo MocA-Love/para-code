@@ -172,8 +172,8 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 	private readonly panes = new Map<string, IPaneReview>();
 	/** Codex の hook が届いたペイン（transcript_path の無い hook を見分けるため）。 */
 	private readonly codexPanes = new Set<string>();
-	/** ペイン → まだ終わっていないツールの呼び出し（tool_use_id → 中身）。同じ内容の呼び出しが並んでいるかを見る。 */
-	private readonly openCalls = new Map<string, Map<string, IToolCall>>();
+	/** ペイン → まだ終わっていないツールの呼び出し（tool_use_id → 中身と始まった時刻）。同じ内容の呼び出しが並んでいるかを見る。 */
+	private readonly openCalls = new Map<string, Map<string, { readonly call: IToolCall; readonly at: number }>>();
 	/** OSC 7501 が、承認の確認を出していると知らせているペイン。 */
 	private readonly promptOpen = new Set<string>();
 	private readonly ticketsByEvent = new WeakMap<IParadisAgentHookEvent, IParadisCodexApprovalTicket>();
@@ -354,7 +354,7 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 				calls = new Map();
 				this.openCalls.set(token, calls);
 			}
-			calls.set(event.toolUseId, toolCallOf(event));
+			calls.set(event.toolUseId, { call: toolCallOf(event), at: this.now() });
 		}
 	}
 
@@ -428,7 +428,7 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		if (pane === undefined || matching.length === 0) {
 			return;
 		}
-		const running = [...calls?.values() ?? []].filter(other => equals(other, call)).length;
+		const running = [...calls?.values() ?? []].filter(other => equals(other.call, call)).length;
 		this.settleTickets(pane, matching.slice(matching.length - Math.max(0, (known ? matching.length : 1) - running)));
 		if (pane.tickets.length === 0) {
 			this.finishWith(event, 'finished');
@@ -447,8 +447,8 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 
 	private settleTurn(token: string, agentId: string | undefined, endedAt = Infinity): IPaneReview | undefined {
 		const calls = this.openCalls.get(token);
-		for (const [id, call] of calls ?? []) {
-			if (call.agentId === agentId) {
+		for (const [id, { call, at }] of calls ?? []) {
+			if (call.agentId === agentId && at <= endedAt) {
 				calls!.delete(id);
 			}
 		}

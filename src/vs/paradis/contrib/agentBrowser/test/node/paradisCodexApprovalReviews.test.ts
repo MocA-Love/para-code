@@ -141,6 +141,19 @@ suite('ParadisCodexApprovalReviews', () => {
 		assert.deepStrictEqual({ following: following.log, settled: settled.log, identical: identical.log }, { following: ['shown at 8000'], settled: ['shown at 13000'], identical: ['shown at 8000'] });
 	}));
 
+	test('keeps the calls made after an older turn end that is read late', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const { reviews, log, hook, bash } = fixture();
+		const endedAt = Date.now();
+		await wait(1_000);
+		hook('PreToolUse', { ...bash('a'), toolUseId: 'call_1' });
+		hook('PreToolUse', { ...bash('a'), toolUseId: 'call_2' });
+		const ticket = reviews.ticketOf(hook('PermissionRequest', bash('a')))!;
+		reviews.noteTurnEnded('pane', endedAt);
+		hook('PostToolUse', { ...bash('a'), toolUseId: 'call_2' });
+		await wait(20_000);
+		assert.deepStrictEqual({ ticket: ticket.state, log }, { ticket: 'shown', log: ['shown at 9000'] });
+	}));
+
 	// 要求の hook の Bash の入力には、完了の hook に無い `description`・`sandbox_permissions` が付く（codex-rs/core/src/tools/approvals.rs）
 	const asked = (command: string) => ({ toolName: 'Bash', toolInput: { command, description: 'needs the network', sandbox_permissions: 'require_escalated' } });
 
