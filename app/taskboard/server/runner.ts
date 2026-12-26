@@ -4,13 +4,14 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { commandPath } from './executables.js';
 import type { ITaskBoardPrRef, ITaskBoardStep, ITaskBoardTask } from '@engine/paradisTaskBoard.js';
 import type { ITaskBoardRunPort, TaskBoardEngine } from '@engine/paradisTaskBoardEngine.js';
+import type { CommandApproval } from './commandApproval.js';
 import { defaultBase, excludeBoardFiles, git } from './workspaces.js';
 import { GitHubError, type GitHubClient } from './github.js';
 
 /*
  * 自動（run）工程を実際に走らせる（`--agents para-code` のとき）。
  *
- * - command: 作業場所で `sh -c <command>`（Windows は cmd /c）。終了コード 0 で完了。出力はターミナル欄へ流す
+ * - command: 利用者が承認したものだけを（commandApproval.ts）、作業場所で `sh -c <command>`（Windows は cmd /c）。終了コード 0 で完了。出力はターミナル欄へ流す
  * - draft-pr: ブランチを push し、GitHub の API（github.ts）でドラフト PR を作る。同じブランチの PR が既にあれば、それを使う
  *
  * やり直し・差し戻しで cancel が来たら、プロセスのグループごと止める。
@@ -30,6 +31,8 @@ export interface ICommandRunnerOptions {
 	/** 作業場所のディレクトリ。作業場所を持たない工程（draft-pr）では、元のリポジトリを使う。 */
 	readonly placePath: (task: ITaskBoardTask) => string | undefined;
 	readonly repoPath: string;
+	/** 工程のコマンドを走らせてよいか、走らせる前に確かめる口（commandApproval.ts）。 */
+	readonly approve: CommandApproval;
 	/** PR を作るリポジトリ（origin）。 */
 	readonly repo: { readonly owner: string; readonly repo: string } | undefined;
 	/** PR を探す・作る口。GitHub につないでいないときは無い（draft-pr は失敗にする）。 */
@@ -85,11 +88,30 @@ export class CommandRunner implements ITaskBoardRunPort {
 		}
 		// エンジンが渡すタスクは後から書き換わるので、試行番号は始めた時点のものを使う
 		const attempt = task.attempt;
-		void this.exec(task, cwd, command, true).then(result => {
-			this.engine.reportRunResult(task.id, attempt, result.code === 0
-				? { ok: true, detail: '終了コード 0' }
-				: { ok: false, detail: result.cancelled ? '止めました' : `終了コード ${result.code ?? result.signal}` });
+		void this.approveAndRun(task, step, cwd, command, attempt).catch((err: Error) => this.engine.reportRunResult(task.id, attempt, { ok: false, detail: err.message }));
+	}
+
+	private async approveAndRun(task: ITaskBoardTask, step: ITaskBoardStep, cwd: string, command: string, attempt: number): Promise<void> {
+		// 確かめている間に止められた（中止・差し戻し・やり直し・ボードを閉じた）なら走らせない
+		const alive = () => {
+			const current = this.disposed ? undefined : this.engine.getTask(task.id);
+			return current?.attempt === attempt && current.status === 'working';
+		};
+		const refused = await this.options.approve({
+			command, place: cwd, flow: this.engine.flowOf(task), step, alive,
+			waiting: message => this.engine.reportOutput(task.id, [`${cwd} $ ${command}`, `  （${message}）`]),
 		});
+		if (!alive()) {
+			return;
+		}
+		if (refused !== undefined) {
+			this.engine.reportRunResult(task.id, attempt, { ok: false, detail: refused });
+			return;
+		}
+		const result = await this.exec(task, cwd, command, true);
+		this.engine.reportRunResult(task.id, attempt, result.code === 0
+			? { ok: true, detail: '終了コード 0' }
+			: { ok: false, detail: result.cancelled ? '止めました' : `終了コード ${result.code ?? result.signal}` });
 	}
 
 	cancel(task: ITaskBoardTask): void {

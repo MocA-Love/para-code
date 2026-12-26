@@ -108,6 +108,19 @@ export interface IParadisTaskBoardRelayCommandStep {
 	readonly source: 'team' | 'personal' | 'default';
 }
 
+/** 工程のコマンドの出どころを、許す欄だけで組み直す。形が違えば undefined。 */
+export function paradisParseTaskBoardCommandStep(value: unknown): IParadisTaskBoardRelayCommandStep | undefined {
+	const step = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+	const label = (text: unknown, max: number) => typeof text === 'string' && text.length > 0 && text.length <= max && !/[\u0000-\u001f\u007f]/.test(text) ? text : undefined;
+	const flowId = label(step.flowId, 100);
+	const stepId = label(step.stepId, 100);
+	const source = step.source === 'team' || step.source === 'personal' || step.source === 'default' ? step.source : undefined;
+	if (!flowId || !stepId || !source) {
+		return undefined;
+	}
+	return { flowId, flowName: label(step.flowName, 200) ?? flowId, stepId, stepName: label(step.stepName, 200) ?? stepId, source };
+}
+
 /** 中継の依頼（組み直した後の形）。 */
 export interface IParadisTaskBoardRelayRequest {
 	readonly sessionId: string;
@@ -295,22 +308,17 @@ export function paradisParseTaskBoardRelayRequest(body: unknown): ParadisTaskBoa
 			return { ok: true, value: { sessionId, op: { kind: 'excludeBoardDir', place: at } } };
 		}
 		case 'runCommand': {
-			const step = record.step && typeof record.step === 'object' ? record.step as Record<string, unknown> : {};
-			const label = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
-			const flowId = label(step.flowId, 100);
-			const stepId = label(step.stepId, 100);
-			const source = step.source === 'team' || step.source === 'personal' || step.source === 'default' ? step.source : undefined;
+			const step = paradisParseTaskBoardCommandStep(record.step);
 			if (typeof record.command === 'string' && paradisTaskBoardHasHiddenCharacters(record.command)) {
 				return { ok: false, code: 'rejected', message: PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE };
 			}
-			if (at === undefined || typeof record.runId !== 'string' || !RUN_ID.test(record.runId) || typeof record.command !== 'string' || paradisTaskBoardRemoteCommandError(record.command) !== undefined || !flowId || !stepId || !source) {
+			if (at === undefined || typeof record.runId !== 'string' || !RUN_ID.test(record.runId) || typeof record.command !== 'string' || paradisTaskBoardRemoteCommandError(record.command) !== undefined || !step) {
 				return { ok: false, code: 'invalid', message: 'place, runId, command and step are required.' };
 			}
 			return {
 				ok: true, value: {
 					sessionId, op: {
-						kind: 'runCommand', place: at, runId: record.runId, command: record.command,
-						step: { flowId, flowName: label(step.flowName, 200) ?? flowId, stepId, stepName: label(step.stepName, 200) ?? stepId, source },
+						kind: 'runCommand', place: at, runId: record.runId, command: record.command, step,
 					},
 				},
 			};

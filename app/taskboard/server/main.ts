@@ -23,6 +23,7 @@ import { addCodexApprovals, codexApprovalStates, CodexConfigError } from './code
 import { ParaCodeAgents, ParaCodeBridgeClient } from './paraCode.js';
 import { RELAY_UNSUPPORTED, RelayClient, RemoteCommandRunner, RemoteWorkspaces, relayFlowIo, type IRelaySessionInfo } from './relay.js';
 import { boardPlaces, checkCloneFolder, isOtherBoardWorktree, rememberRepository, repositoryChoices } from './repositories.js';
+import { commandApproval } from './commandApproval.js';
 import { CommandRunner } from './runner.js';
 import { Simulation } from './sim.js';
 import { listTask, TaskDetailFeed } from './taskDetail.js';
@@ -474,7 +475,7 @@ async function main(restart?: IRestart): Promise<void> {
 	const useGitHub = !demo && !args['no-github'];
 	const client = useGitHub ? new GitHubClient({ token: ghTokenProvider() }) : undefined;
 	const remoteRunner = relay ? new RemoteCommandRunner(() => engine, relay, placePath, client, remote, relayInfo?.defaultBranch) : undefined;
-	const commandRunner = remoteRunner ?? (paraCodeMode ? new CommandRunner({ engine: () => engine, placePath, repoPath: repoPath!, repo: remote, github: client }) : undefined);
+	const commandRunner = remoteRunner ?? (paraAgents ? new CommandRunner({ engine: () => engine, placePath, repoPath: repoPath!, approve: commandApproval(paraAgents.client, repoPath!), repo: remote, github: client }) : undefined);
 	const gitWorkspaces = relay && relayInfo ? new RemoteWorkspaces(relay, relayInfo, (place, branch) => remoteRunner!.push(place, branch, false, false, 'release').then(result => log(`push before release: ${result.error ?? result.sent}`))) : realWorkspaces ? new GitWorkspaces(repoPath!, worktreeRoot, undefined, paraAgents?.worktreeIncludes()) : undefined;
 	/** 止めるときに解除するタイマー（開き直した後も古いエンジンが動き出さないように）。 */
 	const timers: NodeJS.Timeout[] = [];
