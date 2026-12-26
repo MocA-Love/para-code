@@ -17,11 +17,11 @@ import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { parse as parseJsonc } from '../../../../base/common/jsonc.js';
 import { Disposable, DisposableMap, DisposableStore } from '../../../../base/common/lifecycle.js';
-import { basename, dirname, isEqual, joinPath } from '../../../../base/common/resources.js';
+import { basename, dirname, isEqual, isEqualAuthority, joinPath } from '../../../../base/common/resources.js';
 import { isAbsolute } from '../../../../base/common/path.js';
 import { isWindows, OperatingSystem } from '../../../../base/common/platform.js';
 import { URI } from '../../../../base/common/uri.js';
-import { paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
+import { paradisIsOnAnotherMachine, paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
 import { ParadisProcessReadyResult, paradisProcessReadyTimeoutFor, paradisWaitForProcessReady } from '../../../common/paradisProcessReady.js';
 import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../platform/files/common/files.js';
@@ -97,6 +97,10 @@ const STR_AGENT_PROMPT_AWAITING = localize('paradis.presets.agentPrompt.awaiting
 const STR_INSERT_AWAITING = localize('paradis.presets.insert.awaiting', "エージェントが質問か許可の確認を出しているため、コマンドを挿入できません。先に回答してください。");
 // allow-any-unicode-next-line
 const STR_RUN_AWAITING = localize('paradis.presets.run.awaiting', "エージェントが質問か許可の確認を出しているため、今のターミナルでコマンドを実行できません。先に回答してください。");
+
+const strCwdOnAnotherMachine = (host: string, cwd: string, cwdHost: string) =>
+	// allow-any-unicode-next-line
+	localize('paradis.presets.run.cwdOnAnotherMachine', "このプリセットは {0} のリポジトリのものですが、作業フォルダ「{1}」は別の接続先（{2}）にあるため、実行しませんでした。{0} のスペースを開いて実行するか、プリセットの作業フォルダを直してください。", host, cwd, cwdHost);
 
 /**
  * プリセット名をターミナルの初期タイトルとしてどう渡すかを決める。
@@ -1231,6 +1235,10 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 			// smart はアクティブなターミナルが busy なら新規作成に倒す。current は従来どおり busy でも再利用する。
 			const busy = active !== undefined && layout === 'smart' && this._isTerminalBusy(active);
 			let instance = busy ? undefined : active;
+			// 今のターミナルへ送り、作業フォルダの指定も無いときは cwd を使わない
+			if (!instance || preset.cwd) {
+				this._assertCwdOnPresetHost(preset, cwd);
+			}
 			if (!instance) {
 				instance = await this._createTerminalInActiveGroup(cwd, preset.name, options?.env, options?.preserveFocus);
 				options?.onDidCreateTerminal?.(instance.instanceId);
@@ -1256,6 +1264,11 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 				instance.focus(true);
 			}
 			return;
+		}
+
+		// 途中まで開いてから断らないよう、先に全部のタスクを確かめる
+		for (const task of tasks) {
+			this._assertCwdOnPresetHost(preset, this._resolveCwd(preset, task.cwd ?? preset.cwd, base));
 		}
 
 		// tabs / split: タスクごとに名前付きターミナルを作って並べる
@@ -1304,7 +1317,9 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 		}
 		let instance = options?.forceNewTerminal ? undefined : this.terminalService.activeInstance;
 		if (!instance) {
-			instance = await this._createTerminalInActiveGroup(this._resolveCwd(preset, preset.cwd, options?.cwd), preset.name, options?.env);
+			const cwd = this._resolveCwd(preset, preset.cwd, options?.cwd);
+			this._assertCwdOnPresetHost(preset, cwd);
+			instance = await this._createTerminalInActiveGroup(cwd, preset.name, options?.env);
 			options?.onDidCreateTerminal?.(instance.instanceId);
 			if (options?.stateKey) {
 				this.terminalScopeService.assignInstanceScope(instance.instanceId, options.stateKey);
@@ -1451,6 +1466,24 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 			repository: show(base),
 			terminals,
 		};
+	}
+
+	/**
+	 * SSH 先のリポジトリにあるプリセットを、手元や別の接続先のフォルダで実行しない。違えば理由を添えて投げる
+	 * （呼び出し側が通知する）。
+	 */
+	private _assertCwdOnPresetHost(preset: IParadisResolvedPreset, cwd: URI | undefined): void {
+		const source = preset.source === 'workspace' ? preset.sourceUri : undefined;
+		if (!source || !cwd || !paradisIsOnAnotherMachine(source)
+			|| (cwd.scheme === source.scheme && isEqualAuthority(cwd.authority, source.authority))) {
+			return;
+		}
+		throw new Error(strCwdOnAnotherMachine(this._hostLabel(source), cwd.scheme === Schemas.file ? cwd.fsPath : cwd.path, this._hostLabel(cwd)));
+	}
+
+	private _hostLabel(uri: URI): string {
+		// allow-any-unicode-next-line
+		return uri.scheme === Schemas.file ? localize('paradis.presets.run.thisMachine', "このマシン") : this.labelService.getHostLabel(uri.scheme, uri.authority) || uri.authority;
 	}
 
 	private _resolveCwd(preset: IParadisResolvedPreset, cwdSpec: string | undefined, baseOverride?: URI): URI | undefined {

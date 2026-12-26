@@ -44,6 +44,8 @@ suite('ParadisPresetService space switch', () => {
 		const firstCreated = new DeferredPromise<void>();
 		/** 作ったターミナルの開き方（フォーカスを移さないか）と、フォーカスしたターミナル。 */
 		const focus = { opened: [] as string[], focused: [] as number[] };
+		/** 作ったターミナルの作業フォルダ（どの機械のものかまで含む）。 */
+		const cwds: string[] = [];
 		const group = upcastPartial<IEditorGroup>({ id: 1 });
 		let instanceId = 0;
 		const service = store.add(new ParadisPresetService(
@@ -59,6 +61,7 @@ suite('ParadisPresetService space switch', () => {
 				createTerminal: async (options?: ICreateTerminalOptions) => {
 					const id = ++instanceId;
 					log.push(`terminal:${id}:${URI.isUri(options?.cwd) ? options.cwd.path : options?.cwd}`);
+					cwds.push(String(options?.cwd));
 					const location = options?.location as { preserveFocus?: boolean; paradisInactive?: boolean } | undefined;
 					focus.opened.push(`${id}:${location?.preserveFocus === true}:${location?.paradisInactive === true}`);
 					const ready = new DeferredPromise<void>();
@@ -99,11 +102,11 @@ suite('ParadisPresetService space switch', () => {
 			}),
 			upcastPartial<IParadisWorktreeService>({ onDidChangeWorktrees: Event.None, getWorktrees: () => [] }),
 			upcastPartial<ILayoutService>({}),
-			upcastPartial<ILabelService>({}),
+			upcastPartial<ILabelService>({ getHostLabel: (_scheme: string, authority?: string) => authority ?? '' }),
 		));
 		// フォルダの監視を張らせないよう、サービスを作った後でスペース A のフォルダを開いた状態にする。
 		state.folders = [URI.file('/repos/a')];
-		return { service, state, log, processReady, closeTerminal, firstCreated, focus };
+		return { service, state, log, processReady, closeTerminal, firstCreated, focus, cwds };
 	}
 
 	const preset: IParadisResolvedPreset = {
@@ -173,6 +176,57 @@ suite('ParadisPresetService space switch', () => {
 			tabsBackground: { opened: ['1:true:true', '2:true:true'], focused: [] },
 			currentBackground: { opened: ['1:true:true'], focused: [] },
 			tabsForeground: { opened: ['1:false:false', '2:false:false'], focused: [1] },
+		});
+	});
+
+	suite('presets of a repository on an SSH host', () => {
+		const folder = URI.parse('vscode-remote://ssh-remote%2Bhost/home/u/repo');
+		const remotePreset: IParadisResolvedPreset = {
+			key: 'workspace:build',
+			name: 'build',
+			source: 'workspace',
+			sourceUri: URI.joinPath(folder, '.paracode.json'),
+			sourceIndex: 0,
+			layout: 'tabs',
+			tasks: [{ commands: ['make'], cwd: '/srv/a' }, { commands: ['make'], cwd: '//srv/b' }, { commands: ['make'], cwd: 'sub' }],
+		};
+
+		/** 起動を順に済ませながら走らせ、開いた作業フォルダと、断られたときの理由を返す。 */
+		async function run(preset: IParadisResolvedPreset, options?: { cwd?: URI; forceNewTerminal?: boolean }) {
+			const { service, state, processReady, cwds } = createService();
+			state.folders = [folder];
+			let refused: string | undefined;
+			let done = false;
+			const running = service.runPreset(preset, options).catch(error => { refused = error.message; }).finally(() => { done = true; });
+			while (!done) {
+				processReady.forEach(ready => ready.complete());
+				await new Promise(resolve => setTimeout(resolve, 0));
+			}
+			await running;
+			return { cwds, refused: refused !== undefined && refused.includes('ssh-remote+host') };
+		}
+
+		test('open every terminal on that host, however the working folder is written', async () => {
+			assert.deepStrictEqual({
+				tabs: await run(remotePreset),
+				current: await run({ ...remotePreset, layout: 'current', cwd: '//srv/c' }, { forceNewTerminal: true }),
+			}, {
+				tabs: { cwds: ['vscode-remote://ssh-remote%2Bhost/srv/a', 'vscode-remote://ssh-remote%2Bhost/srv/b', 'vscode-remote://ssh-remote%2Bhost/home/u/repo/sub'], refused: false },
+				current: { cwds: ['vscode-remote://ssh-remote%2Bhost/srv/c'], refused: false },
+			});
+		});
+
+		test('are refused before any terminal opens when the working folder is on another machine', async () => {
+			const cwd = URI.file('/work');
+			assert.deepStrictEqual({
+				tabs: await run(remotePreset, { cwd }),
+				current: await run({ ...remotePreset, layout: 'current' }, { cwd, forceNewTerminal: true }),
+				insert: await run({ ...remotePreset, action: 'insert', prompt: 'make' }, { cwd, forceNewTerminal: true }),
+			}, {
+				tabs: { cwds: [], refused: true },
+				current: { cwds: [], refused: true },
+				insert: { cwds: [], refused: true },
+			});
 		});
 	});
 

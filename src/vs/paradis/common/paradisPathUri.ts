@@ -10,6 +10,7 @@ import { toSlashes } from '../../base/common/extpath.js';
 import { joinPath } from '../../base/common/resources.js';
 import { URI } from '../../base/common/uri.js';
 import { Schemas } from '../../base/common/network.js';
+import { getRemoteName } from '../../platform/remote/common/remoteHosts.js';
 
 /** パスとして妥当な長さの上限。これを超える gitdir は破損とみなす。 */
 const MAX_GITDIR_PATH_LENGTH = 4096;
@@ -47,6 +48,23 @@ function paradisShareName(path: string): string | undefined {
 	return /^\/([^/]+)/.exec(path)?.[1];
 }
 
+/** 手元の Windows の共有（`\\wsl.localhost\...` など）を指すパスが混ざりうる接続先。 */
+const LOCAL_REMOTE_NAMES: ReadonlySet<string> = new Set(['wsl', 'dev-container', 'attached-container', 'k8s-container', 'exec']);
+
+/**
+ * `base` が SSH 先など、手元とは別の機械にあるか。そこで得たパスは、書き方によらずその機械のものとして扱う。
+ * WSL とコンテナは手元の機械で動くので含めない。ただし SSH 先の上のコンテナ（`dev-container+<id>@ssh-remote+<host>`）
+ * は別の機械にある。
+ */
+export function paradisIsOnAnotherMachine(base: URI): boolean {
+	if (base.scheme === Schemas.file) {
+		return false;
+	}
+	return base.scheme !== Schemas.vscodeRemote
+		|| base.authority.includes('@')
+		|| !LOCAL_REMOTE_NAMES.has(getRemoteName(base.authority).toLowerCase());
+}
+
 /**
  * 外部（git のメタデータ、ユーザー設定、他プロセスからの電文）で得たパス文字列を、
  * `base` と同じ scheme / authority のリソースへ写す。相対パスは `base` からの相対として解決する。
@@ -58,6 +76,9 @@ function paradisShareName(path: string): string | undefined {
  * `undefined` を返すのは次の2つだけで、それ以外は必ず URI を返す:
  * - `rawPath` が空白のみ
  * - `base` が UNC (`file:` + authority) なのに共有名にあたるセグメントを持たない（`file://share/` 等）
+ *
+ * SSH 先など別の機械の `base`（{@link paradisIsOnAnotherMachine}）では、`//` や `\\` で始まるパスも
+ * その機械のパスとして返す。結果の scheme と authority は必ず `base` と同じになる。
  *
  * 注意: UNC の `base` に POSIX 絶対パスを写す分岐は「共有のルート＝ファイルシステムのルート」を
  * 前提にしている。これが成り立つのは `\\wsl.localhost\<distro>` や `\\wsl$\<distro>` の類で、
@@ -82,7 +103,12 @@ export function paradisResolveExternalPath(base: URI, rawPath: string): URI | un
 		return URI.file(raw);
 	}
 
-	// UNC はホスト名を自分で持つので、どの名前空間から見ても同じ場所を指す。
+	// 別の機械のパスは、先頭の区切りがいくつあってもその機械の絶対パスとして扱う。
+	if (paradisIsOnAnotherMachine(base)) {
+		return base.with({ path: `/${toSlashes(raw).replace(/^\/+/, '')}` });
+	}
+
+	// UNC はホスト名を自分で持つので、手元の Windows と WSL・コンテナからは同じ場所を指す。
 	// URI.file() が UNC を authority へ切り出すのは先頭が `//` のときだけなので、
 	// Windows 以外で走るユニットテストでも同じ結果になるよう先に区切りを揃える。
 	if (kind === ParadisPathKind.Unc) {
@@ -100,7 +126,7 @@ export function paradisResolveExternalPath(base: URI, rawPath: string): URI | un
 		return share ? base.with({ path: `/${share}${toSlashes(raw)}` }) : undefined;
 	}
 
-	// vscode-remote 等。パスはリモート側の名前空間そのものなので付け替えるだけでよい。
+	// WSL とコンテナ。パスはリモート側の名前空間そのものなので付け替えるだけでよい。
 	// authority を持つ URI は path が `/` で始まらないと URI の検証で例外になる。
 	if (kind === ParadisPathKind.WindowsDrive) {
 		return base.with({ path: `/${toSlashes(raw)}` });

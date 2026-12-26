@@ -20,6 +20,9 @@ suite('ParadisPathUri', () => {
 		const wsl = URI.parse('file://wsl.localhost/Ubuntu/home/u/repo');
 		const wslLegacy = URI.parse('file://wsl%24/Ubuntu/home/u/repo');
 		const remote = URI.parse('vscode-remote://ssh-remote%2Bhost/home/u/repo');
+		const wslWindow = URI.parse('vscode-remote://wsl%2Bubuntu/home/u/repo');
+		const containerOnHost = URI.parse('vscode-remote://dev-container%2B7b7d%40ssh-remote%2Bhost/workspaces/repo');
+		const container = URI.parse('vscode-remote://dev-container%2B7b7d/workspaces/repo');
 
 		const resolve = (base: URI, path: string) => paradisResolveExternalPath(base, path)?.toString() ?? '<undefined>';
 
@@ -38,8 +41,17 @@ suite('ParadisPathUri', () => {
 			resolve(wsl, '//wsl.localhost/Ubuntu/home/u/wt'),
 			resolve(wsl, '\\\\wsl.localhost\\Ubuntu\\home\\u\\wt'),
 			resolve(wsl, 'D:/dev/wt'),
-			// UNC はホスト名を自分で持つので、リモートの名前空間からも抜ける
+			// SSH 先を基準にしたパスは、区切りが 2 つで始まっていても SSH 先のパスのまま
 			resolve(remote, '//host/share/x'),
+			resolve(remote, '\\\\host\\share\\x'),
+			resolve(remote, '/\\host/share/x'),
+			resolve(remote, '///home/u/wt'),
+			// WSL とコンテナのウィンドウは、手元の Windows の共有を指す書き方をそのまま使える
+			resolve(wslWindow, '//wsl.localhost/Ubuntu/home/u/wt'),
+			resolve(container, '//host/share/x'),
+			// SSH 先の上のコンテナは手元の機械ではない
+			resolve(containerOnHost, '//host/share/x'),
+			resolve(wslWindow, '/home/u/wt'),
 			// リモートは scheme と authority を保つ
 			resolve(remote, '/home/u/wt'),
 			resolve(remote, 'C:/dev/wt'),
@@ -66,7 +78,14 @@ suite('ParadisPathUri', () => {
 			'file://wsl.localhost/Ubuntu/home/u/wt',
 			// ドライブレターは URI 側で小文字に正規化される
 			'file:///d%3A/dev/wt',
+			'vscode-remote://ssh-remote%2Bhost/host/share/x',
+			'vscode-remote://ssh-remote%2Bhost/host/share/x',
+			'vscode-remote://ssh-remote%2Bhost/host/share/x',
+			'vscode-remote://ssh-remote%2Bhost/home/u/wt',
+			'file://wsl.localhost/Ubuntu/home/u/wt',
 			'file://host/share/x',
+			'vscode-remote://dev-container%2B7b7d@ssh-remote%2Bhost/host/share/x',
+			'vscode-remote://wsl%2Bubuntu/home/u/wt',
 			'vscode-remote://ssh-remote%2Bhost/home/u/wt',
 			'vscode-remote://ssh-remote%2Bhost/c%3A/dev/wt',
 			// 相対パスは joinPath が `..` を畳んで解決する
