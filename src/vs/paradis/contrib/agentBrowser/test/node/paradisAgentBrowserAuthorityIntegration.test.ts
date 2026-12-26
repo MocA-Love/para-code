@@ -1339,7 +1339,7 @@ suite('ParadisAgentBrowser authority integration', () => {
 		await new Promise<void>(resolve => setTimeout(resolve, 60));
 		seen.push(`unreadable, after the limit: ${await osc.shown()}`);
 		assert.deepStrictEqual({ changed, seen }, {
-			changed: false,
+			changed: true,
 			seen: [
 				'terminal state: permission confirmed',
 				'answered: working',

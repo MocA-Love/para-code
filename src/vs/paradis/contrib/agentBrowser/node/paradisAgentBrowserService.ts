@@ -2106,7 +2106,9 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		// hook の届く Codex のペインは、承認の確認が画面に出たことだけを見る（自動の審査を待たずに知らせてよい印）
 		if (status?.app === 'codex' && ingressLease !== undefined && this._hookReportedTokens.has(token)) {
-			return (paradisCodexApprovalReviews.noteProgramStatus(token, status.state, status.kind) && this._raiseCodexPrompt(token)) || clearedBackgroundWait;
+			const held = paradisCodexApprovalReviews.isHeld(token);
+			const prompt = paradisCodexApprovalReviews.noteProgramStatus(token, status.state, status.kind);
+			return (prompt && (this._raiseCodexPrompt(token) || held)) || clearedBackgroundWait;
 		}
 		if (status === undefined || ingressLease === undefined || (!antigravity && !paradisProgramStatusApplies(this._hookReportedTokens.has(token)))) {
 			return clearedBackgroundWait;

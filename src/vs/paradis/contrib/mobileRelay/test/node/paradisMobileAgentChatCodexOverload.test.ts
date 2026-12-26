@@ -166,16 +166,22 @@ suite('ParadisMobileAgentChat with Codex', () => {
 		paradisCodexApprovalReviews.noteSettledOnScreen(harness.token, paradisCodexApprovalReviews.screenPanes()[0].since);
 		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the settled approval stayed');
 		const allowed = state();
+		// 見誤りで解いた後に確認が出たら、カードを戻す
+		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, paradisCodexApprovalReviews.screenPanes()[0].since);
+		await waitFor(() => harness.tailer().currentInteraction() !== null, 'the prompt after a wrong release was not shown');
+		const late = state();
 		await harness.hook('PostToolUse', { ...tool, toolUseId: 'call_1' });
+		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the finished approval stayed');
 
 		await harness.hook('PreToolUse', { ...tool, toolUseId: 'call_2' });
 		await harness.hook('PermissionRequest', tool);
 		paradisCodexApprovalReviews.noteProgramStatus(harness.token, 'blocked', 'permission');
 		await waitFor(() => harness.tailer().currentInteraction() !== null, 'the prompt was not shown');
-		assert.deepStrictEqual({ reviewing, allowed, prompt: state() }, {
+		assert.deepStrictEqual({ reviewing, allowed, late, prompt: state() }, {
 			reviewing: { card: undefined, cards: 0, pending: true, live: 'tool' },
 			allowed: { card: undefined, cards: 0, pending: false, live: 'tool' },
-			prompt: { card: 'approval', cards: 1, pending: true, live: 'permission' },
+			late: { card: 'approval', cards: 1, pending: true, live: 'permission' },
+			prompt: { card: 'approval', cards: 2, pending: true, live: 'permission' },
 		});
 	}));
 

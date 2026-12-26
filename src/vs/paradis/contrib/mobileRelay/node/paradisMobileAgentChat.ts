@@ -3331,6 +3331,8 @@ class TranscriptTailer {
 	 * 返す）のは最後の1件で、それが解けたら次のものを出す。モバイルへ送る形は1件のまま変えない。
 	 */
 	private readonly approvalQueue: IParadisApprovalEntry[] = [];
+	/** 画面を見て外した Codex の承認（{@link dropReviewedApprovals}）。次の承認が来たら捨てる。 */
+	private releasedApprovals: IParadisApprovalEntry[] = [];
 	/** このターンで利用者が承認を拒否した（ターンの終わりで戻す。stoppedOnApproval）。 */
 	private approvalDeniedInTurn = false;
 	private approvalSeq = 0;
@@ -3436,6 +3438,7 @@ class TranscriptTailer {
 			if (extra?.review?.state === 'settled') {
 				return; // 出す前に決着した（自動の審査が決めた・ターンが終わった）
 			}
+			this.releasedApprovals = [];
 			const held = extra?.review?.state === 'held';
 			const interactionId = toolUseId ?? `approval:${this.epoch}:${this.approvalSeq++}`;
 			const request = paradisBuildAgentApprovalRequest(toolName, toolInput, extra?.agent);
@@ -3475,7 +3478,8 @@ class TranscriptTailer {
 	/** 待たせていた Codex の承認を、カード・会話・通知に出す（人の対応が要ると分かった・待つ上限を過ぎた）。 */
 	showHeldApprovals(): void {
 		this.enqueue(async () => {
-			let shown = false;
+			let shown = this.releasedApprovals.length > 0;
+			this.approvalQueue.push(...this.releasedApprovals.splice(0));
 			for (let index = 0; index < this.approvalQueue.length; index++) {
 				const { held, ...entry } = this.approvalQueue[index];
 				if (held !== undefined) {
@@ -3490,10 +3494,12 @@ class TranscriptTailer {
 		});
 	}
 
-	/** 自動の審査が決着した（画面で見た）Codex の承認を外す。 */
+	/** 自動の審査が決着した（画面で見た）Codex の承認を外す。見誤りで確認が出たら {@link showHeldApprovals} が戻す。 */
 	dropReviewedApprovals(): Promise<void> {
 		return this.enqueue(async () => {
-			if (this.removeApprovals(entry => entry.reviewed === true && entry.answered !== true)) {
+			const settled = (entry: IParadisApprovalEntry) => entry.reviewed === true && entry.answered !== true;
+			this.releasedApprovals = this.approvalQueue.filter(settled);
+			if (this.removeApprovals(settled)) {
 				this.notifyInteractionChanged();
 			}
 		});
@@ -7751,7 +7757,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/** hookを履歴とは独立したライブ状態へ反映する。 */
-	private updateLiveFromHook(event: IParadisAgentHookEvent): void {
+	private updateLiveFromHook(event: IParadisAgentHookEvent, approvalShown = false): void {
 		if (paradisIsLateHookAfterTurnEnd(event.event, event.at, this.lastTurnEndedAt.get(event.token))) {
 			return;
 		}
@@ -7799,7 +7805,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			}
 			case 'PermissionRequest': {
 				// Codex の自動の審査が決めるかもしれない間は、作業中の様子のままにする（知らせてよくなったら出す）
-				const review = paradisCodexApprovalReviews.ticketOf(event)?.state;
+				const review = approvalShown ? undefined : paradisCodexApprovalReviews.ticketOf(event)?.state;
 				if (review === 'settled') {
 					return;
 				}
@@ -10446,10 +10452,9 @@ export class ParadisMobileAgentChat extends Disposable {
 		if (kind === 'shown') {
 			this.tailers.get(token)?.showHeldApprovals();
 			if (heldPermission !== undefined) {
-				this.updateLiveFromHook(heldPermission);
+				this.updateLiveFromHook(heldPermission, true);
 			}
 		} else if (kind === 'released') {
-			this.liveHeldPermissions.delete(token);
 			void this.tailers.get(token)?.dropReviewedApprovals().then(() => this.settleLiveAfterApprovals(token, false));
 		}
 	}
