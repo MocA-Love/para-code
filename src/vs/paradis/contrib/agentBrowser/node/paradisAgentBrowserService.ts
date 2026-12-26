@@ -112,7 +112,7 @@ import { PARADIS_AGENT_CLI_ENABLED_SETTING, PARADIS_CURSOR_LABEL_INSTRUCTION, PA
 import { IParadisAgentInstructionPart, IParadisAgentInstructionSection, IParadisCliCatalog, PARADIS_CLI_CATALOG_METHOD, ParadisCliConversations, ParadisCliGroup, paradisBuildCliCatalog, paradisCliCallMetaOf, paradisMcpInstructionsText } from '../common/paradisCliCatalog.js';
 import { IParadisMcpCursorIdentity, IParadisMcpOwningWindowRequest, IParadisMcpPaneAgentStatus, IParadisMcpBuiltinWriteTarget, IParadisMcpPaneTab, IParadisMcpToolCallContext, IParadisMcpToolProvider, ParadisMcpCallerKind, ParadisMcpOwningWindowResult, paradisActiveMcpConfinedPanes, paradisMcpBuiltinWriter, paradisMcpCallRefusalFor, paradisRegisteredMcpToolProviders } from '../common/paradisMcpToolProvider.js';
 import { paradisWithReadOnlyToolAnnotation } from '../common/paradisMcpReadOnlyTools.js';
-import { PARADIS_SCREENSHOT_FETCH_PATH, ParadisScreenshotHandoff, paradisAppendScreenshotFetchHint, paradisReadScreenshotFile, paradisScreenshotContentType, paradisScreenshotIdFromUrl, paradisScreenshotPathsFromToolResult } from './paradisScreenshotHandoff.js';
+import { PARADIS_SCREENSHOT_FETCH_PATH, ParadisScreenshotHandoff, paradisAppendScreenshotFetchHint, paradisReadScreenshotFile, paradisScreenshotContentType, paradisResolveHandoffFile, paradisScreenshotIdFromUrl, paradisTakeSavedFile } from './paradisScreenshotHandoff.js';
 import { PARADIS_PAGE_OPS_TOOL_NAME_SET, ParadisBrowserPageOps, paradisPageOpsOwnerKey } from './paradisBrowserPageOps.js';
 import { paradisAdjustDevtoolsToolResult, paradisStripInternalDevtoolsArguments, paradisWithScriptHints } from './paradisDevtoolsToolAdjustments.js';
 import { PARADIS_BROWSER_QUERY_TOOL_NAME_SET, ParadisBrowserQuery } from './paradisBrowserQuery.js';
@@ -8977,7 +8977,8 @@ export class ParadisAgentBrowserService extends Disposable {
 				if (result !== undefined) {
 					// ファイルへ落ちたスクリーンショットは、呼び出し元が別の機械に居ると見えない。
 					// 取りに来るための口を添える（保存に失敗した場合も、どこへ書こうとしたかは示す）。
-					return name === 'take_screenshot' && offerScreenshotHandoff ? this._offerScreenshotHandoff(ingressLease.token, result, args) : result;
+					const taken = paradisTakeSavedFile(result);
+					return name === 'take_screenshot' && offerScreenshotHandoff ? await this._offerScreenshotHandoff(ingressLease, taken.result, taken.savedFile, args) : taken.result;
 				}
 			}
 			throw new JsonRpcMethodError(-32602, `Unknown tool: ${name}`);
@@ -9133,24 +9134,22 @@ export class ParadisAgentBrowserService extends Disposable {
 	 * 保存が成功したか失敗したかに関わらず、`filePath` が渡されている限り「実際にどのマシン/
 	 * プロセスで書き込みを試みたか」は必ず案内する（詳細は paradisAppendScreenshotFetchHint 参照）。
 	 */
-	private _offerScreenshotHandoff(token: string, result: unknown, toolArgs: unknown): unknown {
+	private async _offerScreenshotHandoff(ingressLease: IParadisAgentBrowserIngressLease, result: unknown, savedFile: string | undefined, toolArgs: unknown): Promise<unknown> {
 		const requestedFilePath = typeof (toolArgs as { filePath?: unknown } | undefined)?.filePath === 'string';
-		// パスの解析（応答本文から読めるかどうか）と、取り出し口を登録できるかどうか（ゲートウェイの
-		// ポートが確定しているか）は別の話。混同すると、保存には成功しているのにポート未確定な
-		// だけの状況で「パースできなかった」という誤った案内が出る。paths はポートの有無に関係なく
-		// 常に読み、targets（実際の取り出し口）だけをポート確定時に限って作る。
-		const paths = paradisScreenshotPathsFromToolResult(result);
+		// 登録するのは、道具が書き出したと知らせたファイル（savedFile）で、一時フォルダの中にあるものだけ。
+		// 保存できたかどうかと、取り出し口を登録できるかどうか（ゲートウェイのポートが確定しているか）は別の話で、
+		// 混同すると、保存には成功しているのに誤った案内が出る。取り出し口だけをポート確定時に限って作る。
+		const file = savedFile === undefined ? undefined : await paradisResolveHandoffFile(savedFile, this._devtoolsProxy.ensureTemporaryDirectory());
+		this._requireIngressLease(ingressLease);
 		const localPort = this._port;
-		const targets = localPort === undefined
-			? []
-			: paths.map(path => ({ id: this._screenshotHandoff.register(token, path), localPort }));
-		return paradisAppendScreenshotFetchHint(result, targets, requestedFilePath, paths.length > 0);
+		const targets = file === undefined || localPort === undefined ? [] : [{ id: this._screenshotHandoff.register(ingressLease.token, file), localPort }];
+		return paradisAppendScreenshotFetchHint(result, targets, requestedFilePath, file !== undefined ? 'offerable' : savedFile !== undefined ? 'elsewhere' : 'none');
 	}
 
 	/**
 	 * 保存済みスクリーンショットの取り出し (GET /paradis-mcp/screenshot/<id>)。
 	 *
-	 * 渡すのは私たちが登録したパスだけで、要求側はパスを指定できない。撮ったペインと同じ
+	 * 渡すのは私たちが登録したパス（道具が一時フォルダへ書き出したファイル）だけで、要求側はパスを指定できない。撮ったペインと同じ
 	 * トークンでなければ渡さない。
 	 */
 	private async _handleScreenshotFetch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -9172,7 +9171,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		try {
 			activeRequest = this._trackActiveRequest(req, res);
 			const path = this._screenshotHandoff.resolve(token, id);
-			const body = path === undefined ? undefined : await paradisReadScreenshotFile(path, activeRequest.controller.signal);
+			const body = path === undefined ? undefined : await paradisReadScreenshotFile(path, this._devtoolsProxy.ensureTemporaryDirectory(), activeRequest.controller.signal);
 			// クライアント切断時は読み込みが signal で止まって undefined になり得る。その場合
 			// レスポンスはもう書けないので、404 と混同せずに静かに諦める。
 			if (activeRequest.controller.signal.aborted) {
