@@ -30,6 +30,7 @@ import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { NativeParsedArgs } from '../../../../platform/environment/common/argv.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
 import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../../platform/shell/node/paradisCachedShellEnv.js';
 import { reportParadisShellEnvDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { IParadisAivisMuteBridgeService, PARADIS_AIVIS_MUTE_BRIDGE_CHANNEL } from '../common/paradisAivisMuteBridge.js';
@@ -147,6 +148,7 @@ export class ParadisAivisMuteBridgeService implements IParadisAivisMuteBridgeSer
 				encoding: 'utf8',
 				timeout: EXEC_TIMEOUT_MS,
 				windowsHide: true,
+				cwd: paradisCliWorkingDirectory(),
 				env: { ...env, NO_COLOR: '1' }
 			}, (err, _stdout, stderr) => {
 				execution.completed = true;

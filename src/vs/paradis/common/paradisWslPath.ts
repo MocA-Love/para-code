@@ -45,6 +45,11 @@ function paradisIsUncPath(rawPath: string): boolean {
 	return /^[\\/]{2}[^\\/]/.test(rawPath);
 }
 
+/** WSL の共有（`\\wsl.localhost\...` / `\\wsl$\...`）を指しているか。ディストロ名やその先が正しいかは問わない。 */
+export function paradisIsWslUncHost(rawPath: string): boolean {
+	return paradisIsUncPath(rawPath) && PARADIS_WSL_UNC_HOSTS.includes(rawPath.split(/[\\/]+/)[1]?.toLowerCase() ?? '');
+}
+
 /**
  * `\\wsl.localhost\<distro>\home\u\repo` のような UNC を、ディストロ名と Linux 側の絶対パスへ分解する。
  * WSL を指さないパス（ローカルのドライブパス、他ホストの共有、相対パス）では undefined を返す。

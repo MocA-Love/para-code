@@ -10,12 +10,14 @@
 // hook の信頼・モデル一覧が共有する）。実ファイルは見ず、有無を決めた偽の fileExists で確かめる。
 
 import assert from 'assert';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { timeout } from '../../../base/common/async.js';
 import { join } from '../../../base/common/path.js';
 import { isWindows } from '../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
+import { paradisCliWorkingDirectory } from '../../node/paradisCliWorkingDirectory.js';
+import { paradisAbsolutePathEntries, paradisFindExecutableOnPath, paradisWithAbsolutePath } from '../../node/paradisExecutablePath.js';
 import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRunningAgentClis, paradisResolveAgentCli, paradisRunAgentCli } from '../../node/paradisAgentCli.js';
 
 (isWindows ? suite.skip : suite)('Paradis agent CLI resolution', () => {
@@ -32,6 +34,116 @@ import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRu
 		const files = existing('/launcher/codex', 'relative/codex', '/usr/bin/codex');
 		const found = await paradisResolveAgentCli('codex', { PATH: '/launcher:relative:/usr/bin' }, { excludeDirs: ['/launcher'], homeDir: HOME, platform: 'linux', fileExists: files.fileExists });
 		assert.deepStrictEqual({ found, asked: files.asked }, { found: '/usr/bin/codex', asked: ['/usr/bin/codex'] });
+	});
+
+	test('does not look in the working directory when PATH has no match, an empty entry or a relative entry', async () => {
+		const before = process.env['VSCODE_CWD'];
+		process.env['VSCODE_CWD'] = '/work';
+		try {
+			const inWorkingDirectory = ['/work/claude', '/work/tools/claude', 'claude', 'tools/claude'];
+			const resolve = (PATH: string, ...installed: string[]) => paradisResolveAgentCli('claude', { PATH }, { homeDir: HOME, platform: 'linux', fileExists: existing(...inWorkingDirectory, ...installed).fileExists });
+			assert.deepStrictEqual({
+				noMatch: await resolve('/usr/bin'),
+				emptyEntries: await resolve(':/usr/bin::/bin:'),
+				relativeEntries: await resolve('.:tools:./tools:/usr/bin'),
+				knownLocation: await resolve('/usr/bin', `${HOME}/.local/bin/claude`),
+				laterEntry: await resolve('.::/usr/bin:/opt/homebrew/bin', '/opt/homebrew/bin/claude'),
+			}, {
+				noMatch: undefined,
+				emptyEntries: undefined,
+				relativeEntries: undefined,
+				knownLocation: `${HOME}/.local/bin/claude`,
+				laterEntry: '/opt/homebrew/bin/claude',
+			});
+		} finally {
+			if (before === undefined) {
+				delete process.env['VSCODE_CWD'];
+			} else {
+				process.env['VSCODE_CWD'] = before;
+			}
+		}
+	});
+
+	test('finds CLIs installed by the common package managers from PATH', async () => {
+		const posixDirs = ['/opt/homebrew/bin', '/usr/local/bin', `${HOME}/.nvm/versions/node/v24.1.0/bin`, `${HOME}/.volta/bin`, `${HOME}/.local/share/mise/shims`];
+		const posix = await Promise.all(posixDirs.map(dir => paradisFindExecutableOnPath('codex', { PATH: `/usr/bin:${dir}` }, { platform: 'darwin', fileExists: existing(`${dir}/codex`).fileExists })));
+		const npm = 'C:\\Users\\u\\AppData\\Roaming\\npm';
+		const windows = await paradisFindExecutableOnPath('codex', { Path: `C:\\Windows;.;;${npm}`, PATHEXT: '.EXE;.CMD' }, { platform: 'win32', fileExists: existing('codex.CMD', `${npm}\\codex`, `${npm}\\codex.CMD`).fileExists });
+		assert.deepStrictEqual({ posix, windows }, { posix: posixDirs.map(dir => `${dir}/codex`), windows: `${npm}\\codex.CMD` });
+	});
+
+	test('keeps only absolute PATH entries in the environment of a CLI started in the background', () => {
+		assert.deepStrictEqual({
+			entries: paradisAbsolutePathEntries(':/a:.:b:/c:', 'linux'),
+			mixed: paradisWithAbsolutePath({ PATH: './node_modules/.bin:/usr/bin::/bin', HOME }, 'linux'),
+			nothingLeft: paradisWithAbsolutePath({ PATH: '', HOME }, 'linux'),
+			windows: paradisWithAbsolutePath({ Path: 'C:\\Windows;tools;D:\\bin;"C:\\Program Files\\nodejs";"tools"' }, 'win32'),
+		}, {
+			entries: ['/a', '/c'],
+			mixed: { PATH: '/usr/bin:/bin', HOME },
+			nothingLeft: { HOME },
+			windows: { Path: 'C:\\Windows;D:\\bin;C:\\Program Files\\nodejs' },
+		});
+	});
+
+	test('a CLI started by name is not taken from its working directory', async () => {
+		const root = mkdtempSync(join(tmpdir(), 'paradis-agent-cli-'));
+		try {
+			const work = join(root, 'work');
+			const bin = join(root, 'bin');
+			for (const [dir, output] of [[work, 'working directory'], [bin, 'PATH']]) {
+				mkdirSync(dir);
+				writeFileSync(join(dir, 'paradis-test-cli'), `#!/bin/sh\necho '${output}'\n`);
+				chmodSync(join(dir, 'paradis-test-cli'), 0o755);
+			}
+			const result = await paradisRunAgentCli('paradis-test-cli', [], { env: { PATH: `:.:${bin}` }, cwd: work, timeoutMs: 5_000 });
+			assert.deepStrictEqual({ stdout: result.stdout, exitCode: result.exitCode }, { stdout: 'PATH\n', exitCode: 0 });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test('a CLI started without a working directory runs in the folder Para Code keeps for it', async () => {
+		const project = mkdtempSync(join(tmpdir(), 'paradis-agent-cli-'));
+		const before = process.cwd();
+		try {
+			writeFileSync(join(project, 'package.json'), '{ "name": "some-project" }');
+			process.chdir(project);
+			const result = await paradisRunAgentCli('/bin/sh', ['-c', 'pwd -P; cat package.json'], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 5_000 });
+			assert.strictEqual(result.stdout, `${realpathSync(paradisCliWorkingDirectory())}\n{ "private": true }\n`);
+		} finally {
+			process.chdir(before);
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	test('the working directory for background CLIs is recreated when it is gone and falls back when it cannot be created', () => {
+		const root = mkdtempSync(join(tmpdir(), 'paradis-agent-cli-'));
+		try {
+			const folder = paradisCliWorkingDirectory(root);
+			rmSync(folder, { recursive: true });
+			const again = paradisCliWorkingDirectory(root);
+			const recreated = existsSync(join(again, 'package.json'));
+
+			const blocked = join(root, 'blocked');
+			mkdirSync(blocked);
+			writeFileSync(join(blocked, '.para-code'), '');
+			assert.deepStrictEqual({
+				folder,
+				again,
+				recreated,
+				blocked: paradisCliWorkingDirectory(blocked),
+				noHome: paradisCliWorkingDirectory(join(blocked, '.para-code', 'home')),
+			}, {
+				folder: join(root, '.para-code', 'cli'),
+				again: folder,
+				recreated: true,
+				blocked,
+				noHome: '/',
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	test('falls back to the common install locations in one shared order', async () => {

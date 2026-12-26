@@ -8,12 +8,26 @@ import * as cp from 'child_process';
 import * as sinon from 'sinon';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
+import { paradisCliWorkingDirectory } from '../../../../node/paradisCliWorkingDirectory.js';
 import { ParadisRtkService } from '../../node/paradisRtkChannel.js';
 
 suite('ParadisRtk process lifecycle', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	teardown(() => sinon.restore());
+
+	test('runs rtk outside of any project', async () => {
+		let cwd: unknown;
+		const execFile = ((_file: string, _args: readonly string[], options: cp.ExecFileOptionsWithStringEncoding, callback: (error: NodeJS.ErrnoException | null, stdout: string, stderr: string) => void) => {
+			cwd = options.cwd;
+			callback(null, JSON.stringify({ summary: { total: 1 } }), '');
+			return { pid: undefined, exitCode: 0, signalCode: null, kill: () => true } as unknown as cp.ChildProcess;
+		}) as unknown as typeof cp.execFile;
+		const service = new ParadisRtkService(new NullLogService(), undefined, undefined, execFile, undefined, false);
+		await service.fetchSummary({ executablePath: '/test/rtk' });
+		service.dispose();
+		assert.strictEqual(cwd, paradisCliWorkingDirectory());
+	});
 
 	test('owns the 60 second deadline and clears it after callback completion', async () => {
 		const clock = sinon.useFakeTimers();
