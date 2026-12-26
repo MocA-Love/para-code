@@ -2114,11 +2114,11 @@ export class ParadisAgentChatView extends Disposable {
 				? this.host.answersWithoutTerminal === true
 					? localize('paradisAgentChat.approvalIncompleteDirect', "全部を確かめられないので、ここからは許可できません")
 					: localize('paradisAgentChat.approvalIncomplete', "許可するときは、ターミナルで全部を確かめてから答えてください")
-			: this.host.answersWithoutTerminal === true
-				? (approvalState?.sent ? localize('paradisAgentChat.sentDirectNote', "送りました") : localize('paradisAgentChat.answerDirectNote', "答えはこの会話のこの確認にだけ返ります"))
-				: approvalState?.sent
-					? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
-					: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
+				: this.host.answersWithoutTerminal === true
+					? (approvalState?.sent ? localize('paradisAgentChat.sentDirectNote', "送りました") : localize('paradisAgentChat.answerDirectNote', "答えはこの会話のこの確認にだけ返ります"))
+					: approvalState?.sent
+						? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
+						: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
 		footer.classList.toggle('error', approvalState?.error !== undefined);
 		return card;
 	}
