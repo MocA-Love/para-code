@@ -1872,7 +1872,7 @@ export class ParadisCreateWorktreeDialog extends Disposable {
 			// allow-any-unicode-next-line
 			sub(localize('paradis.createWorktree.note.forkPullRequestSub', "push しても、fork の元のブランチには載りません。"));
 			// allow-any-unicode-next-line
-			sub(localize('paradis.createWorktree.note.forkPullRequestTrust', "ほかの人のコードなので、エージェントのフォルダの信頼は Para Code からは書きません。"));
+			sub(localize('paradis.createWorktree.note.forkPullRequestTrust', "ほかの人のコードなので、エージェントのフォルダの信頼は Para Code からは書かず、Para Code が動かす git は hook を使いません。hook を使う操作（Git LFS を含む push など）は、ターミナルから行ってください。"));
 			return;
 		}
 		icon.className = ThemeIcon.asClassName(plan.kind === 'behind' || plan.kind === 'diverged' || plan.kind === 'missing' ? Codicon.warning : Codicon.info);

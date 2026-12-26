@@ -2,6 +2,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { commandPath } from './executables.js';
+import { gitHookOptions } from './gitHooks.js';
 import type { ITaskBoardPrRef, ITaskBoardStep, ITaskBoardTask } from '@engine/paradisTaskBoard.js';
 import type { ITaskBoardRunPort, TaskBoardEngine } from '@engine/paradisTaskBoardEngine.js';
 import type { CommandApproval } from './commandApproval.js';
@@ -145,10 +146,16 @@ export class CommandRunner implements ITaskBoardRunPort {
 		return true;
 	}
 
-	/** コマンドを走らせ、出力をターミナル欄へ流す。`shell` が false なら argv をそのまま渡す。 */
-	private exec(task: ITaskBoardTask, cwd: string, command: string | readonly string[], shell: boolean): Promise<{ code: number | null; signal: string | null; cancelled: boolean; stdout: string }> {
+	/** git を走らせ、出力をターミナル欄へ流す。hook の扱いは workspaces.ts の git() と同じ。 */
+	private async execGit(task: ITaskBoardTask, cwd: string, args: readonly string[], alive: () => boolean): Promise<{ code: number | null; signal: string | null; cancelled: boolean; stdout: string }> {
+		const options = await gitHookOptions(cwd, args);
+		return alive() ? this.exec(task, cwd, ['git', ...options, ...args], false, ['git', ...args]) : { code: null, signal: null, cancelled: true, stdout: '' };
+	}
+
+	/** コマンドを走らせ、出力をターミナル欄へ流す。`shell` が false なら argv をそのまま渡す。`shown` はターミナル欄に出すコマンド。 */
+	private exec(task: ITaskBoardTask, cwd: string, command: string | readonly string[], shell: boolean, shown = command): Promise<{ code: number | null; signal: string | null; cancelled: boolean; stdout: string }> {
 		const engine = this.engine;
-		const display = typeof command === 'string' ? command : command.map(a => /\s/.test(a) ? JSON.stringify(a) : a).join(' ');
+		const display = typeof shown === 'string' ? shown : shown.map(a => /\s/.test(a) ? JSON.stringify(a) : a).join(' ');
 		if (this.disposed) {
 			return Promise.resolve({ code: null, signal: null, cancelled: true, stdout: '' });
 		}
@@ -279,8 +286,8 @@ export class CommandRunner implements ITaskBoardRunPort {
 			if (changed.length && engine.flowOf(task).workspace.commit === 'board' && !untracked) {
 				// ボードに任せるフロー: 追跡しているファイルの変更だけをまとめてコミットしてから進める
 				const message = task.issue ? `${task.title} (#${task.issue.number})` : task.title;
-				const add = await this.exec(task, cwd, ['git', 'add', '-u'], false);
-				const commit = add.code === 0 && !add.cancelled && alive() ? await this.exec(task, cwd, ['git', 'commit', '--quiet', '-m', message], false) : add;
+				const add = await this.execGit(task, cwd, ['add', '-u'], alive);
+				const commit = add.code === 0 && !add.cancelled && alive() ? await this.execGit(task, cwd, ['commit', '--quiet', '-m', message], alive) : add;
 				if (commit.cancelled || !alive()) {
 					return;
 				}
@@ -311,7 +318,7 @@ export class CommandRunner implements ITaskBoardRunPort {
 				return;
 			}
 			if (localAhead > 0) {
-				const push = await this.exec(task, cwd, ['git', 'push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`], false);
+				const push = await this.execGit(task, cwd, ['push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`], alive);
 				if (push.cancelled || !alive()) {
 					return;
 				}
