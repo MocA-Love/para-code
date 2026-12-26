@@ -49,7 +49,7 @@ function paradisShareName(path: string): string | undefined {
 }
 
 /** 手元の Windows の共有（`\\wsl.localhost\...` など）を指すパスが混ざりうる接続先。 */
-const LOCAL_REMOTE_NAMES: ReadonlySet<string> = new Set(['wsl', 'dev-container', 'attached-container', 'k8s-container', 'exec']);
+const LOCAL_REMOTE_NAMES: ReadonlySet<string> = new Set(['wsl', 'dev-container', 'attached-container']);
 
 /**
  * `base` が SSH 先など、手元とは別の機械にあるか。そこで得たパスは、書き方によらずその機械のものとして扱う。

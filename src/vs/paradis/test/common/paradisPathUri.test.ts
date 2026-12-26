@@ -51,6 +51,7 @@ suite('ParadisPathUri', () => {
 			resolve(container, '//host/share/x'),
 			// SSH 先の上のコンテナは手元の機械ではない
 			resolve(containerOnHost, '//host/share/x'),
+			resolve(URI.parse('vscode-remote://k8s-container%2Bpod/app'), '//host/share/x'),
 			resolve(wslWindow, '/home/u/wt'),
 			// リモートは scheme と authority を保つ
 			resolve(remote, '/home/u/wt'),
@@ -85,6 +86,7 @@ suite('ParadisPathUri', () => {
 			'file://wsl.localhost/Ubuntu/home/u/wt',
 			'file://host/share/x',
 			'vscode-remote://dev-container%2B7b7d@ssh-remote%2Bhost/host/share/x',
+			'vscode-remote://k8s-container%2Bpod/host/share/x',
 			'vscode-remote://wsl%2Bubuntu/home/u/wt',
 			'vscode-remote://ssh-remote%2Bhost/home/u/wt',
 			'vscode-remote://ssh-remote%2Bhost/c%3A/dev/wt',
