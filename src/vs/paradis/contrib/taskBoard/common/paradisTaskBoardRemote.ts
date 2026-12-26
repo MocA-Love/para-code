@@ -17,7 +17,7 @@
 
 import { paradisRestrictedGitArgsError } from '../../workspaceSwitch/common/paradisGitRestrictedArgs.js';
 import { paradisWorktreeBranchArgs } from '../../workspaceSwitch/common/paradisWorktreeExistingBranch.js';
-import { PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE, paradisTaskBoardHasHiddenCharacters } from './paradisTaskBoardDisplayText.js';
+import { PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE, PARADIS_TASK_BOARD_HIDDEN_CHARACTERS_MESSAGE, PARADIS_TASK_BOARD_MAX_COMMAND_CHARS, paradisTaskBoardHasHiddenCharacters, paradisTaskBoardIsCommandTooLong } from './paradisTaskBoardDisplayText.js';
 
 /** REH のチャネル名。 */
 export const PARADIS_TASK_BOARD_REMOTE_CHANNEL = 'paradisTaskBoardRemote';
@@ -49,7 +49,7 @@ export const PARADIS_TASK_BOARD_REMOTE_LIMITS = {
 	/** git の出力（stdout と stderr それぞれ）。 */
 	maxGitOutputChars: 4 * 1024 * 1024,
 	/** 工程のコマンドの本文の長さ。 */
-	maxCommandChars: 16 * 1024,
+	maxCommandChars: PARADIS_TASK_BOARD_MAX_COMMAND_CHARS,
 	/** 読むファイル（成果物）の大きさ。 */
 	maxReadBytes: 4 * 1024 * 1024,
 	/** 書くファイル（フローの定義、`.para/` の中）の大きさ。 */
@@ -418,8 +418,11 @@ export function paradisTaskBoardRemoteCommandError(command: unknown): string | u
 	if (typeof command !== 'string' || command.trim().length === 0) {
 		return 'command must not be empty';
 	}
-	if (command.length > PARADIS_TASK_BOARD_REMOTE_LIMITS.maxCommandChars || command.includes('\0')) {
-		return 'command is too long or contains NUL';
+	if (command.includes('\0')) {
+		return 'command contains NUL';
+	}
+	if (paradisTaskBoardIsCommandTooLong(command)) {
+		return PARADIS_TASK_BOARD_COMMAND_TOO_LONG_MESSAGE;
 	}
 	// 確認のダイアログで見えない・別の文字に見える文字（向きを変える文字、幅の無い文字、改行以外の制御文字）
 	if (paradisTaskBoardHasHiddenCharacters(command)) {

@@ -136,6 +136,7 @@ suite('Paradis task board relay - window side', () => {
 			parse({ kind: 'git', place: ROOT, git: { kind: 'commit', message: 'x' } }),
 			parse({ kind: 'git', place: ROOT, git: { kind: 'addTracked' } }),
 			parse({ kind: 'runCommand', command: 'rm -rf /' }),
+			parse({ kind: 'runCommand', place: ROOT, runId: 'r1', command: `a${'\n'.repeat(9000)}b`, step: { flowId: 'f', stepId: 's', source: 'team' } }),
 			parse({ kind: 'readFile', place: ROOT, path: '.env' }),
 			parse({ kind: 'writeFile', path: '.para-code/paracode.json', content: '{}', place: '/etc' }),
 			parse({ kind: 'writeFile', path: 'package.json', content: '{}' }),
@@ -148,7 +149,7 @@ suite('Paradis task board relay - window side', () => {
 			'invalid', 'unavailable',
 			{ kind: 'git', place: ROOT, git: { kind: 'commit', message: 'x' } },
 			{ kind: 'git', place: ROOT, git: { kind: 'addTracked' } },
-			'invalid', 'rejected',
+			'invalid', 'rejected', 'rejected',
 			{ kind: 'writeFile', path: '.para-code/paracode.json', content: '{}' },
 			'rejected', 'invalid',
 		]);

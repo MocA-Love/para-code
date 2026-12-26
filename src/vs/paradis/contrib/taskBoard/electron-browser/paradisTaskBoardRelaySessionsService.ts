@@ -23,18 +23,22 @@ import { createDecorator } from '../../../../platform/instantiation/common/insta
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { IWorkspaceTrustRequestService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IWorkbenchEnvironmentService } from '../../../../workbench/services/environment/common/environmentService.js';
 import { IRemoteAgentService } from '../../../../workbench/services/remote/common/remoteAgentService.js';
 import { IParadisWorkspaceSwitchService, IParadisWorktreeService, paradisListSpaces } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { PARADIS_TASK_BOARD_BRIDGE_CHANNEL } from '../common/paradisTaskBoardBridge.js';
-import { paradisTaskBoardCommandPreview } from '../common/paradisTaskBoardDisplayText.js';
+import { ParadisTaskBoardCommandApprovals } from '../common/paradisTaskBoardCommandApproval.js';
+import { paradisTaskBoardCommandPreview, paradisTaskBoardPreviousCommandPreview } from '../common/paradisTaskBoardDisplayText.js';
 import { PARADIS_TASK_BOARD_REMOTE_CHANNEL } from '../common/paradisTaskBoardRemote.js';
-import { IParadisTaskBoardRelayApproval, IParadisTaskBoardRelayCommandConfirmation, IParadisTaskBoardRelayLaunchToolsConfirmation, IParadisTaskBoardRelayPushConfirmation, IParadisTaskBoardRelayRecord, PARADIS_TASK_BOARD_RELAY_CONFIRM_TIMEOUT_MS, ParadisTaskBoardRelaySessions } from '../common/paradisTaskBoardRelaySessions.js';
+import { IParadisTaskBoardRelayApproval, IParadisTaskBoardRelayCommandConfirmation, IParadisTaskBoardRelayLaunchToolsConfirmation, IParadisTaskBoardRelayPushConfirmation, IParadisTaskBoardRelayRecord, IParadisTaskBoardRelaySessionsHost, PARADIS_TASK_BOARD_RELAY_CONFIRM_TIMEOUT_MS, ParadisTaskBoardRelaySessions } from '../common/paradisTaskBoardRelaySessions.js';
 
 export const IParadisTaskBoardRelaySessionsService = createDecorator<IParadisTaskBoardRelaySessionsService>('paradisTaskBoardRelaySessionsService');
 
 export interface IParadisTaskBoardRelaySessionsService extends Pick<ParadisTaskBoardRelaySessions, 'prepare' | 'bind' | 'close' | 'handle' | 'launchTarget' | 'launchApprovalFlags'> {
 	readonly _serviceBrand: undefined;
+	/** 手元のボードの工程のコマンドの承認（フォルダの信頼と、コマンドの全文の確認）。 */
+	readonly localCommands: ParadisTaskBoardCommandApprovals;
 }
 
 /** 工程のコマンドの承認（リポジトリ・フロー・工程ごと）。接続先のリポジトリには書かない。 */
@@ -62,25 +66,41 @@ async function confirmCommand(dialogService: IDialogService, notificationService
 			// allow-any-unicode-next-line
 			: localize('paradis.taskBoard.relay.sourceDefault', "既定のフロー（実行するのはリポジトリの中のファイルです）");
 	const detail = [
-		// allow-any-unicode-next-line
-		localize('paradis.taskBoard.relay.confirmWhere', "接続先: {0}\nリポジトリ: {1}\n作業場所: {2}", request.authority, request.repository, request.place),
+		request.authority !== undefined
+			// allow-any-unicode-next-line
+			? localize('paradis.taskBoard.relay.confirmWhere', "接続先: {0}\nリポジトリ: {1}\n作業場所: {2}", request.authority, request.repository, request.place)
+			// allow-any-unicode-next-line
+			: localize('paradis.taskBoard.confirmWhereLocal', "リポジトリ: {0}\n作業場所: {1}", request.repository, request.place),
 		// allow-any-unicode-next-line
 		localize('paradis.taskBoard.relay.confirmStep', "ボードからの申告: フロー「{0}」（{1}）の工程「{2}」", request.step.flowName, source, request.step.stepName),
 		// allow-any-unicode-next-line
 		localize('paradis.taskBoard.relay.confirmSize', "コマンド: {0} 行・{1} 文字・SHA-256 {2}…（下に行番号を付けて全文を出しています。最後の行まで確かめてください）", preview.lines, preview.characters, preview.hashPrefix),
-		// allow-any-unicode-next-line
-		localize('paradis.taskBoard.relay.confirmNote', "コマンドはこの利用者の権限で接続先で動きます。承認しても、コマンドが読むファイル（テストのスクリプトなど）は担当が書き換えられます。10 分たつと、このダイアログで押しても実行しません。"),
+		request.authority === undefined
+			// allow-any-unicode-next-line
+			? localize('paradis.taskBoard.confirmNoteLocal', "コマンドは、この PC であなたの権限で動きます。承認しても、コマンドが読むファイル（テストのスクリプトなど）は担当が書き換えられます。10 分たつと、このダイアログで押しても実行しません。")
+			// allow-any-unicode-next-line
+			: localize('paradis.taskBoard.relay.confirmNote', "コマンドはこの利用者の権限で接続先で動きます。承認しても、コマンドが読むファイル（テストのスクリプトなど）は担当が書き換えられます。10 分たつと、このダイアログで押しても実行しません。"),
 	].join('\n\n');
 	const markdown = new MarkdownString(undefined, { supportThemeIcons: false, supportHtml: false })
 		// allow-any-unicode-next-line
 		.appendMarkdown(localize('paradis.taskBoard.relay.confirmCommandHeading', "**実行するコマンド**")).appendCodeblock('text', preview.numbered);
 	if (request.previous !== undefined) {
-		const previous = paradisTaskBoardCommandPreview(request.previous, '');
+		const previous = paradisTaskBoardPreviousCommandPreview(preview, request.previous);
 		// allow-any-unicode-next-line
-		markdown.appendMarkdown(localize('paradis.taskBoard.relay.confirmPreviousHeading', "**前に承認した本文**（{0} 行）", previous.lines)).appendCodeblock('text', previous.numbered);
+		markdown.appendMarkdown(localize('paradis.taskBoard.relay.confirmPreviousHeading', "**前に承認した本文**（{0} 行）", previous.lines));
+		if (previous.numbered !== undefined) {
+			markdown.appendCodeblock('text', previous.numbered);
+		} else {
+			// allow-any-unicode-next-line
+			markdown.appendMarkdown('\n\n' + localize('paradis.taskBoard.relay.confirmPreviousOmitted', "長いので省きました。上の「実行するコマンド」は全文です。"));
+		}
 	}
 	// allow-any-unicode-next-line
-	const message = request.previous !== undefined ? localize('paradis.taskBoard.relay.confirmChanged', "タスクボードの工程のコマンドが変わりました。実行しますか？") : localize('paradis.taskBoard.relay.confirmNew', "タスクボードの工程のコマンドを、SSH の接続先で実行しますか？");
+	const message = request.previous !== undefined ? localize('paradis.taskBoard.relay.confirmChanged', "タスクボードの工程のコマンドが変わりました。実行しますか？")
+		// allow-any-unicode-next-line
+		: request.authority === undefined ? localize('paradis.taskBoard.confirmNewLocal', "タスクボードの工程のコマンドを、この PC で実行しますか？")
+			// allow-any-unicode-next-line
+			: localize('paradis.taskBoard.relay.confirmNew', "タスクボードの工程のコマンドを、SSH の接続先で実行しますか？");
 	return showRelayConfirm(dialogService, notificationService, message, detail, markdown, true, PARADIS_TASK_BOARD_RELAY_CONFIRM_TIMEOUT_MS);
 }
 
@@ -199,6 +219,7 @@ const MAX_REPOSITORIES = 50;
 
 class ParadisTaskBoardRelaySessionsService extends ParadisTaskBoardRelaySessions implements IParadisTaskBoardRelaySessionsService {
 	declare readonly _serviceBrand: undefined;
+	readonly localCommands: ParadisTaskBoardCommandApprovals;
 
 	constructor(
 		@ISharedProcessService sharedProcessService: ISharedProcessService,
@@ -210,6 +231,7 @@ class ParadisTaskBoardRelaySessionsService extends ParadisTaskBoardRelaySessions
 		@ILogService logService: ILogService,
 		@IDialogService dialogService: IDialogService,
 		@INotificationService notificationService: INotificationService,
+		@IWorkspaceTrustRequestService workspaceTrustRequestService: IWorkspaceTrustRequestService,
 	) {
 		const approvals = (): Record<string, IParadisTaskBoardRelayApproval> => {
 			try {
@@ -228,7 +250,7 @@ class ParadisTaskBoardRelaySessionsService extends ParadisTaskBoardRelaySessions
 			}
 		};
 		const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-		super({
+		const host: IParadisTaskBoardRelaySessionsHost = {
 			remoteAuthority: environmentService.remoteAuthority,
 			remoteChannel: () => remoteAgentService.getConnection()?.getChannel(PARADIS_TASK_BOARD_REMOTE_CHANNEL),
 			bridge: sharedProcessService.getChannel(PARADIS_TASK_BOARD_BRIDGE_CHANNEL),
@@ -265,6 +287,15 @@ class ParadisTaskBoardRelaySessionsService extends ParadisTaskBoardRelaySessions
 				return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 			},
 			warn: (message, error) => logService.warn(message, error),
+		};
+		super(host);
+		this.localCommands = new ParadisTaskBoardCommandApprovals({
+			...host,
+			requestTrust: async uri => await workspaceTrustRequestService.requestResourcesTrust({
+				uri,
+				// allow-any-unicode-next-line
+				message: localize('paradis.taskBoard.trustMessage', "タスクボードが、このフォルダの工程のコマンドを実行しようとしています。このフォルダの作成者を信頼しますか？"),
+			}) === true,
 		});
 	}
 }

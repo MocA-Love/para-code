@@ -331,6 +331,7 @@ export class ParadisTaskBoardBridgeWindow extends Disposable implements IWorkben
 				return (parsed.ok ? this.close(parsed.value.terminal) : parsed) as T;
 			}
 			case 'relay': return await this.relay.handle(arg) as T;
+			case 'approveCommand': return await this.relay.localCommands.approve(arg) as T;
 		}
 		throw new Error(`Call not found: ${command}`);
 	}
