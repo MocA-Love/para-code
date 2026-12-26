@@ -22,6 +22,7 @@ import * as path from '../../../../base/common/path.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisAgentCliFallbackDirs, paradisResolveAgentCli } from '../../../node/paradisAgentCli.js';
 import { paradisCodexHomes } from '../../agentBrowser/node/paradisAgentHome.js';
 import { IParadisTrackedChildProcess, ParadisChildProcessTreeTracker, paradisKillExitedProcessGroup } from '../../../node/paradisKillChildProcess.js';
@@ -351,7 +352,7 @@ export class ParadisCcusageService implements IParadisCcusageService {
 	 * 利用の計測は、利用者が自分で入れた版を使うときも送らせない(ccusage の telemetry.rs は、空・0・false 以外を「切る」と読む)。
 	 */
 	private async getExecEnv(): Promise<NodeJS.ProcessEnv> {
-		return { ...await this.cachedShellEnv.getEnv(), CCUSAGE_TELEMETRY_DISABLED: '1' };
+		return { ...paradisWithAbsolutePath(await this.cachedShellEnv.getEnv()), CCUSAGE_TELEMETRY_DISABLED: '1' };
 	}
 
 	/** 設定 `paradis.ccusage.archiveDirs` の根（文字列だけ）と、それを比べるための文字列。読まないときは undefined。 */

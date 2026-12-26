@@ -43,6 +43,7 @@ import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../.
 import { reportParadisDiagnosticError, reportParadisShellEnvDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisWrapWindowsScriptShim } from '../../../common/paradisWindowsScriptShim.js';
 import { paradisResolveAgentCli } from '../../../node/paradisAgentCli.js';
+import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisConnectionClientId, paradisIsConnectionClientAllowed } from '../../../common/paradisConnectionClient.js';
 import { paradisIsCodexAuthError, paradisStartCodexAppServerRpc } from '../../../node/paradisCodexAppServerRpc.js';
 import { paradisNormalizeCodexHomePath, paradisNotifyCodexHomesChanged } from '../../agentBrowser/node/paradisAgentHome.js';
@@ -324,8 +325,8 @@ export class ParadisLimitsMonitorService {
 		this.setupSessions.clear();
 	}
 
-	private getExecEnv(): Promise<NodeJS.ProcessEnv> {
-		return this.cachedShellEnv.getEnv();
+	private async getExecEnv(): Promise<NodeJS.ProcessEnv> {
+		return paradisWithAbsolutePath(await this.cachedShellEnv.getEnv());
 	}
 
 	// ---------- スナップショット取得 ----------

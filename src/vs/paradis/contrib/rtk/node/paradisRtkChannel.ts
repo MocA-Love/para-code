@@ -26,6 +26,7 @@ import * as path from '../../../../base/common/path.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { IParadisTrackedChildProcess, ParadisChildProcessTreeTracker } from '../../../node/paradisKillChildProcess.js';
 import { NativeParsedArgs } from '../../../../platform/environment/common/argv.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -390,7 +391,7 @@ export class ParadisRtkService implements IParadisRtkService {
 
 	private async exec(explicitPath: string | undefined, args: string[], timeoutMs: number = EXEC_TIMEOUT_MS): Promise<string> {
 		const command = this.resolveCommand(explicitPath);
-		const env = await this.cachedShellEnv.getEnv();
+		const env = paradisWithAbsolutePath(await this.cachedShellEnv.getEnv());
 		// 明示パスが Windows の .cmd/.bat シムを指す場合は cmd.exe 経由にラップする
 		// (shell 指定なしの execFile は CVE-2024-27980 対策後の Node では EINVAL になる)。
 		// PATH 上の素のコマンド名 'rtk' は拡張子を持たないため対象外(npm 由来の rtk.cmd は
