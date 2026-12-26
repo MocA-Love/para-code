@@ -16,16 +16,19 @@ import { join, parse } from '../../base/common/path.js';
 /**
  * 裏で起こす CLI に渡す作業フォルダ（`~/.para-code/cli`）。無ければ作り、消されていれば作り直す。
  * npm などは親のフォルダへ向かって `package.json` を探すので、最小の `package.json` を置いてここで止める。
+ * 起こす直前に同期で呼ぶ（確かめてから起こすまでの間にフォルダが消えないように）。
  * 作れないときはホーム、ホームも無いときはルートを返す（無いフォルダを渡すと、CLI が見つからないときと同じ失敗になるため）。
  */
 export function paradisCliWorkingDirectory(home: string = homedir()): string {
 	const folder = join(home, '.para-code', 'cli');
 	try {
+		// eslint-disable-next-line local/code-no-sync-fs -- The folder must exist when the CLI is spawned right after this, so this must not yield; it touches one small local folder.
 		fs.mkdirSync(folder, { recursive: true });
 	} catch {
 		return isDirectory(home) ? home : parse(home).root || parse(process.execPath).root;
 	}
 	try {
+		// eslint-disable-next-line local/code-no-sync-fs -- The folder must exist when the CLI is spawned right after this, so this must not yield; it touches one small local folder.
 		fs.writeFileSync(join(folder, 'package.json'), '{ "private": true }\n', { flag: 'wx' });
 	} catch {
 		// もうある。書けないときも、フォルダはそのまま使える
@@ -35,6 +38,7 @@ export function paradisCliWorkingDirectory(home: string = homedir()): string {
 
 function isDirectory(path: string): boolean {
 	try {
+		// eslint-disable-next-line local/code-no-sync-fs -- The folder must exist when the CLI is spawned right after this, so this must not yield; it touches one small local folder.
 		return fs.statSync(path).isDirectory();
 	} catch {
 		return false;
