@@ -26,6 +26,7 @@ suite('ParadisClaudeCommandPrompt', () => {
 		const wrapped = { command: 'npm run build -- --target desktop --minify --out dist/desktop', description: 'Build the desktop app' };
 		const lines = Array.from({ length: 30 }, (_, index) => `echo step-${index}`);
 		const long = { command: lines.join('\n'), description: 'Print the steps' };
+		const otherHead = ['echo other', ...lines.slice(1)].join('\n');
 		// 枠の上端が画面の外へ出ている（端末の高さより長いコマンド）
 		const scrolled = (screen: string, rows: number) => screen.split('\n').slice(-rows).join('\n');
 		assert.deepStrictEqual({
@@ -44,8 +45,15 @@ suite('ParadisClaudeCommandPrompt', () => {
 				shows(long, current([...lines.slice(0, -1), 'echo other'].join('\n'), 'Print the steps')),
 				shows(long, scrolled(older([...lines.slice(0, -1), 'echo other'].join('\n'), 'Print the steps'), 24)),
 				shows(long, scrolled(older(long.command, 'Print other things'), 24)),
-				// 説明が画面の外にある
+				// 枠の上端が画面の外にあれば、先頭を照らせないので同じコマンドでも打たない
 				shows(long, scrolled(current(long.command, long.description), 24)),
+				shows(long, scrolled(older(long.command, long.description), 24)),
+				shows({ command: long.command }, scrolled(current(long.command), 24)),
+				shows({ command: long.command }, scrolled(current(otherHead), 24)),
+				shows({ command: long.command }, scrolled(older(otherHead), 24)),
+				shows(long, scrolled(older(otherHead, long.description), 24)),
+				// 古い形（点線なし）の枠で、コマンドの中に点線と同じ行がある
+				shows({ command: 'npm test' }, older(`npm publish\n${DASHES}\nnpm test\n${DASHES}`)),
 			],
 			own: [
 				shows(test, current(test.command, test.description)),
@@ -57,12 +65,10 @@ suite('ParadisClaudeCommandPrompt', () => {
 				shows(wrapped, older('npm run build -- --target desktop\n--minify --out dist/desktop', 'Build the\n   desktop app')),
 				shows(long, current(long.command, long.description)),
 				shows(long, older(long.command, long.description)),
-				shows(long, scrolled(older(long.command, long.description), 24)),
-				shows({ command: long.command }, scrolled(current(long.command), 24)),
 			],
 		}, {
-			other: Array.from({ length: 14 }, () => false),
-			own: Array.from({ length: 11 }, () => true),
+			other: Array.from({ length: 20 }, () => false),
+			own: Array.from({ length: 9 }, () => true),
 		});
 	});
 });
