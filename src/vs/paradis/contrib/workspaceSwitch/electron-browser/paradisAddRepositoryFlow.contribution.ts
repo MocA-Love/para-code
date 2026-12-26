@@ -17,7 +17,7 @@ import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { extUriBiasedIgnorePathCase, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
-import { paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
+import { paradisResolveExternalPathOrFile } from '../../../common/paradisPathUri.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
@@ -259,7 +259,7 @@ class ParadisAddRepositoryFlowAction extends Action2 {
 	 * 接続先なら接続先のホーム、手元なら手元のホームを基準にする。git を実際に動かす側と
 	 * ここが食い違うと、存在しないパスを掘ろうとして ENOENT になる。
 	 */
-	private async resolveCloneParentDir(configurationService: IConfigurationService, pathService: IPathService, fileDialogService: IFileDialogService, cloneToRemote: boolean): Promise<URI | undefined> {
+	private async resolveCloneParentDir(configurationService: IConfigurationService, pathService: IPathService, fileDialogService: IFileDialogService, notificationService: INotificationService, cloneToRemote: boolean): Promise<URI | undefined> {
 		const raw = this.cloneParentDirDisplay(configurationService);
 		if (raw) {
 			const userHome = cloneToRemote ? await pathService.userHome() : pathService.userHome({ preferLocal: true });
@@ -268,9 +268,14 @@ class ParadisAddRepositoryFlowAction extends Action2 {
 			}
 			// `~` 展開と同じ名前空間で解決する (リモートウィンドウでローカルの file: を
 			// 強制すると、クローン先だけが別マシンを指してしまう)。
-			// 解決できない設定値でも従来どおり file: として扱う。ここで undefined を返すと
-			// 呼び出し側の「ダイアログでキャンセルされた」経路に合流し、無言で何も起きなくなる
-			return paradisResolveExternalPath(userHome, raw) ?? URI.file(raw);
+			// 手元へのクローンでは、解決できない設定値でも従来どおり file: として扱う。接続先では手元の
+			// パスにせず、理由を知らせてやめる（呼び出し側は undefined を無言でやめるため）
+			const parentDir = paradisResolveExternalPathOrFile(userHome, raw);
+			if (!parentDir) {
+				// allow-any-unicode-next-line
+				notificationService.error(localize('paradis.repositoryClone.parentDirNotOnRemote', "クローン先の設定「{0}」は、この接続先のフォルダではありません。クローン先の設定を変更してください。", raw));
+			}
+			return parentDir;
 		}
 		const picked = await fileDialogService.showOpenDialog({
 			// allow-any-unicode-next-line
@@ -332,7 +337,7 @@ class ParadisAddRepositoryFlowAction extends Action2 {
 	}): Promise<void> {
 		const { configurationService, pathService, fileDialogService, fileService, notificationService, progressService, sharedProcessService, remoteAgentService, switchService, contextService, cloneToRemote } = services;
 
-		const parentDir = await this.resolveCloneParentDir(configurationService, pathService, fileDialogService, cloneToRemote);
+		const parentDir = await this.resolveCloneParentDir(configurationService, pathService, fileDialogService, notificationService, cloneToRemote);
 		if (!parentDir) {
 			return;
 		}

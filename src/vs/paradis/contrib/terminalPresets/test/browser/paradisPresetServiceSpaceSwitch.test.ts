@@ -35,7 +35,7 @@ suite('ParadisPresetService space switch', () => {
 	 * `pinnedTo` を渡すと、プリセットを実行するグループはそのスペースに固定した補助ウィンドウにある。
 	 */
 	function createService(pinnedTo?: string) {
-		const state = { activeStateKey: 'space-a', folders: [] as URI[] };
+		const state = { activeStateKey: 'space-a', folders: [] as URI[], activeInstance: undefined as ITerminalInstance | undefined };
 		const log: string[] = [];
 		const processReady: DeferredPromise<void>[] = [];
 		/** 起動の前に端末を閉じる（`processReady` は解決しないまま）。 */
@@ -57,6 +57,7 @@ suite('ParadisPresetService space switch', () => {
 			upcastPartial<IFileService>({}),
 			upcastPartial<ITerminalService>({
 				instances: [],
+				get activeInstance() { return state.activeInstance; },
 				onDidCreateInstance: Event.None,
 				createTerminal: async (options?: ICreateTerminalOptions) => {
 					const id = ++instanceId;
@@ -90,7 +91,7 @@ suite('ParadisPresetService space switch', () => {
 			upcastPartial<IParadisTerminalScopeService>({ assignInstanceScope: (id: number, stateKey: string) => { log.push(`scope:${id}:${stateKey}`); } }),
 			store.add(new InMemoryStorageService()),
 			upcastPartial<IWorkbenchEnvironmentService>({ remoteAuthority: undefined }),
-			upcastPartial<IParadisAgentStatusStore>({}),
+			upcastPartial<IParadisAgentStatusStore>({ isAgentInstance: () => false }),
 			upcastPartial<IParadisAuxiliaryWindowScopeService>({ resolveGroup: () => ({ kind: 'managed', stateKey: pinnedTo ?? state.activeStateKey }) }),
 			upcastPartial<IParadisWorkspaceSwitchService>({
 				onDidChangeRepositories: Event.None,
@@ -192,8 +193,22 @@ suite('ParadisPresetService space switch', () => {
 		};
 
 		/** 起動を順に済ませながら走らせ、開いた作業フォルダと、断られたときの理由を返す。 */
-		async function run(preset: IParadisResolvedPreset, options?: { cwd?: URI; forceNewTerminal?: boolean }, workspaceFolder = folder) {
+		async function run(preset: IParadisResolvedPreset, options?: { cwd?: URI; forceNewTerminal?: boolean }, workspaceFolder = folder, activeTerminal?: { remoteAuthority: string | undefined }) {
 			const { service, state, processReady, cwds } = createService();
+			const sent: string[] = [];
+			if (activeTerminal) {
+				state.activeInstance = upcastPartial<ITerminalInstance>({
+					instanceId: 100,
+					remoteAuthority: activeTerminal.remoteAuthority,
+					capabilities: upcastPartial<ITerminalInstance['capabilities']>({ get: () => undefined }),
+					hasChildProcesses: false,
+					processReady: Promise.resolve(),
+					isDisposed: false,
+					onDisposed: Event.None,
+					sendText: async (text: string) => { sent.push(text); },
+					focus: () => { },
+				});
+			}
 			state.folders = [workspaceFolder];
 			let refused: string | undefined;
 			let done = false;
@@ -203,7 +218,7 @@ suite('ParadisPresetService space switch', () => {
 				await new Promise(resolve => setTimeout(resolve, 0));
 			}
 			await running;
-			return { cwds, refused: refused !== undefined && refused.includes('ssh-remote+host') };
+			return { cwds, refused: refused !== undefined && refused.includes(workspaceFolder.authority || 'ssh-remote+host'), ...(activeTerminal ? { sent } : {}) };
 		}
 
 		test('open every terminal on that host, however the working folder is written', async () => {
@@ -224,6 +239,43 @@ suite('ParadisPresetService space switch', () => {
 			}
 			assert.deepStrictEqual(cwds, ['wsl%2Bubuntu', 'dev-container%2B7b7d'].map(remote =>
 				[`vscode-remote://${remote}/srv/a`, `vscode-remote://${remote}/srv/b`, `vscode-remote://${remote}/work/repo/sub`]));
+		});
+
+		test('are sent to the current terminal only when it runs on the same remote', async () => {
+			const current: IParadisResolvedPreset = { ...remotePreset, layout: 'current', tasks: [{ commands: ['make'] }] };
+			const smart: IParadisResolvedPreset = { ...current, layout: 'smart' };
+			const user: IParadisResolvedPreset = { ...current, source: 'user', sourceUri: undefined };
+			const local = { remoteAuthority: undefined };
+			const same = { remoteAuthority: 'ssh-remote+HOST' };
+			const opened = ['vscode-remote://ssh-remote%2Bhost/home/u/repo'];
+			assert.deepStrictEqual({
+				currentElsewhere: await run(current, undefined, folder, local),
+				smartElsewhere: await run(smart, undefined, folder, local),
+				currentSame: await run(current, undefined, folder, same),
+				smartSame: await run(smart, undefined, folder, same),
+				userPreset: await run(user, undefined, folder, local),
+			}, {
+				currentElsewhere: { cwds: [], refused: true, sent: [] },
+				smartElsewhere: { cwds: opened, refused: false, sent: [] },
+				currentSame: { cwds: [], refused: false, sent: ['make'] },
+				smartSame: { cwds: [], refused: false, sent: ['make'] },
+				userPreset: { cwds: [], refused: false, sent: ['make'] },
+			});
+		});
+
+		test('are refused when the working folder belongs to another WSL distribution', async () => {
+			const wslFolder = URI.parse('vscode-remote://wsl%2Bubuntu/work/repo');
+			const cwd = '//wsl.localhost/Debian/srv';
+			const wslPreset: IParadisResolvedPreset = { ...remotePreset, sourceUri: URI.joinPath(wslFolder, '.paracode.json'), tasks: [{ commands: ['make'], cwd }] };
+			assert.deepStrictEqual([
+				await run(wslPreset, undefined, wslFolder),
+				await run({ ...wslPreset, layout: 'current', cwd }, undefined, wslFolder),
+				await run({ ...wslPreset, tasks: [{ commands: ['make'], cwd: '//wsl.localhost/Ubuntu/srv' }] }, undefined, wslFolder),
+			], [
+				{ cwds: [], refused: true },
+				{ cwds: [], refused: true },
+				{ cwds: ['vscode-remote://wsl%2Bubuntu/srv'], refused: false },
+			]);
 		});
 
 		test('are refused before any terminal opens when the working folder is on another machine', async () => {

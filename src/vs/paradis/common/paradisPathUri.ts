@@ -10,6 +10,8 @@ import { toSlashes } from '../../base/common/extpath.js';
 import { joinPath } from '../../base/common/resources.js';
 import { URI } from '../../base/common/uri.js';
 import { Schemas } from '../../base/common/network.js';
+import { getRemoteName } from '../../platform/remote/common/remoteHosts.js';
+import { paradisIsWslUncHost, paradisParseWslUncPath } from './paradisWslPath.js';
 
 /** パスとして妥当な長さの上限。これを超える gitdir は破損とみなす。 */
 const MAX_GITDIR_PATH_LENGTH = 4096;
@@ -47,6 +49,11 @@ function paradisShareName(path: string): string | undefined {
 	return /^\/([^/]+)/.exec(path)?.[1];
 }
 
+/** 接続先（SSH・WSL・コンテナなど）にあるリソースか。`\\wsl.localhost\...` を `file:` で開いたものは手元。 */
+export function paradisIsRemoteResource(resource: URI): boolean {
+	return resource.scheme !== Schemas.file;
+}
+
 /**
  * 外部（git のメタデータ、ユーザー設定、他プロセスからの電文）で得たパス文字列を、
  * `base` と同じ scheme / authority のリソースへ写す。相対パスは `base` からの相対として解決する。
@@ -55,12 +62,14 @@ function paradisShareName(path: string): string | undefined {
  * `\\wsl.localhost\<distro>\...` で開いている場合、WSL 側の git が書いた `/home/u/...` は
  * distro 名を持たないため、そのまま `URI.file()` に渡すと存在しない場所を指してしまう。
  *
- * `undefined` を返すのは次の2つだけで、それ以外は必ず URI を返す:
+ * `undefined` を返すのは次の3つだけで、それ以外は必ず URI を返す:
  * - `rawPath` が空白のみ
  * - `base` が UNC (`file:` + authority) なのに共有名にあたるセグメントを持たない（`file://share/` 等）
  *
+ * - `base` が WSL のウィンドウで、`rawPath` が別のディストロの共有（`\\wsl.localhost\<別のディストロ>\...`）
+ *
  * `file:` でない `base`（SSH 先・WSL・コンテナのウィンドウ）では、`//` や `\\` で始まるパスもその接続先の
- * パスとして返す。結果の scheme と authority は必ず `base` と同じになる。
+ * パスとして返す。同じディストロの共有は、ディストロの中のパスへ写す。結果の scheme と authority は必ず `base` と同じになる。
  *
  * 注意: UNC の `base` に POSIX 絶対パスを写す分岐は「共有のルート＝ファイルシステムのルート」を
  * 前提にしている。これが成り立つのは `\\wsl.localhost\<distro>` や `\\wsl$\<distro>` の類で、
@@ -87,7 +96,14 @@ export function paradisResolveExternalPath(base: URI, rawPath: string): URI | un
 
 	// vscode-remote 等。パスは接続先の名前空間そのものなので、先頭の区切りがいくつあっても接続先の絶対パスとして
 	// 扱う。authority を持つ URI は path が `/` で始まらないと URI の検証で例外になる。
-	if (base.scheme !== Schemas.file) {
+	if (paradisIsRemoteResource(base)) {
+		// Windows の git が作ったワークツリーなどは、WSL の中のフォルダを Windows の共有の綴りで持つ
+		if (kind === ParadisPathKind.Unc && getRemoteName(base.authority)?.toLowerCase() === 'wsl' && paradisIsWslUncHost(raw)) {
+			const location = paradisParseWslUncPath(raw);
+			return location && location.distro.toLowerCase() === base.authority.slice(base.authority.indexOf('+') + 1).toLowerCase()
+				? base.with({ path: location.linuxPath })
+				: undefined;
+		}
 		return base.with({ path: `/${toSlashes(raw).replace(/^\/+/, '')}` });
 	}
 
@@ -106,6 +122,15 @@ export function paradisResolveExternalPath(base: URI, rawPath: string): URI | un
 	// 共有名は base.path の先頭セグメントにあり、その先が共有内の絶対パスと一対一で対応する。
 	const share = paradisShareName(base.path);
 	return share ? base.with({ path: `/${share}${toSlashes(raw)}` }) : undefined;
+}
+
+/**
+ * {@link paradisResolveExternalPath} で解決できないとき、基準が手元（か、無い）なら手元のパスとして返す。
+ * 接続先を基準にしたパスは手元のパスにせず、`undefined` を返す。
+ */
+export function paradisResolveExternalPathOrFile(base: URI | undefined, rawPath: string): URI | undefined {
+	const resolved = base && paradisResolveExternalPath(base, rawPath);
+	return resolved ?? (base && paradisIsRemoteResource(base) ? undefined : URI.file(rawPath));
 }
 
 /**

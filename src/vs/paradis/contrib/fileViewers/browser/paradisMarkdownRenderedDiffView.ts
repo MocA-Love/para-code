@@ -40,6 +40,7 @@ import { DEFAULT_MARKDOWN_STYLES } from '../../../../workbench/contrib/markdown/
 import { IOverlayWebview } from '../../../../workbench/contrib/webview/browser/webview.js';
 import { IExtensionService } from '../../../../workbench/services/extensions/common/extensions.js';
 import { ParadisSegmented } from '../../../browser/paradisSegmented.js';
+import { paradisIsRemoteResource } from '../../../common/paradisPathUri.js';
 import { isParadisRenderedDiffTooLarge, PARADIS_RENDERED_DIFF_LIMITS } from '../common/paradisRenderedDiff.js';
 import { paradisFindHighlightScript } from '../common/paradisViewerScroll.js';
 import { PARADIS_MARKDOWN_ALERT_STYLES } from './paradisMarkdownAlerts.js';
@@ -488,7 +489,7 @@ export class ParadisMarkdownRenderedDiffView extends Disposable {
 		const folders = this._workspaceContextService.getWorkspace().folders;
 		// フォルダーの外のファイルでも、接続先のウィンドウなら接続先のファイルのまま扱う
 		const folder = folders.find(candidate => resource.path.startsWith(candidate.uri.path.endsWith('/') ? candidate.uri.path : `${candidate.uri.path}/`))
-			?? folders.find(candidate => candidate.uri.scheme === Schemas.vscodeRemote);
+			?? folders.find(candidate => paradisIsRemoteResource(candidate.uri));
 		return folder ? folder.uri.with({ path: resource.path }) : URI.file(resource.path);
 	}
 

@@ -21,11 +21,12 @@ import { basename, dirname, isEqual, isEqualAuthority, joinPath } from '../../..
 import { isAbsolute } from '../../../../base/common/path.js';
 import { isWindows, OperatingSystem } from '../../../../base/common/platform.js';
 import { URI } from '../../../../base/common/uri.js';
-import { paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
+import { paradisIsRemoteResource, paradisResolveExternalPathOrFile } from '../../../common/paradisPathUri.js';
 import { ParadisProcessReadyResult, paradisProcessReadyTimeoutFor, paradisWaitForProcessReady } from '../../../common/paradisProcessReady.js';
 import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../platform/files/common/files.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
+import { getRemoteAuthority } from '../../../../platform/remote/common/remoteHosts.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { GeneralShellType, ITerminalEnvironment, paradisTerminalIdentityNonce, ShellIntegrationStatus, WindowsShellType } from '../../../../platform/terminal/common/terminal.js';
@@ -101,6 +102,13 @@ const STR_RUN_AWAITING = localize('paradis.presets.run.awaiting', "エージェ�
 const strCwdOnAnotherMachine = (host: string, cwd: string, cwdHost: string) =>
 	// allow-any-unicode-next-line
 	localize('paradis.presets.run.cwdOnAnotherMachine', "このプリセットは {0} のリポジトリのものですが、作業フォルダ「{1}」は別の接続先（{2}）にあるため、実行しませんでした。{0} のスペースを開いて実行するか、プリセットの作業フォルダを直してください。", host, cwd, cwdHost);
+
+const strCwdNotOnRemote = (host: string, cwd: string) =>
+	// allow-any-unicode-next-line
+	localize('paradis.presets.run.cwdNotOnRemote', "作業フォルダ「{1}」は {0} のフォルダではないため、プリセットを実行しませんでした。プリセットの作業フォルダを直してください。", host, cwd);
+const strTerminalOnAnotherMachine = (host: string, terminalHost: string) =>
+	// allow-any-unicode-next-line
+	localize('paradis.presets.run.terminalOnAnotherMachine', "このプリセットは {0} のリポジトリのものですが、今のターミナルは {1} で動いているため、実行しませんでした。{0} のターミナルを選んでから実行してください。", host, terminalHost);
 
 /**
  * プリセット名をターミナルの初期タイトルとしてどう渡すかを決める。
@@ -1233,11 +1241,16 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 			const cwd = this._resolveCwd(preset, preset.cwd, base);
 			const active = options?.forceNewTerminal ? undefined : this.terminalService.activeInstance;
 			// smart はアクティブなターミナルが busy なら新規作成に倒す。current は従来どおり busy でも再利用する。
-			const busy = active !== undefined && layout === 'smart' && this._isTerminalBusy(active);
+			// リポジトリのプリセットは、そのリポジトリとは別の接続先のターミナルへは送らない（smart は新規作成に倒す）。
+			const elsewhere = active !== undefined && !this._isTerminalOnPresetHost(preset, active);
+			if (elsewhere && layout === 'current') {
+				throw new Error(strTerminalOnAnotherMachine(this._hostLabel(getRemoteAuthority(preset.sourceUri!)), this._hostLabel(active.remoteAuthority)));
+			}
+			const busy = elsewhere || active !== undefined && layout === 'smart' && this._isTerminalBusy(active);
 			let instance = busy ? undefined : active;
 			// 今のターミナルへ送り、作業フォルダの指定も無いときは cwd を使わない
 			if (!instance || preset.cwd) {
-				this._assertCwdOnPresetHost(preset, cwd);
+				this._assertCwdOnPresetHost(preset, preset.cwd, cwd, base);
 			}
 			if (!instance) {
 				instance = await this._createTerminalInActiveGroup(cwd, preset.name, options?.env, options?.preserveFocus);
@@ -1268,7 +1281,8 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 
 		// 途中まで開いてから断らないよう、先に全部のタスクを確かめる
 		for (const task of tasks) {
-			this._assertCwdOnPresetHost(preset, this._resolveCwd(preset, task.cwd ?? preset.cwd, base));
+			const spec = task.cwd ?? preset.cwd;
+			this._assertCwdOnPresetHost(preset, spec, this._resolveCwd(preset, spec, base), base);
 		}
 
 		// tabs / split: タスクごとに名前付きターミナルを作って並べる
@@ -1318,7 +1332,7 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 		let instance = options?.forceNewTerminal ? undefined : this.terminalService.activeInstance;
 		if (!instance) {
 			const cwd = this._resolveCwd(preset, preset.cwd, options?.cwd);
-			this._assertCwdOnPresetHost(preset, cwd);
+			this._assertCwdOnPresetHost(preset, preset.cwd, cwd, options?.cwd ?? this._presetBaseFolder(preset));
 			instance = await this._createTerminalInActiveGroup(cwd, preset.name, options?.env);
 			options?.onDidCreateTerminal?.(instance.instanceId);
 			if (options?.stateKey) {
@@ -1469,21 +1483,31 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 	}
 
 	/**
-	 * 接続先（SSH・WSL・コンテナ）のリポジトリにあるプリセットを、手元や別の接続先のフォルダで実行しない。違えば理由を添えて投げる
-	 * （呼び出し側が通知する）。
+	 * 接続先（SSH・WSL・コンテナ）のリポジトリにあるプリセットを、手元や別の接続先のフォルダで実行しない。違えば
+	 * 理由を添えて投げる（呼び出し側が通知する）。指定した作業フォルダを `base` の接続先で開けないときも、別のフォルダで
+	 * 走らせずに投げる。
 	 */
-	private _assertCwdOnPresetHost(preset: IParadisResolvedPreset, cwd: URI | undefined): void {
+	private _assertCwdOnPresetHost(preset: IParadisResolvedPreset, cwdSpec: string | undefined, cwd: URI | undefined, base: URI | undefined): void {
+		if (!cwd && base && cwdSpec?.trim()) {
+			throw new Error(strCwdNotOnRemote(this._hostLabel(getRemoteAuthority(base)), cwdSpec.trim()));
+		}
 		const source = preset.source === 'workspace' ? preset.sourceUri : undefined;
-		if (!source || !cwd || source.scheme === Schemas.file
+		if (!source || !cwd || !paradisIsRemoteResource(source)
 			|| (cwd.scheme === source.scheme && isEqualAuthority(cwd.authority, source.authority))) {
 			return;
 		}
-		throw new Error(strCwdOnAnotherMachine(this._hostLabel(source), cwd.scheme === Schemas.file ? cwd.fsPath : cwd.path, this._hostLabel(cwd)));
+		throw new Error(strCwdOnAnotherMachine(this._hostLabel(getRemoteAuthority(source)), cwd.scheme === Schemas.file ? cwd.fsPath : cwd.path, this._hostLabel(getRemoteAuthority(cwd))));
 	}
 
-	private _hostLabel(uri: URI): string {
+	/** リポジトリのプリセットを送ってよいターミナルか。利用者のプリセットは接続先を持たないので、いつでもよい。 */
+	private _isTerminalOnPresetHost(preset: IParadisResolvedPreset, instance: ITerminalInstance): boolean {
+		return preset.source !== 'workspace' || !preset.sourceUri
+			|| isEqualAuthority(getRemoteAuthority(preset.sourceUri) ?? '', instance.remoteAuthority ?? '');
+	}
+
+	private _hostLabel(authority: string | undefined): string {
 		// allow-any-unicode-next-line
-		return uri.scheme === Schemas.file ? localize('paradis.presets.run.thisMachine', "このマシン") : this.labelService.getHostLabel(uri.scheme, uri.authority) || uri.authority;
+		return authority === undefined ? localize('paradis.presets.run.thisMachine', "このマシン") : this.labelService.getHostLabel(Schemas.vscodeRemote, authority) || authority;
 	}
 
 	private _resolveCwd(preset: IParadisResolvedPreset, cwdSpec: string | undefined, baseOverride?: URI): URI | undefined {
@@ -1492,7 +1516,7 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 			// 絶対指定でも、基準となるフォルダと同じ名前空間で解決する (リモートや UNC の
 			// ワークスペースでローカルの file: を強制すると開けない cwd になる)
 			const base = baseOverride ?? this.contextService.getWorkspace().folders[0]?.uri;
-			return (base && paradisResolveExternalPath(base, cwd)) ?? URI.file(cwd);
+			return paradisResolveExternalPathOrFile(base, cwd);
 		}
 		// 明示された基準 (worktree 作成直後など、フォルダ反映を待てない場面) を最優先する
 		if (baseOverride) {
