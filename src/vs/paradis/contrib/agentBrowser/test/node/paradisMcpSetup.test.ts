@@ -16,6 +16,7 @@ import {
 	ParadisMcpSetupController,
 	runParadisMcpSetupCommand,
 } from '../../node/paradisMcpSetup.js';
+import { paradisCliWorkingDirectory } from '../../../../node/paradisCliWorkingDirectory.js';
 import { inspectParadisCodexMcpToml, paradisClaudeMcpEntryNeedsToolTimeout } from '../../common/paradisMcpConfigStatus.js';
 
 /** para-browser MCP サーバーの番号。設定に書き込まれる宛先になる。 */
@@ -64,6 +65,7 @@ suite('Para Browser MCP setup', () => {
 		assert.deepStrictEqual(captured?.args, ['one', 'two']);
 		assert.strictEqual(captured?.options.shell, false);
 		assert.deepStrictEqual(captured?.options.env, { PATH: '/safe' });
+		assert.strictEqual(captured?.options.cwd, paradisCliWorkingDirectory());
 		assert.strictEqual(child.listenerCount('error'), 0);
 		assert.strictEqual(child.listenerCount('close'), 0);
 		assert.strictEqual(child.stdout.listenerCount('data'), 0);

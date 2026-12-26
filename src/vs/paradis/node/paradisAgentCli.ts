@@ -11,17 +11,18 @@
 // - 実行ファイルの解決: GUI 起動ではログインシェルの PATH が継承されないことがあるので、
 //   PATH で見つからなければ、よくあるインストール先を直接見る。limitsMonitor・ccusage・codexAccounts・
 //   Claude のアカウント追加・hook の信頼・モデル一覧がここを使う（候補の場所はここだけで決める）。
+//   PATH は絶対パスの項目だけを見る（paradisExecutablePath.ts）。
 // - Para Code のペイン用ランチャー（`resources/paradis/bin/codex`）は PATH から外して探す。
 //   あれはターミナルの中で使う入口で、裏で CLI を起こす用途に挟む意味が無い。
 // - 起動した子プロセスは、時間切れでも、このプロセスが終わるときでも、必ずツリーごと止める。
 
 import * as cp from 'child_process';
-import * as fs from 'fs';
 import { homedir } from 'os';
-import { delimiter, isAbsolute, join } from '../../base/common/path.js';
-import { findExecutable } from '../../base/node/processes.js';
+import { join } from '../../base/common/path.js';
 import { paradisWrapWindowsScriptShim } from '../common/paradisWindowsScriptShim.js';
 import { paradisWatchChildOwner } from './paradisChildOwnerWatch.js';
+import { paradisCliWorkingDirectory } from './paradisCliWorkingDirectory.js';
+import { paradisFindExecutableOnPath, paradisIsExecutableFile, paradisWithAbsolutePath } from './paradisExecutablePath.js';
 import { paradisKillChildProcessTree, paradisKillExitedProcessGroup } from './paradisKillChildProcess.js';
 
 export type ParadisAgentCliName = 'claude' | 'codex' | 'ccusage' | 'agy';
@@ -31,7 +32,8 @@ export interface IParadisResolveAgentCliOptions {
 	readonly excludeDirs?: readonly string[];
 	/**
 	 * PATH 上にあるかを、ファイルを探す代わりにこの関数で確かめる（`<名前> --version` を動かして
-	 * 確かめる limitsMonitor・ccusage 用）。true ならその名前（パスではなく）を返す。
+	 * 確かめる limitsMonitor・ccusage 用）。true ならその名前（パスではなく）を返す。起こすときの環境変数は
+	 * {@link paradisWithAbsolutePath} を通したものにする。
 	 */
 	readonly isOnPath?: (name: string) => Promise<boolean>;
 	/** 既定は実行できるファイルか（Windows はファイルがあるか）。 */
@@ -39,11 +41,6 @@ export interface IParadisResolveAgentCliOptions {
 	/** テスト用。既定は `os.homedir()`。 */
 	readonly homeDir?: string;
 	readonly platform?: NodeJS.Platform;
-}
-
-function defaultFileExists(path: string): Promise<boolean> {
-	const mode = process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK;
-	return new Promise(resolve => fs.access(path, mode, error => resolve(!error)));
 }
 
 /** 探すファイル名（Windows は拡張子つきを先に）。 */
@@ -90,7 +87,7 @@ function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
  */
 export async function paradisResolveAgentCli(name: ParadisAgentCliName, env: NodeJS.ProcessEnv, options: IParadisResolveAgentCliOptions = {}): Promise<string | undefined> {
 	const platform = options.platform ?? process.platform;
-	const fileExists = options.fileExists ?? defaultFileExists;
+	const fileExists = options.fileExists ?? paradisIsExecutableFile;
 	const names = paradisAgentCliFileNames(name, platform);
 	if (options.isOnPath !== undefined) {
 		for (const candidate of names) {
@@ -100,10 +97,7 @@ export async function paradisResolveAgentCli(name: ParadisAgentCliName, env: Nod
 		}
 	} else {
 		const excludeDirs = (options.excludeDirs ?? []).filter(dir => dir.length > 0);
-		const pathValue = env.PATH ?? env.Path ?? '';
-		// 相対パスの要素は除く（確かめる場所と、別の作業ディレクトリで起動する場所で指す先がずれるため）。
-		const paths = pathValue.split(delimiter).filter(entry => entry.length > 0 && isAbsolute(entry) && !excludeDirs.some(dir => samePath(entry, dir, platform)));
-		const found = paths.length > 0 ? await findExecutable(name, undefined, paths, env, fileExists) : undefined;
+		const found = await paradisFindExecutableOnPath(name, env, { exclude: entry => excludeDirs.some(dir => samePath(entry, dir, platform)), fileExists, platform });
 		if (found !== undefined) {
 			return found;
 		}
@@ -191,13 +185,14 @@ function trackRunningAgentCli(child: cp.ChildProcess, force: boolean): void {
  * 子プロセスを起こす。Windows の .cmd/.bat シムは cmd.exe で包む
  * （包まずに spawn すると CVE-2024-27980 対策後の Node では EINVAL になる）。
  *
+ * `cwd` を渡さなければ、どのプロジェクトとも関係の無い {@link paradisCliWorkingDirectory} で動かす。
  * `args` は固定文字列だけを渡すこと（{@link paradisWrapWindowsScriptShim} の注意を参照）。
  */
 export function paradisSpawnAgentCli(command: string, args: readonly string[], options: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string; readonly processGroup?: boolean; readonly forceStopOnShutdown?: boolean }): cp.ChildProcessWithoutNullStreams {
 	const shim = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, args) : undefined;
 	const child = cp.spawn(shim?.file ?? command, shim?.args ?? [...args], {
-		env: options.env,
-		cwd: options.cwd,
+		env: paradisWithAbsolutePath(options.env),
+		cwd: options.cwd ?? paradisCliWorkingDirectory(),
 		// POSIX で自分のプロセスグループを持たせる（止めるときにグループごと止めるため。
 		// paradisKillChildProcessTree の processGroup）。Windows はツリーごと止めるので要らない。
 		detached: options.processGroup === true && process.platform !== 'win32',
@@ -228,6 +223,7 @@ export interface IParadisRunAgentCliResult {
 
 export interface IParadisRunAgentCliOptions {
 	readonly env: NodeJS.ProcessEnv;
+	/** 既定は {@link paradisCliWorkingDirectory}。 */
 	readonly cwd?: string;
 	/** 書き込んだあと stdin を閉じる。 */
 	readonly stdin?: string;

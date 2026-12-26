@@ -10,12 +10,26 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { PARADIS_CCUSAGE_SETTING_EXEC_TIMEOUT_SECONDS } from '../../common/paradisCcusage.js';
+import { paradisCliWorkingDirectory } from '../../../../node/paradisCliWorkingDirectory.js';
 import { ParadisCcusageService } from '../../node/paradisCcusageChannel.js';
 
 suite('ParadisCcusage process lifecycle', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	teardown(() => sinon.restore());
+
+	test('runs ccusage and its version probe outside of any project', async () => {
+		const cwds = new Set<unknown>();
+		const execFile = ((_file: string, args: readonly string[], options: cp.ExecFileOptionsWithStringEncoding, callback: (error: NodeJS.ErrnoException | null, stdout: string, stderr: string) => void) => {
+			cwds.add(options.cwd);
+			callback(null, args.includes('--version') ? 'ccusage 999.0.0' : '{"daily":[]}', '');
+			return { pid: undefined, exitCode: 0, signalCode: null, kill: () => true } as unknown as cp.ChildProcess;
+		}) as unknown as typeof cp.execFile;
+		const service = new ParadisCcusageService(new NullLogService(), undefined, undefined, execFile);
+		await service.fetchDaily({});
+		service.dispose();
+		assert.deepStrictEqual([...cwds], [paradisCliWorkingDirectory()]);
+	});
 
 	/** 設定値ごとに、待っている側が打ち切られるまでの経過時間(ms)を測る（実行そのものはその時点では止めない）。 */
 	async function measureDeadline(configuredValue: unknown): Promise<number | undefined> {

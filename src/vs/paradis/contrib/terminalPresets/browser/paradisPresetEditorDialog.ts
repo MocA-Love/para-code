@@ -1861,14 +1861,14 @@ class ParadisPresetEditorDialog extends Disposable {
 			for (const preset of runnable) {
 				try {
 					await this.presetService.runPreset(preset, { confirmed: true });
-				} catch {
+				} catch (error) {
 					// 1件失敗しても残りは続ける。ダイアログは既に閉じているので、失敗はまとめて
-					// 最後に知らせる（黙って一部だけ実行されなかった、を防ぐ）。
-					failed.push(preset.name);
+					// 最後に理由と一緒に知らせる（黙って一部だけ実行されなかった、を防ぐ）。
+					failed.push(`${preset.name}: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			}
 			if (failed.length > 0) {
-				await this.dialogService.error(STR_BULK_RUN_FAILED, failed.join(', '));
+				await this.dialogService.error(STR_BULK_RUN_FAILED, failed.join('\n'));
 			}
 		}));
 
