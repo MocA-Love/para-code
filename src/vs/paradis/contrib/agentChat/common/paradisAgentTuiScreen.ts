@@ -206,6 +206,35 @@ export function paradisPermissionPromptParts(screen: string): { readonly context
 	return { context: lines.slice(top, index + 1).join('\n'), options: lines.slice(index + 1).join('\n') };
 }
 
+/** 確認の枠の上端（横線か、枠の角から始まる線）。 */
+const PROMPT_BOX_TOP_LINE = /^\s*[\u256D\u250C]?[\u2500\u2501]{8,}[\u256E\u2510]?\s*$/;
+
+function lineIndent(line: string): number {
+	return /^[\s\u2502\u2503]*/.exec(line)![0].length;
+}
+
+/**
+ * 許可の確認の枠の、上端の横線の下から見出しの行まで。`whole` は上端が見えているか（偽なら画面の先頭から）。
+ * 上端の線は見出しより浅い字下げのものだけ。枠の中身（コマンドの出力など）は見出しと同じかそれより深いので、中に書かれた
+ * 横線を上端と取り違えない。
+ */
+export function paradisPermissionPromptBox(screen: string): { readonly lines: readonly string[]; readonly whole: boolean } | undefined {
+	const lines = screenLines(screen);
+	const region = permissionRegion(screen);
+	const inRegion = permissionHeadingIndex(region);
+	if (inRegion < 0) {
+		return undefined;
+	}
+	const heading = lines.length - region.length + inRegion;
+	const indent = lineIndent(lines[heading]);
+	for (let top = heading - 1; top >= 0; top--) {
+		if (PROMPT_BOX_TOP_LINE.test(lines[top]) && lineIndent(lines[top]) < indent) {
+			return { lines: lines.slice(top + 1, heading + 1), whole: true };
+		}
+	}
+	return { lines: lines.slice(0, heading + 1), whole: false };
+}
+
 /** 許可の確認の見出しの上から、照らし合わせに含める行の数。 */
 const PROMPT_CONTEXT_LINES = 8;
 

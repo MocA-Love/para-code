@@ -7,8 +7,13 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
 import * as assert from 'assert';
+import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { FileService } from '../../../../../platform/files/common/fileService.js';
+import { InMemoryFileSystemProvider } from '../../../../../platform/files/common/inMemoryFilesystemProvider.js';
+import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { IParadisAivisPlaceholders, IParadisNotifyAudioRequest } from '../../common/paradisNotifications.js';
 import { ParadisNotificationTrigger } from '../../electron-browser/paradisNotificationTrigger.contribution.js';
 
@@ -79,5 +84,22 @@ suite('ParadisNotificationTrigger audio', () => {
 			focused: [],
 			normal: [{ command: 'notifyAudio', request: { priority: 'normal', ringtone: { id: 'chime', volume: 50 }, aivis: voice } }],
 		});
+	});
+});
+
+suite('ParadisNotificationTrigger branch', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('reads the branch of a worktree on an SSH host from that host', async () => {
+		const fileService = store.add(new FileService(new NullLogService()));
+		store.add(fileService.registerProvider('file', store.add(new InMemoryFileSystemProvider())));
+		store.add(fileService.registerProvider('vscode-remote', store.add(new InMemoryFileSystemProvider())));
+		const root = URI.parse('vscode-remote://ssh-remote%2Bhost/worktrees/a');
+		await fileService.writeFile(URI.joinPath(root, '.git'), VSBuffer.fromString('gitdir: //repos/a/.git/worktrees/a\n'));
+		await fileService.writeFile(root.with({ path: '/repos/a/.git/worktrees/a/HEAD' }), VSBuffer.fromString('ref: refs/heads/on-host\n'));
+		await fileService.writeFile(URI.from({ scheme: 'file', authority: 'repos', path: '/a/.git/worktrees/a/HEAD' }), VSBuffer.fromString('ref: refs/heads/on-this-machine\n'));
+		const trigger = Object.assign(Object.create(ParadisNotificationTrigger.prototype) as object, { fileService });
+		const readBranch = Reflect.get(trigger, '_readBranch') as (root: URI) => Promise<string | undefined>;
+		assert.strictEqual(await readBranch.call(trigger, root), 'on-host');
 	});
 });

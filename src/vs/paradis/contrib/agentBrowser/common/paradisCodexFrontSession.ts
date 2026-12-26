@@ -26,6 +26,8 @@
 // サイドチャットは rollout を持たない（hook の transcript_path が null）、保存したものは rollout の先頭行の session_meta に
 // `attached_thread: true` がある（codex-rs/tui/src/app_server_session.rs の `attach_to_source`、protocol.rs の `attached_thread`）。
 
+import { PARADIS_CODEX_APPROVAL_HOLD_MS } from './paradisCodexApprovalReview.js';
+
 /** 表の会話を決める hook か。compact の SessionStart は裏の会話の自動の要約でも来るので数えない。 */
 function setsFrontSession(event: string, source: string | undefined): boolean {
 	return event === 'UserPromptSubmit' || (event === 'SessionStart' && source !== 'compact');
@@ -33,8 +35,8 @@ function setsFrontSession(event: string, source: string | undefined): boolean {
 
 interface IParadisCodexPaneSessions {
 	front: string;
-	/** 裏の会話の session_id → 承認待ちに入った時刻。 */
-	readonly backgroundWaits: Map<string, number>;
+	/** 裏の会話の session_id → 承認待ちに入った時刻と、知らせてよくなる時（{@link ParadisCodexFrontSessions} の `_clock` の値。待たないなら undefined）。 */
+	readonly backgroundWaits: Map<string, { readonly since: number; showAt: number | undefined }>;
 }
 
 /** 1 つのペインの裏の会話の承認待ち。 */
@@ -42,6 +44,8 @@ export interface IParadisCodexBackgroundWait {
 	readonly token: string;
 	/** 最初に待ちに入った時刻。 */
 	readonly since: number;
+	/** 自動の審査を待つ上限を過ぎた（審査を使わない会話なら付かない）。 */
+	readonly overdue?: true;
 }
 
 /**
@@ -51,12 +55,24 @@ export class ParadisCodexFrontSessions {
 	private readonly _panes = new Map<string, IParadisCodexPaneSessions>();
 
 	/**
+	 * @param _holdMs 承認待ちを知らせるまで待つ長さ（表の会話と同じ台帳の値を渡す）。
+	 * @param _clock 待った長さを測る時計（ms）。PC の時刻が戻っても遅れないように、戻らない時計を使う。
+	 */
+	constructor(
+		private readonly _holdMs: () => number = () => PARADIS_CODEX_APPROVAL_HOLD_MS,
+		private readonly _clock: () => number = () => performance.now(),
+	) { }
+
+	/**
 	 * hook 1 つを、表の会話のもの（`front`）か裏の会話のもの（`background`）に分ける。分けると同時に表の会話と
 	 * 裏の承認待ちの記録を進める。session_id の無い hook は表とみなす。
 	 *
 	 * 台帳に無いペインでは、表を決める hook（UserPromptSubmit・compact 以外の SessionStart）が来るまで表を決めず、それまでの
 	 * hook は今までどおり表として通す。Para Code の再起動後（ペインは pty daemon で生き残るが、ペインの会話の控えは残らない）に
 	 * 最初に届いた hook が裏の会話のものでも、それを表に固定しないため。
+	 *
+	 * 裏の会話の画面は見えず、OSC 7501 も表の会話のものしか来ない。承認待ちは、自動の審査が決めるのを待つ上限
+	 * （{@link PARADIS_CODEX_APPROVAL_HOLD_MS}）を過ぎてから知らせる。
 	 *
 	 * @param options.recordWait 裏の会話の承認待ちを覚えるか（控えの流し直しでは、画面で確かめていない待ちを覚えない）。
 	 * @param options.sideChat サイドチャット（Codex 0.171 の横の会話）の hook か。表の会話にはせず、台帳に無いペインでも裏として扱う。
@@ -88,7 +104,8 @@ export class ParadisCodexFrontSessions {
 		}
 		if (event === 'PermissionRequest') {
 			if (options?.recordWait !== false && !pane.backgroundWaits.has(sessionId)) {
-				pane.backgroundWaits.set(sessionId, at);
+				const holdMs = this._holdMs();
+				pane.backgroundWaits.set(sessionId, { since: at, showAt: holdMs > 0 ? this._clock() + holdMs : undefined });
 			}
 		} else {
 			pane.backgroundWaits.delete(sessionId);
@@ -101,12 +118,22 @@ export class ParadisCodexFrontSessions {
 		return this._panes.get(token)?.front;
 	}
 
-	/** 裏の会話が承認を待っているペイン。 */
+	/** その裏の会話は自動の審査を使わない（承認待ちをすぐ知らせる）。 */
+	noteUserReviewer(token: string, sessionId: string): void {
+		const wait = this._panes.get(token)?.backgroundWaits.get(sessionId);
+		if (wait !== undefined) {
+			wait.showAt = undefined;
+		}
+	}
+
+	/** 裏の会話が承認を待っていて、もう知らせてよいペイン。 */
 	backgroundWaits(): IParadisCodexBackgroundWait[] {
+		const now = this._clock();
 		const waits: IParadisCodexBackgroundWait[] = [];
 		for (const [token, pane] of this._panes) {
-			if (pane.backgroundWaits.size > 0) {
-				waits.push({ token, since: Math.min(...pane.backgroundWaits.values()) });
+			const due = [...pane.backgroundWaits.values()].filter(wait => wait.showAt === undefined || wait.showAt <= now);
+			if (due.length > 0) {
+				waits.push({ token, since: Math.min(...due.map(wait => wait.since)), ...(due.some(wait => wait.showAt !== undefined) ? { overdue: true as const } : {}) });
 			}
 		}
 		return waits;

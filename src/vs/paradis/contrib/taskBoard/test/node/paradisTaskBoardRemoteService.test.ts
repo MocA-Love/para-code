@@ -444,3 +444,40 @@ async function exists(path: string): Promise<boolean> {
 		}
 	});
 });
+
+// セッションを開かずに git の入口だけを使うので、Linux 以外でも動く
+(isWindows ? suite.skip : suite)('Paradis task board remote - hooks in the worktree of a pull request from a fork', function () {
+
+	this.timeout(30_000);
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	let base: string;
+
+	setup(async () => {
+		base = await fsp.realpath(await fsp.mkdtemp(join(tmpdir(), 'paradis-tb-hooks-')));
+	});
+
+	teardown(async () => {
+		await fsp.rm(base, { recursive: true, force: true });
+	});
+
+	test('git uses hooks only in worktrees of our own branches', async () => {
+		const repo = join(base, 'repo');
+		const log = join(base, 'log');
+		await fsp.mkdir(join(repo, '.githooks'), { recursive: true });
+		await fsp.writeFile(join(repo, '.githooks', 'pre-commit'), `#!/bin/sh\necho pre-commit >> '${log}'\n`, { mode: 0o755 });
+		git(repo, 'init', '--quiet', '-b', 'main');
+		git(repo, 'add', '.');
+		git(repo, 'commit', '--quiet', '-m', 'init');
+		git(repo, 'worktree', 'add', '--quiet', '-b', 'ours', join(base, 'ours'));
+		git(repo, 'worktree', 'add', '--quiet', '-b', 'pr-7-x', join(base, 'pr'));
+		git(repo, 'config', 'branch.pr-7-x.paradisForkPullRequest', '7');
+		git(repo, 'config', 'core.hooksPath', '.githooks');
+		const service = store.add(new ParadisTaskBoardRemoteService(new NullLogService(), async () => ({ ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' })));
+		const commit = async (name: string) => {
+			await fsp.rm(log, { force: true });
+			const result = await (service as unknown as { execGit(args: readonly string[], timeoutMs: number): Promise<{ code: number }> }).execGit(['-C', join(base, name), 'commit', '--allow-empty', '-m', 'x'], 10_000);
+			return [result.code, await fsp.readFile(log, 'utf8').catch(() => '')];
+		};
+		assert.deepStrictEqual({ ours: await commit('ours'), pr: await commit('pr') }, { ours: [0, 'pre-commit\n'], pr: [0, ''] });
+	});
+});

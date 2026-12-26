@@ -2,7 +2,7 @@
 
 import * as path from 'node:path';
 import type { ITaskBoardSlot, ITaskBoardStep, ITaskBoardTask } from '@engine/paradisTaskBoard.js';
-import { paradisTaskBoardHasHiddenCharacters } from '@engine/paradisTaskBoardDisplayText.js';
+import { paradisTaskBoardHasHiddenCharacters, paradisTaskBoardIsCommandTooLong } from '@engine/paradisTaskBoardDisplayText.js';
 import { TaskBoardWorkspaceError, type ITaskBoardRunPort, type ITaskBoardWorkspacePort, type TaskBoardEngine } from '@engine/paradisTaskBoardEngine.js';
 import type { GitHubClient } from './github.js';
 import { ParaCodeBridgeError, type ParaCodeBridgeClient, type ParaCodeRelayEvent } from './paraCode.js';
@@ -312,6 +312,10 @@ export class RemoteCommandRunner implements ITaskBoardRunPort {
 		// 頼まない（SSH の窓と接続先でも断る）
 		if (paradisTaskBoardHasHiddenCharacters(command)) {
 			engine.reportRunResult(task.id, attempt, { ok: false, detail: 'コマンドに表示できない文字を含むため実行しません（フローの定義を確かめてください）' });
+			return;
+		}
+		if (paradisTaskBoardIsCommandTooLong(command)) {
+			engine.reportRunResult(task.id, attempt, { ok: false, detail: 'コマンドが長すぎて全部を見せられないので実行しません。リポジトリのスクリプトに分けてください' });
 			return;
 		}
 		this.cancel(task);

@@ -11,8 +11,10 @@ import { constants as fsConstants, promises as fs, type Stats } from 'fs';
 import { homedir } from 'os';
 import { dirname, extname, isAbsolute, join } from '../../../../base/common/path.js';
 import { FileAccess } from '../../../../base/common/network.js';
-import { findExecutable, killTree } from '../../../../base/node/processes.js';
+import { killTree } from '../../../../base/node/processes.js';
 import { paradisWrapWindowsScriptShim } from '../../../common/paradisWindowsScriptShim.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
+import { paradisFindExecutableOnPath, paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisWriteFileAtomic } from '../../../node/paradisWriteFileAtomic.js';
 import { paradisWriteRollingBackup } from '../../../node/paradisRollingFileBackup.js';
 import { IParadisMcpCliConfigStatus, IParadisMcpConfigStatus, IParadisMcpSetupResult, PARADIS_PANE_TOKEN_ENV_VAR, ParadisMcpCli } from '../common/paradisAgentBrowser.js';
@@ -283,6 +285,7 @@ export function runParadisMcpSetupCommand(
 			const isWindows = platform === 'win32';
 			const shimInvocation = isWindows ? paradisWrapWindowsScriptShim(command, args) : undefined;
 			child = spawnProcess(shimInvocation?.file ?? command, shimInvocation?.args ?? args, {
+				cwd: paradisCliWorkingDirectory(),
 				env,
 				shell: false,
 				windowsHide: true,
@@ -1175,8 +1178,8 @@ export function createParadisMcpSetupController(
 ): ParadisMcpSetupController {
 	return new ParadisMcpSetupController({
 		platform: process.platform,
-		resolveShellEnv,
-		findExecutable: (command, env) => findExecutable(command, undefined, undefined, env),
+		resolveShellEnv: async () => paradisWithAbsolutePath(await resolveShellEnv()),
+		findExecutable: (command, env) => paradisFindExecutableOnPath(command, env),
 		runCommand: runParadisMcpSetupCommand,
 		codexHome,
 		additionalCodexHomes,

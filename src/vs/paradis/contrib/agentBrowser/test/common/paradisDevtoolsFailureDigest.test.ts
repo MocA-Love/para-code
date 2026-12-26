@@ -10,7 +10,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { isParadisSentryScrubbedWord } from '../../../sentry/common/paradisSentryDiagnostics.js';
 import { ParadisFakeUsageClock } from '../../../sentry/test/common/paradisFakeUsageClock.js';
-import { IParadisDevtoolsToolFailure, PARADIS_DEVTOOLS_USE_IDLE_MS, PARADIS_DEVTOOLS_USE_MAX_MS, ParadisDevtoolsFailureDigest } from '../../common/paradisDevtoolsFailureDigest.js';
+import { IParadisDevtoolsToolFailure, PARADIS_DEVTOOLS_USE_IDLE_MS, PARADIS_DEVTOOLS_USE_MAX_MS, ParadisDevtoolsFailureDigest, paradisShouldReportDevtoolsUse } from '../../common/paradisDevtoolsFailureDigest.js';
 
 suite('ParadisDevtoolsFailureDigest', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -18,9 +18,10 @@ suite('ParadisDevtoolsFailureDigest', () => {
 	function create() {
 		const sent: Record<string, string | number>[] = [];
 		const tallied: string[] = [];
+		const uses: boolean[] = [];
 		const clock = new ParadisFakeUsageClock();
-		const digest = new ParadisDevtoolsFailureDigest({ send: extra => sent.push(extra), tally: (kind, tool) => tallied.push(`${kind}:${tool}`), clock });
-		return { sent, tallied, clock, digest };
+		const digest = new ParadisDevtoolsFailureDigest({ send: extra => sent.push(extra), tally: (kind, tool) => tallied.push(`${kind}:${tool}`), noteUse: reported => uses.push(reported), clock });
+		return { sent, tallied, uses, clock, digest };
 	}
 
 	function failure(operation: string, tool: string, extra: Record<string, unknown> = {}): IParadisDevtoolsToolFailure {
@@ -71,36 +72,73 @@ suite('ParadisDevtoolsFailureDigest', () => {
 	test('a use without failures sends nothing, and each pane is its own use', () => {
 		const { sent, clock, digest } = create();
 		digest.noteCall('quiet');
-		digest.noteCall('pane-a');
-		digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click'));
-		digest.noteCall('pane-b');
+		for (let index = 0; index < 3; index++) {
+			digest.noteCall('pane-a');
+			digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click'));
+		}
 		digest.noteFailure('pane-b', failure('devtools-tool-error-dialog', 'fill', { safe_gate_reason: 'PARA_BROWSER_OCCLUDED' }));
+		digest.noteFailure('pane-b', failure('devtools-tool-error-dialog', 'fill', { safe_gate_reason: 'user-input' }));
 		digest.noteFailure('pane-b', failure('devtools-tool-error-dialog', 'fill', { safe_gate_reason: 'user-input' }));
 		clock.advance(PARADIS_DEVTOOLS_USE_IDLE_MS);
 		assert.deepStrictEqual(sent.map(extra => ({ failures: extra.safe_failures, tools: extra.safe_tools, reasons: extra.safe_gate_reasons })), [
-			{ failures: 1, tools: 'click=1', reasons: undefined },
+			{ failures: 3, tools: 'click=3', reasons: undefined },
 			// 決まった語の形でない理由は `other` に寄せる
-			{ failures: 2, tools: 'fill=2', reasons: 'other=1,user-input=1' },
+			{ failures: 3, tools: 'fill=3', reasons: 'user-input=2,other=1' },
 		]);
 		digest.dispose();
 	});
 
 	test('after the pane pauses, its next failures start a new use', () => {
 		const { sent, clock, digest } = create();
-		digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click'));
+		for (let index = 0; index < 3; index++) {
+			digest.noteFailure('pane-a', failure('devtools-tool-error-other', 'click'));
+		}
 		clock.advance(PARADIS_DEVTOOLS_USE_IDLE_MS);
-		digest.noteFailure('pane-a', failure('devtools-tool-error-timeout', 'navigate_page'));
+		for (let index = 0; index < 3; index++) {
+			digest.noteFailure('pane-a', failure('devtools-tool-error-timeout', 'navigate_page'));
+		}
 		digest.dispose();
-		assert.deepStrictEqual(sent.map(extra => extra.safe_kinds), ['tool-error-other=1', 'tool-error-timeout=1']);
+		assert.deepStrictEqual(sent.map(extra => extra.safe_kinds), ['tool-error-other=3', 'tool-error-timeout=3']);
 	});
 
 	test('dispose sends the uses still open, then ignores later calls', () => {
 		const { sent, clock, digest } = create();
-		digest.noteFailure('pane-a', failure('devtools-rpc-error', 'take_snapshot', { safe_rpc_code: -32000 }));
+		for (let index = 0; index < 3; index++) {
+			digest.noteFailure('pane-a', failure('devtools-rpc-error', 'take_snapshot', { safe_rpc_code: -32000 }));
+		}
 		digest.dispose();
 		digest.noteFailure('pane-a', failure('devtools-rpc-error', 'take_snapshot'));
 		clock.advance(PARADIS_DEVTOOLS_USE_IDLE_MS);
-		assert.deepStrictEqual({ kinds: sent.map(extra => extra.safe_kinds), pending: clock.pending }, { kinds: ['rpc-error-32000=1'], pending: 0 });
+		assert.deepStrictEqual({ kinds: sent.map(extra => extra.safe_kinds), pending: clock.pending }, { kinds: ['rpc-error-32000=3'], pending: 0 });
+	});
+
+	test('reports only a use whose failures pass the threshold, and counts the rest without an error', () => {
+		const { sent, uses, clock, digest } = create();
+		const use = (pane: string, calls: number, failures: number) => {
+			for (let index = 0; index < calls; index++) {
+				digest.noteCall(pane);
+				if (index < failures) {
+					digest.noteFailure(pane, failure('devtools-tool-error-other', 'click'));
+				}
+			}
+		};
+		use('one-failure', 1, 1);
+		use('two-of-two', 2, 2);
+		use('three-of-six', 6, 3);
+		use('three-of-seven', 7, 3);
+		use('nine-of-forty', 40, 9);
+		use('ten-of-two-hundred', 200, 10);
+		clock.advance(PARADIS_DEVTOOLS_USE_IDLE_MS);
+		assert.deepStrictEqual({
+			sent: sent.map(extra => `${extra.safe_failures}/${extra.safe_calls}`),
+			uses,
+			threshold: [paradisShouldReportDevtoolsUse(3, 0), paradisShouldReportDevtoolsUse(2, 0)],
+		}, {
+			sent: ['3/6', '10/200'],
+			uses: [false, false, true, false, false, true],
+			threshold: [true, false],
+		});
+		digest.dispose();
 	});
 
 	test('sends only fixed words, under keys Sentry does not scrub, and no word that would make Sentry drop a whole value', () => {

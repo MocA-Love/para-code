@@ -239,6 +239,11 @@ export class ToolHandler {
             if (response.error) {
                 result.isError = true;
             }
+            else if (typeof response.paraCodeSavedFile === 'string') {
+                // PARA-PATCH (Para Code): report the file the tool wrote in _meta, so that Para Code does not have to read
+                // the path out of the text (paradisScreenshotHandoff.ts takes it out before the agent sees the result).
+                result._meta = { 'paraCode/savedFile': response.paraCodeSavedFile };
+            }
             success = true;
             if (this.serverArgs.experimentalStructuredContent) {
                 result.structuredContent = structuredContent;

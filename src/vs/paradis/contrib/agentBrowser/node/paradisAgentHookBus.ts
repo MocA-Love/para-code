@@ -118,6 +118,43 @@ function sanitizeHookValue(value: unknown, depth: number): unknown {
 	return undefined;
 }
 
+/** `sanitizeHookValue` が、この値の一部を切る・落とすか。 */
+function sanitizeHookValueDrops(value: unknown, depth: number): boolean {
+	if (typeof value === 'string') {
+		return value.length > HOOK_PAYLOAD_MAX_STRING;
+	}
+	if (typeof value !== 'object' || value === null) {
+		return false;
+	}
+	const entries = Object.entries(value);
+	return depth >= HOOK_PAYLOAD_MAX_DEPTH ? entries.length > 0 : entries.length > HOOK_PAYLOAD_MAX_ENTRIES
+		|| entries.some(([key, entry]) => (!Array.isArray(value) && (key.length > 200 || key === '__proto__' || key === 'prototype' || key === 'constructor')) || sanitizeHookValueDrops(entry, depth + 1));
+}
+
+/** 上限で切った `tool_input` → 切る前（資格情報は伏せたもの）。切った写しが捨てられれば一緒に消える。 */
+const fullToolInputs = new WeakMap<object, unknown>();
+
+/** 上限で切ったなら、切る前の中身を覚える。受け口と発火の 2 回通るので、1 回目に覚えたものは 2 回目の写しへ引き継ぐ。 */
+function rememberFullToolInput(sanitized: unknown, source: unknown, redacted: unknown, depth: number): void {
+	if (typeof sanitized !== 'object' || sanitized === null) {
+		return;
+	}
+	const full = paradisFullHookToolInput(source);
+	if (full !== source) {
+		fullToolInputs.set(sanitized, full);
+	} else if (sanitizeHookValueDrops(redacted, depth)) {
+		fullToolInputs.set(sanitized, redacted);
+	}
+}
+
+/**
+ * hook の `tool_input` の、上限で切る前の中身。許可のカードのように、利用者に全部を見せるところだけで使う
+ * （大きさの上限は hook の受け口の本文の上限だけ）。切っていなければ渡したものをそのまま返す。
+ */
+export function paradisFullHookToolInput(toolInput: unknown): unknown {
+	return typeof toolInput === 'object' && toolInput !== null && fullToolInputs.has(toolInput) ? fullToolInputs.get(toolInput) : toolInput;
+}
+
 /** hook固有payloadを転送可能なJSONオブジェクトへ制限する。 */
 export function paradisSanitizeAgentHookPayload(value: unknown): Readonly<Record<string, unknown>> | undefined {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -127,7 +164,9 @@ export function paradisSanitizeAgentHookPayload(value: unknown): Readonly<Record
 	// デスクトップの表示へ流さない。長い文の切り詰めより先に伏せる（途中で切れた値を取りこぼさない）
 	const record = value as Record<string, unknown>;
 	const redacted = paradisRedactToolInputSecrets(record.tool_name, record.tool_input);
-	return sanitizeHookValue(redacted === record.tool_input ? record : { ...record, tool_input: redacted }, 0) as Readonly<Record<string, unknown>>;
+	const sanitized = sanitizeHookValue(redacted === record.tool_input ? record : { ...record, tool_input: redacted }, 0) as Readonly<Record<string, unknown>>;
+	rememberFullToolInput(sanitized.tool_input, record.tool_input, redacted, 1);
+	return sanitized;
 }
 
 const emitter = new Emitter<IParadisAgentHookEvent>();
@@ -172,6 +211,9 @@ export function fireParadisAgentHookEvent(event: IParadisAgentHookEvent): void {
 	const payload = event.payload === undefined ? undefined : paradisSanitizeAgentHookPayload(event.payload);
 	const payloadToolInput = payload?.tool_input;
 	const toolInput = payloadToolInput !== undefined ? payloadToolInput : sanitizeHookValue(event.toolInput, 0);
+	if (payloadToolInput === undefined) {
+		rememberFullToolInput(toolInput, event.toolInput, event.toolInput, 0);
+	}
 	const ownedEvent = Object.freeze({
 		...event,
 		...(event.payload !== undefined ? { payload } : {}),
@@ -188,11 +230,12 @@ export function fireParadisAgentHookEvent(event: IParadisAgentHookEvent): void {
 
 /**
  * ターン終了の理由。`cli-exit` はエージェントの CLI 自体が終わった（Ctrl+C・異常終了も含む）。
- * そのときは許可待ち・質問中も解く（答える相手がもう居ない）。
+ * そのときは許可待ち・質問中も解く（答える相手がもう居ない）。`paused` はターンが終わったとは限らない（Ctrl+Z で
+ * 止めただけ・ペインが一覧から一時的に消えただけ）。作業中の印は外すが、答えを待っている承認は残す。
  */
-export type ParadisAgentTurnEndCause = 'turn' | 'cli-exit';
+export type ParadisAgentTurnEndCause = 'turn' | 'cli-exit' | 'paused';
 
-const turnEndedEmitter = new Emitter<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause }>();
+const turnEndedEmitter = new Emitter<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause; readonly endedAt: number }>();
 const turnStartedEmitter = new Emitter<{ readonly token: string; readonly cwd?: string; readonly at: number }>();
 
 /** transcript由来のターン開始（Codex hook未発火時のPC処理中表示）。 */
@@ -202,24 +245,26 @@ export function fireParadisAgentTurnStarted(token: string, cwd?: string): void {
 	turnStartedEmitter.fire({ token, ...(cwd !== undefined ? { cwd } : {}), at: Date.now() });
 }
 
-/** transcript由来のターン終了の購読（shared process 内限定）。 */
-export const onParadisAgentTurnEnded: Event<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause }> = turnEndedEmitter.event;
+/** transcript由来のターン終了の購読（shared process 内限定）。`endedAt` は記録に書かれた終わりの時刻（`at` は知らせた時刻）。 */
+export const onParadisAgentTurnEnded: Event<{ readonly token: string; readonly at: number; readonly cause: ParadisAgentTurnEndCause; readonly endedAt: number }> = turnEndedEmitter.event;
 
 /** transcript由来のターン終了の発火（ParadisMobileAgentChat の tailer 専用）。 */
-export function fireParadisAgentTurnEnded(token: string, cause: ParadisAgentTurnEndCause = 'turn'): void {
-	turnEndedEmitter.fire({ token, at: Date.now(), cause });
+export function fireParadisAgentTurnEnded(token: string, cause: ParadisAgentTurnEndCause = 'turn', endedAt?: number): void {
+	const at = Date.now();
+	turnEndedEmitter.fire({ token, at, cause, endedAt: endedAt ?? at });
 }
 
-const awaitingUserEmitter = new Emitter<{ readonly token: string; readonly at: number }>();
+const awaitingUserEmitter = new Emitter<{ readonly token: string; readonly at: number; readonly endedAt: number }>();
 /**
  * エージェントが完了ではなく、止まって利用者の次の指示を待っている（許可を拒否された等。どの hook も来ない）。
  * 受け側（ParadisAgentBrowserService）はペインを状態なし（idle）へ移す。確認待ち（review）にはしない
  * （review は完了の通知の対象）。
  */
-export const onParadisAgentAwaitingUser: Event<{ readonly token: string; readonly at: number }> = awaitingUserEmitter.event;
+export const onParadisAgentAwaitingUser: Event<{ readonly token: string; readonly at: number; readonly endedAt: number }> = awaitingUserEmitter.event;
 
-export function fireParadisAgentAwaitingUser(token: string): void {
-	awaitingUserEmitter.fire({ token, at: Date.now() });
+export function fireParadisAgentAwaitingUser(token: string, endedAt?: number): void {
+	const at = Date.now();
+	awaitingUserEmitter.fire({ token, at, endedAt: endedAt ?? at });
 }
 
 // --- ペインアクティビティ（transcript由来の実行状態） ---------------------------------------------

@@ -1459,12 +1459,14 @@ suite('ParadisDevtoolsMcpProxy', () => {
 			// Both children number their uids from 1, so the same raw uid names an element on each
 			const fixture = createFakeDevtoolsChildren({ toolsListResult: tools, toolCallResults: [snapshot('1_4')] });
 			let rssMib = 100;
+			const recycles: unknown[] = [];
 			const proxy = disposables.add(new ParadisDevtoolsMcpProxy(new Set(), new NullLogService(), {
 				temporaryDirectory: TEST_TEMPORARY_DIRECTORY,
 				spawnChild: fixture.spawn,
 				healthIntervalMs: 5,
 				recycleQuietMs: 0,
 				readRssMib: async () => rssMib,
+				onChildRecycled: recycle => recycles.push(recycle),
 			}));
 			const { result, reports } = await withRecordedReports(async () => {
 				const first = textOf(await proxy.tryCallTool('secret-token', 1, 'ws://one', 'take_snapshot', {}))[0];
@@ -1492,7 +1494,9 @@ suite('ParadisDevtoolsMcpProxy', () => {
 				newChildCalls: fixture.children[1].requests.filter(request => request.method === 'tools/call').map(request => (request.params as { name?: string }).name),
 				consoleAfter: textOf(result.consoleAfter).map(text => text.startsWith('Note: Para Code restarted') ? 'note' : text),
 				consoleAgain: textOf(result.consoleAgain),
-				recycled: reports.filter(report => report.operation === 'devtools-child-recycled').map(report => ({ ...report.extra, duration_ms: typeof report.extra?.duration_ms })),
+				// A planned recycle is counted, not reported as an error.
+				recycledReports: reports.filter(report => report.operation === 'devtools-child-recycled').length,
+				recycles,
 			}, {
 				oldUidShape: true,
 				firstChildGotRawUid: [{}, { uid: '1_4' }],
@@ -1502,7 +1506,8 @@ suite('ParadisDevtoolsMcpProxy', () => {
 				newChildCalls: ['list_console_messages', 'list_console_messages'],
 				consoleAfter: ['ok', 'note'],
 				consoleAgain: ['ok'],
-				recycled: [{ duration_ms: 'number', safe_recycle_reason: 'memory', safe_recycle_urgent: true, safe_calls: 2, safe_rss_mib: 2048 }],
+				recycledReports: 0,
+				recycles: [{ reason: 'memory', urgent: true, rssMib: 2048 }],
 			});
 		});
 

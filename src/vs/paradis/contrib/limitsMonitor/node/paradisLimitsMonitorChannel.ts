@@ -43,6 +43,8 @@ import { createParadisShellEnvResolver, ParadisCachedShellEnv } from '../../../.
 import { reportParadisDiagnosticError, reportParadisShellEnvDiagnosticError } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisWrapWindowsScriptShim } from '../../../common/paradisWindowsScriptShim.js';
 import { paradisResolveAgentCli } from '../../../node/paradisAgentCli.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
+import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisConnectionClientId, paradisIsConnectionClientAllowed } from '../../../common/paradisConnectionClient.js';
 import { paradisIsCodexAuthError, paradisStartCodexAppServerRpc } from '../../../node/paradisCodexAppServerRpc.js';
 import { paradisNormalizeCodexHomePath, paradisNotifyCodexHomesChanged } from '../../agentBrowser/node/paradisAgentHome.js';
@@ -324,8 +326,8 @@ export class ParadisLimitsMonitorService {
 		this.setupSessions.clear();
 	}
 
-	private getExecEnv(): Promise<NodeJS.ProcessEnv> {
-		return this.cachedShellEnv.getEnv();
+	private async getExecEnv(): Promise<NodeJS.ProcessEnv> {
+		return paradisWithAbsolutePath(await this.cachedShellEnv.getEnv());
 	}
 
 	// ---------- スナップショット取得 ----------
@@ -972,6 +974,7 @@ export class ParadisLimitsMonitorService {
 				return;
 			}
 			child = this.spawnCodexLogin(shimInvocation?.file ?? command, shimInvocation?.args ?? ['login'], {
+				cwd: paradisCliWorkingDirectory(this._homedir()),
 				env,
 				stdio: ['ignore', 'pipe', 'pipe'],
 				windowsHide: true,
@@ -1174,7 +1177,7 @@ export class ParadisLimitsMonitorService {
 		const shimInvocation = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, ['--version']) : undefined;
 		return new Promise<boolean>(resolve => {
 			const execution: { child?: cp.ChildProcess; tracked?: IParadisTrackedChildProcess; completed: boolean } = { completed: false };
-			execution.child = this._execFile(shimInvocation?.file ?? command, shimInvocation?.args ?? ['--version'], { windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, env }, err => {
+			execution.child = this._execFile(shimInvocation?.file ?? command, shimInvocation?.args ?? ['--version'], { windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, cwd: paradisCliWorkingDirectory(this._homedir()), env }, err => {
 				execution.completed = true;
 				const timedOut = execution.tracked?.timedOut === true;
 				execution.tracked?.dispose();

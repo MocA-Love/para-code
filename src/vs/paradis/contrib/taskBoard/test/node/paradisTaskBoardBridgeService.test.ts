@@ -76,6 +76,27 @@ suite('ParadisTaskBoardBridgeService', () => {
 		return service.handle('POST', '/v1/launch', new URLSearchParams(), { launchId: 'L1', repoPath, agent: 'claude', prompt: 'work' });
 	}
 
+	test('a step command of a local board is approved in the window that has the repository, and polls go to the same window', async () => {
+		const router = new FakeRouter();
+		router.answers.approveCommand = { ok: true, value: { state: 'pending' } };
+		const service = create(router);
+		const body = { requestId: 'request-1', repoPath: '/repo', place: '/repo', command: 'npm test', step: { flowId: 'f', stepId: 's', source: 'team' } };
+		const ask = (remoteBoard = false) => service.handle('POST', '/v1/command-approval', new URLSearchParams(), body, 'board-a', remoteBoard);
+		const first = await ask();
+		router.descriptions['window:2'] = { focused: false, repositories: [], spaces: [] };
+		const second = await ask();
+		const remote = await ask(true);
+		router.connected = [];
+		const closed = await ask();
+		assert.deepStrictEqual({ first, second: second.status, remote: remote.status, closed: closed.status, asked: router.calls.filter(call => call.method === 'approveCommand').map(call => call.ctx) }, {
+			first: { status: 200, body: { state: 'pending' } },
+			second: 200,
+			remote: 403,
+			closed: 503,
+			asked: ['window:2', 'window:2'],
+		});
+	});
+
 	test('launch picks the window that has the repository, is idempotent per launchId, and lists the terminal', async () => {
 		const router = new FakeRouter();
 		const service = create(router);

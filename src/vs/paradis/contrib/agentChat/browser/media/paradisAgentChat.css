@@ -312,11 +312,6 @@
 	display: none;
 }
 
-/* トレイの中では、計画の本文やコマンドを短めに切り、低いペインでも許可のボタンがトレイの外へ落ちにくくする。 */
-.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-tray .paradis-agent-chat-card-detail {
-	max-height: min(240px, 20vh);
-}
-
 /* 会話の中で、待っているカードがあった位置に残す 1 行（カードはトレイにある）。 */
 .monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-waiting-mark {
 	display: flex;
@@ -1143,12 +1138,106 @@
 	margin: 0;
 	/* Light Modern ではカードとコードの背景が同じ色になるので、枠で中身を区切る。 */
 	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
-	max-height: 240px;
 	padding: var(--vscode-spacing-size80);
 	overflow: auto;
 	border-radius: var(--vscode-cornerRadius-medium);
 	background-color: var(--vscode-textCodeBlock-background);
 	font-family: var(--monaco-monospace-font);
+	font-size: var(--vscode-fontSize-label1);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ---- 許可のカードの中身（コマンド・ファイル・差分・引数） ---- */
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-content {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size20);
+	min-width: 0;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-label {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	overflow-wrap: anywhere;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-label.name {
+	font-family: var(--monaco-monospace-font);
+}
+
+/* 右から書く文字が混ざっても、書かれている順のまま左から並べる。畳んだ枠はスクロールさせない（省いた量は下の「全文を表示」が言う）。 */
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-content .paradis-agent-chat-card-detail {
+	direction: ltr;
+	unicode-bidi: bidi-override;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-content.full .paradis-agent-chat-card-detail {
+	max-height: min(480px, 40vh);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-section.inline {
+	flex-direction: row;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-section.inline .paradis-agent-chat-approval-label {
+	flex: none;
+	max-width: 50%;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-section.inline .paradis-agent-chat-card-detail {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border-color: transparent;
+	background-color: transparent;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-section.removed .paradis-agent-chat-card-detail {
+	background-color: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground));
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-section.added .paradis-agent-chat-card-detail {
+	background-color: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-hidden-mark {
+	padding: 0 var(--vscode-spacing-size20);
+	color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+	border: var(--vscode-strokeThickness) solid currentColor;
+	border-radius: var(--vscode-cornerRadius-small);
+	unicode-bidi: isolate;
+	white-space: nowrap;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-incomplete {
+	color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-description {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 var(--vscode-spacing-size80);
+	min-width: 0;
+}
+
+.monaco-workbench .terminal-overflow-guard.terminal-editor .paradis-agent-chat-approval-description-text {
+	max-height: 8em;
+	overflow-y: auto;
+	unicode-bidi: isolate;
+	color: var(--vscode-descriptionForeground);
 	font-size: var(--vscode-fontSize-label1);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;

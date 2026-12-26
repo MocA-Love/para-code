@@ -10,7 +10,9 @@
 // 見つけ、shared process へ伝える（判断は ParadisApprovalScreenSettle）。状態の取り直し（約 2 秒ごと）のたびに見る。
 // 伝える先は 2 つ: 中継の承認（画面で見た承認に答えた印を付ける）と、ペインの状態（許可待ちを作業中へ戻す）。
 
-import { Disposable, DisposableMap } from '../../../../base/common/lifecycle.js';
+import { disposableWindowInterval } from '../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../base/browser/window.js';
+import { Disposable, DisposableMap, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -18,11 +20,13 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { paradisCollectAllTerminalInstances } from '../../workspaceSwitch/browser/paradisTerminalEditorPark.js';
 import { IParadisPaneTokenService } from '../../agentBrowser/browser/paradisPaneTokenService.js';
+import { IParadisCodexApprovalReviewPane } from '../../agentBrowser/common/paradisCodexApprovalReview.js';
 import { IParadisAgentStatusSnapshot, PARADIS_AGENT_BROWSER_CHANNEL } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { IParadisAgentStatusSnapshotService } from '../../agentBrowser/electron-browser/paradisAgentStatusSnapshotService.js';
 import { PARADIS_MOBILE_RELAY_CHANNEL } from '../../mobileRelay/common/paradisMobileRelay.js';
 import { IParadisAgentChatSource } from '../common/paradisAgentChat.js';
 import { ParadisAgentChatSession } from '../browser/paradisAgentChatSession.js';
+import { PARADIS_CODEX_REVIEW_WATCH_INTERVAL_MS, ParadisCodexReviewWatch } from '../browser/paradisCodexReviewWatch.js';
 import { ParadisSandboxAskSettle } from '../browser/paradisSandboxAskSettle.js';
 import { IParadisApprovalSettlePane, IParadisApprovalSettleTargets, ParadisApprovalScreenSettle, paradisNotifyApprovalSettlement } from '../browser/paradisApprovalScreenSettle.js';
 import { paradisVisibleTerminalText } from '../browser/paradisAgentTuiInput.js';
@@ -37,9 +41,13 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 	/** 許可待ちのペインの会話の写し（表に出ている承認を読むため。許可待ちでなくなったら捨てる）。 */
 	private readonly sessions = this._register(new DisposableMap<string, ParadisAgentChatSession>());
 	private checking = false;
+	/** Codex の承認を知らせるのを待っているペインの画面を見る（スナップショットは約 2 秒ごとなので、待つ間は自分の時計で見る）。 */
+	private readonly reviewWatch = new ParadisCodexReviewWatch();
+	private readonly reviewTimer = this._register(new MutableDisposable());
+	private reviews: readonly IParadisCodexApprovalReviewPane[] = [];
 
 	constructor(
-		@IParadisAgentStatusSnapshotService snapshotService: IParadisAgentStatusSnapshotService,
+		@IParadisAgentStatusSnapshotService private readonly snapshotService: IParadisAgentStatusSnapshotService,
 		@IParadisPaneTokenService private readonly paneTokenService: IParadisPaneTokenService,
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@ITerminalGroupService private readonly terminalGroupService: ITerminalGroupService,
@@ -49,6 +57,16 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 		super();
 		this.source = ProxyChannel.toService<IParadisAgentChatSource>(sharedProcessService.getChannel(PARADIS_MOBILE_RELAY_CHANNEL));
 		this._register(snapshotService.subscribe(outcome => {
+			if (outcome.snapshot !== undefined) {
+				this.reviews = outcome.snapshot.codexApprovalReviews ?? [];
+				if (this.reviews.length === 0) {
+					this.reviewTimer.clear();
+					this.reviewWatch.update([]);
+				} else if (this.reviewTimer.value === undefined) {
+					this.checkCodexReviews();
+					this.reviewTimer.value = disposableWindowInterval(mainWindow, () => this.checkCodexReviews(), PARADIS_CODEX_REVIEW_WATCH_INTERVAL_MS);
+				}
+			}
 			if (outcome.snapshot !== undefined && !this.checking) {
 				this.checking = true;
 				this.check(outcome.snapshot)
@@ -56,6 +74,25 @@ class ParadisApprovalScreenSettleContribution extends Disposable implements IWor
 					.finally(() => this.checking = false);
 			}
 		}));
+	}
+
+	/** 待っているペインの画面を 1 度見て、確認が出た・審査が終わったと決まったものを shared process へ返す。 */
+	private checkCodexReviews(): void {
+		const instances = paradisCollectAllTerminalInstances(this.terminalService, this.terminalGroupService);
+		const panes = this.reviews.flatMap(review => {
+			const instanceId = this.paneTokenService.getInstanceForToken(review.token);
+			const instance = instanceId !== undefined ? instances.find(candidate => candidate.instanceId === instanceId) : undefined;
+			// 別のスペースへ退避中などで画面を読めないペインは、何も決めない（待つ上限を過ぎたら知らせる）
+			return instance !== undefined ? [{ ...review, screen: instance.isDisposed || instance.xterm === undefined ? undefined : paradisVisibleTerminalText(instance) }] : [];
+		});
+		for (const { token, since, verdict } of this.reviewWatch.update(panes)) {
+			this.sharedProcessService.getChannel(PARADIS_AGENT_BROWSER_CHANNEL).call<boolean>('noteCodexApprovalScreen', [token, since, verdict])
+				.then(changed => {
+					if (changed) {
+						this.snapshotService.requestRefresh();
+					}
+				}, error => this.logService.warn('[paradisApprovalScreenSettle] could not report the Codex approval seen on screen', error));
+		}
 	}
 
 	private async check(snapshot: IParadisAgentStatusSnapshot): Promise<void> {

@@ -564,6 +564,41 @@ suite('ParadisAgentChatInput', () => {
 		});
 	});
 
+	test('a Claude Code command approval types nothing when the prompt shows another command, and points to the terminal', async () => {
+		const { input, terminal, claims, setView } = setup({});
+		const RULE = '\u2500'.repeat(60);
+		const DASHES = '\u254c'.repeat(60);
+		const long = Array.from({ length: 30 }, (_, index) => `echo step-${index}`).join('\n');
+		const prompt = (command: string, description: string) => [RULE, ' Bash command', ` ${description}`, '', DASHES, ` ${command}`, DASHES, '', ' Do you want to proceed?', ' \u276f 1. Yes', '   2. No'].join('\n');
+		let id = 0;
+		const answer = async (command: string, description: string, screen: string) => {
+			const approval = { kind: 'approval' as const, id: `approval:e:${id++}`, detail: `Bash: ${description}`, request: { schema: 'agent.approval.detail.v1' as const, kind: 'bash' as const, tool: 'Bash', command, description }, choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }] };
+			setView({ interaction: approval, approvalOperation: { id: approval.id, tool: 'Bash', input: { command, description } } });
+			terminal.sent.length = 0;
+			terminal.screen = screen;
+			terminal.onKey = () => { terminal.screen = '\u23fa Running'; };
+			const error = await input.answerApproval(1, 't', approval.id, 'yes');
+			return { terminal: error?.includes('ターミナルで答えてください') ?? false, sent: [...terminal.sent] };
+		};
+		assert.deepStrictEqual({
+			sameHead: await answer('cd /work/repo && npm test', 'Run the tests', prompt('cd /work/repo && npm publish', 'Publish the package')),
+			continued: await answer('npm test', 'Run the tests', prompt('npm test && npm publish', 'Run the tests')),
+			sameDescription: await answer('npm test', 'Run the tests', prompt('npm publish', 'Run the tests')),
+			sameTail: await answer(long, 'Print the steps', prompt(long.replace('step-0', 'other-0'), 'Print other things')),
+			own: await answer('cd /work/repo && npm test', 'Run the tests', prompt('cd /work/repo && npm test', 'Run the tests')),
+			ownLong: await answer(long, 'Print the steps', prompt(long, 'Print the steps')),
+			released: claims.filter(claim => claim.startsWith('release:')).map(claim => claim.endsWith(':true')),
+		}, {
+			sameHead: { terminal: true, sent: [] },
+			continued: { terminal: true, sent: [] },
+			sameDescription: { terminal: true, sent: [] },
+			sameTail: { terminal: true, sent: [] },
+			own: { terminal: false, sent: ['"1"'] },
+			ownLong: { terminal: false, sent: ['"1"'] },
+			released: [false, false, false, false, true, true],
+		});
+	});
+
 	test('the "yes" of a Claude Code plan approval picks the row that is not auto mode, and is not sent when no row allows it', async () => {
 		// Claude Code 2.1.332 の実画面（1 番が auto mode に入る行）
 		const plan332 = [

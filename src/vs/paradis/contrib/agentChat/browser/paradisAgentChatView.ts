@@ -35,7 +35,8 @@ import { IConfigurationService } from '../../../../platform/configuration/common
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { DraggedEditorGroupIdentifier, DraggedEditorIdentifier } from '../../../../workbench/browser/dnd.js';
 import { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
-import { IParadisAgentChatGuide, IParadisAgentChatImage, PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentInteraction, IParadisAgentLiveState, paradisIsCodexDaemonApprovalInteraction } from '../common/paradisAgentChat.js';
+import { IParadisAgentChatGuide, IParadisAgentChatImage, PARADIS_AGENT_CHAT_COLLAPSE_STEPS_SETTING, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentInteraction, IParadisAgentLiveState } from '../common/paradisAgentChat.js';
+import { IParadisAgentApprovalOperation, IParadisApprovalSection, paradisApprovalContent, paradisApprovalPreview, PARADIS_APPROVAL_PREVIEW_SECTIONS } from '../common/paradisAgentApprovalOperation.js';
 import { paradisAgentChatImagesToLinks } from '../common/paradisAgentChatMarkdown.js';
 import { paradisAgentChatTimeLabel, paradisAgentChatUsageCacheDetail, paradisAgentChatUsageLabel } from '../common/paradisAgentChatTime.js';
 import { paradisAppendAgentLogoSvg } from './paradisAgentChatFace.js';
@@ -43,6 +44,7 @@ import { paradisAgentDescriptor } from '../common/paradisAgentDescriptor.js';
 import { IParadisAgentChatState } from '../common/paradisAgentChatState.js';
 import { IParadisAgentChatEditDiff, paradisAgentChatEditDiff, paradisBuildAgentChatItems, paradisPendingCodexQuestion, paradisDescribeAgentChatTool, paradisFileWritePaths, paradisGroupAgentChatItems, paradisIsFailedToolResult, paradisIsFileWriteTool, paradisIsPendingApprovalItem, paradisIsPendingQuestionItem, paradisIsSubagentToolItem, paradisNormalizeAgentToolText, paradisPathBasename, paradisSummarizeAgentChatGroup, ParadisAgentChatEntry, ParadisAgentChatItem } from '../common/paradisAgentChatTimeline.js';
 import { paradisAgentChatButton } from './paradisAgentChatButton.js';
+import { paradisAppendVisibleText } from './paradisAgentChatVisibleText.js';
 import { IParadisAgentChoiceMenu } from '../../agentIde/common/paradisAgentChoiceMenu.js';
 import { IParadisCodexPendingQuestion, IParadisCodexPlanMenuOption, paradisCodexPendingQuestion, paradisCodexPlanMenuLabel } from '../common/paradisCodexChoiceKeys.js';
 import { IParadisAgentChatComposerHost, ParadisAgentChatComposer } from './paradisAgentChatComposer.js';
@@ -110,17 +112,6 @@ interface IParadisCodexQuestionDraft {
 	readonly choices: (number | undefined)[];
 	step: number;
 	sending: boolean;
-}
-
-/** 計画の確定（ExitPlanMode）の入力（`{"plan": "..."}` の JSON）から計画の本文を取り出す。読めなければ undefined。 */
-function paradisExitPlanText(input: string): string | undefined {
-	try {
-		const parsed: unknown = JSON.parse(input);
-		const plan = typeof parsed === 'object' && parsed !== null ? (parsed as { plan?: unknown }).plan : undefined;
-		return typeof plan === 'string' && plan.trim().length > 0 ? plan : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 /** 持ち主（Bot）が描いた顔の印（様子が変わったら描き直す）。 */
@@ -1020,7 +1011,7 @@ export class ParadisAgentChatView extends Disposable {
 				return JSON.stringify([item.kind, item.questions.map(question => question.rev), item.answered, item.answer, paradisIsPendingQuestionItem(item, interaction), draftSignature, this.plainReplies()]);
 			}
 			case 'approval':
-				return JSON.stringify([item.kind, item.message.rev, item.message.toolUseId, paradisIsPendingApprovalItem(item, interaction), interaction?.kind === 'approval' ? interaction.choices : undefined, this.approvalStates.get(item.message.toolUseId ?? '')]);
+				return JSON.stringify([item.kind, item.message.rev, item.message.toolUseId, paradisIsPendingApprovalItem(item, interaction), interaction?.kind === 'approval' ? interaction.choices : undefined, this.approvalStates.get(item.message.toolUseId ?? ''), this.expanded.has(this.approvalFullKey(item.message.toolUseId ?? ''))]);
 			default:
 				// 持ち主の顔が付いた・外れたときは、ロゴの顔と替えるので描き直す（様子の変化は redrawPersonaFaces が顔だけ描き直す）
 				return JSON.stringify([item.kind, item.message.rev, expanded, this.imageSignature(item.message), this.promptLabel(item), item.kind === 'assistant' && this.persona() !== undefined]);
@@ -1465,14 +1456,16 @@ export class ParadisAgentChatView extends Disposable {
 		this.render();
 	}
 
-	private toggleExpanded(key: string): void {
+	private toggleExpanded(key: string, inTray = false): void {
 		if (this.expanded.has(key)) {
 			this.expanded.delete(key);
 		} else {
 			this.expanded.add(key);
 		}
-		// 展開で下へ伸びても、読んでいる位置から飛ばさない。
-		this.stickToBottom = false;
+		// 展開で下へ伸びても、読んでいる位置から飛ばさない（トレイのカードは会話の外なので、会話の追い方を変えない）。
+		if (!inTray) {
+			this.stickToBottom = false;
+		}
 		this.render();
 	}
 
@@ -2024,30 +2017,54 @@ export class ParadisAgentChatView extends Disposable {
 			const element = $('.paradis-agent-chat-step.approval-done');
 			const row = append(element, $('.paradis-agent-chat-step-row.paradis-focus-ring-inset.static'));
 			row.append(renderIcon(Codicon.shield), $('span.paradis-agent-chat-step-label', undefined, localize('paradisAgentChat.approvalAsked', "許可の確認")));
-			append(row, $('span.paradis-agent-chat-step-arg')).textContent = message.text.replace(/\s+/g, ' ');
+			paradisAppendVisibleText(append(row, $('span.paradis-agent-chat-step-arg')), message.text.replace(/\s+/g, ' '));
 			return element;
 		}
-		return this.renderApprovalCard(interaction, message.text, store);
+		return this.renderApprovalCard(interaction, state.approvalOperation, store);
 	}
 
-	private renderApprovalCard(interaction: Extract<IParadisAgentInteraction, { kind: 'approval' }>, detail: string | undefined, store: DisposableStore): HTMLElement {
+	/** 許可のカードの全文を開いているかの鍵（{@link expanded}）。 */
+	private approvalFullKey(interactionId: string): string {
+		return `approval:${interactionId}:full`;
+	}
+
+	private renderApprovalCard(interaction: Extract<IParadisAgentInteraction, { kind: 'approval' }>, shownOperation: IParadisAgentApprovalOperation | undefined, store: DisposableStore): HTMLElement {
 		const card = $('.paradis-agent-chat-card.approval');
 		const title = append(card, $('.paradis-agent-chat-card-title'));
-		const tool = detail !== undefined ? /^([A-Za-z_][\w.-]*): /.exec(detail)?.[1] : undefined;
-		// 計画の確定（ExitPlanMode）は「計画を進めますか」と計画の本文で出す（入力の JSON をそのまま見せない）
-		const plan = tool === 'ExitPlanMode' && detail !== undefined ? paradisExitPlanText(detail.slice(tool.length + 2)) : undefined;
-		title.append(renderIcon(Codicon.shield), $('span', undefined, plan !== undefined
+		// 別の承認の中身を出さない
+		const operation = shownOperation?.id === interaction.id ? shownOperation : undefined;
+		const tool = operation?.tool ?? interaction.request?.tool;
+		const content = paradisApprovalContent(operation);
+		const plan = content.sections.some(section => section.kind === 'plan');
+		const titleText = append(title, $('span'));
+		titleText.before(renderIcon(Codicon.shield));
+		paradisAppendVisibleText(titleText, plan
 			? localize('paradisAgentChat.approvalTitlePlan', "計画を進めますか")
 			: tool !== undefined
 				? localize('paradisAgentChat.approvalTitleTool', "{0} の実行を許可しますか", tool)
-				: interaction.title ?? localize('paradisAgentChat.approvalTitle', "操作を許可しますか")));
-		const body = plan ?? (tool !== undefined && detail !== undefined ? detail.slice(tool.length + 2) : detail ?? interaction.detail);
-		if (body !== undefined && body.length > 0) {
-			append(card, $('pre.paradis-agent-chat-card-detail')).textContent = body;
+				: interaction.title ?? localize('paradisAgentChat.approvalTitle', "操作を許可しますか"));
+		this.appendApprovalContent(card, content.sections, this.approvalFullKey(interaction.id), store);
+		const clipped = operation?.clipped === true;
+		if (!content.known || clipped) {
+			append(card, $('.paradis-agent-chat-approval-incomplete')).textContent = !content.known
+				? localize('paradisAgentChat.approvalUnknown', "何を実行・変更するのかは、エージェントから届いていません。")
+				: localize('paradisAgentChat.approvalClipped', "長すぎるため、途中までしか出していません。");
+		} else if (content.sections.length === 0) {
+			append(card, $('.paradis-agent-chat-approval-label')).textContent = localize('paradisAgentChat.approvalNoArguments', "引数はありません");
+		}
+		// 中身を全部は出せない許可は、ここでは許可させない（拒否はできる）。端末の無い会話（Bot）で中身が届かないものは、
+		// ほかに答える場所が無いので、届いていないことを伝えたうえで今回だけの許可を残す（会話の間の許可は出さない）
+		const incomplete = clipped || (!content.known && this.host.answersWithoutTerminal !== true);
+		const description = content.description ?? (content.known ? undefined : interaction.detail);
+		if (description !== undefined && description.length > 0) {
+			const row = append(card, $('.paradis-agent-chat-approval-description'));
+			append(row, $('span.paradis-agent-chat-approval-label')).textContent = localize('paradisAgentChat.approvalDescription', "エージェントの説明");
+			paradisAppendVisibleText(append(row, $('span.paradis-agent-chat-approval-description-text')), description);
 		}
 		const approvalState = this.approvalStates.get(interaction.id);
 		const footer = append(card, $('.paradis-agent-chat-card-footer'));
-		const choices = interaction.choices ?? [];
+		const offered = interaction.choices ?? [];
+		const choices = incomplete ? offered.filter(choice => choice.tone === 'deny') : content.known ? offered : offered.filter(choice => choice.id !== 'always');
 		if (interaction.expired === true) {
 			// 答えを待つのが終わった（Antigravity CLI の許可の hook の上限を過ぎた）。ここからは答えられないので、ターミナルへ案内する
 			const back = paradisAgentChatButton(footer, 'primary', store);
@@ -2056,15 +2073,15 @@ export class ParadisAgentChatView extends Disposable {
 			append(footer, $('span.paradis-agent-chat-card-note')).textContent = localize('paradisAgentChat.approvalExpired', "時間切れ（端末で答えてください）");
 			return card;
 		}
-		if (choices.length === 0) {
+		if (offered.length === 0) {
 			// 中身を同期できなかった Codex の承認。ここからは答えられないので、ターミナルへ案内する。
 			const back = paradisAgentChatButton(footer, 'primary', store);
 			back.label = localize('paradisAgentChat.answerInTerminal', "ターミナルで答える");
 			store.add(back.onDidClick(() => this._onDidRequestTerminal.fire()));
 			return card;
 		}
-		if (interaction.answerOn === 'pc') {
-			// 端末の確認の画面でしか許可できない（Claude Code の mod の `decider: 'person'`）。選択肢は拒否だけなので、許可はターミナルへ案内する
+		if (interaction.answerOn === 'pc' || (incomplete && this.host.answersWithoutTerminal !== true)) {
+			// 端末の確認の画面でしか許可できない（中身を全部は出せない・Claude Code の mod の `decider: 'person'`）。選択肢は拒否だけなので、許可はターミナルへ案内する
 			const back = paradisAgentChatButton(footer, 'primary', store);
 			back.label = localize('paradisAgentChat.answerInTerminal', "ターミナルで答える");
 			store.add(back.onDidClick(() => this._onDidRequestTerminal.fire()));
@@ -2093,13 +2110,75 @@ export class ParadisAgentChatView extends Disposable {
 		const note = append(footer, $('span.paradis-agent-chat-card-note'));
 		note.textContent = approvalState?.error ?? (approvalState?.sending
 			? localize('paradisAgentChat.sending', "送っています…")
-			: this.host.answersWithoutTerminal === true
-				? (approvalState?.sent ? localize('paradisAgentChat.sentDirectNote', "送りました") : localize('paradisAgentChat.answerDirectNote', "答えはこの会話のこの確認にだけ返ります"))
-				: approvalState?.sent
-					? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
-					: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
+			: incomplete && approvalState?.sent !== true
+				? this.host.answersWithoutTerminal === true
+					? localize('paradisAgentChat.approvalIncompleteDirect', "全部を確かめられないので、ここからは許可できません")
+					: localize('paradisAgentChat.approvalIncomplete', "許可するときは、ターミナルで全部を確かめてから答えてください")
+				: this.host.answersWithoutTerminal === true
+					? (approvalState?.sent ? localize('paradisAgentChat.sentDirectNote', "送りました") : localize('paradisAgentChat.answerDirectNote', "答えはこの会話のこの確認にだけ返ります"))
+					: approvalState?.sent
+						? localize('paradisAgentChat.sentNote', "ターミナルに反映されるのを待っています")
+						: localize('paradisAgentChat.answerInTerminalNote', "ターミナル側で答えた場合も自動的に閉じます"));
 		footer.classList.toggle('error', approvalState?.error !== undefined);
 		return card;
+	}
+
+	/**
+	 * 許可を求めた操作の中身。初めはまとまりごとに先頭だけを出し、省いた量を添えて、その場で全文を開けるようにする。
+	 */
+	private appendApprovalContent(card: HTMLElement, sections: readonly IParadisApprovalSection[], fullKey: string, store: DisposableStore): void {
+		if (sections.length === 0) {
+			return;
+		}
+		const full = this.expanded.has(fullKey);
+		const body = append(card, $('.paradis-agent-chat-approval-content'));
+		body.classList.toggle('full', full);
+		const previews = sections.map(section => paradisApprovalPreview(section.text));
+		const hiddenSections = Math.max(0, sections.length - PARADIS_APPROVAL_PREVIEW_SECTIONS);
+		for (const [index, section] of (full ? sections : sections.slice(0, PARADIS_APPROVAL_PREVIEW_SECTIONS)).entries()) {
+			const row = append(body, $(`.paradis-agent-chat-approval-section.${section.kind}`));
+			if (section.kind === 'arg') {
+				// 短い引数は名前と値を 1 行に並べる（低いペインでも許可のボタンがトレイの外へ落ちにくくする）
+				row.classList.toggle('inline', section.text.length <= 60 && !/[\r\n]/.test(section.text));
+				paradisAppendVisibleText(append(row, $('span.paradis-agent-chat-approval-label.name')), section.name ?? '');
+			} else {
+				const label = this.approvalSectionLabel(section.kind);
+				row.setAttribute('role', 'group');
+				row.setAttribute('aria-label', label);
+				// 見れば分かるもの（コマンド・パス・URL・計画）には、見出しを付けない
+				if (section.kind === 'removed' || section.kind === 'added' || section.kind === 'content') {
+					append(row, $('span.paradis-agent-chat-approval-label')).textContent = label;
+				}
+			}
+			paradisAppendVisibleText(append(row, $('pre.paradis-agent-chat-card-detail')), full ? section.text : previews[index].text);
+		}
+		const hiddenLines = previews.slice(0, PARADIS_APPROVAL_PREVIEW_SECTIONS).reduce((sum, preview) => sum + preview.hiddenLines, 0);
+		const hiddenChars = previews.slice(0, PARADIS_APPROVAL_PREVIEW_SECTIONS).reduce((sum, preview) => sum + preview.hiddenChars, 0);
+		if (hiddenChars === 0 && hiddenSections === 0) {
+			return;
+		}
+		const hidden = [
+			...(hiddenLines > 0 ? [localize('paradisAgentChat.approvalHiddenLines', "{0} 行", hiddenLines)] : []),
+			...(hiddenChars > 0 ? [localize('paradisAgentChat.approvalHiddenChars', "{0} 字", hiddenChars)] : []),
+			...(hiddenSections > 0 ? [localize('paradisAgentChat.approvalHiddenSections', "{0} 項目", hiddenSections)] : []),
+		].join(localize('paradisAgentChat.approvalHiddenSeparator', "・"));
+		const toggle = append(card, $('button.paradis-agent-chat-link.paradis-agent-chat-approval-toggle')) as HTMLButtonElement;
+		toggle.type = 'button';
+		toggle.setAttribute('aria-expanded', String(full));
+		toggle.textContent = full ? localize('paradisAgentChat.diffCollapse', "たたむ") : localize('paradisAgentChat.approvalShowFull', "全文を表示（残り {0}）", hidden);
+		store.add(addDisposableListener(toggle, EventType.CLICK, () => this.toggleExpanded(fullKey, true)));
+	}
+
+	private approvalSectionLabel(kind: Exclude<IParadisApprovalSection['kind'], 'arg'>): string {
+		switch (kind) {
+			case 'command': return localize('paradisAgentChat.approvalCommand', "コマンド");
+			case 'path': return localize('paradisAgentChat.approvalPath', "ファイル");
+			case 'url': return localize('paradisAgentChat.approvalUrl', "URL");
+			case 'removed': return localize('paradisAgentChat.approvalRemoved', "置き換え前");
+			case 'added': return localize('paradisAgentChat.approvalAdded', "置き換え後");
+			case 'content': return localize('paradisAgentChat.approvalContent', "書き込む内容");
+			case 'plan': return localize('paradisAgentChat.approvalPlan', "計画");
+		}
 	}
 
 	private submitApproval(interactionId: string, choiceId: string, denyMessage?: string, target?: { readonly instanceId: number; readonly token: string }): void {
@@ -2130,7 +2209,7 @@ export class ParadisAgentChatView extends Disposable {
 	private renderFallbackApproval(state: IParadisAgentChatState | undefined): void {
 		const interaction = state?.interaction;
 		const hasCard = interaction?.kind === 'approval' && state!.messages.some(message => message.tool === 'approval_request' && message.toolUseId === interaction.id);
-		const signature = interaction?.kind === 'approval' && !hasCard ? JSON.stringify([interaction, this.approvalStates.get(interaction.id)]) : '';
+		const signature = interaction?.kind === 'approval' && !hasCard ? JSON.stringify([interaction, this.approvalStates.get(interaction.id), state!.approvalOperation?.id, this.expanded.has(this.approvalFullKey(interaction.id))]) : '';
 		if (this.fallbackCard.dataset.signature === signature) {
 			return;
 		}
@@ -2138,7 +2217,7 @@ export class ParadisAgentChatView extends Disposable {
 		this.fallbackStore.clear();
 		clearNode(this.fallbackCard);
 		if (interaction?.kind === 'approval' && !hasCard) {
-			this.fallbackCard.appendChild(this.renderApprovalCard(interaction, paradisIsCodexDaemonApprovalInteraction(interaction.id) ? interaction.detail : undefined, this.fallbackStore));
+			this.fallbackCard.appendChild(this.renderApprovalCard(interaction, state!.approvalOperation, this.fallbackStore));
 		}
 	}
 

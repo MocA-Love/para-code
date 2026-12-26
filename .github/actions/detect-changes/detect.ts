@@ -207,7 +207,8 @@ export function changedPaths(files: readonly IChangedFile[]): string[] {
  * Built-in extensions whose files the core unit tests read: the component fixtures load the themes and
  * these grammars. build/lib/test/detectChanges.test.ts fails when a test starts reading another extension.
  */
-const extensionsReadByUnitTests = new Set(['css', 'html', 'javascript', 'json', 'typescript-basics']);
+// PARA-PATCH: git - paradisForkWorktreeHooks.test.ts compares a file of the Git extension with its copy in src.
+const extensionsReadByUnitTests = new Set(['css', 'git', 'html', 'javascript', 'json', 'typescript-basics']);
 
 function isExtensionNotReadByUnitTests(path: string): boolean {
 	const name = /^extensions\/([^/]+)\//.exec(path)?.[1];

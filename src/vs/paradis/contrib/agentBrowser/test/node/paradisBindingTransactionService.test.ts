@@ -4,6 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
 	IParadisBindingTicketRequest,
@@ -14,6 +17,7 @@ import { ParadisBindingAuthority } from '../../common/paradisBindingAuthority.js
 import { PARADIS_EXACT_VIEW_BACKGROUND_THROTTLING_MAX_BINDINGS, ParadisExactViewBackgroundThrottlingCoordinator } from '../../common/paradisExactViewBackgroundThrottling.js';
 import { ParadisAgentBrowserService, ParadisDevtoolsGenerationCoordinator } from '../../node/paradisAgentBrowserService.js';
 import { PARADIS_OPENED_TAB_BURST_LIMIT, PARADIS_OPENED_TAB_BURST_WINDOW_MS, PARADIS_OPENED_TAB_LIMIT, PARADIS_USER_SHARED_PAGE_LIMIT, ParadisOpenedTabBurstGuard } from '../../common/paradisAgentBrowserTabs.js';
+import { PARADIS_SAVED_FILE_META_KEY, ParadisScreenshotHandoff } from '../../node/paradisScreenshotHandoff.js';
 import { paradisAgentTabScopeKey } from '../../common/paradisAgentTabScope.js';
 
 interface IPreparedDescriptor {
@@ -583,6 +587,59 @@ suite('Paradis binding transaction service: several pages shared with one pane',
 			closed: [],
 		});
 		coordinator.dispose();
+	});
+
+	// 取り出し口を付けるのは、道具が「保存した」と結果の欄で知らせたファイルだけ。結果の文章は見ない
+	test('offers a screenshot for download only when the tool itself reports the saved file, and only from its temporary folder', async () => {
+		const root = mkdtempSync(join(tmpdir(), 'paradis-screenshot-service-'));
+		try {
+			const temporary = join(root, 'temporary');
+			mkdirSync(join(temporary, 'chrome-devtools-mcp-a'), { recursive: true });
+			const saved = join(temporary, 'chrome-devtools-mcp-a', 'screenshot.png');
+			writeFileSync(saved, 'saved image');
+			const elsewhere = join(root, 'elsewhere.png');
+			writeFileSync(elsewhere, 'another file');
+			const link = join(temporary, 'link.png');
+			symlinkSync(elsewhere, link);
+
+			const { fixture, share } = await setup();
+			const coordinator = new ParadisDevtoolsGenerationCoordinator(() => undefined);
+			let result: unknown;
+			Reflect.set(fixture.service, '_devtoolsGenerationCoordinator', coordinator);
+			Reflect.set(fixture.service, '_port', 1);
+			Reflect.set(fixture.service, '_screenshotHandoff', new ParadisScreenshotHandoff(() => 'fetch-id'));
+			Reflect.set(fixture.service, '_devtoolsProxy', {
+				retire: () => undefined,
+				isProxiedTool: async () => true,
+				tryCallTool: async () => result,
+				ensureTemporaryDirectory: () => temporary,
+			});
+			await share('view-a');
+			const call = async (text: string, extra: object = {}, args: object = {}) => {
+				result = { content: [{ type: 'text', text }], ...extra };
+				const returned = await (Reflect.get(fixture.service, '_callDevtoolsTool') as (lease: unknown, name: string, args: unknown) => Promise<{ content: { text: string }[]; _meta?: unknown }>)
+					.call(fixture.service, fixture.service.captureIngressLease('token'), 'take_screenshot', args);
+				return { offered: returned.content.some(part => part.text.includes('/paradis-mcp/screenshot/fetch-id')), meta: returned._meta };
+			};
+			const reported = (path: string) => ({ _meta: { [PARADIS_SAVED_FILE_META_KEY]: path } });
+
+			assert.deepStrictEqual({
+				textOnly: await call(`Saved screenshot to ${elsewhere}.`),
+				textOfError: await call(`Saved screenshot to ${saved}.`, { isError: true }),
+				reportedSave: await call(`Saved screenshot to ${saved}.`, reported(saved)),
+				reportedOutside: await call(`Saved screenshot to ${elsewhere}.`, reported(elsewhere), { filePath: elsewhere }),
+				reportedLink: await call(`Saved screenshot to ${link}.`, reported(link)),
+			}, {
+				textOnly: { offered: false, meta: undefined },
+				textOfError: { offered: false, meta: undefined },
+				reportedSave: { offered: true, meta: undefined },
+				reportedOutside: { offered: false, meta: undefined },
+				reportedLink: { offered: false, meta: undefined },
+			});
+			coordinator.dispose();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	// 確かめられない（再読み込みの途中で manifest がまだ無い）ときは、2 枚目以降を消さずに繰り上げを見送り、

@@ -64,6 +64,7 @@ import {
 	paradisTaskBoardToolDetail,
 } from '../common/paradisTaskBoardBridge.js';
 import { TASK_BOARD_ASKS_ROUTE, TASK_BOARD_ASKS_SETTLE_ROUTE, TASK_BOARD_PANE_ASK_ANSWER_ROUTE } from '../common/paradisTaskBoardAsks.js';
+import { PARADIS_TASK_BOARD_COMMAND_APPROVAL_ROUTE, paradisParseTaskBoardCommandApproval, ParadisTaskBoardCommandApprovalState } from '../common/paradisTaskBoardCommandApproval.js';
 import { IParadisTaskBoardAskLedger, ParadisTaskBoardAskBridge, ParadisTaskBoardAskResponse } from './paradisTaskBoardAskBridge.js';
 import type { IParadisTaskBoardWorktreeIncludes } from './paradisTaskBoardWorktreeIncludes.js';
 
@@ -154,6 +155,9 @@ const LAUNCH_TIMEOUT_MS = 150_000;
 /** 回答（画面に選択肢が出るのを待って打鍵する）を待つ上限。 */
 const ANSWER_TIMEOUT_MS = 30_000;
 const OPERATION_TIMEOUT_MS = 15_000;
+/** コマンドの承認を 1 回聞く時間（窓は 20 秒までに、決まったか確認中かを返す）。 */
+const COMMAND_APPROVAL_TIMEOUT_MS = 30_000;
+const MAX_COMMAND_APPROVALS = 200;
 const DEFAULT_DISCONNECT_GRACE_MS = 60_000;
 
 const NOT_BOARD_TERMINAL_MESSAGE = 'このペインはタスクボードのタスクではありません';
@@ -291,6 +295,7 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 			case 'POST /v1/reply': return this.reply(body);
 			case 'POST /v1/worktree-includes': return this.worktreeIncludes(body, 'copy');
 			case 'POST /v1/worktree-release': return this.worktreeIncludes(body, 'release');
+			case `POST ${PARADIS_TASK_BOARD_COMMAND_APPROVAL_ROUTE}`: return this.approveCommand(body);
 		}
 		if (this.asks) {
 			// ボードの人の出番を「人が答えるもの」の台帳へ（SSH の窓のボードの分も載せる。手元のターミナルには触れない口）
@@ -301,7 +306,7 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 				case `POST ${TASK_BOARD_PANE_ASK_ANSWER_ROUTE}`: return this.askResponse(this.asks.answerPane(body, keyHash, remoteBoard));
 			}
 		}
-		const known = ['/v1/health', '/v1/terminals', '/v1/screen', '/v1/events', '/v1/launch', '/v1/send', '/v1/key', '/v1/answer', '/v1/close', '/v1/reply', '/v1/worktree-includes', '/v1/worktree-release', ...(this.asks ? [TASK_BOARD_ASKS_ROUTE, TASK_BOARD_ASKS_SETTLE_ROUTE, TASK_BOARD_PANE_ASK_ANSWER_ROUTE] : [])];
+		const known = ['/v1/health', '/v1/terminals', '/v1/screen', '/v1/events', '/v1/launch', '/v1/send', '/v1/key', '/v1/answer', '/v1/close', '/v1/reply', '/v1/worktree-includes', '/v1/worktree-release', PARADIS_TASK_BOARD_COMMAND_APPROVAL_ROUTE, ...(this.asks ? [TASK_BOARD_ASKS_ROUTE, TASK_BOARD_ASKS_SETTLE_ROUTE, TASK_BOARD_PANE_ASK_ANSWER_ROUTE] : [])];
 		return known.includes(pathname) ? { status: 405, body: { error: 'method-not-allowed' } } : error('not-found');
 	}
 
@@ -363,6 +368,10 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 		if (route === 'POST /v1/worktree-includes' || route === 'POST /v1/worktree-release') {
 			// SSH のボードのワークツリーは接続先の REH が持ち込む。手元のパスには触らせない
 			return forbidden('A task board for an SSH window manages its worktrees on the SSH host.');
+		}
+		if (route === `POST ${PARADIS_TASK_BOARD_COMMAND_APPROVAL_ROUTE}`) {
+			// SSH のボードのコマンドは、中継の runCommand で SSH の窓が確かめる
+			return forbidden('A task board for an SSH window asks for approval through its relay session.');
 		}
 		if (route === `POST ${TASK_BOARD_PANE_ASK_ANSWER_ROUTE}`) {
 			// 手元のペインの待ちに、接続先から答えさせない
@@ -460,6 +469,12 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 		if (!(await this.options.directoryExists(request.repoPath))) {
 			return error('invalid', 'repoPath is not an existing folder.');
 		}
+		const target = await this.localWindowFor(request.repoPath);
+		return typeof target === 'string' ? this.launchIn(target, request) : target;
+	}
+
+	/** 手元のボードの依頼を受ける窓（ctx）。無ければ断りの返事。 */
+	private async localWindowFor(repoPath: string): Promise<string | IParadisTaskBoardHttpResponse> {
 		const described = await this.describeWindows();
 		// SSH のウィンドウは選ばない（IParadisTaskBoardWindowDescription.remote）
 		const windows = described.filter(({ description }) => description.remote !== true);
@@ -469,7 +484,7 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 		// そのリポジトリ（worktree を含む）を持つウィンドウ → 登録できるウィンドウのうちフォーカス中のもの → 登録できる最初のもの。
 		// 空のウィンドウや単一フォルダのウィンドウには登録できないので、最後の手段にする
 		const capable = windows.filter(({ description }) => description.canAddRepository !== false);
-		const target = windows.find(({ description }) => description.spaces.some(space => paradisTaskBoardSamePath(space.path, request.repoPath, this.options.ignorePathCase)))
+		const target = windows.find(({ description }) => description.spaces.some(space => paradisTaskBoardSamePath(space.path, repoPath, this.options.ignorePathCase)))
 			?? capable.find(({ description }) => description.focused)
 			?? capable[0]
 			?? windows.find(({ description }) => description.focused)
@@ -477,7 +492,41 @@ export class ParadisTaskBoardBridgeService extends Disposable implements IParadi
 		if (!target) {
 			return error('unavailable', 'No Para Code window is open.');
 		}
-		return this.launchIn(target.ctx, request);
+		return target.ctx;
+	}
+
+	/** 承認を聞いている窓（requestId → ctx）。聞き直しを、ダイアログを出している同じ窓へ送る。 */
+	private readonly commandApprovalWindows = new Map<string, string>();
+
+	/** 手元のボードの工程のコマンドを、窓で確かめる（フォルダの信頼と、コマンドの全文の承認）。 */
+	private async approveCommand(body: unknown): Promise<IParadisTaskBoardHttpResponse> {
+		const parsed = paradisParseTaskBoardCommandApproval(body);
+		if (!parsed.ok) {
+			return error(parsed.code, parsed.message);
+		}
+		const { requestId, repoPath } = parsed.value;
+		let ctx = this.commandApprovalWindows.get(requestId);
+		if (ctx === undefined || !this.router.windows().includes(ctx)) {
+			const target = await this.localWindowFor(repoPath);
+			if (typeof target !== 'string') {
+				return target;
+			}
+			ctx = target;
+			this.commandApprovalWindows.set(requestId, ctx);
+			for (const oldest of this.commandApprovalWindows.keys()) {
+				if (this.commandApprovalWindows.size <= MAX_COMMAND_APPROVALS) {
+					break;
+				}
+				this.commandApprovalWindows.delete(oldest);
+			}
+		}
+		try {
+			const result = await this.router.call<ParadisTaskBoardResult<{ readonly state: ParadisTaskBoardCommandApprovalState }>>(ctx, 'approveCommand', parsed.value, COMMAND_APPROVAL_TIMEOUT_MS);
+			return result.ok ? ok({ state: result.value.state }) : error(result.code, result.message);
+		} catch (err) {
+			this.logService?.warn('[ParadisTaskBoardBridge] approveCommand failed', String(err));
+			return error('unavailable', 'The Para Code window did not answer.');
+		}
 	}
 
 	private async launchIn(ctx: string, request: IParadisTaskBoardLaunchRequest): Promise<IParadisTaskBoardHttpResponse> {
