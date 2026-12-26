@@ -179,7 +179,7 @@ suite('ParadisPresetService space switch', () => {
 		});
 	});
 
-	suite('presets of a repository on an SSH host', () => {
+	suite('presets of a repository in a remote window', () => {
 		const folder = URI.parse('vscode-remote://ssh-remote%2Bhost/home/u/repo');
 		const remotePreset: IParadisResolvedPreset = {
 			key: 'workspace:build',
@@ -192,9 +192,9 @@ suite('ParadisPresetService space switch', () => {
 		};
 
 		/** 起動を順に済ませながら走らせ、開いた作業フォルダと、断られたときの理由を返す。 */
-		async function run(preset: IParadisResolvedPreset, options?: { cwd?: URI; forceNewTerminal?: boolean }) {
+		async function run(preset: IParadisResolvedPreset, options?: { cwd?: URI; forceNewTerminal?: boolean }, workspaceFolder = folder) {
 			const { service, state, processReady, cwds } = createService();
-			state.folders = [folder];
+			state.folders = [workspaceFolder];
 			let refused: string | undefined;
 			let done = false;
 			const running = service.runPreset(preset, options).catch(error => { refused = error.message; }).finally(() => { done = true; });
@@ -214,6 +214,16 @@ suite('ParadisPresetService space switch', () => {
 				tabs: { cwds: ['vscode-remote://ssh-remote%2Bhost/srv/a', 'vscode-remote://ssh-remote%2Bhost/srv/b', 'vscode-remote://ssh-remote%2Bhost/home/u/repo/sub'], refused: false },
 				current: { cwds: ['vscode-remote://ssh-remote%2Bhost/srv/c'], refused: false },
 			});
+		});
+
+		test('open in the same WSL distribution or container', async () => {
+			const cwds: string[][] = [];
+			for (const remote of ['wsl%2Bubuntu', 'dev-container%2B7b7d']) {
+				const other = URI.parse(`vscode-remote://${remote}/work/repo`);
+				cwds.push((await run({ ...remotePreset, sourceUri: URI.joinPath(other, '.paracode.json') }, undefined, other)).cwds);
+			}
+			assert.deepStrictEqual(cwds, ['wsl%2Bubuntu', 'dev-container%2B7b7d'].map(remote =>
+				[`vscode-remote://${remote}/srv/a`, `vscode-remote://${remote}/srv/b`, `vscode-remote://${remote}/work/repo/sub`]));
 		});
 
 		test('are refused before any terminal opens when the working folder is on another machine', async () => {

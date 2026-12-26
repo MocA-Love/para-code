@@ -21,7 +21,7 @@ import { basename, dirname, isEqual, isEqualAuthority, joinPath } from '../../..
 import { isAbsolute } from '../../../../base/common/path.js';
 import { isWindows, OperatingSystem } from '../../../../base/common/platform.js';
 import { URI } from '../../../../base/common/uri.js';
-import { paradisIsOnAnotherMachine, paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
+import { paradisResolveExternalPath } from '../../../common/paradisPathUri.js';
 import { ParadisProcessReadyResult, paradisProcessReadyTimeoutFor, paradisWaitForProcessReady } from '../../../common/paradisProcessReady.js';
 import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../platform/files/common/files.js';
@@ -1469,12 +1469,12 @@ export class ParadisPresetService extends Disposable implements IParadisPresetSe
 	}
 
 	/**
-	 * SSH 先のリポジトリにあるプリセットを、手元や別の接続先のフォルダで実行しない。違えば理由を添えて投げる
+	 * 接続先（SSH・WSL・コンテナ）のリポジトリにあるプリセットを、手元や別の接続先のフォルダで実行しない。違えば理由を添えて投げる
 	 * （呼び出し側が通知する）。
 	 */
 	private _assertCwdOnPresetHost(preset: IParadisResolvedPreset, cwd: URI | undefined): void {
 		const source = preset.source === 'workspace' ? preset.sourceUri : undefined;
-		if (!source || !cwd || !paradisIsOnAnotherMachine(source)
+		if (!source || !cwd || source.scheme === Schemas.file
 			|| (cwd.scheme === source.scheme && isEqualAuthority(cwd.authority, source.authority))) {
 			return;
 		}
