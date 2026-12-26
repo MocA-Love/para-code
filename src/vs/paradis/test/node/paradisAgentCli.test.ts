@@ -10,12 +10,13 @@
 // hook の信頼・モデル一覧が共有する）。実ファイルは見ず、有無を決めた偽の fileExists で確かめる。
 
 import assert from 'assert';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { timeout } from '../../../base/common/async.js';
 import { join } from '../../../base/common/path.js';
 import { isWindows } from '../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
+import { paradisCliWorkingDirectory } from '../../node/paradisCliWorkingDirectory.js';
 import { paradisAbsolutePathEntries, paradisFindExecutableOnPath, paradisWithAbsolutePath } from '../../node/paradisExecutablePath.js';
 import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRunningAgentClis, paradisResolveAgentCli, paradisRunAgentCli } from '../../node/paradisAgentCli.js';
 
@@ -76,12 +77,12 @@ import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRu
 			entries: paradisAbsolutePathEntries(':/a:.:b:/c:', 'linux'),
 			mixed: paradisWithAbsolutePath({ PATH: './node_modules/.bin:/usr/bin::/bin', HOME }, 'linux'),
 			nothingLeft: paradisWithAbsolutePath({ PATH: '', HOME }, 'linux'),
-			windows: paradisWithAbsolutePath({ Path: 'C:\\Windows;tools;D:\\bin' }, 'win32'),
+			windows: paradisWithAbsolutePath({ Path: 'C:\\Windows;tools;D:\\bin;"C:\\Program Files\\nodejs";"tools"' }, 'win32'),
 		}, {
 			entries: ['/a', '/c'],
 			mixed: { PATH: '/usr/bin:/bin', HOME },
 			nothingLeft: { HOME },
-			windows: { Path: 'C:\\Windows;D:\\bin' },
+			windows: { Path: 'C:\\Windows;D:\\bin;C:\\Program Files\\nodejs' },
 		});
 	});
 
@@ -97,6 +98,49 @@ import { ParadisAgentCliTimeoutError, paradisAgentCliFallbackDirs, paradisKillRu
 			}
 			const result = await paradisRunAgentCli('paradis-test-cli', [], { env: { PATH: `:.:${bin}` }, cwd: work, timeoutMs: 5_000 });
 			assert.deepStrictEqual({ stdout: result.stdout, exitCode: result.exitCode }, { stdout: 'PATH\n', exitCode: 0 });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test('a CLI started without a working directory runs in the folder Para Code keeps for it', async () => {
+		const project = mkdtempSync(join(tmpdir(), 'paradis-agent-cli-'));
+		const before = process.cwd();
+		try {
+			writeFileSync(join(project, 'package.json'), '{ "name": "some-project" }');
+			process.chdir(project);
+			const result = await paradisRunAgentCli('/bin/sh', ['-c', 'pwd -P; cat package.json'], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 5_000 });
+			assert.strictEqual(result.stdout, `${realpathSync(paradisCliWorkingDirectory())}\n{ "private": true }\n`);
+		} finally {
+			process.chdir(before);
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	test('the working directory for background CLIs is recreated when it is gone and falls back when it cannot be created', () => {
+		const root = mkdtempSync(join(tmpdir(), 'paradis-agent-cli-'));
+		try {
+			const folder = paradisCliWorkingDirectory(root);
+			rmSync(folder, { recursive: true });
+			const again = paradisCliWorkingDirectory(root);
+			const recreated = existsSync(join(again, 'package.json'));
+
+			const blocked = join(root, 'blocked');
+			mkdirSync(blocked);
+			writeFileSync(join(blocked, '.para-code'), '');
+			assert.deepStrictEqual({
+				folder,
+				again,
+				recreated,
+				blocked: paradisCliWorkingDirectory(blocked),
+				noHome: paradisCliWorkingDirectory(join(blocked, '.para-code', 'home')),
+			}, {
+				folder: join(root, '.para-code', 'cli'),
+				again: folder,
+				recreated: true,
+				blocked,
+				noHome: '/',
+			});
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

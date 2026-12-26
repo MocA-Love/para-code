@@ -26,6 +26,7 @@ import * as path from '../../../../base/common/path.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
 import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { IParadisTrackedChildProcess, ParadisChildProcessTreeTracker } from '../../../node/paradisKillChildProcess.js';
 import { NativeParsedArgs } from '../../../../platform/environment/common/argv.js';
@@ -404,6 +405,7 @@ export class ParadisRtkService implements IParadisRtkService {
 				maxBuffer: EXEC_MAX_BUFFER,
 				windowsHide: true,
 				windowsVerbatimArguments: shimInvocation !== undefined,
+				cwd: paradisCliWorkingDirectory(),
 				env: { ...env, NO_COLOR: '1' }
 			}, (err, stdout, stderr) => {
 				execution.completed = true;

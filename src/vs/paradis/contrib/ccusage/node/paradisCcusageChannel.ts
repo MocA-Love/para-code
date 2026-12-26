@@ -22,6 +22,7 @@ import * as path from '../../../../base/common/path.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { IPCServer, IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
 import { paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisAgentCliFallbackDirs, paradisResolveAgentCli } from '../../../node/paradisAgentCli.js';
 import { paradisCodexHomes } from '../../agentBrowser/node/paradisAgentHome.js';
@@ -867,6 +868,7 @@ export class ParadisCcusageService implements IParadisCcusageService {
 				windowsHide: true,
 				windowsVerbatimArguments: shimInvocation !== undefined,
 				...paradisCcusageProcessGroupOptions(),
+				cwd: paradisCliWorkingDirectory(),
 				env: { ...paradisCcusageDataEnv(env, paradisCodexHomes(), archives), NO_COLOR: '1', LOG_LEVEL: '0' }
 			}, (err, stdout, stderr) => {
 				execution.completed = true;
@@ -964,7 +966,7 @@ export class ParadisCcusageService implements IParadisCcusageService {
 		const shimInvocation = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, ['--version']) : undefined;
 		return new Promise<string | undefined>(resolve => {
 			const execution: { child?: cp.ChildProcess; tracked?: IParadisTrackedChildProcess; completed: boolean } = { completed: false };
-			execution.child = this.execFile(shimInvocation?.file ?? command, shimInvocation?.args ?? ['--version'], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, ...paradisCcusageProcessGroupOptions(), env }, (err, stdout) => {
+			execution.child = this.execFile(shimInvocation?.file ?? command, shimInvocation?.args ?? ['--version'], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: shimInvocation !== undefined, ...paradisCcusageProcessGroupOptions(), cwd: paradisCliWorkingDirectory(), env }, (err, stdout) => {
 				execution.completed = true;
 				const timedOut = execution.tracked?.timedOut === true;
 				execution.tracked?.dispose();

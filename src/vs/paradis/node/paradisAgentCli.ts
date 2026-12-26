@@ -11,7 +11,7 @@
 // - 実行ファイルの解決: GUI 起動ではログインシェルの PATH が継承されないことがあるので、
 //   PATH で見つからなければ、よくあるインストール先を直接見る。limitsMonitor・ccusage・codexAccounts・
 //   Claude のアカウント追加・hook の信頼・モデル一覧がここを使う（候補の場所はここだけで決める）。
-//   PATH は絶対パスの項目だけを見て、作業フォルダからは探さない（paradisExecutablePath.ts）。
+//   PATH は絶対パスの項目だけを見る（paradisExecutablePath.ts）。
 // - Para Code のペイン用ランチャー（`resources/paradis/bin/codex`）は PATH から外して探す。
 //   あれはターミナルの中で使う入口で、裏で CLI を起こす用途に挟む意味が無い。
 // - 起動した子プロセスは、時間切れでも、このプロセスが終わるときでも、必ずツリーごと止める。
@@ -21,6 +21,7 @@ import { homedir } from 'os';
 import { join } from '../../base/common/path.js';
 import { paradisWrapWindowsScriptShim } from '../common/paradisWindowsScriptShim.js';
 import { paradisWatchChildOwner } from './paradisChildOwnerWatch.js';
+import { paradisCliWorkingDirectory } from './paradisCliWorkingDirectory.js';
 import { paradisFindExecutableOnPath, paradisIsExecutableFile, paradisWithAbsolutePath } from './paradisExecutablePath.js';
 import { paradisKillChildProcessTree, paradisKillExitedProcessGroup } from './paradisKillChildProcess.js';
 
@@ -184,13 +185,14 @@ function trackRunningAgentCli(child: cp.ChildProcess, force: boolean): void {
  * 子プロセスを起こす。Windows の .cmd/.bat シムは cmd.exe で包む
  * （包まずに spawn すると CVE-2024-27980 対策後の Node では EINVAL になる）。
  *
+ * `cwd` を渡さなければ、どのプロジェクトとも関係の無い {@link paradisCliWorkingDirectory} で動かす。
  * `args` は固定文字列だけを渡すこと（{@link paradisWrapWindowsScriptShim} の注意を参照）。
  */
 export function paradisSpawnAgentCli(command: string, args: readonly string[], options: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string; readonly processGroup?: boolean; readonly forceStopOnShutdown?: boolean }): cp.ChildProcessWithoutNullStreams {
 	const shim = process.platform === 'win32' ? paradisWrapWindowsScriptShim(command, args) : undefined;
 	const child = cp.spawn(shim?.file ?? command, shim?.args ?? [...args], {
 		env: paradisWithAbsolutePath(options.env),
-		cwd: options.cwd,
+		cwd: options.cwd ?? paradisCliWorkingDirectory(),
 		// POSIX で自分のプロセスグループを持たせる（止めるときにグループごと止めるため。
 		// paradisKillChildProcessTree の processGroup）。Windows はツリーごと止めるので要らない。
 		detached: options.processGroup === true && process.platform !== 'win32',
@@ -221,6 +223,7 @@ export interface IParadisRunAgentCliResult {
 
 export interface IParadisRunAgentCliOptions {
 	readonly env: NodeJS.ProcessEnv;
+	/** 既定は {@link paradisCliWorkingDirectory}。 */
 	readonly cwd?: string;
 	/** 書き込んだあと stdin を閉じる。 */
 	readonly stdin?: string;

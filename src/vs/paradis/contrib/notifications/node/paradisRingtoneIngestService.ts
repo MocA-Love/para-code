@@ -21,6 +21,7 @@ import { Disposable } from '../../../../base/common/lifecycle.js';
 import { basename, delimiter, dirname, extname, join } from '../../../../base/common/path.js';
 import { Promises } from '../../../../base/node/pfs.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
 import { paradisAbsolutePathEntries } from '../../../node/paradisExecutablePath.js';
 import { AivisError } from './paradisAudioScheduler.js';
 import { paradisCollectBody } from './paradisStreamingBody.js';
@@ -631,7 +632,7 @@ export class ParadisRingtoneIngestService extends Disposable {
 		this._appendInstallLog(installId, 'info', `$ ${programPath} ${args.join(' ')}`);
 
 		// fire-and-forget: 呼び出し元はgetInstallLogでポーリングする。
-		const proc = spawn(programPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+		const proc = spawn(programPath, args, { cwd: paradisCliWorkingDirectory(), env, stdio: ['ignore', 'pipe', 'pipe'] });
 		const timer = setTimeout(() => proc.kill('SIGKILL'), 600_000);
 		proc.stdout?.on('data', (chunk: Buffer) => this._appendInstallLog(installId, 'info', chunk.toString()));
 		proc.stderr?.on('data', (chunk: Buffer) => this._appendInstallLog(installId, 'info', chunk.toString()));

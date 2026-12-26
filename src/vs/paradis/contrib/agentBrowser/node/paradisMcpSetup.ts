@@ -13,6 +13,7 @@ import { dirname, extname, isAbsolute, join } from '../../../../base/common/path
 import { FileAccess } from '../../../../base/common/network.js';
 import { killTree } from '../../../../base/node/processes.js';
 import { paradisWrapWindowsScriptShim } from '../../../common/paradisWindowsScriptShim.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
 import { paradisFindExecutableOnPath, paradisWithAbsolutePath } from '../../../node/paradisExecutablePath.js';
 import { paradisWriteFileAtomic } from '../../../node/paradisWriteFileAtomic.js';
 import { paradisWriteRollingBackup } from '../../../node/paradisRollingFileBackup.js';
@@ -284,6 +285,7 @@ export function runParadisMcpSetupCommand(
 			const isWindows = platform === 'win32';
 			const shimInvocation = isWindows ? paradisWrapWindowsScriptShim(command, args) : undefined;
 			child = spawnProcess(shimInvocation?.file ?? command, shimInvocation?.args ?? args, {
+				cwd: paradisCliWorkingDirectory(),
 				env,
 				shell: false,
 				windowsHide: true,

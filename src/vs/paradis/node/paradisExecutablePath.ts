@@ -8,8 +8,7 @@
 
 // 裏で起こす CLI を PATH から探すための共通部品。
 //
-// `vs/base/node/processes.ts` の findExecutable は、PATH で見つからないときと、PATH に空・相対の項目があるときに
-// 作業フォルダからも探す。裏で動くプロセスには「利用者が今いるフォルダ」が無いので、ここでは PATH の絶対パスの項目だけを見る。
+// PATH の絶対パスの項目だけを見る。
 
 import * as fs from 'fs';
 import { posix, win32 } from '../../base/common/path.js';
@@ -23,15 +22,19 @@ function isPathKey(key: string, platform: NodeJS.Platform): boolean {
 	return platform === 'win32' ? key.toUpperCase() === 'PATH' : key === 'PATH';
 }
 
-/** PATH の文字列から、絶対パスの項目だけを順番どおりに取り出す（空・相対の項目は除く）。 */
+/** PATH の文字列から、絶対パスの項目だけを順番どおりに取り出す。 */
 export function paradisAbsolutePathEntries(pathValue: string | undefined, platform: NodeJS.Platform = process.platform): string[] {
 	const path = pathModule(platform);
-	return (pathValue ?? '').split(path.delimiter).filter(entry => path.isAbsolute(entry));
+	return (pathValue ?? '')
+		.split(path.delimiter)
+		// Windows では `"C:\Program Files\nodejs"` のように引用符で囲んだ項目がある
+		.map(entry => platform === 'win32' ? entry.replace(/^"(?<path>.*)"$/, '$<path>') : entry)
+		.filter(entry => path.isAbsolute(entry));
 }
 
 /**
  * PATH を絶対パスの項目だけにした環境変数の写し。名前だけで起こす CLI と、`#!/usr/bin/env node` のようにさらに PATH から
- * 探されるものの両方に効く。1 つも残らなければ PATH ごと外す（空の PATH は作業フォルダを指すため）。
+ * 探されるものの両方に効く。1 つも残らなければ PATH ごと外す。
  */
 export function paradisWithAbsolutePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
 	const result: NodeJS.ProcessEnv = {};
@@ -73,7 +76,7 @@ export interface IParadisFindOnPathOptions {
 
 /**
  * コマンドを PATH の絶対パスの項目から探し、見つかった絶対パスを返す。Windows は PATHEXT の拡張子を付けた名前を先に見る。
- * 見つからなければ undefined（作業フォルダは見ない）。
+ * 見つからなければ undefined。
  */
 export async function paradisFindExecutableOnPath(name: string, env: NodeJS.ProcessEnv, options: IParadisFindOnPathOptions = {}): Promise<string | undefined> {
 	const platform = options.platform ?? process.platform;

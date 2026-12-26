@@ -8,6 +8,7 @@ import * as cp from 'child_process';
 import * as sinon from 'sinon';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
+import { paradisCliWorkingDirectory } from '../../../../node/paradisCliWorkingDirectory.js';
 import { ParadisLimitsMonitorService } from '../../node/paradisLimitsMonitorChannel.js';
 
 suite('ParadisLimitsMonitor process lifecycle', () => {
@@ -20,8 +21,10 @@ suite('ParadisLimitsMonitor process lifecycle', () => {
 		const kill = sinon.spy(() => true);
 		let callback: ((error: NodeJS.ErrnoException | null) => void) | undefined;
 		let timeoutOption: number | undefined;
+		let cwd: unknown;
 		const execFile = ((_file: string, _args: readonly string[], options: cp.ExecFileOptionsWithStringEncoding, cb: typeof callback) => {
 			timeoutOption = options.timeout;
+			cwd = options.cwd;
 			callback = cb;
 			return { pid: undefined, exitCode: null, signalCode: null, kill } as unknown as cp.ChildProcess;
 		}) as unknown as typeof cp.execFile;
@@ -29,7 +32,7 @@ suite('ParadisLimitsMonitor process lifecycle', () => {
 		const probe = (service as unknown as { canExecute(command: string): Promise<boolean> }).canExecute('codex');
 
 		await clock.tickAsync(10_000);
-		assert.deepStrictEqual({ kills: kill.callCount, timeout: timeoutOption }, { kills: 1, timeout: undefined });
+		assert.deepStrictEqual({ kills: kill.callCount, timeout: timeoutOption, cwd }, { kills: 1, timeout: undefined, cwd: paradisCliWorkingDirectory('/test/home') });
 		callback!(Object.assign(new Error('terminated'), { killed: false }));
 		assert.strictEqual(await probe, false);
 		await clock.tickAsync(10_000);
