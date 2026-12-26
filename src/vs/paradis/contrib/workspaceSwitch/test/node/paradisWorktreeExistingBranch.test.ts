@@ -319,6 +319,116 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 		});
 	});
 
+	suite('git hooks', () => {
+		const HOOKS = ['post-index-change', 'reference-transaction', 'post-checkout', 'pre-commit'];
+		let log: string;
+
+		/** `cwd` の `.githooks` に、動いた印を書くだけの hook を置く。 */
+		const writeHooks = async (cwd: string, label: string) => {
+			await fs.mkdir(join(cwd, '.githooks'), { recursive: true });
+			for (const hook of HOOKS) {
+				await fs.writeFile(join(cwd, '.githooks', hook), `#!/bin/sh\necho '${label} ${hook}' >> '${log}'\n`, { mode: 0o755 });
+			}
+		};
+		/** `run` の間に動いた hook（重複を除く）。 */
+		const hooksDuring = async (run: () => Promise<unknown>) => {
+			await fs.rm(log, { force: true });
+			await run();
+			const lines = await fs.readFile(log, 'utf8').catch(() => '');
+			return [...new Set(lines.split('\n').filter(line => line.length > 0))].sort();
+		};
+		/** 追跡しているファイルの時刻を変えてから差分を数える（git がインデックスを書き直す）。 */
+		const diffAfterTouch = async (target: ParadisWorktreeGitService, path: string) => {
+			const time = new Date(Date.now() - 60_000 - counter++ * 1000);
+			await fs.utimes(join(path, '.githooks', 'pre-commit'), time, time);
+			await target.getDiffStat(path);
+		};
+		const newService = () => new ParadisWorktreeGitService(new NullLogService(), undefined, undefined, cp.execFile, async () => ({ ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }));
+
+		setup(async () => {
+			log = join(root, 'hooks.log');
+			await writeHooks(other, 'ours');
+			await commit(other, 'add hooks');
+			git(other, 'push', '-q', 'origin', 'main');
+			await pushFromOther('feature/ours', 1);
+			git(other, 'switch', '-q', '-c', 'fork-work', 'origin/main');
+			await writeHooks(other, 'theirs');
+			await commit(other, 'from the fork');
+			git(other, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head');
+			git(other, 'switch', '-q', 'main');
+			git(repo, 'pull', '-q', 'origin', 'main');
+			git(repo, 'fetch', '-q', 'origin');
+			git(repo, 'config', 'core.hooksPath', '.githooks');
+			git(repo, 'config', 'commit.gpgsign', 'false');
+			service = newService();
+		});
+
+		test('run as before in worktrees of the repository\'s own branches', async () => {
+			const create = await hooksDuring(() => service.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt('ours'), branch: 'feature/ours', source: 'origin' }));
+			const createNew = await hooksDuring(() => service.addWorktree({ repoPath: repo, worktreePath: wt('new'), newBranch: 'new-from-main', baseRef: 'origin/main' }));
+			const diff = await hooksDuring(() => diffAfterTouch(service, wt('ours')));
+			await fs.writeFile(join(wt('ours'), 'g.txt'), 'g');
+			const committed = await hooksDuring(async () => {
+				await service.runGit(wt('ours'), ['add', 'g.txt']);
+				await service.runGit(wt('ours'), ['commit', '-m', 'g']);
+			});
+			const all = ['ours post-checkout', 'ours post-index-change', 'ours reference-transaction'];
+			assert.deepStrictEqual({ create, createNew, diff, committed }, {
+				create: all,
+				createNew: all,
+				diff: ['ours post-index-change'],
+				committed: ['ours post-index-change', 'ours pre-commit', 'ours reference-transaction'],
+			});
+		});
+
+		test('are not used by git run in the worktree of a fork pull request, also after a restart and a branch switch', async () => {
+			const create = await hooksDuring(() => service.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt('pr'), branch: 'pr-7-main', source: 'local', pullRequestNumber: 7 }));
+			const createChild = await hooksDuring(() => service.addWorktree({ repoPath: repo, worktreePath: wt('child'), newBranch: 'on-top-of-pr', baseRef: 'pr-7-main' }));
+			const diff = await hooksDuring(() => diffAfterTouch(service, wt('pr')));
+			// Para Code を起動し直した後
+			const restarted = newService();
+			const diffAfterRestart = await hooksDuring(() => diffAfterTouch(restarted, wt('pr')));
+			// 中でブランチを切り替えた後
+			git(wt('pr'), '-c', 'core.hooksPath=/dev/null', 'switch', '-q', '-c', 'my-fix');
+			const diffAfterSwitch = await hooksDuring(() => diffAfterTouch(restarted, wt('pr')));
+			await fs.writeFile(join(wt('pr'), 'g.txt'), 'g');
+			const committed = await hooksDuring(async () => {
+				await restarted.runGit(wt('pr'), ['add', 'g.txt']);
+				await restarted.runGit(wt('pr'), ['commit', '-m', 'g']);
+				await restarted.runGit(wt('pr'), ['fetch', 'origin']);
+			});
+			const subject = git(wt('pr'), 'log', '-1', '--format=%s');
+			const time = new Date(Date.now() - 3600_000);
+			await fs.utimes(join(wt('pr'), 'g.txt'), time, time);
+			const removed = await hooksDuring(() => restarted.removeWorktree({ repoPath: repo, worktreePath: wt('pr'), force: false }));
+			assert.deepStrictEqual({ create, createChild, diff, diffAfterRestart, diffAfterSwitch, committed, subject, removed: removed.filter(line => line.startsWith('theirs')) }, {
+				// PR を origin から取る fetch は元のリポジトリで動くので、元のリポジトリの hook が動く
+				create: ['ours reference-transaction'],
+				createChild: [],
+				diff: [],
+				diffAfterRestart: [],
+				diffAfterSwitch: [],
+				committed: [],
+				subject: 'g',
+				removed: [],
+			});
+		});
+
+		test('are not used in a worktree whose branch was marked before worktrees were marked', async () => {
+			git(repo, 'config', 'branch.pr-7-main.paradisForkPullRequest', '7');
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'fetch', '-q', 'origin', 'refs/pull/7/head:refs/heads/pr-7-main');
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', wt('older'), 'pr-7-main');
+			const diff = await hooksDuring(() => diffAfterTouch(service, wt('older')));
+			await fs.mkdir(join(wt('older'), 'sub'));
+			const inSubfolder = await hooksDuring(async () => {
+				const time = new Date(Date.now() - 7200_000);
+				await fs.utimes(join(wt('older'), '.githooks', 'pre-commit'), time, time);
+				await service.getDiffStat(join(wt('older'), 'sub'));
+			});
+			assert.deepStrictEqual({ diff, inSubfolder }, { diff: [], inSubfolder: [] });
+		});
+	});
+
 	test('tells which github.com repository origin is, and nothing for other remotes', async () => {
 		const local = await service.getOriginRepository(repo);
 		git(repo, 'remote', 'set-url', 'origin', 'git@github.com:Acme/App.git');

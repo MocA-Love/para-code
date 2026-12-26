@@ -134,7 +134,8 @@ suite('ParadisWorktreeGitService', () => {
 
 		assert.deepStrictEqual({ unset: await addArgsWhenConfigExits(1), unreadable: await addArgsWhenConfigExits(128) }, {
 			unset: [['-C', '/repo', '-c', 'checkout.workers=0', 'worktree', 'add', '--no-track', '-b', 'x', '/repo-worktrees/x', 'main']],
-			unreadable: [['-C', '/repo', 'worktree', 'add', '--no-track', '-b', 'x', '/repo-worktrees/x', 'main']],
+			// 元のブランチが fork から来た PR のものかも読めないので、hook は使わせない
+			unreadable: [['-C', '/repo', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'worktree', 'add', '--no-track', '-b', 'x', '/repo-worktrees/x', 'main']],
 		});
 	});
 

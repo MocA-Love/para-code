@@ -45,6 +45,7 @@ import { IParadisFindGeneratedOutputsRequest, IParadisGeneratedOutputCandidate, 
 import { IParadisGeneratedCleanupHost, paradisFindGeneratedOutputs, paradisRemoveGeneratedOutputs } from './paradisWorktreeGeneratedCleanup.js';
 import { IParadisCopyWorktreeIncludesRequest, IParadisWorktreeIncludeResult } from '../common/paradisWorktreeInclude.js';
 import { IParadisAddBranchWorktreeRequest, IParadisAddBranchWorktreeResult, IParadisBranchCandidates, IParadisExistingBranchState, paradisExistingBranchSyncAllowed, paradisParseBranchRefs, paradisParseWorktreeBranchUse, paradisPlanExistingBranch, paradisWorktreeBranchArgs } from '../common/paradisWorktreeExistingBranch.js';
+import { PARADIS_FORK_WORKTREE_MARKER_FILE, PARADIS_GIT_WITHOUT_HOOKS_ARGS, paradisFindGitDir, paradisGitMayRunHooks, paradisReadHeadBranch } from './paradisForkWorktreeGit.js';
 import { IParadisWorktreeLinkRecord, PARADIS_WORKTREE_LINK_RECORD_FILE, paradisLiveRecordedWorktreeLinkPaths, paradisMaterializeWorktreeIncludes, paradisReadWorktreeIncludeDeclarations, paradisRestoreWorktreeLinks, paradisUnlinkRecordedWorktreeLinks } from './paradisWorktreeIncludeCopy.js';
 import { PARADIS_GIT_NETWORK_SUBCOMMANDS, paradisRestrictedGitArgsError } from '../common/paradisGitRestrictedArgs.js';
 import { PARADIS_PR_DETAIL_FIELDS, PARADIS_PR_FAILED_LOG_JOBS, ParadisPullRequestLookup, paradisParseGhPullRequestDetail, paradisPickMergeMethod, paradisTailFailedJobLog } from '../../mobileRelay/common/paradisMobilePullRequest.js';
@@ -136,11 +137,13 @@ const PARADIS_GITHUB_STATUS_CACHE_MAX_ENTRIES = 1000;
 
 /**
  * fork から来た PR を取ったローカルブランチに付ける git の設定の名前（`branch.<ブランチ>.<これ>` = PR の番号）。
- * 付いているブランチのワークツリーには、エージェントのフォルダの信頼を書かない。
+ * 付いているブランチのワークツリーには、エージェントのフォルダの信頼を書かず、Para Code が動かす git に hook を使わせない。
  */
 const PARADIS_FORK_PULL_REQUEST_BRANCH_KEY = 'paradisForkPullRequest';
 /** 印を読めなかったとき（fork のものとして扱う）の値。子のブランチへもこの値で引き継ぐ。 */
 const FORK_PULL_REQUEST_UNKNOWN = 'unknown';
+/** ブランチの印を読み直すまでの時間。差分の見回りのたびに git を足さないため（この口で印を付け外しすれば、すぐ読み直す）。 */
+const PARADIS_FORK_BRANCH_MARK_MAX_AGE_MS = 10 * 60_000;
 
 /**
  * git 実行の上限時間。WSL へ振り分けるようになって初めて必要になった。停止中のディストロへ
@@ -368,8 +371,9 @@ export class ParadisWorktreeGitService {
 	 * git を実行する。`quiet` は定期の見回り（差分・PR のチップのブランチの取得）向けで、失敗を warn ではなく trace に出す。
 	 * 消えた worktree や git 管理外のフォルダーは見回りのたびに失敗し、ログを埋めるため。利用者の操作の失敗は warn のまま残す。
 	 */
-	private async exec(args: ParadisCommandArgument[], cwd?: string, options?: { readonly quiet?: boolean; readonly timeout?: number; /** 標準入力へ渡して閉じる文字列（`--stdin` を取るコマンド向け）。 */ readonly input?: string }): Promise<string> {
+	private async exec(gitArgs: ParadisCommandArgument[], cwd?: string, options?: { /** true なら、`-C` のフォルダによらず hook を使わせない（これから作る・消すワークツリーのため）。 */ readonly withoutHooks?: boolean; readonly quiet?: boolean; readonly timeout?: number; /** 標準入力へ渡して閉じる文字列（`--stdin` を取るコマンド向け）。 */ readonly input?: string }): Promise<string> {
 		const env = await this.cachedShellEnv.getEnv();
+		const args = await this.withHookPolicy(gitArgs, options?.withoutHooks === true);
 		const invocation = await this.resolveInvocation('git', args, cwd, ['GIT_TERMINAL_PROMPT'], { ...env, GIT_TERMINAL_PROMPT: '0' });
 		const label = invocation.viaWsl ? `git (in WSL) ${invocation.args.join(' ')}` : `git ${invocation.args.join(' ')}`;
 		return new Promise<string>((resolve, reject) => {
@@ -395,6 +399,87 @@ export class ParadisWorktreeGitService {
 				child.stdin?.end(options.input);
 			}
 		});
+	}
+
+	/** ワークツリーと今のブランチ → ブランチの印の有無と、読んだ時刻。 */
+	private readonly forkBranchMarks = new Map<string, { readonly foreign: boolean; readonly readAt: number }>();
+
+	/**
+	 * fork から来た PR のワークツリーで動かす git に、hook を使わせない指定を足す（`-C <フォルダ>` の直後）。hook の中身は
+	 * リポジトリに push できない第三者が書いたものでありうるため。ほかのワークツリーでは何も足さず、hook は今までどおり動く。
+	 */
+	private async withHookPolicy(args: ParadisCommandArgument[], withoutHooks: boolean): Promise<ParadisCommandArgument[]> {
+		const [flag, target, ...rest] = args;
+		if (flag !== '-C' || target === undefined || !paradisGitMayRunHooks(rest)) {
+			return args;
+		}
+		return withoutHooks || await this.isForkPullRequestWorktree(typeof target === 'string' ? target : target.paradisPath)
+			? [flag, target, ...PARADIS_GIT_WITHOUT_HOOKS_ARGS, ...rest]
+			: args;
+	}
+
+	/**
+	 * fork から来た PR のワークツリーか。ワークツリーの印か、今のブランチの印で見分ける（{@link PARADIS_FORK_WORKTREE_MARKER_FILE}）。
+	 * git のリポジトリでなければ false。リポジトリなのに今のブランチを読めなければ true（hook を使わせない側に倒す）。
+	 */
+	private async isForkPullRequestWorktree(path: string): Promise<boolean> {
+		if (this.isWindowsHost && paradisParseWslUncPath(path) !== undefined) {
+			// 停止中のディストロのファイルは、いつまでも読めないことがある（git と同じ時間で打ち切る）
+			return await raceTimeout(this.readForkPullRequestMarks(path), PARADIS_WSL_COMMAND_TIMEOUT_MS) ?? true;
+		}
+		return this.readForkPullRequestMarks(path);
+	}
+
+	private async readForkPullRequestMarks(path: string): Promise<boolean> {
+		const gitDir = await paradisFindGitDir(path, (root, gitPath) => this.gitPathToHost(root, gitPath));
+		if (gitDir === undefined) {
+			return false;
+		}
+		if (await Promises.exists(join(gitDir, PARADIS_FORK_WORKTREE_MARKER_FILE))) {
+			return true;
+		}
+		const head = await paradisReadHeadBranch(gitDir);
+		let branch: string;
+		if (head === 'detached') {
+			return false;
+		} else if (head === 'unknown') {
+			try {
+				branch = await this.readGit(path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+			} catch (error) {
+				// 終了コード 1 はブランチにいない
+				return !(error instanceof ParadisGitExecError && error.exitCode === 1);
+			}
+		} else {
+			branch = head.branch;
+		}
+		const key = `${path}\n${branch}`;
+		const known = this.forkBranchMarks.get(key);
+		if (known !== undefined && Date.now() - known.readAt < PARADIS_FORK_BRANCH_MARK_MAX_AGE_MS) {
+			return known.foreign;
+		}
+		const mark = await this.forkPullRequestOfBranch(path, branch);
+		if (mark !== FORK_PULL_REQUEST_UNKNOWN) {
+			this.forkBranchMarks.set(key, { foreign: mark !== undefined, readAt: Date.now() });
+		}
+		return mark !== undefined;
+	}
+
+	/** 作ったワークツリーに、fork から来た PR のものだという印を残す（中でブランチを切り替えても分かるように）。 */
+	private async markForkPullRequestWorktree(worktreePath: string, pullRequest: string): Promise<void> {
+		if (pullRequest === FORK_PULL_REQUEST_UNKNOWN) {
+			// ブランチの印を読めなかっただけ。自分のブランチかもしれないので、消えない印は残さない
+			return;
+		}
+		try {
+			const gitDir = await paradisFindGitDir(worktreePath, (root, gitPath) => this.gitPathToHost(root, gitPath));
+			if (gitDir === undefined) {
+				throw new Error('the git directory was not found');
+			}
+			await fs.writeFile(join(gitDir, PARADIS_FORK_WORKTREE_MARKER_FILE), `${pullRequest}\n`);
+		} catch (error) {
+			// ブランチの印は作る前に付いているので、そのブランチにいる間は見分けられる
+			this.logService.warn('[ParadisWorktreeGit] could not mark the worktree as coming from a fork pull request', String(error));
+		}
 	}
 
 	// push / fetch / pull（Orca W2-15 のスマホからの同期）は、許すオプションだけを列挙した追加の検査に掛ける
@@ -437,7 +522,7 @@ export class ParadisWorktreeGitService {
 		const env = await this.cachedShellEnv.getEnv();
 		// core.quotepath=false: 既定では非ASCIIパスが八進エスケープ+引用符("\345...")で出力され、
 		// モバイルのソース管理タブで文字化け表示になるため無効化する。
-		const gitArgs: ParadisCommandArgument[] = ['-C', paradisWslPathArg(repoPath), '-c', 'core.quotepath=false', ...args];
+		const gitArgs = await this.withHookPolicy(['-C', paradisWslPathArg(repoPath), '-c', 'core.quotepath=false', ...args], false);
 		// GCM_INTERACTIVE=never: Git Credential Manager が PC の画面に認証のウィンドウを出して、誰もいない PC で
 		// push / fetch を待たせ続けないようにする（端末の問い合わせは GIT_TERMINAL_PROMPT=0 で止めている）
 		const invocation = await this.resolveInvocation('git', gitArgs, undefined, ['GIT_TERMINAL_PROMPT', 'GCM_INTERACTIVE'], { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' });
@@ -544,12 +629,17 @@ export class ParadisWorktreeGitService {
 		if (indexPath.length === 0) {
 			return undefined;
 		}
+		return this.gitPathToHost(repoPath, indexPath);
+	}
+
+	/** git が書いたパス（`repoPath` からの相対か絶対）を、このプロセスから触れるパスにする。 */
+	private gitPathToHost(repoPath: string, gitPath: string): string {
 		const wsl = this.isWindowsHost ? paradisParseWslUncPath(repoPath) : undefined;
 		if (wsl !== undefined) {
-			const linuxPath = indexPath.startsWith('/') ? indexPath : `${wsl.linuxPath.replace(/\/+$/, '')}/${indexPath}`;
+			const linuxPath = gitPath.startsWith('/') ? gitPath : `${wsl.linuxPath.replace(/\/+$/, '')}/${gitPath}`;
 			return `\\\\${wsl.host}\\${wsl.distro}${linuxPath.replace(/\//g, '\\')}`;
 		}
-		return isAbsolute(indexPath) ? indexPath : join(repoPath, indexPath);
+		return isAbsolute(gitPath) ? gitPath : join(repoPath, gitPath);
 	}
 
 	/** 控えたインデックス（token → 控えの場所と、控えたときの元の時刻）。コミットの間だけ持つので、古いものは捨てる。 */
@@ -1117,13 +1207,17 @@ export class ParadisWorktreeGitService {
 			await this.markForkPullRequestBranch(request.repoPath, request.newBranch, foreign, foreign !== FORK_PULL_REQUEST_UNKNOWN);
 		}
 		try {
-			await this.exec(['-C', paradisWslPathArg(request.repoPath), ...checkoutWorkers, 'worktree', 'add', '--no-track', '-b', request.newBranch, paradisWslPathArg(request.worktreePath), request.baseRef]);
+			await this.exec(['-C', paradisWslPathArg(request.repoPath), ...checkoutWorkers, 'worktree', 'add', '--no-track', '-b', request.newBranch, paradisWslPathArg(request.worktreePath), request.baseRef], undefined, { withoutHooks: foreign !== undefined });
 		} catch (error) {
 			if (foreign !== undefined) {
 				// 作れなかったブランチに印だけを残さない（`-b` は既にある名前では失敗するので、ここで消すのは今付けた印）
 				await this.exec(['-C', paradisWslPathArg(request.repoPath), 'config', '--unset', `branch.${request.newBranch}.${PARADIS_FORK_PULL_REQUEST_BRANCH_KEY}`], undefined, { quiet: true }).catch(() => undefined);
+				this.forkBranchMarks.clear();
 			}
 			throw error;
+		}
+		if (foreign !== undefined) {
+			await this.markForkPullRequestWorktree(request.worktreePath, foreign);
 		}
 		if (request.trustClaudeFolder === true && foreign === undefined) {
 			await this.grantClaudeTrust(request.worktreePath);
@@ -1159,6 +1253,7 @@ export class ParadisWorktreeGitService {
 	private async markForkPullRequestBranch(repoPath: string, branch: string, pullRequest: string, strict = true): Promise<void> {
 		try {
 			await this.exec(['-C', paradisWslPathArg(repoPath), 'config', `branch.${branch}.${PARADIS_FORK_PULL_REQUEST_BRANCH_KEY}`, pullRequest], undefined, { quiet: true });
+			this.forkBranchMarks.clear();
 		} catch (error) {
 			if (!strict) {
 				this.logService.warn('[ParadisWorktreeGit] could not mark the branch as coming from a fork pull request', String(error));
@@ -1290,6 +1385,7 @@ export class ParadisWorktreeGitService {
 		if (plan.kind === 'missing' && pullRequestNumber !== undefined) {
 			// 取れなかった（ブランチが無い）ので、先に付けた印を残さない
 			await this.exec(['-C', repo, 'config', '--unset', `branch.${request.branch}.${PARADIS_FORK_PULL_REQUEST_BRANCH_KEY}`], undefined, { quiet: true }).catch(() => undefined);
+			this.forkBranchMarks.clear();
 			// allow-any-unicode-next-line
 			throw new Error(localize('paradis.worktree.existingBranch.pullRequestFetchFailed', "プルリクエスト #{0} のブランチを origin から取得できませんでした。{1}", pullRequestNumber, pullRequestFetchError ?? ''));
 		}
@@ -1308,11 +1404,14 @@ export class ParadisWorktreeGitService {
 			// allow-any-unicode-next-line
 			throw new Error(localize('paradis.worktree.existingBranch.stateChanged', "ブランチ「{0}」の状態が変わりました。ダイアログを開き直して確かめてください。", request.branch));
 		}
+		// fork から来た PR のブランチ（今回取ったもの・前に取って印の付いたもの）か。中のファイルを書き出す前に決める
+		const foreign = pullRequestNumber !== undefined ? String(pullRequestNumber) : await this.forkPullRequestOfBranch(request.repoPath, request.branch);
+		const addOptions = { withoutHooks: foreign !== undefined };
 		const checkoutWorkers = await this.checkoutWorkersArgs(request.repoPath);
 		const worktreePath = paradisWslPathArg(request.worktreePath);
 		let synced = false;
 		if (plan.kind === 'track') {
-			await this.exec(['-C', repo, ...checkoutWorkers, 'worktree', 'add', ...paradisWorktreeBranchArgs('track', request.branch, worktreePath, undefined)]);
+			await this.exec(['-C', repo, ...checkoutWorkers, 'worktree', 'add', ...paradisWorktreeBranchArgs('track', request.branch, worktreePath, undefined)], undefined, addOptions);
 		} else {
 			if (request.sync !== undefined && state.localSha !== undefined && state.remoteSha !== undefined) {
 				if (request.sync === 'reset' && request.expectedLocalSha !== state.localSha) {
@@ -1324,15 +1423,16 @@ export class ParadisWorktreeGitService {
 				await this.exec(['-C', repo, 'update-ref', '-m', reason, `refs/heads/${request.branch}`, state.remoteSha, state.localSha]);
 				synced = true;
 			}
-			await this.exec(['-C', repo, ...checkoutWorkers, 'worktree', 'add', ...paradisWorktreeBranchArgs('existing', request.branch, worktreePath, undefined)]);
+			await this.exec(['-C', repo, ...checkoutWorkers, 'worktree', 'add', ...paradisWorktreeBranchArgs('existing', request.branch, worktreePath, undefined)], undefined, addOptions);
 		}
-		// fork から来た PR のブランチ（今回取ったもの・前に取って印の付いたもの）には、信頼を書かない。信頼するかは、起動した
-		// エージェントの確認に任せる（指示は起動コマンドの引数で渡すので、その確認に Enter が打たれることは無い）。
+		if (foreign !== undefined) {
+			await this.markForkPullRequestWorktree(request.worktreePath, foreign);
+		}
+		// fork から来た PR のブランチには、信頼を書かない。信頼するかは、起動したエージェントの確認に任せる（指示は起動コマンドの引数で渡すので、その確認に Enter が打たれることは無い）。
 		// 【要確認】エージェントが確認を出すかは CLI しだい: 親のフォルダや本体のリポジトリを信頼済みにしていると、配下・
 		// ワークツリーを信頼済みと見なす CLI では確認が出ない。ここで塞げるのは、Para Code が自分で信頼を書く分だけ。
 		// 同じリポジトリのブランチは、origin に push できる人が書いたもので、リポジトリ本体と同じ扱い（信頼を書く）
-		const foreign = pullRequestNumber !== undefined || await this.forkPullRequestOfBranch(request.repoPath, request.branch) !== undefined;
-		if (request.trustClaudeFolder === true && !foreign) {
+		if (request.trustClaudeFolder === true && foreign === undefined) {
 			await this.grantClaudeTrust(request.worktreePath);
 			await this.grantCodexTrust(request.worktreePath);
 		}
@@ -1494,7 +1594,7 @@ export class ParadisWorktreeGitService {
 				await paradisRestoreWorktreeLinks(request.worktreePath, unlinked);
 				return 'dirty';
 			}
-			await this.exec(['-C', paradisWslPathArg(request.repoPath), 'worktree', 'remove', paradisWslPathArg(request.worktreePath)], undefined, { timeout: PARADIS_WORKTREE_REMOVE_TIMEOUT_MS });
+			await this.exec(['-C', paradisWslPathArg(request.repoPath), 'worktree', 'remove', paradisWslPathArg(request.worktreePath)], undefined, { timeout: PARADIS_WORKTREE_REMOVE_TIMEOUT_MS, withoutHooks: await this.isForkPullRequestWorktree(request.worktreePath) });
 			return 'removed';
 		} catch (error) {
 			this.logService.warn('[ParadisWorktreeGit] could not release a task board worktree', String(error));
@@ -1586,7 +1686,8 @@ export class ParadisWorktreeGitService {
 		}
 		args.push(paradisWslPathArg(request.worktreePath));
 		try {
-			await this.exec(args, undefined, { timeout: PARADIS_WORKTREE_REMOVE_TIMEOUT_MS });
+			// 消す前に git がワークツリーの中で status を動かすので、hook を使わせるかは消すワークツリーで決める
+			await this.exec(args, undefined, { timeout: PARADIS_WORKTREE_REMOVE_TIMEOUT_MS, withoutHooks: await this.isForkPullRequestWorktree(request.worktreePath) });
 		} catch (error) {
 			await paradisRestoreWorktreeLinks(request.worktreePath, unlinked);
 			if (restoreLock !== undefined) {
