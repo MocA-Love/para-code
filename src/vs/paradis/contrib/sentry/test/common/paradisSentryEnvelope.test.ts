@@ -57,6 +57,21 @@ suite('ParadisSentryEnvelope', () => {
 		});
 	});
 
+	test('a native crash event leaves with a geo that is not empty, so Sentry does not add the city on its second pass', () => {
+		const envelope: ParadisSentryEnvelope = [{}, [
+			[{ type: 'event' }, { platform: 'native', user: { id: 'alice', geo: { city: 'Somewhere' } } }],
+			[{ type: 'attachment', attachment_type: 'event.minidump' }, new Uint8Array([1])],
+		]];
+		const javascript: ParadisSentryEnvelope = [{}, [[{ type: 'event' }, { platform: 'javascript', user: { id: 'alice' } }]]];
+		assert.deepStrictEqual({
+			native: (paradisFilterSentryEnvelope(envelope, 'crash').envelope?.[1][0][1] as { user?: unknown }).user,
+			javascript: (paradisFilterSentryEnvelope(javascript, 'all').envelope?.[1][0][1] as { user?: unknown }).user,
+		}, {
+			native: { geo: { region: 'not-collected' } },
+			javascript: { geo: {} },
+		});
+	});
+
 	test('redacts event payloads again and replaces the user with an empty geo', () => {
 		const decision = paradisFilterSentryEnvelope(errorEnvelope(), 'all');
 		assert.deepStrictEqual(decision.envelope?.[1][0][1], { platform: 'javascript', message: 'failed at ~/x.ts', user: { geo: {} } });
