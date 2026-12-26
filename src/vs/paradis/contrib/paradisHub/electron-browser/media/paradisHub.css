@@ -20,6 +20,11 @@
 
 .monaco-workbench .paradis-hub {
 	outline: none;
+	/* The nav and the areas scroll natively. With the classic (always shown) macOS scroll bars, Chromium drew them with a
+		light default track, a wide white groove beside the dark nav. Both properties inherit, so every native scroll
+		box in the modal gets the theme's slider on a clear track. */
+	scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+	scrollbar-width: thin;
 }
 
 /* ---------- header ---------- */
