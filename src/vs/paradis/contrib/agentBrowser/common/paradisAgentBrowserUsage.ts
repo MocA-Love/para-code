@@ -327,6 +327,26 @@ export class ParadisAgentBrowserUsage implements IDisposable {
 		this.tally.add(`devtools_failed_${tool.length <= 32 ? tool : 'other'}`);
 	}
 
+	/**
+	 * 1 回の利用（paradisDevtoolsFailureDigest.ts）が終わった。失敗があった利用のうち、しきい値を超えてエラーとして送ったものと、
+	 * 送らずにここで数えるだけのものを分ける。
+	 */
+	noteDevtoolsUse(reported: boolean): void {
+		this.tally.add(reported ? 'devtools_uses_reported' : 'devtools_uses_quiet');
+	}
+
+	/** 暇なときの子プロセスの予定どおりの作り直し（Sentry のエラーにはしない）。`reason` は memory・age・calls。 */
+	noteDevtoolsRecycle(reason: string, urgent: boolean, rssMib: number | undefined): void {
+		this.tally.add('devtools_recycles');
+		this.tally.add(`devtools_recycle_${/^[a-z]{1,16}$/.test(reason) ? reason : 'other'}`);
+		if (urgent) {
+			this.tally.add('devtools_recycle_urgent');
+		}
+		if (rssMib !== undefined) {
+			this.tally.add('devtools_recycle_rss_mib', rssMib);
+		}
+	}
+
 	/** エージェントの take_snapshot（設定に関わらず数える）。 */
 	noteSnapshotCall(): void {
 		this.tally.add('snap_calls');
