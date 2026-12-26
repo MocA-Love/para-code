@@ -1,6 +1,6 @@
 // PARA-CODE: fork-owned file (Para Code) — not present in upstream microsoft/vscode. See CLAUDE.md.
 
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
 import os from 'node:os';
@@ -708,6 +708,45 @@ describe('CommandRunner', () => {
 			pushed: run(origin, 'branch', '--list', 'para/7-x').toString().trim(),
 			calls,
 		}).toEqual({ pr: 42, pushed: 'para/7-x', calls: ['list o/code para/7-x', 'create o/code para/7-x X Closes o/issues#7'] });
+	}, 20000);
+
+	test.each([[true, ''], [false, 'pre-push']])('draft-pr pushes without hooks from the branch of a pull request from a fork, and with them from our own', async (fork, expected) => {
+		const dir = mkdtempSync(path.join(os.tmpdir(), 'tb-pr-'));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const origin = path.join(dir, 'origin.git');
+		const work = path.join(dir, 'work');
+		const run = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+		mkdirSync(work);
+		run(dir, 'init', '--bare', '-q', origin);
+		run(work, 'init', '-q', '-b', 'main');
+		run(work, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'base');
+		run(work, 'remote', 'add', 'origin', origin);
+		run(work, 'push', '-q', 'origin', 'main');
+		run(work, 'fetch', '-q', 'origin');
+		run(work, 'switch', '-q', '-c', 'para/7-x');
+		run(work, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x');
+		const log = path.join(dir, 'log');
+		mkdirSync(path.join(work, '.para', 'hooks'), { recursive: true });
+		writeFileSync(path.join(work, '.para', 'hooks', 'pre-push'), `#!/bin/sh\necho pre-push >> '${log}'\n`, { mode: 0o755 });
+		run(work, 'config', 'core.hooksPath', '.para/hooks');
+		if (fork) {
+			run(work, 'config', 'branch.para/7-x.paradisForkPullRequest', '7');
+		}
+		const { github } = fakeGitHub(undefined);
+
+		const flow = { ...FLOW, steps: [{ id: 'pr', name: 'PR', kind: 'run', run: 'draft-pr' }] } as unknown as ITaskBoardFlow;
+		let engine!: TaskBoardEngine;
+		const runner = new CommandRunner({ engine: () => engine, placePath: () => work, repoPath: work, approve: async () => undefined, repo: { owner: 'o', repo: 'code' }, github });
+		engine = new TaskBoardEngine({ clock: Date.now, newId: () => Math.random().toString(36).slice(2), agents: { startStep() { }, answer() { }, sendInput() { }, sendKey() { }, stop() { } }, runner, workspaces: { prepare: (_t, _s, branch) => Promise.resolve({ branch: 'para/7-x' }), release: () => Promise.resolve() } });
+		engine.setFlows([flow], 'f', true);
+		engine.setPoolSlots([{ id: 's1', name: 'w', path: work, kind: 'clone-pool' }]);
+		engine.syncIntake([{ issue: { owner: 'o', repo: 'issues', number: 7, url: '' }, title: 'X', labels: [], assignees: [] }]);
+		engine.start('gh:o/issues#7', { agent: 'claude' });
+		await until(() => engine.getTask('gh:o/issues#7')!.pr !== undefined, 4000);
+		expect({
+			pushed: run(origin, 'branch', '--list', 'para/7-x').toString().trim(),
+			hooks: existsSync(log) ? readFileSync(log, 'utf8').trim() : '',
+		}).toEqual({ pushed: 'para/7-x', hooks: expected });
 	}, 20000);
 
 	test('draft-pr pushes new commits to an existing PR instead of skipping them', async () => {

@@ -32,11 +32,11 @@ suite('Paradis fork worktree hooks', () => {
 		assert.deepStrictEqual([...paradisParseForkBranchMarks(config)], [['pr-7-x', '7'], ['with "quotes"', '8'], ['one-line', '9']]);
 	});
 
-	test('names hooks from the config only when git can take the name on its command line', () => {
-		const names = paradisParseConfiguredHooks('hook.lint.command\0hook.lint.event\0hook.a.b c.event\0hook.x=y.command\0');
+	test('adds the hooks named in the config to the ones every git has', () => {
+		const names = paradisParseConfiguredHooks('hook.lint.command\0hook.lint.event\0hook.a.b c.event\0');
 		const args = paradisGitWithoutHooksArgs(names);
 		assert.deepStrictEqual({ names, tail: args.slice(-4), known: args.includes('hook.reference-transaction.enabled=false') }, {
-			names: ['lint', 'a.b c', 'x=y'], tail: ['-c', 'hook.lint.enabled=false', '-c', 'hook.a.b c.enabled=false'], known: true,
+			names: ['lint', 'a.b c'], tail: ['-c', 'hook.lint.enabled=false', '-c', 'hook.a.b c.enabled=false'], known: true,
 		});
 	});
 

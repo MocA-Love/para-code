@@ -434,6 +434,7 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 
 		test('written in the git config are not used either, with every installed git', async () => {
 			const results: Record<string, unknown> = {};
+			const versions: string[] = [];
 			// git 2.54 は設定の hook をイベントごとに切れない（macOS の /usr/bin/git）
 			for (const [index, folder] of ['', '/usr/bin'].entries()) {
 				const environment = { ...process.env, PATH: folder ? `${folder}:${process.env.PATH}` : process.env.PATH };
@@ -443,7 +444,8 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 				git(repo, 'config', '--add', 'hook.my tool.event', 'reference-transaction');
 				await target.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt(`ours${index}`), branch: 'feature/ours', source: index === 0 ? 'origin' : 'local' });
 				await target.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt(`pr${index}`), branch: 'pr-7-main', source: 'local', ...(index === 0 ? { pullRequestNumber: 7 } : {}) });
-				const named = /^git version 2\.(?:5[4-9]|[6-9]\d)/.test(await run(target, repo, 'version'));
+				versions.push(await run(target, repo, 'version'));
+				const named = /^git version 2\.(?:5[4-9]|[6-9]\d)/.test(versions[index]);
 				results[`${index} ours`] = (await hooksDuring(() => diffAfterTouch(target, wt(`ours${index}`)))).filter(line => line.endsWith('pre-commit')).length === (named ? 1 : 0);
 				results[`${index} pr`] = [
 					await hooksDuring(() => diffAfterTouch(target, wt(`pr${index}`))),
@@ -452,6 +454,8 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 				git(repo, '-c', 'core.hooksPath=/dev/null', 'worktree', 'remove', wt(`ours${index}`));
 				git(repo, '-c', 'core.hooksPath=/dev/null', 'worktree', 'remove', wt(`pr${index}`));
 			}
+			// PATH の先頭に置いた git が使われていること
+			assert.strictEqual(versions[1].trim(), cp.execFileSync('/usr/bin/git', ['version'], { encoding: 'utf8' }).trim());
 			assert.deepStrictEqual(results, { '0 ours': true, '0 pr': [[], []], '1 ours': true, '1 pr': [[], []] });
 		});
 

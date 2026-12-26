@@ -50,7 +50,7 @@ export function paradisParseConfiguredHooks(stdout: string): string[] {
  * - `core.fsmonitor`: プログラムを指せる
  */
 export function paradisGitWithoutHooksArgs(configuredHooks: readonly string[] = []): string[] {
-	// `=` を含む名前は `-c` で書けない（最初の `=` で切られ、git が起動しなくなる）
+	// `-c` は `<名前>=<値>` の形なので、その形にできる名前だけを渡す
 	const names = [...HOOK_EVENTS, ...configuredHooks.filter(name => !HOOK_EVENTS.includes(name) && !/[=\r\n]/.test(name))];
 	return ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...names.flatMap(name => ['-c', `hook.${name}.enabled=false`])];
 }
