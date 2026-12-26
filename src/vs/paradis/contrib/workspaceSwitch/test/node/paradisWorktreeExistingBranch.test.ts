@@ -492,7 +492,7 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 			});
 		});
 
-		test('are used in a space based on a commit that is also on a branch of any remote, but not when only a fetched pull request has it', async () => {
+		test('are used in a space based on a commit that is also on a branch of upstream, but not when only a fetched pull request has it', async () => {
 			await service.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt('pr'), branch: 'pr-7-main', source: 'local', pullRequestNumber: 7 });
 			const theirs = git(repo, 'rev-parse', 'pr-7-main');
 			const create = async (name: string, base: string) => [(await hooksDuring(() => service.addWorktree({ repoPath: repo, worktreePath: wt(name), newBranch: name, baseRef: base }))).length > 0, await marked(name)];
@@ -503,6 +503,13 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 			git(repo, '-c', 'core.hooksPath=/dev/null', 'update-ref', '-d', 'refs/remotes/upstream/main');
 			git(repo, '-c', 'core.hooksPath=/dev/null', 'update-ref', 'refs/remotes/origin/pr/7', theirs);
 			assert.deepStrictEqual({ upstream, fetchedOnly: await create('n2', theirs) }, { upstream: [true, undefined], fetchedOnly: [false, '7'] });
+		});
+
+		test('are not used in a space based on a commit that, besides fork pull requests, only a remote other than origin and upstream has', async () => {
+			await service.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt('pr'), branch: 'pr-7-main', source: 'local', pullRequestNumber: 7 });
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'update-ref', 'refs/remotes/contributor/main', 'pr-7-main');
+			const hooks = await hooksDuring(() => service.addWorktree({ repoPath: repo, worktreePath: wt('n1'), newBranch: 'n1', baseRef: 'pr-7-main~0' }));
+			assert.deepStrictEqual({ hooks, mark: await marked('n1') }, { hooks: [], mark: '7' });
 		});
 
 		test('are not used in the space of a fork pull request of a submodule opened as a repository', async () => {

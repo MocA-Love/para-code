@@ -1210,7 +1210,7 @@ export class ParadisWorktreeGitService {
 	/**
 	 * 新しいブランチの元（ブランチ・SHA・`<ブランチ>~1` など、git が読める書き方すべて）が、fork から来た PR のコードか。
 	 * 印の付いたブランチそのものか、そのコミットが印の付いたブランチにだけ入っているとき。印の無いブランチ（手元か、
-	 * どれかのリモート）にも入っているコミットなら、自分のものとして扱う。PR を取り込んだ追跡の ref（`origin/pr/7` など）は数えない。
+	 * origin・upstream）にも入っているコミットなら、自分のものとして扱う。ほかのリモートは数えない。PR を取り込んだ追跡の ref（`origin/pr/7` など）は数えない。
 	 */
 	private async forkPullRequestOfBase(repoPath: string, baseRef: string): Promise<string | undefined> {
 		const repo = paradisWslPathArg(repoPath);
@@ -1234,7 +1234,7 @@ export class ParadisWorktreeGitService {
 		try {
 			const read = async (args: string[]) => (await this.exec(['-C', repo, ...args], undefined, { quiet: true })).trim();
 			const commit = await read(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`]);
-			const refs = (await read(['for-each-ref', '--format=%(refname)', '--contains', commit, 'refs/heads/', 'refs/remotes/'])).split('\n').filter(ref => ref.length > 0 && !/^refs\/remotes\/.+\/(?:pr|pull)\/\d+(?:\/(?:head|merge))?$/.test(ref));
+			const refs = (await read(['for-each-ref', '--format=%(refname)', '--contains', commit, 'refs/heads/', 'refs/remotes/origin/', 'refs/remotes/upstream/'])).split('\n').filter(ref => ref.length > 0 && !/^refs\/remotes\/.+\/(?:pr|pull)\/\d+(?:\/(?:head|merge))?$/.test(ref));
 			const values = refs.map(ref => ref.startsWith('refs/heads/') ? marks.get(ref.slice('refs/heads/'.length)) : undefined);
 			return values.includes(undefined) ? undefined : values[0];
 		} catch {
