@@ -185,6 +185,72 @@ suite('ParadisMobileAgentChat with Codex', () => {
 		});
 	}));
 
+	test('shows the card of a sub-agent whose approval is still open when the parent stops', () => withCodexHarness(async harness => {
+		const child = { payload: { agent_id: 'child', agent_type: 'worker' } };
+		await harness.hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'touch a' }, ...child });
+		await waitFor(() => harness.tailer().hasPendingApproval(), 'the approval was not queued');
+		await harness.hook('Stop');
+		const held = harness.tailer().currentInteraction()?.kind;
+		await sleep(160);
+		const shown = { card: harness.tailer().currentInteraction()?.kind, cards: approvalCards(harness.tailer()) };
+		await harness.hook('SubagentStop', child);
+		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the approval of the stopped sub-agent stayed');
+		assert.deepStrictEqual({ held, shown }, { held: undefined, shown: { card: 'approval', cards: 1 } });
+	}));
+
+	test('never brings back the card of an approval that settled while others were waiting', () => withCodexHarness(async harness => {
+		// 説明の付いた要求は、実行のツールの呼び出しと入力が一致しないので、合成 id で列に入る
+		const call = (command: string, toolUseId: string) => ({ toolName: 'Bash', toolInput: { command }, toolUseId });
+		const asked = (command: string) => ({ toolName: 'Bash', toolInput: { command, description: `run ${command}` } });
+		const cards = () => harness.tailer().messages.filter(message => message.tool === 'approval_request').map(message => message.text);
+		for (const [command, id] of [['touch a', 'call_a'], ['touch b', 'call_b']]) {
+			await harness.hook('PreToolUse', call(command, id));
+			await harness.hook('PermissionRequest', asked(command));
+		}
+		await harness.hook('PostToolUse', call('touch a', 'call_a'));
+		await sleep(160);
+		const afterLimit = cards();
+		await harness.hook('Stop');
+
+		// 画面の見誤りで解いた 2 件のうち、後で終わった方は戻さない
+		paradisCodexApprovalReviews.holdMs = 60_000;
+		for (const [command, id] of [['touch c', 'call_c'], ['touch d', 'call_d']]) {
+			await harness.hook('PreToolUse', call(command, id));
+			await harness.hook('PermissionRequest', asked(command));
+		}
+		await waitFor(() => harness.tailer().hasPendingApproval(), 'the approvals were not queued');
+		const { since } = paradisCodexApprovalReviews.screenPanes()[0];
+		paradisCodexApprovalReviews.noteSettledOnScreen(harness.token, since);
+		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the released approvals stayed');
+		await harness.hook('PostToolUse', call('touch c', 'call_c'));
+		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, since);
+		await sleep(40);
+		assert.deepStrictEqual({ afterLimit, afterPrompt: cards().slice(afterLimit.length) }, { afterLimit: ['Bash: run touch b'], afterPrompt: ['Bash: run touch d'] });
+	}));
+
+	test('keeps the card back when the review was seen to end before the card was queued, until the prompt appears', () => withCodexHarness(async harness => {
+		paradisCodexApprovalReviews.holdMs = 60_000;
+		const queued = harness.hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'touch a' } });
+		const { since } = paradisCodexApprovalReviews.screenPanes()[0];
+		paradisCodexApprovalReviews.noteSettledOnScreen(harness.token, since);
+		await queued;
+		await sleep(40);
+		const released = { cards: approvalCards(harness.tailer()), pending: harness.tailer().hasPendingApproval() };
+		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, since);
+		await sleep(40);
+		assert.deepStrictEqual({ released, prompt: approvalCards(harness.tailer()) }, { released: { cards: 0, pending: false }, prompt: 1 });
+	}));
+
+	test('shows the held card when the pane is let go without knowing how the approval ended', () => withCodexHarness(async harness => {
+		paradisCodexApprovalReviews.holdMs = 60_000;
+		await harness.hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'touch a' } });
+		await waitFor(() => harness.tailer().hasPendingApproval(), 'the approval was not queued');
+		const tailer = harness.tailer();
+		fireParadisAgentHookEvent({ token: harness.token, event: 'SessionStart', sessionId: 'claude', transcriptPath: '/Users/example/.claude/projects/work/claude.jsonl', cwd: '/workspace', at: Date.now() });
+		await sleep(40);
+		assert.deepStrictEqual({ watched: paradisCodexApprovalReviews.screenPanes().length, cards: approvalCards(tailer) }, { watched: 0, cards: 1 });
+	}));
+
 	test('keeps the notification waiting when a second approval is still held after the first one settled', () => withCodexHarness(async harness => {
 		const first = { toolName: 'mcp__para_browser__get_cookies', toolInput: { name: 'a' } };
 		const second = { toolName: 'mcp__para_browser__click_by', toolInput: { role: 'button', name: '購入' } };

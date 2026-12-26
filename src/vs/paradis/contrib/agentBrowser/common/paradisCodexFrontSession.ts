@@ -35,8 +35,8 @@ function setsFrontSession(event: string, source: string | undefined): boolean {
 
 interface IParadisCodexPaneSessions {
 	front: string;
-	/** 裏の会話の session_id → 承認待ちに入った時刻と、知らせてよくなる時刻。 */
-	readonly backgroundWaits: Map<string, { readonly since: number; showAt: number }>;
+	/** 裏の会話の session_id → 承認待ちに入った時刻と、知らせてよくなる時（{@link ParadisCodexFrontSessions} の `_clock` の値。待たないなら undefined）。 */
+	readonly backgroundWaits: Map<string, { readonly since: number; showAt: number | undefined }>;
 }
 
 /** 1 つのペインの裏の会話の承認待ち。 */
@@ -54,8 +54,14 @@ export interface IParadisCodexBackgroundWait {
 export class ParadisCodexFrontSessions {
 	private readonly _panes = new Map<string, IParadisCodexPaneSessions>();
 
-	/** @param _holdMs 承認待ちを知らせるまで待つ長さ（表の会話と同じ台帳の値を渡す）。 */
-	constructor(private readonly _holdMs: () => number = () => PARADIS_CODEX_APPROVAL_HOLD_MS) { }
+	/**
+	 * @param _holdMs 承認待ちを知らせるまで待つ長さ（表の会話と同じ台帳の値を渡す）。
+	 * @param _clock 待った長さを測る時計（ms）。PC の時刻が戻っても遅れないように、戻らない時計を使う。
+	 */
+	constructor(
+		private readonly _holdMs: () => number = () => PARADIS_CODEX_APPROVAL_HOLD_MS,
+		private readonly _clock: () => number = () => performance.now(),
+	) { }
 
 	/**
 	 * hook 1 つを、表の会話のもの（`front`）か裏の会話のもの（`background`）に分ける。分けると同時に表の会話と
@@ -98,7 +104,8 @@ export class ParadisCodexFrontSessions {
 		}
 		if (event === 'PermissionRequest') {
 			if (options?.recordWait !== false && !pane.backgroundWaits.has(sessionId)) {
-				pane.backgroundWaits.set(sessionId, { since: at, showAt: at + this._holdMs() });
+				const holdMs = this._holdMs();
+				pane.backgroundWaits.set(sessionId, { since: at, showAt: holdMs > 0 ? this._clock() + holdMs : undefined });
 			}
 		} else {
 			pane.backgroundWaits.delete(sessionId);
@@ -115,17 +122,18 @@ export class ParadisCodexFrontSessions {
 	noteUserReviewer(token: string, sessionId: string): void {
 		const wait = this._panes.get(token)?.backgroundWaits.get(sessionId);
 		if (wait !== undefined) {
-			wait.showAt = wait.since;
+			wait.showAt = undefined;
 		}
 	}
 
 	/** 裏の会話が承認を待っていて、もう知らせてよいペイン。 */
-	backgroundWaits(now: number): IParadisCodexBackgroundWait[] {
+	backgroundWaits(): IParadisCodexBackgroundWait[] {
+		const now = this._clock();
 		const waits: IParadisCodexBackgroundWait[] = [];
 		for (const [token, pane] of this._panes) {
-			const due = [...pane.backgroundWaits.values()].filter(wait => wait.showAt <= now);
+			const due = [...pane.backgroundWaits.values()].filter(wait => wait.showAt === undefined || wait.showAt <= now);
 			if (due.length > 0) {
-				waits.push({ token, since: Math.min(...due.map(wait => wait.since)), ...(due.some(wait => wait.showAt > wait.since) ? { overdue: true as const } : {}) });
+				waits.push({ token, since: Math.min(...due.map(wait => wait.since)), ...(due.some(wait => wait.showAt !== undefined) ? { overdue: true as const } : {}) });
 			}
 		}
 		return waits;

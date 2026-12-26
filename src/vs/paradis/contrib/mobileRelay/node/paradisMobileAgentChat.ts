@@ -2038,7 +2038,7 @@ interface IParadisApprovalEntry {
 	 */
 	readonly held?: true;
 	/** Codex の承認（自動の審査が決めることがある。{@link TranscriptTailer.dropReviewedApprovals} が外す）。 */
-	readonly reviewed?: true;
+	readonly review?: IParadisCodexApprovalTicket;
 }
 
 interface ITailerDelegate {
@@ -3435,14 +3435,14 @@ class TranscriptTailer {
 			if (this.approvalQueue.filter(entry => entry.key === key).length >= Math.max(1, sameContentLimit)) {
 				return;
 			}
-			if (extra?.review?.state === 'settled') {
+			const review = extra?.review;
+			if (review?.state === 'settled') {
 				return; // 出す前に決着した（自動の審査が決めた・ターンが終わった）
 			}
-			this.releasedApprovals = [];
-			const held = extra?.review?.state === 'held';
+			const held = review?.state === 'held' || review?.state === 'released';
 			const interactionId = toolUseId ?? `approval:${this.epoch}:${this.approvalSeq++}`;
 			const request = paradisBuildAgentApprovalRequest(toolName, toolInput, extra?.agent);
-			this.approvalQueue.push({
+			const entry: IParadisApprovalEntry = {
 				interaction: {
 					kind: 'approval', id: interactionId, title: '操作の許可', detail: truncateText(text, TOOL_TEXT_LIMIT),
 					choices: extra?.choices ?? PARADIS_DEFAULT_APPROVAL_CHOICES,
@@ -3454,9 +3454,14 @@ class TranscriptTailer {
 				desktopOnly,
 				...(waitKey !== undefined ? { waitKey } : {}),
 				...(extra?.agent?.id !== undefined ? { agentId: extra.agent.id } : {}),
-				...(extra?.review !== undefined ? { reviewed: true as const } : {}),
+				...(review !== undefined ? { review } : {}),
 				...(held ? { held: true as const } : {}),
-			});
+			};
+			if (review?.state === 'released') {
+				this.releasedApprovals.push(entry); // 入れる前に、審査の決着を画面で見て解いていた
+				return;
+			}
+			this.approvalQueue.push(entry);
 			if (!held) {
 				this.showApprovalCard(interactionId, text);
 			}
@@ -3475,11 +3480,16 @@ class TranscriptTailer {
 		this.delegate.onDelta([message]);
 	}
 
-	/** 待たせていた Codex の承認を、カード・会話・通知に出す（人の対応が要ると分かった・待つ上限を過ぎた）。 */
+	/**
+	 * 待たせていた Codex の承認を、カード・会話・通知に出す（人の対応が要ると分かった・待つ上限を過ぎた・決着を確かめないまま
+	 * 台帳が手放した）。台帳で決着した承認は出さずに外す。
+	 */
 	showHeldApprovals(): void {
 		this.enqueue(async () => {
-			let shown = this.releasedApprovals.length > 0;
-			this.approvalQueue.push(...this.releasedApprovals.splice(0));
+			const removed = this.removeApprovals(entry => entry.held !== undefined && entry.review?.state === 'settled');
+			const restored = this.releasedApprovals.splice(0).filter(entry => entry.review?.state !== 'settled');
+			let shown = removed || restored.length > 0;
+			this.approvalQueue.push(...restored);
 			for (let index = 0; index < this.approvalQueue.length; index++) {
 				const { held, ...entry } = this.approvalQueue[index];
 				if (held !== undefined) {
@@ -3497,8 +3507,8 @@ class TranscriptTailer {
 	/** 自動の審査が決着した（画面で見た）Codex の承認を外す。見誤りで確認が出たら {@link showHeldApprovals} が戻す。 */
 	dropReviewedApprovals(): Promise<void> {
 		return this.enqueue(async () => {
-			const settled = (entry: IParadisApprovalEntry) => entry.reviewed === true && entry.answered !== true;
-			this.releasedApprovals = this.approvalQueue.filter(settled);
+			const settled = (entry: IParadisApprovalEntry) => entry.review !== undefined && entry.answered !== true;
+			this.releasedApprovals = [...this.releasedApprovals, ...this.approvalQueue.filter(settled)].filter(entry => entry.review?.state !== 'settled');
 			if (this.removeApprovals(settled)) {
 				this.notifyInteractionChanged();
 			}
@@ -7809,7 +7819,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				if (review === 'settled') {
 					return;
 				}
-				if (review === 'held') {
+				if (review === 'held' || review === 'released') {
 					this.liveHeldPermissions.set(event.token, event);
 					return;
 				}
@@ -10449,7 +10459,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	/** 待たせていた Codex の承認を知らせてよくなった・自動の審査が決着した（paradisCodexApprovalReviews.ts）。 */
 	private onCodexApprovalReviewChange(token: string, kind: IParadisCodexApprovalReviewChange['kind']): void {
 		const heldPermission = this.liveHeldPermissions.get(token);
-		if (kind === 'shown') {
+		if (kind === 'shown' || kind === 'lost') {
 			this.tailers.get(token)?.showHeldApprovals();
 			if (heldPermission !== undefined) {
 				this.updateLiveFromHook(heldPermission, true);

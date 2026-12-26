@@ -1317,6 +1317,63 @@ suite('ParadisAgentBrowser authority integration', () => {
 		});
 	});
 
+	test('a Codex approval is still reported after another tool ended, the parent stopped, or a wrong release', async () => {
+		const pause = () => new Promise<void>(resolve => setTimeout(resolve, 120));
+		const { codex, bash, osc, shown, see } = await codexApprovalFixture(60);
+		const seen: string[] = [];
+		await codex('PreToolUse', { ...bash('ls'), tool_use_id: 'call_1' });
+		await codex('PreToolUse', { ...bash('touch a'), tool_use_id: 'call_2' });
+		await codex('PermissionRequest', bash('touch a'));
+		await codex('PostToolUse', { ...bash('ls'), tool_use_id: 'call_1' });
+		seen.push(`another tool ended: ${await shown()}`);
+		await pause();
+		seen.push(`after the limit: ${await shown()}`);
+		await codex('Stop');
+
+		await codex('UserPromptSubmit', { prompt: 'again' });
+		await codex('PermissionRequest', { ...bash('touch b'), agent_id: 'child', agent_type: 'default' });
+		await codex('Stop');
+		seen.push(`parent stopped: ${await shown()}`);
+		await pause();
+		seen.push(`sub-agent after the limit: ${await shown()}`);
+		await codex('SubagentStop', { agent_id: 'child', agent_type: 'default' });
+		seen.push(`sub-agent stopped: ${await shown()}`);
+
+		await codex('UserPromptSubmit', { prompt: 'again' });
+		await codex('PermissionRequest', { ...bash('touch b'), agent_id: 'child', agent_type: 'default' });
+		await codex('Interrupt');
+		seen.push(`parent interrupted: ${await shown()}`);
+		await pause();
+		seen.push(`sub-agent after the limit: ${await shown()}`);
+		await codex('SubagentStop', { agent_id: 'child', agent_type: 'default' });
+		seen.push(`sub-agent stopped: ${await shown()}`);
+
+		paradisCodexApprovalReviews.holdMs = 60_000;
+		await codex('UserPromptSubmit', { prompt: 'again' });
+		await codex('PermissionRequest', { ...bash('touch b'), agent_id: 'child', agent_type: 'default' });
+		await codex('SubagentStop', { agent_id: 'child', agent_type: 'default' });
+		seen.push(`denied sub-agent stopped: ${await shown()}`);
+		await codex('PermissionRequest', bash('touch c'));
+		await see('settled');
+		await codex('PostToolUse', { ...bash('ls'), tool_use_id: 'call_3' });
+		seen.push(`wrong release: ${await shown()}`);
+		const changed = await osc('blocked', 'permission');
+		seen.push(`prompt: ${changed} ${await shown()}`);
+		assert.deepStrictEqual(seen, [
+			'another tool ended: working watch:held',
+			'after the limit: permission confirmed watch:overdue',
+			'parent stopped: review watch:held',
+			'sub-agent after the limit: permission confirmed watch:overdue',
+			'sub-agent stopped: review',
+			'parent interrupted: idle watch:held',
+			'sub-agent after the limit: permission confirmed watch:overdue',
+			'sub-agent stopped: idle',
+			'denied sub-agent stopped: working',
+			'wrong release: working watch:released',
+			'prompt: true permission confirmed',
+		]);
+	});
+
 	test('a Codex approval that needs the user is shown as soon as the prompt is seen, or after the limit when nothing can be read', async () => {
 		const osc = await codexApprovalFixture(60_000);
 		await osc.codex('PermissionRequest', osc.bash('touch a'));
@@ -2193,9 +2250,9 @@ suite('ParadisAgentBrowser authority integration', () => {
 			await step('clear the question', 'ask', () => fixture.service.clearPaneWait(connection, 'ask'));
 			await step('another window cannot clear', 'perm', () => fixture.service.clearPaneWait({}, 'perm'));
 			// Codex の裏の会話の承認待ち（一覧では表の状態に重ねて許可待ちに見える）も消す
-			const sessions = Reflect.get(fixture.service, '_codexFrontSessions') as { classify(token: string, event: string, sessionId: string, source: undefined, at: number): string };
+			const sessions = Reflect.get(fixture.service, '_codexFrontSessions') as { classify(token: string, event: string, sessionId: string, source: undefined, at: number): string; noteUserReviewer(token: string, sessionId: string): void };
 			sessions.classify('busy', 'UserPromptSubmit', 'front', undefined, 1);
-			await step('a background conversation asks', 'busy', async () => sessions.classify('busy', 'PermissionRequest', 'behind', undefined, 2));
+			await step('a background conversation asks', 'busy', async () => { sessions.classify('busy', 'PermissionRequest', 'behind', undefined, 2); sessions.noteUserReviewer('busy', 'behind'); });
 			await step('clear the background wait', 'busy', () => fixture.service.clearPaneWait(connection, 'busy'));
 			const snapshot = await fixture.service.listAgentStatusSnapshot(connection);
 			assert.deepStrictEqual({

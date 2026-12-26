@@ -12,20 +12,31 @@
 //   - OSC 7501 の blocked（kind=permission）が届いた、またはウィンドウが確認の画面を見た（待つ時間の終わりを待たない）
 //   - 会話の記録の `turn_context` に `approvals_reviewer: user` とある（自動の審査を使わない会話）
 //   - 待つ上限を過ぎた（審査が長引いた・画面も OSC も読めない SSH 先や WSL のペイン）
-// 知らせずに終えるのは、ツールが終わった・ターンが終わった・ウィンドウが審査の決着を画面で見たときだけ。
-// 分からないときは必ず知らせる側に倒す。
+// 承認が決着したとみなすのは、同じツールが終わった・その会話のターンが終わった・解いた後に次の要求が来たときだけ。
+// ウィンドウが審査の決着を画面で見たときは知らせずに解く（released）が、見誤りかもしれないので承認は覚えておき、
+// 後から確認が出たら知らせる。分からないときは必ず知らせる側に倒す。
 
 import { FileHandle, open } from 'fs/promises';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { equals } from '../../../../base/common/objects.js';
 import { IParadisCodexApprovalReviewPane, PARADIS_CODEX_APPROVAL_HOLD_MS } from '../common/paradisCodexApprovalReview.js';
 import { ParadisProgramState } from '../common/paradisProgramStatus.js';
 import { IParadisAgentHookEvent, onParadisAgentHookEvent } from './paradisAgentHookBus.js';
 import { paradisHookAgentKindForTranscript } from './paradisAgentHookOwnership.js';
 
+/**
+ * - `held`: まだ知らせない
+ * - `shown`: 知らせてよい
+ * - `released`: 審査の決着を画面で見て解いた（見誤りなら `shown` に戻る）
+ * - `settled`: 決着した（同じツールが終わった・その会話のターンが終わった・解いた後に次の要求が来た）
+ * - `lost`: 決着を確かめないまま手放した
+ */
+type ParadisCodexApprovalTicketState = 'held' | 'shown' | 'released' | 'settled' | 'lost';
+
 /** 承認の要求 1 件。カードを作る側が hook の時点で受け取り、後から決着を確かめるために持つ。 */
 export interface IParadisCodexApprovalTicket {
-	readonly state: 'held' | 'shown' | 'settled';
+	readonly state: ParadisCodexApprovalTicketState;
 }
 
 export interface IParadisCodexApprovalReviewChange {
@@ -35,28 +46,40 @@ export interface IParadisCodexApprovalReviewChange {
 	 * - `prompt`: 人への確認が画面に出ているのを見た（`shown` の後でも、確かめられたときに 1 度出る）
 	 * - `released`: 審査の決着を画面で見た。知らせずに作業中へ戻す
 	 * - `finished`: 待っていた承認のツールが全部終わった（その hook を配っている間に出る）
+	 * - `ended`: 待っていたサブエージェントが止まり、承認が残っていない（ペインの状態を書く hook は続かない）
+	 * - `lost`: 知らせる前に、決着を確かめないまま手放した
 	 */
-	readonly kind: 'shown' | 'prompt' | 'released' | 'finished';
-	/** `finished` の元の hook が、送り主を確かめられなかった。 */
+	readonly kind: 'shown' | 'prompt' | 'released' | 'finished' | 'ended' | 'lost';
+	/** `finished`・`ended` の元の hook が、送り主を確かめられなかった。 */
 	readonly ownerUnverified?: true;
 }
 
-interface IMutableTicket {
-	state: 'held' | 'shown' | 'settled';
+/** ツールの呼び出しの突き合わせに使う中身。 */
+interface IToolCall {
+	/** 呼んだサブエージェント（hook の `agent_id`）。本会話なら undefined。 */
+	readonly agentId: string | undefined;
 	readonly toolName: string | undefined;
-	readonly command: string | undefined;
+	readonly input: unknown;
+}
+
+interface IMutableTicket {
+	state: ParadisCodexApprovalTicketState;
+	readonly call: IToolCall;
+	/** 要求の時刻。 */
+	readonly at: number;
+	/** この要求の待つ上限。要求ごとに持つので、後から来た承認で延びない。 */
+	timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 interface IPaneReview {
-	/** 今の待ちの最初の要求の時刻。要求が続いても、上限の 2 倍より先へは延ばさない。 */
-	readonly first: number;
+	/** 最後の要求の時刻（ウィンドウが見た画面が、どの要求の後のものかを見分ける）。 */
 	since: number;
 	phase: 'held' | 'shown' | 'released';
 	/** 確認の画面・OSC で確かめたか、待つ上限を過ぎた（PC の通知は、もう一度確かめる時間を置かない）。 */
 	confirmed: boolean;
 	/** 待つ上限を過ぎて知らせた。 */
 	overdue: boolean;
-	timer: ReturnType<typeof setTimeout> | undefined;
+	/** 決着していない承認（古い順）。 */
 	readonly tickets: IMutableTicket[];
 }
 
@@ -66,8 +89,11 @@ const REVIEWER_SCAN_MAX_BYTES = 8 * 1024 * 1024;
 const TURN_CONTEXT_MARK = Buffer.from('"type":"turn_context"');
 const NEWLINE = 0x0a;
 
-/** これらの hook が来たら、待っていた承認はもう無い。 */
-const TURN_BOUNDARY_EVENTS: ReadonlySet<string> = new Set(['Stop', 'StopFailure', 'SessionEnd', 'Interrupt', 'TerminalExit']);
+/**
+ * ターンが終わった hook。その会話（本会話か、`agent_id` の子）の承認だけが終わる。モバイルのカードを外す範囲
+ * （mobileRelay の `clearTurnApprovals`）と揃える。子エージェントは Stop を送らず、SubagentStop で終わる。
+ */
+const TURN_END_EVENTS: ReadonlySet<string> = new Set(['Stop', 'StopFailure', 'Interrupt', 'agent-turn-complete']);
 
 /**
  * Codex の会話の記録の、最後の `turn_context` の `approvals_reviewer`（`user`・`auto_review`）。読めない・無いときは undefined。
@@ -113,9 +139,22 @@ export async function paradisReadCodexApprovalsReviewer(rolloutPath: string): Pr
 	}
 }
 
-function commandOf(toolInput: unknown): string | undefined {
-	const command = typeof toolInput === 'object' && toolInput !== null ? (toolInput as { readonly command?: unknown }).command : undefined;
-	return typeof command === 'string' ? command : undefined;
+function agentIdOf(event: IParadisAgentHookEvent): string | undefined {
+	const agentId = event.payload?.agent_id;
+	return typeof agentId === 'string' && agentId.length > 0 ? agentId : undefined;
+}
+
+/**
+ * hook のツールの呼び出し。Bash の承認の要求にだけ、完了の hook に無い `description`・`sandbox_permissions` が付く
+ * （codex-rs 0.180.0 の core/src/tools/approvals.rs）ので、比べる前に外す。ほかのツールの入力はそのまま比べる。
+ */
+function toolCallOf(event: IParadisAgentHookEvent): IToolCall {
+	let input = event.toolInput;
+	if (event.toolName === 'Bash' && typeof input === 'object' && input !== null) {
+		const { description: _description, sandbox_permissions: _sandboxPermissions, ...rest } = input as Record<string, unknown>;
+		input = rest;
+	}
+	return { agentId: agentIdOf(event), toolName: event.toolName, input };
 }
 
 export interface IParadisCodexApprovalReviewsOptions {
@@ -132,6 +171,8 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 	private readonly panes = new Map<string, IPaneReview>();
 	/** Codex の hook が届いたペイン（transcript_path の無い hook を見分けるため）。 */
 	private readonly codexPanes = new Set<string>();
+	/** ペイン → まだ終わっていないツールの呼び出し（tool_use_id → 中身）。同じ内容の呼び出しが並んでいるかを見る。 */
+	private readonly openCalls = new Map<string, Map<string, IToolCall>>();
 	/** OSC 7501 が、承認の確認を出していると知らせているペイン。 */
 	private readonly promptOpen = new Set<string>();
 	private readonly ticketsByEvent = new WeakMap<IParadisAgentHookEvent, IParadisCodexApprovalTicket>();
@@ -173,7 +214,11 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 	/** 待たせている間だけ、待ち始めた時刻と残りの長さ。 */
 	holdOf(token: string): { readonly since: number; readonly waitMs: number } | undefined {
 		const pane = this.panes.get(token);
-		return pane?.phase === 'held' ? { since: pane.since, waitMs: Math.max(0, this.deadlineOf(pane) - this.now()) } : undefined;
+		if (pane?.phase !== 'held') {
+			return undefined;
+		}
+		const elapsed = this.now() - pane.tickets[0].at;
+		return { since: pane.since, waitMs: Math.max(0, this.holdMs - Math.max(0, elapsed)) };
 	}
 
 	/** その hook の承認の札（Codex の承認の要求でなければ undefined）。 */
@@ -208,11 +253,10 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		if (pane === undefined || pane.since !== since || pane.phase === 'released' || (pane.phase === 'shown' && !pane.overdue) || this.promptOpen.has(token)) {
 			return false;
 		}
-		this.stopTimer(pane);
 		pane.phase = 'released';
 		pane.confirmed = false;
 		pane.overdue = false;
-		this.settleTickets(pane);
+		this.setTicketStates(pane, 'released');
 		this.onDidChangeEmitter.fire({ token, kind: 'released' });
 		return true;
 	}
@@ -243,6 +287,7 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		this.finish(token);
 		this.codexPanes.delete(token);
 		this.promptOpen.delete(token);
+		this.openCalls.delete(token);
 	}
 
 	dispose(): void {
@@ -264,7 +309,12 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		}
 		if (event.transcriptPath !== undefined && event.transcriptPath.length > 0) {
 			if (paradisHookAgentKindForTranscript(event.transcriptPath) !== 'codex') {
+				const held = this.isHeld(token);
+				this.finish(token, 'lost');
 				this.forget(token);
+				if (held) {
+					this.onDidChangeEmitter.fire({ token, kind: 'lost' });
+				}
 				return;
 			}
 			this.codexPanes.add(token);
@@ -278,16 +328,20 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 			}
 			return;
 		}
-		const pane = this.panes.get(token);
-		if (pane === undefined) {
-			return;
-		}
-		if (TURN_BOUNDARY_EVENTS.has(event.event)) {
+		if (event.event === 'SessionEnd') {
 			this.finish(token);
+			this.openCalls.delete(token);
+		} else if (TURN_END_EVENTS.has(event.event) || (event.event === 'SubagentStop' && agentIdOf(event) !== undefined)) {
+			this.endTurn(event);
 		} else if (event.event === 'PostToolUse' || event.event === 'PostToolUseFailure' || event.event === 'PermissionDenied') {
-			this.settleTool(token, pane, event);
-		} else if (event.event === 'PreToolUse' && pane.phase === 'released') {
-			this.finish(token);
+			this.settleTool(event);
+		} else if (event.event === 'PreToolUse' && event.toolUseId !== undefined) {
+			let calls = this.openCalls.get(token);
+			if (calls === undefined) {
+				calls = new Map();
+				this.openCalls.set(token, calls);
+			}
+			calls.set(event.toolUseId, toolCallOf(event));
 		}
 	}
 
@@ -300,9 +354,9 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 			pane = undefined;
 		}
 		const now = this.now();
-		const ticket: IMutableTicket = { state: 'held', toolName: event.toolName, command: commandOf(event.toolInput) };
+		const ticket: IMutableTicket = { state: 'held', call: toolCallOf(event), at: now, timer: undefined };
 		if (pane === undefined) {
-			pane = { first: now, since: now, phase: 'held', confirmed: false, overdue: false, timer: undefined, tickets: [] };
+			pane = { since: now, phase: 'held', confirmed: false, overdue: false, tickets: [] };
 			this.panes.set(token, pane);
 		}
 		pane.tickets.push(ticket);
@@ -316,14 +370,8 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 			return;
 		}
 		pane.since = now;
-		this.stopTimer(pane);
 		const current = pane;
-		pane.timer = setTimeout(() => {
-			current.timer = undefined;
-			if (this.panes.get(token) === current && current.phase === 'held') {
-				this.show(token, current, 'overdue');
-			}
-		}, Math.max(0, this.deadlineOf(pane) - now));
+		ticket.timer = setTimeout(() => this.show(token, current, 'overdue'), this.holdMs);
 		// 接続先の記録は手元に無い（パスが同じでも別の機械のもの）
 		if (event.transcriptPath !== undefined && event.remoteHostId === undefined) {
 			const since = pane.since;
@@ -335,24 +383,15 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		}
 	}
 
-	private deadlineOf(pane: IPaneReview): number {
-		return Math.min(pane.since + this.holdMs, pane.first + 2 * this.holdMs);
-	}
-
 	private show(token: string, pane: IPaneReview, reason: 'prompt' | 'overdue' | 'user'): void {
 		const already = pane.phase === 'shown';
 		if (already && (reason !== 'prompt' || (pane.confirmed && !pane.overdue))) {
 			return;
 		}
-		this.stopTimer(pane);
 		pane.phase = 'shown';
 		pane.confirmed = reason !== 'user';
 		pane.overdue = reason === 'overdue';
-		for (const ticket of pane.tickets) {
-			if (ticket.state === 'held') {
-				ticket.state = 'shown';
-			}
-		}
+		this.setTicketStates(pane, 'shown');
 		if (!already) {
 			this.onDidChangeEmitter.fire({ token, kind: 'shown' });
 		}
@@ -361,39 +400,81 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		}
 	}
 
-	/** 終わったツールの承認を外す（PermissionRequest に tool_use_id が無いので、ツールの名前とコマンドで突き合わせる）。 */
-	private settleTool(token: string, pane: IPaneReview, event: IParadisAgentHookEvent): void {
-		const command = commandOf(event.toolInput);
-		const index = pane.tickets.findIndex(ticket => ticket.toolName === event.toolName && ticket.command === command);
-		if (index >= 0) {
-			pane.tickets.splice(index, 1)[0].state = 'settled';
-		}
-		if (pane.tickets.length === 0) {
-			this.finish(token);
-			this.onDidChangeEmitter.fire({ token, kind: 'finished', ...(event.ownerUnverified ? { ownerUnverified: true } : {}) });
-		}
-	}
-
-	private finish(token: string): void {
+	/**
+	 * 終わったツールの承認を外す。PermissionRequest に tool_use_id が無いので、呼んだ会話・ツールの名前・入力で突き合わせる。
+	 * 1 つの呼び出しが承認を 2 回求めることがある（実行と通信）ので、同じ内容の呼び出しがほかに動いていなければ全部外す。
+	 * ほかにも動いていれば、どちらの承認か分からないので古い 1 件だけを外す。
+	 */
+	private settleTool(event: IParadisAgentHookEvent): void {
+		const { token } = event;
+		const call = toolCallOf(event);
+		const calls = this.openCalls.get(token);
+		const known = event.toolUseId !== undefined && calls?.delete(event.toolUseId) === true;
 		const pane = this.panes.get(token);
-		if (pane === undefined) {
+		const matching = pane?.tickets.filter(ticket => equals(ticket.call, call)) ?? [];
+		if (pane === undefined || matching.length === 0) {
 			return;
 		}
-		this.stopTimer(pane);
-		this.settleTickets(pane);
-		this.panes.delete(token);
-	}
-
-	private settleTickets(pane: IPaneReview): void {
-		for (const ticket of pane.tickets.splice(0)) {
-			ticket.state = 'settled';
+		const single = known && ![...calls!.values()].some(other => equals(other, call));
+		this.settleTickets(pane, single ? matching : matching.slice(0, 1));
+		if (pane.tickets.length === 0) {
+			this.finishWith(event, 'finished');
 		}
 	}
 
-	private stopTimer(pane: IPaneReview): void {
-		if (pane.timer !== undefined) {
-			clearTimeout(pane.timer);
-			pane.timer = undefined;
+	/** 1 つの会話（本会話か、`agent_id` の子）のターンが終わった。ほかの会話の承認は待ち続ける。 */
+	private endTurn(event: IParadisAgentHookEvent): void {
+		const { token } = event;
+		const agentId = agentIdOf(event);
+		const calls = this.openCalls.get(token);
+		for (const [id, call] of calls ?? []) {
+			if (call.agentId === agentId) {
+				calls!.delete(id);
+			}
+		}
+		const pane = this.panes.get(token);
+		if (pane !== undefined) {
+			this.settleTickets(pane, pane.tickets.filter(ticket => ticket.call.agentId === agentId));
+			if (pane.tickets.length === 0 && event.event === 'SubagentStop') {
+				this.finishWith(event, 'ended');
+			} else if (pane.tickets.length === 0) {
+				this.finish(token);
+			}
+		}
+	}
+
+	private finishWith(event: IParadisAgentHookEvent, kind: 'finished' | 'ended'): void {
+		this.finish(event.token);
+		this.onDidChangeEmitter.fire({ token: event.token, kind, ...(event.ownerUnverified ? { ownerUnverified: true } : {}) });
+	}
+
+	private finish(token: string, state: 'settled' | 'lost' = 'settled'): void {
+		const pane = this.panes.get(token);
+		if (pane !== undefined) {
+			this.setTicketStates(pane, state);
+			this.panes.delete(token);
+		}
+	}
+
+	private settleTickets(pane: IPaneReview, settled: readonly IMutableTicket[]): void {
+		for (const ticket of settled) {
+			this.setTicketState(ticket, 'settled');
+			pane.tickets.splice(pane.tickets.indexOf(ticket), 1);
+		}
+	}
+
+	private setTicketStates(pane: IPaneReview, state: ParadisCodexApprovalTicketState): void {
+		for (const ticket of pane.tickets) {
+			this.setTicketState(ticket, state);
+		}
+	}
+
+	/** 待っていない承認に、上限の時計は要らない。 */
+	private setTicketState(ticket: IMutableTicket, state: ParadisCodexApprovalTicketState): void {
+		ticket.state = state;
+		if (ticket.timer !== undefined) {
+			clearTimeout(ticket.timer);
+			ticket.timer = undefined;
 		}
 	}
 }

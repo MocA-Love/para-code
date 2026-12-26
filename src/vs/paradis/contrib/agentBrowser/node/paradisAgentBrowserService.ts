@@ -325,6 +325,11 @@ interface IParadisPaneStatusEntry {
 	 */
 	readonly waitEntryUnverified?: true;
 	/**
+	 * 本会話が終わった後に、サブエージェントの Codex の承認で許可待ちへ戻した（戻す前の状態。中断の後で状態が無ければ null）。
+	 * 承認が決着したらここへ戻す。書き換える側はこの項目を持ち越さない。
+	 */
+	readonly raisedFrom?: IParadisPaneStatusEntry | null;
+	/**
 	 * 失敗で終わった確認待ち（hook の StopFailure、OSC 7501 の error）。点をエラーの色にし、「終わったらタブを閉じる」は閉じない。
 	 * status が review のときだけ付く。書き換える側はこの項目を持ち越さない。
 	 */
@@ -2106,9 +2111,12 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 		// hook の届く Codex のペインは、承認の確認が画面に出たことだけを見る（自動の審査を待たずに知らせてよい印）
 		if (status?.app === 'codex' && ingressLease !== undefined && this._hookReportedTokens.has(token)) {
-			const held = paradisCodexApprovalReviews.isHeld(token);
+			const waiting = this._paneStatuses.get(token)?.status === 'permission' && !paradisCodexApprovalReviews.isHeld(token);
 			const prompt = paradisCodexApprovalReviews.noteProgramStatus(token, status.state, status.kind);
-			return (prompt && (this._raiseCodexPrompt(token) || held)) || clearedBackgroundWait;
+			if (prompt) {
+				this._raiseCodexPrompt(token);
+			}
+			return (prompt && !waiting && this._paneStatuses.get(token)?.status === 'permission') || clearedBackgroundWait;
 		}
 		if (status === undefined || ingressLease === undefined || (!antigravity && !paradisProgramStatusApplies(this._hookReportedTokens.has(token)))) {
 			return clearedBackgroundWait;
@@ -6783,7 +6791,7 @@ export class ParadisAgentBrowserService extends Disposable {
 				merged.set(token, { ...entry, confirmed: true });
 			}
 		}
-		for (const { token, since, overdue } of this._codexFrontSessions.backgroundWaits(Date.now())) {
+		for (const { token, since, overdue } of this._codexFrontSessions.backgroundWaits()) {
 			const entry = merged.get(token);
 			if (entry?.status !== 'permission' && entry?.status !== 'question') {
 				merged.set(token, { status: 'permission', changedAt: since, ...(entry?.cwd !== undefined ? { cwd: entry.cwd } : {}), ...(overdue ? { confirmed: true } : {}) });
@@ -6899,15 +6907,16 @@ export class ParadisAgentBrowserService extends Disposable {
 		return verdict === 'prompt' ? paradisCodexApprovalReviews.notePromptOnScreen(token, since) : paradisCodexApprovalReviews.noteSettledOnScreen(token, since);
 	}
 
-	/** Codex の承認の待ちが動いた。確認が出たのに許可待ちでなければ戻し、審査で決着したなら作業中へ戻す。 */
+	/** Codex の承認の待ちが動いた。知らせてよくなったのに許可待ちでなければ戻し、審査で決着したなら作業中へ戻す。 */
 	private _onCodexApprovalReviewChange({ token, kind, ownerUnverified }: IParadisCodexApprovalReviewChange): void {
-		if (kind === 'prompt') {
-			this._raiseCodexPrompt(token);
+		if (kind === 'shown' || kind === 'prompt') {
+			// 本会話が終わった後（review）でも、サブエージェントの承認が残っていれば待っている
+			this._raiseCodexPrompt(token, true);
 			return;
 		}
 		const entry = this._paneStatuses.get(token);
 		// 確かめられた許可待ちは、送り主を確かめられない hook では解かない（hook の処理と同じ）
-		if (kind === 'shown' || entry?.status !== 'permission' || (ownerUnverified && entry.waitEntryUnverified !== true)) {
+		if (kind === 'lost' || entry?.status !== 'permission' || (ownerUnverified && entry.waitEntryUnverified !== true)) {
 			return;
 		}
 		// 決着した承認が会話の記録に残っている間に、作業中の hook や活動の更新が許可待ちへ書き戻さないようにする
@@ -6921,20 +6930,28 @@ export class ParadisAgentBrowserService extends Disposable {
 		this._activityApprovalTokens.delete(token);
 		// 画面だけで解いたので、確かめた hook が来るまで IDE 操作ツールの Enter を断る
 		this._unconfirmedReleaseTokens.add(token);
-		this._paneStatuses.set(token, { status: 'working', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+		if (entry.raisedFrom === null) {
+			this._paneStatuses.delete(token);
+		} else {
+			this._paneStatuses.set(token, entry.raisedFrom !== undefined
+				? { ...entry.raisedFrom, changedAt: Date.now(), quiet: true } // 本会話の完了は、待つ前に知らせてある
+				: { status: 'working', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}) });
+		}
 	}
 
 	/**
-	 * Codex の承認の確認が画面に出ている。並んだ別のツールの終わりや、画面の見誤りで作業中へ戻っていたら、許可待ちに戻す
-	 * （承認の hook は 1 回しか来ない）。待ちへ入れたのが hook ではないので、確かめられない hook でも解けるようにしておく。
+	 * Codex の承認の確認が画面に出ている、または待つ上限を過ぎた。並んだ別のツールの終わりや、画面の見誤りで作業中へ戻って
+	 * いたら、許可待ちに戻す（承認の hook は 1 回しか来ない）。待ちへ入れたのが hook ではないので、確かめられない hook でも
+	 * 解けるようにしておく。
+	 * @param approvalOpen 決着していない承認が台帳にある（作業中でなくても戻す）。
 	 */
-	private _raiseCodexPrompt(token: string): boolean {
+	private _raiseCodexPrompt(token: string, approvalOpen = false): boolean {
 		const entry = this._paneStatuses.get(token);
-		if (entry?.status !== 'working') {
+		if (entry?.status === 'permission' || entry?.status === 'question' || (entry?.status !== 'working' && !approvalOpen)) {
 			return false;
 		}
 		this._dismissedWaits.delete(token);
-		this._paneStatuses.set(token, { status: 'permission', changedAt: Date.now(), ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}), waitEntryUnverified: true });
+		this._paneStatuses.set(token, { status: 'permission', changedAt: Date.now(), ...(entry?.cwd !== undefined ? { cwd: entry.cwd } : {}), waitEntryUnverified: true, ...(entry?.status !== 'working' ? { raisedFrom: entry ?? null } : {}) });
 		return true;
 	}
 

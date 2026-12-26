@@ -16,18 +16,22 @@ suite('ParadisCodexFrontSessions', () => {
 	// 控えの流し直しの許可要求は、画面で確かめていないので裏の承認待ちにしない。Codex の終わりでは承認待ちだけを消し、
 	// 表の会話は残す。
 	test('does not record a replayed background approval, and clears waits but keeps the conversation on screen when Codex ends', () => {
-		const sessions = new ParadisCodexFrontSessions();
+		let clock = 0;
+		const sessions = new ParadisCodexFrontSessions(undefined, () => clock);
 		const results = [
 			sessions.classify('pane', 'UserPromptSubmit', 'front', undefined, 1),
 			sessions.classify('pane', 'PermissionRequest', 'behind', undefined, 2, { recordWait: false }),
 		];
-		const afterReplay = sessions.backgroundWaits(8_003);
+		clock = 9_000;
+		const afterReplay = sessions.backgroundWaits();
 		results.push(sessions.classify('pane', 'PermissionRequest', 'behind', undefined, 3));
-		const held = sessions.backgroundWaits(8_002);
-		const afterLive = sessions.backgroundWaits(8_003);
+		clock = 16_999;
+		const held = sessions.backgroundWaits();
+		clock = 17_000;
+		const afterLive = sessions.backgroundWaits();
 		const cleared = [sessions.clearBackgroundWaits('pane'), sessions.clearBackgroundWaits('pane')];
 		results.push(sessions.classify('pane', 'Stop', 'front', undefined, 4));
-		assert.deepStrictEqual({ results, afterReplay, held, afterLive, cleared, afterEnd: sessions.backgroundWaits(20_000) }, {
+		assert.deepStrictEqual({ results, afterReplay, held, afterLive, cleared, afterEnd: sessions.backgroundWaits() }, {
 			results: ['front', 'background', 'background', 'front'],
 			afterReplay: [],
 			held: [],
@@ -42,9 +46,9 @@ suite('ParadisCodexFrontSessions', () => {
 		const sessions = new ParadisCodexFrontSessions();
 		sessions.classify('pane', 'UserPromptSubmit', 'front', undefined, 1);
 		sessions.classify('pane', 'PermissionRequest', 'behind', undefined, 100);
-		const before = sessions.backgroundWaits(200);
+		const before = sessions.backgroundWaits();
 		sessions.noteUserReviewer('pane', 'behind');
-		assert.deepStrictEqual({ before, after: sessions.backgroundWaits(200) }, { before: [], after: [{ token: 'pane', since: 100 }] });
+		assert.deepStrictEqual({ before, after: sessions.backgroundWaits() }, { before: [], after: [{ token: 'pane', since: 100 }] });
 	});
 
 	// 台帳に無いペインでは、表を決める hook が来るまで表を固定せず、それまでは表として通す。
@@ -63,7 +67,8 @@ suite('ParadisCodexFrontSessions', () => {
 	// Codex 0.171（alpha）のサイドチャットは、送っても表の会話を移さない（0.171.0-alpha.10 のソースの形。hook の印は呼び出し側が
 	// transcript_path と session_meta の attached_thread から決める）。サイドチャットの承認待ちは裏の待ちとして覚える。
 	test('keeps the main conversation on screen when a Codex side chat sends, also for a pane it does not know yet', () => {
-		const sessions = new ParadisCodexFrontSessions();
+		let clock = 0;
+		const sessions = new ParadisCodexFrontSessions(undefined, () => clock);
 		const results = [
 			sessions.classify('pane', 'UserPromptSubmit', 'main', undefined, 1),
 			sessions.classify('pane', 'SessionStart', 'side', 'fork', 2, { sideChat: true }),
@@ -73,7 +78,8 @@ suite('ParadisCodexFrontSessions', () => {
 			sessions.classify('restarted', 'UserPromptSubmit', 'side', undefined, 6, { sideChat: true }),
 			sessions.classify('restarted', 'Stop', 'main', undefined, 7),
 		];
-		assert.deepStrictEqual({ results, front: [sessions.front('pane'), sessions.front('restarted')], waits: sessions.backgroundWaits(8_004) }, {
+		clock = 8_000;
+		assert.deepStrictEqual({ results, front: [sessions.front('pane'), sessions.front('restarted')], waits: sessions.backgroundWaits() }, {
 			results: ['front', 'background', 'background', 'background', 'front', 'background', 'front'],
 			front: ['main', undefined],
 			waits: [{ token: 'pane', since: 4, overdue: true }],

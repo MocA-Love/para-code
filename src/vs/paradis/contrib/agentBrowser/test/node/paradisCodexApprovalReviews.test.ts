@@ -114,14 +114,94 @@ suite('ParadisCodexApprovalReviews', () => {
 		assert.deepStrictEqual({ watched, log, stale: reviews.notePromptOnScreen('pane', since - 1) }, { watched: 'released', log: ['released at 4000', 'shown at 7000', 'prompt at 7000'], stale: false });
 	}));
 
-	test('waits again for a request that follows a denied one, but never longer than twice the limit', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
-		const { log, hook, bash } = fixture();
+	test('reports each approval within 8 seconds of its own request, however many follow', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const following = fixture();
 		for (const command of ['a', 'b', 'c', 'd']) {
-			hook('PermissionRequest', bash(command));
+			following.hook('PermissionRequest', following.bash(command));
 			await wait(5_000);
 		}
-		assert.deepStrictEqual(log, ['shown at 16000']);
+		// 古い方が決着したら、残った方の要求の時刻から数える
+		const settled = fixture();
+		settled.hook('PermissionRequest', settled.bash('a'));
+		await wait(5_000);
+		settled.hook('PermissionRequest', settled.bash('b'));
+		await wait(1_000);
+		settled.hook('PostToolUse', settled.bash('a'));
+		await wait(20_000);
+		assert.deepStrictEqual({ following: following.log, settled: settled.log }, { following: ['shown at 8000'], settled: ['shown at 13000'] });
 	}));
+
+	// 要求の hook の Bash の入力には、完了の hook に無い `description`・`sandbox_permissions` が付く（codex-rs/core/src/tools/approvals.rs）
+	const asked = (command: string) => ({ toolName: 'Bash', toolInput: { command, description: 'needs the network', sandbox_permissions: 'require_escalated' } });
+
+	test('after a wrong release, only the same tool, the end of the turn or the next request ends the approval', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const promptAfter = async (...hooks: readonly (readonly [string, Partial<IParadisAgentHookEvent>])[]) => {
+			const { reviews, hook } = fixture();
+			hook('PreToolUse', { ...asked('touch a'), toolInput: { command: 'touch a' }, toolUseId: 'call_a' });
+			hook('PermissionRequest', asked('touch a'));
+			await wait(4_000);
+			const { since } = reviews.screenPanes()[0];
+			reviews.noteSettledOnScreen('pane', since);
+			for (const [event, extra] of hooks) {
+				hook(event, extra);
+			}
+			return reviews.notePromptOnScreen('pane', since) && reviews.isConfirmed('pane');
+		};
+		const tool = (command: string, toolUseId: string) => ({ toolName: 'Bash', toolInput: { command }, toolUseId });
+		assert.deepStrictEqual({
+			otherTool: await promptAfter(['PostToolUse', tool('ls', 'call_b')], ['PreToolUse', tool('pwd', 'call_c')]),
+			sameTool: await promptAfter(['PostToolUse', tool('touch a', 'call_a')]),
+			turnEnd: await promptAfter(['Stop', {}]),
+			nextRequest: await promptAfter(['PermissionRequest', asked('touch b')], ['PostToolUse', tool('touch b', 'call_d')]),
+		}, { otherTool: true, sameTool: false, turnEnd: false, nextRequest: false });
+	}));
+
+	test('ends the approvals of the conversation whose turn ended, not those of its sub-agents', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+		const after = async (event: string, agentId?: string) => {
+			const { reviews, log, hook, bash } = fixture();
+			const parent = reviews.ticketOf(hook('PermissionRequest', bash('parent')))!;
+			const child = reviews.ticketOf(hook('PermissionRequest', { ...bash('child'), payload: { agent_id: 'child' } }))!;
+			hook(event, agentId !== undefined ? { payload: { agent_id: agentId } } : {});
+			await wait(20_000);
+			return [parent.state, child.state, ...log].join(', ');
+		};
+		assert.deepStrictEqual({
+			stop: await after('Stop'), failure: await after('StopFailure'), interrupt: await after('Interrupt'),
+			child: await after('SubagentStop', 'child'), otherChild: await after('SubagentStop', 'other'), session: await after('SessionEnd'),
+		}, {
+			stop: 'settled, shown, shown at 8000', failure: 'settled, shown, shown at 8000', interrupt: 'settled, shown, shown at 8000',
+			child: 'shown, settled, shown at 8000', otherChild: 'shown, shown, shown at 8000', session: 'settled, settled',
+		});
+	}));
+
+	test('matches the finished tool by its whole input and by who called it', () => {
+		const { reviews, hook } = fixture();
+		const click = (name: string, toolUseId?: string) => ({ toolName: 'mcp__para_browser__click_by', toolInput: { role: 'button', name }, ...(toolUseId !== undefined ? { toolUseId } : {}) });
+		const states = (...tickets: readonly IParadisAgentHookEvent[]) => tickets.map(event => reviews.ticketOf(event)?.state);
+		const first = hook('PermissionRequest', click('Cancel'));
+		const second = hook('PermissionRequest', click('Buy'));
+		hook('PostToolUse', click('Buy'));
+		const input = states(first, second);
+		hook('Stop');
+		const parent = hook('PermissionRequest', asked('ls'));
+		const child = hook('PermissionRequest', { ...asked('ls'), payload: { agent_id: 'child' } });
+		hook('PostToolUse', { toolName: 'Bash', toolInput: { command: 'ls' }, payload: { agent_id: 'child' } });
+		const agent = states(parent, child);
+		hook('Stop');
+		// 1 つの呼び出しが、実行と通信の 2 回の承認を求めた。同じ内容の呼び出しが並んでいれば、1 件ずつ終える
+		const call = (toolUseId: string) => ({ toolName: 'Bash', toolInput: { command: 'curl' }, toolUseId });
+		const once = () => [hook('PermissionRequest', asked('curl')), hook('PermissionRequest', asked('curl'))];
+		hook('PreToolUse', call('call_1'));
+		const twice = once();
+		hook('PostToolUse', call('call_1'));
+		hook('PreToolUse', call('call_2'));
+		hook('PreToolUse', call('call_3'));
+		const parallel = once();
+		hook('PostToolUse', call('call_2'));
+		assert.deepStrictEqual({ input, agent, twice: states(...twice), parallel: states(...parallel) }, {
+			input: ['held', 'settled'], agent: ['held', 'settled'], twice: ['settled', 'settled'], parallel: ['settled', 'held'],
+		});
+	});
 
 	test('leaves the other agents and the question tool alone', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 		const { reviews, log, hook, bash } = fixture();
