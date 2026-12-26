@@ -492,6 +492,40 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 			});
 		});
 
+		test('are used in a space based on a commit that is also on a branch of any remote, but not when only a fetched pull request has it', async () => {
+			await service.addWorktreeFromBranch({ repoPath: repo, worktreePath: wt('pr'), branch: 'pr-7-main', source: 'local', pullRequestNumber: 7 });
+			const theirs = git(repo, 'rev-parse', 'pr-7-main');
+			const create = async (name: string, base: string) => [(await hooksDuring(() => service.addWorktree({ repoPath: repo, worktreePath: wt(name), newBranch: name, baseRef: base }))).length > 0, await marked(name)];
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'update-ref', 'refs/remotes/upstream/main', theirs);
+			const upstream = await create('n1', 'upstream/main');
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'worktree', 'remove', wt('n1'));
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'branch', '-q', '-D', 'n1');
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'update-ref', '-d', 'refs/remotes/upstream/main');
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'update-ref', 'refs/remotes/origin/pr/7', theirs);
+			assert.deepStrictEqual({ upstream, fetchedOnly: await create('n2', theirs) }, { upstream: [true, undefined], fetchedOnly: [false, '7'] });
+		});
+
+		test('are not used in the space of a fork pull request of a submodule opened as a repository', async () => {
+			const parent = join(root, 'parent');
+			git(root, 'init', '-q', '-b', 'main', parent);
+			git(parent, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', origin, 'sub');
+			git(parent, 'commit', '-q', '-m', 'add');
+			const sub = join(parent, 'sub');
+			git(sub, 'config', 'core.hooksPath', '.githooks');
+			git(sub, '-c', 'core.hooksPath=/dev/null', 'fetch', '-q', 'origin', 'refs/pull/7/head:refs/heads/pr-7-main');
+			git(sub, 'config', 'branch.pr-7-main.paradisForkPullRequest', '7');
+			// 印の付いたブランチの書き出しと、できたワークツリーの中の両方
+			const adding = await hooksDuring(() => run(service, sub, 'worktree', 'add', wt('sub-pr'), 'pr-7-main'));
+			const inside = await hooksDuring(() => diffAfterTouch(service, wt('sub-pr')));
+			const mark = await fs.readFile(join(parent, '.git', 'modules', 'sub', 'worktrees', 'sub-pr', 'paradis-fork-pull-request'), 'utf8').catch(() => undefined);
+			// サブモジュールは、それを含む作業ツリーの印でも止まる
+			git(parent, 'config', 'branch.main.paradisForkPullRequest', '8');
+			const contained = await hooksDuring(() => diffAfterTouch(service, sub));
+			git(parent, 'config', '--unset', 'branch.main.paradisForkPullRequest');
+			const own = await hooksDuring(() => diffAfterTouch(service, sub));
+			assert.deepStrictEqual({ adding, inside, mark, contained, own: own.length > 0 }, { adding: [], inside: [], mark: '7\n', contained: [], own: true });
+		});
+
 		test('are not used in an older worktree after it leaves the branch, nor while a rebase started there is stopped', async () => {
 			git(repo, 'config', 'branch.pr-7-main.paradisForkPullRequest', '7');
 			git(repo, '-c', 'core.hooksPath=/dev/null', 'fetch', '-q', 'origin', 'refs/pull/7/head:refs/heads/pr-7-main');

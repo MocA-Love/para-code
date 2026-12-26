@@ -136,7 +136,16 @@ interface IGitFolder {
 	readonly config: string | undefined;
 }
 
-/** `start` を含む作業ツリーの管理フォルダー。git を動かさずに読む。サブモジュールの中なら、それを含む作業ツリーのもの。 */
+function* readGitFolder(gitDir: string, paths: IParadisForkWorktreePaths): Generator<IParadisForkWorktreeRead, IGitFolder, string | undefined> {
+	const commonDir = (yield { kind: 'read', path: paths.join(gitDir, 'commondir') })?.trim();
+	return {
+		gitDir,
+		linked: commonDir !== undefined,
+		config: yield { kind: 'read', path: paths.join(commonDir === undefined ? gitDir : paths.toHostPath(gitDir, commonDir), 'config') },
+	};
+}
+
+/** `start` を含む作業ツリーの管理フォルダー。git を動かさずに読む。 */
 function* findGitFolder(start: string, paths: IParadisForkWorktreePaths): Generator<IParadisForkWorktreeRead, IGitFolder | undefined, string | undefined> {
 	if (!paths.isAbsolute(start)) {
 		return undefined;
@@ -152,13 +161,7 @@ function* findGitFolder(start: string, paths: IParadisForkWorktreePaths): Genera
 			gitDir = pointer !== undefined ? paths.toHostPath(root, pointer) : undefined;
 		}
 		if (gitDir !== undefined) {
-			gitDir = /^(?<outer>.*[\\/](?:\.git|worktrees[\\/][^\\/]+))[\\/]modules[\\/]/.exec(gitDir)?.groups?.outer ?? gitDir;
-			const commonDir = (yield { kind: 'read', path: paths.join(gitDir, 'commondir') })?.trim();
-			return {
-				gitDir,
-				linked: commonDir !== undefined,
-				config: yield { kind: 'read', path: paths.join(commonDir === undefined ? gitDir : paths.toHostPath(gitDir, commonDir), 'config') },
-			};
+			return yield* readGitFolder(gitDir, paths);
 		}
 		if (paths.dirname(root) === root) {
 			return undefined;
@@ -190,10 +193,20 @@ function* readBranch(gitDir: string, paths: IParadisForkWorktreePaths): Generato
 	return '';
 }
 
+/** サブモジュールは、それ自体の印を先に見て、無ければそれを含む作業ツリーの印を見る。 */
 function* inspectWorktree(folder: IGitFolder | undefined, paths: IParadisForkWorktreePaths): Generator<IParadisForkWorktreeRead, IParadisForkWorktreeResult, string | undefined> {
-	if (folder === undefined) {
-		return OWN;
+	while (folder !== undefined) {
+		const result = yield* inspectGitFolder(folder, paths);
+		if (result.foreign) {
+			return result;
+		}
+		const outer = /^(?<outer>.*[\\/](?:\.git|(?:worktrees|modules)[\\/].+))[\\/]modules[\\/]/.exec(folder.gitDir)?.groups?.outer;
+		folder = outer === undefined ? undefined : yield* readGitFolder(outer, paths);
 	}
+	return OWN;
+}
+
+function* inspectGitFolder(folder: IGitFolder, paths: IParadisForkWorktreePaths): Generator<IParadisForkWorktreeRead, IParadisForkWorktreeResult, string | undefined> {
 	if ((yield { kind: 'read', path: paths.join(folder.gitDir, PARADIS_FORK_WORKTREE_MARKER_FILE) }) !== undefined) {
 		return FOREIGN;
 	}
