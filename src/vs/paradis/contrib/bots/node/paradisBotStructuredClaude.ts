@@ -120,7 +120,8 @@ export interface IParadisStructuredClaudeRequest {
 	readonly id: string;
 	readonly kind: 'approval' | 'question' | 'plan';
 	readonly toolName: string;
-	readonly input: Readonly<Record<string, unknown>>;
+	/** 道具の入力。エージェントが渡してこなければ undefined（引数の無い `{}` とは分ける）。 */
+	readonly input: Readonly<Record<string, unknown>> | undefined;
 	readonly toolUseId: string;
 	readonly title?: string;
 	/** 「この会話の間は許可」を出せるか（Claude が規則の案を出した）。 */

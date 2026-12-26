@@ -88,6 +88,8 @@ suite('ParadisAgentApprovalOperation', () => {
 			tags: shown('a\u{E0041}b'),
 			spaces: shown(`a${' '.repeat(60)}b c`),
 			blankLines: shown('a\n\n\n\n\n\nb'),
+			wideBlankLines: shown('a\n\u3000\n\u3000\n\u3000\n\u3000\nb'),
+			blankBraille: shown('a\u2800\u2800b'),
 			ordinary: [`日本語\u3000とタブ\tと\r\n改行 ${family}`, '\n\nx'].map(text => shown(text) === text),
 		}, {
 			bidi: 'a<U+202E*1>b',
@@ -96,6 +98,8 @@ suite('ParadisAgentApprovalOperation', () => {
 			tags: 'a<U+E0041*1>b',
 			spaces: 'a<spaces*60>b c',
 			blankLines: 'a\n<blankLines*5>\nb',
+			wideBlankLines: 'a\n<blankLines*4>\nb',
+			blankBraille: 'a<U+2800*2>b',
 			ordinary: [true, true],
 		});
 	});

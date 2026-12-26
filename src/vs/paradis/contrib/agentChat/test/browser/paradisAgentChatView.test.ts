@@ -37,6 +37,7 @@ import { CODEX_TWO_QUESTIONS_ARGUMENTS, codexQuestionCall } from '../common/para
 
 class TestHost implements IParadisAgentChatViewHost {
 	humanAsk: IParadisHumanAskService | undefined;
+	answersWithoutTerminal: boolean | undefined;
 	readonly answers: { group: string; answers: readonly ParadisAgentQuestionAnswer[] }[] = [];
 	readonly approvals: { id: string; choice: string }[] = [];
 	readonly sent: string[] = [];
@@ -105,7 +106,7 @@ suite('ParadisAgentChatView', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
 	/** `collapseSteps` は `paradis.agentChat.collapseSteps`（既定は真）。今までの出し方を見るテストだけ偽を渡す。 */
-	async function createView(views: IParadisAgentChatView[], humanAsk?: IParadisHumanAskService, collapseSteps = true): Promise<{ view: ParadisAgentChatView; host: TestHost; container: HTMLElement; disposables: DisposableStore; session: ParadisAgentChatSession; configuration: TestConfigurationService }> {
+	async function createView(views: IParadisAgentChatView[], humanAsk?: IParadisHumanAskService, collapseSteps = true, answersWithoutTerminal?: boolean): Promise<{ view: ParadisAgentChatView; host: TestHost; container: HTMLElement; disposables: DisposableStore; session: ParadisAgentChatSession; configuration: TestConfigurationService }> {
 		const disposables = store.add(new DisposableStore());
 		const container = mainWindow.document.createElement('div');
 		container.className = 'terminal-overflow-guard terminal-editor';
@@ -120,6 +121,7 @@ suite('ParadisAgentChatView', () => {
 		const session = disposables.add(new ParadisAgentChatSession('pane', sourceReturning(views), new NullLogService()));
 		const host = new TestHost(session);
 		host.humanAsk = humanAsk;
+		host.answersWithoutTerminal = answersWithoutTerminal;
 		disposables.add(host);
 		const view = disposables.add(instantiationService.createInstance(ParadisAgentChatView, container, host));
 		view.setTarget(1, 'pane');
@@ -689,6 +691,23 @@ suite('ParadisAgentChatView', () => {
 			{ details: [], notice: ['何を実行・変更するのかは、エージェントから届いていません。'], buttons: ['ターミナルで答える', '拒否'] },
 			{ details: ['ls'], notice: ['長すぎるため、途中までしか出していません。'], buttons: ['ターミナルで答える', '拒否'] },
 		]);
+	});
+
+	test('a chat without a terminal offers only a one-time permission when the operation did not arrive', async () => {
+		const choices = [{ id: 'yes', label: '今回だけ許可', tone: 'approve' as const }, { id: 'always', label: 'この会話の間は許可', tone: 'approve' as const }, { id: 'no', label: '拒否', tone: 'deny' as const }];
+		const buttons = async (approvalOperation: IParadisAgentChatView['approvalOperation']) => {
+			const { container } = await createView([approvalView({ choices }, approvalOperation)], undefined, true, true);
+			return [...container.querySelectorAll('.paradis-agent-chat-card.approval .monaco-button')].map(button => button.textContent);
+		};
+		assert.deepStrictEqual({
+			unknown: await buttons({ id: 'toolu_9', tool: 'mcp__github__create_issue' }),
+			reasonOnly: await buttons({ id: 'toolu_9', tool: 'apply_patch', input: { description: 'Fix the settings' } }),
+			noArguments: await buttons({ id: 'toolu_9', tool: 'mcp__github__list', input: {} }),
+		}, {
+			unknown: ['今回だけ許可', '拒否'],
+			reasonOnly: ['今回だけ許可', '拒否'],
+			noArguments: ['今回だけ許可', 'この会話の間は許可', '拒否'],
+		});
 	});
 
 	test('draws a timed-out Antigravity CLI approval card without its choices, pointing to the terminal', async () => {

@@ -2053,7 +2053,7 @@ export class ParadisAgentChatView extends Disposable {
 			append(card, $('.paradis-agent-chat-approval-label')).textContent = localize('paradisAgentChat.approvalNoArguments', "引数はありません");
 		}
 		// 中身を全部は出せない許可は、ここでは許可させない（拒否はできる）。端末の無い会話（Bot）で中身が届かないものは、
-		// ほかに答える場所が無いので、届いていないことを伝えたうえで選べるままにする
+		// ほかに答える場所が無いので、届いていないことを伝えたうえで今回だけの許可を残す（会話の間の許可は出さない）
 		const incomplete = clipped || (!content.known && this.host.answersWithoutTerminal !== true);
 		const description = content.description ?? (content.known ? undefined : interaction.detail);
 		if (description !== undefined && description.length > 0) {
@@ -2064,7 +2064,7 @@ export class ParadisAgentChatView extends Disposable {
 		const approvalState = this.approvalStates.get(interaction.id);
 		const footer = append(card, $('.paradis-agent-chat-card-footer'));
 		const offered = interaction.choices ?? [];
-		const choices = incomplete ? offered.filter(choice => choice.tone === 'deny') : offered;
+		const choices = incomplete ? offered.filter(choice => choice.tone === 'deny') : content.known ? offered : offered.filter(choice => choice.id !== 'always');
 		if (interaction.expired === true) {
 			// 答えを待つのが終わった（Antigravity CLI の許可の hook の上限を過ぎた）。ここからは答えられないので、ターミナルへ案内する
 			const back = paradisAgentChatButton(footer, 'primary', store);

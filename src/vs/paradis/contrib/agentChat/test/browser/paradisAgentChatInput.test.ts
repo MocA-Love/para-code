@@ -564,24 +564,34 @@ suite('ParadisAgentChatInput', () => {
 		});
 	});
 
-	test('a Claude Code approval that carries a description is matched to the prompt by its command', async () => {
-		const { input, terminal, setView } = setup({});
-		const screen = (command: string) => PERMISSION_SCREEN.replace(/npm test -- auth/g, command);
-		const approval = { kind: 'approval' as const, id: 'approval:e:0', detail: 'Bash: Run the tests', request: { schema: 'agent.approval.detail.v1' as const, kind: 'bash' as const, tool: 'Bash', command: 'npm test -- auth', description: 'Run the tests' }, choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }] };
-		setView({ interaction: approval });
-		terminal.screen = screen('git push');
-		const other = await input.answerApproval(1, 't', approval.id, 'yes');
-		const otherSent = terminal.sent.length;
-		terminal.screen = screen('npm test -- auth');
-		await input.answerApproval(1, 't', approval.id, 'yes');
-		const shortSent = terminal.sent.length > 0;
-		// 先頭が確認の見出しから離れる長いコマンドは、見えている末尾で照らす
-		terminal.sent.length = 0;
-		const long = Array.from({ length: 20 }, (_, index) => `echo step-${index}`);
-		setView({ interaction: { ...approval, id: 'approval:e:1', request: { ...approval.request, command: long.join('\n') } } });
-		terminal.screen = [' Bash command', '', ...long.map(line => `   ${line}`), '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
-		await input.answerApproval(1, 't', 'approval:e:1', 'yes');
-		assert.deepStrictEqual({ other: other !== undefined, otherSent, shortSent, longSent: terminal.sent.length > 0 }, { other: true, otherSent: 0, shortSent: true, longSent: true });
+	test('a Claude Code command approval types nothing when the prompt shows another command, and points to the terminal', async () => {
+		const { input, terminal, claims, setView } = setup({});
+		const RULE = '\u2500'.repeat(60);
+		const DASHES = '\u254c'.repeat(60);
+		const prompt = (command: string, description: string) => [RULE, ' Bash command', ` ${description}`, '', DASHES, ` ${command}`, DASHES, '', ' Do you want to proceed?', ' \u276f 1. Yes', '   2. No'].join('\n');
+		let id = 0;
+		const answer = async (command: string, description: string, screen: string) => {
+			const approval = { kind: 'approval' as const, id: `approval:e:${id++}`, detail: `Bash: ${description}`, request: { schema: 'agent.approval.detail.v1' as const, kind: 'bash' as const, tool: 'Bash', command, description }, choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }] };
+			setView({ interaction: approval, approvalOperation: { id: approval.id, tool: 'Bash', input: { command, description } } });
+			terminal.sent.length = 0;
+			terminal.screen = screen;
+			terminal.onKey = () => { terminal.screen = '\u23fa Running'; };
+			const error = await input.answerApproval(1, 't', approval.id, 'yes');
+			return { terminal: error?.includes('ターミナルで答えてください') ?? false, sent: [...terminal.sent] };
+		};
+		assert.deepStrictEqual({
+			sameHead: await answer('cd /work/repo && npm test', 'Run the tests', prompt('cd /work/repo && npm publish', 'Publish the package')),
+			continued: await answer('npm test', 'Run the tests', prompt('npm test && npm publish', 'Run the tests')),
+			sameDescription: await answer('npm test', 'Run the tests', prompt('npm publish', 'Run the tests')),
+			own: await answer('cd /work/repo && npm test', 'Run the tests', prompt('cd /work/repo && npm test', 'Run the tests')),
+			released: claims.filter(claim => claim.startsWith('release:')),
+		}, {
+			sameHead: { terminal: true, sent: [] },
+			continued: { terminal: true, sent: [] },
+			sameDescription: { terminal: true, sent: [] },
+			own: { terminal: false, sent: ['"1"'] },
+			released: ['release:approval:approval:e:0:false', 'release:approval:approval:e:1:false', 'release:approval:approval:e:2:false', 'release:approval:approval:e:3:true'],
+		});
 	});
 
 	test('the "yes" of a Claude Code plan approval picks the row that is not auto mode, and is not sent when no row allows it', async () => {

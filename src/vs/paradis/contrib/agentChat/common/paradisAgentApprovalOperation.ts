@@ -183,9 +183,9 @@ export type ParadisVisibleTextMark =
 	| { readonly kind: 'spaces'; readonly count: number }
 	| { readonly kind: 'blankLines'; readonly count: number };
 
-// 1: 空行の続き、2: 空白の続き、3: 見えない文字（制御・書式・未割り当て・幅の無い文字・ふつうの空白と全角空白以外の空白）。
+// 1: 空行の続き、2: 空白の続き、3: 見えない文字（制御・書式・未割り当て・幅の無い文字・点の無い点字・ふつうの空白と全角空白以外の空白）。
 // CRLF の CR と、絵文字の一部として使う U+FE0F・U+200D は印にしない。
-const HIDDEN_TEXT = /(?<blank>(?<=\n)(?:[ \t]*\r?\n){4,})|(?<spaces>[ \t\u3000]{40,})|(?<hidden>(?:(?![ \t\n\u3000]|\r\n|(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f|\p{Emoji_Modifier})\u200d(?=\p{Extended_Pictographic}))(?:\p{C}|\p{Z}|\p{Default_Ignorable_Code_Point}))+)/gu;
+const HIDDEN_TEXT = /(?<blank>(?<=\n)(?:[ \t\u3000]*\r?\n){4,})|(?<spaces>[ \t\u3000]{40,})|(?<hidden>(?:(?![ \t\n\u3000]|\r\n|(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f|\p{Emoji_Modifier})\u200d(?=\p{Extended_Pictographic}))(?:\p{C}|\p{Z}|\p{Default_Ignorable_Code_Point}|\u2800))+)/gu;
 
 /**
  * 文を、見えない文字・長い空白・続く空行を印に替えた一片の並びにする。消さずに印にするのは、見えているものと実際に
