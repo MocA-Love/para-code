@@ -512,9 +512,12 @@ import { ParadisWorktreeGitService } from '../../node/paradisWorktreeGitChannel.
 			git(repo, 'worktree', 'remove', '--force', wt('stopped'));
 			git(repo, '-c', 'core.hooksPath=/dev/null', 'switch', '-q', 'pr-7-main');
 			const inRepository = await hooksDuring(() => diffAfterTouch(service, repo));
+			git(repo, '-c', 'core.hooksPath=/dev/null', '-c', 'sequence.editor=sed -i.bak s/^pick/edit/', 'rebase', '-q', '-i', 'HEAD~1');
+			const rebasingInRepository = await hooksDuring(() => diffAfterTouch(service, repo));
+			git(repo, '-c', 'core.hooksPath=/dev/null', 'rebase', '--abort');
 			git(repo, '-c', 'core.hooksPath=/dev/null', 'switch', '-q', 'main');
 			const back = await hooksDuring(() => diffAfterTouch(service, repo));
-			assert.deepStrictEqual({ seen, detached, switched, rebasing, inRepository, back }, { seen: '7', detached: [], switched: [], rebasing: [], inRepository: [], back: ['ours post-index-change'] });
+			assert.deepStrictEqual({ seen, detached, switched, rebasing, inRepository, rebasingInRepository, back }, { seen: '7', detached: [], switched: [], rebasing: [], inRepository: [], rebasingInRepository: [], back: ['ours post-index-change'] });
 		});
 	});
 
