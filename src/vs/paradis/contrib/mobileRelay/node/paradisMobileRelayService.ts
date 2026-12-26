@@ -85,7 +85,7 @@ import { PARADIS_MOBILE_MIN_COMPATIBLE_MOBILE, ParadisMobileCapability, paradisE
 import { PARADIS_PUSH_PAYLOAD_LIMIT_BYTES, ParadisMissedNotifyQueue, paradisNotifyIncludeContent, paradisNotifyPcFocusQuiet, paradisNotifyPrefersDetail, paradisResolveNotifyDelivery } from '../common/paradisNotifyDelivery.js';
 import { PARADIS_NOTIFY_DETAIL_MAX_CHARS, paradisComposeNotifyVariants, paradisFitNotifyBytesForPush, paradisLegacyNotifySubtitle, paradisNotifyTabLabel } from '../common/paradisNotifyCompose.js';
 import { ParadisNotifyHookLedger, paradisResolveNotifyContent } from './paradisNotifyContentSource.js';
-import { PARADIS_CODEX_APPROVAL_NOTIFY_SLACK_MS, paradisHeldApprovalNotifyAction } from '../common/paradisCodexApprovalHold.js';
+import { PARADIS_CODEX_APPROVAL_NOTIFY_SLACK_MS, paradisHeldApprovalNotifyAction } from '../../agentBrowser/common/paradisCodexApprovalReview.js';
 import { PARADIS_CODEX_AUTO_CONTINUE_SETTING, ParadisCodexAutoContinuePhase } from '../common/paradisCodexOverloadContinue.js';
 import { decodeNotifyVisibility, encodeNotifyVisibilityAck } from '../common/paradisMobileVisibility.js';
 import { IParadisNotifyPromptOrigin, paradisDecodeNotifyDismissSync, paradisEncodeNotifyDismissLog, paradisNotifyDismissOpened, paradisNotifyInteractionId, paradisWithNotifyDismiss } from '../common/paradisNotifyDismissLedger.js';
@@ -2237,7 +2237,7 @@ export class ParadisMobileRelayService extends Disposable implements IParadisMob
 	 */
 	private dispatchNotify(bytes: Uint8Array, expectedOwner?: IParadisMobileWindowLease, afterApprovalHold = false): void {
 		// Codex の承認の通知は、カードと同じだけ待ってから出す。待つ間に自動の審査などで決着したら出さない
-		// （paradisCodexApprovalHold.ts）。質問の通知は待たない。
+		// （paradisCodexApprovalReviews.ts）。質問の通知は待たない。
 		// 自動の continue を待っている Codex のペインの、終わり・失敗の通知は出さない（送れずにやめたときに改めて出す）
 		const doneMeta = peekNotifyMeta(bytes);
 		if ((doneMeta.kind === 'agent-done' || doneMeta.kind === 'agent-error') && doneMeta.agentToken !== undefined && this.agentChat.isCodexAutoContinueWaiting(doneMeta.agentToken)) {

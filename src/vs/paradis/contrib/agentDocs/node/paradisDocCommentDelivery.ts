@@ -135,7 +135,7 @@ export class ParadisDocCommentDelivery extends Disposable {
 		private readonly _status: () => IParadisPaneAgentStatusSource | undefined,
 		private readonly _draftOf: ParadisDocDraftReader,
 		hookEvents: Event<IParadisAgentHookEvent>,
-		turnEnded: Event<{ readonly token: string; readonly at: number; readonly cause?: 'turn' | 'cli-exit' }>,
+		turnEnded: Event<{ readonly token: string; readonly at: number; readonly cause?: 'turn' | 'cli-exit' | 'paused' }>,
 		private readonly _now: () => number = Date.now,
 	) {
 		super();

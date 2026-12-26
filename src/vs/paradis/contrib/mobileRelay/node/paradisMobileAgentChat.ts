@@ -66,7 +66,7 @@ import { PARADIS_AGENT_QUESTION_NOTES_LIMIT, PARADIS_AGENT_QUESTION_RESPONSE_LIM
 import { IParadisAntigravityQuestionScreen, PARADIS_ANTIGRAVITY_ALLOW_KEY, PARADIS_ANTIGRAVITY_DENY_KEY, paradisAntigravityApprovalPiece, paradisAntigravityPermissionPromptShows, paradisAntigravityQuestionKeyPlan } from '../common/paradisAntigravityAnswerKeys.js';
 import { IParadisAgentApprovalOption, paradisApprovalScreenPiece, paradisApprovalSuggestionLabels, paradisParseApprovalOptionChoice } from '../common/paradisAgentApprovalOptions.js';
 import { IParadisAgentApprovalAgent, IParadisAgentApprovalRequest, PARADIS_AGENT_APPROVAL_DENY_MESSAGE_LIMIT, PARADIS_APPROVAL_INSTRUCTION_MARKER, ParadisAgentApprovalSuggestionScope, paradisApprovalDenyMessage, paradisSanitizeApprovalInstruction, paradisApprovalSuggestionScope, paradisBuildAgentApprovalRequest } from '../common/paradisAgentApprovalRequest.js';
-import { PARADIS_CODEX_APPROVAL_HOLD_MS } from '../common/paradisCodexApprovalHold.js';
+import { IParadisCodexApprovalReviewChange, IParadisCodexApprovalTicket, paradisCodexApprovalReviews } from '../../agentBrowser/node/paradisCodexApprovalReviews.js';
 import { PARADIS_CODEX_AUTO_CONTINUE_PHASES, PARADIS_CODEX_OVERLOAD_ERROR_CODES, PARADIS_CODEX_OVERLOAD_RETRY_DELAYS_MS, ParadisCodexAutoContinuePhase, ParadisCodexOverloadContinue } from '../common/paradisCodexOverloadContinue.js';
 import { paradisAgentSessionKey, type IParadisAntigravityPaneSession } from '../common/paradisMobileAgentResume.js';
 import { PARADIS_RESUME_SESSION_ID_PATTERN } from '../../sessionResume/common/paradisSessionResume.js';
@@ -2037,6 +2037,8 @@ interface IParadisApprovalEntry {
 	 * 待っている承認があることはペインの状態には数えるが、カード・会話・通知には出さない。
 	 */
 	readonly held?: true;
+	/** Codex の承認（自動の審査が決めることがある。{@link TranscriptTailer.dropReviewedApprovals} が外す）。 */
+	readonly review?: IParadisCodexApprovalTicket;
 }
 
 interface ITailerDelegate {
@@ -2087,13 +2089,16 @@ interface ITailerDelegate {
 	 * `startedAfter`: 同じ読み込みの中で、このターンの終わりより後に次のターンが始まっている（時系列で後ろの turnStart）。
 	 * そのときペインは作業中なので、終わりとしては扱わない。
 	 */
-	/** @param byUser 利用者が Esc で止めた中断（Codex の turn_aborted の reason が interrupted） */
-	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean, byUser?: boolean): void;
+	/**
+	 * @param byUser 利用者が Esc で止めた中断（Codex の turn_aborted の reason が interrupted）
+	 * @param endedAt 記録に書かれた終わりの時刻（分からなければ undefined）
+	 */
+	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean, byUser?: boolean, endedAt?: number): void;
 	/**
 	 * rolloutに永続化されたCodex活動を順序どおりtrackerへ収束させる。`catchingUp` は SSH の写しが過去の会話を
-	 * 追記で届けている間の読み（ターンの始まり・終わりの合図は出さない）。
+	 * 追記で届けている間の読み（ターンの始まり・終わりの合図は出さない）。`live` は追記の読み（先頭からの読みでない）。
 	 */
-	onCodexActivityTimeline(events: readonly ICodexTranscriptActivityEvent[], catchingUp?: boolean): void;
+	onCodexActivityTimeline(events: readonly ICodexTranscriptActivityEvent[], catchingUp?: boolean, live?: boolean): void;
 	/**
 	 * transcript にこの起動後の追記を観測した。
 	 * 「そのペインでエージェントが今も動いている」証拠として使う（内容は問わない）。
@@ -2508,10 +2513,6 @@ class TranscriptTailer {
 			clearTimeout(timer);
 		}
 		this.modRowTimers.clear();
-		for (const timer of this.approvalHoldTimers) {
-			clearTimeout(timer);
-		}
-		this.approvalHoldTimers.clear();
 		this.monitorWatch.dispose();
 		this.watcher?.close();
 		this.watcher = undefined;
@@ -3333,8 +3334,8 @@ class TranscriptTailer {
 	 * 返す）のは最後の1件で、それが解けたら次のものを出す。モバイルへ送る形は1件のまま変えない。
 	 */
 	private readonly approvalQueue: IParadisApprovalEntry[] = [];
-	/** 出すのを待っている承認（{@link IParadisApprovalEntry.held}）の時計。 */
-	private readonly approvalHoldTimers = new Set<ReturnType<typeof setTimeout>>();
+	/** 画面を見て外した Codex の承認（{@link dropReviewedApprovals}）。次の承認が来たら捨てる。 */
+	private releasedApprovals: IParadisApprovalEntry[] = [];
 	/** このターンで利用者が承認を拒否した（ターンの終わりで戻す。stoppedOnApproval）。 */
 	private approvalDeniedInTurn = false;
 	private approvalSeq = 0;
@@ -3413,11 +3414,11 @@ class TranscriptTailer {
 	 * 新しいアプリ向けには、ツールごとに分けた中身（`request`）と、許可を求めたサブエージェント、
 	 * 「以後は確認しない」の残り方を添える（agent.approval.detail.v1）。
 	 *
-	 * `holdMs` を渡すと、その間はカード・会話・通知に出さない（列には入れるのでペインの状態は許可待ちになる）。
+	 * `review`（Codex の承認の札）を渡すと、知らせてよくなる（{@link showHeldApprovals}）まではカード・会話・通知に出さない（列には入れるのでペインの状態は許可待ちになる）。
 	 * 待つ間にツールの完了・拒否・ターンの終わりで列から外れたら、最後まで出さない。
 	 */
 	injectApprovalRequest(toolName: string | undefined, toolInput: unknown, toolUseId?: string, desktopOnly = false, waitKey?: string, sameContentLimit = 1, suggestions?: readonly string[],
-		extra?: { readonly agent?: IParadisAgentApprovalAgent; readonly suggestionScope?: ParadisAgentApprovalSuggestionScope; readonly choices?: readonly IParadisAgentApprovalChoice[]; readonly holdMs?: number }): void {
+		extra?: { readonly agent?: IParadisAgentApprovalAgent; readonly suggestionScope?: ParadisAgentApprovalSuggestionScope; readonly choices?: readonly IParadisAgentApprovalChoice[]; readonly review?: IParadisCodexApprovalTicket }): void {
 		// 出口で 1 度伏せる（hook・構造化した会話の Bot・Codex の承認など、どの経路から来ても）
 		toolInput = paradisRedactToolInputSecrets(toolName, toolInput);
 		this.enqueue(async () => {
@@ -3437,9 +3438,14 @@ class TranscriptTailer {
 			if (this.approvalQueue.filter(entry => entry.key === key).length >= Math.max(1, sameContentLimit)) {
 				return;
 			}
+			const review = extra?.review;
+			if (review?.state === 'settled') {
+				return; // 出す前に決着した（自動の審査が決めた・ターンが終わった）
+			}
+			const held = review?.state === 'held' || review?.state === 'released';
 			const interactionId = toolUseId ?? `approval:${this.epoch}:${this.approvalSeq++}`;
 			const request = paradisBuildAgentApprovalRequest(toolName, toolInput, extra?.agent);
-			this.approvalQueue.push({
+			const entry: IParadisApprovalEntry = {
 				interaction: {
 					kind: 'approval', id: interactionId, title: '操作の許可', detail: truncateText(text, TOOL_TEXT_LIMIT),
 					choices: extra?.choices ?? PARADIS_DEFAULT_APPROVAL_CHOICES,
@@ -3451,38 +3457,73 @@ class TranscriptTailer {
 				desktopOnly,
 				...(waitKey !== undefined ? { waitKey } : {}),
 				...(extra?.agent?.id !== undefined ? { agentId: extra.agent.id } : {}),
-				...(extra?.holdMs !== undefined && extra.holdMs > 0 ? { held: true as const } : {}),
-			});
-			const showCard = () => {
-				const message: IParadisAgentChatMessage = {
-					role: 'assistant', kind: 'tool_use', tool: 'approval_request',
-					text: truncateText(text, TOOL_TEXT_LIMIT), ts: Date.now(), rev: this.rev++, toolUseId: interactionId,
-				};
-				this.messages.push(message);
-				this.trimRing();
-				this.delegate.onDelta([message]);
+				...(review !== undefined ? { review } : {}),
+				...(held ? { held: true as const } : {}),
 			};
-			if (extra?.holdMs === undefined || extra.holdMs <= 0) {
-				showCard();
-				this.delegate.onActivity();
+			if (review?.state === 'released') {
+				this.releasedApprovals.push(entry); // 入れる前に、審査の決着を画面で見て解いていた
 				return;
 			}
-			// 待つ間もペインは許可待ちに数える（hook の許可待ちと食い違わせない。外れたら作業中へ戻る）
+			this.approvalQueue.push(entry);
+			if (!held) {
+				this.showApprovalCard(interactionId, text);
+			}
+			// 待つ間もペインは許可待ちに数える（hook の許可待ちと食い違わせない。外へは台帳が作業中として出す）
 			this.delegate.onActivity();
-			const timer = setTimeout(() => {
-				this.approvalHoldTimers.delete(timer);
-				void this.enqueue(async () => {
-					const index = this.approvalQueue.findIndex(entry => entry.held !== undefined && entry.interaction.id === interactionId);
-					if (index < 0 || this.disposed) {
-						return; // 待つ間に決着した（許可・拒否・ターンの終わり）
-					}
-					const { held: _held, ...shown } = this.approvalQueue[index];
-					this.approvalQueue[index] = shown;
-					showCard();
-					this.delegate.onActivity();
-				});
-			}, extra.holdMs);
-			this.approvalHoldTimers.add(timer);
+		});
+	}
+
+	private showApprovalCard(interactionId: string, text: string): void {
+		const message: IParadisAgentChatMessage = {
+			role: 'assistant', kind: 'tool_use', tool: 'approval_request',
+			text: truncateText(text, TOOL_TEXT_LIMIT), ts: Date.now(), rev: this.rev++, toolUseId: interactionId,
+		};
+		this.messages.push(message);
+		this.trimRing();
+		this.delegate.onDelta([message]);
+	}
+
+	/**
+	 * 待たせていた Codex の承認を、カード・会話・通知に出す（人の対応が要ると分かった・待つ上限を過ぎた・決着を確かめないまま
+	 * 台帳が手放した）。台帳で決着した承認は出さずに外す。
+	 */
+	showHeldApprovals(): void {
+		this.enqueue(async () => {
+			const removed = this.removeApprovals(entry => entry.held !== undefined && entry.review?.state === 'settled');
+			const restored = this.releasedApprovals.splice(0).filter(entry => entry.review?.state !== 'settled');
+			let shown = removed || restored.length > 0;
+			this.approvalQueue.push(...restored);
+			for (let index = 0; index < this.approvalQueue.length; index++) {
+				const { held, ...entry } = this.approvalQueue[index];
+				if (held !== undefined) {
+					this.approvalQueue[index] = entry;
+					this.showApprovalCard(entry.interaction.id, entry.interaction.detail ?? '');
+					shown = true;
+				}
+			}
+			if (shown) {
+				this.delegate.onActivity();
+			}
+		});
+	}
+
+	/** 自動の審査が決着した（画面で見た）Codex の承認を外す。見誤りで確認が出たら {@link showHeldApprovals} が戻す。 */
+	dropReviewedApprovals(): Promise<void> {
+		return this.enqueue(async () => {
+			const settled = (entry: IParadisApprovalEntry) => entry.review !== undefined && entry.answered !== true;
+			this.releasedApprovals = [...this.releasedApprovals, ...this.approvalQueue.filter(settled)].filter(entry => entry.review?.state !== 'settled');
+			if (this.removeApprovals(settled)) {
+				this.notifyInteractionChanged();
+			}
+		});
+	}
+
+	/** 台帳で決着した Codex の承認を外す（hook の来ないターンの終わり）。 */
+	dropSettledApprovals(): void {
+		this.enqueue(async () => {
+			if (this.removeApprovals(entry => entry.review?.state === 'settled' && entry.answered !== true)) {
+				this.notifyInteractionChanged();
+			}
 		});
 	}
 
@@ -4077,7 +4118,7 @@ class TranscriptTailer {
 		if (infoChanged) {
 			this.delegate.onInfo();
 		}
-		if (signals.codexActivityTimeline.length > 0) { this.delegate.onCodexActivityTimeline(signals.codexActivityTimeline, this.readingCatchUp); }
+		if (signals.codexActivityTimeline.length > 0) { this.delegate.onCodexActivityTimeline(signals.codexActivityTimeline, this.readingCatchUp, live); }
 		// 初回読み込み・読み直し（live でない）では知らせない。その後の snapshot が一覧を運ぶ。
 		this.monitorWatch.apply(signals.monitorSignals, live, signals.shellSignals);
 		if ((signals.workflowSignals.length > 0 || signals.shellSignals.length > 0) && this.workflows.apply(signals.workflowSignals, signals.shellSignals)) {
@@ -4100,7 +4141,7 @@ class TranscriptTailer {
 				}
 			}
 			const startedAfter = lastEnd >= 0 && timeline.slice(lastEnd + 1).some(event => event.type === 'turnStart');
-			this.delegate.onTurnEnded(signals.turnEnded, signals.turnErrorCode, startedAfter, signals.turnInterruptedByUser === true);
+			this.delegate.onTurnEnded(signals.turnEnded, signals.turnErrorCode, startedAfter, signals.turnInterruptedByUser === true, timeline[lastEnd]?.at);
 		}
 		if (signals.turnEnded !== undefined) {
 			this.approvalDeniedInTurn = false;
@@ -4350,10 +4391,8 @@ export class ParadisMobileAgentChat extends Disposable {
 	private codexAutoContinueStopped: ((token: string, terminalId: number, owner: IParadisMobilePaneOwner) => void) | undefined;
 	/** 自動の continue を送るまで待つ時間（テストは短くする）。 */
 	private codexOverloadRetryDelaysMs: readonly number[] = PARADIS_CODEX_OVERLOAD_RETRY_DELAYS_MS;
-	/** Codex の承認のカードを出すまで待つ時間（テストは短くする）。 */
-	private codexApprovalHoldMs = PARADIS_CODEX_APPROVAL_HOLD_MS;
-	/** Codex の承認のカードを待たせ始めた時刻（ペイン → 時刻。通知も同じだけ待たせる）。 */
-	private readonly codexApprovalHolds = new Map<string, number>();
+	/** 知らせるのを待っている間の、Codex の許可待ちの様子（ペイン → 知らせてよくなったら出す hook）。 */
+	private readonly liveHeldPermissions = new Map<string, IParadisAgentHookEvent>();
 	/** Codex のモデルが混み合って止まったターンを、少し待って自動で続ける（paradisCodexOverloadContinue.ts）。 */
 	private readonly overloadContinue = new ParadisCodexOverloadContinue({
 		isEnabled: () => this.codexAutoContinueEnabled(),
@@ -4485,6 +4524,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			this.desktopClaimTimers.clear();
 		}));
 		this._register(onParadisAgentHookEvent(event => this.onHookEvent(event)));
+		this._register(paradisCodexApprovalReviews.onDidChange(({ token, kind }) => this.onCodexApprovalReviewChange(token, kind)));
 		this._register(this.overloadContinue);
 		this._register(toDisposable(() => {
 			for (const key of [...this.stashedDrafts.keys()]) {
@@ -4715,17 +4755,11 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/**
-	 * Codex の承認の通知を待たせる長さ（ms。待たせないなら undefined）。PermissionRequest の hook でカードを待たせ
-	 * 始めてから {@link codexApprovalHoldMs} の間だけ返す。
+	 * Codex の承認の通知を待たせる長さ（ms。待たせないなら undefined）。カードと同じ台帳（paradisCodexApprovalReviews.ts）
+	 * に従う。
 	 */
 	codexApprovalNotifyHold(token: string): { readonly since: number; readonly waitMs: number } | undefined {
-		const since = this.codexApprovalHolds.get(token);
-		const waitMs = since !== undefined ? since + this.codexApprovalHoldMs - Date.now() : 0;
-		if (since === undefined || waitMs <= 0) {
-			this.codexApprovalHolds.delete(token);
-			return undefined;
-		}
-		return { since, waitMs };
+		return paradisCodexApprovalReviews.holdOf(token);
 	}
 
 	/** 出すのを待たせている Codex の承認が、このペインの列にあるか。 */
@@ -5358,7 +5392,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * @param reason `exited` はシェルが CLI の終了を知らせた（Ctrl+C・異常終了も含む）。答える相手が居ないので、
 	 * 許可待ち・質問中も解き、承認・質問のカードと claim も外す。`suspended`（Ctrl+Z で止めただけ。`fg` で戻る）と
 	 * `pane-gone`（リロード等でペインの一覧から一時的に消えただけ）は、まだ答えを待っている CLI かもしれないので
-	 * ターン終了だけを知らせ、許可待ち・質問中とカードは残す
+	 * 止まったこと（`paused`）だけを知らせ、許可待ち・質問中とカードは残す
 	 */
 	onCliCommandFinished(token: string, reason: 'exited' | 'suspended' | 'pane-gone' = 'exited'): void {
 		this.cancelCliDiscovery(token);
@@ -5384,7 +5418,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.scheduleDesktopChatCheck();
 			}
 		} else {
-			fireParadisAgentTurnEnded(token);
+			fireParadisAgentTurnEnded(token, 'paused');
 		}
 		this.stopCliReconciliation(token);
 	}
@@ -7745,9 +7779,12 @@ export class ParadisMobileAgentChat extends Disposable {
 	}
 
 	/** hookを履歴とは独立したライブ状態へ反映する。 */
-	private updateLiveFromHook(event: IParadisAgentHookEvent): void {
+	private updateLiveFromHook(event: IParadisAgentHookEvent, approvalShown = false): void {
 		if (paradisIsLateHookAfterTurnEnd(event.event, event.at, this.lastTurnEndedAt.get(event.token))) {
 			return;
+		}
+		if (event.event !== 'PermissionRequest') {
+			this.liveHeldPermissions.delete(event.token); // 後の hook で様子が進んだ
 		}
 		switch (event.event) {
 			case 'UserPromptSubmit':
@@ -7789,6 +7826,16 @@ export class ParadisMobileAgentChat extends Disposable {
 				return;
 			}
 			case 'PermissionRequest': {
+				// Codex の自動の審査が決めるかもしれない間は、作業中の様子のままにする（知らせてよくなったら出す）
+				const review = approvalShown ? undefined : paradisCodexApprovalReviews.ticketOf(event)?.state;
+				if (review === 'settled') {
+					return;
+				}
+				if (review === 'held' || review === 'released') {
+					this.liveHeldPermissions.set(event.token, event);
+					return;
+				}
+				this.liveHeldPermissions.delete(event.token);
 				// 許可が決着したときに戻せるよう、許可を待つ前の様子を覚える（決着を知らせる hook が来ない
 				// 拒否があるため。settleLiveAfterApprovals）。
 				const before = this.liveStates.get(event.token);
@@ -10421,6 +10468,19 @@ export class ParadisMobileAgentChat extends Disposable {
 		this.scheduleDesktopChatCheck();
 	}
 
+	/** 待たせていた Codex の承認を知らせてよくなった・自動の審査が決着した（paradisCodexApprovalReviews.ts）。 */
+	private onCodexApprovalReviewChange(token: string, kind: IParadisCodexApprovalReviewChange['kind']): void {
+		const heldPermission = this.liveHeldPermissions.get(token);
+		if (kind === 'shown' || kind === 'lost') {
+			this.tailers.get(token)?.showHeldApprovals();
+			if (heldPermission !== undefined) {
+				this.updateLiveFromHook(heldPermission, true);
+			}
+		} else if (kind === 'released') {
+			void this.tailers.get(token)?.dropReviewedApprovals().then(() => this.settleLiveAfterApprovals(token, false));
+		}
+	}
+
 	private onHookEvent(event: IParadisAgentHookEvent): void {
 		// Antigravity CLI の質問のツール（ask_question）は、Claude Code の AskUserQuestion の名前と入力の形に直してから
 		// 同じ経路に載せる（質問のカード・回答待ちの印・通知は AskUserQuestion の形だけを読む）
@@ -10440,16 +10500,6 @@ export class ParadisMobileAgentChat extends Disposable {
 		const deferDesktopState = event.agentKind === 'antigravity' && event.transcriptPath !== undefined && agentKindForPath(event.transcriptPath) === 'antigravity';
 		if (!deferDesktopState) {
 			this.recordDesktopInteraction(event);
-		}
-		// Codex の承認は、カードと通知を少し待たせる（自動の審査が先に決めることが多い）。通知は renderer の状態の変化から
-		// すぐ届くので、hook の処理を待たずにここで待たせ始める（paradisCodexApprovalHold.ts）
-		if (event.event === 'PermissionRequest' && event.toolName !== 'AskUserQuestion' && this.codexApprovalHoldMs > 0
-			&& (event.agentKind ?? this.paneSessions.get(event.token)?.agent ?? (event.transcriptPath !== undefined && event.transcriptPath.length > 0 ? agentKindForPath(event.transcriptPath) : undefined)) === 'codex') {
-			this.codexApprovalHolds.delete(event.token);
-			this.codexApprovalHolds.set(event.token, Date.now());
-			if (this.codexApprovalHolds.size > 500) {
-				this.codexApprovalHolds.delete(this.codexApprovalHolds.keys().next().value!);
-			}
 		}
 		// デスクトップのチャット表示が「エージェントはもう終わった」と判断するための印（終わったペインへ
 		// 文を送ると、シェルでコマンドとして実行されるため）。SessionEnd の後に別の hook が来たら消す。
@@ -11637,14 +11687,15 @@ export class ParadisMobileAgentChat extends Disposable {
 			&& (event.toolName !== undefined || event.toolInput !== undefined)
 			&& (this.eagerTailing || this.humanAskTailing || this.subscribers.has(event.token) || this.isDesktopChatWatched(event.token))) {
 			const mobileWants = this.eagerTailing || this.subscribers.has(event.token);
+			const review = paradisCodexApprovalReviews.ticketOf(event);
 			// Antigravity CLI の引数（`CommandLine` など）は、カードが読む名前に写す
 			const card = info.agent === 'antigravity' ? paradisAntigravityApprovalCardInput(event.toolName, event.toolInput) : { toolName: event.toolName, toolInput: event.toolInput };
 			this.ensureTailer(event.token, this.paneSessions.get(event.token) ?? info).injectApprovalRequest(card.toolName, card.toolInput, approvalTarget.toolUseId, !mobileWants, approvalTarget.waitKey, approvalTarget.sameContentLimit,
 				paradisApprovalSuggestionLabels(event.payload?.permission_suggestions), {
 				agent: this.approvalAgent(event.token, str(event.payload?.agent_id), str(event.payload?.agent_type)),
 				suggestionScope: paradisApprovalSuggestionScope(event.payload?.permission_suggestions),
-				// Codex は自動の審査より先にこの hook を呼ぶ。審査が決めるまでカードと通知を待つ（paradisCodexApprovalHold.ts）
-				...(info.agent === 'codex' ? { holdMs: this.codexApprovalHoldMs } : {}),
+				// Codex は自動の審査より先にこの hook を呼ぶ。審査が決めるまでカードと通知を待つ（paradisCodexApprovalReviews.ts）
+				...(review !== undefined ? { review } : {}),
 			});
 		}
 		const forceApprovalClear = event.event === 'PermissionDenied';
@@ -11877,7 +11928,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			onOpenCodeStreaming: text => this.updateOpenCodeStreaming(token, text),
 			isOpenCodeTurnActive: () => this.activeTurnTokens.has(token),
 			onAdvisors: messages => this.applyAdvisorMessages(token, messages),
-			onCodexActivityTimeline: (events, catchingUp) => {
+			onCodexActivityTimeline: (events, catchingUp, live) => {
 				const tracker = this.activityTracker(token);
 				let changed = false;
 				for (const event of events) {
@@ -11904,14 +11955,19 @@ export class ParadisMobileAgentChat extends Disposable {
 							continue;
 						}
 						this.activeTurnTokens.delete(token);
+						// 先頭からの読みで見つけた終わりでは、待っている承認を終えない（接続先の時計がずれると、前のターンの
+						// 終わりが要求より後に見える）
+						const endedAt = live === true ? event.at : Number.NEGATIVE_INFINITY;
 						// 承認が残ったままの中断（承認の拒否）は完了ではない（直後の onTurnEnded がペインを idle へ移す）。
 						// ここで完了の合図を出すと、答えた時点で作業中へ戻っていたペインが確認待ち（review）へ移り、
 						// 完了の通知が鳴る。利用者が Esc で止めた中断も完了ではないので、待機へ戻す（Interrupt の hook より
 						// rollout が先に読まれたときに、確認待ちと完了の通知を出さない）
 						if (event.reason === 'interrupted' && event.byUser === true && !tailer.stoppedOnApproval()) {
-							fireParadisAgentAwaitingUser(token);
+							fireParadisAgentAwaitingUser(token, endedAt);
 						} else if (!(event.reason === 'interrupted' && tailer.stoppedOnApproval())) {
-							fireParadisAgentTurnEnded(token);
+							fireParadisAgentTurnEnded(token, 'turn', endedAt);
+							// 出さずに待たせていた承認のカードも、台帳で決着したなら外す
+							tailer.dropSettledApprovals();
 						}
 						changed = tracker.endTurn(event.at, event.reason) || changed;
 					}
@@ -11922,7 +11978,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			},
 			// ターン終了（Codex の task_complete / error / turn_aborted）: 考え中表示を解除し、
 			// ペイン実行状態（working）側の解除は hook バス経由で ParadisAgentBrowserService に任せる。
-			onTurnEnded: (reason, errorCode, startedAfter, byUser) => {
+			onTurnEnded: (reason, errorCode, startedAfter, byUser, endedAt) => {
 				// 同じ読み込みの中で次のターンがもう始まっている。ペインは作業中なので、終わりとして状態を動かさない
 				// （ターンの始まり・終わりの合図は時系列の順に onCodexActivityTimeline が出し済み）。自動の continue も送らない
 				if (startedAfter === true) {
@@ -11954,11 +12010,11 @@ export class ParadisMobileAgentChat extends Disposable {
 				// 利用者が Esc で止めた中断も、完了ではないので同じく待機へ移す
 				if (reason === 'interrupted' && tailer.stoppedOnApproval()) {
 					tailer.clearApprovalRequest(undefined, true, true);
-					fireParadisAgentAwaitingUser(token);
+					fireParadisAgentAwaitingUser(token, endedAt);
 				} else if (reason === 'interrupted' && byUser === true) {
-					fireParadisAgentAwaitingUser(token);
+					fireParadisAgentAwaitingUser(token, endedAt);
 				} else {
-					fireParadisAgentTurnEnded(token);
+					fireParadisAgentTurnEnded(token, 'turn', endedAt);
 				}
 				this.scheduleDesktopChatCheck();
 			},
@@ -12006,7 +12062,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		}
 		// 会話・ペインが終わった。自動の continue は送らない
 		this.overloadContinue.forget(token);
-		this.codexApprovalHolds.delete(token);
+		this.liveHeldPermissions.delete(token);
 		const tailer = this.tailers.get(token);
 		if (tailer !== undefined) {
 			this.scheduleDesktopInsightCheck();

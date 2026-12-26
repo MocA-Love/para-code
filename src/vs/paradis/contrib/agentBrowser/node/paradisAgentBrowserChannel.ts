@@ -171,6 +171,14 @@ export class ParadisAgentBrowserChannel implements IServerChannel<string> {
 				}
 				return this.service.settlePanePermissionOffScreen(this.rendererConnection, requireToken(args[0]), args[1]) as Promise<T>;
 			}
+			// Codex の承認の審査の行方を画面で見た（人への確認が出た・審査が終わって作業を続けている）
+			case 'noteCodexApprovalScreen': {
+				const args = requireArgs(arg, 3);
+				if (typeof args[1] !== 'number' || !Number.isSafeInteger(args[1]) || (args[2] !== 'prompt' && args[2] !== 'settled')) {
+					throw protocolError();
+				}
+				return this.service.noteCodexApprovalScreen(this.rendererConnection, requireToken(args[0]), args[1], args[2]) as Promise<T>;
+			}
 			// Claude Code のサンドボックスの許可の確認が画面から消えた（断ったときは hook が来ない）
 			case 'settleSandboxAskOffScreen': {
 				const args = requireArgs(arg, 2);

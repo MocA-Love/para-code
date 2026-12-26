@@ -20,7 +20,7 @@ import { paradisAgentStartupScreenState } from '../../agentIde/common/paradisAge
 import { paradisScreenHoldsMessage, paradisVisibleTerminalText } from '../../agentChat/browser/paradisAgentTuiInput.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { paradisInteractiveAgentCommand } from '../common/paradisAgentCliCommand.js';
-import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
+import { IParadisAgentStatusStore, IParadisTerminalScopeService, IParadisWorkspaceSwitchService, paradisAgentInputStatus } from '../../workspaceSwitch/common/paradisWorkspaceSwitch.js';
 import { ParadisAgentPromptQuotingError, paradisMobileFormAgents } from '../../workspaceSwitch/common/paradisWorktreeCreate.js';
 import { IParadisLaunchedAgentTerminal, paradisConfiguredAgents, paradisLaunchAgentInWorkspace } from '../../workspaceSwitch/electron-browser/paradisWorktreeHeadlessCreate.js';
 import { IParadisTerminalIdentityService } from '../browser/paradisTerminalIdentityService.js';
@@ -189,7 +189,7 @@ function verdictOf(services: IParadisAgentPromptServices, instance: ITerminalIns
 	}
 	return paradisReviewNotesTargetVerdict({
 		isAgent: isInSpaceAgent(services, instance, ws),
-		status: services.agentStatusStore.getInstanceStatus(instance.instanceId),
+		status: paradisAgentInputStatus(services.agentStatusStore, instance.instanceId),
 		parked: instance.xterm === undefined,
 		canPasteMultiline: paradisCanPasteMultiline(instance),
 		screenShowsPrompt: paradisPromptDeliveryScreenShowsPrompt(paradisVisibleTerminalText(instance), instance.capabilities.get(TerminalCapability.CommandDetection)?.executingCommand),

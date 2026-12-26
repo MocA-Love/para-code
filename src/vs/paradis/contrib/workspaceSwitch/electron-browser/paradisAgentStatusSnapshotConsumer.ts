@@ -86,6 +86,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 				this._options.statusStore.setScopeIssueUrls(new Map());
 				this._options.statusStore.setScopeWaitTokens?.(new Map());
 				this._options.statusStore.setFailedStates?.(new Set(), new Map());
+				this._options.statusStore.setApprovalReviews?.(new Set());
 			};
 			if (this._options.statusStore.batchUpdates !== undefined) {
 				this._options.statusStore.batchUpdates(clear);
@@ -132,6 +133,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 		const scopeWaitTokens = new Map<string, string[]>();
 		const scopeFailedCounts = new Map<string, number>();
 		const failedInstances = new Set<number>();
+		const approvalReviews = new Set<number>();
 		const instanceStatuses = new Map<number, ParadisAgentStatus>();
 		/** この回に review を既読にして状態から外したインスタンス（取得失敗で消えたのと見分けるため）。 */
 		const acknowledgedInstances = new Set<number>();
@@ -178,6 +180,9 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			const resolvedViaInstance = instanceId !== undefined;
 			if (instanceId !== undefined) {
 				instanceStatuses.set(instanceId, paneStatus.status);
+				if (paneStatus.reviewing === true) {
+					approvalReviews.add(instanceId);
+				}
 			}
 			let stateKey: string | undefined;
 			let allowRememberedScope = instanceId === undefined;
@@ -253,6 +258,7 @@ export class ParadisAgentStatusSnapshotConsumer extends Disposable {
 			this._options.statusStore.setScopeIssueUrls(scopeIssueUrls);
 			this._options.statusStore.setScopeWaitTokens?.(scopeWaitTokens);
 			this._options.statusStore.setFailedStates?.(failedInstances, scopeFailedCounts);
+			this._options.statusStore.setApprovalReviews?.(approvalReviews);
 		};
 		if (this._options.statusStore.batchUpdates !== undefined) {
 			this._options.statusStore.batchUpdates(apply);

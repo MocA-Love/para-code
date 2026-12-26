@@ -13,6 +13,7 @@ import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { clearParadisAgentPaneActivity, fireParadisAgentHookEvent, getParadisAgentPaneActivity, onParadisAgentAwaitingUser, onParadisAgentTurnEnded, registerParadisAgentPaneActivityGuard } from '../../../agentBrowser/node/paradisAgentHookBus.js';
+import { paradisCodexApprovalReviews } from '../../../agentBrowser/node/paradisCodexApprovalReviews.js';
 import { createParadisTestAgentChat } from '../../../mobileRelay/test/node/paradisMobileAgentChatTestChat.js';
 import { IParadisAgentChatView } from '../../common/paradisAgentChat.js';
 import { paradisBuildCodexAsyncReply, paradisCodexAsyncQuestionItemId } from '../../../mobileRelay/common/paradisCodexAsyncQuestions.js';
@@ -435,7 +436,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 				exited: { pendingApproval: getParadisAgentPaneActivity('pane-cli-exit').pendingApproval, card: (await chat.getDesktopChat('pane-cli-exit', undefined))?.interaction },
 				suspendedCard: (await chat.getDesktopChat('pane-cli-suspended', undefined))?.interaction?.kind,
 			}, {
-				causes: ['pane-cli-exit:cli-exit', 'pane-cli-suspended:turn'],
+				causes: ['pane-cli-exit:cli-exit', 'pane-cli-suspended:paused'],
 				exited: { pendingApproval: false, card: null },
 				suspendedCard: 'approval',
 			});
@@ -666,9 +667,10 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			await writeFile(rolloutPath, line({ timestamp: '2026-09-27T10:00:00.000Z', type: 'session_meta', payload: { id: 'thread-deny', cwd: '/repo', originator: 'codex_cli_rs' } })
 				+ line({ timestamp: '2026-09-27T10:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'テストして' }] } }));
 			const chat = createParadisTestAgentChat(() => { }, () => { }, () => { }, new NullLogService());
-			const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }>; codexApprovalHoldMs: number };
+			const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
 			// ここはカードからの拒否を見る。Codex の承認のカードを待つ時間（自動の審査のため）は 0 にする
-			access.codexApprovalHoldMs = 0;
+			const holdMs = paradisCodexApprovalReviews.holdMs;
+			paradisCodexApprovalReviews.holdMs = 0;
 			const settled = async () => {
 				await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
 				await access.tailers.get(token)?.enqueue(async () => { });
@@ -716,6 +718,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			} finally {
 				signals.dispose();
 				chat.dispose();
+				paradisCodexApprovalReviews.holdMs = holdMs;
 			}
 		}));
 	}

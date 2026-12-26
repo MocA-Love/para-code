@@ -28,6 +28,7 @@ import { ITerminalContribution, IXtermTerminal } from '../../../../workbench/con
 import { ITerminalContributionContext, registerTerminalContribution } from '../../../../workbench/contrib/terminal/browser/terminalExtensions.js';
 import { ParadisSpanAttributes } from '../../sentry/common/paradisSentryDiagnostics.js';
 import { paradisForgetLatestProgramStatus, paradisNoteLatestProgramStatus } from '../browser/paradisLatestProgramStatus.js';
+import { IParadisAgentStatusSnapshotService } from './paradisAgentStatusSnapshotService.js';
 import { IParadisPaneTokenService } from '../browser/paradisPaneTokenService.js';
 import { PARADIS_AGENT_BROWSER_CHANNEL } from '../common/paradisAgentBrowser.js';
 import { IParadisProgramStatus, PARADIS_PROGRAM_STATUS_OSC, PARADIS_PROGRAM_STATUS_REPLY, ParadisProgramStatusEffect, ParadisProgramStatusTracker, paradisParseProgramStatus, paradisProgramStatusDropReason, paradisProgramStatusForeground, paradisProgramStatusProcessKind, paradisTrustedCommandLine } from '../common/paradisProgramStatus.js';
@@ -59,6 +60,7 @@ class ParadisProgramStatusContribution extends Disposable implements ITerminalCo
 		context: ITerminalContributionContext,
 		@ISharedProcessService private readonly sharedProcessService: ISharedProcessService,
 		@IParadisPaneTokenService private readonly paneTokenService: IParadisPaneTokenService,
+		@IParadisAgentStatusSnapshotService private readonly snapshotService: IParadisAgentStatusSnapshotService,
 		@ILogService private readonly logService: ILogService,
 	) {
 		super();
@@ -246,6 +248,9 @@ class ParadisProgramStatusContribution extends Disposable implements ITerminalCo
 			.then(applied => {
 				if (counted && applied) {
 					this.runStats.noteApplied();
+				}
+				if (applied && status.app === 'codex' && status.state === 'blocked') {
+					this.snapshotService.requestRefresh(); // 人への確認が出た。次の取り直しを待たずに知らせる
 				}
 			}, error => {
 				this.runStats.noteIpcFailure();
