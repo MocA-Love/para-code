@@ -18,6 +18,8 @@ import { IParadisAgentApprovalOption, paradisApprovalOptionLabelsMatch, paradisA
 import { paradisSendAgentMessageToTui } from '../../mobileRelay/common/paradisAgentMessageSender.js';
 import { paradisBuildPresetInsertText } from '../../terminalPresets/common/paradisTerminalPresets.js';
 import { IParadisAgentChatSource, IParadisAgentInteraction, paradisAgentQuestionHasPreview, paradisIsCodexDaemonApprovalInteraction } from '../common/paradisAgentChat.js';
+import { IParadisAgentApprovalOperation, paradisApprovalContent } from '../common/paradisAgentApprovalOperation.js';
+import { paradisClaudeCommandPromptShows } from '../common/paradisClaudeCommandPrompt.js';
 import { paradisQuestionReadyMarker } from '../common/paradisAgentQuestionMarker.js';
 import { paradisPendingCodexQuestion } from '../common/paradisAgentChatTimeline.js';
 import type { ParadisAgentStatus } from '../../agentBrowser/common/paradisAgentBrowser.js';
@@ -440,7 +442,12 @@ export class ParadisAgentChatInput {
 		const interaction = state?.interaction;
 		// 許可の確認の画面が出ていて、しかもそれがこのカードの承認だと確かめてから打鍵する（出ていなければ
 		// `1`+Enter が入力欄へ流れ、エージェントへの発言として送られる。別の承認なら、見ていないものを確定する）。
-		const piece = paradisApprovalScreenPiece(interaction?.kind === 'approval' ? interaction.detail : undefined, agent);
+		const detailPiece = paradisApprovalScreenPiece(interaction?.kind === 'approval' ? interaction.detail : undefined, agent);
+		// Claude Code のコマンドは、先頭が同じ別のコマンド・説明が同じ別のコマンドと取り違えないよう、全文と説明で照らす
+		const claudeCommand = agent === 'claude' && interaction?.kind === 'approval' ? claudeApprovalCommand(interaction, state?.approvalOperation) : undefined;
+		const ownPrompt = (screen: string) => claudeCommand !== undefined
+			? paradisClaudeCommandPromptShows(screen, claudeCommand.command, claudeCommand.description)
+			: detailPiece === undefined || paradisPromptRegionShows(screen, detailPiece);
 		// 番号の選択肢で答えるときは、その番号が選んだときと同じ文言で画面に出ていることも確かめる
 		const optionShown = (screen: string) => optionNumber === undefined || expectOptionLabel === undefined
 			|| paradisApprovalOptionAt(screen, optionNumber, expectOptionLabel);
@@ -448,7 +455,7 @@ export class ParadisAgentChatInput {
 		// 許可にあたる `Yes` の行を読めるまで待ち、読めなければ打たない
 		const claudeAllow = agent === 'claude' && choiceId === 'yes';
 		const allowShown = (screen: string) => !claudeAllow || paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? '') !== undefined;
-		const ready = (screen: string) => paradisScreenShowsPermissionPrompt(screen) && (piece === undefined || paradisPromptRegionShows(screen, piece)) && optionShown(screen) && allowShown(screen);
+		const ready = (screen: string) => paradisScreenShowsPermissionPrompt(screen) && ownPrompt(screen) && optionShown(screen) && allowShown(screen);
 		// 各キーの前にも確かめる。`1` で確定して確認が消えたら、残りの Enter は送らずに終える（次に出た画面を
 		// 確定したり、入力欄の書きかけを送信したりしないように）。
 		// Claude は `1` だけで確定する（Enter は送らない。後から届いた Enter が次の許可を確定するため）。
@@ -710,6 +717,20 @@ export class ParadisAgentChatInput {
 /** 入力欄の書きかけのために、Claude Code が質問・許可の確認を止めているときの断り。 */
 function paradisDraftHoldMessage(): string {
 	return localize('paradisAgentChat.errorDraftHold', "ターミナルの入力欄に書きかけの文があります。質問・許可の確認はその文を送るか消すまで答えられません。ターミナルで送るか消してから答えてください");
+}
+
+/**
+ * Claude Code のコマンドの許可の、カードに出したコマンドと説明（端末に出ている確認がそのコマンドのものかを照らす）。
+ * カードと同じ全文（`approvalOperation`）を使い、無ければ上限で切られていない `request` を使う。コマンドの許可でなければ undefined。
+ */
+function claudeApprovalCommand(interaction: Extract<IParadisAgentInteraction, { kind: 'approval' }>, operation: IParadisAgentApprovalOperation | undefined): { readonly command: string; readonly description?: string } | undefined {
+	const content = operation?.id === interaction.id && operation.clipped !== true ? paradisApprovalContent(operation) : undefined;
+	const command = content?.sections.find(section => section.kind === 'command')?.text;
+	if (command !== undefined) {
+		return { command, ...(content?.description !== undefined ? { description: content.description } : {}) };
+	}
+	const request = interaction.request;
+	return request?.command !== undefined ? { command: request.command, ...(request.description !== undefined ? { description: request.description } : {}) } : undefined;
 }
 
 /** 質問文の先頭の一片（空白を除いた10文字）。画面に見えているかの確認に使う。短すぎれば undefined。 */

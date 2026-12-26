@@ -266,7 +266,7 @@ suite('ParadisMobileAgentChat with Codex', () => {
 		await harness.hook('PostToolUse', call('touch c', 'call_c'));
 		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, since);
 		await sleep(40);
-		assert.deepStrictEqual({ afterLimit, afterPrompt: cards().slice(afterLimit.length) }, { afterLimit: ['Bash: run touch b'], afterPrompt: ['Bash: run touch d'] });
+		assert.deepStrictEqual({ afterLimit, afterPrompt: cards().slice(afterLimit.length) }, { afterLimit: ['Bash: touch b'], afterPrompt: ['Bash: touch d'] });
 	}));
 
 	test('keeps the card back when the review was seen to end before the card was queued, until the prompt appears', () => withCodexHarness(async harness => {
@@ -280,6 +280,43 @@ suite('ParadisMobileAgentChat with Codex', () => {
 		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, since);
 		await sleep(40);
 		assert.deepStrictEqual({ released, prompt: approvalCards(harness.tailer()) }, { released: { cards: 0, pending: false }, prompt: 1 });
+	}));
+
+	test('an approval shown after waiting for the review, or after a wrong release, carries what it asks to run in the card and in the conversation', () => withCodexHarness(async harness => {
+		paradisCodexApprovalReviews.holdMs = 60_000;
+		const view = async () => {
+			const chat = await harness.chat.getDesktopChat(harness.token, undefined);
+			return { operation: chat?.approvalOperation?.input, lines: chat?.messages.filter(message => message.tool === 'approval_request').map(message => message.text) };
+		};
+		const ask = async (command: string, toolUseId: string) => {
+			const tool = { toolName: 'Bash', toolInput: { command, description: 'Run the tests' } };
+			await harness.hook('PreToolUse', { ...tool, toolUseId });
+			await harness.hook('PermissionRequest', tool);
+			await waitFor(() => harness.tailer().hasPendingApproval(), 'the approval was not queued');
+			return async () => {
+				await harness.hook('PostToolUse', { ...tool, toolUseId });
+				await waitFor(() => !harness.tailer().hasPendingApproval(), 'the finished approval stayed');
+			};
+		};
+		const since = () => paradisCodexApprovalReviews.screenPanes()[0].since;
+		const finish = await ask('npm test', 'call_1');
+		const held = await view();
+		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, since());
+		await waitFor(() => harness.tailer().currentInteraction() !== null, 'the prompt was not shown');
+		const shown = await view();
+		await finish();
+		await ask('npm run lint', 'call_2');
+		paradisCodexApprovalReviews.noteSettledOnScreen(harness.token, since());
+		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the settled approval stayed');
+		const released = await view();
+		paradisCodexApprovalReviews.notePromptOnScreen(harness.token, since());
+		await waitFor(() => harness.tailer().currentInteraction() !== null, 'the prompt after a wrong release was not shown');
+		assert.deepStrictEqual({ held, shown, released, restored: await view() }, {
+			held: { operation: undefined, lines: [] },
+			shown: { operation: { command: 'npm test', description: 'Run the tests' }, lines: ['Bash: npm test'] },
+			released: { operation: undefined, lines: ['Bash: npm test'] },
+			restored: { operation: { command: 'npm run lint', description: 'Run the tests' }, lines: ['Bash: npm test', 'Bash: npm run lint'] },
+		});
 	}));
 
 	test('shows the held card when the pane is let go without knowing how the approval ended', () => withCodexHarness(async harness => {

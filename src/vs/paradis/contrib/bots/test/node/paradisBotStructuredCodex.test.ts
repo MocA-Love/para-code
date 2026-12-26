@@ -274,6 +274,7 @@ suite('Paradis bot structured Codex chats', () => {
 		const form = server.request(15, 'mcpServer/elicitation/request', { threadId: 'thread-1', serverName: 'github', message: 'your token?', requestedSchema: {} });
 		const unknown = server.request(16, 'account/chatgptAuthTokens/refresh', {});
 		const secret = server.request(17, 'item/tool/requestUserInput', { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-secret', questions: [{ id: 'key', header: 'キー', question: 'API キーは?', isSecret: true, options: null }] });
+		const bare = server.request(19, 'mcpServer/elicitation/request', { threadId: 'thread-1', serverName: 'github', message: 'run?', _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'delete_repo' } });
 		const root = server.request(18, 'item/fileChange/requestApproval', { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-root', reason: '外へ書く', grantRoot: '/etc' });
 		await flush();
 		const cards = h.requests.pending(token).map(request => ({ kind: request.kind, toolName: request.toolName, input: request.input, toolUseId: request.toolUseId, canAllowForSession: request.canAllowForSession }));
@@ -289,10 +290,12 @@ suite('Paradis bot structured Codex chats', () => {
 		answered.push(mcpCard !== undefined && h.requests.answer(token, mcpCard.toolUseId, 'always'));
 		// 書き込める根を足す求めには「この会話の間は許可」を出さない
 		answered.push(h.requests.answer(token, 'item-root', 'always'), h.requests.answer(token, 'item-root', 'no'));
+		const bareCard = h.requests.pending(token).find(request => request.toolName === 'mcp__github__delete_repo');
+		answered.push(bareCard !== undefined && h.requests.answer(token, bareCard.toolUseId, 'no'));
 		assert.deepStrictEqual({
 			cards,
 			answered,
-			replies: await Promise.all([command, file, question, mcp, permissions, form, unknown, secret, root]),
+			replies: await Promise.all([command, file, question, mcp, permissions, form, unknown, secret, bare, root]),
 			left: h.requests.pending(token).length,
 		}, {
 			cards: [
@@ -300,9 +303,11 @@ suite('Paradis bot structured Codex chats', () => {
 				{ kind: 'approval', toolName: 'apply_patch', input: { description: '設定を直す' }, toolUseId: 'item-file', canAllowForSession: true },
 				{ kind: 'question', toolName: 'AskUserQuestion', input: { questions: [{ question: 'どこまで直しますか?', header: '範囲', options: [{ label: 'この不具合だけ', description: '' }, { label: 'まとめて', description: '' }], multiSelect: false }] }, toolUseId: 'item-q', canAllowForSession: false },
 				{ kind: 'approval', toolName: 'mcp__github__create_issue', input: { title: 'x' }, toolUseId: 'mcpServer/elicitation/request:13', canAllowForSession: true },
+				// 引数が届かない求めは、引数の無い `{}` と分ける
+				{ kind: 'approval', toolName: 'mcp__github__delete_repo', input: undefined, toolUseId: 'mcpServer/elicitation/request:19', canAllowForSession: false },
 				{ kind: 'approval', toolName: 'apply_patch', input: { description: '外へ書く', grantRoot: '/etc' }, toolUseId: 'item-root', canAllowForSession: false },
 			],
-			answered: [true, true, true, false, true, false, true],
+			answered: [true, true, true, false, true, false, true, true],
 			replies: [
 				{ decision: 'acceptForSession' },
 				{ decision: 'decline' },
@@ -312,6 +317,7 @@ suite('Paradis bot structured Codex chats', () => {
 				{ action: 'decline', content: null, _meta: null },
 				{ error: { code: -32001, message: 'Para Code does not handle account/chatgptAuthTokens/refresh.' } },
 				{ error: { code: -32001, message: 'Para Code cannot take a secret answer in the chat. Ask the user to answer in the terminal.' } },
+				{ action: 'cancel', content: null, _meta: { codex_approval_cancellation_reason: 'user' } },
 				{ decision: 'decline' },
 			],
 			left: 0,

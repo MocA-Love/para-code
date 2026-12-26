@@ -214,7 +214,7 @@ export function paradisAntigravityApprovalCardInput(toolName: string | undefined
 	const server = stringOf(input.ServerName);
 	const tool = stringOf(input.ToolName);
 	if (toolName === 'call_mcp_tool' && server !== undefined && tool !== undefined) {
-		return { toolName: `mcp__${server}__${tool}`, toolInput: isRecord(input.Arguments) ? input.Arguments : {} };
+		return { toolName: `mcp__${server}__${tool}`, toolInput: isRecord(input.Arguments) ? input.Arguments : input.Arguments === undefined ? {} : { Arguments: input.Arguments } };
 	}
 	if (toolName !== undefined && PARADIS_ANTIGRAVITY_APPROVAL_TOOLS.includes(toolName)) {
 		return { toolName, toolInput: rest() };

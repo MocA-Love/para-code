@@ -9,7 +9,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { PARADIS_AGENT_STATUS_POLL_FAILURE_CLEAR_THRESHOLD, paradisIsHarnessNotificationPrompt, paradisIsRepeatedReview, paradisNextUserTurn, paradisShouldClearAgentStatusAfterPollFailures, paradisShouldSweepStaleWorkingStatus } from '../../common/paradisAgentStatusStale.js';
-import { clearParadisAgentPaneActivity, clearParadisAgentPaneIssueUrls, paradisCountLiveBackgroundTasks, fireParadisAgentHookEvent, getParadisAgentPaneActivity, getParadisAgentPaneIssueUrls, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, paradisSanitizeAgentHookPayload, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity, setParadisAgentPaneIssueUrls } from '../../node/paradisAgentHookBus.js';
+import { clearParadisAgentPaneActivity, clearParadisAgentPaneIssueUrls, paradisCountLiveBackgroundTasks, fireParadisAgentHookEvent, getParadisAgentPaneActivity, getParadisAgentPaneIssueUrls, IParadisAgentHookEvent, onParadisAgentHookEvent, onParadisAgentPaneActivity, paradisFullHookToolInput, paradisSanitizeAgentHookPayload, registerParadisAgentPaneActivityGuard, setParadisAgentPaneActivity, setParadisAgentPaneIssueUrls } from '../../node/paradisAgentHookBus.js';
 
 suite('ParadisAgentBrowserStatus', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -263,6 +263,18 @@ suite('ParadisAgentBrowserStatus', () => {
 		}
 		assert.ok(depth < 25, `depth must be bounded, got ${depth}`);
 		assert.deepStrictEqual(cursor, {});
+	});
+
+	test('keeps the uncut tool input, with secrets hidden, reachable after both passes of the sanitizer', () => {
+		const note = `${'x'.repeat(12_000)} end`;
+		const twice = paradisSanitizeAgentHookPayload(paradisSanitizeAgentHookPayload({ tool_name: 'mcp__para-browser__set_http_credentials', tool_input: { password: 'fixture-private-value', note } }));
+		const full = paradisFullHookToolInput(twice?.tool_input) as { note: string; password: string };
+		const small = paradisSanitizeAgentHookPayload({ tool_name: 'Bash', tool_input: { command: 'ls' } });
+		assert.deepStrictEqual({
+			cut: (twice?.tool_input as { note: string }).note.length < 12_000,
+			end: full.note === note, secret: full.password === 'fixture-private-value',
+			small: paradisFullHookToolInput(small?.tool_input) === small?.tool_input,
+		}, { cut: true, end: true, secret: false, small: true });
 	});
 
 	test('keeps AskUserQuestion option labels through payload sanitization', () => {

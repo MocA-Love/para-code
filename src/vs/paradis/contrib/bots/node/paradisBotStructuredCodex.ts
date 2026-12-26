@@ -373,7 +373,7 @@ export class ParadisStructuredCodexSession {
 			const tool = nonEmpty(meta.tool_name) ?? nonEmpty(asRecord(meta.tool_params)?.name) ?? 'tool';
 			const persist = meta.persist;
 			const canAllowForSession = persist === 'session' || (Array.isArray(persist) && persist.includes('session'));
-			request = { id, kind: 'approval', toolName: `mcp__${server}__${tool}`, input: asRecord(meta.tool_params) ?? {}, toolUseId, canAllowForSession };
+			request = { id, kind: 'approval', toolName: `mcp__${server}__${tool}`, input: asRecord(meta.tool_params), toolUseId, canAllowForSession };
 			reply = { kind: 'mcp' };
 		}
 		if (request === undefined || reply === undefined) {
