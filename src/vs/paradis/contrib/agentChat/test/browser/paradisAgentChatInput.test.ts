@@ -574,7 +574,14 @@ suite('ParadisAgentChatInput', () => {
 		const otherSent = terminal.sent.length;
 		terminal.screen = screen('npm test -- auth');
 		await input.answerApproval(1, 't', approval.id, 'yes');
-		assert.deepStrictEqual({ other: other !== undefined, otherSent, sent: terminal.sent.length > 0 }, { other: true, otherSent: 0, sent: true });
+		const shortSent = terminal.sent.length > 0;
+		// 先頭が確認の見出しから離れる長いコマンドは、見えている末尾で照らす
+		terminal.sent.length = 0;
+		const long = Array.from({ length: 20 }, (_, index) => `echo step-${index}`);
+		setView({ interaction: { ...approval, id: 'approval:e:1', request: { ...approval.request, command: long.join('\n') } } });
+		terminal.screen = [' Bash command', '', ...long.map(line => `   ${line}`), '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
+		await input.answerApproval(1, 't', 'approval:e:1', 'yes');
+		assert.deepStrictEqual({ other: other !== undefined, otherSent, shortSent, longSent: terminal.sent.length > 0 }, { other: true, otherSent: 0, shortSent: true, longSent: true });
 	});
 
 	test('the "yes" of a Claude Code plan approval picks the row that is not auto mode, and is not sent when no row allows it', async () => {

@@ -440,10 +440,8 @@ export class ParadisAgentChatInput {
 		const interaction = state?.interaction;
 		// 許可の確認の画面が出ていて、しかもそれがこのカードの承認だと確かめてから打鍵する（出ていなければ
 		// `1`+Enter が入力欄へ流れ、エージェントへの発言として送られる。別の承認なら、見ていないものを確定する）。
-		// Claude Code の確認の画面は、説明のすぐ下にコマンドを出す。`detail` は説明を先に採るので、カードに出したコマンドで照らす
-		const request = interaction?.kind === 'approval' ? interaction.request : undefined;
-		const commandPiece = agent === 'claude' && request?.command !== undefined ? paradisApprovalScreenPiece(`${request.tool}: ${request.command}`) : undefined;
-		const piece = commandPiece ?? paradisApprovalScreenPiece(interaction?.kind === 'approval' ? interaction.detail : undefined, agent);
+		const detailPiece = paradisApprovalScreenPiece(interaction?.kind === 'approval' ? interaction.detail : undefined, agent);
+		const pieces = (agent === 'claude' && interaction?.kind === 'approval' ? claudeCommandPieces(interaction, detailPiece) : undefined) ?? (detailPiece !== undefined ? [detailPiece] : []);
 		// 番号の選択肢で答えるときは、その番号が選んだときと同じ文言で画面に出ていることも確かめる
 		const optionShown = (screen: string) => optionNumber === undefined || expectOptionLabel === undefined
 			|| paradisApprovalOptionAt(screen, optionNumber, expectOptionLabel);
@@ -451,7 +449,7 @@ export class ParadisAgentChatInput {
 		// 許可にあたる `Yes` の行を読めるまで待ち、読めなければ打たない
 		const claudeAllow = agent === 'claude' && choiceId === 'yes';
 		const allowShown = (screen: string) => !claudeAllow || paradisClaudeApprovalAllowKey(paradisPermissionPromptParts(screen)?.options ?? '') !== undefined;
-		const ready = (screen: string) => paradisScreenShowsPermissionPrompt(screen) && (piece === undefined || paradisPromptRegionShows(screen, piece)) && optionShown(screen) && allowShown(screen);
+		const ready = (screen: string) => paradisScreenShowsPermissionPrompt(screen) && (pieces.length === 0 || pieces.some(piece => paradisPromptRegionShows(screen, piece))) && optionShown(screen) && allowShown(screen);
 		// 各キーの前にも確かめる。`1` で確定して確認が消えたら、残りの Enter は送らずに終える（次に出た画面を
 		// 確定したり、入力欄の書きかけを送信したりしないように）。
 		// Claude は `1` だけで確定する（Enter は送らない。後から届いた Enter が次の許可を確定するため）。
@@ -713,6 +711,21 @@ export class ParadisAgentChatInput {
 /** 入力欄の書きかけのために、Claude Code が質問・許可の確認を止めているときの断り。 */
 function paradisDraftHoldMessage(): string {
 	return localize('paradisAgentChat.errorDraftHold', "ターミナルの入力欄に書きかけの文があります。質問・許可の確認はその文を送るか消すまで答えられません。ターミナルで送るか消してから答えてください");
+}
+
+/**
+ * Claude Code のコマンドの許可が、端末に出ている確認のものかを照らす一片（どれか 1 つが見えていればよい）。`detail` は説明を先に
+ * 採るので、カードに出したコマンドの先頭と末尾で照らす。確認の見出しの近くに収まらない長いコマンドは、説明でも照らす。
+ * コマンドから作れなければ undefined。
+ */
+function claudeCommandPieces(interaction: Extract<IParadisAgentInteraction, { kind: 'approval' }>, detailPiece: string | undefined): readonly string[] | undefined {
+	const command = interaction.request?.command;
+	const head = command !== undefined ? paradisApprovalScreenPiece(`${interaction.request!.tool}: ${command}`) : undefined;
+	if (command === undefined || head === undefined) {
+		return undefined;
+	}
+	const isLong = command.length > 200 || command.trim().split('\n').length > 3;
+	return [head, ...(isLong ? [command.replace(/\s+/g, '').slice(-12), ...(detailPiece !== undefined ? [detailPiece] : [])] : [])];
 }
 
 /** 質問文の先頭の一片（空白を除いた10文字）。画面に見えているかの確認に使う。短すぎれば undefined。 */
