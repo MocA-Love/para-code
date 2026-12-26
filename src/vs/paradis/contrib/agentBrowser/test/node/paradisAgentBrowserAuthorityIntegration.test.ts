@@ -1374,6 +1374,56 @@ suite('ParadisAgentBrowser authority integration', () => {
 		]);
 	});
 
+	// 使用量の上限・中断・CLI の終了では、ターンの終わりの hook が来ない（会話の記録とシェルの知らせだけで分かる）
+	test('an approval whose turn or CLI ended without a hook is not reported later, unless Codex is only paused or the end is an older one', async () => {
+		const pause = () => new Promise<void>(resolve => setTimeout(resolve, 120));
+		const { fixture, codex, bash, shown } = await codexApprovalFixture(60);
+		const service = fixture.service as unknown as {
+			_settlePaneTurnEnded(token: string, at: number, cause: 'turn' | 'cli-exit' | 'paused', endedAt?: number): void;
+			_settlePaneAwaitingUser(token: string, includeQuestion?: boolean, endedAt?: number): void;
+		};
+		const ended = (cause: 'turn' | 'cli-exit' | 'paused', endedAt?: number) => service._settlePaneTurnEnded('codex-switch', Date.now(), cause, endedAt);
+		const child = { ...bash('touch b'), agent_id: 'child', agent_type: 'default' };
+		const run = async (end: () => void, options: { readonly child?: boolean; readonly waitFirst?: boolean } = {}) => {
+			paradisCodexApprovalReviews.forget('codex-switch');
+			await codex('UserPromptSubmit', { prompt: 'again' });
+			await codex('PermissionRequest', bash('touch a'));
+			if (options.child) {
+				await codex('PermissionRequest', child);
+			}
+			if (options.waitFirst) {
+				await pause();
+			}
+			end();
+			const now = await shown();
+			await pause();
+			return [now, await shown()];
+		};
+		assert.deepStrictEqual({
+			failed: await run(() => ended('turn')),
+			failedAfterTheLimit: await run(() => ended('turn'), { waitFirst: true }),
+			failedWithSubAgent: await run(() => ended('turn'), { child: true }),
+			rejected: await run(() => service._settlePaneAwaitingUser('codex-switch')),
+			rejectedWithSubAgent: await run(() => service._settlePaneAwaitingUser('codex-switch'), { child: true }),
+			exited: await run(() => ended('cli-exit')),
+			exitedWithSubAgent: await run(() => ended('cli-exit'), { child: true }),
+			paused: await run(() => ended('paused')),
+			olderEnd: await run(() => ended('turn', Date.now() - 5_000)),
+			olderInterrupt: await run(() => service._settlePaneAwaitingUser('codex-switch', false, Date.now() - 5_000)),
+		}, {
+			failed: ['review', 'review'],
+			failedAfterTheLimit: ['review', 'review'],
+			failedWithSubAgent: ['working reviewing watch:held', 'permission confirmed watch:overdue'],
+			rejected: ['idle', 'idle'],
+			rejectedWithSubAgent: ['idle watch:held', 'permission confirmed watch:overdue'],
+			exited: ['idle', 'idle'],
+			exitedWithSubAgent: ['idle', 'idle'],
+			paused: ['working reviewing watch:held', 'permission confirmed watch:overdue'],
+			olderEnd: ['working reviewing watch:held', 'permission confirmed watch:overdue'],
+			olderInterrupt: ['idle watch:held', 'permission confirmed watch:overdue'],
+		});
+	});
+
 	test('a Codex approval that needs the user is shown as soon as the prompt is seen, or after the limit when nothing can be read', async () => {
 		const osc = await codexApprovalFixture(60_000);
 		await osc.codex('PermissionRequest', osc.bash('touch a'));

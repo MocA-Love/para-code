@@ -46,7 +46,8 @@ export interface IParadisCodexApprovalReviewChange {
 	 * - `prompt`: 人への確認が画面に出ているのを見た（`shown` の後でも、確かめられたときに 1 度出る）
 	 * - `released`: 審査の決着を画面で見た。知らせずに作業中へ戻す
 	 * - `finished`: 待っていた承認のツールが全部終わった（その hook を配っている間に出る）
-	 * - `ended`: 待っていたサブエージェントが止まり、承認が残っていない（ペインの状態を書く hook は続かない）
+	 * - `ended`: 待っていた会話が終わり、承認が残っていない（サブエージェントが止まった・ターンの終わりを会話の記録で
+	 *   読んだ。ペインの状態を書く hook は続かない）
 	 * - `lost`: 知らせる前に、決着を確かめないまま手放した
 	 */
 	readonly kind: 'shown' | 'prompt' | 'released' | 'finished' | 'ended' | 'lost';
@@ -282,7 +283,19 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		return true;
 	}
 
-	/** ペインの記録を捨てる（端末の終了・ペインの片付け）。 */
+	/**
+	 * 本会話のターンが終わったと、hook ではなく会話の記録から分かった（使用量の上限・中断・承認の拒否）。サブエージェントの
+	 * 承認は待ち続ける。
+	 * @param endedAt 終わった時刻。記録は遅れて読む（開き直したときは過去のターンも読む）ので、それより後の要求は残す
+	 */
+	noteTurnEnded(token: string, endedAt: number): void {
+		if (this.settleTurn(token, undefined, endedAt)?.tickets.length === 0) {
+			this.finish(token);
+			this.onDidChangeEmitter.fire({ token, kind: 'ended' });
+		}
+	}
+
+	/** ペインの記録を捨てる（端末・CLI の終了、ペインの片付け）。 */
 	forget(token: string): void {
 		this.finish(token);
 		this.codexPanes.delete(token);
@@ -403,7 +416,7 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 	/**
 	 * 終わったツールの承認を外す。PermissionRequest に tool_use_id が無いので、呼んだ会話・ツールの名前・入力で突き合わせる。
 	 * 1 つの呼び出しが承認を 2 回求めることがある（実行と通信）ので、同じ内容の呼び出しがほかに動いていなければ全部外す。
-	 * ほかにも動いていれば、どちらの承認か分からないので、動いている数だけ新しい方から残す。
+	 * ほかにも動いていれば、どちらの承認か分からないので、動いている数だけ古い方から残す（待つ上限を早い方から数える）。
 	 */
 	private settleTool(event: IParadisAgentHookEvent): void {
 		const { token } = event;
@@ -416,7 +429,7 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 			return;
 		}
 		const running = [...calls?.values() ?? []].filter(other => equals(other, call)).length;
-		this.settleTickets(pane, matching.slice(0, Math.max(0, (known ? matching.length : 1) - running)));
+		this.settleTickets(pane, matching.slice(matching.length - Math.max(0, (known ? matching.length : 1) - running)));
 		if (pane.tickets.length === 0) {
 			this.finishWith(event, 'finished');
 		}
@@ -424,8 +437,15 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 
 	/** 1 つの会話（本会話か、`agent_id` の子）のターンが終わった。ほかの会話の承認は待ち続ける。 */
 	private endTurn(event: IParadisAgentHookEvent): void {
-		const { token } = event;
-		const agentId = agentIdOf(event);
+		const pane = this.settleTurn(event.token, agentIdOf(event));
+		if (pane?.tickets.length === 0 && event.event === 'SubagentStop') {
+			this.finishWith(event, 'ended');
+		} else if (pane?.tickets.length === 0) {
+			this.finish(event.token);
+		}
+	}
+
+	private settleTurn(token: string, agentId: string | undefined, endedAt = Infinity): IPaneReview | undefined {
 		const calls = this.openCalls.get(token);
 		for (const [id, call] of calls ?? []) {
 			if (call.agentId === agentId) {
@@ -434,13 +454,9 @@ export class ParadisCodexApprovalReviews implements IDisposable {
 		}
 		const pane = this.panes.get(token);
 		if (pane !== undefined) {
-			this.settleTickets(pane, pane.tickets.filter(ticket => ticket.call.agentId === agentId));
-			if (pane.tickets.length === 0 && event.event === 'SubagentStop') {
-				this.finishWith(event, 'ended');
-			} else if (pane.tickets.length === 0) {
-				this.finish(token);
-			}
+			this.settleTickets(pane, pane.tickets.filter(ticket => ticket.call.agentId === agentId && ticket.at <= endedAt));
 		}
+		return pane;
 	}
 
 	private finishWith(event: IParadisAgentHookEvent, kind: 'finished' | 'ended'): void {

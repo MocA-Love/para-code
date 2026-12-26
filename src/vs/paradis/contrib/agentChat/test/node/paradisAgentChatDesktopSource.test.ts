@@ -436,7 +436,7 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 				exited: { pendingApproval: getParadisAgentPaneActivity('pane-cli-exit').pendingApproval, card: (await chat.getDesktopChat('pane-cli-exit', undefined))?.interaction },
 				suspendedCard: (await chat.getDesktopChat('pane-cli-suspended', undefined))?.interaction?.kind,
 			}, {
-				causes: ['pane-cli-exit:cli-exit', 'pane-cli-suspended:turn'],
+				causes: ['pane-cli-exit:cli-exit', 'pane-cli-suspended:paused'],
 				exited: { pendingApproval: false, card: null },
 				suspendedCard: 'approval',
 			});

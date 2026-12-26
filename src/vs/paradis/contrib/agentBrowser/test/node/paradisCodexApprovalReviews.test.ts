@@ -128,7 +128,17 @@ suite('ParadisCodexApprovalReviews', () => {
 		await wait(1_000);
 		settled.hook('PostToolUse', settled.bash('a'));
 		await wait(20_000);
-		assert.deepStrictEqual({ following: following.log, settled: settled.log }, { following: ['shown at 8000'], settled: ['shown at 13000'] });
+		// 同じ内容の承認が並び、後から来た方が先に終わった。どちらが残ったか分からないので、早い方の時刻から数える
+		const identical = fixture();
+		identical.hook('PreToolUse', { ...identical.bash('a'), toolUseId: 'call_1' });
+		identical.hook('PreToolUse', { ...identical.bash('a'), toolUseId: 'call_2' });
+		identical.hook('PermissionRequest', identical.bash('a'));
+		await wait(5_000);
+		identical.hook('PermissionRequest', identical.bash('a'));
+		await wait(1_000);
+		identical.hook('PostToolUse', { ...identical.bash('a'), toolUseId: 'call_2' });
+		await wait(20_000);
+		assert.deepStrictEqual({ following: following.log, settled: settled.log, identical: identical.log }, { following: ['shown at 8000'], settled: ['shown at 13000'], identical: ['shown at 8000'] });
 	}));
 
 	// 要求の hook の Bash の入力には、完了の hook に無い `description`・`sandbox_permissions` が付く（codex-rs/core/src/tools/approvals.rs）
@@ -208,7 +218,7 @@ suite('ParadisCodexApprovalReviews', () => {
 		const twin = states(one);
 		hook('PostToolUse', call('call_5'));
 		assert.deepStrictEqual({ input, agent, twice: states(...twice), parallel: afterFirst, twin: [...twin, ...states(one)] }, {
-			input: ['held', 'settled'], agent: ['held', 'settled'], twice: ['settled', 'settled'], parallel: ['settled', 'held'], twin: ['held', 'settled'],
+			input: ['held', 'settled'], agent: ['held', 'settled'], twice: ['settled', 'settled'], parallel: ['held', 'settled'], twin: ['held', 'settled'],
 		});
 	});
 

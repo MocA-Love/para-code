@@ -12,7 +12,7 @@ import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
-import { fireParadisAgentHookEvent } from '../../../agentBrowser/node/paradisAgentHookBus.js';
+import { fireParadisAgentHookEvent, onParadisAgentTurnEnded } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { paradisCodexApprovalReviews } from '../../../agentBrowser/node/paradisCodexApprovalReviews.js';
 import { paradisHeldApprovalNotifyAction } from '../../../agentBrowser/common/paradisCodexApprovalReview.js';
 import { ParadisMobileAgentChat } from '../../node/paradisMobileAgentChat.js';
@@ -196,6 +196,26 @@ suite('ParadisMobileAgentChat with Codex', () => {
 		await harness.hook('SubagentStop', child);
 		await waitFor(() => !harness.tailer().hasPendingApproval(), 'the approval of the stopped sub-agent stayed');
 		assert.deepStrictEqual({ held, shown }, { held: undefined, shown: { card: 'approval', cards: 1 } });
+	}));
+
+	test('drops the held card when the turn fails without a hook, but not for the end of an older turn', () => withCodexHarness(async harness => {
+		// ParadisAgentBrowserService の受け口の代わり
+		const settle = onParadisAgentTurnEnded(({ token, endedAt }) => paradisCodexApprovalReviews.noteTurnEnded(token, endedAt));
+		try {
+			paradisCodexApprovalReviews.holdMs = 60_000;
+			const older = line('event_msg', { type: 'task_complete', turn_id: 'turn-0' });
+			await sleep(5);
+			await harness.hook('PermissionRequest', { toolName: 'Bash', toolInput: { command: 'touch a' } });
+			await waitFor(() => harness.tailer().hasPendingApproval(), 'the approval was not queued');
+			await harness.append(older);
+			await sleep(300);
+			const afterOlder = harness.tailer().hasPendingApproval();
+			await harness.append(line('event_msg', { type: 'task_complete', turn_id: 'turn-1', error: { message: 'limit', codex_error_info: 'usage_limit_exceeded' } }));
+			await waitFor(() => !harness.tailer().hasPendingApproval(), 'the approval of the failed turn stayed');
+			assert.deepStrictEqual({ afterOlder, cards: approvalCards(harness.tailer()), watched: paradisCodexApprovalReviews.screenPanes() }, { afterOlder: true, cards: 0, watched: [] });
+		} finally {
+			settle.dispose();
+		}
 	}));
 
 	test('never brings back the card of an approval that settled while others were waiting', () => withCodexHarness(async harness => {

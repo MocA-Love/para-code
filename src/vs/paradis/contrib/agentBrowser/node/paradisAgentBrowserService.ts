@@ -1436,7 +1436,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// transcript由来のターン終了（Codex の usage limit エラー・中断等、Stop hook が
 		// 発火しないケース）を working 状態の解除に反映する。Stop hook と同じく、
 		// バックグラウンドタスクが残っていれば working を維持する（stale掃除の対象になる）。
-		this._register(onParadisAgentTurnEnded(({ token, at, cause }) => this._settlePaneTurnEnded(token, at, cause)));
+		this._register(onParadisAgentTurnEnded(({ token, at, cause, endedAt }) => this._settlePaneTurnEnded(token, at, cause, endedAt)));
 		// 本家 OpenCode の TUI を Ctrl+C で閉じると、専用サーバーが SessionEnd を送る前に終わる。名乗った TUI の
 		// プロセスが居なくなったら、CLI が終わったものとして扱う（resources/paradis/opencode-plugin）
 		const openCodeExitWatch = setInterval(() => this._checkOpenCodeFrontendsAlive(), OPENCODE_EXIT_CHECK_INTERVAL_MS);
@@ -1445,7 +1445,7 @@ export class ParadisAgentBrowserService extends Disposable {
 		// 来ない）。許可待ち・作業中のまま残ると、スリープ防止・タブの鈴・一覧の件数が次のプロンプトまで残るので、
 		// 状態なし（idle）へ移す。確認待ち（review）にはしない（review は完了の通知の対象）。モバイルの接続とは
 		// 関係なく届く（transcript を読む側から直接発火する）。
-		this._register(onParadisAgentAwaitingUser(({ token }) => this._settlePaneAwaitingUser(token)));
+		this._register(onParadisAgentAwaitingUser(({ token, endedAt }) => this._settlePaneAwaitingUser(token, false, endedAt)));
 
 		// transcript由来のペインアクティビティ (ParadisMobileAgentChat の tailer が学習) を
 		// 実行状態へ反映する。hookイベントが来ない場面の状態変化はここが拾う:
@@ -2736,7 +2736,13 @@ export class ParadisAgentBrowserService extends Disposable {
 		}
 	}
 
-	private _settlePaneTurnEnded(token: string, at: number, cause: ParadisAgentTurnEndCause): void {
+	private _settlePaneTurnEnded(token: string, at: number, cause: ParadisAgentTurnEndCause, endedAt: number = at): void {
+		// hook の来ない終わりでは、Codex の承認の台帳もここで終える（答える相手の居ない承認を、待つ上限の後に知らせない）
+		if (cause === 'cli-exit') {
+			paradisCodexApprovalReviews.forget(token);
+		} else if (cause === 'turn') {
+			paradisCodexApprovalReviews.noteTurnEnded(token, endedAt);
+		}
 		const ingressLease = this.captureIngressLease(token);
 		if (ingressLease === undefined || this._programStatusTokens.has(token)) {
 			return;
@@ -2763,8 +2769,15 @@ export class ParadisAgentBrowserService extends Disposable {
 
 	/**
 	 * @param includeQuestion 質問中も解く（CLI が終わったとき）。許可の拒否では質問中は触らない
+	 * @param endedAt 止まった時刻。Codex の承認の台帳は、それより後の要求を残す
 	 */
-	private _settlePaneAwaitingUser(token: string, includeQuestion: boolean = false): void {
+	private _settlePaneAwaitingUser(token: string, includeQuestion: boolean = false, endedAt: number = Date.now()): void {
+		this._clearPaneForAwaitingUser(token, includeQuestion);
+		// 状態を外した後に終える（先に終えると、いったん作業中へ戻す）
+		paradisCodexApprovalReviews.noteTurnEnded(token, endedAt);
+	}
+
+	private _clearPaneForAwaitingUser(token: string, includeQuestion: boolean): void {
 		const ingressLease = this.captureIngressLease(token);
 		if (ingressLease === undefined || this._programStatusTokens.has(token)) {
 			return;

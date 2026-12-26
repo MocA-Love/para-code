@@ -2089,8 +2089,11 @@ interface ITailerDelegate {
 	 * `startedAfter`: 同じ読み込みの中で、このターンの終わりより後に次のターンが始まっている（時系列で後ろの turnStart）。
 	 * そのときペインは作業中なので、終わりとしては扱わない。
 	 */
-	/** @param byUser 利用者が Esc で止めた中断（Codex の turn_aborted の reason が interrupted） */
-	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean, byUser?: boolean): void;
+	/**
+	 * @param byUser 利用者が Esc で止めた中断（Codex の turn_aborted の reason が interrupted）
+	 * @param endedAt 記録に書かれた終わりの時刻（分からなければ undefined）
+	 */
+	onTurnEnded(reason: 'completed' | 'failed' | 'interrupted', errorCode?: string, startedAfter?: boolean, byUser?: boolean, endedAt?: number): void;
 	/**
 	 * rolloutに永続化されたCodex活動を順序どおりtrackerへ収束させる。`catchingUp` は SSH の写しが過去の会話を
 	 * 追記で届けている間の読み（ターンの始まり・終わりの合図は出さない）。
@@ -3515,6 +3518,15 @@ class TranscriptTailer {
 		});
 	}
 
+	/** 台帳で決着した Codex の承認を外す（hook の来ないターンの終わり）。 */
+	dropSettledApprovals(): void {
+		this.enqueue(async () => {
+			if (this.removeApprovals(entry => entry.review?.state === 'settled' && entry.answered !== true)) {
+				this.notifyInteractionChanged();
+			}
+		});
+	}
+
 	/** 質問・承認の待ちが変わった: 本文の無い delta（interaction を載せ直す）と、活動の送り直しを頼む。 */
 	private notifyInteractionChanged(): void {
 		this.delegate.onDelta([]);
@@ -4129,7 +4141,7 @@ class TranscriptTailer {
 				}
 			}
 			const startedAfter = lastEnd >= 0 && timeline.slice(lastEnd + 1).some(event => event.type === 'turnStart');
-			this.delegate.onTurnEnded(signals.turnEnded, signals.turnErrorCode, startedAfter, signals.turnInterruptedByUser === true);
+			this.delegate.onTurnEnded(signals.turnEnded, signals.turnErrorCode, startedAfter, signals.turnInterruptedByUser === true, timeline[lastEnd]?.at);
 		}
 		if (signals.turnEnded !== undefined) {
 			this.approvalDeniedInTurn = false;
@@ -5380,7 +5392,7 @@ export class ParadisMobileAgentChat extends Disposable {
 	 * @param reason `exited` はシェルが CLI の終了を知らせた（Ctrl+C・異常終了も含む）。答える相手が居ないので、
 	 * 許可待ち・質問中も解き、承認・質問のカードと claim も外す。`suspended`（Ctrl+Z で止めただけ。`fg` で戻る）と
 	 * `pane-gone`（リロード等でペインの一覧から一時的に消えただけ）は、まだ答えを待っている CLI かもしれないので
-	 * ターン終了だけを知らせ、許可待ち・質問中とカードは残す
+	 * 止まったこと（`paused`）だけを知らせ、許可待ち・質問中とカードは残す
 	 */
 	onCliCommandFinished(token: string, reason: 'exited' | 'suspended' | 'pane-gone' = 'exited'): void {
 		this.cancelCliDiscovery(token);
@@ -5406,7 +5418,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				this.scheduleDesktopChatCheck();
 			}
 		} else {
-			fireParadisAgentTurnEnded(token);
+			fireParadisAgentTurnEnded(token, 'paused');
 		}
 		this.stopCliReconciliation(token);
 	}
@@ -11948,9 +11960,11 @@ export class ParadisMobileAgentChat extends Disposable {
 						// 完了の通知が鳴る。利用者が Esc で止めた中断も完了ではないので、待機へ戻す（Interrupt の hook より
 						// rollout が先に読まれたときに、確認待ちと完了の通知を出さない）
 						if (event.reason === 'interrupted' && event.byUser === true && !tailer.stoppedOnApproval()) {
-							fireParadisAgentAwaitingUser(token);
+							fireParadisAgentAwaitingUser(token, event.at);
 						} else if (!(event.reason === 'interrupted' && tailer.stoppedOnApproval())) {
-							fireParadisAgentTurnEnded(token);
+							fireParadisAgentTurnEnded(token, 'turn', event.at);
+							// 出さずに待たせていた承認のカードも、台帳で決着したなら外す
+							tailer.dropSettledApprovals();
 						}
 						changed = tracker.endTurn(event.at, event.reason) || changed;
 					}
@@ -11961,7 +11975,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			},
 			// ターン終了（Codex の task_complete / error / turn_aborted）: 考え中表示を解除し、
 			// ペイン実行状態（working）側の解除は hook バス経由で ParadisAgentBrowserService に任せる。
-			onTurnEnded: (reason, errorCode, startedAfter, byUser) => {
+			onTurnEnded: (reason, errorCode, startedAfter, byUser, endedAt) => {
 				// 同じ読み込みの中で次のターンがもう始まっている。ペインは作業中なので、終わりとして状態を動かさない
 				// （ターンの始まり・終わりの合図は時系列の順に onCodexActivityTimeline が出し済み）。自動の continue も送らない
 				if (startedAfter === true) {
@@ -11993,11 +12007,11 @@ export class ParadisMobileAgentChat extends Disposable {
 				// 利用者が Esc で止めた中断も、完了ではないので同じく待機へ移す
 				if (reason === 'interrupted' && tailer.stoppedOnApproval()) {
 					tailer.clearApprovalRequest(undefined, true, true);
-					fireParadisAgentAwaitingUser(token);
+					fireParadisAgentAwaitingUser(token, endedAt);
 				} else if (reason === 'interrupted' && byUser === true) {
-					fireParadisAgentAwaitingUser(token);
+					fireParadisAgentAwaitingUser(token, endedAt);
 				} else {
-					fireParadisAgentTurnEnded(token);
+					fireParadisAgentTurnEnded(token, 'turn', endedAt);
 				}
 				this.scheduleDesktopChatCheck();
 			},
