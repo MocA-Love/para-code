@@ -128,3 +128,14 @@
 .monaco-workbench .part.titlebar.inactive .paradis-titlebar-button > .paradis-count.paradis-count-overlay {
 	box-shadow: 0 0 0 2px var(--vscode-titleBar-inactiveBackground);
 }
+
+/*
+ * On macOS desktop upstream moves the title bar's action toolbar (the layout buttons) 8px to the left with
+ * `position: relative; right: 8px` (titlebarpart.css). That only looks right while there is free space before it. When the
+ * fork's buttons and upstream's Sign In fill the center-adjacent toolbar, nothing is left to absorb the shift and the layout
+ * buttons were painted over Sign In. Reserve the 8px plus the 4px gap between toolbar items at the end of the
+ * center-adjacent toolbar, so the two toolbars keep the same gap as the items inside them.
+ */
+.monaco-workbench.mac:not(.web) .part.titlebar > .titlebar-container > .titlebar-right > .center-adjacent-toolbar-container:not(.has-no-actions):not(.overflowing) {
+	padding-right: 12px;
+}
