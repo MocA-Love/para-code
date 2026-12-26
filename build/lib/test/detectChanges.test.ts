@@ -162,7 +162,7 @@ suite('Detect Changes', () => {
 			['cli/src/commands/tunnels.rs', ['false', 'false', 'false']],
 			['copilot_shim/src/main.rs', ['false', 'false', 'false']],
 			['extensions/copilot/src/extension/extension.ts', ['false', 'false', 'true']],
-			['extensions/git/src/repository.ts', ['false', 'true', 'true']],
+			['extensions/git/src/repository.ts', ['true', 'true', 'true']], // PARA-PATCH: a fork unit test reads extensions/git
 			['extensions/markdown-language-features/test-workspace/a.md', ['false', 'true', 'true']],
 			['extensions/theme-defaults/themes/dark_modern.json', ['true', 'true', 'true']],
 			['extensions/typescript-basics/syntaxes/TypeScript.tmLanguage.json', ['true', 'true', 'true']],
@@ -202,7 +202,7 @@ suite('Detect Changes', () => {
 			await detectCoreTests('build/azure-pipelines/product-build.yml', 'build/azure-pipelines/win32/exec.ps1'),
 		], [
 			['false', 'false', 'true'],
-			['false', 'true', 'true'],
+			['true', 'true', 'true'], // PARA-PATCH: a fork unit test reads extensions/git
 			['true', 'true', 'true'],
 			['false', 'false', 'false'],
 			['true', 'true', 'true'],
