@@ -405,8 +405,8 @@ export class ParadisWorktreeGitService {
 	private readonly forkBranchMarks = new Map<string, { readonly foreign: boolean; readonly readAt: number }>();
 
 	/**
-	 * fork から来た PR のワークツリーで動かす git に、hook を使わせない指定を足す（`-C <フォルダ>` の直後）。hook の中身は
-	 * リポジトリに push できない第三者が書いたものでありうるため。ほかのワークツリーでは何も足さず、hook は今までどおり動く。
+	 * fork から来た PR のワークツリーで動かす git に、hook を使わせない指定を足す（`-C <フォルダ>` の直後）。ほかのワークツリーでは
+	 * 何も足さず、hook は今までどおり動く。
 	 */
 	private async withHookPolicy(args: ParadisCommandArgument[], withoutHooks: boolean): Promise<ParadisCommandArgument[]> {
 		const [flag, target, ...rest] = args;
