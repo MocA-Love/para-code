@@ -21,8 +21,8 @@ import { homedir } from 'os';
 import { basename, dirname, join } from '../../../../base/common/path.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
-import { findExecutable } from '../../../../base/node/processes.js';
 import { IParadisRunAgentCliResult, ParadisAgentCliTimeoutError, paradisRunAgentCli } from '../../../node/paradisAgentCli.js';
+import { paradisFindExecutableOnPath } from '../../../node/paradisExecutablePath.js';
 import { paradisWriteFileAtomicSync } from '../../../node/paradisWriteFileAtomic.js';
 import { paradisWriteRollingBackupSync } from '../../../node/paradisRollingFileBackup.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -1288,7 +1288,7 @@ async function probeClaudeVersion(shellEnvResolver: () => Promise<NodeJS.Process
 	}
 	let executable: string | undefined;
 	try {
-		executable = await findExecutable('claude', undefined, undefined, env);
+		executable = await paradisFindExecutableOnPath('claude', env);
 	} catch (error) {
 		return { outcome: 'failure', stage: 'spawn', detail: `executable resolution failed: ${error instanceof Error ? error.message : String(error)}` };
 	}

@@ -18,11 +18,11 @@
 //   ペインが無いので応えない（ウィンドウの画面は 3 本目）
 // - 許可・計画の確認は帳簿（paradisStructuredAgentRequests.ts）に載せ、カードと答えの口（answerAgentChatApproval）へ流す
 
-import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { paradisClaudeProjectSlug } from '../../../common/paradisClaudeProjectSlug.js';
-import { delimiter, join } from '../../../../base/common/path.js';
+import { join } from '../../../../base/common/path.js';
 import { Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
+import { paradisFindExecutableOnPath } from '../../../node/paradisExecutablePath.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { PARADIS_PANE_TOKEN_ENV_VAR } from '../../agentBrowser/common/paradisAgentBrowser.js';
 import { ParadisStructuredAgentRequests, paradisStructuredAgentRequests } from '../../agentBrowser/node/paradisStructuredAgentRequests.js';
@@ -73,19 +73,7 @@ async function paradisFindAgentExecutable(env: NodeJS.ProcessEnv, name: string):
 	if (process.platform === 'win32') {
 		return undefined;
 	}
-	for (const dir of (env.PATH ?? '').split(delimiter)) {
-		if (dir.length === 0) {
-			continue;
-		}
-		const candidate = join(dir, name);
-		try {
-			await fs.access(candidate, fs.constants.X_OK);
-			return candidate;
-		} catch {
-			// 次の場所
-		}
-	}
-	return undefined;
+	return paradisFindExecutableOnPath(name, env);
 }
 
 /** 構造化した会話（Claude Code・Codex で同じ口）。 */

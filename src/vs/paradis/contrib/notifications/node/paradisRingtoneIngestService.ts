@@ -21,6 +21,8 @@ import { Disposable } from '../../../../base/common/lifecycle.js';
 import { basename, delimiter, dirname, extname, join } from '../../../../base/common/path.js';
 import { Promises } from '../../../../base/node/pfs.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
+import { paradisCliWorkingDirectory } from '../../../node/paradisCliWorkingDirectory.js';
+import { paradisAbsolutePathEntries } from '../../../node/paradisExecutablePath.js';
 import { AivisError } from './paradisAudioScheduler.js';
 import { paradisCollectBody } from './paradisStreamingBody.js';
 import { CUSTOM_RINGTONE_ID, IParadisCustomRingtoneInfo, IParadisInstallLogLine, IParadisInstallLogResult, IParadisRenderClipRequest, IParadisRingtoneEditState, IParadisYouTubeDownloadResult, ParadisCustomRingtoneSource, PARADIS_MAX_CLIP_DURATION_SECONDS, PARADIS_MAX_CUSTOM_AUDIO_SIZE_BYTES, PARADIS_MAX_FETCHED_AUDIO_SIZE_BYTES } from '../common/paradisNotifications.js';
@@ -411,7 +413,7 @@ export class ParadisRingtoneIngestService extends Disposable {
 		const shellPath = await this._getShellPath();
 		// `~/.deno/bin` は deno の公式インストーラの既定の置き場所（yt-dlp が deno を見つけられるよう PATH にも足す）。
 		const fallbackDirs = process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/local/sbin', '/usr/bin', '/usr/sbin', '/bin', '/sbin', join(homedir(), '.deno', 'bin')];
-		const entries = new Set(shellPath.split(delimiter).filter(Boolean));
+		const entries = new Set(paradisAbsolutePathEntries(shellPath));
 		for (const dir of fallbackDirs) {
 			entries.add(dir);
 		}
@@ -630,7 +632,7 @@ export class ParadisRingtoneIngestService extends Disposable {
 		this._appendInstallLog(installId, 'info', `$ ${programPath} ${args.join(' ')}`);
 
 		// fire-and-forget: 呼び出し元はgetInstallLogでポーリングする。
-		const proc = spawn(programPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+		const proc = spawn(programPath, args, { cwd: paradisCliWorkingDirectory(), env, stdio: ['ignore', 'pipe', 'pipe'] });
 		const timer = setTimeout(() => proc.kill('SIGKILL'), 600_000);
 		proc.stdout?.on('data', (chunk: Buffer) => this._appendInstallLog(installId, 'info', chunk.toString()));
 		proc.stderr?.on('data', (chunk: Buffer) => this._appendInstallLog(installId, 'info', chunk.toString()));
