@@ -37,7 +37,7 @@ import { Emitter } from '../../../../base/common/event.js';
 import { disposableTimeout } from '../../../../base/common/async.js';
 import { Disposable, DisposableMap, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ILogService, LogLevel } from '../../../../platform/log/common/log.js';
-import { BACKGROUND_TASK_ID_MAX_LENGTH, BACKGROUND_TASK_MAX_ENTRIES, fireParadisAgentAwaitingUser, fireParadisAgentTurnEnded, fireParadisAgentTurnStarted, getParadisAgentPaneActivity, IParadisAgentHookEvent, IParadisAgentNestedHookEvent, onParadisAgentHookEvent, onParadisAgentNestedHookEvent, setParadisAgentPaneActivity, setParadisAgentPaneIssueUrls } from '../../agentBrowser/node/paradisAgentHookBus.js';
+import { BACKGROUND_TASK_ID_MAX_LENGTH, BACKGROUND_TASK_MAX_ENTRIES, fireParadisAgentAwaitingUser, fireParadisAgentTurnEnded, fireParadisAgentTurnStarted, getParadisAgentPaneActivity, IParadisAgentHookEvent, IParadisAgentNestedHookEvent, onParadisAgentHookEvent, onParadisAgentNestedHookEvent, setParadisAgentPaneActivity, setParadisAgentPaneIssueUrls, paradisFullHookToolInput } from '../../agentBrowser/node/paradisAgentHookBus.js';
 import { IParadisAgentHomes, paradisClaudeConfigDir, paradisCodexHomes, paradisEachCodexHome, paradisIsWithinCodexHome, paradisLocalAgentPath, paradisResolveAgentHomes } from '../../agentBrowser/node/paradisAgentHome.js';
 import { paradisExtractIssueUrls } from '../../../common/paradisIssueDetection.js';
 import { paradisIsWslAgentHomePath } from '../../../common/paradisWslAgentHome.js';
@@ -90,6 +90,7 @@ import { IParadisAgentPaneInsight, IParadisAgentPaneInteraction, IParadisAgentPr
 import type { IParadisHumanAskPaneState } from '../../humanAsk/common/paradisHumanAskPane.js';
 import { paradisInboxPaneKey } from '../../notificationInbox/common/paradisNotificationInbox.js';
 import { IParadisAgentApprovalChoice, IParadisAgentChatCommand, IParadisAgentChatCursor, IParadisAgentChatImage, IParadisAgentChatImageData, IParadisAgentChatMessage, IParadisAgentChatView, IParadisAgentInteraction, IParadisAgentLiveState, IParadisAgentPanel, IParadisAgentSessionInfo, PARADIS_ADVISOR_TOOL, ParadisAgentKind, ParadisOpenCodeDesktopActionResult, paradisAgentQuestionHasPreview, paradisIsCodexDaemonApprovalInteraction, paradisPickCurrentInteraction } from '../../agentChat/common/paradisAgentChat.js';
+import { IParadisAgentApprovalOperation, paradisApprovalOperation, paradisApprovalOperationText } from '../../agentChat/common/paradisAgentApprovalOperation.js';
 import { newParadisAntigravityParseState, paradisAntigravityQuestionInput, parseAntigravityLine } from '../../agentChat/common/paradisAntigravityTranscript.js';
 import { PARADIS_AGENT_SETTINGS_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_ANSWER_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_APPROVAL_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_QUESTION_ON_PC_MESSAGE, PARADIS_ANTIGRAVITY_SEND_BLOCK_MESSAGES, paradisAgentChatActionSupport } from '../../agentChat/common/paradisAgentChatActionSupport.js';
 import { PARADIS_AGENT_DESCRIPTORS, paradisAgentDescriptor } from '../../agentChat/common/paradisAgentDescriptor.js';
@@ -625,7 +626,10 @@ export function paradisModApprovalChoices(suggestions: readonly unknown[]): read
 }
 
 
-/** 承認のカードの本文（ツール名と、説明かコマンドか入力の JSON）。hook と mod の承認を突き合わせるのにも使う。 */
+/**
+ * 承認の `detail`（ツール名と、説明かコマンドか入力の JSON）。hook と mod の承認・画面の確認を突き合わせるのに使う。説明を先に採る
+ * ので、何を許可するのかを見せるところでは使わない（PC のカードは {@link paradisApprovalOperation}、スマホは `request` から作る）。
+ */
 function paradisApprovalRequestText(toolName: string | undefined, toolInput: unknown): string {
 	const input = rec(toolInput);
 	const detail = str(input?.description) ?? str(input?.command) ?? (input !== undefined ? JSON.stringify(input) : '');
@@ -2022,6 +2026,8 @@ async function paradisWithoutClaudeBackgroundTranscripts<T extends { readonly tr
 /** 回答待ちの承認1件。 */
 interface IParadisApprovalEntry {
 	readonly interaction: Extract<IParadisAgentInteraction, { readonly kind: 'approval' }>;
+	/** 許可を求めた操作の中身（PC のチャット欄だけに渡す）。 */
+	readonly operation: IParadisAgentApprovalOperation;
 	/** 重複の印（同じ要求の再発火を捨てるため）。 */
 	readonly key: string;
 	/** デスクトップのチャット表示のためだけに入れた（ペインの状態に数えない）。 */
@@ -3363,6 +3369,13 @@ class TranscriptTailer {
 		return this.approvalQueue.find(entry => entry.interaction.id === interactionId)?.interaction.detail;
 	}
 
+	/** 表に出している承認の、操作の中身（PC のチャット欄の許可のカード用）。 */
+	approvalOperation(interactionId: string): IParadisAgentApprovalOperation | undefined {
+		// 同じ呼び出しの id で中身の違う要求が 2 つ並ぶことがある。表に出している方（frontApprovalIndex）の中身を返す
+		const front = this.approvalQueue[this.frontApprovalIndex()];
+		return front?.interaction.id === interactionId ? front.operation : undefined;
+	}
+
 	/** 承認を列から外す（該当が無ければ何もしない）。外したら true。 */
 	private removeApprovals(predicate: (entry: IParadisApprovalEntry) => boolean): boolean {
 		let removedAny = false;
@@ -3417,8 +3430,9 @@ class TranscriptTailer {
 	 * 待つ間にツールの完了・拒否・ターンの終わりで列から外れたら、最後まで出さない。
 	 */
 	injectApprovalRequest(toolName: string | undefined, toolInput: unknown, toolUseId?: string, desktopOnly = false, waitKey?: string, sameContentLimit = 1, suggestions?: readonly string[],
-		extra?: { readonly agent?: IParadisAgentApprovalAgent; readonly suggestionScope?: ParadisAgentApprovalSuggestionScope; readonly choices?: readonly IParadisAgentApprovalChoice[]; readonly holdMs?: number }): void {
+		extra?: { readonly agent?: IParadisAgentApprovalAgent; readonly suggestionScope?: ParadisAgentApprovalSuggestionScope; readonly choices?: readonly IParadisAgentApprovalChoice[]; readonly holdMs?: number; readonly fullInput?: unknown }): void {
 		// 出口で 1 度伏せる（hook・構造化した会話の Bot・Codex の承認など、どの経路から来ても）
+		const fullInput = paradisRedactToolInputSecrets(toolName, extra?.fullInput ?? paradisFullHookToolInput(toolInput));
 		toolInput = paradisRedactToolInputSecrets(toolName, toolInput);
 		this.enqueue(async () => {
 			// ここで pendingQuestions を見て注入自体を捨ててはいけない。PermissionRequest hook は
@@ -3430,7 +3444,7 @@ class TranscriptTailer {
 				return;
 			}
 			// 本文（説明を先に採る）だけだと、説明が同じで中身の違う呼び出しを再送と取り違えるので、入力も鍵に含める
-			const content = `${text}\0${paradisStableJson(toolInput)}`;
+			const content = `${text}\0${paradisStableJson(fullInput)}`;
 			const key = toolUseId !== undefined ? `${toolUseId}:${content}` : content;
 			// 同じ内容の要求が、同じ内容の未完了のツール呼び出しの数より多くなるなら、同じ hook の再送として捨てる。
 			// 並列の同じ呼び出し（同じファイルの Read を2つ等）は、呼び出しの数まで別の承認として積む。
@@ -3447,6 +3461,7 @@ class TranscriptTailer {
 					...(request !== undefined ? { request } : {}),
 					...(suggestions !== undefined && extra?.suggestionScope !== undefined ? { suggestionScope: extra.suggestionScope } : {}),
 				},
+				operation: paradisApprovalOperation(interactionId, toolName, fullInput, toolInput),
 				key,
 				desktopOnly,
 				...(waitKey !== undefined ? { waitKey } : {}),
@@ -3456,7 +3471,7 @@ class TranscriptTailer {
 			const showCard = () => {
 				const message: IParadisAgentChatMessage = {
 					role: 'assistant', kind: 'tool_use', tool: 'approval_request',
-					text: truncateText(text, TOOL_TEXT_LIMIT), ts: Date.now(), rev: this.rev++, toolUseId: interactionId,
+					text: truncateText(paradisApprovalOperationText(toolName, toolInput), TOOL_TEXT_LIMIT), ts: Date.now(), rev: this.rev++, toolUseId: interactionId,
 				};
 				this.messages.push(message);
 				this.trimRing();
@@ -8831,7 +8846,8 @@ export class ParadisMobileAgentChat extends Disposable {
 				return [];
 			}
 			const full = typeof input.command === 'string' ? input.command.replace(/\s+/g, '') : undefined;
-			return [{ toolUseId, card, piece, full: full !== undefined && paradisAntigravityPermissionPromptShows(screen, full) }];
+			const fullInput = paradisAntigravityApprovalCardInput(candidate.toolName, paradisFullHookToolInput(candidate.toolInput)).toolInput;
+			return [{ toolUseId, card, fullInput, piece, full: full !== undefined && paradisAntigravityPermissionPromptShows(screen, full) }];
 		});
 		// 全文で見えるものを先に採る。それでも 1 つに決まらなければ作らない
 		const fullMatches = shown.filter(match => match.full);
@@ -8841,7 +8857,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			return undefined;
 		}
 		const mobileWants = this.eagerTailing || this.subscribers.has(token);
-		this.ensureTailer(token, session).injectApprovalRequest(chosen.card.toolName, chosen.card.toolInput, chosen.toolUseId, !mobileWants);
+		this.ensureTailer(token, session).injectApprovalRequest(chosen.card.toolName, chosen.card.toolInput, chosen.toolUseId, !mobileWants, undefined, 1, undefined, { fullInput: chosen.fullInput });
 		open.delete(chosen.toolUseId);
 		let cards = this.antigravityScreenCards.get(token);
 		if (cards === undefined) {
@@ -9469,6 +9485,7 @@ export class ParadisMobileAgentChat extends Disposable {
 		const messages = incremental ? tailer.messages.filter(message => message.rev >= cursor.rev) : [...tailer.messages];
 		const currentLive = this.liveStates.get(token);
 		const interaction = tailer.currentInteraction();
+		const approvalOperation = interaction?.kind === 'approval' ? tailer.approvalOperation(interaction.id) : undefined;
 		const info = this.infoOf(token, tailer);
 		return {
 			token,
@@ -9484,6 +9501,7 @@ export class ParadisMobileAgentChat extends Disposable {
 			// PC のチャット欄は今までどおり 6,000 字の形で描く（長い文を 100 ms ごとに Markdown へ組み直さない）
 			live: currentLive !== undefined ? paradisLegacyAgentLive(currentLive) : null,
 			interaction,
+			...(approvalOperation !== undefined ? { approvalOperation } : {}),
 			...(interaction?.kind === 'question' ? { pendingQuestions: tailer.pendingQuestionMessages(interaction.id) } : {}),
 			...(paradisAgentDescriptor(tailer.agent)?.features.asyncQuestions === true ? { asyncQuestions: tailer.asyncQuestions.pending() } : {}),
 			busy: this.activeTurnTokens.has(token) || this.liveStates.has(token),
@@ -11643,6 +11661,7 @@ export class ParadisMobileAgentChat extends Disposable {
 				paradisApprovalSuggestionLabels(event.payload?.permission_suggestions), {
 				agent: this.approvalAgent(event.token, str(event.payload?.agent_id), str(event.payload?.agent_type)),
 				suggestionScope: paradisApprovalSuggestionScope(event.payload?.permission_suggestions),
+				...(info.agent === 'antigravity' ? { fullInput: paradisAntigravityApprovalCardInput(event.toolName, paradisFullHookToolInput(event.toolInput)).toolInput } : {}),
 				// Codex は自動の審査より先にこの hook を呼ぶ。審査が決めるまでカードと通知を待つ（paradisCodexApprovalHold.ts）
 				...(info.agent === 'codex' ? { holdMs: this.codexApprovalHoldMs } : {}),
 			});

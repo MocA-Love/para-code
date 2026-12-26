@@ -440,7 +440,10 @@ export class ParadisAgentChatInput {
 		const interaction = state?.interaction;
 		// 許可の確認の画面が出ていて、しかもそれがこのカードの承認だと確かめてから打鍵する（出ていなければ
 		// `1`+Enter が入力欄へ流れ、エージェントへの発言として送られる。別の承認なら、見ていないものを確定する）。
-		const piece = paradisApprovalScreenPiece(interaction?.kind === 'approval' ? interaction.detail : undefined, agent);
+		// Claude Code の確認の画面は、説明のすぐ下にコマンドを出す。`detail` は説明を先に採るので、カードに出したコマンドで照らす
+		const request = interaction?.kind === 'approval' ? interaction.request : undefined;
+		const commandPiece = agent === 'claude' && request?.command !== undefined ? paradisApprovalScreenPiece(`${request.tool}: ${request.command}`) : undefined;
+		const piece = commandPiece ?? paradisApprovalScreenPiece(interaction?.kind === 'approval' ? interaction.detail : undefined, agent);
 		// 番号の選択肢で答えるときは、その番号が選んだときと同じ文言で画面に出ていることも確かめる
 		const optionShown = (screen: string) => optionNumber === undefined || expectOptionLabel === undefined
 			|| paradisApprovalOptionAt(screen, optionNumber, expectOptionLabel);

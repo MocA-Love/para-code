@@ -16,6 +16,7 @@
 
 import { Event } from '../../../../base/common/event.js';
 import type { ParadisAgentQuestionAnswer } from '../../mobileRelay/common/paradisAgentQuestionKeys.js';
+import type { IParadisAgentApprovalOperation } from './paradisAgentApprovalOperation.js';
 import type { IParadisAgentApprovalRequest, ParadisAgentApprovalSuggestionScope } from '../../mobileRelay/common/paradisAgentApprovalRequest.js';
 import type { IParadisCodexAsyncQuestion } from '../../mobileRelay/common/paradisCodexAsyncQuestions.js';
 import type { ParadisAgentKind } from './paradisAgentDescriptor.js';
@@ -377,6 +378,8 @@ export interface IParadisAgentChatView {
 	readonly live: IParadisAgentLiveState | null;
 	/** 利用者の回答を待っている質問・承認。 */
 	readonly interaction: IParadisAgentInteraction | null;
+	/** interaction が承認のとき、許可を求めた操作の中身（スマホへは送らない）。 */
+	readonly approvalOperation?: IParadisAgentApprovalOperation;
 	/** interaction が質問のとき、その質問群（TUI の質問順）。 */
 	readonly pendingQuestions?: readonly IParadisAgentChatMessage[];
 	/**

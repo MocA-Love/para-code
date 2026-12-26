@@ -12,7 +12,7 @@ import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
-import { clearParadisAgentPaneActivity, fireParadisAgentHookEvent, getParadisAgentPaneActivity, onParadisAgentAwaitingUser, onParadisAgentTurnEnded, registerParadisAgentPaneActivityGuard } from '../../../agentBrowser/node/paradisAgentHookBus.js';
+import { clearParadisAgentPaneActivity, fireParadisAgentHookEvent, getParadisAgentPaneActivity, onParadisAgentAwaitingUser, onParadisAgentTurnEnded, paradisSanitizeAgentHookPayload, registerParadisAgentPaneActivityGuard } from '../../../agentBrowser/node/paradisAgentHookBus.js';
 import { createParadisTestAgentChat } from '../../../mobileRelay/test/node/paradisMobileAgentChatTestChat.js';
 import { IParadisAgentChatView } from '../../common/paradisAgentChat.js';
 import { paradisBuildCodexAsyncReply, paradisCodexAsyncQuestionItemId } from '../../../mobileRelay/common/paradisCodexAsyncQuestions.js';
@@ -525,6 +525,46 @@ suite('ParadisMobileAgentChat desktop chat source', () => {
 			clearParadisAgentPaneActivity(token);
 		}
 	}));
+	test('hands the desktop chat the whole operation of an approval, beyond the size limit of a hook, without adding it to what a mobile receives', () => withClaudeHome(async claudeHome => {
+		const token = 'pane-desktop-operation';
+		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-op.jsonl');
+		await writeFile(transcriptPath, line({ type: 'user', timestamp: '2026-09-27T10:00:00.000Z', message: { role: 'user', content: 'やって' } }));
+		const sent: unknown[] = [];
+		const chat = createParadisTestAgentChat(payload => sent.push(payload), () => { }, info => sent.push(info), new NullLogService());
+		const access = chat as unknown as { hookProcessing: Map<string, Promise<void>>; tailers: Map<string, { enqueue(work: () => Promise<void>): Promise<void> }> };
+		const settled = async () => {
+			await waitFor(() => !access.hookProcessing.has(token), 'hook was not processed');
+			await access.tailers.get(token)?.enqueue(async () => { });
+		};
+		// 受け口と同じく、payload に入力を載せて渡す
+		const hook = (event: string, toolInput?: Record<string, unknown>) => fireParadisAgentHookEvent({
+			token, event, sessionId: 'session-op', transcriptPath, cwd: '/repo', at: Date.now(),
+			...(toolInput !== undefined ? { toolName: 'Bash', payload: paradisSanitizeAgentHookPayload({ tool_name: 'Bash', tool_input: toolInput }) } : {}),
+		});
+		try {
+			chat.syncPanes(1, 'window-session', 1, 1, [{ terminalId: 1, token }]);
+			hook('SessionStart');
+			await settled();
+			chat.watchDesktopChat('window-1', [token], [token]);
+			const long = `echo ${'x'.repeat(12_000)}; echo end`;
+			hook('PreToolUse', { command: long, description: 'Print' });
+			hook('PermissionRequest', { command: long, description: 'Print' });
+			await settled();
+			const view = await chat.getDesktopChat(token, undefined);
+			assert.deepStrictEqual({
+				sameId: view?.approvalOperation?.id === view?.interaction?.id,
+				tool: view?.approvalOperation?.tool, clipped: view?.approvalOperation?.clipped,
+				whole: (view?.approvalOperation?.input as { command?: string } | undefined)?.command === long,
+				inInteraction: JSON.stringify(view?.interaction).includes('echo end'),
+				line: view?.messages.at(-1)?.text.startsWith('Bash: echo x'),
+				mobile: JSON.stringify(sent).includes('approvalOperation'),
+			}, { sameId: true, tool: 'Bash', clipped: undefined, whole: true, inInteraction: false, line: true, mobile: false });
+		} finally {
+			chat.dispose();
+			clearParadisAgentPaneActivity(token);
+		}
+	}));
+
 	test('keeps overlapping permission requests in a queue, shows the latest first, and settles one when its tool result is written without a hook', () => withClaudeHome(async claudeHome => {
 		const token = 'pane-desktop-queue';
 		const transcriptPath = join(claudeHome, 'projects', 'repo', 'session-5.jsonl');

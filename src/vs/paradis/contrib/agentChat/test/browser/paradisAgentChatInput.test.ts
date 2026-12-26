@@ -564,6 +564,19 @@ suite('ParadisAgentChatInput', () => {
 		});
 	});
 
+	test('a Claude Code approval that carries a description is matched to the prompt by its command', async () => {
+		const { input, terminal, setView } = setup({});
+		const screen = (command: string) => PERMISSION_SCREEN.replace(/npm test -- auth/g, command);
+		const approval = { kind: 'approval' as const, id: 'approval:e:0', detail: 'Bash: Run the tests', request: { schema: 'agent.approval.detail.v1' as const, kind: 'bash' as const, tool: 'Bash', command: 'npm test -- auth', description: 'Run the tests' }, choices: [{ id: 'yes', label: '許可', tone: 'approve' as const }] };
+		setView({ interaction: approval });
+		terminal.screen = screen('git push');
+		const other = await input.answerApproval(1, 't', approval.id, 'yes');
+		const otherSent = terminal.sent.length;
+		terminal.screen = screen('npm test -- auth');
+		await input.answerApproval(1, 't', approval.id, 'yes');
+		assert.deepStrictEqual({ other: other !== undefined, otherSent, sent: terminal.sent.length > 0 }, { other: true, otherSent: 0, sent: true });
+	});
+
 	test('the "yes" of a Claude Code plan approval picks the row that is not auto mode, and is not sent when no row allows it', async () => {
 		// Claude Code 2.1.332 の実画面（1 番が auto mode に入る行）
 		const plan332 = [

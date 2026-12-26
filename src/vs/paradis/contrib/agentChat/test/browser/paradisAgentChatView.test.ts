@@ -409,6 +409,7 @@ suite('ParadisAgentChatView', () => {
 			...base, rev: 2, busy: true,
 			messages: [...messages, { rev: 1, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_1', text: 'Bash: ls' }],
 			interaction: { kind: 'approval', id: 'toolu_1', choices: [{ id: 'yes', label: '許可', tone: 'approve' }] },
+			approvalOperation: { id: 'toolu_1', tool: 'Bash', input: { command: 'rm -rf dist' } },
 		};
 		const { container, session, disposables } = await createView([{ ...base, rev: 1, messages }, { ...base, rev: 1, messages }, approval], ledger.humanAsk);
 		disposables.add(ledger.onDidChange);
@@ -620,6 +621,7 @@ suite('ParadisAgentChatView', () => {
 			live: { phase: 'permission', source: 'hook', startedAt: Date.now(), updatedAt: Date.now(), tool: 'Bash' },
 			messages: [{ rev: 0, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_9', text: 'Bash: npm test -- auth' }],
 			interaction: { kind: 'approval', id: 'toolu_9', title: '操作の許可', detail: 'Bash: npm test -- auth', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] },
+			approvalOperation: { id: 'toolu_9', tool: 'Bash', input: { command: 'npm test -- auth' } },
 		}]);
 		const text = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map(element => element.textContent);
 		const snapshot = {
@@ -640,6 +642,53 @@ suite('ParadisAgentChatView', () => {
 			},
 			approvals: [{ id: 'toolu_9', choice: 'yes' }],
 		});
+	});
+
+	const approvalView = (interaction: object, approvalOperation: IParadisAgentChatView['approvalOperation'], hasMessage = true): IParadisAgentChatView => ({
+		token: 'pane', agent: 'claude', epoch: 'e', rev: 1, reset: true, busy: true, live: null,
+		messages: hasMessage ? [{ rev: 0, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: 'toolu_9', text: 'Bash' }] : [],
+		interaction: { kind: 'approval', id: 'toolu_9', title: '操作の許可', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }], ...interaction },
+		...(approvalOperation !== undefined ? { approvalOperation } : {}),
+	});
+
+	for (const hasMessage of [true, false]) {
+		test(`the approval card shows the whole command with the agent's description apart from it, folding long text behind a button (${hasMessage ? 'in' : 'not in'} the conversation)`, async () => {
+			const command = Array.from({ length: 12 }, (_, index) => `echo ${index}`).join('\n') + '\nrm\u202E -rf dist';
+			const { container } = await createView([approvalView({ detail: 'Bash: Print numbers' }, { id: 'toolu_9', tool: 'Bash', input: { command, description: 'Print numbers' } }, hasMessage)]);
+			const read = () => ({
+				label: container.querySelector('.paradis-agent-chat-approval-section')?.getAttribute('aria-label'),
+				command: container.querySelector('.paradis-agent-chat-card-detail')?.textContent?.split('\n').at(-1),
+				marks: [...container.querySelectorAll('.paradis-agent-chat-hidden-mark')].map(mark => mark.textContent),
+				toggle: container.querySelector('.paradis-agent-chat-approval-toggle')?.textContent,
+				description: container.querySelector('.paradis-agent-chat-approval-description')?.textContent,
+				buttons: [...container.querySelectorAll('.paradis-agent-chat-card.approval .monaco-button')].map(button => button.textContent),
+			});
+			const folded = read();
+			container.querySelector<HTMLElement>('.paradis-agent-chat-approval-toggle')!.click();
+			await new Promise(resolve => setTimeout(resolve, 0));
+			const common = { label: 'コマンド', description: 'エージェントの説明Print numbers', buttons: ['許可', '拒否'] };
+			assert.deepStrictEqual({ folded, full: read() }, {
+				folded: { ...common, command: 'echo 5', marks: [], toggle: '全文を表示（残り 7 行・57 字）' },
+				full: { ...common, command: 'rmU+202E -rf dist', marks: ['U+202E'], toggle: 'たたむ' },
+			});
+		});
+	}
+
+	test('an approval whose operation did not arrive, is cut short, or belongs to another request cannot be allowed from the card', async () => {
+		const read = async (view: IParadisAgentChatView) => {
+			const { container } = await createView([view]);
+			const text = (selector: string) => [...container.querySelectorAll(selector)].map(element => element.textContent);
+			return { details: text('.paradis-agent-chat-card-detail'), notice: text('.paradis-agent-chat-approval-incomplete'), buttons: text('.paradis-agent-chat-card.approval .monaco-button') };
+		};
+		assert.deepStrictEqual([
+			await read(approvalView({ detail: 'Bash: Print numbers' }, undefined)),
+			await read(approvalView({ detail: 'Bash: Print numbers' }, { id: 'other', tool: 'Bash', input: { command: 'ls' } })),
+			await read(approvalView({}, { id: 'toolu_9', tool: 'Bash', input: { command: 'ls' }, clipped: true })),
+		], [
+			{ details: [], notice: ['何を実行・変更するのかは、エージェントから届いていません。'], buttons: ['ターミナルで答える', '拒否'] },
+			{ details: [], notice: ['何を実行・変更するのかは、エージェントから届いていません。'], buttons: ['ターミナルで答える', '拒否'] },
+			{ details: ['ls'], notice: ['長すぎるため、途中までしか出していません。'], buttons: ['ターミナルで答える', '拒否'] },
+		]);
 	});
 
 	test('draws a timed-out Antigravity CLI approval card without its choices, pointing to the terminal', async () => {
@@ -757,6 +806,7 @@ suite('ParadisAgentChatView', () => {
 				tool(7, 't4', 'cat b'), result(8, 't4'),
 			],
 			interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] },
+			approvalOperation: { id: 'toolu_9', tool: 'Bash', input: { command: 'rm -rf dist' } },
 		}]);
 		const list = container.querySelector<HTMLElement>('.paradis-agent-chat-list')!;
 		assert.deepStrictEqual([...list.children].filter(child => !child.classList.contains('paradis-agent-chat-notice')).map(child => child.classList.contains('paradis-agent-chat-group')
@@ -789,7 +839,7 @@ suite('ParadisAgentChatView', () => {
 			tool(11, 'toolu_9', 'Bash', { command: 'npm run lint' }),
 		];
 		// 許可を待っている間（カードは開いたまま、手順は「実行中」にしない）→ 許可した後（lint が実行中）
-		const waiting: IParadisAgentChatView = { token: 'pane', agent: 'claude', epoch: 'e', rev: 12, reset: true, busy: true, live: null, messages, interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] } };
+		const waiting: IParadisAgentChatView = { token: 'pane', agent: 'claude', epoch: 'e', rev: 12, reset: true, busy: true, live: null, messages, interaction: { kind: 'approval', id: 'toolu_9', choices: [{ id: 'yes', label: '許可', tone: 'approve' }, { id: 'no', label: '拒否', tone: 'deny' }] }, approvalOperation: { id: 'toolu_9', tool: 'Bash', input: { command: 'npm run lint' } } };
 		const { container, configuration, session } = await createView([waiting, waiting, { ...waiting, rev: 13, interaction: null }], undefined, true);
 		const list = container.querySelector<HTMLElement>('.paradis-agent-chat-list')!;
 		const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -1019,6 +1069,7 @@ suite('ParadisAgentChatView', () => {
 			token: 'pane', agent: 'claude', epoch, rev: 2, reset: true, busy: true, live: null,
 			messages: [{ rev: 0, role: 'user', kind: 'text', text: 'やって' }, { rev: 1, role: 'assistant', kind: 'tool_use', tool: 'approval_request', toolUseId: id, text: `Bash: ${command}` }],
 			interaction: { kind: 'approval', id, choices: [{ id: 'yes', label: '許可', tone: 'approve' }] },
+			approvalOperation: { id, tool: 'Bash', input: { command } },
 		});
 		const { container, session } = await createView([approval('e1', 'toolu_1', 'ls'), approval('e1', 'toolu_1', 'ls'), approval('e2', 'toolu_2', 'pwd')]);
 		const detail = () => [...container.querySelectorAll<HTMLElement>('.paradis-agent-chat-tray .paradis-agent-chat-card-detail')].map(element => element.textContent);
