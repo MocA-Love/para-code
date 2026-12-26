@@ -46,6 +46,8 @@ import {
 	paradisTaskBoardRemoteIsWritablePath,
 	paradisTaskBoardRemoteSegments,
 } from '../common/paradisTaskBoardRemote.js';
+import { paradisGitMayRunHooks, paradisGitWithoutHooksArgs } from '../../../common/paradisForkWorktreeHooks.js';
+import { ParadisConfiguredHooks, paradisInspectForkWorktreeGit } from '../../../node/paradisForkWorktreeGit.js';
 import { paradisPorcelainWithoutIncludeLinks } from '../../workspaceSwitch/common/paradisWorktreeInclude.js';
 import { IParadisTaskBoardWorktreeIncludes } from './paradisTaskBoardWorktreeIncludes.js';
 
@@ -153,6 +155,13 @@ function unref(timer: unknown): void {
 /** 出力を上限まで集める。 */
 function appendCapped(current: string, chunk: string, max: number): string {
 	return current.length >= max ? current : current + chunk.slice(0, max - current.length);
+}
+
+/** 作業場所の様子を読む git が失敗した（終了コードで「未設定」と「読めない」を分ける）。 */
+class GitReadError extends Error {
+	constructor(readonly exitCode: number | null | undefined) {
+		super('git failed');
+	}
 }
 
 /** `.para/` を空にするときに辿る深さと件数の上限。 */
@@ -562,9 +571,33 @@ export class ParadisTaskBoardRemoteService extends Disposable {
 		return result.stdout;
 	}
 
+	/** 設定にある hook の名前（fork から来た PR のワークツリーで git を動かすときだけ読む）。 */
+	private readonly configuredHooks = new ParadisConfiguredHooks((dir, args) => this.readGit(dir, args));
+
+	private async readGit(dir: string, args: readonly string[]): Promise<string> {
+		const result = await this.spawnBounded('git', ['-C', dir, ...args], undefined, paradisTaskBoardRemoteEnv(await this.baseEnv()), this.timeouts.gitShortMs, undefined).promise;
+		if (result.timedOut || result.code !== 0) {
+			throw new GitReadError(result.timedOut ? undefined : result.code);
+		}
+		return result.stdout;
+	}
+
+	/** fork から来た PR のコードに触れる git には、hook を使わせない指定を足す（スペースの git と同じ）。`args` は `-C <フォルダ>` で始まる。 */
+	private async withHookPolicy(args: readonly string[]): Promise<readonly string[]> {
+		const [flag, dir, ...rest] = args;
+		if (flag !== '-C' || !paradisGitMayRunHooks(rest)) {
+			return args;
+		}
+		const { foreign } = await paradisInspectForkWorktreeGit(dir, rest, {
+			run: (gitDir, gitArgs) => this.readGit(gitDir, gitArgs),
+			isExitCodeOne: error => error instanceof GitReadError && error.exitCode === 1,
+		});
+		return foreign ? [flag, dir, ...paradisGitWithoutHooksArgs(await this.configuredHooks.names(dir)), ...rest] : args;
+	}
+
 	private async execGit(args: readonly string[], timeoutMs: number): Promise<IParadisTaskBoardRemoteGitResult> {
 		const env = paradisTaskBoardRemoteEnv(await this.baseEnv());
-		const result = await this.spawnBounded('git', args, undefined, env, timeoutMs, undefined).promise;
+		const result = await this.spawnBounded('git', await this.withHookPolicy(args), undefined, env, timeoutMs, undefined).promise;
 		return {
 			code: result.timedOut && result.code === 0 ? 1 : (result.code ?? 1),
 			stdout: result.stdout,

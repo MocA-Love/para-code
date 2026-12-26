@@ -17,6 +17,7 @@ import type { Commit as ApiCommit, Ref, Branch, Remote, LogOptions, Change, Comm
 import { RefType, ForcePushMode, GitErrorCodes, Status } from './api/git.constants';
 import * as byline from 'byline';
 import { StringDecoder } from 'string_decoder';
+import { paradisGitSpawnArgs } from './paradisForkWorktreeGit'; // PARA-PATCH: see paradisForkWorktreeGit.ts
 
 // https://github.com/microsoft/vscode/issues/65693
 const MAX_CLI_LENGTH = 30000;
@@ -733,7 +734,8 @@ export class Git {
 			options.cwd = sanitizePath(cwd);
 		}
 
-		const child = cp.spawn(this.path, args, options);
+		// PARA-PATCH: git does not use hooks in the worktree of a pull request from a fork. See paradisForkWorktreeGit.ts.
+		const child = cp.spawn(this.path, paradisGitSpawnArgs({ path: this.path, version: this.version, env: options.env ?? {} }, typeof options.cwd === 'string' ? options.cwd : undefined, args), options);
 
 		// Writing to stdin fails with EPIPE when git fails to spawn or exits before
 		// reading all of its input. The child's `error`/`exit` events already report

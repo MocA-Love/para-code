@@ -2,6 +2,7 @@
 
 import { execFile } from 'node:child_process';
 import { commandPath } from './executables.js';
+import { gitHookOptions } from './gitHooks.js';
 import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import * as path from 'node:path';
 import type { ITaskBoardSlot, ITaskBoardTask } from '@engine/paradisTaskBoard.js';
@@ -13,9 +14,10 @@ import { TaskBoardWorkspaceError, type ITaskBoardWorkspacePort } from '@engine/p
  * 消す操作は、ボードが作ったワークツリーを `git worktree remove`（--force なし）で外すことだけ。
  */
 
-export function git(cwd: string, args: readonly string[], timeout = 60000): Promise<string> {
+export async function git(cwd: string, args: readonly string[], timeout = 60000): Promise<string> {
+	const options = await gitHookOptions(cwd, args);
 	return new Promise((resolve, reject) => {
-		execFile(commandPath('git'), ['-C', cwd, ...args], { timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+		execFile(commandPath('git'), ['-C', cwd, ...options, ...args], { timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
 			if (err) {
 				reject(new Error(`git ${args.join(' ')}: ${(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`));
 				return;

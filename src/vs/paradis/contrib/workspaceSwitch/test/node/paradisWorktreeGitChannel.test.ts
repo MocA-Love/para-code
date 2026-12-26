@@ -24,6 +24,7 @@ import { IDisposable } from '../../../../../base/common/lifecycle.js';
 import { IPCServer } from '../../../../../base/parts/ipc/common/ipc.js';
 import { NativeParsedArgs } from '../../../../../platform/environment/common/argv.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { paradisGitWithoutHooksArgs } from '../../../../common/paradisForkWorktreeHooks.js';
 import { paradisClassifyDiffStatFailure, ParadisWorktreeGitChannel, ParadisWorktreeGitService, registerParadisWorktreeGit, registerParadisWorktreeGitForServer } from '../../node/paradisWorktreeGitChannel.js';
 import { ParadisGithubCallLog, paradisClearGithubCallSink, paradisSetGithubCallSink } from '../../../githubMetrics/common/paradisGithubMetrics.js';
 import { ParadisGithubRateLimitPause } from '../../../githubMetrics/common/paradisGithubRateLimitPause.js';
@@ -105,7 +106,7 @@ suite('ParadisWorktreeGitService', () => {
 		assert.deepStrictEqual(calls.map(call => call.args), [
 			['-C', '/repo', 'worktree', 'prune'],
 			['-C', '/repo', 'config', '--get', 'checkout.workers'],
-			['-C', '/repo', 'config', '--get', 'branch.main.paradisForkPullRequest'],
+			['-C', '/repo', 'config', '-z', '--get-regexp', '^branch\\..*\\.paradisforkpullrequest$'],
 			['-C', '/repo', 'worktree', 'add', '--no-track', '-b', 'feature-lfs', '/repo-worktrees/feature-lfs', 'main'],
 		]);
 		assert.strictEqual(calls[0].env?.PATH, '/opt/homebrew/bin:/usr/bin');
@@ -135,7 +136,7 @@ suite('ParadisWorktreeGitService', () => {
 		assert.deepStrictEqual({ unset: await addArgsWhenConfigExits(1), unreadable: await addArgsWhenConfigExits(128) }, {
 			unset: [['-C', '/repo', '-c', 'checkout.workers=0', 'worktree', 'add', '--no-track', '-b', 'x', '/repo-worktrees/x', 'main']],
 			// 元のブランチが fork から来た PR のものかも読めないので、hook は使わせない
-			unreadable: [['-C', '/repo', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'worktree', 'add', '--no-track', '-b', 'x', '/repo-worktrees/x', 'main']],
+			unreadable: [['-C', '/repo', ...paradisGitWithoutHooksArgs(), 'worktree', 'add', '--no-track', '-b', 'x', '/repo-worktrees/x', 'main']],
 		});
 	});
 
