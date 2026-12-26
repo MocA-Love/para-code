@@ -568,6 +568,7 @@ suite('ParadisAgentChatInput', () => {
 		const { input, terminal, claims, setView } = setup({});
 		const RULE = '\u2500'.repeat(60);
 		const DASHES = '\u254c'.repeat(60);
+		const long = Array.from({ length: 30 }, (_, index) => `echo step-${index}`).join('\n');
 		const prompt = (command: string, description: string) => [RULE, ' Bash command', ` ${description}`, '', DASHES, ` ${command}`, DASHES, '', ' Do you want to proceed?', ' \u276f 1. Yes', '   2. No'].join('\n');
 		let id = 0;
 		const answer = async (command: string, description: string, screen: string) => {
@@ -583,14 +584,18 @@ suite('ParadisAgentChatInput', () => {
 			sameHead: await answer('cd /work/repo && npm test', 'Run the tests', prompt('cd /work/repo && npm publish', 'Publish the package')),
 			continued: await answer('npm test', 'Run the tests', prompt('npm test && npm publish', 'Run the tests')),
 			sameDescription: await answer('npm test', 'Run the tests', prompt('npm publish', 'Run the tests')),
+			sameTail: await answer(long, 'Print the steps', prompt(long.replace('step-0', 'other-0'), 'Print other things')),
 			own: await answer('cd /work/repo && npm test', 'Run the tests', prompt('cd /work/repo && npm test', 'Run the tests')),
-			released: claims.filter(claim => claim.startsWith('release:')),
+			ownLong: await answer(long, 'Print the steps', prompt(long, 'Print the steps')),
+			released: claims.filter(claim => claim.startsWith('release:')).map(claim => claim.endsWith(':true')),
 		}, {
 			sameHead: { terminal: true, sent: [] },
 			continued: { terminal: true, sent: [] },
 			sameDescription: { terminal: true, sent: [] },
+			sameTail: { terminal: true, sent: [] },
 			own: { terminal: false, sent: ['"1"'] },
-			released: ['release:approval:approval:e:0:false', 'release:approval:approval:e:1:false', 'release:approval:approval:e:2:false', 'release:approval:approval:e:3:true'],
+			ownLong: { terminal: false, sent: ['"1"'] },
+			released: [false, false, false, false, true, true],
 		});
 	});
 
